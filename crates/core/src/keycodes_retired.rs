@@ -1378,26 +1378,84 @@ unsafe extern "C" fn key_message(message: *const u8) {
 }
 
 #[unsafe(no_mangle)]
-pub static reovim_key_host: KeyHost = KeyHost {
-    modifiers: MOD_MASK_TABLE.as_ptr(),
-    modifier_keys: MODIFIER_KEYS.as_ptr(),
-    names: KEY_NAMES.as_ptr(),
-    names_len: KEY_NAMES.len(),
-    mice: MICE.as_ptr(),
-    xkeys: XKEYS.as_ptr(),
-    xkeys_len: XKEYS.len(),
-    keys: KEYS.as_ptr(),
-    output: (&raw mut KEY_OUTPUT).cast(),
-    hash: key_hash,
-    print: vim_isprintc,
-    transchar,
-    compose: utf_composinglike,
-    malloc: xmalloc,
-    realloc: xrealloc,
-    variable: get_var_value,
-    sid: (&raw const crate::startup::globals_retired::current_sctx).cast::<i32>(),
-    message: key_message,
-};
+pub static reovim_key_host: KeyHost = KeyHost(0);
+
+impl KeyHost {
+    #[inline(always)]
+    pub(crate) fn modifiers(&self) -> *const Modifier {
+        MOD_MASK_TABLE.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn modifier_keys(&self) -> *const u8 {
+        MODIFIER_KEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn names(&self) -> *const Name {
+        KEY_NAMES.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn names_len(&self) -> usize {
+        KEY_NAMES.len()
+    }
+    #[inline(always)]
+    pub(crate) fn mice(&self) -> *const Mouse {
+        MICE.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn xkeys(&self) -> *const [i32; 2] {
+        XKEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn xkeys_len(&self) -> usize {
+        XKEYS.len()
+    }
+    #[inline(always)]
+    pub(crate) fn keys(&self) -> *const i32 {
+        KEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn output(&self) -> *mut u8 {
+        (&raw mut KEY_OUTPUT).cast()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn hash(&self, s: *const u8, len: usize) -> i32 {
+        unsafe { key_hash(s, len) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn print(&self, c: i32) -> bool {
+        unsafe { vim_isprintc(c) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn transchar(&self, c: i32) -> *const u8 {
+        unsafe { transchar(c) }
+    }
+    #[inline(always)]
+    pub(crate) fn compose_fn(
+        &self,
+    ) -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
+        utf_composinglike
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn malloc(&self, size: usize) -> *mut c_void {
+        unsafe { xmalloc(size) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn realloc(&self, ptr: *mut c_void, size: usize) -> *mut c_void {
+        unsafe { xrealloc(ptr, size) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn variable(&self, name: *const u8) -> *mut u8 {
+        unsafe { get_var_value(name) }
+    }
+    #[inline(always)]
+    pub(crate) fn sid(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::current_sctx).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn message(&self, msg: *const u8) {
+        unsafe { key_message(msg) }
+    }
+}
 
 const HOST: *const KeyHost = &raw const reovim_key_host;
 

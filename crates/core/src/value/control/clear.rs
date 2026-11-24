@@ -102,7 +102,7 @@ unsafe fn one(
         if detach_shared(value, copy_id) {
             return true;
         }
-        let v = &*h.values;
+        let v = &*h.values();
         match (*value).kind {
             STRING => {
                 (v.free)((*value).data.string.cast());
@@ -110,7 +110,7 @@ unsafe fn one(
                 (*value).lock = 0;
             }
             BLOB => {
-                reovim_tv_blob_unref(h.values, (*value).data.blob);
+                reovim_tv_blob_unref(h.values(), (*value).data.blob);
                 (*value).data.blob = ptr::null_mut();
                 (*value).lock = 0;
             }
@@ -120,7 +120,7 @@ unsafe fn one(
                     if partial.is_null() {
                         ptr::null_mut()
                     } else {
-                        evaluator::reovim_partial_name(h.evaluator, partial)
+                        evaluator::reovim_partial_name(h.evaluator(), partial)
                     }
                 } else {
                     (*value).data.string
@@ -148,7 +148,7 @@ unsafe fn one(
             LIST => {
                 let list = (*value).data.list;
                 if list_len(list) == 0 {
-                    reovim_tv_list_unref(h.values, list);
+                    reovim_tv_list_unref(h.values(), list);
                     (*value).data.list = ptr::null_mut();
                     (*value).lock = 0;
                 } else if (*list).copy_id != copy_id {
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             return 1;
         }
         let h = &*host;
-        let copy_id = evaluator::reovim_get_copyID(h.evaluator);
+        let copy_id = evaluator::reovim_get_copyID(h.evaluator());
         if detach_shared(value, copy_id) {
             return 1;
         }
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             }
             return 1;
         }
-        let array = &*(*h.values).array;
+        let array = &*(*h.values()).array;
         let allocation = Host {
             mbyte: ptr::null(),
             malloc: array.alloc,
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                         continue;
                     }
                     let mut slot = data.slot;
-                    while (*slot).key.is_null() || (*slot).key == (*h.values).removed {
+                    while (*slot).key.is_null() || (*slot).key == (*h.values()).removed {
                         slot = slot.add(1);
                     }
                     let item = dict_slot_item(slot);

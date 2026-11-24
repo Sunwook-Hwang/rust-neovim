@@ -262,12 +262,8 @@ pub static reovim_value_host: ValueHost = ValueHost {
     format_float: reovim_value_format_float,
     num_errors: (&raw const NUM_ERRORS).cast(),
     str_errors: (&raw const STR_ERRORS).cast(),
-    bool_names: (&raw const encode_bool_var_names).cast(),
-    special_names: (&raw const encode_special_var_names).cast(),
     intern_error: c"E685: Internal error: %s".as_ptr().cast(),
     list_index_error: c"E684: List index out of range: %lld".as_ptr().cast(),
-    blob_index_error: c"E979: Blob index out of range: %lld".as_ptr().cast(),
-    compare_string: reovim_value_compare_string,
     lock: reovim_value_lock,
     mod_op: eexe_mod_op,
     breakcheck: crate::input::os::retired::fast_breakcheck,
@@ -278,43 +274,128 @@ pub static reovim_value_host: ValueHost = ValueHost {
     notify: entry_tv_dict_watcher_notify,
     readonly: reovim_value_readonly,
     translate_text: reovim_value_translate,
-    convert: reovim_value_convert,
     check_arg: reovim_value_check_arg,
-    invalid_blob: reovim_value_invalid_blob,
     empty: c"".as_ptr().cast(),
     gc_list: &raw mut GC_FIRST_LIST,
     gc_dict: &raw mut GC_FIRST_DICT,
     in_free: &raw const tv_in_free_unref_items,
     got_int: (&raw const crate::startup::globals_retired::got_int).cast(),
     removed: &raw const hash_removed,
-    equal_count: &raw mut reovim_value_equal_count,
-    equal_limit: &raw mut tv_equal_recurse_limit,
-    watcher_offset: 32,
-    no_free_count: 1073741823,
     lua_noref: LUA_NOREF,
     cstring: (-2isize) as usize,
     translate: (-1isize) as usize,
 };
 
+impl ValueHost {
+    #[inline(always)]
+    pub(crate) fn blob_index_error(&self) -> *const u8 {
+        c"E979: Blob index out of range: %lld".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn bool_names(&self) -> *const *const u8 {
+        (&raw const encode_bool_var_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn compare_string(&self) -> unsafe extern "C" fn(bool, *const u8, *const u8) -> i32 {
+        reovim_value_compare_string
+    }
+    #[inline(always)]
+    pub(crate) fn convert(
+        &self,
+    ) -> unsafe extern "C" fn(*const c_void, *const u8, *mut usize) -> *mut u8 {
+        reovim_value_convert
+    }
+    #[inline(always)]
+    pub(crate) fn equal_count(&self) -> *mut i32 {
+        &raw mut reovim_value_equal_count
+    }
+    #[inline(always)]
+    pub(crate) fn equal_limit(&self) -> *mut i32 {
+        &raw mut tv_equal_recurse_limit
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_blob(&self) -> unsafe extern "C" fn(i32) {
+        reovim_value_invalid_blob
+    }
+    #[inline(always)]
+    pub(crate) fn no_free_count(&self) -> i32 {
+        1073741823
+    }
+    #[inline(always)]
+    pub(crate) fn special_names(&self) -> *const *const u8 {
+        (&raw const encode_special_var_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn watcher_offset(&self) -> usize {
+        32
+    }
+}
+
 #[unsafe(no_mangle)]
-pub static reovim_value_control_host: ControlHost = ControlHost {
-    values: &raw const reovim_value_host,
-    depth: &raw mut reovim_value_lock_depth,
-    max_depth: 100,
-    nested_error: c"E743: Variable nested too deep for (un)lock"
-        .as_ptr()
-        .cast(),
-    invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
-    evaluator: &raw const expression::evaluator::vars::retired::reovim_evaluator_host,
-    user: &raw const expression::evaluator::userfunc::retired::reovim_user_function_host,
-    sort_info: &raw mut sortinfo,
-    compare_fail: 999,
-    sort_array: reovim_sort_array,
-    list_error: c"E686: Argument of %s must be a List".as_ptr().cast(),
-    empty_string: c"".as_ptr().cast(),
-    unchecked_buffer: (&raw mut reovim_value_unchecked_buffer).cast(),
-    checked_buffer: (&raw mut reovim_value_checked_buffer).cast(),
-};
+pub static reovim_value_control_host: ControlHost = ControlHost(0);
+
+impl ControlHost {
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        &raw const reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn depth(&self) -> *mut i32 {
+        &raw mut reovim_value_lock_depth
+    }
+    #[inline(always)]
+    pub(crate) fn max_depth(&self) -> i32 {
+        100
+    }
+    #[inline(always)]
+    pub(crate) fn nested_error(&self) -> *const u8 {
+        c"E743: Variable nested too deep for (un)lock"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        c"E474: Invalid argument".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
+        &raw const expression::evaluator::vars::retired::reovim_evaluator_host
+    }
+    #[inline(always)]
+    pub(crate) fn user(&self) -> *const expression::evaluator::userfunc::UserFunctionHost {
+        &raw const expression::evaluator::userfunc::retired::reovim_user_function_host
+    }
+    #[inline(always)]
+    pub(crate) fn sort_info(&self) -> *mut *mut SortInfo {
+        &raw mut sortinfo
+    }
+    #[inline(always)]
+    pub(crate) fn compare_fail(&self) -> i32 {
+        999
+    }
+    #[inline(always)]
+    pub(crate) fn sort_array(
+        &self,
+    ) -> unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback) {
+        reovim_sort_array
+    }
+    #[inline(always)]
+    pub(crate) fn list_error(&self) -> *const u8 {
+        c"E686: Argument of %s must be a List".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty_string(&self) -> *const u8 {
+        c"".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn unchecked_buffer(&self) -> *mut u8 {
+        (&raw mut reovim_value_unchecked_buffer).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn checked_buffer(&self) -> *mut u8 {
+        (&raw mut reovim_value_checked_buffer).cast()
+    }
+}
 
 macro_rules! val_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

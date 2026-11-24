@@ -20,33 +20,11 @@ pub struct LifecycleHost {
     pub primitive: *const ExceptionHost,
     pub caught: *mut *mut Exception,
     pub verbose: *const i64,
-    pub debug: *const i32,
     pub silent: *mut i32,
     pub no_wait: *mut i32,
-    pub scroll: *mut i32,
-    pub command_row: *mut i32,
-    pub message_row: *const i32,
-    pub verbose_file: *const *const u8,
-    pub io: *mut u8,
-    pub io_size: usize,
     pub suppress: *mut bool,
-    pub source_name: unsafe extern "C-unwind" fn() -> *mut u8,
-    pub source_line: unsafe extern "C" fn() -> i32,
-    pub stacktrace: unsafe extern "C-unwind" fn() -> *mut c_void,
-    pub list_ref: unsafe extern "C" fn(*mut c_void),
-    pub list_unref: unsafe extern "C-unwind" fn(*mut c_void),
-    pub set_string: unsafe extern "C-unwind" fn(i32, *const u8, isize),
-    pub set_list: unsafe extern "C-unwind" fn(*mut c_void),
-    pub format_point: unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8, i64) -> usize,
-    pub text: unsafe extern "C" fn(i32) -> *const u8,
-    pub emit: unsafe extern "C-unwind" fn(*const u8, *const u8),
-    pub puts: unsafe extern "C-unwind" fn(*const u8),
-    pub verbose_enter: unsafe extern "C-unwind" fn(),
-    pub verbose_leave: unsafe extern "C-unwind" fn(),
-    pub internal_error: unsafe extern "C-unwind" fn(*const u8),
     pub error: unsafe extern "C-unwind" fn(*const u8),
     pub do_throw: unsafe extern "C-unwind" fn(*mut c_void),
-    pub interrupt_throws: unsafe extern "C" fn() -> bool,
 }
 unsafe fn length(s: *const u8) -> usize {
     unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
@@ -58,40 +36,40 @@ unsafe fn copy_z(source: *const u8, dest: *mut u8) {
 }
 unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool, h: &LifecycleHost) {
     unsafe {
-        if *h.verbose < 13 && *h.debug <= 0 {
+        if *h.verbose() < 13 && *h.debug() <= 0 {
             return;
         }
-        let silent = *h.silent;
-        let allocation = (*h.primitive).allocation;
+        let silent = *h.silent();
+        let allocation = (*h.primitive()).allocation();
         let saved = if preserve_io {
-            reovim_xstrdup(h.io, allocation)
+            reovim_xstrdup(h.io(), allocation)
         } else {
             ptr::null_mut()
         };
-        if *h.debug > 0 {
-            *h.silent = 0;
+        if *h.debug() > 0 {
+            *h.silent() = 0;
         } else {
-            (h.verbose_enter)();
+            (h.verbose_enter())();
         }
-        *h.no_wait += 1;
-        if *h.debug > 0 || **h.verbose_file == 0 {
-            *h.scroll = 1;
+        *h.no_wait() += 1;
+        if *h.debug() > 0 || **h.verbose_file() == 0 {
+            *h.scroll() = 1;
         }
-        (h.emit)((h.text)(kind), (*ex).value);
-        (h.puts)(c"\n".as_ptr().cast());
-        if *h.debug > 0 || **h.verbose_file == 0 {
-            *h.command_row = *h.message_row;
+        (h.emit())((h.text())(kind), (*ex).value);
+        (h.puts())(c"\n".as_ptr().cast());
+        if *h.debug() > 0 || **h.verbose_file() == 0 {
+            *h.command_row() = *h.message_row();
         }
-        *h.no_wait -= 1;
-        if *h.debug > 0 {
-            *h.silent = silent;
+        *h.no_wait() -= 1;
+        if *h.debug() > 0 {
+            *h.silent() = silent;
         } else {
-            (h.verbose_leave)();
+            (h.verbose_leave())();
         }
         if preserve_io {
-            let n = length(saved).min(h.io_size - 1);
-            ptr::copy_nonoverlapping(saved, h.io, n);
-            *h.io.add(n) = 0;
+            let n = length(saved).min(h.io_size() - 1);
+            ptr::copy_nonoverlapping(saved, h.io(), n);
+            *h.io().add(n) = 0;
             ((*allocation).free)(saved.cast());
         }
     }
@@ -135,7 +113,7 @@ pub unsafe extern "C-unwind" fn reovim_get_exception_string(
             .as_ptr()
             .cast(),
             total,
-            (*h.primitive).allocation,
+            (*h.primitive()).allocation(),
         );
         let val = if command_length == 0 {
             result.add(4)
@@ -201,7 +179,7 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let p = &*h.primitive;
+        let p = &*h.primitive();
         let s = value.cast::<u8>();
         if kind == 0
             && *s == b'V'
@@ -209,21 +187,21 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
             && *s.add(2) == b'm'
             && matches!(*s.add(3), 0 | b':' | b'(')
         {
-            (h.error)((h.text)(5));
-            *p.current = ptr::null_mut();
+            (h.error())((h.text())(5));
+            *p.current() = ptr::null_mut();
             return 0;
         }
-        let ex = reovim_xmalloc(size_of::<Exception>(), p.allocation).cast::<Exception>();
+        let ex = reovim_xmalloc(size_of::<Exception>(), p.allocation()).cast::<Exception>();
         if kind == 1 {
             (*ex).messages = value.cast();
         }
         let mut owned = false;
         (*ex).value = reovim_get_exception_string(value, kind, command, &mut owned, h);
         if (*ex).value.is_null() && owned {
-            ((*p.allocation).free)(ex.cast());
-            *h.suppress = true;
-            (h.error)((h.text)(6));
-            *p.current = ptr::null_mut();
+            ((*p.allocation()).free)(ex.cast());
+            *h.suppress() = true;
+            (h.error())((h.text())(6));
+            *p.current() = ptr::null_mut();
             return 0;
         }
         (*ex).kind = kind;
@@ -233,16 +211,16 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
             (*entry).source = ptr::null_mut();
             (*ex).throw_line = (*entry).source_line;
         } else {
-            (*ex).throw_name = (h.source_name)();
+            (*ex).throw_name = (h.source_name())();
             if (*ex).throw_name.is_null() {
-                (*ex).throw_name = reovim_xstrdup(c"".as_ptr().cast(), p.allocation);
+                (*ex).throw_name = reovim_xstrdup(c"".as_ptr().cast(), p.allocation());
             }
-            (*ex).throw_line = (h.source_line)();
+            (*ex).throw_line = (h.source_line())();
         }
-        (*ex).stacktrace = (h.stacktrace)();
-        (h.list_ref)((*ex).stacktrace);
+        (*ex).stacktrace = (h.stacktrace())();
+        (h.list_ref())((*ex).stacktrace);
         report(ex, 0, false, h);
-        *p.current = ex.cast();
+        *p.current() = ex.cast();
         1
     }
 }
@@ -255,24 +233,24 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(
 ) {
     unsafe {
         let h = &*host;
-        let p = &*h.primitive;
-        if *p.current == ex.cast() {
-            *p.current = ptr::null_mut();
+        let p = &*h.primitive();
+        if *p.current() == ex.cast() {
+            *p.current() = ptr::null_mut();
         }
         if ex.is_null() {
-            (h.internal_error)(c"discard_exception()".as_ptr().cast());
+            (h.internal_error())(c"discard_exception()".as_ptr().cast());
             return;
         }
         report(ex, if finished { 1 } else { 2 }, true, h);
         if (*ex).kind != 2 {
-            ((*p.allocation).free)((*ex).value.cast());
+            ((*p.allocation()).free)((*ex).value.cast());
         }
         if (*ex).kind == 1 {
             reovim_free_msglist((*ex).messages, p);
         }
-        ((*p.allocation).free)((*ex).throw_name.cast());
-        (h.list_unref)((*ex).stacktrace);
-        ((*p.allocation).free)(ex.cast());
+        ((*p.allocation()).free)((*ex).throw_name.cast());
+        (h.list_unref())((*ex).stacktrace);
+        ((*p.allocation()).free)(ex.cast());
     }
 }
 /// # Safety
@@ -280,27 +258,27 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(
 pub unsafe extern "C-unwind" fn reovim_discard_current_exception(host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
-        let p = &*h.primitive;
-        if !(*p.current).is_null() {
-            reovim_discard_exception((*p.current).cast(), false, h);
+        let p = &*h.primitive();
+        if !(*p.current()).is_null() {
+            reovim_discard_exception((*p.current()).cast(), false, h);
         }
-        *p.thrown = false;
-        *p.rethrow = false;
+        *p.thrown() = false;
+        *p.rethrow() = false;
     }
 }
 unsafe fn throwpoint(ex: *mut Exception, h: &LifecycleHost) {
     unsafe {
         if *(*ex).throw_name != 0 {
-            let n = (h.format_point)(
-                h.io,
-                h.io_size,
-                (h.text)(if (*ex).throw_line != 0 { 3 } else { 4 }),
+            let n = (h.format_point())(
+                h.io(),
+                h.io_size(),
+                (h.text())(if (*ex).throw_line != 0 { 3 } else { 4 }),
                 (*ex).throw_name,
                 i64::from((*ex).throw_line),
             );
-            (h.set_string)(1, h.io, n as isize);
+            (h.set_string())(1, h.io(), n as isize);
         } else {
-            (h.set_string)(1, ptr::null(), -1);
+            (h.set_string())(1, ptr::null(), -1);
         }
     }
 }
@@ -312,10 +290,10 @@ pub unsafe extern "C-unwind" fn reovim_catch_exception(
 ) {
     unsafe {
         let h = &*host;
-        (*ex).caught = *h.caught;
-        *h.caught = ex;
-        (h.set_string)(0, (*ex).value, -1);
-        (h.set_list)((*ex).stacktrace);
+        (*ex).caught = *h.caught();
+        *h.caught() = ex;
+        (h.set_string())(0, (*ex).value, -1);
+        (h.set_list())((*ex).stacktrace);
         throwpoint(ex, h);
         report(ex, 7, false, h);
     }
@@ -328,18 +306,18 @@ pub unsafe extern "C-unwind" fn reovim_finish_exception(
 ) {
     unsafe {
         let h = &*host;
-        if ex != *h.caught {
-            (h.internal_error)(c"finish_exception()".as_ptr().cast());
+        if ex != *h.caught() {
+            (h.internal_error())(c"finish_exception()".as_ptr().cast());
         }
-        *h.caught = (**h.caught).caught;
-        if !(*h.caught).is_null() {
-            (h.set_string)(0, (**h.caught).value, -1);
-            (h.set_list)((**h.caught).stacktrace);
-            throwpoint(*h.caught, h);
+        *h.caught() = (**h.caught()).caught;
+        if !(*h.caught()).is_null() {
+            (h.set_string())(0, (**h.caught()).value, -1);
+            (h.set_list())((**h.caught()).stacktrace);
+            throwpoint(*h.caught(), h);
         } else {
-            (h.set_string)(0, ptr::null(), -1);
-            (h.set_string)(1, ptr::null(), -1);
-            (h.set_list)(ptr::null_mut());
+            (h.set_string())(0, ptr::null(), -1);
+            (h.set_string())(1, ptr::null(), -1);
+            (h.set_list())(ptr::null_mut());
         }
         reovim_discard_exception(ex, true, h);
     }
@@ -353,22 +331,22 @@ pub unsafe extern "C-unwind" fn reovim_do_errthrow(
 ) {
     unsafe {
         let h = &*host;
-        let p = &*h.primitive;
-        if *p.cause_abort {
-            *p.cause_abort = false;
-            *p.force_abort = true;
+        let p = &*h.primitive();
+        if *p.cause_abort() {
+            *p.cause_abort() = false;
+            *p.force_abort() = true;
         }
-        if (*p.messages).is_null() || (**p.messages).is_null() {
+        if (*p.messages()).is_null() || (**p.messages()).is_null() {
             return;
         }
-        if reovim_throw_exception((**p.messages).cast(), 1, command, h) == 0 {
-            reovim_free_msglist(**p.messages, p);
+        if reovim_throw_exception((**p.messages()).cast(), 1, command, h) == 0 {
+            reovim_free_msglist(**p.messages(), p);
         } else if !stack.is_null() {
-            (h.do_throw)(stack);
+            (h.do_throw())(stack);
         } else {
-            *p.rethrow = true;
+            *p.rethrow() = true;
         }
-        **p.messages = ptr::null_mut();
+        **p.messages() = ptr::null_mut();
     }
 }
 /// # Safety
@@ -379,18 +357,18 @@ pub unsafe extern "C-unwind" fn reovim_do_intthrow(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let p = &*h.primitive;
-        if !*p.interrupted || (*p.try_level == 0 && !*p.thrown) {
+        let p = &*h.primitive();
+        if !*p.interrupted() || (*p.try_level() == 0 && !*p.thrown()) {
             return false;
         }
-        if !(h.interrupt_throws)() {
-            if *p.thrown {
+        if !(h.interrupt_throws())() {
+            if *p.thrown() {
                 reovim_discard_current_exception(h);
             }
             return true;
         }
-        if *p.thrown {
-            if (*(*p.current).cast::<Exception>()).kind == 2 {
+        if *p.thrown() {
+            if (*(*p.current()).cast::<Exception>()).kind == 2 {
                 return false;
             }
             reovim_discard_current_exception(h);
@@ -402,46 +380,11 @@ pub unsafe extern "C-unwind" fn reovim_do_intthrow(
             h,
         ) != 0
         {
-            (h.do_throw)(stack);
+            (h.do_throw())(stack);
         }
         true
     }
 }
-crate::foundations::layout!(
-    reovim_ex_lifecycle_host_layout,
-    LifecycleHost {
-        primitive,
-        caught,
-        verbose,
-        debug,
-        silent,
-        no_wait,
-        scroll,
-        command_row,
-        message_row,
-        verbose_file,
-        io,
-        io_size,
-        suppress,
-        source_name,
-        source_line,
-        stacktrace,
-        list_ref,
-        list_unref,
-        set_string,
-        set_list,
-        format_point,
-        text,
-        emit,
-        puts,
-        verbose_enter,
-        verbose_leave,
-        internal_error,
-        error,
-        do_throw,
-        interrupt_throws
-    }
-);
 crate::foundations::layout!(
     reovim_ex_exception_layout,
     Exception {

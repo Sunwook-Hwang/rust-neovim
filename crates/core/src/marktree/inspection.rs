@@ -211,7 +211,7 @@ pub unsafe fn mt_recurse_nodes(node: *mut Node, checked: *mut Map, host: &TreeHo
             let data = if (*vector).items == ptr::addr_of_mut!((*vector).inline).cast() {
                 let p = allocation::reovim_xmalloc(
                     (*vector).size * mem::size_of::<u64>(),
-                    host.allocation,
+                    host.allocation(),
                 )
                 .cast::<u64>();
                 ptr::copy_nonoverlapping((*vector).items, p, (*vector).size);
@@ -231,7 +231,7 @@ pub unsafe fn mt_recurse_nodes(node: *mut Node, checked: *mut Map, host: &TreeHo
                 ptr::addr_of!(empty).cast(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                host.arrays,
+                host.arrays(),
             );
             *value.cast::<*mut u64>() = data;
             init_intersection(vector);
@@ -259,7 +259,7 @@ pub unsafe fn mt_recurse_nodes_compare(
             u32::from(size == 8),
             size,
             ptr::null_mut(),
-            host.arrays,
+            host.arrays(),
         );
         let reference = if slot.is_null() {
             ptr::null_mut()
@@ -323,9 +323,9 @@ pub unsafe fn marktree_check_intersections(tree: *mut Tree, host: &TreeHost) -> 
         }
         let status = mt_recurse_nodes_compare((*tree).root, &mut checked, host);
         for i in 0..checked.set.hash.keys as usize {
-            ((*host.arrays).free)((*checked.values.cast::<*mut u64>().add(i)).cast());
+            ((*host.arrays()).free)((*checked.values.cast::<*mut u64>().add(i)).cast());
         }
-        maps::reovim_map_destroy(&mut checked, host.arrays);
+        maps::reovim_map_destroy(&mut checked, host.arrays());
         status
     }
 }
@@ -347,7 +347,7 @@ impl Write for TextBuffer {
 }
 unsafe fn append(ga: *mut GArray, text: &[u8], host: &TreeHost) {
     unsafe {
-        garray::reovim_ga_concat_len(host.arrays, ga, text.as_ptr(), text.len());
+        garray::reovim_ga_concat_len(host.arrays(), ga, text.as_ptr(), text.len());
     }
 }
 unsafe fn formatted(ga: *mut GArray, args: fmt::Arguments<'_>, host: &TreeHost) {
@@ -512,7 +512,7 @@ pub unsafe fn mt_inspect_dotfile_node(
 pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool, host: &TreeHost) -> ApiString {
     unsafe {
         let mut ga: GArray = mem::zeroed();
-        garray::reovim_ga_init(host.arrays, &mut ga, 1, 80);
+        garray::reovim_ga_init(host.arrays(), &mut ga, 1, 80);
         if !(*tree).root.is_null() {
             if dot {
                 append(&mut ga, b"digraph D {\n\n", host);

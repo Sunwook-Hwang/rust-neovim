@@ -11,10 +11,6 @@ use core::{
 #[repr(C)]
 pub struct PendingHost {
     pub lifecycle: *const LifecycleHost,
-    pub interrupt_message: unsafe extern "C" fn() -> *const u8,
-    pub errors_throw: unsafe extern "C" fn() -> bool,
-    pub return_command: unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8,
-    pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8),
 }
 unsafe fn length(s: *const u8) -> usize {
     unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
@@ -31,30 +27,30 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let life = &*h.lifecycle;
-        let p = &*life.primitive;
-        if *life.suppress {
+        let life = &*h.lifecycle();
+        let p = &*life.primitive();
+        if *life.suppress() {
             return false;
         }
         if *p.errors == 0 {
-            *p.cause_abort = *p.force_abort;
+            *p.cause_abort() = *p.force_abort;
             *p.force_abort = false;
         }
-        if ((*p.try_level == 0 && !*p.cause_abort) || *p.silent != 0) && !*p.thrown {
+        if ((*p.try_level == 0 && !*p.cause_abort()) || *p.silent != 0) && !*p.thrown {
             return false;
         }
-        if message == (h.interrupt_message)() {
+        if message == (h.interrupt_message())() {
             *ignore = true;
             return true;
         }
-        *p.cause_abort = true;
+        *p.cause_abort() = true;
         if *p.thrown {
             if (*(*p.current).cast::<Exception>()).kind == 2 {
                 *p.interrupted.cast_mut() = false;
             }
             reovim_discard_current_exception(life);
         }
-        if !(h.errors_throw)() {
+        if !(h.errors_throw())() {
             return false;
         }
         if !(*p.messages).is_null() {
@@ -66,7 +62,7 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
                     (**list).message = reovim_xrealloc(
                         (**list).message.cast(),
                         old_length + added + 1,
-                        p.allocation,
+                        p.allocation(),
                     )
                     .cast();
                     ptr::copy_nonoverlapping(message, (**list).message.add(old_length), added + 1);
@@ -75,8 +71,8 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
                 }
                 list = ptr::addr_of_mut!((**list).next);
             }
-            let entry = reovim_xmalloc(size_of::<Message>(), p.allocation).cast::<Message>();
-            (*entry).message = reovim_xstrdup(message, p.allocation);
+            let entry = reovim_xmalloc(size_of::<Message>(), p.allocation()).cast::<Message>();
+            (*entry).message = reovim_xstrdup(message, p.allocation());
             (*entry).multiline = multiline;
             (*entry).next = ptr::null_mut();
             (*entry).throw_message = ptr::null_mut();
@@ -100,8 +96,8 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
                     text
                 };
             }
-            (*entry).source = (life.source_name)();
-            (*entry).source_line = (life.source_line)();
+            (*entry).source = (life.source_name())();
+            (*entry).source_line = (life.source_line())();
         }
         true
     }
@@ -116,10 +112,10 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
 ) {
     unsafe {
         let h = &*host;
-        let life = &*h.lifecycle;
-        let p = &*life.primitive;
+        let life = &*h.lifecycle();
+        let p = &*life.primitive();
         assert!(!value.is_null() || pending & 4 == 0);
-        let mut message = (life.text)(match action {
+        let mut message = (life.text())(match action {
             0 => 8,
             1 => 9,
             _ => 10,
@@ -129,13 +125,13 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
             16 => c":continue".as_ptr().cast(),
             8 => c":break".as_ptr().cast(),
             32 => c":finish".as_ptr().cast(),
-            24 => (h.return_command)(value).cast_const(),
+            24 => (h.return_command())(value).cast_const(),
             _ => {
                 if pending & 4 != 0 {
-                    (h.format)(life.io, life.io_size, message, (life.text)(11));
-                    let n = length(life.io);
-                    message = reovim_xmalloc(n + 5, p.allocation).cast();
-                    ptr::copy_nonoverlapping(life.io, message.cast_mut(), n);
+                    (h.format())(life.io(), life.io_size(), message, (life.text())(11));
+                    let n = length(life.io());
+                    message = reovim_xmalloc(n + 5, p.allocation()).cast();
+                    ptr::copy_nonoverlapping(life.io(), message.cast_mut(), n);
                     ptr::copy_nonoverlapping(
                         c": %s".as_ptr().cast::<u8>(),
                         message.cast_mut().add(n),
@@ -143,7 +139,7 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
                     );
                     (*value.cast::<Exception>()).value.cast_const()
                 } else {
-                    (life.text)(if pending & 3 == 3 {
+                    (life.text())(if pending & 3 == 3 {
                         12
                     } else if pending & 1 != 0 {
                         13
@@ -153,37 +149,37 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
                 }
             }
         };
-        let saved = *life.silent;
-        if *life.debug > 0 {
-            *life.silent = 0;
+        let saved = *life.silent();
+        if *life.debug() > 0 {
+            *life.silent() = 0;
         }
-        *life.no_wait += 1;
-        *life.scroll = 1;
-        (life.emit)(message, text);
-        (life.puts)(c"\n".as_ptr().cast());
-        *life.command_row = *life.message_row;
-        *life.no_wait -= 1;
-        if *life.debug > 0 {
-            *life.silent = saved;
+        *life.no_wait() += 1;
+        *life.scroll() = 1;
+        (life.emit())(message, text);
+        (life.puts())(c"\n".as_ptr().cast());
+        *life.command_row() = *life.message_row();
+        *life.no_wait() -= 1;
+        if *life.debug() > 0 {
+            *life.silent() = saved;
         }
         if pending == 24 {
-            ((*p.allocation).free)(text.cast_mut().cast());
+            ((*p.allocation()).free)(text.cast_mut().cast());
         } else if pending & 4 != 0 {
-            ((*p.allocation).free)(message.cast_mut().cast());
+            ((*p.allocation()).free)(message.cast_mut().cast());
         }
     }
 }
 unsafe fn report_action(action: i32, pending: i32, value: *mut c_void, host: *const PendingHost) {
     unsafe {
         let h = &*host;
-        let life = &*h.lifecycle;
-        if *life.verbose >= 14 || *life.debug > 0 {
-            if *life.debug <= 0 {
-                (life.verbose_enter)();
+        let life = &*h.lifecycle();
+        if *life.verbose() >= 14 || *life.debug() > 0 {
+            if *life.debug() <= 0 {
+                (life.verbose_enter())();
             }
             reovim_report_pending(action, pending, value, h);
-            if *life.debug <= 0 {
-                (life.verbose_leave)();
+            if *life.debug() <= 0 {
+                (life.verbose_leave())();
             }
         }
     }
@@ -206,13 +202,3 @@ macro_rules! report_export {
 report_export!(reovim_report_make_pending, 0);
 report_export!(reovim_report_resume_pending, 1);
 report_export!(reovim_report_discard_pending, 2);
-crate::foundations::layout!(
-    reovim_ex_pending_host_layout,
-    PendingHost {
-        lifecycle,
-        interrupt_message,
-        errors_throw,
-        return_command,
-        format
-    }
-);

@@ -1,7 +1,7 @@
 //! Try/catch/finally state transitions compose the existing exception kernels.
 use super::{
     cleanup::{reovim_cleanup_conditionals, reovim_do_throw},
-    commands::{CommandHost, error, field, reovim_ex_break, reovim_ex_continue, stack},
+    commands::{error, field, reovim_ex_break, reovim_ex_continue, stack},
     lifecycle::{
         Exception, reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow,
     },
@@ -9,30 +9,16 @@ use super::{
     reovim_discard_pending_return, reovim_get_end_emsg, reovim_rewind_conditionals,
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct TryHost {
-    pub commands: *const CommandHost,
-    pub next_offset: usize,
-    pub cpoptions: *mut *mut u8,
-    pub empty_option: *mut u8,
-    pub errors_off: *mut i32,
-    pub next_command: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub skip_pattern: unsafe extern "C-unwind" fn(*mut u8, i32, i32) -> *mut u8,
-    pub compile: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut c_void,
-    pub matches: unsafe extern "C-unwind" fn(*mut *mut c_void, *mut u8) -> bool,
-    pub free_pattern: unsafe extern "C" fn(*mut c_void),
-    pub diagnostic: unsafe extern "C-unwind" fn(i32, *mut u8),
-    pub return_value: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void),
-    pub finish: unsafe extern "C-unwind" fn(*mut c_void),
-}
+#[repr(transparent)]
+pub struct TryHost(pub u8);
 /// # Safety
 /// Native Ex arguments, state and regex callbacks must obey ex_catch's contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const TryHost) {
     unsafe {
         let h = &*host;
-        let c = &*h.commands;
+        let c = &*h.commands();
         let s = stack(e, c);
-        let life = &*(*(*c.cleanup).pending).lifecycle;
+        let life = &*(*(*c.cleanup()).pending()).lifecycle();
         let p = &*life.primitive;
         let mut index = 0;
         let mut give_up = false;
@@ -65,14 +51,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
         let argument = *field::<*mut u8>(e, 0, c);
         let pattern;
         let end;
-        let next = e.cast::<u8>().add(h.next_offset).cast::<*mut u8>();
+        let next = e.cast::<u8>().add(h.next_offset()).cast::<*mut u8>();
         if crate::completion::user::reovim_ends_excmd(i32::from(*argument as i8)) != 0 {
             pattern = c".*".as_ptr().cast_mut().cast::<u8>();
             end = ptr::null_mut();
-            *next = (h.next_command)(*field(e, 0, c));
+            *next = (h.next_command())(*field(e, 0, c));
         } else {
             pattern = argument.add(1);
-            end = (h.skip_pattern)(pattern, i32::from(*argument as i8), 1);
+            end = (h.skip_pattern())(pattern, i32::from(*argument as i8), 1);
             if end.is_null() {
                 give_up = true;
             }
@@ -92,34 +78,34 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
                         after = after.add(1);
                     }
                     if crate::completion::user::reovim_ends_excmd(i32::from(*after as i8)) == 0 {
-                        (h.diagnostic)(0, end);
+                        (h.diagnostic())(0, end);
                         return;
                     }
                 }
-                if !(c.debug)(e) || !reovim_do_intthrow(s.cast(), life) {
+                if !(c.debug())(e) || !reovim_do_intthrow(s.cast(), life) {
                     let mut saved = 0;
                     if !end.is_null() {
                         saved = *end;
                         *end = 0;
                     }
-                    let saved_cpo = *h.cpoptions;
-                    *h.cpoptions = h.empty_option;
-                    *h.errors_off += 1;
-                    let mut program = (h.compile)(pattern, 3);
-                    *h.errors_off -= 1;
+                    let saved_cpo = *h.cpoptions();
+                    *h.cpoptions() = h.empty_option();
+                    *h.errors_off() += 1;
+                    let mut program = (h.compile())(pattern, 3);
+                    *h.errors_off() -= 1;
                     if !end.is_null() {
                         *end = saved;
                     }
-                    *h.cpoptions = saved_cpo;
+                    *h.cpoptions() = saved_cpo;
                     if program.is_null() {
-                        (h.diagnostic)(1, pattern);
+                        (h.diagnostic())(1, pattern);
                     } else {
                         let interrupted = *p.interrupted;
                         *p.interrupted.cast_mut() = false;
                         caught =
-                            (h.matches)(&mut program, (*(*p.current).cast::<Exception>()).value);
+                            (h.matches())(&mut program, (*(*p.current).cast::<Exception>()).value);
                         *p.interrupted.cast_mut() |= interrupted;
-                        (h.free_pattern)(program);
+                        (h.free_pattern())(program);
                     }
                 }
             }
@@ -130,14 +116,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
                 *p.thrown = false;
                 reovim_catch_exception((*s).values[index as usize].cast(), life);
                 if (*s).values[(*s).index as usize] != *p.current {
-                    (life.internal_error)(c"ex_catch()".as_ptr().cast());
+                    (life.internal_error())(c"ex_catch()".as_ptr().cast());
                 }
             } else {
-                reovim_cleanup_conditionals(s, 256, 1, c.cleanup);
+                reovim_cleanup_conditionals(s, 256, 1, c.cleanup());
             }
         }
         if !end.is_null() {
-            *next = (h.next_command)(end);
+            *next = (h.next_command())(end);
         }
     }
 }
@@ -146,9 +132,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
 pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const TryHost) {
     unsafe {
         let h = &*host;
-        let c = &*h.commands;
+        let c = &*h.commands();
         let s = stack(e, c);
-        let pending_host = &*(*c.cleanup).pending;
+        let pending_host = &*(*c.cleanup()).pending();
         let life = &*pending_host.lifecycle;
         let p = &*life.primitive;
         let mut index = (*s).index;
@@ -170,10 +156,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
         }
         reovim_rewind_conditionals(s.cast(), index, 24, ptr::addr_of_mut!((*s).loop_level), p);
         if (*s).flags[(*s).index as usize] & 1 != 0 {
-            if (c.debug)(e) {
+            if (c.debug())(e) {
                 reovim_do_intthrow(s.cast(), life);
             }
-            reovim_cleanup_conditionals(s, 256, 0, c.cleanup);
+            reovim_cleanup_conditionals(s, 256, 0, c.cleanup());
             if pending == 1 || *p.errors != 0 || *p.interrupted || *p.thrown {
                 if (*s).pending[(*s).index as usize] == 24 {
                     reovim_report_discard_pending(
@@ -184,7 +170,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
                     reovim_discard_pending_return((*s).values[(*s).index as usize].cast(), p);
                 }
                 if pending == 1 && *p.errors == 0 {
-                    pending |= if (pending_host.errors_throw)() { 4 } else { 0 };
+                    pending |= if (pending_host.errors_throw())() {
+                        4
+                    } else {
+                        0
+                    };
                 } else {
                     pending |= if *p.thrown { 4 } else { 0 };
                 }
@@ -192,7 +182,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
                 pending |= if *p.interrupted { 2 } else { 0 };
                 (*s).pending[(*s).index as usize] = pending;
                 if *p.thrown && (*s).values[(*s).index as usize] != *p.current {
-                    (life.internal_error)(c"ex_finally()".as_ptr().cast());
+                    (life.internal_error())(c"ex_finally()".as_ptr().cast());
                 }
             }
             (*s).loop_flags |= 8;
@@ -204,9 +194,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
 pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const TryHost) {
     unsafe {
         let h = &*host;
-        let c = &*h.commands;
+        let c = &*h.commands();
         let s = stack(e, c);
-        let pending_host = &*(*c.cleanup).pending;
+        let pending_host = &*(*c.cleanup()).pending();
         let life = &*pending_host.lifecycle;
         let p = &*life.primitive;
         let mut index = (*s).index;
@@ -245,7 +235,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
             || (!skipped
                 && (*s).flags[index as usize] & 512 == 0
                 && (*s).pending[index as usize] == 0))
-            && (c.debug)(e)
+            && (c.debug())(e)
             && *p.interrupted
         {
             skipped = true;
@@ -261,7 +251,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
                 *p.current = (*s).values[index as usize];
             }
         }
-        reovim_cleanup_conditionals(s, 256 | 16384, 1, c.cleanup);
+        reovim_cleanup_conditionals(s, 256 | 16384, 1, c.cleanup());
         if (*s).index >= 0 && (*s).flags[(*s).index as usize] & 256 != 0 {
             (*s).index -= 1;
         }
@@ -280,10 +270,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
             );
             match pending {
                 0 => {}
-                16 => reovim_ex_continue(e, h.commands),
-                8 => reovim_ex_break(e, h.commands),
-                24 => (h.return_value)(e, value),
-                32 => (h.finish)(e),
+                16 => reovim_ex_continue(e, h.commands()),
+                8 => reovim_ex_break(e, h.commands()),
+                24 => (h.return_value())(e, value),
+                32 => (h.finish())(e),
                 _ => {
                     if pending & 1 != 0 {
                         *p.errors = 1;
@@ -298,25 +288,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
             }
         }
         if rethrow {
-            reovim_do_throw(s, c.cleanup);
+            reovim_do_throw(s, c.cleanup());
         }
     }
 }
-crate::foundations::layout!(
-    reovim_ex_try_host_layout,
-    TryHost {
-        commands,
-        next_offset,
-        cpoptions,
-        empty_option,
-        errors_off,
-        next_command,
-        skip_pattern,
-        compile,
-        matches,
-        free_pattern,
-        diagnostic,
-        return_value,
-        finish
-    }
-);

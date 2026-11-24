@@ -5,29 +5,14 @@
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
 use super::*;
-use crate::decoration_provider::{
-    SyncWrap, curbuf, curbuf_splice_pending, reovim_decoration_host,
-    reovim_decoration_lifecycle_host, reovim_marktree_host,
-};
-use crate::storage::{
-    memline::native::REOVIM_MEMLINE_HOST, undo::retired::reovim_storage_undo_host,
-    updates::reovim_storage_update_host,
-};
+use crate::decoration_provider::{SyncWrap, reovim_decoration_host, reovim_marktree_host};
 
 #[unsafe(export_name = "reovim_extmark_host")]
 pub static REOVIM_EXTMARK_HOST: SyncWrap<Host> = SyncWrap(Host {
     tree: (&raw const reovim_marktree_host).cast(),
     decoration: (&raw const reovim_decoration_host).cast(),
-    memline: &raw const REOVIM_MEMLINE_HOST.0,
-    undo: &raw const reovim_storage_undo_host,
-    current: &raw mut curbuf,
-    splice_pending: (&raw const curbuf_splice_pending).cast(),
     // offsetof(buf_T, b_extmark_ns)
     namespace: 12600,
-    // sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)
-    sign_count_len: 9,
-    lifecycle: (&raw const reovim_decoration_lifecycle_host).cast(),
-    updates: &raw const reovim_storage_update_host,
 });
 const H: *const Host = &raw const REOVIM_EXTMARK_HOST.0;
 

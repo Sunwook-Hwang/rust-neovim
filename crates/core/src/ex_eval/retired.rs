@@ -1,6 +1,8 @@
 //! Retired `ex_eval.c` (REOVIM_RUST_CORE): its 34 C entry points, 6 host tables,
 //! `cause_abort` state, offset/id arrays, and static C callbacks now live here.
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
+use crate::value::Value;
+use crate::value::expression::evaluator::EvalArg;
 
 use super::{
     ExceptionHost, ExceptionState, Message,
@@ -415,16 +417,9 @@ pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost {
     try_level: (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>(),
     errors: (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>(),
     force_abort: (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>(),
-    cause_abort: &raw mut cause_abort,
     interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
     silent: (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>(),
     messages: (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut Message>(),
-    allocation: &raw const reovim_allocation_host,
-    values: &raw const reovim_value_host,
-    handle_throw: reovim_exception_handle_throw,
-    stack_offsets: (&raw const reovim_exception_stack_offsets).cast(),
-    free_for: reovim_exception_free_for,
-    end_error: reovim_exception_end_error,
 };
 
 #[unsafe(no_mangle)]
@@ -432,91 +427,431 @@ pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost {
     primitive: &raw const reovim_ex_exception_host,
     caught: (&raw mut crate::startup::globals_retired::caught_stack).cast::<*mut Exception>(),
     verbose: (&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
-    debug: (&raw const crate::startup::globals_retired::debug_break_level).cast::<i32>(),
     silent: (&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>(),
     no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>(),
-    scroll: (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>(),
-    command_row: (&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>(),
-    message_row: (&raw const crate::startup::globals_retired::msg_row).cast::<i32>(),
-    verbose_file: &raw const p_vfile,
-    io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
-    io_size: IOSIZE,
     suppress: (&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>(),
-    source_name: reovim_exception_source,
-    source_line: reovim_exception_source_line,
-    stacktrace: reovim_exception_trace,
-    list_ref: reovim_exception_list_ref,
-    list_unref: reovim_exception_list_unref,
-    set_string: reovim_exception_set_string,
-    set_list: reovim_exception_set_list,
-    format_point: reovim_exception_format_point,
-    text: reovim_exception_text,
-    emit: reovim_exception_emit,
-    puts: reovim_exception_puts,
-    verbose_enter: reovim_exception_verbose_enter,
-    verbose_leave: reovim_exception_verbose_leave,
-    internal_error: reovim_exception_internal_error,
     error: reovim_exception_error,
     do_throw: reovim_exception_do_throw,
-    interrupt_throws: reovim_exception_interrupt_throws,
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_ex_pending_host: PendingHost = PendingHost {
     lifecycle: &raw const reovim_ex_lifecycle_host,
-    interrupt_message: reovim_pending_interrupt,
-    errors_throw: reovim_pending_errors_throw,
-    return_command: reovim_pending_return_command,
-    format: reovim_pending_format,
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_ex_cleanup_host: CleanupHost = CleanupHost {
     pending: &raw const reovim_ex_pending_host,
-    policy_checks: 0,
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_ex_command_host: CommandHost = CommandHost {
-    cleanup: &raw const reovim_ex_cleanup_host,
-    evaluator: &raw const reovim_evaluator_host,
-    iteration: &raw const reovim_iteration_host,
-    values: &raw const reovim_value_control_host,
-    bool_eval: crate::value::expression::evaluator::reovim_eval_to_bool,
-    fill: crate::value::expression::evaluator::reovim_fill_evalarg_from_eap,
-    clear: crate::value::expression::evaluator::reovim_clear_evalarg,
-    eval: crate::value::expression::evaluator::reovim_eval0,
-    string: crate::value::expression::evaluator::reovim_eval_to_string_skip,
-    for_eval: crate::value::expression::evaluator::iteration::reovim_iteration_eval,
-    for_next: crate::value::expression::evaluator::iteration::reovim_iteration_next,
-    for_free: crate::value::expression::evaluator::iteration::reovim_iteration_free,
-    value_clear: crate::value::control::clear::reovim_value_clear_full,
-    offsets: (&raw const reovim_ex_command_offsets).cast(),
-    ids: (&raw const reovim_ex_command_ids).cast(),
-    did_endif: (&raw mut crate::startup::globals_retired::did_endif).cast::<bool>(),
-    debug: reovim_ex_command_debug,
-    text: reovim_ex_command_text,
-    ends: crate::completion::user::reovim_ends_excmd,
-    expression_error: reovim_ex_command_expression_error,
-    endfunction_error: reovim_ex_command_endfunction,
-};
+pub static reovim_ex_command_host: CommandHost = CommandHost(0);
 
 #[unsafe(no_mangle)]
-pub static reovim_ex_try_host: TryHost = TryHost {
-    commands: &raw const reovim_ex_command_host,
-    next_offset: EXARG_NEXTCMD_OFFSET,
-    cpoptions: (&raw mut crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
-    empty_option: (&raw mut crate::startup::globals_retired::empty_string_option).cast::<u8>(),
-    errors_off: (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>(),
-    next_command: crate::command::arguments::reovim_cmd_find_nextcmd,
-    skip_pattern: reovim_ex_try_skip_pattern,
-    compile: reovim_ex_try_compile,
-    matches: reovim_ex_try_matches,
-    free_pattern: reovim_ex_try_free,
-    diagnostic: reovim_ex_try_diagnostic,
-    return_value: reovim_ex_try_return,
-    finish: reovim_ex_try_finish,
-};
+pub static reovim_ex_try_host: TryHost = TryHost(0);
+
+impl ExceptionHost {
+    #[inline(always)]
+    pub(crate) fn current(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn thrown(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn rethrow(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_rethrow).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn try_level(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn errors(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn force_abort(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn cause_abort(&self) -> *mut bool {
+        &raw mut cause_abort
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn silent(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn messages(&self) -> *mut *mut *mut Message {
+        (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut Message>()
+    }
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        &raw const reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn handle_throw(&self) -> unsafe extern "C-unwind" fn() {
+        reovim_exception_handle_throw
+    }
+    #[inline(always)]
+    pub(crate) fn stack_offsets(&self) -> *const usize {
+        (&raw const reovim_exception_stack_offsets).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn free_for(&self) -> unsafe extern "C-unwind" fn(*mut c_void) {
+        reovim_exception_free_for
+    }
+    #[inline(always)]
+    pub(crate) fn end_error(&self) -> unsafe extern "C" fn(i32) -> *const u8 {
+        reovim_exception_end_error
+    }
+}
+
+impl LifecycleHost {
+    #[inline(always)]
+    pub(crate) fn primitive(&self) -> *const ExceptionHost {
+        &raw const reovim_ex_exception_host
+    }
+    #[inline(always)]
+    pub(crate) fn caught(&self) -> *mut *mut Exception {
+        (&raw mut crate::startup::globals_retired::caught_stack).cast::<*mut Exception>()
+    }
+    #[inline(always)]
+    pub(crate) fn verbose(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_verbose).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn debug(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::debug_break_level).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn silent(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn no_wait(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn scroll(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn command_row(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn message_row(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::msg_row).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_file(&self) -> *const *const u8 {
+        &raw const p_vfile
+    }
+    #[inline(always)]
+    pub(crate) fn io(&self) -> *mut u8 {
+        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn io_size(&self) -> usize {
+        IOSIZE
+    }
+    #[inline(always)]
+    pub(crate) fn suppress(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn source_name(&self) -> unsafe extern "C-unwind" fn() -> *mut u8 {
+        reovim_exception_source
+    }
+    #[inline(always)]
+    pub(crate) fn source_line(&self) -> unsafe extern "C" fn() -> i32 {
+        reovim_exception_source_line
+    }
+    #[inline(always)]
+    pub(crate) fn stacktrace(&self) -> unsafe extern "C-unwind" fn() -> *mut c_void {
+        reovim_exception_trace
+    }
+    #[inline(always)]
+    pub(crate) fn list_ref(&self) -> unsafe extern "C" fn(*mut c_void) {
+        reovim_exception_list_ref
+    }
+    #[inline(always)]
+    pub(crate) fn list_unref(&self) -> unsafe extern "C-unwind" fn(*mut c_void) {
+        reovim_exception_list_unref
+    }
+    #[inline(always)]
+    pub(crate) fn set_string(&self) -> unsafe extern "C-unwind" fn(i32, *const u8, isize) {
+        reovim_exception_set_string
+    }
+    #[inline(always)]
+    pub(crate) fn set_list(&self) -> unsafe extern "C-unwind" fn(*mut c_void) {
+        reovim_exception_set_list
+    }
+    #[inline(always)]
+    pub(crate) fn format_point(
+        &self,
+    ) -> unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8, i64) -> usize {
+        reovim_exception_format_point
+    }
+    #[inline(always)]
+    pub(crate) fn text(&self) -> unsafe extern "C" fn(i32) -> *const u8 {
+        reovim_exception_text
+    }
+    #[inline(always)]
+    pub(crate) fn emit(&self) -> unsafe extern "C-unwind" fn(*const u8, *const u8) {
+        reovim_exception_emit
+    }
+    #[inline(always)]
+    pub(crate) fn puts(&self) -> unsafe extern "C-unwind" fn(*const u8) {
+        reovim_exception_puts
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_enter(&self) -> unsafe extern "C-unwind" fn() {
+        reovim_exception_verbose_enter
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_leave(&self) -> unsafe extern "C-unwind" fn() {
+        reovim_exception_verbose_leave
+    }
+    #[inline(always)]
+    pub(crate) fn internal_error(&self) -> unsafe extern "C-unwind" fn(*const u8) {
+        reovim_exception_internal_error
+    }
+    #[inline(always)]
+    pub(crate) fn error(&self) -> unsafe extern "C-unwind" fn(*const u8) {
+        reovim_exception_error
+    }
+    #[inline(always)]
+    pub(crate) fn do_throw(&self) -> unsafe extern "C-unwind" fn(*mut c_void) {
+        reovim_exception_do_throw
+    }
+    #[inline(always)]
+    pub(crate) fn interrupt_throws(&self) -> unsafe extern "C" fn() -> bool {
+        reovim_exception_interrupt_throws
+    }
+}
+
+impl PendingHost {
+    #[inline(always)]
+    pub(crate) fn lifecycle(&self) -> *const LifecycleHost {
+        &raw const reovim_ex_lifecycle_host
+    }
+    #[inline(always)]
+    pub(crate) fn interrupt_message(&self) -> unsafe extern "C" fn() -> *const u8 {
+        reovim_pending_interrupt
+    }
+    #[inline(always)]
+    pub(crate) fn errors_throw(&self) -> unsafe extern "C" fn() -> bool {
+        reovim_pending_errors_throw
+    }
+    #[inline(always)]
+    pub(crate) fn return_command(&self) -> unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8 {
+        reovim_pending_return_command
+    }
+    #[inline(always)]
+    pub(crate) fn format(&self) -> unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8) {
+        reovim_pending_format
+    }
+}
+
+impl CleanupHost {
+    #[inline(always)]
+    pub(crate) fn pending(&self) -> *const PendingHost {
+        &raw const reovim_ex_pending_host
+    }
+    #[inline(always)]
+    pub(crate) fn policy_checks(&self) -> u8 {
+        0
+    }
+}
+
+impl CommandHost {
+    #[inline(always)]
+    pub(crate) fn cleanup(&self) -> *const CleanupHost {
+        &raw const reovim_ex_cleanup_host
+    }
+    #[inline(always)]
+    pub(crate) fn evaluator(&self) -> *const EvaluatorHost {
+        &raw const reovim_evaluator_host
+    }
+    #[inline(always)]
+    pub(crate) fn iteration(&self) -> *const IterationHost {
+        &raw const reovim_iteration_host
+    }
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ControlHost {
+        &raw const reovim_value_control_host
+    }
+    #[inline(always)]
+    pub(crate) fn bool_eval(
+        &self,
+    ) -> unsafe extern "C" fn(
+        *const EvaluatorHost,
+        *mut u8,
+        *mut bool,
+        *mut c_void,
+        bool,
+        bool,
+    ) -> bool {
+        crate::value::expression::evaluator::reovim_eval_to_bool
+    }
+    #[inline(always)]
+    pub(crate) fn fill(
+        &self,
+    ) -> unsafe extern "C" fn(*const EvaluatorHost, *mut EvalArg, *mut c_void, bool) {
+        crate::value::expression::evaluator::reovim_fill_evalarg_from_eap
+    }
+    #[inline(always)]
+    pub(crate) fn clear(
+        &self,
+    ) -> unsafe extern "C" fn(*const EvaluatorHost, *mut EvalArg, *mut c_void) {
+        crate::value::expression::evaluator::reovim_clear_evalarg
+    }
+    #[inline(always)]
+    pub(crate) fn eval(
+        &self,
+    ) -> unsafe extern "C" fn(
+        *const EvaluatorHost,
+        *mut u8,
+        *mut Value,
+        *mut c_void,
+        *mut EvalArg,
+    ) -> i32 {
+        crate::value::expression::evaluator::reovim_eval0
+    }
+    #[inline(always)]
+    pub(crate) fn string(
+        &self,
+    ) -> unsafe extern "C" fn(*const EvaluatorHost, *mut u8, *mut c_void, bool) -> *mut u8 {
+        crate::value::expression::evaluator::reovim_eval_to_string_skip
+    }
+    #[inline(always)]
+    pub(crate) fn for_eval(
+        &self,
+    ) -> unsafe extern "C" fn(
+        *const IterationHost,
+        *const u8,
+        *mut bool,
+        *mut c_void,
+        *mut EvalArg,
+    ) -> *mut c_void {
+        crate::value::expression::evaluator::iteration::reovim_iteration_eval
+    }
+    #[inline(always)]
+    pub(crate) fn for_next(
+        &self,
+    ) -> unsafe extern "C" fn(*const IterationHost, *mut c_void, *mut u8) -> bool {
+        crate::value::expression::evaluator::iteration::reovim_iteration_next
+    }
+    #[inline(always)]
+    pub(crate) fn for_free(&self) -> unsafe extern "C" fn(*const IterationHost, *mut c_void) {
+        crate::value::expression::evaluator::iteration::reovim_iteration_free
+    }
+    #[inline(always)]
+    pub(crate) fn value_clear(
+        &self,
+    ) -> unsafe extern "C" fn(*const ControlHost, *mut Value) -> i32 {
+        crate::value::control::clear::reovim_value_clear_full
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        (&raw const reovim_ex_command_offsets).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        (&raw const reovim_ex_command_ids).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_endif(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::did_endif).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn debug(&self) -> unsafe extern "C-unwind" fn(*mut c_void) -> bool {
+        reovim_ex_command_debug
+    }
+    #[inline(always)]
+    pub(crate) fn text(&self) -> unsafe extern "C" fn(i32) -> *const u8 {
+        reovim_ex_command_text
+    }
+    #[inline(always)]
+    pub(crate) fn ends(&self) -> unsafe extern "C" fn(i32) -> i32 {
+        crate::completion::user::reovim_ends_excmd
+    }
+    #[inline(always)]
+    pub(crate) fn expression_error(&self) -> unsafe extern "C-unwind" fn(*const u8) {
+        reovim_ex_command_expression_error
+    }
+    #[inline(always)]
+    pub(crate) fn endfunction_error(&self) -> unsafe extern "C-unwind" fn() {
+        reovim_ex_command_endfunction
+    }
+}
+
+impl TryHost {
+    #[inline(always)]
+    pub(crate) fn commands(&self) -> *const CommandHost {
+        &raw const reovim_ex_command_host
+    }
+    #[inline(always)]
+    pub(crate) fn next_offset(&self) -> usize {
+        EXARG_NEXTCMD_OFFSET
+    }
+    #[inline(always)]
+    pub(crate) fn cpoptions(&self) -> *mut *mut u8 {
+        (&raw mut crate::startup::globals_retired::p_cpo).cast::<*mut u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn empty_option(&self) -> *mut u8 {
+        (&raw mut crate::startup::globals_retired::empty_string_option).cast::<u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn errors_off(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn next_command(&self) -> unsafe extern "C" fn(*const u8) -> *mut u8 {
+        crate::command::arguments::reovim_cmd_find_nextcmd
+    }
+    #[inline(always)]
+    pub(crate) fn skip_pattern(&self) -> unsafe extern "C-unwind" fn(*mut u8, i32, i32) -> *mut u8 {
+        reovim_ex_try_skip_pattern
+    }
+    #[inline(always)]
+    pub(crate) fn compile(&self) -> unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut c_void {
+        reovim_ex_try_compile
+    }
+    #[inline(always)]
+    pub(crate) fn matches(&self) -> unsafe extern "C-unwind" fn(*mut *mut c_void, *mut u8) -> bool {
+        reovim_ex_try_matches
+    }
+    #[inline(always)]
+    pub(crate) fn free_pattern(&self) -> unsafe extern "C" fn(*mut c_void) {
+        reovim_ex_try_free
+    }
+    #[inline(always)]
+    pub(crate) fn diagnostic(&self) -> unsafe extern "C-unwind" fn(i32, *mut u8) {
+        reovim_ex_try_diagnostic
+    }
+    #[inline(always)]
+    pub(crate) fn return_value(&self) -> unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) {
+        reovim_ex_try_return
+    }
+    #[inline(always)]
+    pub(crate) fn finish(&self) -> unsafe extern "C-unwind" fn(*mut c_void) {
+        reovim_ex_try_finish
+    }
+}
 
 // C entry points of the retired `ex_eval.c`.
 

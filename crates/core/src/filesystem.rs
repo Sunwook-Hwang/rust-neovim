@@ -14,7 +14,6 @@ pub(crate) use executable::chdir;
 pub(crate) use executable::reovim_os_can_exe;
 pub(crate) mod operations;
 pub(crate) mod tempdir;
-mod transfer;
 #[cfg(windows)]
 mod windows_links;
 

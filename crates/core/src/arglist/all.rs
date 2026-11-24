@@ -133,7 +133,7 @@ unsafe fn mark_window(
 unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
     unsafe {
         let c = &*a.commands;
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
         let original_win = *w.current_win;
         let original_tab = *w.current_tab;
@@ -165,7 +165,7 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                     {
                         let mut reference = MaybeUninit::<Reference>::uninit();
                         reovim_buffer_reference(reference.as_mut_ptr(), buf, a.buffers);
-                        reovim_cmd_autowrite(buf, false, c.buffers);
+                        reovim_cmd_autowrite(buf, false, c.buffers());
                         if !reovim_win_valid(win, a.control)
                             || !reovim_bufref_valid(reference.as_mut_ptr().cast(), w)
                         {
@@ -233,7 +233,7 @@ unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllCfg) -> bool {
 unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
     unsafe {
         let c = &*a.commands;
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
         let buf = *w.current_buf;
         let tab_drop_empty = s.keep_tabs
@@ -286,7 +286,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                     1,
                     4 | i32::from(hide),
                     *w.current_win,
-                    c.files,
+                    c.files(),
                 );
                 if tab_drop_empty && i == count - 1 {
                     *w.buffer_no_enter += 1;
@@ -310,7 +310,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
 unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
     unsafe {
         let c = &*a.commands;
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
         let locked = *h.locked;
         if *w.cmdwin_type != 0 {

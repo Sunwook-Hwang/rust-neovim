@@ -1,8 +1,5 @@
 //! Ex exception state and message ownership on Native storage.
-use crate::{
-    allocation::AllocationHost,
-    value::{Value, ValueHost, reovim_tv_free},
-};
+use crate::value::{Value, reovim_tv_free};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct Message {
@@ -29,16 +26,9 @@ pub struct ExceptionHost {
     pub try_level: *mut i32,
     pub errors: *mut i32,
     pub force_abort: *mut bool,
-    pub cause_abort: *mut bool,
     pub interrupted: *const bool,
     pub silent: *const i32,
     pub messages: *mut *mut *mut Message,
-    pub allocation: *const AllocationHost,
-    pub values: *const ValueHost,
-    pub handle_throw: unsafe extern "C-unwind" fn(),
-    pub stack_offsets: *const usize,
-    pub free_for: unsafe extern "C-unwind" fn(*mut c_void),
-    pub end_error: unsafe extern "C" fn(i32) -> *const u8,
 }
 macro_rules! export {
     ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=> {
@@ -49,59 +39,59 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_aborting,()->bool,h,{(*h.errors!=0 && *h.force_abort) || *h.interrupted || *h.thrown});
-export!(reovim_update_force_abort,()->(),h,{if *h.cause_abort {*h.force_abort=true;}});
-export!(reovim_should_abort,(result:i32)->bool,h,{(result==0 && *h.try_level!=0 && *h.silent==0) || reovim_aborting(h)});
-export!(reovim_aborted_in_try,()->bool,h,{*h.force_abort});
-export!(reovim_discard_pending_return,(value:*mut Value)->(),h,{reovim_tv_free(h.values,value);});
+export!(reovim_aborting,()->bool,h,{(*h.errors()!=0 && *h.force_abort()) || *h.interrupted() || *h.thrown()});
+export!(reovim_update_force_abort,()->(),h,{if *h.cause_abort() {*h.force_abort()=true;}});
+export!(reovim_should_abort,(result:i32)->bool,h,{(result==0 && *h.try_level()!=0 && *h.silent()==0) || reovim_aborting(h)});
+export!(reovim_aborted_in_try,()->bool,h,{*h.force_abort()});
+export!(reovim_discard_pending_return,(value:*mut Value)->(),h,{reovim_tv_free(h.values(),value);});
 export!(reovim_free_msglist,(messages:*mut Message)->(),h,{
     let mut messages = messages;
     while !messages.is_null() {
         let next=(*messages).next;
-        ((*h.allocation).free)((*messages).message.cast());
-        ((*h.allocation).free)((*messages).source.cast());
-        ((*h.allocation).free)(messages.cast());
+        ((*h.allocation()).free)((*messages).message.cast());
+        ((*h.allocation()).free)((*messages).source.cast());
+        ((*h.allocation()).free)(messages.cast());
         messages=next;
     }
 });
 export!(reovim_free_global_msglist,()->(),h,{
-    reovim_free_msglist(**h.messages,h);
-    **h.messages=ptr::null_mut();
+    reovim_free_msglist(**h.messages(),h);
+    **h.messages()=ptr::null_mut();
 });
 export!(reovim_exception_state_save,(state:*mut ExceptionState)->(),h,{
-    (*state).current= *h.current;
-    (*state).thrown= *h.thrown;
-    (*state).rethrow= *h.rethrow;
-    (*state).try_level= *h.try_level;
-    (*state).errors= *h.errors;
+    (*state).current= *h.current();
+    (*state).thrown= *h.thrown();
+    (*state).rethrow= *h.rethrow();
+    (*state).try_level= *h.try_level();
+    (*state).errors= *h.errors();
 });
 export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),h,{
-    if *h.thrown {(h.handle_throw)();}
-    *h.current=(*state).current;
-    *h.thrown=(*state).thrown;
-    *h.rethrow=(*state).rethrow;
-    *h.try_level=(*state).try_level;
-    *h.errors=(*state).errors;
+    if *h.thrown() {(h.handle_throw())();}
+    *h.current()=(*state).current;
+    *h.thrown()=(*state).thrown;
+    *h.rethrow()=(*state).rethrow;
+    *h.try_level()=(*state).try_level;
+    *h.errors()=(*state).errors;
 });
 export!(reovim_exception_state_clear,()->(),h,{
-    *h.current=ptr::null_mut();*h.thrown=false;*h.rethrow=false;*h.try_level=0;*h.errors=0;
+    *h.current()=ptr::null_mut();*h.thrown()=false;*h.rethrow()=false;*h.try_level()=0;*h.errors()=0;
 });
 unsafe fn stack_field<T>(stack: *mut c_void, index: usize, h: &ExceptionHost) -> *mut T {
-    unsafe { stack.cast::<u8>().add(*h.stack_offsets.add(index)).cast() }
+    unsafe { stack.cast::<u8>().add(*h.stack_offsets().add(index)).cast() }
 }
 export!(reovim_rewind_conditionals,(stack:*mut c_void,index:i32,kind:i32,level:*mut i32)->(),h,{
     while *stack_field::<i32>(stack,0,h)>index {
         let position=*stack_field::<i32>(stack,0,h) as usize;
         if *stack_field::<i32>(stack,1,h).add(position)&kind!=0 {*level-=1;}
         if *stack_field::<i32>(stack,1,h).add(*stack_field::<i32>(stack,0,h) as usize)&16!=0 {
-            (h.free_for)(*stack_field::<*mut c_void>(stack,2,h).add(*stack_field::<i32>(stack,0,h) as usize));
+            (h.free_for())(*stack_field::<*mut c_void>(stack,2,h).add(*stack_field::<i32>(stack,0,h) as usize));
         }
         *stack_field::<i32>(stack,0,h)-=1;
     }
 });
 export!(reovim_get_end_emsg,(stack:*mut c_void)->*const u8,h,{
     let flags=*stack_field::<i32>(stack,1,h).add(*stack_field::<i32>(stack,0,h) as usize);
-    (h.end_error)(if flags&8!=0 {0}else if flags&16!=0 {1}else {2})
+    (h.end_error())(if flags&8!=0 {0}else if flags&16!=0 {1}else {2})
 });
 export!(reovim_has_loop_cmd,(text:*const u8)->bool,h,{
     let _ = h;
@@ -114,27 +104,6 @@ export!(reovim_has_loop_cmd,(text:*const u8)->bool,h,{
     }
     (*text==b'w' && *text.add(1)==b'h') || (*text==b'f' && *text.add(1)==b'o' && *text.add(2)==b'r')
 });
-crate::foundations::layout!(
-    reovim_ex_exception_host_layout,
-    ExceptionHost {
-        current,
-        thrown,
-        rethrow,
-        try_level,
-        errors,
-        force_abort,
-        cause_abort,
-        interrupted,
-        silent,
-        messages,
-        allocation,
-        values,
-        handle_throw,
-        stack_offsets,
-        free_for,
-        end_error
-    }
-);
 crate::foundations::layout!(
     reovim_ex_exception_state_layout,
     ExceptionState {

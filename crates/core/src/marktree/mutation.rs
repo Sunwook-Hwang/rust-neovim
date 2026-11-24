@@ -684,8 +684,6 @@ pub unsafe fn pivot_left(
 }
 unsafe extern "C" {
     fn abort() -> !;
-    // Typed allocation/array hosts linked by `retired::REOVIM_MARKTREE_HOST`.
-    pub(super) static reovim_allocation_host: AllocationHost;
     pub(super) static reovim_array_host: ArrayHost;
 }
 /// # Safety
@@ -746,7 +744,7 @@ pub unsafe fn marktree_del_itr(
             mem::size_of::<*mut Node>(),
             ptr::addr_of_mut!(removed_node).cast(),
             ptr::null_mut(),
-            host.arrays,
+            host.arrays(),
         );
         if adjustment == -1 {
             let mut level = (*itr).level - 1;
@@ -944,7 +942,7 @@ pub unsafe fn check_damage(
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            host.arrays,
+            host.arrays(),
         )
         .cast::<DamagePair>();
         let slot = if key.flags & END != 0 {
@@ -1232,7 +1230,7 @@ pub unsafe fn marktree_splice(
                 }
             }
         }
-        maps::reovim_map_destroy(&mut damage, host.arrays);
+        maps::reovim_map_destroy(&mut damage, host.arrays());
         moved
     }
 }
@@ -1372,7 +1370,7 @@ pub unsafe fn marktree_move_region(
                 saved = allocation::reovim_xrealloc(
                     saved.cast(),
                     capacity * mem::size_of::<Key>(),
-                    host.allocation,
+                    host.allocation(),
                 )
                 .cast();
             }
@@ -1403,6 +1401,6 @@ pub unsafe fn marktree_move_region(
                 marktree_restore_pair(tree, key, host);
             }
         }
-        ((*host.arrays).free)(saved.cast());
+        ((*host.arrays()).free)(saved.cast());
     }
 }

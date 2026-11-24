@@ -10,11 +10,11 @@ use super::retired::{
 use super::wildcard::reovim_path_free_wild;
 
 #[repr(C)]
-pub struct NativePathHost {
-    pub(super) platform: u32,
-    #[cfg(test)]
-    pub(super) alpha: super::Alpha,
-}
+pub struct NativePathHost(
+    u8,
+    #[cfg(test)] pub(super) u32,
+    #[cfg(test)] pub(super) super::Alpha,
+);
 
 pub(crate) fn native_paths() -> &'static NativePathHost {
     &super::retired::reovim_native_path_host
@@ -59,10 +59,30 @@ impl core::ops::Deref for TestPaths {
 }
 
 impl NativePathHost {
+    pub(super) const fn new() -> Self {
+        Self(
+            0,
+            #[cfg(test)]
+            super::retired::PLATFORM,
+            #[cfg(test)]
+            super::retired::isalpha,
+        )
+    }
+    #[inline(always)]
+    fn platform(&self) -> u32 {
+        #[cfg(test)]
+        {
+            self.1
+        }
+        #[cfg(not(test))]
+        {
+            super::retired::PLATFORM
+        }
+    }
     fn alpha(&self) -> super::Alpha {
         #[cfg(test)]
         {
-            self.alpha
+            self.2
         }
         #[cfg(not(test))]
         {
@@ -73,14 +93,14 @@ impl NativePathHost {
     #[cfg(test)]
     pub(crate) fn for_test(platform: u32, alpha: super::Alpha) -> TestPaths {
         TestPaths {
-            host: Self { platform, alpha },
+            host: Self(0, platform, alpha),
         }
     }
     pub(crate) unsafe fn directory_exists(&self, path: *mut u8) -> bool {
         unsafe {
             super::directory::reovim_path_directory_exists(
                 path,
-                self.platform,
+                self.platform(),
                 self.alpha(),
                 crate::filesystem::reovim_os_isdir,
             )
@@ -91,23 +111,25 @@ impl NativePathHost {
     }
 
     pub(crate) unsafe fn full_into(&self, name: *const u8, dst: *mut u8, capacity: usize) -> i32 {
-        unsafe { super::resolve::reovim_path_full_name(name, dst, capacity, false, self.platform) }
+        unsafe {
+            super::resolve::reovim_path_full_name(name, dst, capacity, false, self.platform())
+        }
     }
     pub(crate) unsafe fn after_separator(&self, base: *const u8, end: *const u8) -> bool {
-        unsafe { super::reovim_path_after_separator(base, end, self.platform) != 0 }
+        unsafe { super::reovim_path_after_separator(base, end, self.platform()) != 0 }
     }
 
     pub(crate) unsafe fn cwd(&self, buf: *mut u8, len: usize) -> i32 {
         unsafe { os_dirname(buf, len) }
     }
     pub(crate) unsafe fn is_absolute(&self, name: *const u8) -> bool {
-        unsafe { super::absolute(name, self.platform) }
+        unsafe { super::absolute(name, self.platform()) }
     }
     pub(crate) unsafe fn is_abs_name(&self, name: *const u8) -> bool {
-        unsafe { super::reovim_path_abs_name(name, self.platform) }
+        unsafe { super::reovim_path_abs_name(name, self.platform()) }
     }
     pub(crate) unsafe fn next_component(&self, name: *const u8) -> *const u8 {
-        unsafe { super::reovim_path_next(name, self.platform) }
+        unsafe { super::reovim_path_next(name, self.platform()) }
     }
     pub(crate) unsafe fn shorten_dir(&self, path: *mut u8, trim: i32) {
         unsafe {
@@ -115,7 +137,7 @@ impl NativePathHost {
             super::reovim_path_shorten_dir(
                 path,
                 trim,
-                self.platform,
+                self.platform(),
                 self.alpha(),
                 utf8proc_grapheme_break_stateful,
                 *mb.arabic != 0 && *mb.bidi == 0,
@@ -125,33 +147,33 @@ impl NativePathHost {
     pub(crate) unsafe fn adjust_slashes(&self, _path: *mut u8) {}
     pub(crate) unsafe fn shorten(&self, full: *mut u8, dir: *mut u8) -> *mut u8 {
         unsafe {
-            super::shorten(full, dir, self.platform, self.alpha(), |a, b, n| {
-                super::compare::reovim_path_fnamencmp(a, b, n, self.platform)
+            super::shorten(full, dir, self.platform(), self.alpha(), |a, b, n| {
+                super::compare::reovim_path_fnamencmp(a, b, n, self.platform())
             })
         }
     }
 
     pub(crate) fn backslash_filenames(&self) -> bool {
-        self.platform & super::BACKSLASH != 0
+        self.platform() & super::BACKSLASH != 0
     }
 
     pub(crate) unsafe fn tail(&self, path: *const u8) -> *mut u8 {
-        unsafe { super::reovim_path_tail(path, self.platform, self.alpha()) }
+        unsafe { super::reovim_path_tail(path, self.platform(), self.alpha()) }
     }
 
     pub(crate) unsafe fn tail_with_sep(&self, path: *mut u8) -> *mut u8 {
-        unsafe { super::reovim_path_tail_sep(path, self.platform, self.alpha()) }
+        unsafe { super::reovim_path_tail_sep(path, self.platform(), self.alpha()) }
     }
 
     pub(crate) fn separator_byte(&self) -> u8 {
         unsafe { *PATHSEP_STR }
     }
     pub(crate) unsafe fn append(&self, name: *mut u8, tail: *const u8, max: usize) -> i32 {
-        unsafe { super::reovim_path_append(name, tail, max, self.platform, PATHSEP_STR) }
+        unsafe { super::reovim_path_append(name, tail, max, self.platform(), PATHSEP_STR) }
     }
 
     pub(crate) unsafe fn fix_name(&self, name: *const u8) -> *mut u8 {
-        unsafe { super::resolve::reovim_path_fix_name(name, self.platform) }
+        unsafe { super::resolve::reovim_path_fix_name(name, self.platform()) }
     }
 
     pub(crate) unsafe fn expand_wildcards(
@@ -169,17 +191,17 @@ impl NativePathHost {
                 num,
                 files,
                 flags,
-                self.platform,
+                self.platform(),
             )
         }
     }
 
     pub(crate) unsafe fn full_name(&self, name: *const u8, force: bool) -> *mut u8 {
-        unsafe { super::resolve::reovim_path_save_full_name(name, force, self.platform) }
+        unsafe { super::resolve::reovim_path_save_full_name(name, force, self.platform()) }
     }
 
     pub(crate) unsafe fn fnamecmp(&self, first: *const u8, second: *const u8) -> i32 {
-        unsafe { super::compare::reovim_path_fnamecmp(first, second, self.platform) }
+        unsafe { super::compare::reovim_path_fnamecmp(first, second, self.platform()) }
     }
 
     // Output storage and names follow gen_expand_wildcards/FreeWild ownership.
@@ -192,7 +214,7 @@ impl NativePathHost {
         files: *mut *mut *mut u8,
         flags: i32,
     ) -> i32 {
-        unsafe { reovim_path_generate(count, patterns, num, files, flags, self.platform) }
+        unsafe { reovim_path_generate(count, patterns, num, files, flags, self.platform()) }
     }
 
     #[unsafe(export_name = "reovim_native_free_wild")]
@@ -211,19 +233,19 @@ impl NativePathHost {
 
     #[unsafe(export_name = "reovim_native_add_pathsep")]
     pub(crate) unsafe extern "C" fn add_pathsep(&self, path: *mut u8) -> bool {
-        unsafe { reovim_path_add_separator(path, MAXPATHL, self.platform, *PATHSEP_STR as _) }
+        unsafe { reovim_path_add_separator(path, MAXPATHL, self.platform(), *PATHSEP_STR as _) }
     }
     pub(crate) fn is_pathsep(&self, c: i32) -> bool {
-        super::separator(c, self.platform, false)
+        super::separator(c, self.platform(), false)
     }
     pub(crate) fn is_pathsep_nocolon(&self, c: i32) -> bool {
-        super::separator(c, self.platform, true)
+        super::separator(c, self.platform(), true)
     }
     pub(crate) fn is_separator(&self, byte: u8) -> bool {
         self.is_pathsep(i32::from(byte))
     }
     pub(crate) unsafe fn past_head(&self, path: *const u8) -> *mut u8 {
-        unsafe { super::reovim_path_past_head(path, self.platform, self.alpha()) }
+        unsafe { super::reovim_path_past_head(path, self.platform(), self.alpha()) }
     }
     pub(crate) fn is_separator_no_colon(&self, byte: u8) -> bool {
         self.is_pathsep_nocolon(i32::from(byte))
@@ -241,7 +263,7 @@ impl NativePathHost {
         }
     }
     pub(crate) unsafe fn fnamencmp(&self, a: *const u8, b: *const u8, n: usize) -> i32 {
-        unsafe { super::compare::reovim_path_fnamencmp(a, b, n, self.platform) }
+        unsafe { super::compare::reovim_path_fnamencmp(a, b, n, self.platform()) }
     }
     pub(crate) unsafe fn concat_fnames(&self, a: *const u8, b: *const u8) -> *mut u8 {
         unsafe {
@@ -249,7 +271,7 @@ impl NativePathHost {
                 a,
                 b,
                 true,
-                self.platform,
+                self.platform(),
                 *PATHSEP_STR as _,
                 &raw const reovim_allocation_host,
             )

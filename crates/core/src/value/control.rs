@@ -1,24 +1,8 @@
 //! Recursive value locks share Native depth state across reentrant diagnostics.
 use super::expression::Partial;
 use super::*;
-#[repr(C)]
-pub struct ControlHost {
-    pub(crate) values: *const ValueHost,
-    pub(crate) depth: *mut i32,
-    pub(crate) max_depth: i32,
-    pub(crate) nested_error: *const u8,
-    pub(crate) invalid_argument: *const u8,
-    pub(crate) evaluator: *const expression::evaluator::EvaluatorHost,
-    pub(crate) user: *const expression::evaluator::userfunc::UserFunctionHost,
-    pub(crate) sort_info: *mut *mut SortInfo,
-    pub(crate) compare_fail: i32,
-    pub(crate) sort_array:
-        unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback),
-    pub(crate) list_error: *const u8,
-    pub(crate) empty_string: *const u8,
-    pub(crate) unchecked_buffer: *mut u8,
-    pub(crate) checked_buffer: *mut u8,
-}
+#[repr(transparent)]
+pub struct ControlHost(pub u8);
 unsafe fn change_lock(value: *mut i32, lock: bool) {
     unsafe {
         if *value != 2 {
@@ -28,15 +12,15 @@ unsafe fn change_lock(value: *mut i32, lock: bool) {
 }
 unsafe fn item_lock(h: &ControlHost, value: *mut Value, deep: i32, lock: bool, check_refs: bool) {
     unsafe {
-        let v = &*h.values;
-        if *h.depth >= h.max_depth {
-            (v.message)(h.nested_error);
+        let v = &*h.values();
+        if *h.depth() >= h.max_depth() {
+            (v.message)(h.nested_error());
             return;
         }
         if deep == 0 {
             return;
         }
-        *h.depth += 1;
+        *h.depth() += 1;
         change_lock(ptr::addr_of_mut!((*value).lock), lock);
         match (*value).kind {
             BLOB => {
@@ -96,7 +80,7 @@ unsafe fn item_lock(h: &ControlHost, value: *mut Value, deep: i32, lock: bool, c
             UNKNOWN => std::process::abort(),
             _ => {}
         }
-        *h.depth -= 1;
+        *h.depth() -= 1;
     }
 }
 /// # Safety
@@ -110,25 +94,6 @@ pub unsafe extern "C" fn reovim_value_item_lock(
 ) {
     unsafe { item_lock(&*host, value, deep, lock, check_refs) }
 }
-crate::foundations::layout!(
-    reovim_value_control_layout,
-    ControlHost {
-        values,
-        depth,
-        max_depth,
-        nested_error,
-        invalid_argument,
-        evaluator,
-        user,
-        sort_info,
-        compare_fail,
-        sort_array,
-        list_error,
-        empty_string,
-        unchecked_buffer,
-        checked_buffer
-    }
-);
 #[repr(C)]
 pub struct SortInfo {
     ignorecase: i32,
@@ -143,7 +108,7 @@ pub struct SortInfo {
 }
 unsafe fn parse_sort_args(h: &ControlHost, args: *mut Value, info: *mut SortInfo) -> i32 {
     unsafe {
-        let v = &*h.values;
+        let v = &*h.values();
         (*info).ignorecase = 0;
         (*info).locale = false;
         (*info).numeric = false;
@@ -171,7 +136,7 @@ unsafe fn parse_sort_args(h: &ControlHost, args: *mut Value, info: *mut SortInfo
             } else if (*arg).kind != NUMBER {
                 (*info).function = get_string(h, arg, false);
             } else if number != 0 {
-                (v.message)(h.invalid_argument);
+                (v.message)(h.invalid_argument());
                 return 0;
             }
             let function = (*info).function;
@@ -279,8 +244,8 @@ unsafe fn item_compare(
     keep_zero: bool,
 ) -> i32 {
     unsafe {
-        let v = &*h.values;
-        let info = *h.sort_info;
+        let v = &*h.values();
+        let info = *h.sort_info();
         let a = a.cast::<SortItem>();
         let b = b.cast::<SortItem>();
         let av = ptr::addr_of_mut!((*(*a).item).value);
@@ -320,7 +285,7 @@ unsafe fn item_compare(
                 };
             } else {
                 owned_a = expression::evaluator::parser::reovim_encode_tv2string(
-                    h.evaluator,
+                    h.evaluator(),
                     av,
                     ptr::null_mut(),
                 );
@@ -335,7 +300,7 @@ unsafe fn item_compare(
                 };
             } else {
                 owned_b = expression::evaluator::parser::reovim_encode_tv2string(
-                    h.evaluator,
+                    h.evaluator(),
                     bv,
                     ptr::null_mut(),
                 );
@@ -354,7 +319,7 @@ unsafe fn item_compare(
                     // C uses STRICMP here, not the UTF-8 aware mb_strcmp_ic.
                     crate::text::case_compare::strcasecmp(first, second)
                 } else {
-                    (v.compare_string)(false, first, second)
+                    (v.compare_string())(false, first, second)
                 };
             } else {
                 let mut end = ptr::null_mut();
@@ -381,18 +346,18 @@ unsafe fn item_compare_function(
     keep_zero: bool,
 ) -> i32 {
     unsafe {
-        let info = *h.sort_info;
+        let info = *h.sort_info();
         if (*info).error {
             return 0;
         }
-        let v = &*h.values;
+        let v = &*h.values();
         let a = a.cast::<SortItem>();
         let b = b.cast::<SortItem>();
         let partial = (*info).partial;
         let name = if partial.is_null() {
             (*info).function
         } else {
-            expression::evaluator::reovim_partial_name(h.evaluator, partial).cast_const()
+            expression::evaluator::reovim_partial_name(h.evaluator(), partial).cast_const()
         };
         let mut argv = [Value {
             kind: UNKNOWN,
@@ -410,7 +375,7 @@ unsafe fn item_compare_function(
         execution.partial = partial;
         execution.selfdict = (*info).selfdict;
         let status = expression::evaluator::userfunc::reovim_user_call_func(
-            h.user,
+            h.user(),
             name,
             -1,
             &mut value,
@@ -422,7 +387,7 @@ unsafe fn item_compare_function(
         (v.clear)(&mut argv[1]);
         let mut result;
         if status == 0 {
-            result = h.compare_fail;
+            result = h.compare_fail();
             (*info).error = true;
         } else {
             let number = reovim_tv_get_number_chk(v, &value, ptr::addr_of_mut!((*info).error));
@@ -435,7 +400,7 @@ unsafe fn item_compare_function(
             };
         }
         if (*info).error {
-            result = h.compare_fail;
+            result = h.compare_fail();
         }
         (v.clear)(&mut value);
         stable_result(a, b, result, keep_zero)
@@ -477,7 +442,7 @@ unsafe extern "C" fn compare_function(
 }
 unsafe fn do_sort(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
     unsafe {
-        let v = &*h.values;
+        let v = &*h.values();
         let length = (*list).len as usize;
         let array = (v.malloc)(length * core::mem::size_of::<SortItem>()).cast::<SortItem>();
         let mut item = (*list).first;
@@ -496,7 +461,7 @@ unsafe fn do_sort(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
         } else {
             compare_function
         };
-        (h.sort_array)(
+        (h.sort_array())(
             array.cast(),
             length,
             core::mem::size_of::<SortItem>(),
@@ -519,7 +484,7 @@ unsafe fn do_sort(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
 }
 unsafe fn do_uniq(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
     unsafe {
-        let v = &*h.values;
+        let v = &*h.values();
         (*info).error = false;
         let user = !(*info).function.is_null() || !(*info).partial.is_null();
         // Parsed mode fields are immutable for this invocation; callbacks may
@@ -557,10 +522,10 @@ unsafe fn do_uniq(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
 }
 unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort: bool) {
     unsafe {
-        let v = &*h.values;
+        let v = &*h.values();
         if (*args).kind != LIST {
             (v.string_error)(
-                h.list_error,
+                h.list_error(),
                 if sort {
                     c"sort()".as_ptr().cast()
                 } else {
@@ -571,8 +536,8 @@ unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort:
         }
         let mut local = core::mem::MaybeUninit::<SortInfo>::uninit();
         let info = local.as_mut_ptr();
-        let old = *h.sort_info;
-        *h.sort_info = info;
+        let old = *h.sort_info();
+        *h.sort_info() = info;
         'operation: {
             let list = (*args).data.list;
             let locked = if list.is_null() { 2 } else { (*list).lock };
@@ -605,7 +570,7 @@ unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort:
                 do_uniq(h, list, info);
             }
         }
-        *h.sort_info = old;
+        *h.sort_info() = old;
     }
 }
 /// # Safety
@@ -647,7 +612,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let v = &*h.values;
+        let v = &*h.values();
         (*value).lock = 0;
         if (*value).kind == PARTIAL {
             let partial = (*value).data.pointer.cast::<Partial>();
@@ -658,7 +623,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
             }
         } else {
             (v.func_unref)(function);
-            if function.cast_const() != h.empty_string {
+            if function.cast_const() != h.empty_string() {
                 (v.free)(function.cast());
             }
             (*value).data.string = ptr::null_mut();
@@ -683,7 +648,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_end(
             (*partial).dict = ptr::null_mut();
             (*partial).argc = 0;
             assert!((*partial).refs <= 1);
-            ((&*(*host).values).partial_unref)(partial.cast());
+            ((&*(*host).values()).partial_unref)(partial.cast());
             (*value).data.pointer = ptr::null_mut();
             assert_eq!((*value).lock, 0);
         }
@@ -736,7 +701,7 @@ pub unsafe extern "C" fn reovim_value_clear_list_end(host: *const ControlHost, v
     unsafe {
         if !value.is_null() {
             assert_eq!((*value).kind, LIST);
-            reovim_tv_list_unref((*host).values, (*value).data.list);
+            reovim_tv_list_unref((*host).values(), (*value).data.list);
             (*value).data.list = ptr::null_mut();
         }
     }
@@ -751,7 +716,7 @@ pub unsafe extern "C" fn reovim_value_clear_dict_end(
 ) {
     unsafe {
         if dict.cast_const().cast::<c_void>() != sentinel {
-            reovim_tv_dict_unref((*host).values, *dict);
+            reovim_tv_dict_unref((*host).values(), *dict);
             *dict = ptr::null_mut();
         }
     }
@@ -764,7 +729,7 @@ pub unsafe extern "C" fn reovim_value_clear_empty_dict(
     dict: *mut *mut Dict,
 ) {
     unsafe {
-        reovim_tv_dict_unref((*host).values, *dict);
+        reovim_tv_dict_unref((*host).values(), *dict);
         *dict = ptr::null_mut();
         if !value.is_null() {
             (*value).lock = 0;
@@ -775,16 +740,16 @@ pub unsafe extern "C" fn reovim_value_clear_empty_dict(
 unsafe fn get_string(h: &ControlHost, value: *const Value, checked: bool) -> *const u8 {
     unsafe {
         let text = reovim_tv_get_string_buf_chk(
-            h.values,
+            h.values(),
             value,
             if checked {
-                h.checked_buffer
+                h.checked_buffer()
             } else {
-                h.unchecked_buffer
+                h.unchecked_buffer()
             },
         );
         if !checked && text.is_null() {
-            (&*h.values).empty
+            (&*h.values()).empty
         } else {
             text
         }
@@ -796,13 +761,13 @@ macro_rules! support{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$
  pub unsafe extern "C" fn $symbol(host:*const ControlHost,$($arg:$ty),*)->$ret{unsafe{let $h=&*host;$body}}
 };}
 support!(reovim_value_keys,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator).expression, args, result, 0)
+    expression::reovim_tv_dict2list((*h.evaluator()).expression, args, result, 0)
 });
 support!(reovim_value_values,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator).expression, args, result, 1)
+    expression::reovim_tv_dict2list((*h.evaluator()).expression, args, result, 1)
 });
 support!(reovim_value_dict_items,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator).expression, args, result, 2)
+    expression::reovim_tv_dict2list((*h.evaluator()).expression, args, result, 2)
 });
 support!(reovim_value_sort,(h,args:*mut Value,result:*mut Value)->(),{
     sort_uniq(h, args, result, true)
@@ -823,65 +788,65 @@ support!(reovim_value_compare_function_stable,(h,a:*const c_void,b:*const c_void
     item_compare_function(h, a, b, false)
 });
 support!(reovim_value_check_buffer,(h,args:*const Value,index:i32)->i32,{
-    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator).expression, args, index)
+    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression, args, index)
 });
 support!(reovim_value_check_lnum,(h,args:*const Value,index:i32)->i32,{
-    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator).expression, args, index)
+    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression, args, index)
 });
 support!(reovim_value_check_optional_dict,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_dict_arg((*h.evaluator).expression, args, index)
+    expression::reovim_tv_check_for_dict_arg((*h.evaluator()).expression, args, index)
 });
 support!(reovim_value_check_optional_number,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_number_arg((*h.evaluator).expression, args, index)
+    expression::reovim_tv_check_for_number_arg((*h.evaluator()).expression, args, index)
 });
 support!(reovim_value_check_optional_string,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_string_arg((*h.evaluator).expression, args, index)
+    expression::reovim_tv_check_for_string_arg((*h.evaluator()).expression, args, index)
 });
 support!(reovim_value_check_optional_string_list,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_string_or_list_arg((*h.evaluator).expression, args, index)
+    expression::reovim_tv_check_for_string_or_list_arg((*h.evaluator()).expression, args, index)
 });
 support!(reovim_value_dict_add_str,(h,dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
-    reovim_tv_dict_add_str_len(h.values, dict, key, length, text, -1)
+    reovim_tv_dict_add_str_len(h.values(), dict, key, length, text, -1)
 });
 support!(reovim_value_dict_number,(h,dict:*const Dict,key:*const u8)->i64,{
-    reovim_tv_dict_get_number_def(h.values, dict, key, 0)
+    reovim_tv_dict_get_number_def(h.values(), dict, key, 0)
 });
 support!(reovim_value_dict_has_key,(h,dict:*const Dict,key:*const u8)->bool,{
-    !reovim_tv_dict_find(h.values, dict, key, -1).is_null()
+    !reovim_tv_dict_find(h.values(), dict, key, -1).is_null()
 });
 support!(reovim_value_dict_item_alloc,(h,key:*const u8)->*mut DictItem,{
-    reovim_tv_dict_item_alloc_len(h.values, key, garray::string_len(key))
+    reovim_tv_dict_item_alloc_len(h.values(), key, garray::string_len(key))
 });
 support!(reovim_value_dict_wrong_name,(h,dict:*mut Dict,value:*mut Value,name:*const u8)->i32,{
     i32::from(
-        (dict == (*h.evaluator).global_dict
+        (dict == (*h.evaluator()).global_dict
             || ptr::addr_of_mut!((*dict).table)
-                == expression::evaluator::userfunc::reovim_user_get_funccal_local_ht(h.user))
+                == expression::evaluator::userfunc::reovim_user_get_funccal_local_ht(h.user()))
             && matches!((*value).kind, FUNC | PARTIAL)
-            && expression::evaluator::reovim_var_wrong_func_name(h.evaluator, name, true),
+            && expression::evaluator::reovim_var_wrong_func_name(h.evaluator(), name, true),
     )
 });
 support!(reovim_value_bool,(h,value:*const Value)->i64,{
-    reovim_tv_get_number_chk(h.values, value, ptr::null_mut())
+    reovim_tv_get_number_chk(h.values(), value, ptr::null_mut())
 });
 support!(reovim_value_bool_checked,(h,value:*const Value,error:*mut bool)->i64,{
-    reovim_tv_get_number_chk(h.values, value, error)
+    reovim_tv_get_number_chk(h.values(), value, error)
 });
 support!(reovim_value_number,(h,value:*const Value)->i64,{
     let mut error = false;
-    reovim_tv_get_number_chk(h.values, value, &mut error)
+    reovim_tv_get_number_chk(h.values(), value, &mut error)
 });
 support!(reovim_value_get_string,(h,value:*const Value)->*const u8,{
     get_string(h, value, false)
@@ -890,15 +855,15 @@ support!(reovim_value_string_checked,(h,value:*const Value)->*const u8,{
     get_string(h, value, true)
 });
 support!(reovim_value_string_buffer,(h,value:*const Value,buffer:*mut u8)->*const u8,{
-    let result = reovim_tv_get_string_buf_chk(h.values, value, buffer);
+    let result = reovim_tv_get_string_buf_chk(h.values(), value, buffer);
     if result.is_null() {
-        (&*h.values).empty
+        (&*h.values()).empty
     } else {
         result
     }
 });
 support!(reovim_value_list_item_alloc,(h)->*mut ListItem,{
-    ((&*h.values).malloc)(core::mem::size_of::<ListItem>()).cast()
+    ((&*h.values()).malloc)(core::mem::size_of::<ListItem>()).cast()
 });
 
 pub(crate) mod clear;

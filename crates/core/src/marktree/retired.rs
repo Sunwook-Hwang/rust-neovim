@@ -10,12 +10,8 @@ use super::{inspection::*, iterator::*, mutation::*};
 pub struct SyncTreeWrap(pub TreeHost);
 unsafe impl Sync for SyncTreeWrap {}
 
-/// `{ .allocation=&reovim_allocation_host, .arrays=&reovim_array_host }`
 #[unsafe(export_name = "reovim_marktree_host")]
-pub static REOVIM_MARKTREE_HOST: SyncTreeWrap = SyncTreeWrap(TreeHost {
-    allocation: &raw const reovim_allocation_host,
-    arrays: &raw const reovim_array_host,
-});
+pub static REOVIM_MARKTREE_HOST: SyncTreeWrap = SyncTreeWrap(TreeHost(0));
 
 #[inline]
 fn host() -> &'static TreeHost {

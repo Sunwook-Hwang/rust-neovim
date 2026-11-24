@@ -3,9 +3,7 @@ use super::edit::{ADD, DELETE, SET, reovim_arglist_edit};
 use super::{Host, current_list, entry, list_of, reovim_arglist_name};
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
 use crate::command::{
-    buffer_commands::{BufferCommandHost, reovim_cmd_check_changed},
-    file_edit::{FileEditHost, reovim_do_ecmd},
-    ranges::Exarg,
+    buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
 };
 use crate::options::{field, load};
 use crate::value::{
@@ -17,20 +15,7 @@ use crate::value::{
 };
 use core::ptr;
 
-#[repr(C)]
-pub(super) struct CommandHost {
-    pub(super) state: *const Host,
-    pub(super) files: *const FileEditHost,
-    pub(super) buffers: *const BufferCommandHost,
-    pub(super) args: i32,
-    pub(super) local: i32,
-    pub(super) global: i32,
-    pub(super) argdo: i32,
-    pub(super) snext: i32,
-    pub(super) memline_flags: usize,
-    pub(super) error: unsafe extern "C" fn(i32),
-    pub(super) columns: unsafe extern "C" fn(*mut *mut u8, i32, i32),
-}
+pub(super) struct CommandHost;
 
 unsafe fn index(h: &Host) -> *mut i32 {
     unsafe { field(*(*h.windows).current_win, (*h.windows).win_arg_index) }
@@ -41,12 +26,12 @@ unsafe fn count(h: &Host) -> i32 {
 
 pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
         let split = *(*e).cmd == b's';
         let saved = *index(h);
         if !(0..count(h)).contains(&arg) {
-            (c.error)(if count(h) <= 1 {
+            c.error(if count(h) <= 1 {
                 0
             } else if arg < 0 {
                 1
@@ -79,7 +64,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
                 && reovim_cmd_check_changed(
                     *w.current_buf,
                     1 | 16 | if other { 0 } else { 2 } | if (*e).forceit != 0 { 4 } else { 0 },
-                    c.buffers,
+                    c.buffers(),
                 )
             {
                 return;
@@ -93,9 +78,9 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);
         let flags = i32::from(reovim_buf_hide(load(win, w.win_buffer), w))
             | if (*e).forceit != 0 { 8 } else { 0 };
-        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win, c.files) == 0 {
+        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win, c.files()) == 0 {
             *index(h) = saved;
-        } else if (*e).cmdidx != c.argdo {
+        } else if (*e).cmdidx != c.argdo() {
             reovim_setmark(i32::from(b'\''), w.marks_host);
         }
     }
@@ -103,7 +88,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
 
 pub(super) unsafe fn reovim_arglist_previous(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         let target = *index(h) - (*e).line2;
         reovim_arglist_argfile(
             e,
@@ -123,7 +108,7 @@ pub(super) unsafe fn reovim_arglist_rewind(e: *mut Exarg, c: &CommandHost) {
 }
 pub(super) unsafe fn reovim_arglist_last(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        reovim_arglist_argfile(e, count(&*c.state) - 1, c);
+        reovim_arglist_argfile(e, count(&*c.state()) - 1, c);
     }
 }
 pub(super) unsafe fn reovim_arglist_argument(e: *mut Exarg, c: &CommandHost) {
@@ -131,19 +116,19 @@ pub(super) unsafe fn reovim_arglist_argument(e: *mut Exarg, c: &CommandHost) {
         let target = if (*e).addr_count > 0 {
             (*e).line2 - 1
         } else {
-            *index(&*c.state)
+            *index(&*c.state())
         };
         reovim_arglist_argfile(e, target, c);
     }
 }
 pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
         let flags = 1 | 16 | if (*e).forceit != 0 { 4 } else { 0 };
         if !reovim_buf_hide(*w.current_buf, w)
-            && (*e).cmdidx != c.snext
-            && reovim_cmd_check_changed(*w.current_buf, flags, c.buffers)
+            && (*e).cmdidx != c.snext()
+            && reovim_cmd_check_changed(*w.current_buf, flags, c.buffers())
         {
             return;
         }
@@ -161,14 +146,14 @@ pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) {
 
 pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
-        if (*e).cmdidx != c.args {
+        if (*e).cmdidx != c.args() {
             if super::reovim_arglist_check_locked(h) == 0 {
                 return;
             }
             super::reovim_arglist_unlink(current_list(h), h);
-            if (*e).cmdidx == c.global {
+            if (*e).cmdidx == c.global() {
                 *field(*w.current_win, w.win_alist) = h.global;
             } else {
                 super::reovim_arglist_new(h);
@@ -180,7 +165,7 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
             }
             return;
         }
-        if (*e).cmdidx == c.args {
+        if (*e).cmdidx == c.args() {
             let len = count(h);
             if len <= 0 {
                 return;
@@ -193,9 +178,9 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
                 *items.add(i as usize) = reovim_arglist_name(entry(current_list(h), i), h);
                 i += 1;
             }
-            (c.columns)(items, count(h), *index(h));
+            c.columns(items, count(h), *index(h));
             reovim_xfree(items.cast(), h.allocation);
-        } else if (*e).cmdidx == c.local {
+        } else if (*e).cmdidx == c.local() {
             let dest = list_of(*w.current_win, h);
             crate::garray::grow(h.arrays, &raw mut (*dest).entries, (*h.global).entries.len);
             for i in 0..(*h.global).entries.len {
@@ -222,7 +207,7 @@ unsafe fn after(e: *mut Exarg, h: &Host) -> i32 {
 }
 pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         let w = &*h.windows;
         let mut target = after(e, h);
         let reusable = reovim_curbuf_reusable(w);
@@ -231,7 +216,7 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
         }
         reovim_maketitle(w);
         if *index(h) == 0
-            && load::<i32>(*w.current_buf, c.memline_flags) & 1 != 0
+            && load::<i32>(*w.current_buf, c.memline_flags()) & 1 != 0
             && (load::<*mut u8>(*w.current_buf, w.buffer_full_name).is_null() || reusable)
         {
             target = 0;
@@ -243,21 +228,21 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
 }
 pub(super) unsafe fn reovim_arglist_argadd(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         reovim_arglist_edit((*e).arg, ADD, after(e, h), false, h);
         reovim_maketitle(h.windows);
     }
 }
 pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg, c: &CommandHost) {
     unsafe {
-        let h = &*c.state;
+        let h = &*c.state();
         if super::reovim_arglist_check_locked(h) == 0 {
             return;
         }
         if (*e).addr_count > 0 || *(*e).arg == 0 {
             if (*e).addr_count == 0 {
                 if *index(h) >= count(h) {
-                    (c.error)(3);
+                    c.error(3);
                     return;
                 }
                 (*e).line1 = *index(h) + 1;
@@ -267,10 +252,10 @@ pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg, c: &CommandHost) {
             }
             let n = (*e).line2 - (*e).line1 + 1;
             if *(*e).arg != 0 {
-                (c.error)(4);
+                c.error(4);
             } else if n <= 0 {
                 if (*e).line1 != 1 || (*e).line2 != 0 {
-                    (c.error)(5);
+                    c.error(5);
                 }
             } else {
                 super::index::delete_range((*e).line1 - 1, (*e).line2, h);

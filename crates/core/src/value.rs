@@ -125,12 +125,8 @@ pub struct ValueHost {
     pub format_float: unsafe extern "C" fn(*mut u8, f64),
     pub num_errors: *const *const u8,
     pub str_errors: *const *const u8,
-    pub bool_names: *const *const u8,
-    pub special_names: *const *const u8,
     pub intern_error: *const u8,
     pub list_index_error: *const u8,
-    pub blob_index_error: *const u8,
-    pub compare_string: unsafe extern "C" fn(bool, *const u8, *const u8) -> i32,
     pub lock: unsafe extern "C" fn(i32, *const u8, usize) -> bool,
     pub mod_op: unsafe extern "C" fn(*mut Value, *const Value, *const u8) -> i32,
     pub breakcheck: unsafe extern "C" fn(),
@@ -141,19 +137,13 @@ pub struct ValueHost {
     pub notify: unsafe extern "C" fn(*mut Dict, *const u8, *mut Value, *mut Value),
     pub readonly: unsafe extern "C" fn(u8, *const u8, usize) -> bool,
     pub translate_text: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub convert: unsafe extern "C" fn(*const c_void, *const u8, *mut usize) -> *mut u8,
     pub check_arg: unsafe extern "C" fn(*mut Value, i32, i32) -> i32,
-    pub invalid_blob: unsafe extern "C" fn(i32),
     pub empty: *const u8,
     pub gc_list: *mut *mut List,
     pub gc_dict: *mut *mut Dict,
     pub in_free: *const bool,
     pub got_int: *const bool,
     pub removed: *const u8,
-    pub equal_count: *mut i32,
-    pub equal_limit: *mut i32,
-    pub watcher_offset: usize,
-    pub no_free_count: i32,
     pub lua_noref: i32,
     pub cstring: usize,
     pub translate: usize,
@@ -399,7 +389,7 @@ kernel!(list_alloc, reovim_tv_list_alloc, (host: *const ValueHost, len: isize) -
 });
 kernel!(list_static, reovim_tv_list_init_static, (host: *const ValueHost, l: *mut List) -> (), {
     // SAFETY: static list storage is exclusively initialized without freeing it.
-    unsafe { ptr::write_bytes(l, 0, 1); (*l).refs = host.no_free_count; }
+    unsafe { ptr::write_bytes(l, 0, 1); (*l).refs = host.no_free_count(); }
 });
 kernel!(list_static10, reovim_tv_list_init_static10, (host: *const ValueHost, s: *mut StaticList10) -> (), {
     // SAFETY: all links point inside the fixed ten-item host object.
@@ -408,7 +398,7 @@ kernel!(list_static10, reovim_tv_list_init_static10, (host: *const ValueHost, s:
         let l = ptr::addr_of_mut!((*s).list);
         let items = ptr::addr_of_mut!((*s).items).cast::<ListItem>();
         (*l).first = items; (*l).last = items.add(9); (*l).len = 10;
-        (*l).refs = host.no_free_count; (*l).lock = 2;
+        (*l).refs = host.no_free_count(); (*l).lock = 2;
         for i in 0..10 {
             (*items.add(i)).prev = if i == 0 { ptr::null_mut() } else { items.add(i - 1) };
             (*items.add(i)).next = if i == 9 { ptr::null_mut() } else { items.add(i + 1) };
@@ -750,7 +740,7 @@ kernel!(value_string, reovim_tv_get_string_buf_chk, (host: *const ValueHost, tv:
             FLOAT => { (host.format_float)(buf, (*tv).data.float); buf }
             STRING => { if (*tv).data.string.is_null() { host.empty } else { (*tv).data.string } }
             BOOL | SPECIAL => {
-                let table = if (*tv).kind == BOOL { host.bool_names } else { host.special_names };
+                let table = if (*tv).kind == BOOL { host.bool_names() } else { host.special_names() };
                 let s = *table.add((*tv).data.small as usize);
                 ptr::copy_nonoverlapping(s, buf, garray::string_len(s) + 1); buf
             }
@@ -1090,7 +1080,7 @@ kernel!(dict_free_contents, reovim_tv_dict_free_contents, (host: *const ValueHos
             let w = (*q).next; if w == q { break; }
             let next = (*w).next; let prev = (*w).prev;
             (*next).prev = prev; (*prev).next = next;
-            host.free_watcher(w.cast::<u8>().sub(host.watcher_offset).cast());
+            host.free_watcher(w.cast::<u8>().sub(host.watcher_offset()).cast());
         }
         (host.hash_clear)(table); (*table).locked -= 1;
         crate::hashtab::reovim_hash_init(table);
@@ -1451,7 +1441,7 @@ kernel!(blob_index, reovim_tv_blob_index, (host: *const ValueHost, blob: *const 
         if idx < i64::from(len) && idx >= 0 {
             let value = *(*(*tv).data.blob).array.data.add(idx as usize);
             clear_value(host, tv); (*tv).kind = NUMBER; (*tv).data.number = i64::from(value); 1
-        } else { (host.number_error)(host.blob_index_error, idx); 0 }
+        } else { (host.number_error)(host.blob_index_error(), idx); 0 }
     }
 });
 kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (host: *const ValueHost, blob: *const Blob, range: bool, n1: i64, n2: i64, exclusive: bool, tv: *mut Value) -> i32, {
@@ -1460,11 +1450,11 @@ kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (host: *const ValueHost
 });
 kernel!(blob_check_index, reovim_tv_blob_check_index, (host: *const ValueHost, len: i32, n1: i64, quiet: bool) -> i32, {
     // SAFETY: diagnostics borrow the original translated host error string.
-    unsafe { if n1 < 0 || n1 > i64::from(len) { if !quiet { (host.number_error)(host.blob_index_error, n1); } 0 } else { 1 } }
+    unsafe { if n1 < 0 || n1 > i64::from(len) { if !quiet { (host.number_error)(host.blob_index_error(), n1); } 0 } else { 1 } }
 });
 kernel!(blob_check_range, reovim_tv_blob_check_range, (host: *const ValueHost, len: i32, n1: i64, n2: i64, quiet: bool) -> i32, {
     // SAFETY: preserves upper-range validation and intentionally does not validate n1 separately.
-    unsafe { if n2 < 0 || n2 >= i64::from(len) || n2 < n1 { if !quiet { (host.number_error)(host.blob_index_error, n2); } 0 } else { 1 } }
+    unsafe { if n2 < 0 || n2 >= i64::from(len) || n2 < n1 { if !quiet { (host.number_error)(host.blob_index_error(), n2); } 0 } else { 1 } }
 });
 kernel!(blob_set_range, reovim_tv_blob_set_range, (host: *const ValueHost, dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32, {
     // SAFETY: valid destination range; self-assignment covers the entire Blob and leaves every byte unchanged.
@@ -1500,7 +1490,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (host: *const ValueHost, args: *mut 
         let mut error = false; let mut idx = value_number(host, args.add(1), &mut error);
         if error { return; }
         let len = blob_len(b); if idx < 0 { idx = i64::from(len).wrapping_add(idx); }
-        if idx < 0 || idx >= i64::from(len) { (host.number_error)(host.blob_index_error, idx); return; }
+        if idx < 0 || idx >= i64::from(len) { (host.number_error)(host.blob_index_error(), idx); return; }
         let p = (*b).array.data;
         if (*args.add(2)).kind == UNKNOWN {
             (*tv).data.number = i64::from(*p.add(idx as usize));
@@ -1509,7 +1499,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (host: *const ValueHost, args: *mut 
         } else {
             let mut end = value_number(host, args.add(2), &mut error); if error { return; }
             if end < 0 { end = i64::from(len).wrapping_add(end); }
-            if end >= i64::from(len) || idx > end { (host.number_error)(host.blob_index_error, end); return; }
+            if end >= i64::from(len) || idx > end { (host.number_error)(host.blob_index_error(), end); return; }
             let copy = blob_alloc(host); let count = (end - idx + 1) as i32;
             (*copy).array.len = count;
             garray::grow(host.array, ptr::addr_of_mut!((*copy).array), count);
@@ -1539,7 +1529,7 @@ kernel!(list_to_blob, reovim_f_list2blob, (host: *const ValueHost, args: *mut Va
         while !item.is_null() {
             let mut error = false; let n = value_number(host, ptr::addr_of!((*item).value), &mut error);
             if error || !(0..=255).contains(&n) {
-                if !error { (host.invalid_blob)(n as i32); }
+                if !error { (host.invalid_blob())(n as i32); }
                 garray::clear(host.array, ptr::addr_of_mut!((*b).array)); return;
             }
             garray::reovim_ga_append(host.array, ptr::addr_of_mut!((*b).array), n as u8);
@@ -1660,7 +1650,7 @@ unsafe fn dict_copy_mode<const DEEP: bool>(
             let new_di = if conv.is_null() || *conv.cast::<i32>() == 0 {
                 dict_item_alloc(host, key, len)
             } else {
-                let converted = (host.convert)(conv, key, &mut len);
+                let converted = (host.convert())(conv, key, &mut len);
                 if converted.is_null() {
                     dict_item_alloc(host, key, len)
                 } else {
@@ -1748,20 +1738,20 @@ kernel!(value_equal, reovim_tv_equal, (host: *const ValueHost, tv1: *mut Value, 
     unsafe {
         let kind1 = (*tv1).kind; let kind2 = (*tv2).kind;
         if !(matches!(kind1, FUNC | PARTIAL) && matches!(kind2, FUNC | PARTIAL)) && kind1 != kind2 { return false; }
-        if *host.equal_count == 0 { *host.equal_limit = 1000; }
-        if *host.equal_count >= *host.equal_limit { *host.equal_limit -= 1; return true; }
+        if *host.equal_count() == 0 { *host.equal_limit() = 1000; }
+        if *host.equal_count() >= *host.equal_limit() { *host.equal_limit() -= 1; return true; }
         match kind1 {
             LIST | DICT => {
-                *host.equal_count += 1;
+                *host.equal_count() += 1;
                 let result = if kind1 == LIST { list_equal(host, (*tv1).data.list, (*tv2).data.list, ic) }
                 else { dict_equal(host, (*tv1).data.dict, (*tv2).data.dict, ic) };
-                *host.equal_count -= 1; result
+                *host.equal_count() -= 1; result
             }
             PARTIAL | FUNC => {
                 if (kind1 == PARTIAL && (*tv1).data.pointer.is_null()) || (kind2 == PARTIAL && (*tv2).data.pointer.is_null()) { return false; }
-                *host.equal_count += 1;
+                *host.equal_count() += 1;
                 let result = host.func_equal(tv1, tv2, ic);
-                *host.equal_count -= 1; result
+                *host.equal_count() -= 1; result
             }
             BLOB => blob_equal(host, (*tv1).data.blob, (*tv2).data.blob),
             NUMBER => (*tv1).data.number == (*tv2).data.number,
@@ -1769,7 +1759,7 @@ kernel!(value_equal, reovim_tv_equal, (host: *const ValueHost, tv1: *mut Value, 
             STRING => {
                 let s1 = if (*tv1).data.string.is_null() { host.empty } else { (*tv1).data.string };
                 let s2 = if (*tv2).data.string.is_null() { host.empty } else { (*tv2).data.string };
-                (host.compare_string)(ic, s1, s2) == 0
+                (host.compare_string())(ic, s1, s2) == 0
             }
             BOOL | SPECIAL => (*tv1).data.small == (*tv2).data.small,
             UNKNOWN => false,
@@ -1936,12 +1926,8 @@ pub unsafe extern "C" fn reovim_value_layout(out: *mut usize, capacity: usize) -
         offset_of!(ValueHost, format_float),
         offset_of!(ValueHost, num_errors),
         offset_of!(ValueHost, str_errors),
-        offset_of!(ValueHost, bool_names),
-        offset_of!(ValueHost, special_names),
         offset_of!(ValueHost, intern_error),
         offset_of!(ValueHost, list_index_error),
-        offset_of!(ValueHost, blob_index_error),
-        offset_of!(ValueHost, compare_string),
         offset_of!(ValueHost, lock),
         offset_of!(ValueHost, mod_op),
         offset_of!(ValueHost, breakcheck),
@@ -1952,19 +1938,13 @@ pub unsafe extern "C" fn reovim_value_layout(out: *mut usize, capacity: usize) -
         offset_of!(ValueHost, notify),
         offset_of!(ValueHost, readonly),
         offset_of!(ValueHost, translate_text),
-        offset_of!(ValueHost, convert),
         offset_of!(ValueHost, check_arg),
-        offset_of!(ValueHost, invalid_blob),
         offset_of!(ValueHost, empty),
         offset_of!(ValueHost, gc_list),
         offset_of!(ValueHost, gc_dict),
         offset_of!(ValueHost, in_free),
         offset_of!(ValueHost, got_int),
         offset_of!(ValueHost, removed),
-        offset_of!(ValueHost, equal_count),
-        offset_of!(ValueHost, equal_limit),
-        offset_of!(ValueHost, watcher_offset),
-        offset_of!(ValueHost, no_free_count),
         offset_of!(ValueHost, lua_noref),
         offset_of!(ValueHost, cstring),
         offset_of!(ValueHost, translate),

@@ -137,10 +137,18 @@ pub struct Iter {
     pub intersect_pos: Pos,
     pub intersect_node_pos: Pos,
 }
-#[repr(C)]
-pub struct TreeHost {
-    pub allocation: *const AllocationHost,
-    pub arrays: *const ArrayHost,
+#[repr(transparent)]
+pub struct TreeHost(pub u8);
+
+impl TreeHost {
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        crate::allocation::host()
+    }
+    #[inline(always)]
+    pub(crate) fn arrays(&self) -> *const ArrayHost {
+        &raw const mutation::reovim_array_host
+    }
 }
 
 pub fn invalid_key() -> Key {
@@ -261,7 +269,7 @@ pub unsafe fn id2node(tree: *mut Tree, id: u64, host: &TreeHost) -> *mut Node {
             1,
             mem::size_of::<*mut Node>(),
             ptr::null_mut(),
-            host.arrays,
+            host.arrays(),
         );
         if value.is_null() {
             ptr::null_mut()
@@ -285,7 +293,7 @@ pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32, host: &TreeHo
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            host.arrays,
+            host.arrays(),
         );
         *slot.cast::<*mut Node>() = node;
     }
@@ -309,12 +317,12 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, ho
         if capacity == 4 {
             if (*vector).items != local {
                 ptr::copy_nonoverlapping((*vector).items, local, (*vector).size);
-                ((*host.arrays).free)((*vector).items.cast());
+                ((*host.arrays()).free)((*vector).items.cast());
                 (*vector).items = local;
             }
         } else if (*vector).items == local {
             let data =
-                allocation::reovim_xmalloc(capacity * mem::size_of::<u64>(), host.allocation)
+                allocation::reovim_xmalloc(capacity * mem::size_of::<u64>(), host.allocation())
                     .cast::<u64>();
             ptr::copy_nonoverlapping(local, data, (*vector).size);
             (*vector).items = data;
@@ -322,7 +330,7 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, ho
             (*vector).items = allocation::reovim_xrealloc(
                 (*vector).items.cast(),
                 capacity * mem::size_of::<u64>(),
-                host.allocation,
+                host.allocation(),
             )
             .cast();
         }
@@ -360,7 +368,7 @@ pub unsafe fn push_intersection(vector: *mut Intersection, id: u64, host: &TreeH
 pub unsafe fn destroy_intersection(vector: *mut Intersection, host: &TreeHost) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
-            ((*host.arrays).free)((*vector).items.cast());
+            ((*host.arrays()).free)((*vector).items.cast());
         }
     }
 }
@@ -565,7 +573,7 @@ pub unsafe fn kvi_move(dest: *mut Intersection, source: *const Intersection) {
 pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool, host: &TreeHost) -> *mut Node {
     unsafe {
         let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
-        let node = allocation::reovim_xcalloc(1, size, host.allocation).cast::<Node>();
+        let node = allocation::reovim_xcalloc(1, size, host.allocation()).cast::<Node>();
         init_intersection(ptr::addr_of_mut!((*node).intersect));
         (*tree).node_count += 1;
         node
@@ -652,7 +660,7 @@ pub unsafe fn bubble_up(node: *mut Node, host: &TreeHost) {
 pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node, host: &TreeHost) {
     unsafe {
         destroy_intersection(ptr::addr_of_mut!((*node).intersect), host);
-        ((*host.arrays).free)(node.cast());
+        ((*host.arrays()).free)(node.cast());
         (*tree).node_count -= 1;
     }
 }
@@ -676,7 +684,7 @@ pub unsafe fn marktree_clear(tree: *mut Tree, host: &TreeHost) {
             marktree_free_subtree(tree, (*tree).root, host);
             (*tree).root = ptr::null_mut();
         }
-        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index), host.arrays);
+        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index), host.arrays());
         (*tree).key_count = 0;
         (*tree).meta = [0; META_COUNT];
         debug_assert!((*tree).node_count == 0);

@@ -21,27 +21,8 @@ pub struct Mouse {
     click: bool,
     drag: bool,
 }
-#[repr(C)]
-pub struct KeyHost {
-    modifiers: *const Modifier,
-    modifier_keys: *const u8,
-    names: *const Name,
-    names_len: usize,
-    mice: *const Mouse,
-    xkeys: *const [i32; 2],
-    xkeys_len: usize,
-    keys: *const i32,
-    output: *mut u8,
-    hash: unsafe extern "C" fn(*const u8, usize) -> i32,
-    print: unsafe extern "C" fn(i32) -> bool,
-    transchar: unsafe extern "C" fn(i32) -> *const u8,
-    compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
-    malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    variable: unsafe extern "C" fn(*const u8) -> *mut u8,
-    sid: *const i32,
-    message: unsafe extern "C" fn(*const u8),
-}
+#[repr(transparent)]
+pub struct KeyHost(pub u8);
 #[inline]
 fn termcap(a: u8, b: u8) -> i32 {
     -(a as i32 + ((b as i32) << 8))
@@ -60,12 +41,12 @@ fn ident(c: u8) -> bool {
 }
 #[inline]
 unsafe fn key(h: &KeyHost, n: usize) -> i32 {
-    unsafe { *h.keys.add(n) }
+    unsafe { *h.keys().add(n) }
 }
 unsafe fn name_to_mod_mask(h: &KeyHost, c: i32) -> i32 {
     unsafe {
         let c = if (97..=122).contains(&c) { c - 32 } else { c };
-        let mut m = h.modifiers;
+        let mut m = h.modifiers();
         while (*m).mask != 0 {
             if c == (*m).name as i32 {
                 return (*m).flag as i32;
@@ -84,7 +65,7 @@ unsafe fn simplify_key(h: &KeyHost, c: i32, mods: *mut i32) -> i32 {
             *mods &= !2;
             return key(h, 0);
         }
-        let mut m = h.modifier_keys;
+        let mut m = h.modifier_keys();
         while *m != 0 {
             if cap0(c) == *m.add(3) && cap1(c) == *m.add(4) && *mods & *m as i32 != 0 {
                 *mods &= !(*m as i32);
@@ -97,8 +78,8 @@ unsafe fn simplify_key(h: &KeyHost, c: i32, mods: *mut i32) -> i32 {
 }
 unsafe fn handle_x_keys(h: &KeyHost, c: i32) -> i32 {
     unsafe {
-        for i in 0..h.xkeys_len {
-            let pair = *h.xkeys.add(i);
+        for i in 0..h.xkeys_len() {
+            let pair = *h.xkeys().add(i);
             if pair[0] == c {
                 return pair[1];
             }
@@ -143,8 +124,8 @@ unsafe fn extract_modifiers(
 }
 unsafe fn find_special_key_in_table(h: &KeyHost, c: i32) -> i32 {
     unsafe {
-        for i in 0..h.names_len {
-            let row = &*h.names.add(i);
+        for i in 0..h.names_len() {
+            let row = &*h.names().add(i);
             if row.key == c && !row.alt {
                 return i as i32;
             }
@@ -161,17 +142,17 @@ unsafe fn get_special_key_code(h: &KeyHost, name: *const u8) -> i32 {
         while ident(*end) {
             end = end.add(1);
         }
-        let index = (h.hash)(name, end.offset_from(name) as usize);
+        let index = h.hash(name, end.offset_from(name) as usize);
         if index < 0 {
             0
         } else {
-            (*h.names.add(index as usize)).key
+            (*h.names().add(index as usize)).key
         }
     }
 }
 unsafe fn get_mouse_button(h: &KeyHost, c: i32, click: *mut bool, drag: *mut bool) -> i32 {
     unsafe {
-        let mut row = h.mice;
+        let mut row = h.mice();
         while (*row).code != 0 {
             if (*row).code == c {
                 *click = (*row).click;
@@ -208,14 +189,14 @@ unsafe fn special_to_buf(_h: &KeyHost, c: i32, mods: i32, escape: bool, dest: *m
 }
 unsafe fn get_special_key_name(h: &KeyHost, mut c: i32, mut mods: i32) -> *mut u8 {
     unsafe {
-        let out = h.output;
+        let out = h.output();
         *out = b'<';
         let mut n = 1usize;
         if c < 0 && cap0(c) == 242 {
             c = cap1(c) as i32;
         }
         if c < 0 {
-            let mut m = h.modifier_keys;
+            let mut m = h.modifier_keys();
             while *m != 0 {
                 if cap0(c) == *m.add(1) && cap1(c) == *m.add(2) {
                     mods |= *m as i32;
@@ -227,17 +208,17 @@ unsafe fn get_special_key_name(h: &KeyHost, mut c: i32, mut mods: i32) -> *mut u
         }
         let mut index = find_special_key_in_table(h, c);
         if c > 0 && c < 128 {
-            if index < 0 && (!(h.print)(c) || c & 0x7f == 32) && c & 0x80 != 0 {
+            if index < 0 && (!h.print(c) || c & 0x7f == 32) && c & 0x80 != 0 {
                 c &= 0x7f;
                 mods |= 8;
                 index = find_special_key_in_table(h, c);
             }
-            if index < 0 && !(h.print)(c) && c < 32 {
+            if index < 0 && !h.print(c) && c < 32 {
                 c += 64;
                 mods |= 4;
             }
         }
-        let mut m = h.modifiers;
+        let mut m = h.modifiers();
         while (*m).name != b'A' {
             if mods & (*m).mask as i32 == (*m).flag as i32 {
                 *out.add(n) = (*m).name;
@@ -253,19 +234,19 @@ unsafe fn get_special_key_name(h: &KeyHost, mut c: i32, mut mods: i32) -> *mut u
                 *out.add(n + 2) = cap0(c);
                 *out.add(n + 3) = cap1(c);
                 n += 4;
-            } else if c < 128 && (h.print)(c) {
+            } else if c < 128 && h.print(c) {
                 *out.add(n) = c as u8;
                 n += 1;
             } else if c >= 128 {
                 n += unicode::reovim_utf_char2bytes(c, out.add(n)) as usize;
             } else {
-                let text = (h.transchar)(c);
+                let text = h.transchar(c);
                 let len = garray::string_len(text);
                 ptr::copy_nonoverlapping(text, out.add(n), len);
                 n += len;
             }
         } else {
-            let row = &*h.names.add(index as usize);
+            let row = &*h.names().add(index as usize);
             if row.len + n + 2 <= 32 {
                 ptr::copy_nonoverlapping(row.data, out.add(n), row.len + 1);
                 n += row.len;
@@ -328,7 +309,7 @@ unsafe fn find_special_key(
                     let n = grapheme::reovim_utfc_ptr2len_len(
                         p.add(1),
                         end.offset_from(p) as i32 + 1,
-                        h.compose,
+                        h.compose_fn(),
                     ) as isize;
                     if end.offset_from(p) > n
                         && !(in_string && *p.add(1) == b'"')
@@ -350,7 +331,7 @@ unsafe fn find_special_key(
             } else if end.offset_from(p) > 4 && ascii_prefix(p, b"char-") {
                 let n = number(p.add(5), ptr::null_mut());
                 if n == 0 {
-                    (h.message)(c"E474: Invalid argument".as_ptr().cast());
+                    h.message(c"E474: Invalid argument".as_ptr().cast());
                     return 0;
                 }
                 p = p.add(n as usize + 5);
@@ -378,7 +359,7 @@ unsafe fn find_special_key(
         if ascii_prefix(dash.add(1), b"char-") && (*dash.add(6)).is_ascii_digit() {
             let mut n = 0;
             if number(dash.add(6), &mut n) == 0 {
-                (h.message)(c"E474: Invalid argument".as_ptr().cast());
+                h.message(c"E474: Invalid argument".as_ptr().cast());
                 return 0;
             }
             c = n as i32;
@@ -388,7 +369,7 @@ unsafe fn find_special_key(
             } else {
                 (
                     1,
-                    grapheme::reovim_utfc_ptr2len(dash.add(1), h.compose) as usize,
+                    grapheme::reovim_utfc_ptr2len(dash.add(1), h.compose_fn()) as usize,
                 )
             };
             if mods != 0 && *dash.add(n + 1) == b'>' {
@@ -473,7 +454,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
         let allocated = (*bufp).is_null();
         let capacity = if allocated { len * 6 + 1 } else { 128 };
         let out = if allocated {
-            (h.malloc)(capacity).cast::<u8>()
+            h.malloc(capacity).cast::<u8>()
         } else {
             *bufp
         };
@@ -512,10 +493,10 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                 && (flags & 2 != 0 || (left >= 4 && core::slice::from_raw_parts(src, 4) != b"<lt>"))
             {
                 if left >= 5 && ascii_prefix(src, b"<SID>") {
-                    if sid_arg < 0 || (sid_arg == 0 && *h.sid <= 0) {
-                        (h.message)(c"E81: Using <SID> not in a script context".as_ptr().cast());
+                    if sid_arg < 0 || (sid_arg == 0 && *h.sid() <= 0) {
+                        h.message(c"E81: Using <SID> not in a script context".as_ptr().cast());
                     } else {
-                        let sid = if sid_arg == 0 { *h.sid } else { sid_arg };
+                        let sid = if sid_arg == 0 { *h.sid() } else { sid_arg };
                         *out.add(n) = 128;
                         *out.add(n + 1) = 253;
                         *out.add(n + 2) = key(h, 5) as u8;
@@ -544,9 +525,9 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             }
             if special {
                 let (size, value) = if left >= 8 && ascii_prefix(src, b"<Leader>") {
-                    (8, (h.variable)(c"g:mapleader".as_ptr().cast()))
+                    (8, h.variable(c"g:mapleader".as_ptr().cast()))
                 } else if left >= 13 && ascii_prefix(src, b"<LocalLeader>") {
-                    (13, (h.variable)(c"g:maplocalleader".as_ptr().cast()))
+                    (13, h.variable(c"g:maplocalleader".as_ptr().cast()))
                 } else {
                     (0, ptr::null_mut())
                 };
@@ -582,7 +563,8 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             }
             src = from.add(i);
             // A bounded API string may contain NUL: consume it instead of stalling.
-            let count = grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, h.compose).max(1);
+            let count =
+                grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, h.compose_fn()).max(1);
             for _ in 0..count {
                 let c = *from.add(i);
                 if c == 128 {
@@ -599,7 +581,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
         }
         *out.add(n) = 0;
         if allocated {
-            *bufp = (h.realloc)(out.cast(), n + 1).cast();
+            *bufp = h.realloc(out.cast(), n + 1).cast();
         }
         *bufp
     }
@@ -671,26 +653,6 @@ pub unsafe extern "C" fn reovim_keycodes_layout(out: *mut usize, capacity: usize
         core::mem::offset_of!(Mouse, button),
         core::mem::offset_of!(Mouse, click),
         core::mem::offset_of!(Mouse, drag),
-        core::mem::size_of::<KeyHost>(),
-        core::mem::align_of::<KeyHost>(),
-        core::mem::offset_of!(KeyHost, modifiers),
-        core::mem::offset_of!(KeyHost, modifier_keys),
-        core::mem::offset_of!(KeyHost, names),
-        core::mem::offset_of!(KeyHost, names_len),
-        core::mem::offset_of!(KeyHost, mice),
-        core::mem::offset_of!(KeyHost, xkeys),
-        core::mem::offset_of!(KeyHost, xkeys_len),
-        core::mem::offset_of!(KeyHost, keys),
-        core::mem::offset_of!(KeyHost, output),
-        core::mem::offset_of!(KeyHost, hash),
-        core::mem::offset_of!(KeyHost, print),
-        core::mem::offset_of!(KeyHost, transchar),
-        core::mem::offset_of!(KeyHost, compose),
-        core::mem::offset_of!(KeyHost, malloc),
-        core::mem::offset_of!(KeyHost, realloc),
-        core::mem::offset_of!(KeyHost, variable),
-        core::mem::offset_of!(KeyHost, sid),
-        core::mem::offset_of!(KeyHost, message),
     ];
     if capacity >= DATA.len() {
         unsafe {

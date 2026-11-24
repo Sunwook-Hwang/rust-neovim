@@ -280,8 +280,6 @@ pub(crate) mod retired {
 
     unsafe impl Send for Host {}
     unsafe impl Sync for Host {}
-    unsafe impl Send for commands::CommandHost {}
-    unsafe impl Sync for commands::CommandHost {}
     unsafe impl Send for all::AllCfg {}
     unsafe impl Sync for all::AllCfg {}
 
@@ -355,7 +353,6 @@ pub(crate) mod retired {
 
     static mut ARGLIST_LOCKED: bool = false;
     static STATE_HOST: OnceLock<Host> = OnceLock::new();
-    static COMMAND_HOST: OnceLock<commands::CommandHost> = OnceLock::new();
     static ALL_HOST: OnceLock<all::AllCfg> = OnceLock::new();
 
     unsafe fn state_host() -> &'static Host {
@@ -386,22 +383,57 @@ pub(crate) mod retired {
         })
     }
 
+    static COMMAND_HOST: commands::CommandHost = commands::CommandHost;
+
+    impl commands::CommandHost {
+        #[inline(always)]
+        pub(super) unsafe fn state(&self) -> *const Host {
+            unsafe { state_host() }
+        }
+        #[inline(always)]
+        pub(super) fn files(&self) -> *const FileEditHost {
+            &raw const reovim_file_edit_host
+        }
+        #[inline(always)]
+        pub(super) fn buffers(&self) -> *const BufferCommandHost {
+            &raw const reovim_buffer_command_host
+        }
+        #[inline(always)]
+        pub(super) fn args(&self) -> i32 {
+            CMD_ARGS
+        }
+        #[inline(always)]
+        pub(super) fn local(&self) -> i32 {
+            CMD_ARGLOCAL
+        }
+        #[inline(always)]
+        pub(super) fn global(&self) -> i32 {
+            CMD_ARGGLOBAL
+        }
+        #[inline(always)]
+        pub(super) fn argdo(&self) -> i32 {
+            CMD_ARGDO
+        }
+        #[inline(always)]
+        pub(super) fn snext(&self) -> i32 {
+            CMD_SNEXT
+        }
+        #[inline(always)]
+        pub(super) unsafe fn memline_flags(&self) -> usize {
+            unsafe { (*crate::host_tables::normal_mode()).buf_ml_flags }
+        }
+        #[inline(always)]
+        pub(super) unsafe fn error(&self, kind: i32) {
+            unsafe { command_error(kind) }
+        }
+        #[inline(always)]
+        pub(super) unsafe fn columns(&self, items: *mut *mut u8, count: i32, current: i32) {
+            unsafe { list_in_columns(items, count, current) }
+        }
+    }
+
     unsafe fn command_host() -> &'static commands::CommandHost {
-        COMMAND_HOST.get_or_init(|| unsafe {
-            commands::CommandHost {
-                state: state_host(),
-                files: &raw const reovim_file_edit_host,
-                buffers: &raw const reovim_buffer_command_host,
-                args: CMD_ARGS,
-                local: CMD_ARGLOCAL,
-                global: CMD_ARGGLOBAL,
-                argdo: CMD_ARGDO,
-                snext: CMD_SNEXT,
-                memline_flags: (*crate::host_tables::normal_mode()).buf_ml_flags,
-                error: command_error,
-                columns: list_in_columns,
-            }
-        })
+        &COMMAND_HOST
     }
 
     unsafe fn all_host() -> &'static all::AllCfg {

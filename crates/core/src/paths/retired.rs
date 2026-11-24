@@ -91,9 +91,9 @@ pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
 const K_OPT_SUFFIXES: i32 = 295;
 
 #[cfg(unix)]
-const PLATFORM: u32 = UNIX;
+pub(super) const PLATFORM: u32 = UNIX;
 #[cfg(windows)]
-const PLATFORM: u32 = BACKSLASH | WINDOWS;
+pub(super) const PLATFORM: u32 = BACKSLASH | WINDOWS;
 
 #[cfg(unix)]
 pub(super) const PATHSEP_STR: *const u8 = c"/".as_ptr().cast();
@@ -167,11 +167,7 @@ pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
 unsafe impl Sync for NativePathHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_native_path_host: NativePathHost = NativePathHost {
-    platform: PLATFORM,
-    #[cfg(test)]
-    alpha: isalpha,
-};
+pub static reovim_native_path_host: NativePathHost = NativePathHost::new();
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {

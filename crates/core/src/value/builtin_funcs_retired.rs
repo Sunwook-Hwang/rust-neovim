@@ -82,44 +82,110 @@ pub unsafe extern "C" fn reovim_builtin_find_buffer(arg: *mut Value, diff: bool)
 unsafe impl Sync for BuiltinHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_builtin_host: BuiltinHost = BuiltinHost {
-    values: &raw const reovim_value_host,
-    control: &raw const reovim_value_control_host,
-    invalid_argument: &raw const e_invarg,
-    typebuf_length: (&raw const typebuf).wrapping_add(TYPEBUF_LEN).cast(),
-    autocmd_busy: &raw const autocmd_busy,
-    message_scrolled: &raw const msg_scrolled,
-    // SEARCH_KEEP
-    search_keep: 0x400,
-    windows: cfg!(windows),
-    current_buffer: &raw mut curbuf,
-    // offsetof(buf_T, b_fnum / b_u_seq_cur / b_did_filetype)
-    buffer_number: 0,
-    buffer_sequence: 7792,
-    buffer_filetype: 7742,
-    getchar_busy: &raw const vgetc_busy,
-    wild_menu: &raw const wild_menu_showing,
-    state: &raw const State,
-    // MODE_CMDLINE
-    command_mode: 8,
-    current_window: &raw mut curwin,
-    // offsetof(buf_T, b_changelist / b_changelistlen / b_wininfo / b_ml.ml_mfp),
-    // offsetof(memfile_T, mf_fname), 0
-    buffer_offsets: [1584, 5584, 288, 16, 0, 0],
-    // offsetof(win_T, w_jumplist / w_jumplistlen / w_jumplistidx / w_buffer /
-    // w_changelistidx)
-    window_offsets: [4184, 8984, 8988, 8, 8992],
-    // offsetof(WinInfo, wi_win / wi_changelistidx)
-    wininfo_offsets: [0, 1728],
-    // offsetof(fmark_T, mark / fnum), offsetof(xfmark_T, fname), 0
-    mark_offsets: [0, 12, 40, 0],
-    // sizeof(fmark_T), sizeof(xfmark_T)
-    mark_sizes: [40, 48],
-    emsg_off: &raw mut emsg_off,
-    ignored: &raw mut vim_ignored,
-    // offsetof(struct block_def, startspaces / endspaces / textlen / textstart)
-    block_offsets: [0, 4, 8, 16],
-};
+pub static reovim_builtin_host: BuiltinHost = BuiltinHost(0);
+
+impl BuiltinHost {
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        &raw const reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn control(&self) -> *const control::ControlHost {
+        &raw const reovim_value_control_host
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        &raw const e_invarg
+    }
+    #[inline(always)]
+    pub(crate) fn typebuf_length(&self) -> *const i32 {
+        (&raw const typebuf).wrapping_add(TYPEBUF_LEN).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn autocmd_busy(&self) -> *const bool {
+        &raw const autocmd_busy
+    }
+    #[inline(always)]
+    pub(crate) fn message_scrolled(&self) -> *const i32 {
+        &raw const msg_scrolled
+    }
+    #[inline(always)]
+    pub(crate) fn search_keep(&self) -> i32 {
+        0x400
+    }
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> bool {
+        cfg!(windows)
+    }
+    #[inline(always)]
+    pub(crate) fn current_buffer(&self) -> *mut *mut c_void {
+        &raw mut curbuf
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_number(&self) -> usize {
+        0
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_sequence(&self) -> usize {
+        7792
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_filetype(&self) -> usize {
+        7742
+    }
+    #[inline(always)]
+    pub(crate) fn getchar_busy(&self) -> *const i32 {
+        &raw const vgetc_busy
+    }
+    #[inline(always)]
+    pub(crate) fn wild_menu(&self) -> *const i32 {
+        &raw const wild_menu_showing
+    }
+    #[inline(always)]
+    pub(crate) fn state(&self) -> *const i32 {
+        &raw const State
+    }
+    #[inline(always)]
+    pub(crate) fn command_mode(&self) -> i32 {
+        8
+    }
+    #[inline(always)]
+    pub(crate) fn current_window(&self) -> *mut *mut c_void {
+        &raw mut curwin
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_offsets(&self) -> [usize; 6] {
+        [1584, 5584, 288, 16, 0, 0]
+    }
+    #[inline(always)]
+    pub(crate) fn window_offsets(&self) -> [usize; 5] {
+        [4184, 8984, 8988, 8, 8992]
+    }
+    #[inline(always)]
+    pub(crate) fn wininfo_offsets(&self) -> [usize; 2] {
+        [0, 1728]
+    }
+    #[inline(always)]
+    pub(crate) fn mark_offsets(&self) -> [usize; 4] {
+        [0, 12, 40, 0]
+    }
+    #[inline(always)]
+    pub(crate) fn mark_sizes(&self) -> [usize; 2] {
+        [40, 48]
+    }
+    #[inline(always)]
+    pub(crate) fn emsg_off(&self) -> *mut i32 {
+        &raw mut emsg_off
+    }
+    #[inline(always)]
+    pub(crate) fn ignored(&self) -> *mut i32 {
+        &raw mut vim_ignored
+    }
+    #[inline(always)]
+    pub(crate) fn block_offsets(&self) -> [usize; 4] {
+        [0, 4, 8, 16]
+    }
+}
 
 /// Seeds the `rand()` state.
 ///
