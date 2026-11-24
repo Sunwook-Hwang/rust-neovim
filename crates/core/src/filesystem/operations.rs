@@ -98,7 +98,7 @@ pub(crate) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8)
     unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
 }
 #[unsafe(export_name = "os_mkdir")]
-pub(super) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
     unsafe { with_request(|r| uv_fs_mkdir(ptr::null_mut(), r, path, mode, None)) }
 }
 

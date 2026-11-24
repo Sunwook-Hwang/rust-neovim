@@ -2039,7 +2039,7 @@ unsafe extern "C" fn did_set_fileformat(args: *mut OptionSet) -> *const u8 {
 }
 /// `char *get_fileformat_name(expand_T *xp, int idx)`
 #[unsafe(no_mangle)]
-unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
     unsafe { super::strings::reovim_get_fileformat_name(context, index, string_host()) }
 }
 /// `const char *did_set_filetype_or_syntax(optset_T *args)`

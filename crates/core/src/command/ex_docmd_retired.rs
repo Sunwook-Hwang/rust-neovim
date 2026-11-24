@@ -491,97 +491,177 @@ pub(super) use crate::ffi::libc_ext::fclose;
 pub(super) use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-    // External globals.
-    static mut exestack: GArray;
-    // External C functions.
-    fn reovim_text_gettext(message: *const u8) -> *const u8;
-    pub(crate) fn setpcmark();
-    pub(crate) fn beginline(flags: i32);
-    pub(crate) fn set_cursor_for_append_to_line();
-    pub(super) fn clearmode();
-    pub(super) fn redraw_curbuf_later(type_: i32);
-    pub(super) fn status_redraw_curbuf();
-    fn check_cursor(wp: *mut c_void);
-    pub(super) fn check_nomodeline(argp: *mut *mut u8) -> bool;
-    pub(crate) fn hasFolding(
-        win: *mut c_void,
-        lnum: i32,
-        firstp: *mut i32,
-        lastp: *mut i32,
-    ) -> bool;
-    pub(super) fn ml_setmarked(lnum: i32);
-    pub(super) fn ml_clearmarked();
-    fn ml_get(lnum: i32) -> *mut u8;
-    pub(super) fn ml_delete(lnum: i32) -> i32;
-    pub(super) fn bt_prompt(buf: *mut c_void) -> bool;
-    pub(crate) fn goto_byte(cnt: i32);
-    pub(super) fn os_mkdir(path: *const u8, mode: i32) -> i32;
-    pub(super) fn get_vim_var_str(index: i32) -> *mut u8;
-    pub(crate) fn setcursor_mayforce(wp: *mut c_void, force: bool);
-    fn multiqueue_empty(q: *mut c_void) -> bool;
-    fn get_fileformat_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    pub(super) fn msg_make(arg: *const u8);
-    fn estack_sfile(which: i32) -> *mut u8;
-    fn modify_fname(
-        src: *const u8,
-        tilde_file: bool,
-        usedlen: *mut usize,
-        fnamep: *mut *mut u8,
-        bufp: *mut *mut u8,
-        fnamelen: *mut usize,
-    ) -> i32;
-    fn option_set_callback_func(optval: *mut u8, optcb: *mut Callback) -> i32;
-    fn callback_free(callback: *mut Callback);
-    pub(super) fn get_scriptlocal_funcname(funcname: *mut u8) -> *mut u8;
-    fn set_ref_in_callback(
-        callback: *mut Callback,
-        copyID: i32,
-        ht_stack: *mut c_void,
-        list_stack: *mut c_void,
-    ) -> bool;
-    pub(super) fn verbose_enter_scroll();
-    pub(super) fn verbose_leave_scroll();
-    pub(super) fn msg_puts(s: *const u8);
-    pub(super) fn v_exception(oldval: *mut u8) -> *mut u8;
-    pub(super) fn v_throwpoint(oldval: *mut u8) -> *mut u8;
-    fn get_func_line(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
-    pub(super) fn func_line_exec(cookie: *mut c_void);
-    pub(super) fn script_line_exec();
-    pub(super) fn reovim_channel_find_native(id: u64) -> *mut c_void;
-    pub(super) fn msg_start();
-    pub(super) fn msg_outtrans(str: *const u8, hl_id: i32, hist: bool) -> i32;
-    pub(crate) fn redirecting() -> i32;
-    fn mark_check(fm: *mut c_void, errormsg: *mut *const u8) -> bool;
-    pub(super) fn save_last_search_pattern();
-    pub(super) fn restore_last_search_pattern();
-    pub(super) fn tv_dict_add_str(
-        d: *mut c_void,
-        key: *const u8,
-        key_len: usize,
-        val: *const u8,
-    ) -> i32;
-    pub(super) fn arena_mem_free(mem: *mut c_void);
-    pub(super) fn proc_stop(proc: *mut c_void);
-    pub(super) fn current_func_returned() -> i32;
-    pub(crate) fn func_level(cookie: *mut c_void) -> i32;
-    pub(crate) fn func_name(cookie: *mut c_void) -> *mut u8;
-    pub(crate) fn func_breakpoint(cookie: *mut c_void) -> *mut i32;
-    pub(super) fn func_dbg_tick(cookie: *mut c_void) -> *mut i32;
-    pub(super) fn func_has_abort(cookie: *mut c_void) -> i32;
-    pub(super) fn func_has_ended(cookie: *mut c_void) -> i32;
-    pub(super) fn func_line_end(cookie: *mut c_void);
-    pub(super) fn func_line_start(cookie: *mut c_void);
-    fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32);
-    pub(crate) fn tv_get_string(varp: *const Value) -> *const u8;
-    fn shorten_fnames(force: i32);
-    fn ml_recover(checkext: bool);
-    fn iemsg(s: *const u8);
-    #[cfg(windows)]
-    fn os_swap_to_hidden_console();
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::runtime::retired::exestack;
+
+#[inline]
+unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
+pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
+pub(super) use crate::screen::retired::clearmode;
+pub(super) use crate::screen::retired::redraw_curbuf_later;
+pub(super) use crate::screen::retired::status_redraw_curbuf;
+pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
+pub(crate) use crate::value::normal_mode::retired::entry_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
+#[inline]
+unsafe extern "C" fn check_cursor(wp: *mut c_void) {
+    unsafe { crate::cursor::retired::entry_check_cursor(wp.cast()) }
+}
+pub(super) use crate::autocmd::retired::check_nomodeline;
+#[inline]
+pub(crate) unsafe extern "C" fn hasFolding(
+    win: *mut c_void,
+    lnum: i32,
+    firstp: *mut i32,
+    lastp: *mut i32,
+) -> bool {
+    unsafe { crate::fold::retired::entry_hasFolding(win.cast(), lnum, firstp, lastp) }
+}
+pub(super) use crate::storage::memline::native::ml_clearmarked;
+pub(super) use crate::storage::memline::native::ml_setmarked;
+#[inline]
+unsafe extern "C" fn ml_get(lnum: i32) -> *mut u8 {
+    unsafe { crate::storage::memline::native::ml_get(lnum) }
+}
+pub(super) use crate::filesystem::operations::reovim_os_mkdir as os_mkdir;
+pub(crate) use crate::screen::retired::setcursor_mayforce;
+pub(super) use crate::storage::buffer_retired::bt_prompt;
+pub(crate) use crate::storage::memline::native::goto_byte;
+pub(super) use crate::storage::memline::native::ml_delete;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
+#[inline]
+unsafe extern "C" fn multiqueue_empty(q: *mut c_void) -> bool {
+    unsafe { crate::event::multiqueue::entry_multiqueue_empty(q.cast()) }
+}
+use crate::options::retired::get_fileformat_name;
+#[inline]
+pub(super) unsafe extern "C-unwind" fn msg_make(arg: *const u8) {
+    unsafe {
+        crate::message::reovim_msg_make(
+            arg,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
+use crate::runtime::retired::c_estack_sfile as estack_sfile;
+use crate::value::expression::evaluator::retired::set_ref_in_callback;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_get_scriptlocal_funcname as get_scriptlocal_funcname;
+use crate::value::fs::retired::entry_modify_fname as modify_fname;
+use crate::value::typval_retired::entry_callback_free as callback_free;
+#[inline]
+pub(super) unsafe extern "C-unwind" fn verbose_enter_scroll() {
+    unsafe {
+        crate::message::reovim_verbose_enter_scroll(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+pub(super) unsafe extern "C-unwind" fn verbose_leave_scroll() {
+    unsafe {
+        crate::message::reovim_verbose_leave_scroll(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+pub(super) unsafe extern "C-unwind" fn msg_puts(s: *const u8) {
+    unsafe {
+        crate::message::reovim_msg_puts(
+            s,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+pub(super) use crate::event::channel::reovim_channel_find_native;
+pub(super) use crate::profile_retired::func_line_exec;
+pub(super) use crate::profile_retired::script_line_exec;
+use crate::value::expression::evaluator::userfunc::retired::entry_get_func_line as get_func_line;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throwpoint as v_throwpoint;
+#[inline]
+pub(super) unsafe extern "C-unwind" fn msg_start() {
+    unsafe {
+        crate::message::reovim_msg_start(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+pub(super) unsafe extern "C-unwind" fn msg_outtrans(str: *const u8, hl_id: i32, hist: bool) -> i32 {
+    unsafe {
+        crate::message::reovim_msg_outtrans(
+            str,
+            hl_id,
+            hist,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn redirecting() -> i32 {
+    unsafe {
+        crate::message::reovim_redirecting(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+unsafe extern "C" fn mark_check(fm: *mut c_void, errormsg: *mut *const u8) -> bool {
+    unsafe { crate::value::marks::retired::entry_mark_check(fm.cast(), errormsg) }
+}
+pub(super) use crate::search::patterns::retired::entry_restore_last_search_pattern as restore_last_search_pattern;
+pub(super) use crate::search::patterns::retired::entry_save_last_search_pattern as save_last_search_pattern;
+#[inline]
+pub(super) unsafe extern "C" fn tv_dict_add_str(
+    d: *mut c_void,
+    key: *const u8,
+    key_len: usize,
+    val: *const u8,
+) -> i32 {
+    unsafe { crate::value::typval_retired::entry_tv_dict_add_str(d.cast(), key, key_len, val) }
+}
+#[inline]
+pub(super) unsafe extern "C" fn arena_mem_free(mem: *mut c_void) {
+    unsafe { crate::foundations::memory_retired::arena_mem_free(mem.cast()) }
+}
+pub(super) use crate::event::proc::entry_proc_stop as proc_stop;
+pub(super) use crate::profile_retired::func_line_end;
+pub(super) use crate::profile_retired::func_line_start;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
+pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_breakpoint as func_breakpoint;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_func_dbg_tick as func_dbg_tick;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_func_has_abort as func_has_abort;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_func_has_ended as func_has_ended;
+pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_level as func_level;
+pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_name as func_name;
+#[inline]
+unsafe fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32) {
+    unsafe {
+        crate::options::option_retired::c_set_option_direct(
+            opt_idx,
+            core::mem::transmute(value),
+            opt_flags,
+            set_sid,
+        )
+    }
+}
+use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
+use crate::storage::memline::native::ml_recover;
+pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
+#[inline]
+unsafe fn iemsg(s: *const u8) {
+    unsafe {
+        crate::message::reovim_iemsg(
+            s,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[cfg(windows)]
+use crate::os_win_console_retired::os_swap_to_hidden_console;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_changed as check_changed;
 pub(crate) use crate::command::ex_cmds_retired::retired_do_bang as do_bang;
@@ -603,153 +683,315 @@ pub(super) use crate::value::window::retired::win_close_othertab;
 
 pub(crate) use crate::value::operators::retired::do_join;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(crate) fn win_enter(wp: *mut c_void, undo_sync: bool);
-    pub(crate) fn do_bufdel(
-        command: i32,
-        arg: *mut u8,
-        addr_count: i32,
-        start_bnr: i32,
-        end_bnr: i32,
-        forceit: i32,
-    ) -> *mut u8;
-    pub(crate) fn win_goto(wp: *mut c_void);
-    pub(crate) fn close_others(message: i32, forceit: i32);
-    pub(crate) fn tabpage_move(nr: i32);
-    pub(crate) fn trigger_tabclosedpre(tp: *mut c_void);
-    pub(crate) fn load_colors(name: *mut u8) -> i32;
-    pub(crate) fn do_highlight(line: *const u8, forceit: bool, init: bool);
-    pub(crate) fn maketitle();
-    fn getexline(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
-    fn win_split(size: i32, flags: i32) -> i32;
-    fn msg_ext_set_kind(kind: *const u8);
-    fn getsourceline(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
-    fn dbg_breakpoint(name: *mut u8, lnum: i32);
-    fn getout(exitval: i32) -> !;
-    pub(crate) fn op_delete(oap: *mut Operator) -> i32;
-    pub(crate) fn u_undo(count: i32);
-    fn u_write_undo(name: *const u8, forceit: bool, buf: *mut c_void, hash: *mut u8);
-    pub(crate) fn goto_buffer(eap: *mut Exarg, start: i32, dir: i32, count: i32);
-    pub(crate) fn screen_resize(width: i32, height: i32);
-    pub(crate) fn source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
-    pub(crate) fn do_doautocmd(arg: *mut u8, do_msg: bool, did_something: *mut bool) -> i32;
-    pub(super) fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8;
-    pub(crate) fn msg(s: *const u8, hl_id: i32) -> bool;
-    fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32);
-    pub(crate) fn do_autocmd(eap: *mut Exarg, arg: *mut u8, forceit: i32);
-    pub(super) fn do_augroup(arg: *mut u8, del_group: bool);
-    pub(super) fn putdigraph(str: *mut u8);
-    pub(super) fn listdigraphs(use_headers: bool);
-    fn find_pattern_in_path(
-        ptr: *mut u8,
-        dir: i32,
-        len: usize,
-        whole: bool,
-        skip_comments: bool,
-        type_: i32,
-        count: i32,
-        action: i32,
-        start_lnum: i32,
-        end_lnum: i32,
-        forceit: bool,
-        all: bool,
-    );
-    pub(super) fn shada_write_file(file: *const u8, nomerge: bool) -> i32;
-    pub(crate) fn u_redo(count: i32);
-    pub(crate) fn win_float_remove(bang: bool, count: i32);
-    pub(crate) fn pum_make_popup(path_name: *const u8, use_mouse_pos: i32);
-    pub(super) fn ml_preserve(buf: *mut c_void, message: bool, delay_timestamp: bool);
-    pub(super) fn var_redir_start(name: *mut u8, append: bool) -> i32;
-    pub(super) fn var_redir_stop();
-    fn vim_dialog_yesno(type_: i32, title: *const u8, message: *const u8, dflt: i32) -> i32;
-    pub(crate) fn vpeekc() -> i32;
-    pub(super) fn loop_poll_events(loop_: *mut c_void, ms: i64) -> bool;
-    pub(super) fn ExpandGeneric(
-        pat: *const u8,
-        xp: *mut c_void,
-        regmatch: *mut c_void,
-        matches: *mut *mut *mut u8,
-        numMatches: *mut i32,
-        func: Option<CompleteGetter>,
-        escaped: bool,
-    );
-    fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: bool) -> bool;
-    fn callback_call(
-        callback: *mut Callback,
-        argcount: i32,
-        argvars: *mut Value,
-        rettv: *mut Value,
-    ) -> bool;
-    pub(crate) fn normal_cmd(oap: *mut Operator, toplevel: bool);
-    pub(super) fn reovim_channel_close_native(id: u64, part: i32, error: *mut *const u8) -> bool;
-    pub(crate) fn do_ucmd(eap: *mut Exarg, preview: bool) -> i32;
-    fn mark_get(
-        win: *mut c_void,
-        buf: *mut c_void,
-        fmp: *mut c_void,
-        flags: i32,
-        name: i32,
-    ) -> *mut c_void;
-    pub(super) fn do_search(
-        oap: *mut c_void,
-        dirc: i32,
-        search_delim: i32,
-        pat: *mut u8,
-        patlen: usize,
-        count: i32,
-        options: i32,
-        sia: *mut c_void,
-    ) -> i32;
-    pub(super) fn searchit(
-        win: *mut c_void,
-        buf: *mut c_void,
-        pos: *mut Position,
-        end_pos: *mut Position,
-        dir: i32,
-        pat: *mut u8,
-        patlen: usize,
-        count: i32,
-        options: i32,
-        pat_use: i32,
-        extra_arg: *mut c_void,
-    ) -> i32;
-    pub(super) fn may_trigger_modechanged();
-    pub(super) fn msg_scroll_flush();
-    pub(super) fn msg_clr_eos();
-    pub(crate) fn enter_cleanup(csp: *mut crate::ex_eval::cleanup::Cleanup);
-    pub(crate) fn leave_cleanup(csp: *mut crate::ex_eval::cleanup::Cleanup);
-    pub(crate) fn server_stop(endpoint: *const u8, silent: bool) -> bool;
-    fn server_start(endpoint: *const u8) -> i32;
-    fn channel_job_start(
-        argv: *mut *mut u8,
-        exepath: *const u8,
-        on_stdout: CallbackReader,
-        on_stderr: CallbackReader,
-        on_exit: Callback,
-        pty: bool,
-        rpc: bool,
-        overlapped: bool,
-        detach: bool,
-        stdin_mode: i32,
-        cwd: *const u8,
-        pty_width: u16,
-        pty_height: u16,
-        env: *mut c_void,
-        status_out: *mut i64,
-    ) -> *mut c_void;
-    pub(super) fn ui_call_restart(arg: ApiString);
-    pub(super) fn proc_wait(proc: *mut c_void, timeout: i32, mut_events: *mut c_void) -> i32;
-    fn dbg_check_breakpoint(eap: *mut Exarg);
-    fn ask_yesno(str: *const u8) -> i32;
-    pub(super) fn do_finish(eap: *mut Exarg, reanimate: bool);
-    pub(super) fn do_return(
-        eap: *mut Exarg,
-        reanimate: bool,
-        is_cmd: bool,
-        rettv: *mut c_void,
-    ) -> bool;
-    fn wait_return(redraw: i32);
+pub(crate) use crate::highlight_group::retired::do_highlight;
+pub(crate) use crate::highlight_group::retired::load_colors;
+pub(crate) use crate::storage::buffer_retired::do_bufdel;
+pub(crate) use crate::storage::buffer_retired::maketitle;
+pub(crate) use crate::value::window::retired::close_others;
+pub(crate) use crate::value::window::retired::tabpage_move;
+pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
+pub(crate) use crate::value::window::retired::win_enter;
+pub(crate) use crate::value::window::retired::win_goto;
+#[inline]
+unsafe extern "C-unwind" fn getexline(
+    c: i32,
+    cookie: *mut c_void,
+    indent: i32,
+    do_concat: bool,
+) -> *mut u8 {
+    unsafe { crate::completion::ex_getln_retired::c_getexline(c, cookie, indent, do_concat) }
+}
+#[inline]
+unsafe extern "C-unwind" fn win_split(size: i32, flags: i32) -> i32 {
+    unsafe { crate::value::window::retired::win_split(size, flags) }
+}
+#[inline]
+unsafe extern "C-unwind" fn msg_ext_set_kind(kind: *const u8) {
+    unsafe {
+        crate::message::reovim_msg_ext_set_kind(
+            kind,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+use crate::runtime::retired::c_getsourceline as getsourceline;
+use crate::startup::main_retired::getout;
+use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn op_delete(oap: *mut Operator) -> i32 {
+    unsafe { crate::value::operators::retired::op_delete(oap.cast()) }
+}
+pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
+use crate::storage::undo::retired::entry_u_write_undo as u_write_undo;
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn goto_buffer(
+    eap: *mut Exarg,
+    start: i32,
+    dir: i32,
+    count: i32,
+) {
+    unsafe { crate::storage::buffer_retired::goto_buffer(eap.cast(), start, dir, count) }
+}
+pub(crate) use crate::autocmd::retired::do_doautocmd;
+pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
+pub(crate) use crate::screen::retired::screen_resize;
+#[inline]
+pub(super) unsafe extern "C-unwind" fn eval_to_string(
+    arg: *mut u8,
+    convert: bool,
+    use_sandbox: bool,
+) -> *mut u8 {
+    unsafe {
+        crate::value::expression::evaluator::retired::eval_to_string(
+            arg.cast(),
+            convert,
+            use_sandbox,
+        )
+        .cast()
+    }
+}
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn msg(s: *const u8, hl_id: i32) -> bool {
+    unsafe {
+        crate::message::reovim_msg(
+            s,
+            hl_id,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+unsafe fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32) {
+    unsafe {
+        crate::options::option_retired::c_set_option_value_give_err(
+            opt_idx,
+            core::mem::transmute(value),
+            opt_flags,
+        )
+    }
+}
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn do_autocmd(eap: *mut Exarg, arg: *mut u8, forceit: i32) {
+    unsafe { crate::autocmd::retired::do_autocmd(eap.cast(), arg, forceit) }
+}
+pub(super) use crate::autocmd::retired::do_augroup;
+pub(super) use crate::input::digraph::retired::listdigraphs;
+pub(super) use crate::input::digraph::retired::putdigraph;
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C-unwind" fn find_pattern_in_path(
+    ptr: *mut u8,
+    dir: i32,
+    len: usize,
+    whole: bool,
+    skip_comments: bool,
+    type_: i32,
+    count: i32,
+    action: i32,
+    start_lnum: i32,
+    end_lnum: i32,
+    forceit: bool,
+    all: bool,
+) {
+    unsafe {
+        crate::search::patterns::retired::entry_find_pattern_in_path(
+            ptr,
+            dir,
+            len,
+            whole,
+            skip_comments,
+            type_,
+            count,
+            action,
+            start_lnum,
+            end_lnum,
+            forceit,
+            all,
+        )
+    }
+}
+#[inline]
+pub(super) unsafe extern "C-unwind" fn shada_write_file(file: *const u8, nomerge: bool) -> i32 {
+    unsafe { crate::shada::retired::c_shada_write_file(file.cast(), nomerge) }
+}
+pub(crate) use crate::popupmenu::retired::pum_make_popup;
+pub(super) use crate::storage::memline::native::ml_preserve;
+pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
+pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
+#[inline]
+unsafe fn vim_dialog_yesno(type_: i32, title: *const u8, message: *const u8, dflt: i32) -> i32 {
+    unsafe {
+        crate::message::reovim_vim_dialog_yesno(
+            type_,
+            title.cast_mut(),
+            message.cast_mut(),
+            dflt,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
+pub(crate) use crate::input::buffer::retired::vpeekc;
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
+    pat: *const u8,
+    xp: *mut c_void,
+    regmatch: *mut c_void,
+    matches: *mut *mut *mut u8,
+    num_matches: *mut i32,
+    func: Option<CompleteGetter>,
+    escaped: bool,
+) {
+    unsafe {
+        crate::completion::retired::ExpandGeneric(
+            pat,
+            xp,
+            regmatch.cast(),
+            matches,
+            num_matches,
+            core::mem::transmute(func),
+            escaped,
+        )
+    }
+}
+#[inline]
+unsafe fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: bool) -> bool {
+    unsafe {
+        crate::message::reovim_emsg_multiline(
+            s,
+            kind,
+            hl_id,
+            multiline,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+use crate::value::expression::evaluator::retired::callback_call;
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
+    unsafe { crate::value::normal_mode::retired::entry_normal_cmd(oap.cast(), toplevel) }
+}
+pub(super) use crate::event::channel::reovim_channel_close_native;
+#[inline]
+pub(crate) unsafe extern "C-unwind" fn do_ucmd(eap: *mut Exarg, preview: bool) -> i32 {
+    unsafe { crate::completion::user_context::usercmd_retired::do_ucmd(eap.cast(), preview) }
+}
+#[inline]
+unsafe extern "C-unwind" fn mark_get(
+    win: *mut c_void,
+    buf: *mut c_void,
+    fmp: *mut c_void,
+    flags: i32,
+    name: i32,
+) -> *mut c_void {
+    unsafe {
+        crate::value::marks::retired::entry_mark_get(win, buf, fmp.cast(), flags, name).cast()
+    }
+}
+pub(super) use crate::foundations::state_retired::entry_may_trigger_modechanged as may_trigger_modechanged;
+pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
+pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
+#[inline]
+pub(super) unsafe extern "C-unwind" fn msg_scroll_flush() {
+    unsafe {
+        crate::message::reovim_msg_scroll_flush(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+pub(super) unsafe extern "C-unwind" fn msg_clr_eos() {
+    unsafe {
+        crate::message::reovim_msg_clr_eos(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
+pub(crate) use crate::event::server::entry_server_stop as server_stop;
+pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
+pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
+#[inline]
+unsafe extern "C-unwind" fn server_start(endpoint: *const u8) -> i32 {
+    unsafe { crate::event::server::entry_server_start(endpoint) }
+}
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn channel_job_start(
+    argv: *mut *mut u8,
+    exepath: *const u8,
+    on_stdout: CallbackReader,
+    on_stderr: CallbackReader,
+    on_exit: Callback,
+    pty: bool,
+    rpc: bool,
+    overlapped: bool,
+    detach: bool,
+    stdin_mode: i32,
+    cwd: *const u8,
+    pty_width: u16,
+    pty_height: u16,
+    env: *mut c_void,
+    status_out: *mut i64,
+) -> *mut c_void {
+    unsafe {
+        crate::event::channel::retired::channel_job_start(
+            argv,
+            exepath,
+            core::mem::transmute(on_stdout),
+            core::mem::transmute(on_stderr),
+            core::mem::transmute(on_exit),
+            pty,
+            rpc,
+            overlapped,
+            detach,
+            stdin_mode,
+            cwd,
+            pty_width,
+            pty_height,
+            env.cast(),
+            status_out,
+        )
+    }
+}
+pub(super) use crate::event::proc::entry_proc_wait as proc_wait;
+pub(super) use crate::ui::retired::ui_call_restart;
+#[inline]
+unsafe extern "C-unwind" fn dbg_check_breakpoint(eap: *mut Exarg) {
+    unsafe {
+        crate::value::expression::evaluator::debugger::retired::entry_dbg_check_breakpoint(
+            eap.cast(),
+        )
+    }
+}
+use crate::input::prompt::retired::ask_yesno;
+pub(super) use crate::runtime::retired::c_do_finish as do_finish;
+#[inline]
+pub(super) unsafe extern "C-unwind" fn do_return(
+    eap: *mut Exarg,
+    reanimate: bool,
+    is_cmd: bool,
+    rettv: *mut c_void,
+) -> bool {
+    unsafe {
+        crate::value::expression::evaluator::userfunc::retired::entry_do_return(
+            eap.cast(),
+            reanimate,
+            is_cmd,
+            rettv,
+        )
+    }
+}
+#[inline]
+unsafe extern "C-unwind" fn wait_return(redraw: i32) {
+    unsafe {
+        crate::message::reovim_wait_return(
+            redraw,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1252,14 +1494,7 @@ static reovim_parser_skip_flags: [u8; 557] = build_skip_flags();
 pub(super) use crate::command::ex_cmds_retired::retired_ex_substitute as ex_substitute;
 pub(crate) use crate::command::ex_cmds_retired::retired_ex_substitute_preview as ex_substitute_preview;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn ex_map(eap: *mut c_void);
-    fn ex_unmap(eap: *mut c_void);
-    fn ex_mapclear(eap: *mut c_void);
-    fn ex_abbreviate(eap: *mut c_void);
-    fn ex_abclear(eap: *mut c_void);
-}
+use crate::input::mapping::retired::{ex_abbreviate, ex_abclear, ex_map, ex_mapclear, ex_unmap};
 
 static reovim_ex_lookup_functions: SyncPtrs<7> = SyncPtrs([
     ex_map as *const c_void,
@@ -2625,109 +2860,105 @@ pub unsafe extern "C-unwind" fn is_map_cmd(cmdidx: i32) -> bool {
 // ---------------------------------------------------------------------------
 
 macro_rules! ex_cmd {
-    ($name:ident, $target:ident, $host:ident : $hty:ty) => {
+    ($name:ident, $target:path, $host:ident : $hty:ty) => {
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name(eap: *mut Exarg) {
-            #[allow(clashing_extern_declarations)]
-            unsafe extern "C-unwind" {
-                fn $target(eap: *mut Exarg, host: *const $hty);
-            }
-            unsafe { $target(eap, &raw const $host) }
+            unsafe { $target(eap.cast(), &raw const $host) }
         }
     };
 }
 
-ex_cmd!(ex_ni, reovim_ex_ni, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_script_ni, reovim_ex_script_ni, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_splitview, reovim_ex_splitview, reovim_editing_host: EditingHost);
-ex_cmd!(ex_cd, reovim_ex_cd, reovim_directory_host: DirectoryHost);
-ex_cmd!(ex_may_print, reovim_ex_may_print, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_autocmd, reovim_ex_autocmd, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_doautocmd, reovim_ex_doautocmd, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_bunload, reovim_ex_bunload, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_buffer, reovim_ex_do_buffer, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_bmodified, reovim_ex_bmodified, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_bnext, reovim_ex_bnext, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_bprevious, reovim_ex_bprevious, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_brewind, reovim_ex_brewind, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_blast, reovim_ex_blast, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_colorscheme, reovim_ex_colorscheme, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_highlight, reovim_ex_highlight, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_quit, reovim_ex_quit, reovim_editing_host: EditingHost);
-ex_cmd!(ex_cquit, reovim_ex_cquit, reovim_ui_command_host: UiCommandHost);
-ex_cmd!(ex_quitall, reovim_ex_quitall, reovim_editing_host: EditingHost);
-ex_cmd!(ex_restart, reovim_ex_restart, reovim_command_restart_host: RestartHost);
-ex_cmd!(ex_close, reovim_ex_close, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_pclose, reovim_ex_pclose, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_tabclose, reovim_ex_tabclose, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_tabonly, reovim_ex_tabonly, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_only, reovim_ex_only, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_hide, reovim_ex_hide, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_stop, reovim_ex_stop, reovim_quit_host: LifecycleHost);
-ex_cmd!(ex_exit, reovim_ex_exit, reovim_editing_host: EditingHost);
-ex_cmd!(ex_print, reovim_ex_print, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_goto, reovim_ex_goto, reovim_ex_service_host: ServiceHost);
-ex_cmd!(ex_preserve, reovim_ex_preserve, reovim_ex_service_host: ServiceHost);
-ex_cmd!(ex_recover, reovim_ex_recover, reovim_ex_file_host: FileHost);
-ex_cmd!(ex_wrongmodifier, reovim_ex_wrongmodifier, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_tabnext, reovim_ex_tabnext, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_tabmove, reovim_ex_tabmove, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_detach, reovim_ex_detach, reovim_ui_command_host: UiCommandHost);
-ex_cmd!(ex_connect, reovim_ex_connect, reovim_ui_command_host: UiCommandHost);
-ex_cmd!(ex_mode, reovim_ex_mode, reovim_ex_display_host: DisplayHost);
-ex_cmd!(ex_resize, reovim_ex_resize, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_find, reovim_ex_find, reovim_editing_host: EditingHost);
-ex_cmd!(ex_edit, reovim_ex_edit, reovim_ex_file_host: FileHost);
-ex_cmd!(ex_nogui, reovim_ex_nogui, reovim_ui_command_host: UiCommandHost);
-ex_cmd!(ex_popup, reovim_ex_popup, reovim_ex_service_host: ServiceHost);
-ex_cmd!(ex_swapname, reovim_ex_swapname, reovim_ex_file_host: FileHost);
-ex_cmd!(ex_read, reovim_ex_read, reovim_ex_file_host: FileHost);
-ex_cmd!(ex_pwd, reovim_ex_pwd, reovim_directory_host: DirectoryHost);
-ex_cmd!(ex_equal, reovim_ex_equal, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_sleep, reovim_ex_sleep, reovim_quit_host: LifecycleHost);
-ex_cmd!(ex_winsize, reovim_ex_winsize, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_wincmd, reovim_ex_wincmd, reovim_normal_command_host: NormalCommandHost);
-ex_cmd!(ex_operators, reovim_ex_operators, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_put, reovim_ex_put, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_iput, reovim_ex_iput, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_copymove, reovim_ex_copymove, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_submagic, reovim_ex_submagic, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_join, reovim_ex_join, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_at, reovim_ex_at, reovim_normal_command_host: NormalCommandHost);
-ex_cmd!(ex_bang, reovim_ex_bang, reovim_ex_service_host: ServiceHost);
-ex_cmd!(ex_undo, reovim_ex_undo, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_wundo, reovim_ex_wundo, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_rundo, reovim_ex_rundo, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_redo, reovim_ex_redo, reovim_ex_service_host: ServiceHost);
-ex_cmd!(ex_later, reovim_ex_later, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_redir, reovim_ex_redir, reovim_redirection_host: RedirectionHost);
-ex_cmd!(ex_redraw, reovim_ex_redraw, reovim_ex_display_host: DisplayHost);
-ex_cmd!(ex_redrawstatus, reovim_ex_redrawstatus, reovim_ex_display_host: DisplayHost);
-ex_cmd!(ex_redrawtabline, reovim_ex_redrawtabline, reovim_ex_display_host: DisplayHost);
-ex_cmd!(ex_mark, reovim_ex_mark, reovim_ex_operation_host: OperationHost);
-ex_cmd!(ex_normal, reovim_ex_normal, reovim_normal_command_host: NormalCommandHost);
-ex_cmd!(ex_startinsert, reovim_ex_startinsert, reovim_ex_display_host: DisplayHost);
-ex_cmd!(ex_stopinsert, reovim_ex_stopinsert, reovim_ex_display_host: DisplayHost);
-ex_cmd!(ex_checkpath, reovim_ex_checkpath, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_psearch, reovim_ex_psearch, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_findpat, reovim_ex_findpat, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_ptag, reovim_ex_ptag, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_pedit, reovim_ex_preview_edit, reovim_editing_host: EditingHost);
-ex_cmd!(ex_pbuffer, reovim_ex_pbuffer, reovim_ex_navigation_host: NavigationHost);
-ex_cmd!(ex_stag, reovim_ex_stag, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_tag, reovim_ex_tag, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_shada, reovim_ex_shada, reovim_ex_file_host: FileHost);
-ex_cmd!(ex_filetype, reovim_ex_filetype, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_setfiletype, reovim_ex_setfiletype, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_digraphs, reovim_ex_digraphs, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_nohlsearch, reovim_ex_nohlsearch, reovim_ex_setting_host: SettingHost);
-ex_cmd!(ex_fold, reovim_ex_fold, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_foldopen, reovim_ex_foldopen, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_folddo, reovim_ex_folddo, reovim_ex_feature_host: FeatureHost);
-ex_cmd!(ex_checkhealth, reovim_ex_checkhealth, reovim_ui_command_host: UiCommandHost);
-ex_cmd!(ex_terminal, reovim_ex_terminal, reovim_shell_controller_host: ShellControllerHost);
-ex_cmd!(ex_lsp, reovim_ex_lsp, reovim_ui_command_host: UiCommandHost);
-ex_cmd!(ex_fclose, reovim_ex_fclose, reovim_ex_service_host: ServiceHost);
+ex_cmd!(ex_ni, super::settings::reovim_ex_ni, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_script_ni, super::settings::reovim_ex_script_ni, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_splitview, super::editing::reovim_ex_splitview, reovim_editing_host: EditingHost);
+ex_cmd!(ex_cd, super::directories::reovim_ex_cd, reovim_directory_host: DirectoryHost);
+ex_cmd!(ex_may_print, super::operations::reovim_ex_may_print, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_autocmd, super::features::reovim_ex_autocmd, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_doautocmd, super::features::reovim_ex_doautocmd, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_bunload, super::navigation::reovim_ex_bunload, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_buffer, super::navigation::reovim_ex_do_buffer, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_bmodified, super::navigation::reovim_ex_bmodified, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_bnext, super::navigation::reovim_ex_bnext, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_bprevious, super::navigation::reovim_ex_bprevious, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_brewind, super::navigation::reovim_ex_brewind, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_blast, super::navigation::reovim_ex_blast, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_colorscheme, super::settings::reovim_ex_colorscheme, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_highlight, super::settings::reovim_ex_highlight, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_quit, super::editing::reovim_ex_quit, reovim_editing_host: EditingHost);
+ex_cmd!(ex_cquit, super::ui::reovim_ex_cquit, reovim_ui_command_host: UiCommandHost);
+ex_cmd!(ex_quitall, super::editing::reovim_ex_quitall, reovim_editing_host: EditingHost);
+ex_cmd!(ex_restart, super::restart::reovim_ex_restart, reovim_command_restart_host: RestartHost);
+ex_cmd!(ex_close, super::navigation::reovim_ex_close, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_pclose, super::navigation::reovim_ex_pclose, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_tabclose, super::navigation::reovim_ex_tabclose, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_tabonly, super::navigation::reovim_ex_tabonly, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_only, super::navigation::reovim_ex_only, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_hide, super::navigation::reovim_ex_hide, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_stop, super::lifecycle::reovim_ex_stop, reovim_quit_host: LifecycleHost);
+ex_cmd!(ex_exit, super::editing::reovim_ex_exit, reovim_editing_host: EditingHost);
+ex_cmd!(ex_print, super::operations::reovim_ex_print, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_goto, super::services::reovim_ex_goto, reovim_ex_service_host: ServiceHost);
+ex_cmd!(ex_preserve, super::services::reovim_ex_preserve, reovim_ex_service_host: ServiceHost);
+ex_cmd!(ex_recover, super::files::reovim_ex_recover, reovim_ex_file_host: FileHost);
+ex_cmd!(ex_wrongmodifier, super::settings::reovim_ex_wrongmodifier, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_tabnext, super::navigation::reovim_ex_tabnext, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_tabmove, super::navigation::reovim_ex_tabmove, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_detach, super::ui::reovim_ex_detach, reovim_ui_command_host: UiCommandHost);
+ex_cmd!(ex_connect, super::ui::reovim_ex_connect, reovim_ui_command_host: UiCommandHost);
+ex_cmd!(ex_mode, super::display::reovim_ex_mode, reovim_ex_display_host: DisplayHost);
+ex_cmd!(ex_resize, super::navigation::reovim_ex_resize, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_find, super::editing::reovim_ex_find, reovim_editing_host: EditingHost);
+ex_cmd!(ex_edit, super::files::reovim_ex_edit, reovim_ex_file_host: FileHost);
+ex_cmd!(ex_nogui, super::ui::reovim_ex_nogui, reovim_ui_command_host: UiCommandHost);
+ex_cmd!(ex_popup, super::services::reovim_ex_popup, reovim_ex_service_host: ServiceHost);
+ex_cmd!(ex_swapname, super::files::reovim_ex_swapname, reovim_ex_file_host: FileHost);
+ex_cmd!(ex_read, super::files::reovim_ex_read, reovim_ex_file_host: FileHost);
+ex_cmd!(ex_pwd, super::directories::reovim_ex_pwd, reovim_directory_host: DirectoryHost);
+ex_cmd!(ex_equal, super::operations::reovim_ex_equal, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_sleep, super::lifecycle::reovim_ex_sleep, reovim_quit_host: LifecycleHost);
+ex_cmd!(ex_winsize, super::navigation::reovim_ex_winsize, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_wincmd, super::normal::reovim_ex_wincmd, reovim_normal_command_host: NormalCommandHost);
+ex_cmd!(ex_operators, super::operations::reovim_ex_operators, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_put, super::operations::reovim_ex_put, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_iput, super::operations::reovim_ex_iput, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_copymove, super::operations::reovim_ex_copymove, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_submagic, super::operations::reovim_ex_submagic, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_join, super::operations::reovim_ex_join, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_at, super::normal::reovim_ex_at, reovim_normal_command_host: NormalCommandHost);
+ex_cmd!(ex_bang, super::services::reovim_ex_bang, reovim_ex_service_host: ServiceHost);
+ex_cmd!(ex_undo, super::operations::reovim_ex_undo, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_wundo, super::operations::reovim_ex_wundo, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_rundo, super::operations::reovim_ex_rundo, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_redo, super::services::reovim_ex_redo, reovim_ex_service_host: ServiceHost);
+ex_cmd!(ex_later, super::operations::reovim_ex_later, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_redir, super::redirection::reovim_ex_redir, reovim_redirection_host: RedirectionHost);
+ex_cmd!(ex_redraw, super::display::reovim_ex_redraw, reovim_ex_display_host: DisplayHost);
+ex_cmd!(ex_redrawstatus, super::display::reovim_ex_redrawstatus, reovim_ex_display_host: DisplayHost);
+ex_cmd!(ex_redrawtabline, super::display::reovim_ex_redrawtabline, reovim_ex_display_host: DisplayHost);
+ex_cmd!(ex_mark, super::operations::reovim_ex_mark, reovim_ex_operation_host: OperationHost);
+ex_cmd!(ex_normal, super::normal::reovim_ex_normal, reovim_normal_command_host: NormalCommandHost);
+ex_cmd!(ex_startinsert, super::display::reovim_ex_startinsert, reovim_ex_display_host: DisplayHost);
+ex_cmd!(ex_stopinsert, super::display::reovim_ex_stopinsert, reovim_ex_display_host: DisplayHost);
+ex_cmd!(ex_checkpath, super::features::reovim_ex_checkpath, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_psearch, super::features::reovim_ex_psearch, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_findpat, super::features::reovim_ex_findpat, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_ptag, super::features::reovim_ex_ptag, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_pedit, super::editing::reovim_ex_preview_edit, reovim_editing_host: EditingHost);
+ex_cmd!(ex_pbuffer, super::navigation::reovim_ex_pbuffer, reovim_ex_navigation_host: NavigationHost);
+ex_cmd!(ex_stag, super::features::reovim_ex_stag, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_tag, super::features::reovim_ex_tag, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_shada, super::files::reovim_ex_shada, reovim_ex_file_host: FileHost);
+ex_cmd!(ex_filetype, super::settings::reovim_ex_filetype, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_setfiletype, super::settings::reovim_ex_setfiletype, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_digraphs, super::features::reovim_ex_digraphs, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_nohlsearch, super::settings::reovim_ex_nohlsearch, reovim_ex_setting_host: SettingHost);
+ex_cmd!(ex_fold, super::features::reovim_ex_fold, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_foldopen, super::features::reovim_ex_foldopen, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_folddo, super::features::reovim_ex_folddo, reovim_ex_feature_host: FeatureHost);
+ex_cmd!(ex_checkhealth, super::ui::reovim_ex_checkhealth, reovim_ui_command_host: UiCommandHost);
+ex_cmd!(ex_terminal, super::shell_controller::reovim_ex_terminal, reovim_shell_controller_host: ShellControllerHost);
+ex_cmd!(ex_lsp, super::ui::reovim_ex_lsp, reovim_ui_command_host: UiCommandHost);
+ex_cmd!(ex_fclose, super::services::reovim_ex_fclose, reovim_ex_service_host: ServiceHost);
 
 pub unsafe extern "C-unwind" fn ex_tabs(_eap: *mut Exarg) {
     unsafe { reovim_ex_tabs(&raw const reovim_ui_command_host) }

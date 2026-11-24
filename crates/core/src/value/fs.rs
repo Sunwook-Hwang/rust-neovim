@@ -1,7 +1,7 @@
 //! Filesystem builtin control keeps OS operations as Native atomic services.
 use super::*;
 #[path = "fs_retired.rs"]
-mod retired;
+pub(crate) mod retired;
 #[repr(C)]
 pub struct FileData {
     mode: u64,
