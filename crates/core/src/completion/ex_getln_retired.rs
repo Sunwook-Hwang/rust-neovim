@@ -40,23 +40,6 @@ unsafe extern "C" {
     static mut cmdline_was_last_drawn: bool;
     static cmdline_win: *mut c_void;
 
-    fn ui_call_cmdline_hide(level: i64, abort: bool);
-    fn ui_call_cmdline_block_hide();
-    fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64);
-    fn ui_has(ext: i32) -> bool;
-    fn apply_autocmds(
-        event: i32,
-        fname: *const u8,
-        fname_io: *const u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-    fn do_cmdline(
-        cmdline: *mut u8,
-        fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32;
     fn getcmdkeycmd(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
     fn parse_command_modifiers(
         eap: *mut c_void,
@@ -65,9 +48,14 @@ unsafe extern "C" {
         skip_only: bool,
     ) -> i32;
     fn parse_cmd_address(eap: *mut c_void, errormsg: *mut *const u8, silent: bool) -> i32;
-    fn set_vim_var_char(c: i32);
-    fn state_enter(s: *mut c_void);
 }
+use crate::autocmd::retired::apply_autocmds;
+use crate::command::commandline::do_cmdline;
+use crate::input::state::state_enter;
+use crate::ui::retired::{
+    ui_call_cmdline_block_hide, ui_call_cmdline_hide, ui_call_cmdline_special_char, ui_has,
+};
+use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_char as set_vim_var_char;
 
 // Verified C struct sizes, offsets, and enum constants (probed against Neovim headers).
 const CMDLINE_INFO_SIZE: usize = 184;
@@ -166,7 +154,12 @@ pub static reovim_command_boundary_host: BoundaryHost = BoundaryHost {
             crate::api::incoming::reovim_api_direct_api_free_array,
         )
     },
-    apply_event: apply_autocmds,
+    apply_event: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
+            unsafe extern "C" fn(i32, *const u8, *const u8, bool, *mut c_void) -> bool,
+        >(apply_autocmds)
+    },
     popup_ui: reovim_command_popup_ui,
     command_window: &raw const cmdline_win,
     wildmenu_popup: K_OPT_WOP_FLAG_PUM,
@@ -816,7 +809,15 @@ pub unsafe extern "C" fn c_reovim_cmdline_execute_layout() -> *const usize {
 #[unsafe(export_name = "reovim_cmdline_execute_command")]
 pub unsafe extern "C" fn c_reovim_cmdline_execute_command() {
     unsafe {
-        do_cmdline(ptr::null_mut(), getcmdkeycmd, ptr::null_mut(), DOCMD_NOWAIT);
+        do_cmdline(
+            ptr::null_mut(),
+            Some(mem::transmute::<
+                unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
+                unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8,
+            >(getcmdkeycmd)),
+            ptr::null_mut(),
+            DOCMD_NOWAIT,
+        );
     }
 }
 
@@ -863,7 +864,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
         let vim_state = state.cast::<VimState>();
         (*vim_state).check = command_line_check;
         (*vim_state).execute = command_line_execute;
-        state_enter(state);
+        state_enter(state.cast());
     }
 }
 

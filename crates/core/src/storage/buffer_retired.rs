@@ -21,21 +21,13 @@ use crate::host_tables::window as window_host;
 use crate::value::window::{BufferRef, frame, reovim_window_host};
 use core::{ffi::c_void, ptr};
 
-unsafe extern "C" {
-    fn ui_call_set_icon(icon: NativeString);
-    fn ui_call_set_title(title: NativeString);
-}
+use crate::decoration::ApiString;
+use crate::ui::retired::{ui_call_set_icon, ui_call_set_title};
 
-/// API `String` (`{ char *data; size_t size; }`), passed by value to the `ui_call_*` events.
-#[repr(C)]
-struct NativeString {
-    data: *const u8,
-    size: usize,
-}
 /// `cstr_as_string()`
-unsafe fn cstr_as_string(text: *const u8) -> NativeString {
-    NativeString {
-        data: text,
+unsafe fn cstr_as_string(text: *const u8) -> ApiString {
+    ApiString {
+        data: text.cast_mut(),
         size: if text.is_null() {
             0
         } else {

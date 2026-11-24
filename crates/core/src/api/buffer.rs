@@ -1,6 +1,8 @@
 //! Buffer APIs compose storage, undo, marks and notifications in Native order.
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
+use crate::autocmd::retired::{aucmd_prepbuf, aucmd_restbuf};
+use crate::value::operators::retired::get_region_bytecount;
 use crate::{
     allocation::{self, Arena},
     command::write_commands,
@@ -34,9 +36,6 @@ unsafe extern "C" {
     static reovim_lua_runtime_host: u8;
     static reovim_write_host: u8;
     static VIsual_mode: i32;
-    fn aucmd_prepbuf(aco: *mut c_void, buf: *mut c_void);
-    fn aucmd_restbuf(aco: *mut c_void);
-    fn get_region_bytecount(buf: *mut c_void, sl: i32, el: i32, sc: i32, ec: i32) -> isize;
 }
 #[repr(C)]
 pub struct AttachOptions {
@@ -828,7 +827,7 @@ unsafe fn set_lines(
                     0,
                     (end - start) as i32,
                     0,
-                    deleted,
+                    deleted as isize,
                     n as i32,
                     0,
                     inserted,
@@ -1343,10 +1342,10 @@ unsafe fn set_name(id: i32, name: String, e: *mut Error, scratch: *mut c_void) {
             *w.redrawing_disabled += 1;
             *w.acd.cast_mut() = 0;
         }
-        aucmd_prepbuf(scratch, b);
+        aucmd_prepbuf(scratch.cast(), b);
         let ret =
             write_commands::reovim_write_rename(name.data, (&raw const reovim_write_host).cast());
-        aucmd_restbuf(scratch);
+        aucmd_restbuf(scratch.cast());
         if !is_current {
             *w.redrawing_disabled -= 1;
             *w.acd.cast_mut() = acd;
@@ -1555,7 +1554,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
             &raw const crate::api::helpers::reovim_api_helpers_host,
             &mut saved,
         );
-        aucmd_prepbuf(scratch, b);
+        aucmd_prepbuf(scratch.cast(), b);
         let out = executor::reovim_lua_call_ref(
             fun,
             ptr::null(),
@@ -1565,7 +1564,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
             e,
             (&raw const reovim_lua_runtime_host).cast(),
         );
-        aucmd_restbuf(scratch);
+        aucmd_restbuf(scratch.cast());
         helpers::reovim_api_try_leave(
             &raw const crate::api::helpers::reovim_api_helpers_host,
             &saved,

@@ -28,10 +28,8 @@ unsafe extern "C" {
     static mut decor_state: DecorState;
     static mut decor_items: NativeVec<SignHighlight>;
     static mut namespace_localscope: u8;
-
-    fn hasAnyFolding(window: *mut c_void) -> i32;
-    fn hasFolding(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool;
 }
+use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
 
 // Globals of the retired file.
 /// `uint32_t decor_freelist = UINT32_MAX;`

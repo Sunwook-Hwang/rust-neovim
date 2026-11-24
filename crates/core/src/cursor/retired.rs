@@ -26,13 +26,12 @@ unsafe extern "C" {
     fn get_ve_flags(window: *mut c_void) -> u32;
     fn virtual_active(window: *mut c_void) -> bool;
     fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn inserted_bytes(lnum: i32, start_col: i32, old_col: i32, new_col: i32);
-    fn mark_mb_adjustpos(buffer: *mut c_void, position: *mut Position);
-    fn hasAnyFolding(window: *mut c_void) -> i32;
-    fn hasFolding(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool;
     fn get_sidescrolloff_value(window: *mut c_void) -> i64;
-    fn redraw_later(window: *mut c_void, kind: i32);
 }
+use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
+use crate::screen::retired::redraw_later;
+use crate::storage::change::retired::inserted_bytes;
+use crate::value::marks::retired::entry_mark_mb_adjustpos as mark_mb_adjustpos;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =
@@ -88,10 +87,20 @@ pub static reovim_cursor_host: CursorHost = CursorHost {
             unsafe extern "C" fn(i32, *mut u8, bool) -> i32,
         >(crate::storage::memline::native::ml_replace)
     },
-    inserted: inserted_bytes,
+    inserted: unsafe {
+        core::mem::transmute::<
+            unsafe extern "C-unwind" fn(i32, i32, i32, i32),
+            unsafe extern "C" fn(i32, i32, i32, i32),
+        >(inserted_bytes)
+    },
     adjust: mark_mb_adjustpos,
     any_fold,
-    fold: hasFolding,
+    fold: unsafe {
+        core::mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
+            unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
+        >(hasFolding)
+    },
     sidescroll: get_sidescrolloff_value,
     redraw,
 };

@@ -35,26 +35,17 @@ unsafe extern "C" {
     static e_sandbox: c_char;
     static e_textlock: c_char;
     fn expr_map_locked() -> bool;
-    fn beep_flush();
     pub(super) fn fwrite(p: *const c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     pub(super) fn fread(p: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     pub(super) fn getc(f: *mut c_void) -> i32;
     pub(super) fn get2c(f: *mut c_void) -> i32;
     pub(super) fn get4c(f: *mut c_void) -> i32;
     pub(super) fn get8ctime(f: *mut c_void) -> i64;
-    pub(super) fn os_time() -> u64;
     fn internal_error(place: *const u8);
     pub(super) fn time(t: *mut i64) -> i64;
-    pub(super) fn fast_breakcheck();
     pub(super) fn msg_ext_set_kind(kind: *const u8);
-    pub(super) fn block_autocmds();
-    pub(super) fn unblock_autocmds();
-    pub(super) fn check_cursor_lnum(w: *mut c_void);
     pub(super) fn redrawWinline(w: *mut c_void, line: i32);
-    pub(super) fn beginline(flags: i32);
-    pub(super) fn text_locked() -> bool;
     pub(super) fn messaging() -> bool;
-    pub(super) fn check_pos(b: *mut c_void, p: *mut crate::value::mbyte::Position);
     pub(super) fn msg_start();
     pub(super) fn msg_end() -> bool;
     pub(super) fn copy_option_part(
@@ -63,38 +54,18 @@ unsafe extern "C" {
         len: usize,
         sep: *const u8,
     ) -> usize;
-    #[allow(clashing_extern_declarations)] // the C `char *` spelled as `u8` like the host field
-    pub(super) fn os_isdir(name: *const u8) -> bool;
-    pub(super) fn FullName_save(name: *const u8, force: bool) -> *mut u8;
-    pub(super) fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
     pub(super) fn close(fd: i32) -> i32;
-    pub(super) fn os_remove(path: *const u8) -> i32;
-    pub(super) fn os_getperm(name: *const u8) -> i32;
-    pub(super) fn os_setperm(name: *const u8, perm: i32) -> i32;
     pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    pub(super) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     pub(super) fn fclose(f: *mut c_void) -> i32;
     pub(super) fn fflush(f: *mut c_void) -> i32;
-    pub(super) fn os_fsync(fd: i32) -> i32;
     pub(super) fn verbose_enter();
     pub(super) fn verbose_leave();
     fn read_eintr(fd: i32, buf: *mut c_void, len: usize) -> isize;
-    fn os_localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, tm: *const c_void) -> usize;
     /// `os_strerror` is a macro for `uv_strerror`.
     fn uv_strerror(code: i32) -> *const u8;
-    fn xfree(p: *mut c_void);
-    fn os_get_acl(name: *const u8) -> *mut c_void;
-    fn os_set_acl(name: *const u8, acl: *mut c_void);
-    fn os_free_acl(acl: *mut c_void);
-    #[cfg(unix)]
-    fn os_fileinfo(path: *const u8, info: *mut FileInfo) -> bool;
-    #[cfg(unix)]
-    fn os_fchown(fd: i32, uid: u32, gid: u32) -> i32;
     #[cfg(unix)]
     fn getuid() -> u32;
-    #[cfg(unix)]
-    fn resolve_symlink(name: *const u8, out: *mut u8) -> i32;
 }
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
@@ -106,23 +77,45 @@ unsafe extern "C-unwind" {
     fn verb_msg(text: *const c_char) -> i32;
     fn give_warning(text: *const c_char, highlight: bool, history: bool);
     fn msg_puts_hl(text: *const c_char, highlight: i32, history: bool);
-    pub(super) fn change_warning(b: *mut c_void, col: i32);
-    fn extmark_apply_undo(object: Extmark, undo: bool);
-    pub(super) fn changed(b: *mut c_void);
-    pub(super) fn text_locked_msg();
-    pub(super) fn foldOpenCursor();
     pub(super) fn msg_puts(text: *const u8);
     pub(super) fn msg_putchar(c: i32);
-    #[allow(clashing_extern_declarations)] // the C `char *` spelled as `u8` like the host field
-    fn os_mkdir_recurse(
-        dir: *const u8,
-        mode: i32,
-        failed: *mut *mut u8,
-        created: *mut *mut u8,
-    ) -> i32;
-    fn tv_get_string(value: *mut Value) -> *const u8;
     pub(super) fn get_buf_arg(value: *mut Value) -> *mut c_void;
 }
+use crate::allocation::xfree;
+pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
+pub(super) use crate::completion::ex_getln_retired::{
+    c_text_locked as text_locked, c_text_locked_msg as text_locked_msg,
+};
+pub(super) use crate::cursor::retired::{
+    entry_check_cursor_lnum as check_cursor_lnum, entry_check_pos as check_pos,
+};
+use crate::extmark::native::extmark_apply_undo;
+use crate::filesystem::attributes::{
+    reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
+    reovim_os_set_acl as os_set_acl,
+};
+pub(super) use crate::filesystem::descriptors::{
+    reovim_os_fopen as os_fopen, reovim_os_open as os_open,
+};
+#[cfg(unix)]
+use crate::filesystem::operations::reovim_os_fchown as os_fchown;
+pub(super) use crate::filesystem::operations::{
+    os_fsync, os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_remove as os_remove,
+    reovim_os_setperm as os_setperm,
+};
+#[cfg(unix)]
+use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
+pub(super) use crate::filesystem::{reovim_os_getperm as os_getperm, reovim_os_isdir as os_isdir};
+pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
+use crate::input::buffer::retired::beep_flush;
+pub(super) use crate::input::edit::retired::entry_beginline as beginline;
+pub(super) use crate::input::os::retired::fast_breakcheck;
+pub(super) use crate::os_time::{entry_os_localtime_r as os_localtime_r, entry_os_time as os_time};
+pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
+pub(super) use crate::storage::change::retired::{change_warning, changed};
+#[cfg(unix)]
+use crate::storage::memline::native::resolve_symlink;
+use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.
 #[cfg(unix)]
@@ -246,7 +239,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
     object: *const Extmark,
     undo: bool,
 ) {
-    unsafe { extmark_apply_undo(*object, undo) }
+    unsafe { extmark_apply_undo(*object.cast(), undo) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_apply_error() {
     unsafe { iemsg(s(c"E438: u_undo: line numbers wrong")) }
@@ -400,8 +393,8 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
         let mut old_info = core::mem::MaybeUninit::<FileInfo>::uninit();
         let mut new_info = core::mem::MaybeUninit::<FileInfo>::uninit();
         if !original.is_null()
-            && os_fileinfo(original, old_info.as_mut_ptr())
-            && os_fileinfo(filename, new_info.as_mut_ptr())
+            && os_fileinfo(original, old_info.as_mut_ptr().cast())
+            && os_fileinfo(filename, new_info.as_mut_ptr().cast())
         {
             let gid = old_info.assume_init_ref().gid;
             if gid != new_info.assume_init_ref().gid && os_fchown(fd, u32::MAX, gid as u32) != 0 {
@@ -418,11 +411,9 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_acl(
     original: *const u8,
     filename: *const u8,
 ) {
-    unsafe {
-        let acl = os_get_acl(original);
-        os_set_acl(filename, acl);
-        os_free_acl(acl);
-    }
+    let acl = os_get_acl(original);
+    os_set_acl(filename, acl);
+    os_free_acl(acl);
 }
 pub(super) unsafe extern "C" fn reovim_undo_native_owner_matches(
     original: *const u8,
@@ -432,8 +423,8 @@ pub(super) unsafe extern "C" fn reovim_undo_native_owner_matches(
     unsafe {
         let mut original_info = core::mem::MaybeUninit::<FileInfo>::uninit();
         let mut undo_info = core::mem::MaybeUninit::<FileInfo>::uninit();
-        !(os_fileinfo(original, original_info.as_mut_ptr())
-            && os_fileinfo(filename, undo_info.as_mut_ptr())
+        !(os_fileinfo(original, original_info.as_mut_ptr().cast())
+            && os_fileinfo(filename, undo_info.as_mut_ptr().cast())
             && original_info.assume_init_ref().uid != undo_info.assume_init_ref().uid
             && undo_info.assume_init_ref().uid != u64::from(getuid()))
     }

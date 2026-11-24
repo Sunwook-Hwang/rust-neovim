@@ -15,7 +15,7 @@ use super::{
     reovim_ui_comp_set_screen_valid, reovim_ui_comp_should_draw, reovim_ui_comp_syn_init,
 };
 use crate::{decoration::ApiString, ui::RemoteUi};
-use core::{ffi::c_void, ptr};
+use core::ptr;
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
@@ -33,30 +33,6 @@ unsafe extern "C" {
     static rdb_flags: u32;
     static p_wd: i64;
     static hl_attr_active: *const i32;
-    fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, col: i64);
-    fn ui_composed_call_raw_line(
-        grid: i64,
-        row: i64,
-        startcol: i64,
-        endcol: i64,
-        clearcol: i64,
-        clearattr: i64,
-        flags: i32,
-        chunk: *const u32,
-        attrs: *const i32,
-    );
-    fn ui_composed_call_grid_scroll(
-        grid: i64,
-        top: i64,
-        bot: i64,
-        left: i64,
-        right: i64,
-        rows: i64,
-        cols: i64,
-    );
-    fn ui_composed_call_grid_resize(grid: i64, width: i64, height: i64);
-    fn ui_call_flush();
-    fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     fn logmsg(
         level: i32,
         context: *const u8,
@@ -67,6 +43,11 @@ unsafe extern "C" {
         ...
     ) -> bool;
 }
+use crate::allocation::xrealloc;
+use crate::ui::retired::{
+    ui_call_flush, ui_composed_call_grid_cursor_goto, ui_composed_call_grid_resize,
+    ui_composed_call_grid_scroll, ui_composed_call_raw_line,
+};
 
 // Values of the C constants named by the retired initializer.
 /// `kOptRdbFlagCompositor`, `kOptRdbFlagInvalid`.

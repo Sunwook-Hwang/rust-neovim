@@ -1,4 +1,5 @@
 //! Direct C entry points and lazily-initialized host structs for retired `diff.c`.
+#![allow(private_interfaces)]
 use super::{
     Block, Buffers, DiffTabs, SLOTS,
     anchors::{self, Anchors},

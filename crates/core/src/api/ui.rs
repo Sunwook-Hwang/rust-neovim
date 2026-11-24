@@ -107,13 +107,11 @@ unsafe extern "C" {
     static mut stdout_isatty: bool;
     static ui_ext_names: [*const u8; 10];
     static mut main_loop: c_void;
-    fn reovim_unicode_property(c: i32) -> u32;
     fn strcmp(left: *const u8, right: *const u8) -> i32;
 }
-unsafe extern "C-unwind" {
-    pub(crate) fn may_trigger_vim_suspend_resume(suspend: bool);
-    fn do_autocmd_focusgained(gained: bool);
-}
+use crate::autocmd::retired::do_autocmd_focusgained;
+pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;
+use crate::value::mbyte::retired::reovim_unicode_property;
 // `UI_BUF_SIZE` (`ARENA_BLOCK_SIZE`), `EVENT_BUF_SIZE`, `MAX_SCHAR_SIZE`, `NO_SCREEN`, `CHAN_STDIO`.
 const UI_BUF_SIZE: usize = 4096;
 const EVENT_BUF_SIZE: usize = 256;
@@ -150,8 +148,16 @@ pub static reovim_api_ui_host: Host = Host {
     stdio: CHAN_STDIO,
     extension_names: (&raw const ui_ext_names).cast(),
     loop_: &raw mut main_loop,
-    suspend_resume: may_trigger_vim_suspend_resume,
-    focus: do_autocmd_focusgained,
+    suspend_resume: unsafe {
+        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
+            may_trigger_vim_suspend_resume,
+        )
+    },
+    focus: unsafe {
+        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
+            do_autocmd_focusgained,
+        )
+    },
 };
 #[inline]
 unsafe fn byte(buf: *mut *mut u8, n: u8) {

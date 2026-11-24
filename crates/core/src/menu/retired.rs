@@ -40,37 +40,25 @@ unsafe extern "C-unwind" {
     pub(super) fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
     pub(super) fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool);
     pub(super) fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32;
-    pub(super) fn apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
     pub(super) fn save_current_state(saved: *mut c_void) -> bool;
     pub(super) fn restore_current_state(saved: *mut c_void);
-    pub(super) fn del_menutrans_vars();
     pub(super) fn str2special_save(
         text: *const u8,
         replace_spaces: bool,
         replace_lt: bool,
     ) -> *mut u8;
-    pub(super) fn tv_get_string_chk(tv: *const Value) -> *const u8;
     pub(super) fn pum_show_popupmenu(menu: *mut Menu);
     pub(super) fn get_real_state() -> i32;
     pub(super) fn exec_normal_cmd(cmd: *mut u8, remap: i32, silent: bool);
-    pub(super) fn ins_typebuf(
-        text: *mut u8,
-        noremap: i32,
-        offset: i32,
-        nottyped: bool,
-        silent: bool,
-    ) -> i32;
-    pub(super) fn ui_call_update_menu();
 }
+pub(super) use crate::autocmd::retired::apply_autocmds;
+pub(super) use crate::input::buffer::retired::ins_typebuf;
+pub(super) use crate::ui::retired::ui_call_update_menu;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_del_menutrans_vars as del_menutrans_vars;
+pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
+pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) fn utfc_ptr2len(p: *const u8) -> i32;
     pub(super) static reovim_allocation_host: AllocationHost;
     pub(super) static reovim_array_host: ArrayHost;
     pub(super) static reovim_value_host: ValueHost;

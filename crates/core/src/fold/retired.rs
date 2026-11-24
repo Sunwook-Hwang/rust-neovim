@@ -14,39 +14,37 @@ use core::ffi::c_char;
 // with other pointee types or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn get_vim_var_nr(index: i32) -> i64;
-    fn get_vim_var_str(index: i32) -> *mut u8;
-    pub(super) fn vim_isprintc(c: i32) -> bool;
-    pub(super) fn ml_get_len(line: i32) -> i32;
-    pub(super) fn get_indent_buf(buffer: *mut c_void, line: i32) -> i32;
-    pub(super) fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
-    pub(super) fn diff_infold(window: *mut c_void, line: i32) -> bool;
     pub(super) fn syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
     pub(super) fn eval_foldexpr(window: *mut c_void, character: *mut i32) -> i32;
-    pub(super) fn redraw_win_range_later(window: *mut c_void, first: i32, last: i32);
-    pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
-    pub(super) fn u_save(top: i32, bottom: i32) -> i32;
-    pub(super) fn skip_comment(
-        line: *mut u8,
-        process: bool,
-        include_space: bool,
-        comment: *mut bool,
-    ) -> *mut u8;
-    pub(super) fn extmark_splice_cols(
-        buffer: *mut c_void,
-        line: i32,
-        column: i32,
-        old: i32,
-        new: i32,
-        undo: i32,
-    );
-    fn redraw_buf_later(buffer: *mut c_void, kind: i32);
-    fn check_cursor_col(window: *mut c_void);
-    fn buf_updates_send_changes(buffer: *mut c_void, first: i32, added: i64, deleted: i64);
-    fn redraw_curbuf_later(kind: i32);
-    fn changed_window_setting(window: *mut c_void);
-    fn plines_win_nofold(window: *mut c_void, line: i32) -> i32;
 }
+use crate::cursor::plines::retired::entry_plines_win_nofold as plines_win_nofold;
+use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
+use crate::cursor::viewport::retired::entry_changed_window_setting as changed_window_setting;
+pub(super) use crate::diff::retired::diff_infold;
+use crate::diff::retired::diff_lnum_win;
+pub(super) use crate::extmark::native::extmark_splice_cols;
+pub(super) use crate::input::os::retired::line_breakcheck;
+use crate::message::emsg;
+pub(super) use crate::screen::retired::redraw_win_range_later;
+use crate::screen::retired::{redraw_buf_later, redraw_curbuf_later, redraw_later};
+use crate::storage::change::retired::changed_lines;
+pub(super) use crate::storage::memline::native::{
+    ml_get_buf, ml_get_buf_len, ml_get_len, ml_replace_buf,
+};
+pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
+use crate::storage::updates::buf_updates_send_changes;
+pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
+use crate::value::expression::evaluator::vars::retired::{
+    entry_get_vim_var_nr as get_vim_var_nr, entry_get_vim_var_str as get_vim_var_str,
+};
+use crate::value::expression::evaluator::vars::set_vim_var_nr;
+pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+pub(super) use crate::value::indent::retired::{
+    entry_get_indent_buf as get_indent_buf, entry_get_sw_value as get_sw_value,
+};
+use crate::value::marks::retired::entry_setpcmark as setpcmark;
+pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
+pub(super) use crate::value::operators::retired::skip_comment;
 
 // C globals, and functions other modules declare with the plain C ABI; the host fields
 // take those function addresses as `C-unwind` pointers (see `unwind`).
@@ -74,31 +72,6 @@ unsafe extern "C" {
     static p_fcl: *const u8;
     static State: i32;
     static e_modifiable: c_char;
-    fn emsg(text: *const u8) -> bool;
-    fn set_vim_var_nr(index: i32, value: i64);
-    pub(super) fn mb_adjust_cursor();
-    pub(super) fn get_sw_value(buffer: *mut c_void) -> i32;
-    pub(super) fn line_breakcheck();
-    pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
-    pub(super) fn ml_replace_buf(
-        buffer: *mut c_void,
-        line: i32,
-        text: *mut u8,
-        copy: bool,
-        noalloc: bool,
-    ) -> i32;
-    pub(super) fn utfc_ptr2len(p: *const u8) -> i32;
-    fn redraw_later(window: *mut c_void, kind: i32);
-    fn changed_lines(
-        buffer: *mut c_void,
-        line: i32,
-        column: i32,
-        last: i32,
-        extra: i32,
-        do_buf_event: bool,
-    );
-    fn setpcmark();
-    fn diff_lnum_win(line: i32, window: *mut c_void) -> i32;
 }
 /// The same function address typed as a `C-unwind` host field (identical call ABI).
 macro_rules! unwind {($f:expr,fn($($a:ty),*)$(->$r:ty)?)=>{
@@ -279,9 +252,9 @@ pub static reovim_fold_mutation_host: MutationHost = MutationHost {
     delete_markers: boundary::reovim_fold_native_delete_markers,
     update_engine: boundary::reovim_fold_native_engine,
     redraw_window: unwind!(redraw_later, fn(*mut c_void, i32)),
-    redraw_buffer: redraw_buf_later,
-    cursor_column: check_cursor_col,
-    changed_lines: unwind!(changed_lines, fn(*mut c_void, i32, i32, i32, i32, bool)),
+    redraw_buffer: unwind!(redraw_buf_later, fn(*mut c_void, i32)),
+    cursor_column: unwind!(check_cursor_col, fn(*mut c_void)),
+    changed_lines,
     notify_lines: buf_updates_send_changes,
     manual_error: reovim_fold_native_manual_error,
     mark_cursor: unwind!(setpcmark, fn()),
@@ -298,7 +271,7 @@ pub static reovim_fold_query_host: QueryHost = QueryHost {
     next_window: W_NEXT,
     scrollbind: W_P_SCB,
     diff_line: unwind!(diff_lnum_win, fn(i32, *mut c_void) -> i32),
-    redraw: redraw_curbuf_later,
+    redraw: unwind!(redraw_curbuf_later, fn(i32)),
     inverted: UPD_INVERTED,
 };
 #[unsafe(no_mangle)]
@@ -314,8 +287,8 @@ pub static reovim_fold_control_host: ControlHost = ControlHost {
     minimum: W_P_FML,
     cursor_line: W_CURSOR,
     update: boundary::reovim_fold_native_update,
-    changed_window: changed_window_setting,
-    screen_lines: plines_win_nofold,
+    changed_window: unwind!(changed_window_setting, fn(*mut c_void)),
+    screen_lines: unwind!(plines_win_nofold, fn(*mut c_void, i32) -> i32),
     nofold_error: reovim_fold_native_nofold_error,
 };
 #[unsafe(no_mangle)]

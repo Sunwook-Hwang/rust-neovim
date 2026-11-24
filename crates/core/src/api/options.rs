@@ -377,9 +377,7 @@ unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) ->
 unsafe extern "C" {
     static reovim_storage_buffer_host: buffer::Host;
 }
-unsafe extern "C-unwind" {
-    fn do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool;
-}
+use crate::autocmd::retired::do_filetype_autocmd;
 /// Stack scratch with the size and alignment of C `aco_save_T`.
 #[repr(C, align(8))]
 struct AcoSave([u8; 56]);

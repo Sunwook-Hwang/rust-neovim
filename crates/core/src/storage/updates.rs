@@ -622,8 +622,8 @@ unsafe extern "C-unwind" {
     static reovim_lua_runtime_host: RuntimeHost;
     static cmdpreview: bool;
     static mut textlock: i32;
-    fn rpc_send_event(channel: u64, name: *const u8, args: ApiArray) -> bool;
 }
+use crate::event::rpc_channel::retired::rpc_send_event;
 unsafe extern "C" fn dead_channel(channel: u64) {
     // ELOG(...) of the retired reovim_update_dead_channel (LOGLVL_ERR == 4).
     unsafe {
@@ -654,7 +654,12 @@ pub static reovim_storage_update_host: UpdateHost = UpdateHost {
     need_points: 12704,
     preview: &raw const cmdpreview,
     textlock: &raw mut textlock,
-    event: rpc_send_event,
+    event: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(u64, *const u8, ApiArray) -> bool,
+            unsafe extern "C-unwind" fn(u64, *const u8, ApiArray) -> bool,
+        >(rpc_send_event)
+    },
     collect: crate::api::buffer::reovim_api_buffer_collect_native,
     dead_channel,
 };

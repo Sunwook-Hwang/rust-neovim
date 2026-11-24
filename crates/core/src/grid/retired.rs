@@ -42,18 +42,9 @@ unsafe extern "C" {
     static resizing_screen: bool;
     static mut msg_grid: Grid;
     static mut hl_attr_active: *mut i32;
-    fn ui_call_grid_scroll(
-        grid: i64,
-        top: i64,
-        bot: i64,
-        left: i64,
-        right: i64,
-        rows: i64,
-        cols: i64,
-    );
-    fn ui_call_grid_resize(grid: i64, width: i64, height: i64);
     fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool;
 }
+use crate::ui::retired::{ui_call_grid_resize, ui_call_grid_scroll};
 
 // Values of the C constants named by the retired initializer.
 /// `kOptRdbFlagInvalid`, `kOptRdbFlagNodelta`.

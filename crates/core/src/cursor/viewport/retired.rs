@@ -36,9 +36,9 @@ unsafe extern "C" {
         skip_conceal: bool,
     ) -> bool;
     fn nv_g_home_m_cmd(command: *mut c_void);
-    fn foldAdjustCursor(window: *mut c_void);
-    fn diff_get_corresponding_line(buffer: *mut c_void, line: i32) -> i32;
 }
+use crate::diff::retired::diff_get_corresponding_line;
+use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
 
 // `win_T` and `buf_T` field offsets of the original initializers.
 const W_P_NU: usize = 952;
@@ -171,7 +171,12 @@ pub static reovim_scroll_host: ScrollHost = ScrollHost {
     mouse: (&raw const reovim_mouse_host).cast(),
     invalid_line_error: &raw const e_invalid_line_number_nr,
     mouse_dragging: &raw const mouse_dragging,
-    fold_adjust: foldAdjustCursor,
+    fold_adjust: unsafe {
+        core::mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void),
+            unsafe extern "C" fn(*mut c_void),
+        >(foldAdjustCursor)
+    },
     cursorbind_previous_window: &raw mut reovim_cursorbind_previous_window,
     cursorbind_previous_position: &raw mut reovim_cursorbind_previous_position,
     visual_select: &raw mut VIsual_select,

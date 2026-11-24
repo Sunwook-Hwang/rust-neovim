@@ -854,24 +854,18 @@ unsafe extern "C" {
     fn read_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     fn write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     fn close(fd: i32) -> i32;
-    fn os_remove(path: *const u8) -> i32;
-    fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
-    fn os_set_cloexec(fd: i32) -> i32;
     fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
-    fn os_fileinfo_link(path: *const u8, info: *mut crate::filesystem::Stat) -> bool;
     fn os_fileinfo_blocksize(info: *const crate::filesystem::Stat) -> u64;
-    fn FullName_save(name: *const u8, force: bool) -> *mut u8;
-    fn os_char_avail() -> bool;
-    fn os_breakcheck();
-    fn os_fsync(fd: i32) -> i32;
-    fn ml_get_buf(buf: *mut c_void, line: i32) -> *mut u8;
     fn strerror(code: i32) -> *mut u8;
-    fn emsg(text: *const u8) -> bool;
     fn iemsg(text: *const u8);
 }
-unsafe extern "C-unwind" {
-    fn ml_open_file(buf: *mut c_void);
-}
+use crate::filesystem::descriptors::{os_set_cloexec, reovim_os_open as os_open};
+use crate::filesystem::operations::{os_fsync, reovim_os_remove as os_remove};
+use crate::filesystem::reovim_os_fileinfo_link as os_fileinfo_link;
+use crate::input::os::retired::{os_breakcheck, os_char_avail};
+use crate::message::emsg;
+use crate::paths::retired::entry_full_name_save as FullName_save;
+use crate::storage::memline::native::{ml_get_buf, ml_open_file};
 /// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
 const OPEN_FLAGS: [i32; 5] = [0x400, 0x800, 2, 0x200, 0x100];
@@ -977,7 +971,12 @@ pub static reovim_memfile_host: Host = Host {
     char_available: os_char_avail,
     breakcheck: os_breakcheck,
     fsync: os_fsync,
-    get_line: ml_get_buf,
+    get_line: unsafe {
+        mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8,
+            unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
+        >(ml_get_buf)
+    },
     open_swap: ml_open_file,
 };
 macro_rules! native {

@@ -6,9 +6,7 @@ use core::ffi::CStr;
 /// `VV_TERMRESPONSE`
 const VV_TERMRESPONSE: i32 = 11;
 
-unsafe extern "C-unwind" {
-    fn do_termresponse_autocmd(sequence: String);
-}
+use crate::autocmd::retired::do_termresponse_autocmd;
 
 unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
     // ELOG(...) from the retired api/events.c helper (LOGLVL_ERR == 4).

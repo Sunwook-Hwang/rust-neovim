@@ -8,7 +8,6 @@ use super::{
     open,
     views::{self, ViewHost},
 };
-use crate::value::mbyte::Position;
 use core::{ffi::c_void, mem, ptr};
 
 // value/textformat/retired.rs declares set_vim_var_string with the C-unwind ABI.
@@ -65,128 +64,80 @@ unsafe extern "C" {
     pub(super) static mut p_paste: u8;
     pub(super) static mut p_sr: u8;
 
-    pub(super) fn redraw_buf_status_later(buffer: *mut c_void);
-    pub(super) fn utf_composinglike(
-        previous: *const u8,
-        current: *const u8,
-        state: *mut i32,
-    ) -> bool;
     pub(super) fn coladvance_force(column: i32) -> i32;
-    pub(super) fn getviscol() -> i32;
-    pub(super) fn mb_adjust_cursor();
     pub(super) fn get_ve_flags(window: *mut c_void) -> u32;
-    pub(super) fn check_cursor_lnum(window: *mut c_void);
-    pub(super) fn getvcol(
-        window: *mut c_void,
-        position: *mut Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
-    pub(super) fn win_chartabsize(window: *mut c_void, text: *mut u8, column: i32) -> i32;
-    pub(super) fn replace_push_nul();
-    pub(super) fn replace_push(text: *mut u8, len: usize);
-    pub(super) fn ins_compl_active() -> bool;
-    pub(super) fn find_wl_entry(window: *mut c_void, line: i32) -> i32;
-    pub(super) fn changed_line_abv_curs_win(window: *mut c_void);
-    pub(super) fn changed_cline_bef_curs(window: *mut c_void);
-    pub(super) fn invalidate_botline_win(window: *mut c_void);
-    pub(super) fn approximate_botline_win(window: *mut c_void);
-    pub(super) fn spell_check_window(window: *mut c_void) -> bool;
-    pub(super) fn redraw_later(window: *mut c_void, kind: i32);
-    pub(super) fn diff_lnum_win(line: i32, window: *mut c_void) -> i32;
-    pub(super) fn diff_internal() -> i32;
     pub(super) fn msg_start();
     pub(super) fn msg_clr_eos();
     pub(super) fn msg_end() -> bool;
     pub(super) fn msg_delay(ms: u64, ignore_input: bool);
-    pub(super) fn showmode() -> i32;
-    pub(super) fn diff_update_line(line: i32);
-    pub(super) fn comp_textwidth(format: bool) -> i32;
-    pub(super) fn check_visual_pos();
-    pub(super) fn linetabsize_eol(window: *mut c_void, line: i32) -> i32;
-    pub(super) fn sms_marker_overlap(window: *mut c_void, extra: i32) -> i32;
-    pub(super) fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
-    pub(super) fn set_topline(window: *mut c_void, line: i32);
-    pub(super) fn set_must_redraw(kind: i32);
-    pub(super) fn may_do_si() -> bool;
-    pub(super) fn cin_is_cinword(line: *const u8) -> bool;
-    pub(super) fn linewhite(line: i32) -> bool;
-    pub(super) fn check_linecomment(line: *mut u8) -> i32;
-    pub(super) fn vim_strnsize(text: *const u8, len: i32) -> i32;
-    pub(super) fn ptr2cells(text: *const u8) -> i32;
-    pub(super) fn utfc_ptr2len(text: *const u8) -> i32;
-    pub(super) fn utf_iscomposing_first(character: i32) -> bool;
-    pub(super) fn prompt_text() -> *mut u8;
-    pub(super) fn mark_col_adjust(
-        line: i32,
-        column: i32,
-        line_amount: i32,
-        column_amount: i32,
-        spaces: i32,
-    );
-    pub(super) fn get_sw_value(buffer: *mut c_void) -> i32;
-    pub(super) fn use_indentexpr_for_lisp() -> bool;
-    // Callees of the ported `static` callbacks.
-    pub(super) fn ui_active() -> usize;
-    pub(super) fn ui_has(extension: i32) -> bool;
-    pub(super) fn hasAnyFolding(window: *mut c_void) -> i32;
-    pub(super) fn hasFoldingWin(
-        window: *mut c_void,
-        line: i32,
-        first: *mut i32,
-        last: *mut i32,
-        cache: bool,
-        info: *mut c_void,
-    ) -> bool;
-    pub(super) fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool;
-    pub(super) fn has_format_option(option: i32) -> bool;
-    pub(super) fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8;
-    pub(super) fn utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub(super) fn getwhitecols_curline() -> isize;
     pub(super) fn get_lisp_indent() -> i32;
-    pub(super) fn set_vim_var_string(index: i32, value: *const u8, len: isize);
 }
 
 unsafe extern "C-unwind" {
-    pub(super) fn extmark_splice_cols(
-        buffer: *mut c_void,
-        row: i32,
-        column: i32,
-        old: i32,
-        new: i32,
-        undo: i32,
-    );
-    pub(super) fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32);
-    pub(super) fn extmark_adjust(
-        buffer: *mut c_void,
-        line1: i32,
-        line2: i32,
-        amount: i32,
-        amount_after: i32,
-        undo: i32,
-    );
-    pub(super) fn showmatch(character: i32);
     pub(super) fn wait_return(redraw: i32);
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn extmark_splice(
-        buffer: *mut c_void,
-        start_row: i32,
-        start_column: i32,
-        old_row: i32,
-        old_column: i32,
-        old_byte: i64,
-        new_row: i32,
-        new_column: i32,
-        new_byte: i64,
-        undo: i32,
-    );
-    pub(super) fn do_c_expr_indent();
     pub(super) fn msg_source(highlight: i32);
     pub(super) fn msg_ext_set_kind(kind: *const u8);
     pub(super) fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
-    pub(super) fn fixthisline(getter: unsafe extern "C" fn() -> i32);
 }
+
+pub(super) use crate::cursor::plines::retired::{
+    entry_getvcol as getvcol, entry_linetabsize_eol as linetabsize_eol,
+    entry_win_chartabsize as win_chartabsize,
+};
+pub(super) use crate::cursor::retired::{
+    entry_check_cursor_lnum as check_cursor_lnum, entry_check_visual_pos as check_visual_pos,
+    entry_getviscol as getviscol,
+};
+pub(super) use crate::cursor::viewport::retired::{
+    entry_approximate_botline_win as approximate_botline_win,
+    entry_changed_cline_bef_curs as changed_cline_bef_curs,
+    entry_changed_line_abv_curs_win as changed_line_abv_curs_win,
+    entry_invalidate_botline_win as invalidate_botline_win, entry_set_topline as set_topline,
+    entry_sms_marker_overlap as sms_marker_overlap,
+};
+pub(super) use crate::diff::retired::{diff_internal, diff_lnum_win, diff_update_line};
+pub(super) use crate::extmark::native::{extmark_adjust, extmark_splice, extmark_splice_cols};
+pub(super) use crate::fold::retired::{
+    entry_find_wl_entry as find_wl_entry, entry_foldUpdate as foldUpdate,
+    entry_hasAnyFolding as hasAnyFolding, entry_hasFoldingWin as hasFoldingWin,
+};
+pub(super) use crate::input::complete::retired::ins_compl_active;
+pub(super) use crate::input::edit::retired::{
+    entry_prompt_text as prompt_text, entry_replace_push as replace_push,
+    entry_replace_push_nul as replace_push_nul,
+};
+pub(super) use crate::screen::retired::{
+    redraw_buf_status_later, redraw_later, set_must_redraw, showmode,
+};
+pub(super) use crate::search::patterns::retired::{
+    entry_check_linecomment as check_linecomment, entry_linewhite as linewhite,
+    entry_showmatch as showmatch,
+};
+pub(super) use crate::spell::retired::entry_spell_check_window as spell_check_window;
+pub(super) use crate::ui::retired::{ui_active, ui_has};
+pub(super) use crate::value::cindent::retired::{
+    native_cin_is_cinword as cin_is_cinword, native_do_c_expr_indent as do_c_expr_indent,
+    native_in_cinkeys as in_cinkeys,
+};
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
+pub(super) use crate::value::expression::text::retired::{
+    entry_getwhitecols_curline as getwhitecols_curline, entry_ptr2cells as ptr2cells,
+    entry_vim_strnsize as vim_strnsize,
+};
+pub(super) use crate::value::indent::retired::{
+    entry_fixthisline as fixthisline, entry_get_sw_value as get_sw_value,
+    entry_may_do_si as may_do_si, entry_use_indentexpr_for_lisp as use_indentexpr_for_lisp,
+};
+pub(super) use crate::value::marks::retired::{
+    entry_mark_adjust as mark_adjust, entry_mark_col_adjust as mark_col_adjust,
+};
+pub(super) use crate::value::mbyte::retired::{
+    mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utf_iscomposing_first,
+    utfc_ptr2len,
+};
+pub(super) use crate::value::textformat::retired::{
+    entry_comp_textwidth as comp_textwidth, entry_has_format_option as has_format_option,
+};
 
 // Values of the C enums/macros the ported callbacks used.
 pub(super) const EVENT_FILECHANGEDRO: i32 = 51;
@@ -326,9 +277,24 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     restart: (&raw const restart_edit).cast(),
     onemore: 8,
     status: redraw_buf_status_later,
-    splice_cols: extmark_splice_cols,
-    mark_adjust,
-    extmark_adjust,
+    splice_cols: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32),
+            unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
+        >(extmark_splice_cols)
+    },
+    mark_adjust: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(i32, i32, i32, i32, i32),
+            unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32),
+        >(mark_adjust)
+    },
+    extmark_adjust: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32),
+            unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
+        >(extmark_adjust)
+    },
     compose: utf_composinglike,
     force_column: coladvance_force,
     visual_column: getviscol,
@@ -351,7 +317,9 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     push_null: replace_push_nul,
     push_replaced: replace_push,
     completion_active: ins_compl_active,
-    match_character: showmatch,
+    match_character: unsafe {
+        mem::transmute::<unsafe extern "C" fn(i32), unsafe extern "C-unwind" fn(i32)>(showmatch)
+    },
 };
 
 /// `reovim_storage_view_host` of the retired `change.c`.
@@ -368,7 +336,12 @@ pub static reovim_storage_view_host: ViewHost = ViewHost {
     extra: 284,
     valid_code: 10,
     metadata,
-    find_entry: find_wl_entry,
+    find_entry: unsafe {
+        mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
+            unsafe extern "C" fn(*mut c_void, i32) -> i32,
+        >(find_wl_entry)
+    },
     changed_above: changed_line_abv_curs_win,
     changed_before: changed_cline_bef_curs,
     invalidate_bottom: invalidate_botline_win,

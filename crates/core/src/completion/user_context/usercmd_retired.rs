@@ -33,8 +33,13 @@ use crate::completion::user_context::{
 };
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::{ArrayHost, GArray};
+pub(in crate::completion) use crate::input::mapping::retired::set_context_in_map_cmd;
+pub(in crate::completion) use crate::input::os::retired::line_breakcheck;
+pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
+pub(in crate::completion) use crate::menu::retired::set_context_in_menu_cmd;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::expression::text::TextHost;
+pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;
 use crate::value::window::WindowHost;
 use crate::value::window::control::ControlHost;
 use core::{
@@ -80,7 +85,6 @@ unsafe extern "C-unwind" {
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(in crate::completion) fn emsg(text: *const u8) -> bool;
-    pub(in crate::completion) fn line_breakcheck();
     pub(in crate::completion) fn snprintf(
         output: *mut u8,
         size: usize,
@@ -93,36 +97,11 @@ unsafe extern "C" {
         ...
     ) -> ApiString;
     pub(in crate::completion) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
-    pub(in crate::completion) fn utfc_ptr2len(p: *const u8) -> i32;
     pub(in crate::completion) fn utf8proc_grapheme_break_stateful(
         a: i32,
         b: i32,
         state: *mut i32,
     ) -> bool;
-    pub(in crate::completion) fn set_context_in_menu_cmd(
-        xp: *mut c_void,
-        cmd: *const u8,
-        arg: *const u8,
-        force: bool,
-    ) -> *const u8;
-    pub(in crate::completion) fn set_context_in_map_cmd(
-        xp: *mut c_void,
-        cmd: *const u8,
-        arg: *const u8,
-        force: bool,
-        isabbrev: bool,
-        isunmap: bool,
-        cmdidx: i32,
-    ) -> *const u8;
-    pub(in crate::completion) fn replace_termcodes(
-        from: *const u8,
-        from_len: usize,
-        bufp: *mut *mut u8,
-        sid: i32,
-        flags: i32,
-        did_simplify: *mut bool,
-        cpo: *const u8,
-    ) -> *mut u8;
     pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_dictionary(
         arena: *mut c_void,
         size: usize,
@@ -474,7 +453,18 @@ unsafe extern "C" fn reovim_usercmd_native_context_mapping(
     arg: *const u8,
     force: bool,
 ) -> *const u8 {
-    unsafe { set_context_in_map_cmd(xp, s(c"map"), arg, force, false, false, CMD_map) }
+    unsafe {
+        set_context_in_map_cmd(
+            xp,
+            s(c"map").cast_mut(),
+            arg.cast_mut(),
+            force,
+            false,
+            false,
+            CMD_map,
+        )
+        .cast_const()
+    }
 }
 
 /// `static void uc_list(char *name, size_t name_len)`
@@ -753,7 +743,12 @@ pub static reovim_user_context_host: ContextHost = ContextHost {
         EXPAND_MAPPINGS,
     ],
     file_flag: EX_XFILE,
-    menu: set_context_in_menu_cmd,
+    menu: unsafe {
+        core::mem::transmute::<
+            unsafe extern "C" fn(*mut c_void, *const u8, *mut u8, bool) -> *mut u8,
+            unsafe extern "C" fn(*mut c_void, *const u8, *const u8, bool) -> *const u8,
+        >(set_context_in_menu_cmd)
+    },
     mapping: reovim_usercmd_native_context_mapping,
     cluster_length: utfc_ptr2len,
 };

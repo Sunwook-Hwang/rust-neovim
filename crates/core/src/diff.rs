@@ -10,7 +10,7 @@ mod hunk;
 mod inline;
 mod options;
 mod patch;
-mod retired;
+pub(crate) mod retired;
 mod status;
 mod tokens;
 mod transfer;

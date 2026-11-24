@@ -2760,18 +2760,16 @@ unsafe extern "C" {
     static cmdpreview: bool;
     static cmdwin_buf: *mut c_void;
     fn script_autoload(name: *const u8, len: usize, reload: bool) -> bool;
-    fn os_proc_children(ppid: i32, list: *mut *mut i32, count: *mut usize) -> i32;
     fn xmalloc(size: usize) -> *mut c_void;
     fn do_source(path: *mut u8, check_other: bool, is_vimrc: i32, sid: *mut i32) -> i32;
-    fn ui_call_screenshot(path: String);
     fn terminal_set_streamed_paste(term: *mut c_void, streamed: bool);
     fn terminal_open(term: *mut *mut c_void, opts: *mut c_void);
-    fn fold_info(win: *mut c_void, line: i32) -> crate::screen::FoldInfo;
 }
+use crate::fold::retired::entry_fold_info as fold_info;
+use crate::os_proc::os_proc_children;
 #[cfg(windows)]
-unsafe extern "C" {
-    fn os_proc_info(pid: i32, arena: *mut Arena) -> Dict;
-}
+use crate::os_proc::os_proc_info;
+use crate::ui::retired::ui_call_screenshot;
 static mut PASTE_CANCELLED: bool = false;
 unsafe extern "C" fn process_info(pid: i32, arena: *mut Arena) -> Dict {
     #[cfg(windows)]
@@ -2845,7 +2843,11 @@ pub static reovim_api_vim_host: Host = Host {
     compatibility: &raw const p_cpo,
     input_busy: &raw const vgetc_busy,
     normal_busy: &raw mut ex_normal_busy,
-    suspend_resume: crate::api::ui::may_trigger_vim_suspend_resume,
+    suspend_resume: unsafe {
+        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
+            crate::api::ui::may_trigger_vim_suspend_resume,
+        )
+    },
     normal: &raw const reovim_normal_command_host,
     key_special: [128, 254, 88],
     // SAFETY: xmalloc returns a fresh allocation; the pointee type is irrelevant.
@@ -2906,7 +2908,14 @@ pub static reovim_api_vim_host: Host = Host {
     terminal_open,
     statusline_bits: [4, 128, 8],
     statusline_groups: [16, 35, 15, 13, 14, 12],
-    fold_info,
+    fold_info: unsafe {
+        mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void, i32) -> crate::fold::FoldInfo,
+            unsafe extern "C" fn(*mut c_void, i32) -> crate::screen::FoldInfo,
+        >(
+            fold_info as unsafe extern "C-unwind" fn(*mut c_void, i32) -> crate::fold::FoldInfo
+        )
+    },
 };
 /// C `MAXPATHL` stack scratch for `nvim_set_current_dir` (asserted by the retirement test).
 const MAX_PATH_SCRATCH: usize = 4096;

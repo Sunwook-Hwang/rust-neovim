@@ -7,7 +7,7 @@ use super::{FuzzyHost, Item, StringMatch};
 use crate::{
     codec::REOVIM_BINARY_CODEC_HOST,
     garray::GArray,
-    value::{Callback, Dict, Value, mbyte::Position},
+    value::{Callback, Value, mbyte::Position},
 };
 use core::ffi::c_void;
 
@@ -15,7 +15,6 @@ use core::ffi::c_void;
 // other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn tv_dict_get_string(d: *const Dict, key: *const u8, save: bool) -> *mut u8;
     fn callback_call(
         callback: *mut Callback,
         argcount: i32,
@@ -23,12 +22,7 @@ unsafe extern "C" {
         rettv: *mut Value,
     ) -> bool;
     fn callback_free(callback: *mut Callback);
-    fn tv_check_for_nonnull_dict_arg(args: *const Value, idx: i32) -> i32;
-    fn vim_iswordc(c: i32) -> bool;
-    fn mb_isupper(c: i32) -> bool;
-    fn mb_islower(c: i32) -> bool;
     fn xstrdup(string: *const u8) -> *mut u8;
-    fn reovim_unicode_property(c: i32) -> u32;
     fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
     fn qsort(
         array: *mut c_void,
@@ -45,6 +39,12 @@ unsafe extern "C" {
     static e_invargNval: u8;
     static e_invargval: u8;
 }
+use crate::value::expression::text::retired::entry_vim_iswordc as vim_iswordc;
+use crate::value::mbyte::retired::{mb_islower, mb_isupper, reovim_unicode_property};
+use crate::value::typval_retired::{
+    entry_tv_check_for_nonnull_dict_arg as tv_check_for_nonnull_dict_arg,
+    entry_tv_dict_get_string as tv_dict_get_string,
+};
 
 /// `offsetof(buf_T, b_chartab)` of the original initializer.
 const B_CHARTAB: usize = 5592;

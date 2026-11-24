@@ -34,10 +34,10 @@ unsafe extern "C" {
     static mut curwin: *mut c_void;
     static p_pb: i64;
     static mut must_redraw_pum: bool;
-    fn ui_call_hl_attr_define(id: i64, rgb: HlAttrs, cterm: HlAttrs, info: ApiArray);
     fn KeyDict_highlight_get_field(text: *const u8, len: usize) -> *mut helpers::Key;
     fn KeyDict_highlight_cterm_get_field(text: *const u8, len: usize) -> *mut helpers::Key;
 }
+use crate::ui::retired::ui_call_hl_attr_define;
 
 /// `HLF_COUNT` and `MAX_TYPENR` (highlight_defs.h, vim_defs.h).
 const HLF_COUNT: i32 = 76;

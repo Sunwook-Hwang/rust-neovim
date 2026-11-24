@@ -14,15 +14,13 @@ unsafe extern "C" {
     static reovim_decoration_host: u8;
     static reovim_text_host: u8;
     static breakat_flags: [bool; 256];
-    fn reovim_width_options() -> crate::unicode::WidthOptions;
-    fn reovim_unicode_property(c: i32) -> u32;
     fn get_showbreak_value(window: *mut c_void) -> *mut u8;
-    fn get_breakindent_win(window: *mut c_void, line: *mut u8) -> i32;
     fn virtual_active(window: *mut c_void) -> bool;
-    fn vim_isprintc(c: i32) -> bool;
-    fn diffopt_filler() -> bool;
-    fn diff_check_fill(window: *mut c_void, line: i32) -> i32;
 }
+use crate::diff::retired::{diff_check_fill, diffopt_filler};
+use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
+use crate::value::mbyte::retired::{reovim_unicode_property, reovim_width_options};
 
 // `win_T` and `buf_T` field offsets of the original initializer.
 const W_P_LIST: usize = 948;

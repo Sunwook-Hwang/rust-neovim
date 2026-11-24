@@ -979,55 +979,13 @@ static mut NEXT_AUTOCMD_ID: i64 = 1;
 unsafe extern "C" {
     static reovim_expression_host: ExpressionHost;
     static reovim_window_host: crate::value::window::WindowHost;
-    // Same signature as the other crate declarations (`clashing_extern_declarations`).
-    fn apply_autocmds_group(
-        event: i32,
-        name: *const u8,
-        io: *const u8,
-        force: bool,
-        group: i32,
-        buf: *mut c_void,
-        eap: *mut c_void,
-        data: *mut Object,
-    ) -> bool;
 }
-unsafe extern "C-unwind" {
-    fn augroup_find(name: *const u8) -> i32;
-    fn augroup_name(group: i32) -> *mut u8;
-    fn augroup_exists(name: *const u8) -> bool;
-    fn augroup_add(name: *const u8) -> i32;
-    fn augroup_del(name: *mut u8, stupid_legacy_mode: bool);
-    fn aucmd_del_for_event_and_group(event: i32, group: i32);
-    fn event_name2nr_str(name: String) -> i32;
-    fn event_nr2name(event: i32) -> *const u8;
-    fn au_get_autocmds_for_event(event: i32) -> *mut Commands;
-    fn aucmd_span_pattern(pattern: *const u8, end: *mut *const u8) -> usize;
-    fn aupat_is_buflocal(pattern: *const u8, len: i32) -> bool;
-    fn aupat_get_buflocal_nr(pattern: *const u8, len: i32) -> i32;
-    fn aupat_normalize_buflocal_pat(dest: *mut u8, pattern: *const u8, len: i32, buflocal: i32);
-    fn autocmd_register(
-        id: i64,
-        event: i32,
-        pattern: *const u8,
-        len: i32,
-        group: i32,
-        once: bool,
-        nested: bool,
-        desc: *const u8,
-        command: *const u8,
-        callback: *mut Callback,
-    ) -> i32;
-    fn autocmd_delete_id(id: i64) -> bool;
-    fn do_autocmd_event(
-        event: i32,
-        pattern: *const u8,
-        once: bool,
-        nested: i32,
-        command: *const u8,
-        delete: bool,
-        group: i32,
-    ) -> i32;
-}
+use crate::autocmd::retired::{
+    apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group,
+    aucmd_span_pattern, augroup_add, augroup_del, augroup_exists, augroup_find, augroup_name,
+    aupat_get_buflocal_nr, aupat_is_buflocal, aupat_normalize_buflocal_pat, autocmd_delete_id,
+    autocmd_register, do_autocmd_event, event_name2nr_str, event_nr2name,
+};
 unsafe fn apply_autocmds_group_direct(
     event: i32,
     fname: *mut u8,

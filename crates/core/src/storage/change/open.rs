@@ -826,10 +826,10 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                             mincol - 1 - removed,
                             0,
                             less_off,
-                            i64::from(less_off),
+                            less_off as isize,
                             1,
                             added,
-                            i64::from(1 + added),
+                            (1 + added) as isize,
                             1,
                         );
                         views::reovim_change_lines(
@@ -868,7 +868,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     0,
                     1,
                     0,
-                    1 + i64::from(extra),
+                    1 + extra as isize,
                     1,
                 );
                 views::reovim_change_lines(

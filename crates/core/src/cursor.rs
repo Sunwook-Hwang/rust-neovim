@@ -1,7 +1,7 @@
 //! Cursor bounds, visual-column movement, and horizontal scrolling.
 pub mod mouse;
 pub mod plines;
-mod retired;
+pub(crate) mod retired;
 pub mod shape;
 mod shape_retired;
 pub mod viewport;
