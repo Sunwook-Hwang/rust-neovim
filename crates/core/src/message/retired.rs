@@ -12,52 +12,67 @@ use core::ptr;
 const K_OPT_DY_FLAG_UHEX: u32 = 4;
 const HLF_8: i32 = 1;
 const HLF_T: i32 = 23;
-const HLF_MSG: i32 = 63;
-const HLF_AT: i32 = 4;
-const HLF_M: i32 = 10;
-const HLF_R: i32 = 18;
-const HLF_N: i32 = 12;
+pub(super) const HLF_MSG: i32 = 63;
+pub(super) const HLF_AT: i32 = 4;
+pub(super) const HLF_M: i32 = 10;
+pub(super) const HLF_R: i32 = 18;
+pub(super) const HLF_N: i32 = 12;
 const HLF_E: i32 = 6;
 const HLF_W: i32 = 26;
-const HLF_0: i32 = 59;
-const MODE_ASKMORE: i32 = 12288;
-const MODE_HITRETURN: i32 = 8193;
+pub(super) const HLF_0: i32 = 59;
+pub(super) const MODE_ASKMORE: i32 = 12288;
+pub(super) const MODE_HITRETURN: i32 = 8193;
 const MODE_CMDLINE: i32 = 8;
-const MODE_SETWSIZE: i32 = 16384;
-const MODE_EXTERNCMD: i32 = 20480;
-const K_ZINDEX_MESSAGES: i32 = 200;
-const OFF_WIN_MSGSEP: usize = 344;
-const OFF_WIN_LIST: usize = 948;
-const OFF_WIN_LCS_CHARS: usize = 200;
-const OFF_BUF_TS: usize = 10696;
-const OFF_BUF_VTS_ARRAY: usize = 10784;
+pub(super) const MODE_SETWSIZE: i32 = 16384;
+pub(super) const MODE_EXTERNCMD: i32 = 20480;
+pub(super) const K_ZINDEX_MESSAGES: i32 = 200;
+pub(super) const OFF_WIN_MSGSEP: usize = 344;
+pub(super) const OFF_WIN_LIST: usize = 948;
+pub(super) const OFF_WIN_LCS_CHARS: usize = 200;
+pub(super) const OFF_BUF_TS: usize = 10696;
+pub(super) const OFF_BUF_VTS_ARRAY: usize = 10784;
 const OFF_CMDMOD_FILTER_REGMATCH: usize = 24;
 const OFF_CMDMOD_FILTER_FORCE: usize = 200;
-const K_OPT_RDB_FLAG_NOTHROTTLE: u32 = 2;
+pub(super) const K_OPT_RDB_FLAG_NOTHROTTLE: u32 = 2;
 const K_OPT_BO_FLAG_SHELL: u32 = 65536;
-const K_OPT_BO_FLAG_MESS: u32 = 4096;
-const PAGER_KEYS: [i32; 7] = [-25195, -30059, -25707, -20587, -20075, -11517, -26365];
+pub(super) const K_OPT_BO_FLAG_MESS: u32 = 4096;
+pub(super) const PAGER_KEYS: [i32; 7] = [-25195, -30059, -25707, -20587, -20075, -11517, -26365];
 const IGNORED_KEYS: [i32; 12] = [
     -13821, -11773, -12029, -12541, -12797, -13309, -13565, -19965, -20221, -19453, -19709, -25853,
 ];
-const CLICK_KEYS: [i32; 5] = [-11517, -12285, -13053, -23037, -23805];
-const SHM_TRUNCALL: i32 = 84;
-const SHM_TRUNC: i32 = 116;
-const VV_STATUSMSG: i32 = 5;
-const VV_ERRMSG: i32 = 3;
-const VV_SCROLLSTART: i32 = 46;
+pub(super) const CLICK_KEYS: [i32; 5] = [-11517, -12285, -13053, -23037, -23805];
+pub(super) const SHM_TRUNCALL: i32 = 84;
+pub(super) const SHM_TRUNC: i32 = 116;
+pub(super) const VV_STATUSMSG: i32 = 5;
+pub(super) const VV_ERRMSG: i32 = 3;
+pub(super) const VV_SCROLLSTART: i32 = 46;
 const VV_WARNINGMSG: i32 = 4;
-const UPD_VALID: i32 = 10;
-const UPD_NOT_VALID: i32 = 40;
-const K_OPT_MOPT_FLAG_HIT_ENTER: i32 = 1;
-const K_OPT_MOPT_FLAG_WAIT: i32 = 2;
-const K_OPT_MOPT_FLAG_HISTORY: i32 = 4;
-const K_OPT_MOPT_FLAG_PROGRESS: i32 = 8;
-const FLUSH_MINIMAL: i32 = 0;
-const MB_MAXBYTES: i32 = 21;
-const DIALOG_RESULTS: [i32; 5] = [2, 3, 4, 5, 6];
+pub(super) const UPD_VALID: i32 = 10;
+pub(super) const UPD_NOT_VALID: i32 = 40;
+pub(super) const K_OPT_MOPT_FLAG_HIT_ENTER: i32 = 1;
+pub(super) const K_OPT_MOPT_FLAG_WAIT: i32 = 2;
+pub(super) const K_OPT_MOPT_FLAG_HISTORY: i32 = 4;
+pub(super) const K_OPT_MOPT_FLAG_PROGRESS: i32 = 8;
+pub(super) const FLUSH_MINIMAL: i32 = 0;
+pub(super) const MB_MAXBYTES: i32 = 21;
+pub(super) const DIALOG_RESULTS: [i32; 5] = [2, 3, 4, 5, 6];
+pub(super) const TRUNCATE_FLAGS: [i32; 2] = [SHM_TRUNCALL, SHM_TRUNC];
+pub(super) const REDRAW_KINDS: [i32; 2] = [UPD_VALID, UPD_NOT_VALID];
+pub(super) const POLICY_FLAGS: [i32; 4] = [
+    K_OPT_MOPT_FLAG_HIT_ENTER,
+    K_OPT_MOPT_FLAG_WAIT,
+    K_OPT_MOPT_FLAG_HISTORY,
+    K_OPT_MOPT_FLAG_PROGRESS,
+];
+pub(super) const LIST_OFFSETS: [usize; 4] = [
+    OFF_WIN_LIST,
+    OFF_WIN_LCS_CHARS,
+    OFF_BUF_TS,
+    OFF_BUF_VTS_ARRAY,
+];
+pub(super) const ABORT_INTERNAL: bool = false;
 const IOSIZE: usize = 1025;
-const MSG_BUF_LEN: usize = 480;
+pub(super) const MSG_BUF_LEN: usize = 480;
 const EVENT_PROGRESS: i32 = 88;
 const AUGROUP_ALL: i32 = -3;
 const K_OBJECT_TYPE_INTEGER: i32 = 2;
@@ -242,23 +257,23 @@ unsafe extern "C" {
     static mut msg_buf: [u8; MSG_BUF_LEN];
     static p_report: i64;
     static mut main_loop: c_void;
-    static e_notopen: u8;
+    pub(super) static e_notopen: u8;
     static e_invarg: u8;
-    static e_intern2: u8;
+    pub(super) static e_intern2: u8;
 
     fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn reovim_api_direct_api_free_array(array: ApiArray);
-    fn os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
-    fn fclose(stream: *mut c_void) -> c_int;
-    fn fputs(s: *const u8, stream: *mut c_void) -> c_int;
-    fn fputc(c: c_int, stream: *mut c_void) -> c_int;
+    pub(super) fn reovim_api_direct_api_free_array(array: ApiArray);
+    pub(super) fn os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
+    pub(super) fn fclose(stream: *mut c_void) -> c_int;
+    pub(super) fn fputs(s: *const u8, stream: *mut c_void) -> c_int;
+    pub(super) fn fputc(c: c_int, stream: *mut c_void) -> c_int;
     fn loop_schedule_deferred(loop_: *mut c_void, event: Event);
     fn has_event(event: i32) -> bool;
 }
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn ui_call_msg_show(
+    pub(super) fn ui_call_msg_show(
         kind: ApiString,
         content: ApiArray,
         replace_last: bool,
@@ -267,8 +282,8 @@ unsafe extern "C-unwind" {
         id: ApiObject,
         trigger: ApiString,
     );
-    fn ui_call_msg_showmode(content: ApiArray);
-    fn ui_call_msg_set_pos(
+    pub(super) fn ui_call_msg_showmode(content: ApiArray);
+    pub(super) fn ui_call_msg_set_pos(
         grid: i64,
         row: i64,
         scrolled: bool,
@@ -276,13 +291,13 @@ unsafe extern "C-unwind" {
         zindex: i64,
         compindex: i64,
     );
-    fn ui_call_grid_destroy(grid: i64);
-    fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool);
-    fn multiqueue_process_events(queue: *mut c_void);
-    fn os_delay(ms: u64, ignoreinput: bool);
+    pub(super) fn ui_call_grid_destroy(grid: i64);
+    pub(super) fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool);
+    pub(super) fn multiqueue_process_events(queue: *mut c_void);
+    pub(super) fn os_delay(ms: u64, ignoreinput: bool);
     fn check_timestamps(focus: i32) -> i32;
-    fn estack_sfile(which: i32) -> *mut u8;
-    fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8;
+    pub(super) fn estack_sfile(which: i32) -> *mut u8;
+    pub(super) fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8;
     fn apply_autocmds_group(
         event: i32,
         fname: *const u8,
@@ -293,7 +308,11 @@ unsafe extern "C-unwind" {
         eap: *mut c_void,
         data: *mut ApiObject,
     ) -> bool;
-    fn reovim_api_indirect_reovim_message_echo(chunks: ApiArray, id: *const u8, status: *const u8);
+    pub(super) fn reovim_api_indirect_reovim_message_echo(
+        chunks: ApiArray,
+        id: *const u8,
+        status: *const u8,
+    );
 }
 
 unsafe extern "C-unwind" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
@@ -304,7 +323,7 @@ unsafe extern "C-unwind" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_
     unsafe { super::reovim_msg_semsg_multiline_event(argv, &raw const reovim_message_core_host) }
 }
 
-unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
     let mut argv = [ptr::null_mut(); 10];
     argv[0] = text.cast();
     let event = Event {
@@ -318,7 +337,7 @@ unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bo
     unsafe { loop_schedule_deferred(&raw mut main_loop, event) }
 }
 
-unsafe extern "C" fn reovim_message_plural(
+pub(super) unsafe extern "C" fn reovim_message_plural(
     one: *const u8,
     many: *const u8,
     count: i32,
@@ -326,11 +345,14 @@ unsafe extern "C" fn reovim_message_plural(
     if count == 1 { one } else { many }
 }
 
-unsafe extern "C" fn reovim_message_has_progress() -> bool {
+pub(super) unsafe extern "C" fn reovim_message_has_progress() -> bool {
     unsafe { has_event(EVENT_PROGRESS) }
 }
 
-unsafe extern "C-unwind" fn reovim_message_progress_event(source: *const u8, data: *mut ApiObject) {
+pub(super) unsafe extern "C-unwind" fn reovim_message_progress_event(
+    source: *const u8,
+    data: *mut ApiObject,
+) {
     unsafe {
         let _ = apply_autocmds_group(
             EVENT_PROGRESS,
@@ -345,7 +367,7 @@ unsafe extern "C-unwind" fn reovim_message_progress_event(source: *const u8, dat
     }
 }
 
-unsafe extern "C-unwind" fn reovim_message_error_log(
+pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
     silent: bool,
     text: *const u8,
     name: *const u8,
@@ -378,7 +400,7 @@ unsafe extern "C-unwind" fn reovim_message_error_log(
     }
 }
 
-unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
+pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
         unsafe {
             let suffix = if nvim_testing {
@@ -426,7 +448,6 @@ pub static reovim_message_core_host: Host = Host {
     verbose_file: &raw const p_vfile,
     previous_verbose_kind: &raw mut PRE_VERBOSE_KIND,
     verbose_kind: &raw const VERBOSE_KIND_PTR,
-    verbose_label: c"verbose".as_ptr().cast(),
     skip_verbose: &raw mut msg_ext_skip_verbose,
     scroll: &raw mut msg_scroll,
     command_row: &raw mut cmdline_row,
@@ -454,9 +475,6 @@ pub static reovim_message_core_host: Host = Host {
     message_id: &raw mut MSG_EXT_ID,
     next_id: &raw mut MSG_ID_NEXT,
     showmode_clear: &raw mut MESSAGE_SHOWMODE_CLEAR,
-    show: ui_call_msg_show,
-    showmode: ui_call_msg_showmode,
-    free_array: reovim_api_direct_api_free_array,
     scrolled: &raw mut msg_scrolled,
     command_height: &raw const p_ch,
     scrolled_ignore: &raw mut msg_scrolled_ign,
@@ -474,11 +492,6 @@ pub static reovim_message_core_host: Host = Host {
     capture: &raw const capture_ga,
     verbose_stream: &raw mut VERBOSE_FD,
     verbose_opened: &raw mut VERBOSE_DID_OPEN,
-    file_open: os_fopen,
-    file_close: fclose,
-    file_text: fputs,
-    file_byte: fputc,
-    file_error_format: &raw const e_notopen,
     registers: &raw const reovim_register_host,
     evaluator: &raw const reovim_evaluator_host,
     value_control: &raw const reovim_value_control_host,
@@ -498,17 +511,10 @@ pub static reovim_message_core_host: Host = Host {
     scroll_discount: &raw mut msg_grid_scroll_discount,
     rows: &raw const Rows,
     state: &raw mut State,
-    askmore: MODE_ASKMORE,
-    message_zindex: K_ZINDEX_MESSAGES,
-    separator_offset: OFF_WIN_MSGSEP,
-    message_highlight: HLF_MSG,
     redraw_command: &raw mut redraw_cmdline,
     command_rightleft: &raw const cmdmsg_rl,
     did_scroll: &raw mut msg_did_scroll,
     redraw_flags: &raw const rdb_flags,
-    no_throttle: K_OPT_RDB_FLAG_NOTHROTTLE,
-    position_event: ui_call_msg_set_pos,
-    destroy_grid: ui_call_grid_destroy,
     groups: &raw const reovim_highlight_group_boundary_host,
     did_wait: &raw mut did_wait_return,
     redrawing_command: &raw const redrawing_cmdline,
@@ -516,11 +522,9 @@ pub static reovim_message_core_host: Host = Host {
     no_more: &raw const msg_no_more,
     lines_left: &raw mut lines_left,
     exmode: &raw const exmode_active,
-    hit_return: MODE_HITRETURN,
     quit_more: &raw mut quit_more,
     confirm_buttons: &raw mut CONFIRM_BUTTONS,
     ruler_column: &raw const sc_col,
-    overflow_highlight: HLF_AT,
     shell_bell: K_OPT_BO_FLAG_SHELL,
     kept: &raw mut keep_msg,
     kept_more: &raw mut KEEP_MSG_MORE,
@@ -530,9 +534,6 @@ pub static reovim_message_core_host: Host = Host {
     confirm_used: &raw mut CONFIRM_MSG_USED,
     skip_redraw: &raw mut skip_redraw,
     resize_events: &raw const resize_events,
-    process_events: multiqueue_process_events,
-    pager_keys: PAGER_KEYS,
-    prompt_highlight: HLF_M,
     need_clear: &raw mut need_clr_eos,
     exiting: &raw const exiting,
     error_displayed: &raw mut emsg_on_display,
@@ -540,34 +541,22 @@ pub static reovim_message_core_host: Host = Host {
     assert_fails: &raw const in_assert_fails,
     testing: &raw const nvim_testing,
     command_mode: MODE_CMDLINE,
-    delay_log: reovim_message_delay_log,
-    sleep: os_delay,
     mbyte: &raw const reovim_mbyte_host,
-    truncate_flags: [SHM_TRUNCALL, SHM_TRUNC],
     multihl: &raw mut IS_MULTIHL,
     message_entered: &raw mut MESSAGE_KEEP_ENTERED,
-    status_index: VV_STATUSMSG,
     screen: &raw const reovim_screen_host,
-    redraw_kinds: [UPD_VALID, UPD_NOT_VALID],
-    resize_mode: MODE_SETWSIZE,
     message_flags: &raw mut MSG_FLAGS,
-    hit_enter_flag: K_OPT_MOPT_FLAG_HIT_ENTER,
     message_wait: &raw mut MSG_WAIT,
     global_busy: &raw mut global_busy,
     need_timestamps: &raw const need_check_timestamps,
     check_timestamps,
     ignored_keys: IGNORED_KEYS,
-    click_keys: CLICK_KEYS,
     sleep_host: &raw const reovim_quit_host,
     do_redraw: &raw mut do_redraw,
     last_source: &raw mut LAST_SOURCING_NAME,
     last_source_line: &raw mut LAST_SOURCING_LNUM,
-    return_highlight: HLF_R,
     source_stack: &raw const exestack,
-    source_file: estack_sfile,
     source_recursive: &raw mut MESSAGE_SOURCE_RECURSIVE,
-    source_line_format: c"line %4d:".as_ptr().cast(),
-    source_highlight: HLF_N,
     pending: &raw const reovim_ex_pending_host,
     error_off: &raw const emsg_off,
     error_skip: &raw const emsg_skip,
@@ -578,16 +567,12 @@ pub static reovim_message_core_host: Host = Host {
     assert_message: &raw mut emsg_assert_fails_msg,
     assert_line: &raw mut emsg_assert_fails_lnum,
     assert_context: &raw mut emsg_assert_fails_context,
-    error_index: VV_ERRMSG,
     error_no_redirect: &raw const emsg_noredir,
-    error_log: reovim_message_error_log,
     exit_value: &raw mut ex_exitval,
     command_silent: &raw mut cmd_silent,
     error_bell: &raw const p_eb,
-    minimal_flush: FLUSH_MINIMAL,
     nowait: &raw mut msg_nowait,
     error_highlight: HLF_E,
-    abort_internal: false,
     filter_match: unsafe {
         (&raw mut cmdmod)
             .cast::<u8>()
@@ -601,48 +586,20 @@ pub static reovim_message_core_host: Host = Host {
             .cast()
     },
     vars: &raw const reovim_var_runtime_host,
-    scrollstart_index: VV_SCROLLSTART,
     formatter: &raw const reovim_format_host,
-    scroll_format: c"%s line %lld".as_ptr().cast(),
     progress_target: &raw mut PROGRESS_MSG_TARGET,
     messages_option: &raw const p_mopt,
-    policy_flags: [
-        K_OPT_MOPT_FLAG_HIT_ENTER,
-        K_OPT_MOPT_FLAG_WAIT,
-        K_OPT_MOPT_FLAG_HISTORY,
-        K_OPT_MOPT_FLAG_PROGRESS,
-    ],
     invalid_argument: &raw const e_invarg,
-    history_show: ui_call_msg_history_show,
     confirm_text: &raw mut CONFIRM_MSG,
-    external_command: MODE_EXTERNCMD,
-    message_bell: K_OPT_BO_FLAG_MESS,
     warning_index: VV_WARNINGMSG,
     warning_highlight: HLF_W,
-    hotkey_bytes: MB_MAXBYTES,
-    dialog_results: DIALOG_RESULTS,
-    list_offsets: [
-        OFF_WIN_LIST,
-        OFF_WIN_LCS_CHARS,
-        OFF_BUF_TS,
-        OFF_BUF_VTS_ARRAY,
-    ],
-    list_highlight: HLF_0,
-    home_save: home_replace_save,
     io_buffer: (&raw mut IObuff).cast(),
     io_capacity: IOSIZE,
     error_buffer: (&raw mut MESSAGE_ERROR_BUFFER).cast(),
     multiline_buffer: (&raw mut MESSAGE_MULTILINE_BUFFER).cast(),
     multiline_capacity: 8192,
-    schedule: reovim_message_schedule,
-    internal_format: &raw const e_intern2,
     line_buffer: (&raw mut msg_buf).cast(),
-    line_capacity: MSG_BUF_LEN,
     report: &raw const p_report,
-    plural: reovim_message_plural,
-    has_progress: reovim_message_has_progress,
-    progress_event: reovim_message_progress_event,
-    echo: reovim_api_indirect_reovim_message_echo,
 };
 
 // --- All 97 non-variadic `src/nvim/message.c` exports ----------------------------------

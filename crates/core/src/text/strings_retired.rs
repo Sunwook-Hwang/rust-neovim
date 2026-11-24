@@ -2,7 +2,7 @@
 //! `crate::value::expression::text`, and `crate::allocation`.
 
 use crate::allocation::AllocationHost;
-use crate::format::output::{Argument, FormatHost};
+use crate::format::output::FormatHost;
 use crate::value::expression::evaluator::EvaluatorHost;
 use crate::value::expression::text::{self as expr_text, TextHost};
 use crate::value::mbyte::MbyteHost;
@@ -57,13 +57,27 @@ unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
-unsafe extern "C" fn reovim_format_read(_opaque: *mut c_void, _kind: i32) -> Argument {
-    Argument { unsigned: 0 }
+pub(crate) fn format_text_host() -> *const TextHost {
+    &raw const reovim_text_host
 }
 
-unsafe extern "C" fn reovim_format_reset(_opaque: *mut c_void) {}
+pub(crate) fn format_value_host() -> *const ValueHost {
+    &raw const reovim_value_host
+}
 
-unsafe extern "C" fn reovim_format_float(
+pub(crate) fn format_mbyte_host() -> *const MbyteHost {
+    &raw const reovim_mbyte_host
+}
+
+pub(crate) fn format_allocation_host() -> *const AllocationHost {
+    &raw const reovim_allocation_host
+}
+
+pub(crate) unsafe fn format_cells(p: *const u8) -> i32 {
+    unsafe { utf_ptr2cells(p) }
+}
+
+pub(crate) unsafe fn format_float(
     out: *mut u8,
     capacity: usize,
     fmt: *const u8,
@@ -72,15 +86,11 @@ unsafe extern "C" fn reovim_format_float(
     unsafe { snprintf(out, capacity, fmt, value) }
 }
 
-unsafe extern "C" fn reovim_format_pointer(
-    out: *mut u8,
-    capacity: usize,
-    value: *const c_void,
-) -> i32 {
+pub(crate) unsafe fn format_pointer(out: *mut u8, capacity: usize, value: *const c_void) -> i32 {
     unsafe { snprintf(out, capacity, c"%p".as_ptr().cast(), value) }
 }
 
-unsafe extern "C" fn reovim_format_error(kind: i32, arg: i32, fmt: *const u8) {
+pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
     unsafe {
         if kind == 0 {
             let fmt_s = crate::logging::cstr_lossy(fmt);
@@ -93,33 +103,8 @@ unsafe extern "C" fn reovim_format_error(kind: i32, arg: i32, fmt: *const u8) {
     }
 }
 
-unsafe extern "C" fn reovim_format_system(
-    _out: *mut u8,
-    _capacity: usize,
-    _fmt: *const u8,
-    _opaque: *mut c_void,
-) -> i32 {
-    -1
-}
-
-#[repr(transparent)]
-pub struct SyncFormatHost(FormatHost);
-unsafe impl Sync for SyncFormatHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_format_host: SyncFormatHost = SyncFormatHost(FormatHost {
-    text: &raw const reovim_text_host,
-    values: &raw const reovim_value_host,
-    mbyte: &raw const reovim_mbyte_host,
-    read: reovim_format_read,
-    reset: reovim_format_reset,
-    float_format: reovim_format_float,
-    pointer_format: reovim_format_pointer,
-    cells: utf_ptr2cells,
-    error: reovim_format_error,
-    allocation: &raw const reovim_allocation_host,
-    system_format: reovim_format_system,
-});
+pub static reovim_format_host: FormatHost = FormatHost(0);
 
 // --- String utilities ------------------------------------------------------------------
 
