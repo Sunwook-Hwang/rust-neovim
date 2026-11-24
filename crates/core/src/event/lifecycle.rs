@@ -11,13 +11,14 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
+use crate::ui::retired::ui_call_stop;
+use crate::ui_client::retired::ui_client_stop;
+
 unsafe extern "C" {
     fn timer_teardown();
     static mut exiting: bool;
     static mut ui_client_channel_id: u64;
     static mut used_stdin: bool;
-    fn ui_client_stop();
-    fn ui_call_stop();
 }
 
 /// # Safety

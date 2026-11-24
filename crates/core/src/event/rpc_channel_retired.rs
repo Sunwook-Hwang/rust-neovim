@@ -19,6 +19,9 @@ use core::{ffi::c_void, ptr};
 
 use crate::ffi::libuv::uv_strerror;
 
+use crate::input::os::retired::input_blocking;
+use crate::ui_client::retired::ui_client_attach_to_restarted_server;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_allocation_host: AllocationHost;
@@ -45,9 +48,7 @@ unsafe extern "C" {
         arena: *mut Arena,
         err: *mut Error,
     ) -> Object;
-    fn input_blocking() -> bool;
     fn ui_client_event_raw_line(event: *mut unpacker::GridEvent);
-    fn ui_client_attach_to_restarted_server();
 }
 
 /// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.

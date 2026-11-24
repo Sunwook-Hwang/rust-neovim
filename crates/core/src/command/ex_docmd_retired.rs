@@ -638,6 +638,8 @@ pub(super) use crate::tag::retired::do_tag;
 pub(super) use crate::value::window::retired::do_window;
 pub(super) use crate::value::window::retired::win_close_othertab;
 
+use crate::value::operators::retired::do_join;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     fn win_enter(wp: *mut c_void, undo_sync: bool);
@@ -667,13 +669,6 @@ unsafe extern "C-unwind" {
     pub(super) fn op_yank(oap: *mut Operator, message: bool) -> bool;
     pub(super) fn op_shift(oap: *mut Operator, curs_top: bool, amount: i32);
     pub(super) fn do_put(regname: i32, reg: *mut c_void, dir: i32, count: i32, flags: i32);
-    fn do_join(
-        count: usize,
-        insert_space: bool,
-        save_undo: bool,
-        use_formatoptions: bool,
-        set_mark: bool,
-    ) -> i32;
     pub(super) fn setmark(c: i32) -> i32;
     fn u_undo(count: i32);
     pub(super) fn u_undo_and_forget(count: i32, clear: bool) -> bool;

@@ -10,6 +10,8 @@ use crate::value::expression::evaluator::LValue;
 use crate::value::expression::evaluator::parser::{ContinuationHost, ScriptContext};
 use crate::value::expression::evaluator::{Builtin, EvaluatorHost, MpackParser, RandomState};
 
+use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_window_host: crate::value::window::WindowHost;
@@ -20,12 +22,10 @@ unsafe extern "C" {
     static reovim_buffer_host: crate::value::buffer::BufferHost;
     static reovim_lvalue_host: lvalue::LValueHost;
     static mut script_items: GArray;
-
     fn new_script_item(name: *const u8, sid: *mut i32) -> *mut c_void;
     fn script_autoload(name: *const u8, name_len: usize, reload: bool) -> bool;
     fn sourcing_a_script(eap: *const c_void) -> bool;
     fn find_internal_func(name: *const u8) -> *const Builtin;
-    fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn is_tty_option(name: *const u8) -> bool;
     fn option_has_type(opt_idx: i32, typ: i32) -> bool;
     fn get_option(opt_idx: i32) -> *const c_void;

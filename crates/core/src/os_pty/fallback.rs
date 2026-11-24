@@ -17,9 +17,10 @@ struct Config {
     grant_pty: unsafe extern "C" fn(i32) -> i32,
     unlock_pty: unsafe extern "C" fn(i32) -> i32,
 }
+use crate::ffi::libc_ext::close;
+
 unsafe extern "C" {
     fn open(path: *const c_char, flags: i32, ...) -> i32;
-    fn close(fd: i32) -> i32;
     fn ptsname(fd: i32) -> *const u8;
     fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
     fn tcsetattr(fd: i32, action: i32, termios: *const c_void) -> i32;

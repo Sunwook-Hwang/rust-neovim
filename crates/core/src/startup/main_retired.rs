@@ -210,6 +210,8 @@ pub(super) unsafe fn path_fix_case(name: *mut c_char) {
     unsafe { crate::paths::retired::entry_path_fix_case(name.cast()) }
 }
 
+use crate::input::buffer::retired::stuffcharReadbuff;
+
 unsafe extern "C" {
     fn fputs(s: *const c_char, stream: *mut c_void) -> c_int;
     fn fprintf(stream: *mut c_void, fmt: *const c_char, ...) -> c_int;
@@ -217,9 +219,7 @@ unsafe extern "C" {
     fn strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     fn strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     fn tcdrain(fd: c_int) -> c_int;
-
     fn normal_enter(cmdwin: bool, noexmode: bool);
-
     fn set_option_direct(opt_idx: c_int, value: OptVal, opt_flags: c_int, set_sid: c_int);
     fn set_option_value_give_err(opt_idx: c_int, value: OptVal, opt_flags: c_int);
     fn set_options_bin(oldval: c_int, newval: c_int, opt_flags: c_int);
@@ -229,7 +229,6 @@ unsafe extern "C" {
     fn alist_add(al: *mut c_void, fname: *mut c_char, set_fnum: c_int);
     pub(super) fn get_global_lstate() -> *mut c_void;
     fn redraw_all_later(kind: c_int);
-    fn stuffcharReadbuff(c: c_int);
     fn set_bufref(bufref: *mut c_void, buf: *mut c_void);
     fn bufref_valid(bufref: *mut c_void) -> bool;
 }

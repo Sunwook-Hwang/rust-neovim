@@ -107,6 +107,8 @@ struct OptVal {
 // functions with differently spelled pointee types or without the unwind marker.
 use crate::ffi::libuv::uv_strerror;
 
+pub(super) use crate::ffi::libc_ext::close;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     fn get_fileformat(buf: *mut c_void) -> i32;
@@ -118,7 +120,6 @@ unsafe extern "C" {
     pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     pub(super) fn modname(name: *const u8, extension: *const u8, prepend_dot: bool) -> *mut u8;
     pub(super) fn read_eintr(fd: i32, buffer: *mut c_void, len: usize) -> isize;
-    pub(super) fn close(fd: i32) -> i32;
     pub(super) fn copy_option_part(
         option: *mut *mut u8,
         buf: *mut u8,

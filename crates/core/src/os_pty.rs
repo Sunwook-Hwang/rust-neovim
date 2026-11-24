@@ -17,12 +17,13 @@ pub(super) struct Config {
     pub(super) cont: i32,
     pub(super) interrupted: i32,
 }
+use crate::ffi::libc_ext::close;
+
 unsafe extern "C" {
     static reovim_unix_pty: Config;
     fn ptsname(fd: i32) -> *const u8;
     fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
     fn killpg(pid: i32, signal: i32) -> i32;
-    fn close(fd: i32) -> i32;
 }
 
 #[unsafe(no_mangle)]

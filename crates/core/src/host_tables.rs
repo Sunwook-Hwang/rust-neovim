@@ -8,25 +8,14 @@
 
 unsafe extern "C" {
     static reovim_cursor_shape_host: crate::cursor::shape::Host;
-    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_input_buffer_host: crate::input::buffer::BufferHost;
     static reovim_input_host: crate::input::InputHost;
     static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
-    static reovim_mark_host: crate::value::marks::MarkHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static reovim_memline_host: crate::storage::memline::Host;
     static reovim_message_core_host: crate::message::Host;
     static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    static reovim_option_host: crate::options::OptionHost;
     static reovim_option_string_host: crate::options::strings::StringHost;
-    static reovim_os_input_host: crate::input::os::OsHost;
     static reovim_profile_host: crate::profile::ProfileHost;
-    static reovim_server_host: crate::event::server::Host;
-    static reovim_socket_host: crate::event::socket_host::Host;
     static reovim_startup_host: crate::profile::startup::StartupHost;
-    static reovim_ui_host: crate::ui::UiHost;
     static reovim_unpacker_host: crate::event::unpacker::Host;
-    static reovim_var_runtime_host: crate::value::expression::evaluator::vars::VarRuntimeHost;
 }
 
 // Direct root host table pointers.
@@ -55,7 +44,7 @@ pub(crate) fn cursor_shape() -> *const crate::cursor::shape::Host {
 }
 
 pub(crate) fn evaluator() -> *const crate::value::expression::evaluator::EvaluatorHost {
-    &raw const reovim_evaluator_host
+    (&raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host).cast()
 }
 
 pub(crate) fn ex_service() -> *const crate::command::services::ServiceHost {
@@ -63,7 +52,7 @@ pub(crate) fn ex_service() -> *const crate::command::services::ServiceHost {
 }
 
 pub(crate) fn input_buffer() -> *const crate::input::buffer::BufferHost {
-    &raw const reovim_input_buffer_host
+    (&raw const crate::input::buffer::retired::reovim_input_buffer_host).cast()
 }
 
 pub(crate) fn input() -> *const crate::input::InputHost {
@@ -75,15 +64,15 @@ pub(crate) fn lua_runtime() -> *const crate::lua::converter::executor::RuntimeHo
 }
 
 pub(crate) fn mark() -> *const crate::value::marks::MarkHost {
-    &raw const reovim_mark_host
+    (&raw const crate::value::marks::retired::reovim_mark_host).cast()
 }
 
 pub(crate) fn mbyte() -> *const crate::value::mbyte::MbyteHost {
-    &raw const reovim_mbyte_host
+    (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast()
 }
 
 pub(crate) fn memline() -> *const crate::storage::memline::Host {
-    &raw const reovim_memline_host
+    (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
 }
 
 pub(crate) fn normal_mode() -> *const crate::value::normal_mode::NormalHost {
@@ -91,7 +80,7 @@ pub(crate) fn normal_mode() -> *const crate::value::normal_mode::NormalHost {
 }
 
 pub(crate) fn option() -> *const crate::options::OptionHost {
-    &raw const reovim_option_host
+    (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
 }
 
 pub(crate) fn option_string() -> *const crate::options::strings::StringHost {
@@ -99,7 +88,7 @@ pub(crate) fn option_string() -> *const crate::options::strings::StringHost {
 }
 
 pub(crate) fn os_input() -> *const crate::input::os::OsHost {
-    &raw const reovim_os_input_host
+    (&raw const crate::input::os::retired::reovim_os_input_host).cast()
 }
 
 pub(crate) fn profile() -> *const crate::profile::ProfileHost {
@@ -115,11 +104,11 @@ pub(crate) fn scroll() -> *const crate::cursor::viewport::scroll::ScrollHost {
 }
 
 pub(crate) fn server() -> *const crate::event::server::Host {
-    &raw const reovim_server_host
+    (&raw const crate::event::libuv_proc::retired::reovim_server_host).cast()
 }
 
 pub(crate) fn socket() -> *const crate::event::socket_host::Host {
-    &raw const reovim_socket_host
+    (&raw const crate::event::libuv_proc::retired::reovim_socket_host).cast()
 }
 
 pub(crate) fn startup_profile() -> *const crate::profile::startup::StartupHost {
@@ -139,7 +128,7 @@ pub(crate) fn storage_view() -> *const crate::storage::change::views::ViewHost {
 }
 
 pub(crate) fn ui() -> *const crate::ui::UiHost {
-    &raw const reovim_ui_host
+    (&raw const crate::ui::retired::reovim_ui_host).cast()
 }
 
 pub(crate) fn unpacker() -> *const crate::event::unpacker::Host {
@@ -155,7 +144,7 @@ pub(crate) fn value() -> *const crate::value::ValueHost {
 }
 
 pub(crate) fn var_runtime() -> *const crate::value::expression::evaluator::vars::VarRuntimeHost {
-    &raw const reovim_var_runtime_host
+    (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host).cast()
 }
 
 pub(crate) fn window_control() -> *const crate::value::window::control::ControlHost {

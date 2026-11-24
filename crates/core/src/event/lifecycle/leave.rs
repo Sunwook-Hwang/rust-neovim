@@ -33,9 +33,10 @@ use crate::startup::main_retired::{
     reovim_exit_shada_enabled, reovim_exit_stderr, reovim_exit_vimleave, reovim_exit_window_buffer,
 };
 
+use crate::ffi::libc_ext::exit;
+
 unsafe extern "C" {
     fn profile_dump();
-    fn exit(status: i32) -> !;
 }
 
 unsafe fn wait_return(redraw: i32) {

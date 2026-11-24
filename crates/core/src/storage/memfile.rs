@@ -819,6 +819,8 @@ crate::foundations::layout!(
 
 // The retired memfile.c: its host table and C entry points now live here.
 // `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
+use crate::ffi::libc_ext::close;
+
 unsafe extern "C" {
     static reovim_array_host: ArrayHost;
     #[cfg(not(windows))]
@@ -828,7 +830,6 @@ unsafe extern "C" {
     fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     fn read_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     fn write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
-    fn close(fd: i32) -> i32;
     fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
     fn os_fileinfo_blocksize(info: *const crate::filesystem::Stat) -> u64;
     fn strerror(code: i32) -> *mut u8;

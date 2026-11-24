@@ -15,6 +15,8 @@ use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 
+pub(super) use crate::ffi::libc_ext::close;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) fn fread(p: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
@@ -35,7 +37,6 @@ unsafe extern "C" {
         len: usize,
         sep: *const u8,
     ) -> usize;
-    pub(super) fn close(fd: i32) -> i32;
     pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
     pub(super) fn fflush(f: *mut c_void) -> i32;
     pub(super) fn verbose_enter();
