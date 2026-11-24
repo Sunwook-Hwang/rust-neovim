@@ -31,6 +31,7 @@ use core::{
 };
 
 unsafe extern "C" {
+    #[allow(clashing_extern_declarations)]
     fn log_uv_handles(uv: *mut c_void);
     pub(crate) fn pty_proc_spawn(ptyproc: *mut c_void) -> i32;
     pub(crate) fn pty_proc_close(ptyproc: *mut c_void);

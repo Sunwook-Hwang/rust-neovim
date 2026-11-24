@@ -20,12 +20,13 @@ pub(crate) use scripts::reovim_free_scriptnames;
 pub(crate) mod retired;
 mod search;
 mod source;
+use crate::value::typval_retired::reovim_value_host;
 use crate::{
     allocation::{xmemdupz, xstrdup},
     garray::ga_grow,
     options::{field, load},
     value::{
-        self, List, Payload, Value, ValueHost,
+        self, List, Payload, Value,
         expression::evaluator::{parser::ScriptContext, provider::StackEntry},
     },
 };
@@ -49,7 +50,7 @@ pub(super) struct Fields {
     pub(super) script_name: usize,
 }
 unsafe extern "C" {
-    static reovim_value_host: ValueHost;
+
     static mut IObuff: u8;
     static mut NameBuff: u8;
     static mut p_enc: *mut u8;

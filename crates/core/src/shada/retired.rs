@@ -362,14 +362,12 @@ pub(super) fn parser_hash(kind: usize) -> crate::event::unpacker::Hash {
 }
 
 pub(super) fn io() -> &'static Host {
-    IO.get_or_init(|| unsafe {
-        Host {
-            maxpath: MAXPATHL,
-            marks_read: reovim_mark_host.buf_op_end + size_of::<Position>(),
-            fullname: reovim_mark_host.buf_fullname,
-            missing: UV_ENOENT,
-            message: io_message,
-        }
+    IO.get_or_init(|| Host {
+        maxpath: MAXPATHL,
+        marks_read: reovim_mark_host.buf_op_end + size_of::<Position>(),
+        fullname: reovim_mark_host.buf_fullname,
+        missing: UV_ENOENT,
+        message: io_message,
     })
 }
 

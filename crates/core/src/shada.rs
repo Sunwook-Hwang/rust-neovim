@@ -15,6 +15,8 @@ pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
         write_file::reovim_shada_write_file(path.cast(), nomerge, part.as_mut_ptr())
     }
 }
+use crate::value::marks::retired::reovim_mark_host;
+use crate::value::mbyte::retired::mb_strnicmp;
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,
@@ -87,10 +89,8 @@ unsafe extern "C" {
     static mut p_verbose: i64;
     static mut curbuf: Native;
     fn concat_fnames_realloc(left: *mut u8, right: *const u8, sep: bool) -> *mut u8;
-    fn mb_strnicmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
     pub(crate) fn verbose_enter();
     pub(crate) fn verbose_leave();
-    static reovim_mark_host: crate::value::marks::MarkHost;
     fn KeyDict__shada_search_pat_get_field(
         str_: *const u8,
         len: usize,

@@ -10,6 +10,7 @@ pub(crate) use refresh::{
 };
 mod requests;
 pub(crate) mod retired;
+use crate::cursor::shape_retired::shape_table;
 use crate::{
     allocation::xrealloc,
     api::helpers::reovim_api_helpers_host,
@@ -58,7 +59,6 @@ unsafe extern "C" {
     static mut exiting: bool;
     static reovim_option_host: crate::options::OptionHost;
     static mut main_loop: [u64; 1];
-    static mut shape_table: [crate::cursor::shape::Entry; 18];
     #[cfg(feature = "exitfree")]
     static entered_free_all_mem: bool;
     fn getcmdkeycmd(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;

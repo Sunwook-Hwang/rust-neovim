@@ -27,10 +27,6 @@ use crate::startup::globals_retired::{
     Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, maptick, p_hi,
 };
 
-unsafe extern "C" {
-    static reovim_message_core_host: crate::message::Host;
-}
-
 /// `static histentry_T *(history[HIST_COUNT])` of the retired `cmdhist.c`.
 static mut history: [*mut HistoryEntry; HIST_COUNT] = [ptr::null_mut(); HIST_COUNT];
 /// `static int hisidx[HIST_COUNT]`: last used entry.
@@ -137,3 +133,8 @@ entry!("hist_iter",entry_hist_iter,
 entry!("hist_get_array",entry_hist_get_array,
     (kind:u8,new_hisidx:*mut *mut i32,new_hisnum:*mut *mut i32)->*mut HistoryEntry,
     reovim_hist_get_array(kind,new_hisidx,new_hisnum,HOST));
+
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    static reovim_message_core_host: crate::message::Host;
+}
