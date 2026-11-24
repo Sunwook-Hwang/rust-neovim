@@ -27,29 +27,21 @@ use super::{
 use crate::{
     decoration::{ApiArray, ApiString},
     host_tables::option,
-    options::{OptionHost, OptionSet},
-    startup::globals_retired,
+    options::OptionSet,
     value::{Callback, Value, mbyte::Position},
 };
 use core::{ffi::c_void, mem, ptr};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-}
-use crate::autocmd::retired::apply_autocmds;
 use crate::command::commandline::do_cmdline;
 use crate::command::ex_docmd_retired::{parse_cmd_address, parse_command_modifiers};
 use crate::input::buffer::retired::getcmdkeycmd;
 use crate::input::state::state_enter;
-use crate::ui::retired::{
-    ui_call_cmdline_block_hide, ui_call_cmdline_hide, ui_call_cmdline_special_char, ui_has,
-};
+use crate::ui::retired::{ui_call_cmdline_special_char, ui_has};
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_char as set_vim_var_char;
 
 // Verified C struct sizes, offsets, and enum constants (probed against Neovim headers).
 const CMDLINE_INFO_SIZE: usize = 184;
-const EXPAND_SIZE: usize = 392;
+pub(super) const EXPAND_SIZE: usize = 392;
 const EXARG_SIZE: usize = 192;
 const EXARG_CMD_OFFSET: usize = 40;
 const EXARG_LINE1_OFFSET: usize = 84;
@@ -61,11 +53,11 @@ const EVENT_CMDLINELEAVEPRE: i32 = 28;
 const EVENT_CMDWINENTER: i32 = 30;
 const EVENT_CMDWINLEAVE: i32 = 31;
 const K_UI_POPUPMENU: i32 = 1;
-const K_OPT_WOP_FLAG_PUM: u32 = 4;
+pub(super) const K_OPT_WOP_FLAG_PUM: u32 = 4;
 const MAX_CB_ERRORS: i32 = 1;
 
 #[repr(C, align(8))]
-struct CmdlineStorage([u8; CMDLINE_INFO_SIZE]);
+pub(super) struct CmdlineStorage([u8; CMDLINE_INFO_SIZE]);
 
 #[repr(C)]
 struct VimState {
@@ -74,8 +66,8 @@ struct VimState {
 }
 
 // File-scope statics of retired `ex_getln.c`.
-static mut LAST_PROMPT_ID: u32 = 0;
-static mut CCLINE: CmdlineStorage = CmdlineStorage([0; CMDLINE_INFO_SIZE]);
+pub(super) static mut LAST_PROMPT_ID: u32 = 0;
+pub(super) static mut CCLINE: CmdlineStorage = CmdlineStorage([0; CMDLINE_INFO_SIZE]);
 static mut NEW_CMDPOS: i32 = 0;
 static mut CMDLINE_BLOCK: ApiArray = ApiArray {
     size: 0,
@@ -84,8 +76,8 @@ static mut CMDLINE_BLOCK: ApiArray = ApiArray {
 };
 static mut GETLN_INTERRUPTED_HIGHLIGHT: bool = false;
 static mut CEDIT_KEY: i32 = -1;
-static mut CMDPREVIEW_BUFNR: i32 = 0;
-static mut CMDPREVIEW_NS: i32 = 0;
+pub(super) static mut CMDPREVIEW_BUFNR: i32 = 0;
+pub(super) static mut CMDPREVIEW_NS: i32 = 0;
 static mut COLOR_PREVIOUS_PROMPT: u32 = u32::MAX;
 static mut COLOR_PREVIOUS_ERRORS: i32 = 0;
 static mut CMDLINE_LEVEL: i32 = 0;
@@ -111,7 +103,7 @@ static CMDLINE_EXECUTE_LAYOUT: [usize; 2] = [704, 24];
 static CMDLINE_ENTER_LAYOUT: [usize; 3] = [640, 1016, 40];
 
 // Static callbacks of retired `ex_getln.c`.
-unsafe extern "C" fn reovim_command_popup_ui() -> bool {
+pub(super) unsafe extern "C" fn reovim_command_popup_ui() -> bool {
     unsafe { ui_has(K_UI_POPUPMENU) }
 }
 
@@ -123,37 +115,13 @@ unsafe extern "C" fn command_line_execute(state: *mut c_void, key: i32) -> i32 {
     unsafe { reovim_command_line_execute(state, key, option()) }
 }
 
-// SAFETY: the host table is immutable; its pointers name process-lifetime objects.
+// SAFETY: the host table is a zero-field marker.
 unsafe impl Sync for BoundaryHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_command_boundary_host: BoundaryHost = BoundaryHost {
-    base: &raw const reovim_option_host,
+    base: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
     line: (&raw mut CCLINE).cast(),
-    prompt_sequence: &raw const LAST_PROMPT_ID,
-    preview_buffer: &raw const CMDPREVIEW_BUFNR,
-    preview_namespace: &raw const CMDPREVIEW_NS,
-    lock_error: (&raw const globals_retired::e_textlock).cast(),
-    window_lock_error: (&raw const globals_retired::e_cmdwin).cast(),
-    was_drawn: (&raw mut globals_retired::cmdline_was_last_drawn).cast(),
-    hide: ui_call_cmdline_hide,
-    block_hide: ui_call_cmdline_block_hide,
-    // SAFETY: same C ABI signature; only the unwind flavour differs.
-    free_array: unsafe {
-        mem::transmute::<unsafe extern "C-unwind" fn(ApiArray), unsafe extern "C" fn(ApiArray)>(
-            crate::api::incoming::reovim_api_direct_api_free_array,
-        )
-    },
-    apply_event: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
-            unsafe extern "C" fn(i32, *const u8, *const u8, bool, *mut c_void) -> bool,
-        >(apply_autocmds)
-    },
-    popup_ui: reovim_command_popup_ui,
-    command_window: (&raw const globals_retired::cmdline_win).cast(),
-    wildmenu_popup: K_OPT_WOP_FLAG_PUM,
-    expansion_size: EXPAND_SIZE,
 };
 
 // Public C entry points of retired `ex_getln.c`.

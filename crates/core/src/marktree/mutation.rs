@@ -682,10 +682,8 @@ pub unsafe fn pivot_left(
         }
     }
 }
-unsafe extern "C" {
-    fn abort() -> !;
-    pub(super) static reovim_array_host: ArrayHost;
-}
+use crate::ffi::libc_ext::abort;
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
 /// # Safety
 /// Iterator selects a live key in this tree; forward deletion repairs its stack.
 pub unsafe fn marktree_del_itr(

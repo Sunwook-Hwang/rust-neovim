@@ -1,18 +1,7 @@
 //! User-command quoting and replacement tokens, using the adopted Rust child kernels.
+use super::modifiers::CommandModifiers;
+use super::user_context::usercmd_retired as retired;
 use super::*;
-use super::{
-    attributes::AttributeHost,
-    modifiers::{CommandModifiers, ModifierHost},
-    user::UserHost,
-};
-#[repr(C)]
-pub struct ExpansionHost {
-    pub user: *const UserHost,
-    pub attributes: *const AttributeHost,
-    pub modifiers: *const ModifierHost,
-    pub breaks: crate::grapheme::Break,
-    pub arabic: unsafe extern "C" fn() -> bool,
-}
 #[repr(C)]
 pub struct ExpansionState {
     pub argument: *const u8,
@@ -41,7 +30,6 @@ unsafe fn quote_argument<const WRITE: bool, const BATCH: bool>(
     end: Option<*const u8>,
     output: *mut u8,
     position: &mut usize,
-    host: &ExpansionHost,
     arabic: bool,
 ) {
     unsafe {
@@ -91,14 +79,18 @@ unsafe fn quote_argument<const WRITE: bool, const BATCH: bool>(
                     crate::text_unicode::reovim_text_copy_char(
                         &mut input,
                         &mut destination,
-                        host.breaks,
+                        retired::utf8proc_grapheme_break_stateful,
                         arabic,
                     );
                     *position += input.offset_from(before) as usize;
                 } else {
-                    let length =
-                        crate::grapheme::reovim_cluster_len(input, 0, false, host.breaks, arabic)
-                            as usize;
+                    let length = crate::grapheme::reovim_cluster_len(
+                        input,
+                        0,
+                        false,
+                        retired::utf8proc_grapheme_break_stateful,
+                        arabic,
+                    ) as usize;
                     *position += length;
                     input = input.add(length);
                 }
@@ -111,14 +103,13 @@ unsafe fn quote_selected<const WRITE: bool>(
     end: Option<*const u8>,
     output: *mut u8,
     position: &mut usize,
-    host: &ExpansionHost,
     arabic: bool,
 ) {
     unsafe {
         if *input != 0 && *input < 128 && *input.add(1) < 128 {
-            quote_argument::<WRITE, true>(input, end, output, position, host, arabic);
+            quote_argument::<WRITE, true>(input, end, output, position, arabic);
         } else {
-            quote_argument::<WRITE, false>(input, end, output, position, host, arabic);
+            quote_argument::<WRITE, false>(input, end, output, position, arabic);
         }
     }
 }
@@ -128,14 +119,13 @@ unsafe fn split<const WRITE: bool>(
     lengths: *const usize,
     count: usize,
     output: *mut u8,
-    host: &ExpansionHost,
     arabic: bool,
 ) -> usize {
     unsafe {
         let mut position = 0;
         emit(output, &mut position, b"\"");
         if arguments.is_null() {
-            quote_selected::<WRITE>(argument, None, output, &mut position, host, arabic);
+            quote_selected::<WRITE>(argument, None, output, &mut position, arabic);
         } else {
             for index in 0..count {
                 let input = *arguments.add(index);
@@ -144,7 +134,6 @@ unsafe fn split<const WRITE: bool>(
                     Some(input.add(*lengths.add(index))),
                     output,
                     &mut position,
-                    host,
                     arabic,
                 );
                 if index + 1 < count {
@@ -165,28 +154,18 @@ pub unsafe extern "C" fn reovim_uc_split_args(
     lengths: *const usize,
     count: usize,
     output_length: *mut usize,
-    host: *const ExpansionHost,
 ) -> *mut u8 {
     unsafe {
-        let host = &*host;
         if arguments.is_null() && *argument == 0 {
-            let output = ((*(*(*host.user).windows).values).malloc)(3).cast::<u8>();
+            let output = crate::allocation::xmalloc(3).cast::<u8>();
             ptr::copy_nonoverlapping(c"\"\"".as_ptr().cast(), output, 3);
             *output_length = 2;
             return output;
         }
-        let arabic = (host.arabic)();
-        let length = split::<false>(
-            argument,
-            arguments,
-            lengths,
-            count,
-            ptr::null_mut(),
-            host,
-            arabic,
-        );
-        let output = ((*(*(*host.user).windows).values).malloc)(length + 1).cast::<u8>();
-        let written = split::<true>(argument, arguments, lengths, count, output, host, arabic);
+        let arabic = retired::reovim_usercmd_native_expansion_arabic();
+        let length = split::<false>(argument, arguments, lengths, count, ptr::null_mut(), arabic);
+        let output = crate::allocation::xmalloc(length + 1).cast::<u8>();
+        let written = split::<true>(argument, arguments, lengths, count, output, arabic);
         *output.add(written) = 0;
         *output_length = length;
         output
@@ -221,11 +200,9 @@ pub unsafe extern "C" fn reovim_uc_check_code(
     state: *const ExpansionState,
     split_buffer: *mut *mut u8,
     split_length: *mut usize,
-    host: *const ExpansionHost,
 ) -> usize {
     unsafe {
         let state = &*state;
-        let host = &*host;
         let mut input = code.add(1);
         let mut count = length.wrapping_sub(2);
         let mut quote = 0;
@@ -250,9 +227,9 @@ pub unsafe extern "C" fn reovim_uc_check_code(
         let kind = if count <= 1 {
             None
         } else {
-            names.iter().position(|name| {
-                ((*host.attributes).compare)(input, name.as_ptr().cast(), count) == 0
-            })
+            names
+                .iter()
+                .position(|name| retired::strncasecmp(input, name.as_ptr().cast(), count) == 0)
         };
         let mut position = 0;
         match kind {
@@ -309,7 +286,6 @@ pub unsafe extern "C" fn reovim_uc_check_code(
                                 state.lengths,
                                 state.count,
                                 split_length,
-                                host,
                             );
                         }
                         position = *split_length;
@@ -375,7 +351,7 @@ pub unsafe extern "C" fn reovim_uc_check_code(
                     output,
                     &state.modifiers,
                     quote != 0,
-                    host.modifiers,
+                    &raw const retired::reovim_modifier_host,
                 );
             }
             _ => {

@@ -31,35 +31,12 @@ const WIN_HANDLE_OFFSET: usize = 0;
 const WIN_GRID_OFFSET: usize = 10304;
 const FRAME_HEIGHT_OFFSET: usize = 12;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static mut firstwin: *mut c_void;
-    static mut topframe: *mut c_void;
-    static mut default_gridview: c_void;
-    static mut p_ls: i64;
-    static mut p_shm: *const c_char;
-    static hl_attr_active: *const i32;
-    static default_vim_dir: *const u8;
-    static default_vimruntime_dir: *const u8;
+use crate::api::helpers::api_free_object;
+use crate::grid::retired::entry_grid_line_start as grid_line_start;
+use crate::startup::globals_retired;
+use crate::text::strings_retired::reovim_text_gettext;
 
-    fn reovim_text_gettext(message: *const u8) -> *const u8;
-    fn grid_line_start(grid: *mut c_void, row: i32);
-    fn api_free_object(obj: ApiObject);
-}
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn nlua_exec(
-        str_: ApiString,
-        chunkname: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut c_void,
-        err: *mut ApiError,
-    ) -> ApiObject;
-}
+use crate::lua::converter::executor::nlua_exec;
 
 #[unsafe(no_mangle)]
 pub static mut Versions: [*mut u8; 5] = [
@@ -165,16 +142,20 @@ unsafe extern "C" fn reovim_release_version_object(ret: *mut c_void) {
 unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
     unsafe {
         let grid = if window_grid {
+            let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut c_void>();
             firstwin.cast::<u8>().add(WIN_GRID_OFFSET).cast()
         } else {
-            (&raw mut default_gridview).cast()
+            (&raw mut globals_retired::default_gridview).cast()
         };
         grid_line_start(grid, row);
     }
 }
 
 unsafe extern "C" fn reovim_intro_special_key() -> i32 {
-    unsafe { *hl_attr_active.add(HLF_8) }
+    unsafe {
+        let hl_attr_active = *(&raw const globals_retired::hl_attr_active).cast::<*const i32>();
+        *hl_attr_active.add(HLF_8)
+    }
 }
 
 unsafe extern "C" fn do_intro_line(row: i32, mesg: *const u8, colon: bool, is_logo: bool) {
@@ -259,8 +240,8 @@ pub unsafe extern "C-unwind" fn list_version() {
             count: 5,
             cflags: ptr::null(),
             sys_vimrc: c"$VIM/sysinit.vim".as_ptr().cast(),
-            vim_dir: default_vim_dir,
-            runtime_dir: default_vimruntime_dir,
+            vim_dir: *(&raw const globals_retired::default_vim_dir).cast::<*const u8>(),
+            runtime_dir: *(&raw const globals_retired::default_vimruntime_dir).cast::<*const u8>(),
             translate: reovim_text_gettext,
         };
         display::reovim_list_version(&info);
@@ -270,8 +251,9 @@ pub unsafe extern "C-unwind" fn list_version() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn may_show_intro() -> bool {
     unsafe {
-        let buf = curbuf;
-        let win = curwin;
+        let buf = *(&raw const globals_retired::curbuf).cast::<*mut c_void>();
+        let win = *(&raw const globals_retired::curwin).cast::<*mut c_void>();
+        let p_shm = *(&raw const globals_retired::p_shm).cast::<*const c_char>();
         let fname = *buf.cast::<u8>().add(BUF_FNAME_OFFSET).cast::<*const u8>();
         let buf_handle = *buf.cast::<u8>().add(BUF_HANDLE_OFFSET).cast::<i32>();
         let win_handle = *win.cast::<u8>().add(WIN_HANDLE_OFFSET).cast::<i32>();
@@ -290,7 +272,9 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
     unsafe {
+        let p_ls = *(&raw const globals_retired::p_ls).cast::<i64>();
         let frame_height = if p_ls > 1 {
+            let topframe = *(&raw const globals_retired::topframe).cast::<*mut c_void>();
             *topframe.cast::<u8>().add(FRAME_HEIGHT_OFFSET).cast::<i32>()
         } else {
             0

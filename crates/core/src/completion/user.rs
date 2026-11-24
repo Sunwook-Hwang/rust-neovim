@@ -1,13 +1,11 @@
 //! User-command names, bounded argument iteration and completion metadata.
+use super::user_context::usercmd_retired as retired;
 use super::*;
 #[repr(C)]
 pub struct UserHost {
     pub windows: *const crate::value::window::WindowHost,
     pub completions: *const *const u8,
-    pub completion_count: usize,
     pub lua: i32,
-    pub custom_list: i32,
-    pub custom: i32,
     pub nothing: i32,
 }
 /// # Safety
@@ -131,7 +129,7 @@ pub extern "C" fn reovim_get_user_cmd_nargs(index: i32) -> *mut u8 {
 pub unsafe extern "C" fn reovim_get_command_complete(index: i32, host: *const UserHost) -> *mut u8 {
     unsafe {
         let h = &*host;
-        if index < 0 || index as usize >= h.completion_count {
+        if index < 0 || index as usize >= retired::COMPLETION_COUNT {
             ptr::null_mut()
         } else {
             (*h.completions.add(index as usize)).cast_mut()
@@ -146,7 +144,7 @@ pub unsafe extern "C" fn reovim_get_user_cmd_complete(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        if index >= h.completion_count as i32 {
+        if index >= retired::COMPLETION_COUNT as i32 {
             return ptr::null_mut();
         }
         let name = reovim_get_command_complete(index, host);
@@ -171,7 +169,7 @@ pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
             return ptr::null_mut();
         }
         let name = bytes(name);
-        let custom = index == h.custom || index == h.custom_list;
+        let custom = index == retired::EXPAND_USER_DEFINED || index == retired::EXPAND_USER_LIST;
         let extra = if custom { bytes(argument) } else { &[] };
         let length = name.len() + if custom { extra.len() + 1 } else { 0 };
         let output = ((*(*h.windows).values).malloc)(length + 1).cast::<u8>();
@@ -193,14 +191,14 @@ pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(
     unsafe {
         let h = &*host;
         if has_prefix(text, b"custom,") {
-            return h.custom;
+            return retired::EXPAND_USER_DEFINED;
         }
         if has_prefix(text, b"customlist,") {
-            return h.custom_list;
+            return retired::EXPAND_USER_LIST;
         }
         let text = bytes(text);
         let first = text.first().copied().unwrap_or(0);
-        for index in 0..h.completion_count {
+        for index in 0..retired::COMPLETION_COUNT {
             let candidate = *h.completions.add(index);
             if !candidate.is_null() && *candidate == first && text == bytes(candidate) {
                 return index as i32;

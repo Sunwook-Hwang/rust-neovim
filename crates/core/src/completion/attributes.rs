@@ -1,5 +1,6 @@
 //! Native user-command attribute parsing, including original failure side effects.
 use super::user::UserHost;
+use super::user_context::usercmd_retired as retired;
 use super::*;
 #[repr(C)]
 pub struct AddressName {
@@ -7,17 +8,15 @@ pub struct AddressName {
     pub name: *const u8,
     pub short_name: *const u8,
 }
+/// Entries in the Native `addr_type_complete` table.
+pub(in crate::completion) const ADDRESS_COUNT: usize = 8;
 #[repr(C)]
 pub struct AttributeHost {
     pub user: *const UserHost,
     pub text: *const crate::value::expression::text::TextHost,
     pub addresses: *const AddressName,
-    pub address_count: usize,
     pub masks: [u32; 13],
-    pub buffer_flag: i32,
     pub contexts: [i32; 7],
-    pub compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub error: unsafe extern "C" fn(i32, *const u8),
 }
 unsafe fn equal_name(name: &[u8], value: *const u8) -> bool {
     for (index, byte) in name.iter().enumerate() {
@@ -27,9 +26,9 @@ unsafe fn equal_name(name: &[u8], value: *const u8) -> bool {
     }
     true
 }
-unsafe fn fail(host: &AttributeHost, error: i32, text: *const u8) -> i32 {
+unsafe fn fail(error: i32, text: *const u8) -> i32 {
     unsafe {
-        (host.error)(error, text);
+        retired::reovim_usercmd_native_attribute_error(error, text);
     }
     0
 }
@@ -43,7 +42,7 @@ pub unsafe extern "C" fn reovim_parse_addr_type_arg(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        for index in 0..h.address_count {
+        for index in 0..ADDRESS_COUNT {
             let entry = &*h.addresses.add(index);
             let name = bytes(entry.name);
             if name.len() as i32 == length && equal_name(name, value) {
@@ -56,7 +55,7 @@ pub unsafe extern "C" fn reovim_parse_addr_type_arg(
             end = end.add(1);
         }
         *end = 0;
-        fail(h, 0, value)
+        fail(0, value)
     }
 }
 /// # Safety
@@ -84,7 +83,7 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
             }
         }
         let mut found = false;
-        for index in 0..u.completion_count {
+        for index in 0..retired::COMPLETION_COUNT {
             let candidate = *u.completions.add(index);
             if candidate.is_null() {
                 continue;
@@ -105,14 +104,15 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
             }
         }
         if !found {
-            return fail(h, 1, value);
+            return fail(1, value);
         }
-        let custom = *completion == u.custom || *completion == u.custom_list;
+        let custom =
+            *completion == retired::EXPAND_USER_DEFINED || *completion == retired::EXPAND_USER_LIST;
         if !custom && !extra.is_null() {
-            return fail(h, 2, ptr::null());
+            return fail(2, ptr::null());
         }
         if custom && extra.is_null() {
-            return fail(h, 3, ptr::null());
+            return fail(3, ptr::null());
         }
         if !extra.is_null() {
             let output = ((*(*u.windows).values).malloc)(extra_length + 1).cast::<u8>();
@@ -140,14 +140,14 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
     unsafe {
         let h = &*host;
         if length == 0 {
-            return fail(h, 4, ptr::null());
+            return fail(4, ptr::null());
         }
         let simple = [c"bang", c"buffer", c"register", c"keepscript", c"bar"];
         for (index, name) in simple.iter().enumerate() {
-            if (h.compare)(attr, name.as_ptr().cast(), length) == 0 {
+            if retired::strncasecmp(attr, name.as_ptr().cast(), length) == 0 {
                 match index {
                     0 => *flags |= h.masks[0],
-                    1 => *local |= h.buffer_flag,
+                    1 => *local |= retired::UC_BUFFER,
                     2 => *flags |= h.masks[1],
                     3 => *flags |= h.masks[2],
                     _ => *flags |= h.masks[3],
@@ -166,11 +166,12 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
                 break;
             }
         }
-        let matches =
-            |name: &core::ffi::CStr| (h.compare)(attr, name.as_ptr().cast(), name_length) == 0;
+        let matches = |name: &core::ffi::CStr| {
+            retired::strncasecmp(attr, name.as_ptr().cast(), name_length) == 0
+        };
         if matches(c"nargs") {
             if value_length != 1 {
-                return fail(h, 5, ptr::null());
+                return fail(5, ptr::null());
             }
             *flags |= match *value {
                 b'0' => 0,
@@ -178,7 +179,7 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
                 b'*' => h.masks[4],
                 b'?' => h.masks[4] | h.masks[5],
                 b'+' => h.masks[4] | h.masks[6],
-                _ => return fail(h, 5, ptr::null()),
+                _ => return fail(5, ptr::null()),
             };
         } else if matches(c"range") {
             *flags |= h.masks[7];
@@ -186,14 +187,14 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
                 *flags |= h.masks[8];
             } else if !value.is_null() {
                 if *default >= 0 {
-                    return fail(h, 6, ptr::null());
+                    return fail(6, ptr::null());
                 }
                 let mut end = value;
                 *default =
                     crate::value::expression::text::reovim_getdigits_int(h.text, &mut end, true, 0);
                 *flags |= h.masks[9];
                 if end != value.add(value_length) || value_length == 0 {
-                    return fail(h, 7, ptr::null());
+                    return fail(7, ptr::null());
                 }
             }
             if *address == h.contexts[0] {
@@ -206,19 +207,19 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
             }
             if !value.is_null() {
                 if *default >= 0 {
-                    return fail(h, 6, ptr::null());
+                    return fail(6, ptr::null());
                 }
                 let mut end = value;
                 *default =
                     crate::value::expression::text::reovim_getdigits_int(h.text, &mut end, true, 0);
                 if end != value.add(value_length) {
-                    return fail(h, 7, ptr::null());
+                    return fail(7, ptr::null());
                 }
             }
             *default = (*default).max(0);
         } else if matches(c"complete") {
             if value.is_null() {
-                return fail(h, 8, c"-complete".as_ptr().cast());
+                return fail(8, c"-complete".as_ptr().cast());
             }
             if reovim_parse_compl_arg(
                 value,
@@ -234,7 +235,7 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
         } else if matches(c"addr") {
             *flags |= h.masks[7];
             if value.is_null() {
-                return fail(h, 8, c"-addr".as_ptr().cast());
+                return fail(8, c"-addr".as_ptr().cast());
             }
             if reovim_parse_addr_type_arg(value, value_length as i32, address, host) == 0 {
                 return 0;
@@ -245,7 +246,7 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
         } else {
             let saved = *attr.add(length);
             *attr.add(length) = 0;
-            (h.error)(9, attr);
+            retired::reovim_usercmd_native_attribute_error(9, attr);
             *attr.add(length) = saved;
             return 0;
         }

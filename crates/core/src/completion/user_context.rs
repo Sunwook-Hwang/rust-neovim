@@ -1,25 +1,9 @@
 //! User-command lookup and completion context, borrowing Native parser storage.
-use super::registry::{Command, RegistryHost};
+use super::registry::Command;
 use super::*;
 pub mod usercmd_retired;
 #[repr(C)]
-pub struct ContextHost {
-    pub registry: *const RegistryHost,
-    pub command: usize,
-    pub command_index: usize,
-    pub flags: usize,
-    pub user_index: usize,
-    pub address: usize,
-    pub expand_context: usize,
-    pub pattern: usize,
-    pub lua_reference: usize,
-    pub argument: usize,
-    pub script_context: usize,
-    pub contexts: [i32; 9],
-    pub file_flag: u32,
-    pub menu: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, bool) -> *const u8,
-    pub cluster_length: unsafe extern "C" fn(*const u8) -> i32,
-}
+pub struct ContextHost(pub u8);
 /// # Safety
 /// All pointers and offsets obey the Native find_ucmd parser contract.
 pub unsafe extern "C" fn reovim_find_ucmd(
@@ -28,12 +12,11 @@ pub unsafe extern "C" fn reovim_find_ucmd(
     full: *mut i32,
     xp: *mut c_void,
     completion: *mut i32,
-    host: *const ContextHost,
+    _host: *const ContextHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let registry = &*h.registry;
-        let command = load::<*mut u8>(eap, h.command);
+        let registry = &usercmd_retired::reovim_registry_host;
+        let command = load::<*mut u8>(eap, usercmd_retired::EA_CMD);
         let length = p.offset_from(command) as i32;
         let plain = length >= 8
             && !core::slice::from_raw_parts(command, length as usize)
@@ -93,25 +76,31 @@ pub unsafe extern "C" fn reovim_find_ucmd(
                         } else {
                             possible = true;
                         }
-                        *field::<i32>(eap, h.command_index) = if global {
+                        *field::<i32>(eap, usercmd_retired::EA_CMDIDX) = if global {
                             registry.user
                         } else {
                             registry.user_buffer
                         };
-                        *field::<u32>(eap, h.flags) = (*uc).flags;
-                        *field::<i32>(eap, h.user_index) = j;
-                        *field::<i32>(eap, h.address) = (*uc).address;
+                        *field::<u32>(eap, usercmd_retired::EA_ARGT) = (*uc).flags;
+                        *field::<i32>(eap, usercmd_retired::EA_USERIDX) = j;
+                        *field::<i32>(eap, usercmd_retired::EA_ADDR_TYPE) = (*uc).address;
                         if !completion.is_null() {
                             *completion = (*uc).completion;
                         }
                         if !xp.is_null() {
-                            *field::<i32>(xp, h.lua_reference) = (*uc).completion_reference;
-                            *field::<*mut u8>(xp, h.argument) = (*uc).completion_argument;
+                            *field::<i32>(xp, usercmd_retired::XP_LUAREF) =
+                                (*uc).completion_reference;
+                            *field::<*mut u8>(xp, usercmd_retired::XP_ARG) =
+                                (*uc).completion_argument;
                             *field::<crate::value::expression::evaluator::parser::ScriptContext>(
                                 xp,
-                                h.script_context,
+                                usercmd_retired::XP_SCRIPT_CTX,
                             ) = (*uc).context;
-                            (*field::<crate::value::expression::evaluator::parser::ScriptContext>(xp,h.script_context)).line += (registry.sourcing_line)();
+                            (*field::<crate::value::expression::evaluator::parser::ScriptContext>(
+                                xp,
+                                usercmd_retired::XP_SCRIPT_CTX,
+                            ))
+                            .line += usercmd_retired::reovim_usercmd_native_registry_sourcing();
                         }
                         match_length = k;
                         if k == length && *np == 0 {
@@ -132,7 +121,8 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         }
         if ambiguous_local {
             if !xp.is_null() {
-                *field::<i32>(xp, h.expand_context) = h.contexts[0];
+                *field::<i32>(xp, usercmd_retired::XP_CONTEXT) =
+                    usercmd_retired::EXPAND_UNSUCCESSFUL;
             }
             return ptr::null_mut();
         }
@@ -148,10 +138,9 @@ pub unsafe extern "C" fn reovim_find_ucmd(
 pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
     xp: *mut c_void,
     argument: *const u8,
-    host: *const ContextHost,
+    _host: *const ContextHost,
 ) -> *const u8 {
     unsafe {
-        let h = &*host;
         let mut arg = argument;
         while *arg == b'-' {
             arg = arg.add(1);
@@ -161,15 +150,20 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
                     .iter()
                     .position(|&b| b == b'=');
                 let Some(equal) = equal else {
-                    *field::<i32>(xp, h.expand_context) = h.contexts[1];
-                    *field::<*const u8>(xp, h.pattern) = arg;
+                    *field::<i32>(xp, usercmd_retired::XP_CONTEXT) =
+                        usercmd_retired::EXPAND_USER_CMD_FLAGS;
+                    *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
                     return ptr::null();
                 };
-                let attribute = &*(*h.registry).attributes;
+                let contexts = [
+                    usercmd_retired::EXPAND_USER_COMPLETE,
+                    usercmd_retired::EXPAND_USER_NARGS,
+                    usercmd_retired::EXPAND_USER_ADDR_TYPE,
+                ];
                 for (index, name) in [c"complete", c"nargs", c"addr"].iter().enumerate() {
-                    if (attribute.compare)(arg, name.as_ptr().cast(), equal) == 0 {
-                        *field::<i32>(xp, h.expand_context) = h.contexts[2 + index];
-                        *field::<*const u8>(xp, h.pattern) = arg.add(equal + 1);
+                    if usercmd_retired::strncasecmp(arg, name.as_ptr().cast(), equal) == 0 {
+                        *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = contexts[index];
+                        *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg.add(equal + 1);
                         break;
                     }
                 }
@@ -179,8 +173,8 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
         }
         let p = crate::text::reovim_text_skiptowhite(arg);
         if *p == 0 {
-            *field::<i32>(xp, h.expand_context) = h.contexts[5];
-            *field::<*const u8>(xp, h.pattern) = arg;
+            *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = usercmd_retired::EXPAND_USER_COMMANDS;
+            *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
             return ptr::null();
         }
         skipwhite(p)
@@ -195,23 +189,21 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
     context: i32,
     xp: *mut c_void,
     force: bool,
-    host: *const ContextHost,
+    _host: *const ContextHost,
 ) -> *const u8 {
     unsafe {
-        let h = &*host;
-        if context == (*(*(*h.registry).attributes).user).nothing || flags & h.file_flag != 0 {
+        if context == usercmd_retired::EXPAND_NOTHING || flags & usercmd_retired::EX_XFILE != 0 {
             return ptr::null();
         }
-        if context == h.contexts[6] {
-            return (h.menu)(xp, cmd, argument, force);
+        if context == usercmd_retired::EXPAND_MENUS {
+            return usercmd_retired::set_context_in_menu_cmd(xp, cmd, argument.cast_mut(), force)
+                .cast_const();
         }
-        if context == h.contexts[7] {
+        if context == usercmd_retired::EXPAND_COMMANDS {
             return argument;
         }
-        if context == h.contexts[8] {
-            return self::usercmd_retired::reovim_usercmd_native_context_mapping(
-                xp, argument, force,
-            );
+        if context == usercmd_retired::EXPAND_MAPPINGS {
+            return usercmd_retired::reovim_usercmd_native_context_mapping(xp, argument, force);
         }
         let mut arg = argument;
         let mut p = argument;
@@ -225,12 +217,12 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
             let step = if *p < 0x80 && *p.add(1) < 0x80 {
                 1
             } else {
-                (h.cluster_length)(p) as usize
+                usercmd_retired::utfc_ptr2len(p) as usize
             };
             p = p.add(step);
         }
-        *field::<*const u8>(xp, h.pattern) = arg;
-        *field::<i32>(xp, h.expand_context) = context;
+        *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
+        *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = context;
         ptr::null()
     }
 }

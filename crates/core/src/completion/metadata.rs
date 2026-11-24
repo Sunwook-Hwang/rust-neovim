@@ -209,7 +209,7 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
             };
             put(&mut item, c"range".as_ptr().cast(), range);
             let mut address = nil();
-            for j in 0..attributes.address_count {
+            for j in 0..super::attributes::ADDRESS_COUNT {
                 let candidate = &*attributes.addresses.add(j);
                 if candidate.kind != attributes.contexts[1] && candidate.kind == (*cmd).address {
                     address = borrowed_object(candidate.name);

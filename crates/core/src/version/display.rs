@@ -17,14 +17,31 @@ use crate::{
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 
-unsafe extern "C" {
-    static mut Rows: i32;
-    static mut Columns: i32;
-    static mut got_int: bool;
-    static mut msg_col: i32;
-    static mut p_verbose: i64;
-    static mut starting: i32;
-    fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
+use crate::ffi::libc_ext::snprintf;
+use crate::startup::globals_retired;
+
+unsafe fn rows() -> i32 {
+    unsafe { *(&raw const globals_retired::Rows).cast::<i32>() }
+}
+
+unsafe fn columns() -> i32 {
+    unsafe { *(&raw const globals_retired::Columns).cast::<i32>() }
+}
+
+unsafe fn got_int() -> bool {
+    unsafe { *(&raw const globals_retired::got_int).cast::<bool>() }
+}
+
+unsafe fn msg_col() -> i32 {
+    unsafe { *(&raw const globals_retired::msg_col).cast::<i32>() }
+}
+
+unsafe fn p_verbose() -> i64 {
+    unsafe { *(&raw const globals_retired::p_verbose).cast::<i64>() }
+}
+
+unsafe fn starting() -> i32 {
+    unsafe { *(&raw const globals_retired::starting).cast::<i32>() }
 }
 
 use super::retired::{intro_message, list_lua_version, list_version};
@@ -47,10 +64,10 @@ fn text(s: &CStr) -> *const u8 {
 pub unsafe extern "C-unwind" fn reovim_version_msg_wrap(s: *const u8, wrap: bool) {
     unsafe {
         let width = vim_strsize(s) + if wrap { 2 } else { 0 };
-        if !got_int && width < Columns && msg_col + width >= Columns && *s != b'\n' {
+        if !got_int() && width < columns() && msg_col() + width >= columns() && *s != b'\n' {
             msg_putchar(10);
         }
-        if !got_int {
+        if !got_int() {
             if wrap {
                 msg_puts(text(c"["));
             }
@@ -86,25 +103,25 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
             count += 1;
         }
         width += 1;
-        if Columns < width {
+        if columns() < width {
             for i in 0..count {
                 reovim_version_msg_wrap(*items.add(i as usize), i == current);
-                if msg_col > 0 && i + 1 < count {
+                if msg_col() > 0 && i + 1 < count {
                     msg_putchar(10);
                 }
             }
             return;
         }
-        let cols = (Columns + 1) / width;
+        let cols = (columns() + 1) / width;
         let rows = count / cols + i32::from(count % cols != 0);
         let mut cur_row = 1;
         for i in 0..rows * cols {
-            if got_int {
+            if got_int() {
                 break;
             }
             let idx = i / cols + i % cols * rows;
             if idx >= count {
-                if msg_col > 0 {
+                if msg_col() > 0 {
                     if cur_row < rows {
                         msg_putchar(10);
                     }
@@ -120,12 +137,12 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
                 msg_putchar(93);
             }
             if (i + 1) % cols == 0 {
-                if msg_col > 0 && cur_row < rows {
+                if msg_col() > 0 && cur_row < rows {
                     msg_putchar(10);
                 }
                 cur_row += 1;
             } else {
-                while msg_col % width != 0 {
+                while msg_col() % width != 0 {
                     msg_putchar(32);
                 }
             }
@@ -156,7 +173,7 @@ pub struct VersionInfo {
     pub(super) sys_vimrc: *const u8,
     pub(super) vim_dir: *const u8,
     pub(super) runtime_dir: *const u8,
-    pub(super) translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    pub(super) translate: unsafe extern "C" fn(*const u8) -> *mut u8,
 }
 
 /// # Safety
@@ -169,7 +186,7 @@ pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
         msg_puts(info.build_type);
         msg_putchar(10);
         list_lua_version();
-        if p_verbose > 0 {
+        if p_verbose() > 0 {
             msg_putchar(10);
             msg_puts(text(c"Vim versions: "));
             for i in 0..info.count {
@@ -189,15 +206,15 @@ pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
                 (c" f-b for $VIMRUNTIME: \"", info.runtime_dir, false),
             ] {
                 if !path.is_null() && (unconditional || *path != 0) {
-                    version_msg((info.translate)(text(label)));
+                    version_msg((info.translate)(text(label)).cast_const());
                     version_msg(path);
                     version_msg(text(c"\"\n"));
                 }
             }
         }
-        let hint = if p_verbose > 0 {
+        let hint = if p_verbose() > 0 {
             c"\nRun :checkhealth for more info"
-        } else if starting != 0 {
+        } else if starting() != 0 {
             c"\nRun \"nvim -V1 -v\" for more info"
         } else {
             c"\nRun \":verbose version\" for more info"
@@ -260,7 +277,7 @@ pub struct IntroInfo {
     pub(super) frame_height: i32,
     pub(super) major: *const u8,
     pub(super) minor: *const u8,
-    pub(super) translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    pub(super) translate: unsafe extern "C" fn(*const u8) -> *mut u8,
     pub(super) line: unsafe extern "C" fn(i32, *const u8, bool, bool),
 }
 
@@ -271,10 +288,10 @@ pub unsafe extern "C" fn reovim_intro_message(colon: bool, info: &IntroInfo) {
         let available = if info.laststatus > 1 {
             info.frame_height
         } else {
-            Rows
+            rows()
         };
         let first_row = (available - (info.count as i32 - 1)).max(0) / 2;
-        if !colon && (first_row < 2 || Columns < 50) {
+        if !colon && (first_row < 2 || columns() < 50) {
             return;
         }
         for i in 0..info.count {
@@ -283,7 +300,7 @@ pub unsafe extern "C" fn reovim_intro_message(colon: bool, info: &IntroInfo) {
             let mut msg = line;
             let mut owned = ptr::null_mut();
             if *line != 0 {
-                msg = (info.translate)(line);
+                msg = (info.translate)(line).cast_const();
                 if CStr::from_ptr(line.cast())
                     .to_bytes()
                     .windows(4)
@@ -297,7 +314,7 @@ pub unsafe extern "C" fn reovim_intro_message(colon: bool, info: &IntroInfo) {
                     msg = owned;
                 }
             }
-            if *msg != 0 && row < Rows - 1 {
+            if *msg != 0 && row < rows() - 1 {
                 (info.line)(row, msg, colon, i < 3);
             }
             if !owned.is_null() {
@@ -320,7 +337,7 @@ pub unsafe extern "C" fn reovim_do_intro_line(
     special_key: unsafe extern "C" fn() -> i32,
 ) {
     unsafe {
-        let mut col = ((Columns - vim_strsize(msg)) / 2).max(0);
+        let mut col = ((columns() - vim_strsize(msg)) / 2).max(0);
         start(!colon && ui_has(multigrid), row);
         let attr = |s: &CStr| syn_id2attr(syn_name2id(text(s)));
         let identifier = attr(c"Identifier");

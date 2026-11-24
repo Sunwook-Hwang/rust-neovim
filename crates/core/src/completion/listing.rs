@@ -152,7 +152,7 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     }
                 }
                 padding(buffer, &mut length, 8 - over);
-                for j in 0..attributes.address_count {
+                for j in 0..super::attributes::ADDRESS_COUNT {
                     let candidate = &*attributes.addresses.add(j);
                     if candidate.kind != attributes.contexts[1] && candidate.kind == (*cmd).address
                     {
@@ -195,7 +195,10 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     },
                 );
                 if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
-                    retired::last_set_msg((*cmd).context);
+                    retired::last_set_msg(core::mem::transmute::<
+                        crate::value::expression::evaluator::parser::ScriptContext,
+                        crate::options::OptionContext,
+                    >((*cmd).context));
                 }
                 retired::line_breakcheck();
                 if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {

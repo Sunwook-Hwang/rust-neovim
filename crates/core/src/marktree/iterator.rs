@@ -1,8 +1,6 @@
 //! Iterator traversal uses node-relative positions and metadata directly.
 use super::*;
-unsafe extern "C" {
-    fn abort() -> !;
-}
+use crate::ffi::libc_ext::abort;
 /// # Safety
 /// Iterator points at a valid key in its current node.
 pub unsafe fn raw_key(itr: *const Iter) -> *mut Key {

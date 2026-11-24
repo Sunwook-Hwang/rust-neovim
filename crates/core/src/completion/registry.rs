@@ -1,5 +1,6 @@
 //! User-command registration and ownership, on Native ordered arrays.
 use super::attributes::AttributeHost;
+use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::{
     allocation::AllocationHost,
@@ -31,25 +32,12 @@ pub struct RegistryHost {
     pub allocation: *const AllocationHost,
     pub attributes: *const AttributeHost,
     pub context: *mut ScriptContext,
-    pub sourcing_line: unsafe extern "C" fn() -> i32,
-    pub set_context: unsafe extern "C-unwind" fn(*mut ScriptContext),
-    pub lua_free: unsafe extern "C-unwind" fn(i32),
     pub no_reference: i32,
     pub buffer_flag: i32,
     pub user: i32,
     pub user_buffer: i32,
     pub command_size: i32,
     pub cpo: *const *const u8,
-    pub termcodes: unsafe extern "C" fn(
-        *const u8,
-        usize,
-        *mut *mut u8,
-        i32,
-        i32,
-        *mut bool,
-        *const u8,
-    ) -> *mut u8,
-    pub error: unsafe extern "C" fn(i32, *const u8),
 }
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
@@ -91,7 +79,7 @@ unsafe fn current(host: &RegistryHost) -> *mut GArray {
 unsafe fn release_reference(reference: *mut i32, host: &RegistryHost) {
     unsafe {
         if *reference != host.no_reference {
-            (host.lua_free)(*reference);
+            retired::api_free_luaref(*reference);
             *reference = host.no_reference;
         }
     }
@@ -245,7 +233,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(
             array = h.global;
         }
         if result != 0 {
-            (h.error)(if buffer_only { 2 } else { 1 }, arg);
+            retired::reovim_usercmd_native_registry_error(if buffer_only { 2 } else { 1 }, arg);
             return;
         }
         reovim_free_ucmd(command, host);
@@ -278,7 +266,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
     unsafe {
         let h = &*host;
         let mut converted = ptr::null_mut();
-        (h.termcodes)(
+        retired::replace_termcodes(
             replacement,
             bytes(replacement).len(),
             &mut converted,
@@ -325,7 +313,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
                 && ((*command).context.id != (*h.context).id
                     || (*command).context.sequence == (*h.context).sequence)
             {
-                (h.error)(0, name);
+                retired::reovim_usercmd_native_registry_error(0, name);
                 ((*h.allocation).free)(converted.cast());
                 ((*h.allocation).free)(completion_argument.cast());
                 let mut lua = lua_reference;
@@ -357,8 +345,8 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         (*command).default = default;
         (*command).completion = completion;
         (*command).context = ptr::read(h.context);
-        (*command).context.line += (h.sourcing_line)();
-        (h.set_context)(ptr::addr_of_mut!((*command).context));
+        (*command).context.line += retired::reovim_usercmd_native_registry_sourcing();
+        retired::nlua_set_sctx(ptr::addr_of_mut!((*command).context));
         (*command).completion_argument = completion_argument;
         (*command).completion_reference = completion_reference;
         (*command).preview_reference = preview_reference;

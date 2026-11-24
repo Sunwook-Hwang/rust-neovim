@@ -4,9 +4,7 @@ mod display;
 mod patchsets;
 pub(crate) mod retired;
 
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> c_int;
-}
+use crate::ffi::libc_ext::atoi;
 
 /// # Safety
 /// `version` points to a NUL-terminated feature name suffix.
