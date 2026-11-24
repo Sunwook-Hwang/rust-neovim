@@ -14,9 +14,7 @@ use core::{ffi::c_void, ptr};
 use crate::ui::retired::ui_call_stop;
 use crate::ui_client::retired::ui_client_stop;
 
-unsafe extern "C" {
-    fn timer_teardown();
-}
+use crate::value::expression::evaluator::retired::timer_teardown;
 
 #[inline]
 unsafe fn set_exiting(val: bool) {

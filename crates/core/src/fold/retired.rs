@@ -11,30 +11,25 @@ use crate::{
 };
 use core::ffi::c_char;
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols
-// with other pointee types or a different unwind marker.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
-    pub(super) fn eval_foldexpr(window: *mut c_void, character: *mut i32) -> i32;
-}
-use crate::cursor::plines::retired::entry_plines_win_nofold as plines_win_nofold;
-use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
-use crate::cursor::viewport::retired::entry_changed_window_setting as changed_window_setting;
+pub(super) use crate::cursor::plines::retired::entry_plines_win_nofold as plines_win_nofold;
+pub(super) use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
+pub(super) use crate::cursor::viewport::retired::entry_changed_window_setting as changed_window_setting;
 pub(super) use crate::diff::retired::diff_infold;
-use crate::diff::retired::diff_lnum_win;
+pub(super) use crate::diff::retired::diff_lnum_win;
 pub(super) use crate::extmark::native::extmark_splice_cols;
 pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::emsg;
 pub(super) use crate::screen::retired::redraw_win_range_later;
-use crate::screen::retired::{redraw_buf_later, redraw_curbuf_later, redraw_later};
-use crate::storage::change::retired::changed_lines;
+pub(super) use crate::screen::retired::{redraw_buf_later, redraw_curbuf_later, redraw_later};
+pub(super) use crate::storage::change::retired::changed_lines;
 pub(super) use crate::storage::memline::native::{
     ml_get_buf, ml_get_buf_len, ml_get_len, ml_replace_buf,
 };
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
+pub(super) use crate::syntax::entry_syn_get_foldlevel as syn_get_foldlevel;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
+pub(super) use crate::value::expression::evaluator::retired::eval_foldexpr;
 use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_nr as get_vim_var_nr, entry_get_vim_var_str as get_vim_var_str,
 };
@@ -43,7 +38,7 @@ pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vi
 pub(super) use crate::value::indent::retired::{
     entry_get_indent_buf as get_indent_buf, entry_get_sw_value as get_sw_value,
 };
-use crate::value::marks::retired::entry_setpcmark as setpcmark;
+pub(super) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 pub(super) use crate::value::operators::retired::skip_comment;
 
@@ -51,17 +46,12 @@ pub(super) use crate::decoration_retired::reovim_decoration_host;
 pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
 
-// C globals, and functions other modules declare with the plain C ABI; the host fields
-// take those function addresses as `C-unwind` pointers (see `unwind`).
+// C globals.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_array_host: u8;
     pub(super) static reovim_expression_host: u8;
 }
-/// The same function address typed as a `C-unwind` host field (identical call ABI).
-macro_rules! unwind {($f:expr,fn($($a:ty),*)$(->$r:ty)?)=>{
-    unsafe{core::mem::transmute::<unsafe extern "C" fn($($a),*)$(->$r)?,unsafe extern "C-unwind" fn($($a),*)$(->$r)?>($f)}
-}}
 
 // File-scope state of the retired C file.
 /// Set when redrawing is needed.
@@ -86,9 +76,9 @@ pub(super) static mut reovim_fold_text_state: TextState = TextState {
 /// `kExtmarkUndo` (extmark_defs.h).
 pub(super) const EXTMARK_UNDO: i32 = 1;
 /// `UPD_NOT_VALID` (drawscreen.h).
-const UPD_NOT_VALID: i32 = 40;
+pub(super) const UPD_NOT_VALID: i32 = 40;
 /// `FORWARD` (vim_defs.h).
-const FORWARD: i32 = 1;
+pub(super) const FORWARD: i32 = 1;
 /// `VV_LNUM`, `VV_FOLDSTART`, `VV_FOLDEND`, `VV_FOLDDASHES` and `VV_FOLDLEVEL` (eval.h).
 pub(super) const VV_LNUM: i32 = 9;
 pub(super) const VV_FOLDSTART: i32 = 23;
@@ -99,8 +89,8 @@ pub(super) const VV_FOLDLEVEL: i32 = 26;
 // `win_T`, `buf_T` and `typval_T` field offsets of the original initializers.
 pub(super) const W_CURSOR: usize = 136;
 pub(super) const W_P_FDI: usize = 864;
-const W_P_FDL: usize = 872;
-const W_P_FML: usize = 904;
+pub(super) const W_P_FDL: usize = 872;
+pub(super) const W_P_FML: usize = 904;
 pub(super) const W_P_FDN: usize = 912;
 pub(super) const W_P_FDT: usize = 928;
 pub(super) const W_P_FMR: usize = 936;
@@ -157,7 +147,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: b
         );
     }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
     unsafe {
         emsg(s(c"E490: No fold found").cast());
     }
@@ -215,24 +205,11 @@ pub static reovim_fold_mutation_host: MutationHost = MutationHost {
     disabled: (&raw const globals_retired::disable_fold_update).cast(),
     diff_redraw: (&raw const globals_retired::need_diff_redraw).cast(),
     interrupted: (&raw mut globals_retired::got_int).cast(),
-    create_markers: boundary::reovim_fold_native_create_markers,
-    parse_markers: boundary::reovim_fold_native_parse_markers,
-    delete_markers: boundary::reovim_fold_native_delete_markers,
-    update_engine: boundary::reovim_fold_native_engine,
-    redraw_window: unwind!(redraw_later, fn(*mut c_void, i32)),
-    redraw_buffer: unwind!(redraw_buf_later, fn(*mut c_void, i32)),
-    cursor_column: unwind!(check_cursor_col, fn(*mut c_void)),
-    changed_lines,
-    mark_cursor: unwind!(setpcmark, fn()),
-    not_valid: UPD_NOT_VALID,
-    forward: FORWARD,
 };
 #[unsafe(no_mangle)]
 pub static reovim_fold_query_host: QueryHost = QueryHost {
     control: &raw const reovim_fold_control_host,
     first_window: (&raw const globals_retired::firstwin).cast(),
-    diff_line: unwind!(diff_lnum_win, fn(i32, *mut c_void) -> i32),
-    redraw: unwind!(redraw_curbuf_later, fn(i32)),
 };
 pub static reovim_fold_control_host: ControlHost = ControlHost {
     tree: &raw const reovim_fold_host,
@@ -243,12 +220,6 @@ pub static reovim_fold_control_host: ControlHost = ControlHost {
     previous_line: &raw const prev_lnum,
     previous_level: &raw const prev_lnum_lvl,
     foldlevel: W_P_FDL,
-    minimum: W_P_FML,
-    cursor_line: W_CURSOR,
-    update: boundary::reovim_fold_native_update,
-    changed_window: unwind!(changed_window_setting, fn(*mut c_void)),
-    screen_lines: unwind!(plines_win_nofold, fn(*mut c_void, i32) -> i32),
-    nofold_error: reovim_fold_native_nofold_error,
 };
 #[unsafe(no_mangle)]
 pub static reovim_fold_host: Host = Host {

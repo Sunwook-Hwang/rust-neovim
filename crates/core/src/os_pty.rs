@@ -117,8 +117,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
     unsafe {
-        let h = runtime::native_host();
-        runtime::uv_signal_stop(loop_.byte_add(h.children_watcher));
+        runtime::uv_signal_stop(loop_.byte_add(crate::event::runtime::CHILDREN_WATCHER));
     }
 }
 
@@ -126,5 +125,8 @@ mod fallback;
 #[cfg(unix)]
 mod retired;
 #[cfg(unix)]
-pub(crate) use retired::pty_proc_resize;
+pub(crate) use retired::{
+    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
+    pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
+};
 mod spawn;

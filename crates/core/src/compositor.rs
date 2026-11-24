@@ -52,26 +52,11 @@ pub struct CompositorHost {
     pub rows: *const i32,
     pub columns: *const i32,
     pub debug_flags: *const u32,
-    pub debug_compositor: u32,
-    pub debug_invalid: u32,
     pub write_delay: *const i64,
     pub debug_normal: *const i32,
     pub debug_clear: *const i32,
     pub debug_composed: *const i32,
     pub debug_recompose: *const i32,
-    pub space: u32,
-    pub braille_space: u32,
-    pub reserve_layers: unsafe extern "C" fn(usize),
-    pub cursor_event: unsafe extern "C" fn(i64, i64, i64),
-    pub raw_event: unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i32, *const u32, *const i32),
-    pub scroll_event: unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64),
-    pub resize_event: unsafe extern "C" fn(i64, i64, i64),
-    pub flush: unsafe extern "C" fn(),
-    pub sleep: unsafe extern "C" fn(u64),
-    pub separator_highlight: unsafe extern "C" fn() -> i32,
-    pub invalid_position: unsafe extern "C" fn(bool, i64, i64),
-    pub check_size: unsafe extern "C" fn(i64, i64),
-    pub resized: unsafe extern "C" fn(i32, i32),
     pub ui: *const crate::ui::UiHost,
     pub groups: *const crate::highlight_group::boundary::BoundaryHost,
     pub grids: *const crate::grid::controller::Host,
@@ -102,8 +87,10 @@ unsafe fn set_grid(h: &CompositorHost, handle: i32) -> bool {
 }
 unsafe fn debug_delay(h: &CompositorHost, lines: i64) {
     unsafe {
-        (h.flush)();
-        (h.sleep)((lines.clamp(1, 5) as u64).wrapping_mul((*h.write_delay).unsigned_abs()));
+        retired::ui_call_flush();
+        crate::os_time::entry_os_sleep(
+            (lines.clamp(1, 5) as u64).wrapping_mul((*h.write_delay).unsigned_abs()),
+        );
     }
 }
 unsafe fn compose_debug(
@@ -116,7 +103,7 @@ unsafe fn compose_debug(
     delay: bool,
 ) {
     unsafe {
-        if (*h.debug_flags & h.debug_compositor) == 0 || start >= end {
+        if (*h.debug_flags & retired::RDB_COMPOSITOR) == 0 || start >= end {
             return;
         }
         let end_row = end_row.min((*h.default_grid).rows as i64);
@@ -127,7 +114,7 @@ unsafe fn compose_debug(
         }
         let mut row = start_row as i32;
         while (row as i64) < end_row {
-            (h.raw_event)(
+            retired::ui_composed_call_raw_line(
                 1,
                 row as i64,
                 start,
@@ -190,7 +177,7 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
             if row == *h.separator_row as i64 && (*grid).comp_index <= (*h.message_grid).comp_index
             {
                 grid = h.message_grid;
-                let attr = (h.separator_highlight)();
+                let attr = retired::reovim_compositor_separator_highlight();
                 for i in output..output + n {
                     (*h.chars).add(i).write(*h.separator_char);
                     (*h.attrs).add(i).write(attr);
@@ -203,7 +190,7 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
                 ptr::copy_nonoverlapping((*grid).chars.add(offset), (*h.chars).add(output), n);
                 ptr::copy_nonoverlapping((*grid).attrs.add(offset), (*h.attrs).add(output), n);
                 if (*grid).comp_col + (*grid).cols > until && *(*grid).chars.add(offset + n) == 0 {
-                    *(*h.chars).add((until as i64 - 1 - start) as usize) = h.space;
+                    *(*h.chars).add((until as i64 - 1 - start) as usize) = retired::SPACE;
                     if col as i64 == start && n == 1 {
                         skip_start = 0;
                     }
@@ -214,12 +201,12 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
                 while i < (until as i64 - start) as usize {
                     let mut width = 1;
                     let cell = *(*h.chars).add(i);
-                    let mut thru =
-                        (cell == h.space || cell == h.braille_space) && *bg_chars.add(i) != 0;
+                    let mut thru = (cell == retired::SPACE || cell == retired::BRAILLE_SPACE)
+                        && *bg_chars.add(i) != 0;
                     if i + 1 < (end - start) as usize && *bg_chars.add(i + 1) == 0 {
                         width = 2;
                         let next = *(*h.chars).add(i + 1);
-                        thru &= next == h.space || next == h.braille_space;
+                        thru &= next == retired::SPACE || next == retired::BRAILLE_SPACE;
                     }
                     *(*h.attrs).add(i) = crate::highlight::core::hl_blend_attrs(
                         *bg_attrs.add(i),
@@ -242,7 +229,7 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
                 }
             }
             if *(*h.chars).add(output) == 0 {
-                *(*h.chars).add(output) = h.space;
+                *(*h.chars).add(output) = retired::SPACE;
                 if col as i64 == end - 1 {
                     skip_end = 0;
                 }
@@ -254,7 +241,7 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
         if *(*h.chars).add((end - start - 1) as usize) == 0 {
             skip_end = 0;
         }
-        (h.check_size)(row, end);
+        retired::reovim_compositor_check_size(row, end);
         if grid.is_null()
             || !(grid == h.default_grid || ((*grid).comp_col == 0 && (*grid).cols == *h.columns))
         {
@@ -263,13 +250,13 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
         for i in skip_start..end - skip_end - start {
             let attr = (*h.attrs).add(i as usize);
             if *attr < 0 {
-                if (*h.debug_flags & h.debug_invalid) != 0 {
+                if (*h.debug_flags & retired::RDB_INVALID) != 0 {
                     std::process::abort();
                 }
                 *attr = 0;
             }
         }
-        (h.raw_event)(
+        retired::ui_composed_call_raw_line(
             1,
             row,
             start + skip_start,
@@ -408,7 +395,7 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         let w = &*h.windows;
         let win = *w.current_win;
         if !win.is_null() && layer(h, index - 1) == win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>() && (*layer(h, index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
-        (h.reserve_layers)((*h.layers).size + 1);
+        retired::reovim_compositor_reserve((*h.layers).size + 1);
         (*h.layers).size += 1;
         for i in (index + 1..(*h.layers).size).rev() {
             let moved = layer(h, i - 1); *(*h.layers).items.add(i) = moved;
@@ -445,7 +432,7 @@ internal!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> 
         if (*grid).comp_index < index { raise_grid(h, grid, index); }
     }
     if col >= (*h.default_grid).cols || row >= (*h.default_grid).rows { return; }
-    (h.cursor_event)(1, row as i64, col as i64);
+    retired::ui_composed_call_grid_cursor_goto(1, row as i64, col as i64);
 });
 unsafe fn contains(grid: *mut Grid, row: i32, col: i32, top: i32, left: i32) -> bool {
     unsafe { row >= top && row < top + (*grid).rows && col >= left && col < left + (*grid).cols }
@@ -490,9 +477,9 @@ internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64,
     end += (**h.current).comp_col as i64; clear += (**h.current).comp_col as i64;
     if *h.current != h.default_grid { flags &= !1; }
     debug_assert!(end <= clear);
-    if row >= (*h.default_grid).rows as i64 { (h.invalid_position)(true, row, handle); return; }
+    if row >= (*h.default_grid).rows as i64 { retired::reovim_compositor_invalid_position(true, row, handle); return; }
     if clear > (*h.default_grid).cols as i64 {
-        (h.invalid_position)(false, clear, handle);
+        retired::reovim_compositor_invalid_position(false, clear, handle);
         if start >= (*h.default_grid).cols as i64 { return; }
         clear = (*h.default_grid).cols as i64; end = end.min(clear);
     }
@@ -503,7 +490,7 @@ internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64,
         compose_debug(h, row, row + 1, start, end, *h.debug_normal, end >= clear);
         compose_debug(h, row, row + 1, end, clear, *h.debug_clear, true);
         debug_assert!((0..(end - start) as usize).all(|i| *attrs.add(i) >= 0));
-        (h.raw_event)(1, row, start, end, clear, attr, flags, chars, attrs);
+        retired::ui_composed_call_raw_line(1, row, start, end, clear, attr, flags, chars, attrs);
     }
 });
 internal!(reovim_ui_comp_set_screen_valid, (valid: bool) -> bool, h, {
@@ -524,7 +511,7 @@ internal!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, sep
         if (*h.message_grid).blending { compose_area(h, (row as i32 - i32::from(scrolled)).max(0) as i64, (*h.rows - delta) as i64, 0, *h.columns as i64); }
         else {
             let first = (row as i32 - i32::from(*h.message_scrolled)).max(0);
-            (h.scroll_event)(1, first as i64, *h.rows as i64, 0, *h.columns as i64, delta as i64, 0);
+            retired::ui_composed_call_grid_scroll(1, first as i64, *h.rows as i64, 0, *h.columns as i64, delta as i64, 0);
             if scrolled && !*h.message_scrolled && row > 0 { compose_area(h, row - 1, row, 0, *h.columns as i64); }
         }
     }
@@ -545,13 +532,13 @@ internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left:
             row += 1;
         }
     } else {
-        (h.scroll_event)(1, top, bottom, left, right, rows, cols);
-        if (*h.debug_flags & h.debug_compositor) != 0 { debug_delay(h, 2); }
+        retired::ui_composed_call_grid_scroll(1, top, bottom, left, right, rows, cols);
+        if (*h.debug_flags & retired::RDB_COMPOSITOR) != 0 { debug_delay(h, 2); }
     }
 });
 internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), h, {
     if handle == 1 {
-        (h.resize_event)(1, width, height); (h.resized)(width as i32, height as i32);
+        retired::ui_composed_call_grid_resize(1, width, height); retired::reovim_compositor_resized(width as i32, height as i32);
         let size = width as usize;
         if *h.buffer_size != size {
             crate::allocation::reovim_xfree((*h.chars).cast(), (*(*h.ui).messages).allocation); crate::allocation::reovim_xfree((*h.attrs).cast(), (*(*h.ui).messages).allocation);
@@ -595,26 +582,11 @@ pub unsafe extern "C" fn reovim_render_layout_compositorhost(
         core::mem::offset_of!(CompositorHost, rows),
         core::mem::offset_of!(CompositorHost, columns),
         core::mem::offset_of!(CompositorHost, debug_flags),
-        core::mem::offset_of!(CompositorHost, debug_compositor),
-        core::mem::offset_of!(CompositorHost, debug_invalid),
         core::mem::offset_of!(CompositorHost, write_delay),
         core::mem::offset_of!(CompositorHost, debug_normal),
         core::mem::offset_of!(CompositorHost, debug_clear),
         core::mem::offset_of!(CompositorHost, debug_composed),
         core::mem::offset_of!(CompositorHost, debug_recompose),
-        core::mem::offset_of!(CompositorHost, space),
-        core::mem::offset_of!(CompositorHost, braille_space),
-        core::mem::offset_of!(CompositorHost, reserve_layers),
-        core::mem::offset_of!(CompositorHost, cursor_event),
-        core::mem::offset_of!(CompositorHost, raw_event),
-        core::mem::offset_of!(CompositorHost, scroll_event),
-        core::mem::offset_of!(CompositorHost, resize_event),
-        core::mem::offset_of!(CompositorHost, flush),
-        core::mem::offset_of!(CompositorHost, sleep),
-        core::mem::offset_of!(CompositorHost, separator_highlight),
-        core::mem::offset_of!(CompositorHost, invalid_position),
-        core::mem::offset_of!(CompositorHost, check_size),
-        core::mem::offset_of!(CompositorHost, resized),
         core::mem::offset_of!(CompositorHost, ui),
         core::mem::offset_of!(CompositorHost, groups),
         core::mem::offset_of!(CompositorHost, grids),
@@ -665,7 +637,7 @@ pub unsafe extern "C" fn reovim_render_layout_grid(out: *mut usize, capacity: us
     values.len()
 }
 export!(reovim_ui_comp_init, () -> (), h, {
- let size=(*h.layers).size;(h.reserve_layers)(size+1);*(*h.layers).items.add(size)=h.default_grid;(*h.layers).size=size+1;*h.current=h.default_grid;
+ let size=(*h.layers).size;retired::reovim_compositor_reserve(size+1);*(*h.layers).items.add(size)=h.default_grid;(*h.layers).size=size+1;*h.current=h.default_grid;
 });
 export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers).items.cast(), (*(*h.ui).messages).allocation);crate::allocation::reovim_xfree((*h.chars).cast(), (*(*h.ui).messages).allocation);crate::allocation::reovim_xfree((*h.attrs).cast(), (*(*h.ui).messages).allocation); });
 export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis+=1;(*ui).composed=true; });

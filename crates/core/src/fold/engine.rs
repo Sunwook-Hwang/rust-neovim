@@ -59,7 +59,7 @@ unsafe fn expr_level(info: *mut FoldLine) {
         }
         let key = *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>();
         let mut character = 0;
-        let number = retired::eval_foldexpr((*info).window, &mut character);
+        let number = retired::eval_foldexpr((*info).window, (&raw mut character).cast());
         *(&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>() = key;
         match character as u8 {
             b'a' => {
@@ -636,7 +636,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         }
         remove(tree, field(window, W_FOLDS), start, end);
         if *tree.changed && *field::<i32>(window, W_P_FEN) != 0 {
-            (control.changed_window)(window);
+            super::retired::changed_window_setting(window);
         }
         if end != bottom {
             retired::redraw_win_range_later(window, top, end);

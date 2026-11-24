@@ -5,10 +5,7 @@
 //! Non-pointer Host values are the C expressions of the retired initializers, written as
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
-use crate::api::incoming;
-use crate::decoration::{
-    self, ApiArray, ApiError, ApiObject, DecorState, Provider, ProviderHost, ProviderVec,
-};
+use crate::decoration::{self, DecorState, Provider, ProviderHost, ProviderVec};
 pub(crate) use crate::decoration_retired::{
     reovim_decoration_host, reovim_decoration_lifecycle_host,
 };
@@ -33,28 +30,6 @@ unsafe extern "C" {
 }
 pub(crate) use crate::startup::globals_retired::curbuf;
 
-// The C initializer named these `C-unwind` Rust callbacks through `extern` declarations with the
-// host's plain C function types; the transmutes are that same reinterpretation.
-type ToBool = unsafe extern "C" fn(ApiObject, bool, *mut ApiError) -> bool;
-type FreeObject = unsafe extern "C" fn(ApiObject);
-type FreeArray = unsafe extern "C" fn(ApiArray);
-const TO_BOOL: ToBool = unsafe {
-    core::mem::transmute::<
-        unsafe extern "C-unwind" fn(ApiObject, bool, *mut ApiError) -> bool,
-        ToBool,
-    >(incoming::reovim_api_indirect_reovim_provider_bool)
-};
-const FREE_OBJECT: FreeObject = unsafe {
-    core::mem::transmute::<unsafe extern "C-unwind" fn(ApiObject), FreeObject>(
-        incoming::reovim_api_direct_api_free_object,
-    )
-};
-const FREE_ARRAY: FreeArray = unsafe {
-    core::mem::transmute::<unsafe extern "C-unwind" fn(ApiArray), FreeArray>(
-        incoming::reovim_api_direct_api_free_array,
-    )
-};
-
 /// `static kvec_t(DecorProvider) decor_providers = KV_INITIAL_VALUE;`
 static mut DECOR_PROVIDERS: ProviderVec = ProviderVec {
     size: 0,
@@ -63,7 +38,7 @@ static mut DECOR_PROVIDERS: ProviderVec = ProviderVec {
 };
 
 /// `&kv_a(decor_providers, index)` of the retired `reovim_provider_reserve`.
-unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
+pub(crate) unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
     unsafe {
         let v = &raw mut DECOR_PROVIDERS;
         if (*v).capacity <= index {
@@ -105,14 +80,6 @@ pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(Provide
         .wrapping_byte_add(core::mem::offset_of!(DecorState, indices.size))
         .cast(),
     active_namespace: (&raw mut globals_retired::ns_hl_active).cast(),
-    // LUA_NOREF
-    no_ref: -2,
-    // offsetof(buf_T, handle)
-    buf_handle: 0,
-    to_bool: TO_BOOL,
-    free_object: FREE_OBJECT,
-    free_array: FREE_ARRAY,
-    reserve: reovim_provider_reserve,
     decorations: (&raw const reovim_decoration_host).cast(),
     highlight: (&raw const reovim_highlight_core_host).cast(),
 });

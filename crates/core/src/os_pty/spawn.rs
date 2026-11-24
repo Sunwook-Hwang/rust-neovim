@@ -222,13 +222,12 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         let c = &reovim_unix_pty;
         let h = &reovim_unix_pty_spawn;
         let _ph = proc_host::native_host();
-        let run = runtime::native_host();
         if flags(h.defaults, 2) == 0 {
             reovim_init_termios(h.defaults);
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         runtime::uv_signal_start(
-            loop_.byte_add(run.children_watcher),
+            loop_.byte_add(crate::event::runtime::CHILDREN_WATCHER),
             reovim_chld_handler,
             h.reset_signals[0],
         );
@@ -266,14 +265,13 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
 unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
-        let run = runtime::native_host();
         let ph = proc_host::native_host();
-        let uv_loop = read::<*mut c_void>(handle, run.handle_loop);
-        let loop_ = read::<*mut c_void>(uv_loop, run.uv_data);
+        let uv_loop = read::<*mut c_void>(handle, crate::event::runtime::HANDLE_LOOP);
+        let loop_ = read::<*mut c_void>(uv_loop, crate::event::runtime::UV_DATA);
         let mut i = 0;
         let mut status = 0;
-        while i < read::<usize>(loop_, run.children_size) {
-            let children = read::<*mut *mut c_void>(loop_, run.children_items);
+        while i < read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE) {
+            let children = read::<*mut *mut c_void>(loop_, crate::event::runtime::CHILDREN_ITEMS);
             let p = *children.add(i);
             i += 1;
             let child = read(p, crate::event::proc_host::PID);

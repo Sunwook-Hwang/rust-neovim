@@ -1,44 +1,43 @@
 //! Loop/watchers borrow Native libuv layout metadata and call its primitives.
 use crate::allocation::AllocationHost;
-use core::ffi::c_void;
+// Native `Loop`/watcher field offsets and libuv/Neovim constants of the build target.
+pub(crate) const LOOP_THREAD_EVENTS: usize = 1080;
+pub(crate) const LOOP_FAST_EVENTS: usize = 1088;
+pub(crate) const CHILDREN_SIZE: usize = 1096;
+pub(crate) const CHILDREN_CAPACITY: usize = 1104;
+pub(crate) const CHILDREN_ITEMS: usize = 1112;
+pub(crate) const CHILDREN_WATCHER: usize = 1120;
+pub(crate) const CHILDREN_KILL_TIMER: usize = 1272;
+pub(crate) const POLL_TIMER: usize = 1424;
+pub(crate) const EXIT_DELAY_TIMER: usize = 1576;
+pub(crate) const ASYNC_HANDLE: usize = 1728;
+pub(crate) const MUTEX: usize = 1856;
+pub(crate) const RECURSIVE: usize = 1920;
+pub(crate) const CLOSING: usize = 1924;
+pub(crate) const UV_DATA: usize = 0;
+pub(crate) const HANDLE_LOOP: usize = 8;
+pub(crate) const TIME_UV: usize = 0;
+pub(crate) const TIME_DATA: usize = 152;
+pub(crate) const TIME_CB: usize = 160;
+pub(crate) const TIME_CLOSE_CB: usize = 168;
+pub(crate) const TIME_BLOCKABLE: usize = 184;
+pub(crate) const SIGNAL_UV: usize = 0;
+pub(crate) const SIGNAL_DATA: usize = 152;
+pub(crate) const SIGNAL_CB: usize = 160;
+pub(crate) const SIGNAL_CLOSE_CB: usize = 168;
+pub(crate) const SIGNAL_EVENTS: usize = 176;
+pub(crate) const SIGNAL_NUMBER: usize = 104;
+pub(crate) const RUN_ONCE: i32 = 1;
+pub(crate) const RUN_NOWAIT: i32 = 2;
+pub(crate) const BUSY: i32 = -16;
 #[repr(C)]
 pub struct Host {
     pub allocation: *const AllocationHost,
     pub loop_uv: usize,
     pub loop_events: usize,
-    pub loop_thread_events: usize,
-    pub loop_fast_events: usize,
-    pub children_size: usize,
-    pub children_capacity: usize,
-    pub children_items: usize,
-    pub children_watcher: usize,
-    pub children_kill_timer: usize,
-    pub poll_timer: usize,
-    pub exit_delay_timer: usize,
-    pub async_handle: usize,
-    pub mutex: usize,
-    pub recursive: usize,
-    pub closing: usize,
-    pub uv_data: usize,
     pub handle_data: usize,
-    pub handle_loop: usize,
-    pub time_uv: usize,
-    pub time_data: usize,
-    pub time_cb: usize,
-    pub time_close_cb: usize,
     pub time_events: usize,
-    pub time_blockable: usize,
-    pub signal_uv: usize,
-    pub signal_data: usize,
-    pub signal_cb: usize,
-    pub signal_close_cb: usize,
-    pub signal_events: usize,
-    pub signal_number: usize,
-    pub report_hang: unsafe extern "C" fn(*mut c_void),
-    pub run_once: i32,
-    pub run_nowait: i32,
     pub run_default: i32,
-    pub busy: i32,
     pub exitfree: bool,
 }
 pub(crate) use crate::ffi::libuv::{
@@ -57,39 +56,9 @@ crate::foundations::layout!(
         allocation,
         loop_uv,
         loop_events,
-        loop_thread_events,
-        loop_fast_events,
-        children_size,
-        children_capacity,
-        children_items,
-        children_watcher,
-        children_kill_timer,
-        poll_timer,
-        exit_delay_timer,
-        async_handle,
-        mutex,
-        recursive,
-        closing,
-        uv_data,
         handle_data,
-        handle_loop,
-        time_uv,
-        time_data,
-        time_cb,
-        time_close_cb,
         time_events,
-        time_blockable,
-        signal_uv,
-        signal_data,
-        signal_cb,
-        signal_close_cb,
-        signal_events,
-        signal_number,
-        report_hang,
-        run_once,
-        run_nowait,
         run_default,
-        busy,
         exitfree
     }
 );

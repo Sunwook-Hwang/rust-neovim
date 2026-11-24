@@ -173,14 +173,17 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
             result =
                 socket_host::uv_pipe_bind2(uv, addr, length(addr), socket_host::NO_TRUNCATE as u32);
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
-                let loop_ = read::<*mut c_void>(read(handle, r.handle_loop), r.uv_data);
+                let loop_ = read::<*mut c_void>(
+                    read(handle, crate::event::runtime::HANDLE_LOOP),
+                    crate::event::runtime::UV_DATA,
+                );
                 if !super::libuv_proc::retired::reovim_socket_alive_scratch(loop_, addr) {
                     super::libuv_proc::retired::reovim_socket_log(2, addr, 0);
                     let removed = os_remove(addr);
                     if removed != 0 {
                         super::libuv_proc::retired::reovim_socket_log(3, addr, removed);
                     } else {
-                        let uv_loop = read::<*mut c_void>(uv, r.handle_loop);
+                        let uv_loop = read::<*mut c_void>(uv, crate::event::runtime::HANDLE_LOOP);
                         let mut closed = false;
                         let closed_ptr = ptr::addr_of_mut!(closed);
                         write(uv, r.handle_data, closed_ptr);
@@ -221,10 +224,12 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
 unsafe fn accept(w: *mut c_void, s: *mut c_void, h: &Host) -> i32 {
     unsafe {
         let sh = &*h.base;
-        let r = &*sh.runtime;
         let parent = read::<*mut c_void>(w, socket_host::STREAM);
         let client = s.byte_add(sh.uv);
-        let loop_ = read::<*mut c_void>(w.byte_add(socket_host::UV), r.handle_loop);
+        let loop_ = read::<*mut c_void>(
+            w.byte_add(socket_host::UV),
+            crate::event::runtime::HANDLE_LOOP,
+        );
         if read::<i32>(parent, socket_host::HANDLE_TYPE) == socket_host::TCP_TYPE {
             socket_host::uv_tcp_init(loop_, client);
             socket_host::uv_tcp_nodelay(client, 1);

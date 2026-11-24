@@ -157,7 +157,7 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
         if ui::reovim_ui_has(UI_MESSAGES, reovim_message_core_host.ui) {
             let fast_events = *proc_host::native_host()
                 .main_loop
-                .byte_add(runtime::native_host().loop_fast_events)
+                .byte_add(runtime::LOOP_FAST_EVENTS)
                 .cast::<*mut Queue>();
             multiqueue::reovim_multiqueue_put_event(
                 fast_events,

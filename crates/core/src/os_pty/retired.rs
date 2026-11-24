@@ -1,5 +1,5 @@
-//! Retired `os/pty_proc_unix.c` (`REOVIM_RUST_CORE`): exports `reovim_unix_pty`,
-//! `reovim_unix_pty_spawn`, and all 8 non-static Unix PTY C entry points.
+//! Retired `os/pty_proc_unix.c` (`REOVIM_RUST_CORE`): exports `reovim_unix_pty` and all 8
+//! non-static Unix PTY C entry points. `reovim_unix_pty_spawn` is Rust-internal.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
@@ -129,7 +129,6 @@ pub static reovim_unix_pty: PtyConfig = PtyConfig {
     interrupted: 4,
 };
 
-#[unsafe(export_name = "reovim_unix_pty_spawn")]
 pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
     defaults: (&raw mut REOVIM_DEFAULT_TERMIOS).cast(),
     state_cb: 1416,

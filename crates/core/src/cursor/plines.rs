@@ -263,7 +263,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
                 if mark.pos.col == col
                     && mark.flags & crate::marktree::INVALID == 0
-                    && ((*h.decorations).visible_namespace)(mark.namespace, w)
+                    && crate::decoration_retired::visible_namespace(mark.namespace, w)
                 {
                     // Native MT_FLAG_DECOR_EXT is bit 7; the union layout is checked with MarkKey.
                     let decor = ptr::read(
@@ -813,7 +813,7 @@ export!(reovim_plines_win_nofold,(w:*mut c_void,n:i32)->i32,h,{nofold(h,w,n)});
 export!(reovim_plines_win_full,(w:*mut c_void,n:i32,next:*mut i32,folded:*mut bool,cache:bool,limit:bool)->i32,h,{full(h,w,n,next,folded,cache,limit)});
 export!(reovim_plines_m_win,(w:*mut c_void,first:i32,last:i32,maximum:i32)->i32,h,{
     let mut first=first;let mut count=0;while first<=last&&count<maximum {let mut next=first;count+=full(h,w,first,&mut next,ptr::null_mut(),false,false);first=next+1;}
-    if first==load::<i32>(buffer(h,w),(*h.cursor).buf_lines)+1 {count+=fill(h,w,first);}count.min(maximum)
+    if first==load::<i32>(buffer(h,w),crate::cursor::BUF_LINES)+1 {count+=fill(h,w,first);}count.min(maximum)
 });
 export!(reovim_plines_m_win_fill,(w:*mut c_void,first:i32,last:i32)->i32,h,{
     let mut count=last-first+1+crate::decoration::reovim_decor_virt_lines(w,first-1,last,ptr::null_mut(),ptr::null_mut(),false,h.decorations);

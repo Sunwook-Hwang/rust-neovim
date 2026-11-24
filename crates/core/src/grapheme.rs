@@ -265,35 +265,20 @@ pub(crate) unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn reovim_always_break(class: i32) -> bool {
-    class == 4
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn reovim_always_break_two(previous: i32, current: i32) -> bool {
-    (previous != 13 && current == 1)
-        || (2..=4).contains(&previous)
-        || (current == 19 && matches!(previous, 1 | 19))
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_prop_is_emojilike(class: i32) -> bool {
     matches!(class, 11 | 19)
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_utf_eat_space(character: i32) -> bool {
     matches!(character,0x2000..=0x206f|0x2e00..=0x2e7f|0x3000..=0x303f|0xff01..=0xff0f|0xff1a..=0xff20|0xff3b..=0xff40|0xff5b..=0xff65)
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_utf_byte2len(byte: i32) -> i32 {
     crate::utf8::lead_length(byte as u8) as i32
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_utf_iscomposing_legacy(category: i32) -> bool {
     matches!(category, 6 | 8)
 }
 /// # Safety
 /// The callback implements the native utf8proc Unicode pair predicate.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_iscomposing_first(
     character: i32,
     breaks: unsafe extern "C" fn(i32, i32) -> bool,

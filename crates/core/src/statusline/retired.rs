@@ -10,9 +10,7 @@ use super::{
 use crate::{decoration::ApiArray, startup::globals_retired};
 use core::{ffi::c_void, ptr};
 
-use crate::ffi::libc_ext::atoi;
 use crate::ffi::libc_ext::isalpha;
-use crate::ffi::libc_ext::toupper;
 
 // File-scope state of the retired file.
 /// `static bool did_show_ext_ruler = false;`
@@ -62,7 +60,7 @@ const PATH_FLAGS: u32 = 0;
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 /// `(void)home_replace(buf, src, dst, size, one);`
-unsafe extern "C" fn reovim_status_home_replace(
+pub(super) unsafe extern "C" fn reovim_status_home_replace(
     buf: *mut c_void,
     src: *const u8,
     dst: *mut u8,
@@ -80,7 +78,7 @@ unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
     }
 }
 /// `ui_call_tabline_update((Tabpage)tab, tabs, (Buffer)buffer, buffers);`
-unsafe extern "C" fn reovim_status_tabline_event(
+pub(super) unsafe extern "C" fn reovim_status_tabline_event(
     tab: i64,
     tabs: ApiArray,
     buffer: i64,
@@ -89,7 +87,7 @@ unsafe extern "C" fn reovim_status_tabline_event(
     unsafe { crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers) }
 }
 /// `local ? _(msg_loclist) : _(msg_qflist)`
-unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
     unsafe {
         if local {
             *(&raw const globals_retired::msg_loclist).cast::<*mut u8>()
@@ -99,7 +97,7 @@ unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
     }
 }
 /// `_(text)`
-unsafe extern "C" fn reovim_status_translate_message(text: *const u8) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_status_translate_message(text: *const u8) -> *mut u8 {
     text.cast_mut()
 }
 
@@ -115,25 +113,11 @@ pub static reovim_status_host: StatusHost = StatusHost {
     custom_busy: &raw mut CUSTOM_STATUS_BUSY,
     wildmenu_showing: (&raw const globals_retired::wild_menu_showing).cast(),
     name_buffer: (&raw mut globals_retired::NameBuff).cast(),
-    // MAXPATHL
-    name_capacity: 4096,
-    // offsetof(win_T, w_p_fcs_chars.stl / .stlnc / .vert)
-    fill_active: 280,
-    fill_inactive: 284,
-    fill_vertical: 304,
-    // HLF_S, HLF_SNC, HLF_C
-    active_highlight: 19,
-    inactive_highlight: 20,
-    separator_highlight: 21,
-    home_replace: reovim_status_home_replace,
+    name_capacity: super::NAME_CAPACITY,
     // VV_VIRTNUM, VV_LNUM, VV_RELNUM
     virtual_line_variable: 103,
     line_variable: 9,
     relative_line_variable: 102,
-    // kOptStatuscolumn
-    statuscolumn_option: 293,
-    // OPT_LOCAL
-    local_option: 2,
     render_busy: &raw mut RENDER_BUSY,
     tabline: (&raw const globals_retired::p_tal).cast(),
     statusline: (&raw const globals_retired::p_stl).cast(),
@@ -147,54 +131,25 @@ pub static reovim_status_host: StatusHost = StatusHost {
     groups: [54, 65, 66, 63],
     message_view: (&raw mut globals_retired::msg_grid_adj).cast(),
     global_attribute: reovim_status_global_attribute,
-    atoi,
-    ruler_event: crate::ui::retired::ui_call_msg_ruler,
     builder: &raw mut BUILDER,
     redraw_forbidden: (&raw mut globals_retired::redraw_not_allowed).cast(),
     typed_key: (&raw mut globals_retired::KeyTyped).cast(),
     message_error_count: (&raw const globals_retired::did_emsg).cast(),
     lines: (&raw const crate::drawline::retired::reovim_line_host).cast(),
-    // offsetof(buf_T, b_ffname)
-    buffer_fullname: 160,
-    // kOptInvalid
-    invalid_option: -1,
-    quickfix_name: reovim_status_quickfix_name,
-    translate_message: reovim_status_translate_message,
-    uppercase: toupper,
     allowed_items: STL_ALL.as_ptr(),
-    // MAX_STCWIDTH
-    maximum_status_width: 47,
     ruler_column_drawn: &raw mut RULER_COLUMN,
-    // offsetof(win_T, w_p_lcs_chars.tab1)
-    list_tab_character: 220,
-    // offsetof(buf_T, b_ml.ml_flags)
-    buffer_memline_flags: 40,
-    autocmd_window: crate::autocmd::retired::is_aucmd_win,
     redraw_tabline: (&raw mut globals_retired::redraw_tabline).cast(),
     terminal_colors: (&raw const globals_retired::t_colors).cast(),
     // HLF_TP, HLF_TPS, HLF_T
     tab_groups: [52, 53, 23],
     showcmd_buffer: (&raw const globals_retired::showcmd_buf).cast(),
-    // SAFETY: same C ABI argument and return types; only the unwind flavour differs.
-    make_dict: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C-unwind" fn(
-                *mut crate::allocation::Arena,
-                usize,
-            ) -> crate::decoration::ApiDict,
-            unsafe extern "C" fn(*mut crate::ui::Arena, usize) -> crate::decoration::ApiDict,
-        >(crate::api::incoming::reovim_api_direct_arena_dict)
-    },
     storage_buffer: (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
     digraph: (&raw const crate::input::digraph::retired::reovim_digraph_host).cast(),
     path_flags: PATH_FLAGS,
     path_alpha: isalpha,
-    // SID_ERROR
-    error_script_id: -5,
     line_number_format: LINE_NUMBER_FORMAT.as_ptr(),
     messages: (&raw const crate::decoration_provider::reovim_message_core_host).cast(),
     signs: (&raw const crate::signs::retired::reovim_sign_host).cast(),
-    tabline_event: reovim_status_tabline_event,
 };
 
 const HOST: *const StatusHost = &raw const reovim_status_host;

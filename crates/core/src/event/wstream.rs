@@ -103,7 +103,7 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
             let result = super::libuv_proc::retired::reovim_wstream_file_write(
-                read(s.byte_add(sh.uv), r.handle_loop),
+                read(s.byte_add(sh.uv), crate::event::runtime::HANDLE_LOOP),
                 read(s, sh.fd),
                 (*buffer).data,
                 (*buffer).size,

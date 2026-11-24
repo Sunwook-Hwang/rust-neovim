@@ -1102,15 +1102,6 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
         d
     }
 }
-unsafe fn compare(a: *const c_void, b: *const c_void, _h: &Host) -> i32 {
-    unsafe {
-        match a.cast::<i64>().read().cmp(&b.cast::<i64>().read()) {
-            core::cmp::Ordering::Less => -1,
-            core::cmp::Ordering::Equal => 0,
-            core::cmp::Ordering::Greater => 1,
-        }
-    }
-}
 unsafe fn all_info(arena: *mut Arena, h: &Host) -> Array {
     unsafe {
         let n = (*h.channels).set.hash.size as usize;
@@ -1522,7 +1513,7 @@ unsafe extern "C" fn free_bytes(p: *mut c_void) {
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native channel/stream/value layouts and deferred callback lifetimes match the host.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
 }}
 export!(reovim_channel_channel_teardown,teardown,()->());
 export!(reovim_channel_channel_free_all_mem,free_all,()->());
@@ -1534,37 +1525,18 @@ export!(reovim_channel_channel_incref,incref,(ch:Channel)->());
 export!(reovim_channel_channel_decref,decref,(ch:Channel)->());
 export!(reovim_channel_callback_reader_free,reader_free,(r:*mut Reader)->());
 export!(reovim_channel_callback_reader_start,reader_start,(r:*mut Reader,name:*const u8)->());
-export!(reovim_channel_channel_destroy,destroy,(ch:Channel)->());
-export!(reovim_channel_free_channel_event,free_event,(argv:*mut *mut c_void)->());
-export!(reovim_channel_channel_destroy_early,destroy_early,(ch:Channel)->());
-export!(reovim_channel_close_cb,close_callback,(s:*mut c_void,ch:Channel)->());
 export!(reovim_channel_channel_job_start,job_start,(argv:*mut *mut u8,exepath:*const u8,out:*const Reader,err:*const Reader,on_exit:Callback,pty:bool,rpc_mode:bool,overlapped:bool,detach:bool,stdin:i32,cwd:*const u8,width:u16,height:u16,env:*mut Dict,status:*mut i64)->Channel);
 export!(reovim_channel_channel_connect,connect,(tcp:bool,address:*const u8,rpc_mode:bool,out:*const Reader,timeout:i32,error:*mut *const u8,req:*mut c_void)->u64);
 export!(reovim_channel_channel_from_connection,from_connection,(watcher:*mut c_void)->());
 export!(reovim_channel_channel_from_stdio,from_stdio,(rpc_mode:bool,out:*const Reader,error:*mut *const u8)->u64);
 export!(reovim_channel_channel_send,send,(id:u64,data:*mut u8,len:usize,owned:bool,error:*mut *const u8)->usize);
-export!(reovim_channel_buffer_to_tv_list,buffer_list,(bytes:*const u8,len:usize)->*mut List);
 export!(reovim_channel_on_channel_data,data,(s:*mut c_void,bytes:*const u8,n:usize,ch:Channel,eof:bool)->usize);
 export!(reovim_channel_on_job_stderr,stderr,(s:*mut c_void,bytes:*const u8,n:usize,ch:Channel,eof:bool)->usize);
-export!(reovim_channel_on_channel_output,output,(s:*mut c_void,ch:Channel,bytes:*const u8,n:usize,eof:bool,r:*mut Reader)->usize);
-export!(reovim_channel_schedule_channel_event,schedule,(ch:Channel)->());
-export!(reovim_channel_on_channel_event,event,(argv:*mut *mut c_void)->());
 export!(reovim_channel_channel_reader_callbacks,reader_callbacks,(ch:Channel,r:*mut Reader)->());
-export!(reovim_channel_channel_proc_exit_cb,proc_exit,(p:*mut c_void,status:i32,ch:Channel)->());
-export!(reovim_channel_channel_proc_state_cb,proc_state,(p:*mut c_void,suspended:bool,ch:Channel)->());
-export!(reovim_channel_channel_callback_call,callback_call,(ch:Channel,r:*mut Reader)->());
 export!(reovim_channel_channel_terminal_alloc,terminal_alloc,(buf:*mut c_void,ch:Channel)->());
-export!(reovim_channel_term_read_pause,term_pause,(pause:bool,ch:Channel)->());
-export!(reovim_channel_term_write,term_write,(bytes:*const u8,len:usize,ch:Channel)->());
-export!(reovim_channel_term_resize,term_resize,(width:u16,height:u16,ch:Channel)->());
-export!(reovim_channel_term_resume,term_resume,(ch:Channel)->());
-export!(reovim_channel_term_delayed_free,term_delayed,(argv:*mut *mut c_void)->());
-export!(reovim_channel_term_close,term_close,(ch:Channel)->());
 export!(reovim_channel_channel_info_changed,info_changed,(ch:Channel,new:bool)->());
-export!(reovim_channel_set_info_event,info_event,(argv:*mut *mut c_void)->());
 export!(reovim_channel_channel_job_running,job_running,(id:u64)->bool);
 export!(reovim_channel_channel_info,info,(id:u64,arena:*mut Arena)->ApiDict);
-export!(reovim_channel_int64_t_cmp,compare,(a:*const c_void,b:*const c_void)->i32);
 export!(reovim_channel_channel_all_info,all_info,(arena:*mut Arena)->Array);
 
 // Existing Rust consumers receive these Rust function pointers directly. The C ABI

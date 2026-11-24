@@ -285,9 +285,12 @@ macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty
  /// Native backend/layout, environment and process callback lifetime match the static descriptor.
  #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
 }}
+macro_rules! internal{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Native backend/layout, environment and process callback lifetime match the static descriptor.
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+}}
 export!(reovim_event_libuv_proc_libuv_proc_stdio,stdio,(p:*mut c_void,index:i32,parent:*mut c_void,readable:bool,overlapped:bool,create:bool,to_close:*mut i32)->());
-export!(reovim_event_libuv_proc_libuv_proc_spawn,spawn,(p:*mut c_void)->i32);
-export!(reovim_event_libuv_proc_libuv_proc_close,close,(p:*mut c_void)->());
-export!(reovim_event_libuv_proc_close_cb,close_callback,(handle:*mut c_void)->());
-export!(reovim_event_libuv_proc_exit_cb,exit_callback,(handle:*mut c_void,status:i64,signal:i32)->());
-export!(reovim_event_libuv_proc_init,init,(out:*mut c_void,loop_:*mut c_void,data:*mut c_void)->());
+internal!(reovim_event_libuv_proc_libuv_proc_spawn,spawn,(p:*mut c_void)->i32);
+internal!(reovim_event_libuv_proc_libuv_proc_close,close,(p:*mut c_void)->());
+internal!(reovim_event_libuv_proc_init,init,(out:*mut c_void,loop_:*mut c_void,data:*mut c_void)->());

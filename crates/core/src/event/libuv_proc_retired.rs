@@ -1,8 +1,8 @@
 //! Retired `event/libuv_proc.c` (`REOVIM_RUST_CORE`): exports `libuv_proc_spawn`,
-//! `libuv_proc_close`, `reovim_libuv_proc_host`, and the 7 event-layer host tables previously
-//! hosted in `event/libuv_proc.c` (`reovim_event_runtime_host`, `reovim_stream_host`,
-//! `reovim_rstream_host`, `reovim_wstream_host`, `reovim_proc_host`, `reovim_socket_host`,
-//! `reovim_server_host`).
+//! `libuv_proc_close`, `reovim_libuv_proc_host`, and 6 of the 7 event-layer host tables
+//! previously hosted in `event/libuv_proc.c` (`reovim_event_runtime_host`, `reovim_stream_host`,
+//! `reovim_rstream_host`, `reovim_wstream_host`, `reovim_proc_host`, `reovim_socket_host`).
+//! `reovim_server_host` is Rust-internal.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{reovim_event_libuv_proc_libuv_proc_close, reovim_event_libuv_proc_libuv_proc_spawn};
@@ -30,18 +30,17 @@ use core::{
     mem, ptr,
 };
 
-unsafe extern "C" {
-    #[allow(clashing_extern_declarations)]
-    fn log_uv_handles(uv: *mut c_void);
-    pub(crate) fn pty_proc_spawn(ptyproc: *mut c_void) -> i32;
-    pub(crate) fn pty_proc_close(ptyproc: *mut c_void);
-    pub(crate) fn pty_proc_close_master(ptyproc: *mut c_void);
-    pub(crate) fn pty_proc_flush_master(ptyproc: *mut c_void);
-    pub(crate) fn pty_proc_teardown(loop_: *mut c_void);
-    pub(crate) fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
-    pub(crate) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
-    pub(crate) fn pty_proc_resume(ptyproc: *mut c_void);
-}
+use crate::logging::retired::log_uv_handles;
+#[cfg(unix)]
+pub(crate) use crate::os_pty::{
+    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
+    pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
+};
+#[cfg(windows)]
+pub(crate) use crate::os_win_pty::{
+    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
+    pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
+};
 
 #[repr(C)]
 struct UvBuf {
@@ -98,7 +97,7 @@ unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.
-unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
     unsafe {
         crate::logging::log_cstr(
             LOGLVL_ERR,
@@ -520,39 +519,9 @@ pub static reovim_event_runtime_host: runtime::Host = runtime::Host {
     allocation: &raw const reovim_allocation_host,
     loop_uv: 0,
     loop_events: 1072,
-    loop_thread_events: 1080,
-    loop_fast_events: 1088,
-    children_size: 1096,
-    children_capacity: 1104,
-    children_items: 1112,
-    children_watcher: 1120,
-    children_kill_timer: 1272,
-    poll_timer: 1424,
-    exit_delay_timer: 1576,
-    async_handle: 1728,
-    mutex: 1856,
-    recursive: 1920,
-    closing: 1924,
-    uv_data: 0,
     handle_data: 0,
-    handle_loop: 8,
-    time_uv: 0,
-    time_data: 152,
-    time_cb: 160,
-    time_close_cb: 168,
     time_events: 176,
-    time_blockable: 184,
-    signal_uv: 0,
-    signal_data: 152,
-    signal_cb: 160,
-    signal_close_cb: 168,
-    signal_events: 176,
-    signal_number: 104,
-    report_hang: reovim_event_loop_report_hang,
-    run_once: 1,
-    run_nowait: 2,
     run_default: 0,
-    busy: -16,
     exitfree: cfg!(feature = "exitfree"),
 };
 
@@ -602,7 +571,6 @@ pub static reovim_socket_host: socket_host::Host = socket_host::Host {
     main_loop: (&raw mut globals::main_loop).cast(),
 };
 
-#[unsafe(export_name = "reovim_server_host")]
 pub static reovim_server_host: server::Host = server::Host {
     allocation: &raw const reovim_allocation_host,
     array: &raw const reovim_array_host,

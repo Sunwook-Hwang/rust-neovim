@@ -1138,10 +1138,9 @@ unsafe fn keydict(
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
 }}
 export!(reovim_unpack,unpack,(data:*const u8,size:usize,arena:*mut Arena,error:*mut Error)->Object);
-export!(reovim_unpacker_api_parse_enter,enter,(parser:*mut Parser,node:*mut Node)->());
 export!(reovim_unpacker_init,init,(p:*mut Unpacker)->());
 export!(reovim_unpacker_teardown,teardown,(p:*mut Unpacker)->());
 export!(reovim_unpacker_parse_header,header,(p:*mut Unpacker)->bool);

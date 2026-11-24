@@ -17,8 +17,6 @@ pub struct Buffer {
 pub struct Host {
     pub allocation: *const AllocationHost,
     pub free_luaref: unsafe extern "C" fn(i32),
-    pub no_ref: i32,
-    pub ext_shift: i32,
 }
 unsafe fn native_host() -> &'static Host {
     &super::packer_retired::reovim_packer_host
@@ -35,11 +33,6 @@ unsafe fn bytes(out: *mut *mut u8, value: &[u8]) {
     unsafe {
         ptr::copy_nonoverlapping(value.as_ptr(), *out, value.len());
         *out = (*out).add(value.len());
-    }
-}
-unsafe fn w8(out: *mut *mut u8, data: *const u8, _h: &Host) {
-    unsafe {
-        bytes(out, &ptr::read_unaligned(data.cast::<u64>()).to_be_bytes());
     }
 }
 #[inline]
@@ -197,10 +190,10 @@ unsafe fn extension(data: *mut u8, len: usize, kind: i8, buffer: *mut Buffer, h:
         raw(data, len, buffer, h);
     }
 }
-unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, h: &Host) {
+unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, _h: &Host) {
     unsafe {
         let out = ptr::addr_of_mut!((*buffer).cursor);
-        let ext = (kind - h.ext_shift) as u8;
+        let ext = (kind - super::packer_retired::EXT_OBJECT_TYPE_SHIFT) as u8;
         if (-31..=127).contains(&value) {
             byte(out, 0xd4);
             byte(out, ext);
@@ -309,7 +302,7 @@ unsafe fn inner(
             match (*current).kind {
                 7 => {
                     (h.free_luaref)((*current).data.lua_ref);
-                    (*current).data.lua_ref = h.no_ref;
+                    (*current).data.lua_ref = super::packer_retired::LUA_NOREF;
                     byte(out, 0xc0);
                 }
                 0 => byte(out, 0xc0),
@@ -743,10 +736,9 @@ unsafe extern "C" fn flush_native(buffer: *mut Buffer) {
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native buffer/object layout, header room, flush callback and object ownership remain valid.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
 }}
 export!(reovim_rpc_mpack_check_buffer,check,(buffer:*mut Buffer)->());
-export!(reovim_rpc_mpack_w8,w8,(out:*mut *mut u8,data:*const u8)->());
 export!(reovim_rpc_mpack_uint64,uint64,(out:*mut *mut u8,value:u64)->());
 export!(reovim_rpc_mpack_integer,integer,(out:*mut *mut u8,value:i64)->());
 export!(reovim_rpc_mpack_float8,floating,(out:*mut *mut u8,value:f64)->());
@@ -829,7 +821,6 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object(
 export!(reovim_rpc_mpack_object_array,array,(value:Array,buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_object_inner,inner,(value:*mut Object,container:*mut Object,index:usize,buffer:*mut Buffer)->());
 export!(reovim_rpc_packer_string_buffer,string_buffer,()->Buffer);
-export!(reovim_rpc_flush_string_buffer,flush,(buffer:*mut Buffer)->());
 export!(reovim_rpc_packer_take_string,take,(buffer:*mut Buffer)->String);
 crate::foundations::layout!(
     reovim_rpc_packer_layout,
@@ -843,8 +834,6 @@ crate::foundations::layout!(
     },
     Host {
         allocation,
-        free_luaref,
-        no_ref,
-        ext_shift
+        free_luaref
     }
 );

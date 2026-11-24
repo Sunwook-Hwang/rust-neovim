@@ -12,6 +12,8 @@ pub struct CharSize {
     pub(crate) width: i32,
     pub(crate) head: i32,
 }
+/// `offsetof(buf_T, b_ml.ml_line_count)`
+pub(crate) const BUF_LINES: usize = 8;
 #[repr(C)]
 pub struct CursorHost {
     pub values: *const crate::value::ValueHost,
@@ -32,11 +34,8 @@ pub struct CursorHost {
     pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
     pub breaks: unsafe extern "C" fn(i32, i32, *mut i32) -> bool,
     pub replace: unsafe extern "C" fn(i32, *mut u8, bool) -> i32,
-    pub inserted: unsafe extern "C" fn(i32, i32, i32, i32),
     pub adjust: unsafe extern "C" fn(*mut c_void, *mut Position),
-    pub any_fold: unsafe extern "C" fn(*mut c_void) -> bool,
     pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub redraw: unsafe extern "C" fn(*mut c_void),
 }
 const MAXCOL: i32 = 0x7fffffff;
 const W_CURSOR: usize = 136;
@@ -153,7 +152,7 @@ unsafe fn coladvance2(
                     ptr::copy_nonoverlapping(line, newline, idx as usize);
                     ptr::write_bytes(newline.add(idx as usize), b' ', correct as usize);
                     (h.replace)((*pos).line, newline, false);
-                    (h.inserted)((*pos).line, idx, 0, correct);
+                    crate::storage::change::retired::inserted_bytes((*pos).line, idx, 0, correct);
                     idx += correct;
                     col = wcol;
                 } else {
@@ -171,7 +170,7 @@ unsafe fn coladvance2(
                         (linelen - idx - 1) as usize,
                     );
                     (h.replace)((*pos).line, newline, false);
-                    (h.inserted)((*pos).line, idx, 1, csize);
+                    crate::storage::change::retired::inserted_bytes((*pos).line, idx, 1, csize);
                     idx += csize - 1 + correct;
                     col += correct;
                 }
@@ -239,7 +238,7 @@ export!(reovim_coladvance,coladvance,(w:*mut c_void,wcol:i32,context:*mut c_void
 unsafe fn get_cursor_rel_lnum(h: &CursorHost, w: *mut c_void, line: i32) -> i32 {
     unsafe {
         let cur = (*cursor(h, w)).line;
-        if line == cur || !(h.any_fold)(w) {
+        if line == cur || !crate::cursor::retired::any_fold(w) {
             return line - cur;
         }
         let (mut from, to) = (line.min(cur), line.max(cur));
@@ -259,7 +258,7 @@ export!(reovim_get_cursor_rel_lnum,get_cursor_rel_lnum,(w:*mut c_void,line:i32) 
 unsafe fn check_cursor_lnum(h: &CursorHost, w: *mut c_void) {
     unsafe {
         let p = cursor(h, w);
-        let count = load::<i32>(load(w, W_BUFFER), h.buf_lines);
+        let count = load::<i32>(load(w, W_BUFFER), crate::cursor::BUF_LINES);
         if (*p).line > count && !(h.fold)(w, count, &raw mut (*p).line, ptr::null_mut()) {
             (*p).line = count;
         }
@@ -309,7 +308,7 @@ export!(reovim_check_cursor_col,check_cursor_col,(w:*mut c_void) -> ());
 unsafe fn check_visual_pos(h: &CursorHost) {
     unsafe {
         let p = h.visual;
-        let count = load::<i32>(*h.current_buf, h.buf_lines);
+        let count = load::<i32>(*h.current_buf, crate::cursor::BUF_LINES);
         if (*p).line > count {
             (*p).line = count;
             (*p).col = 0;
@@ -380,7 +379,7 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
         if moved {
             *field::<i32>(w, h.win_set_curswant) = 1;
         }
-        (h.redraw)(w);
+        crate::cursor::retired::redraw(w);
         moved
     }
 }
@@ -465,7 +464,7 @@ unsafe fn check_cursor(h: &CursorHost, window: *mut c_void) {
 }
 unsafe fn check_pos(h: &CursorHost, buffer: *mut c_void, position: *mut Position) {
     unsafe {
-        (*position).line = (*position).line.min(load(buffer, h.buf_lines));
+        (*position).line = (*position).line.min(load(buffer, crate::cursor::BUF_LINES));
         if (*position).col > 0 {
             (*position).col = (*position)
                 .col

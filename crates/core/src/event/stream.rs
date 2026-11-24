@@ -130,17 +130,15 @@ pub(crate) unsafe fn reovim_event_stream_set_blocking(
     blocking: bool,
     loop_: *mut c_void,
     pipe: *mut c_void,
-    h: *const Host,
+    _h: *const Host,
 ) -> i32 {
     unsafe {
-        let h = &*h;
-        let r = &*h.runtime;
         runtime::uv_loop_init(loop_);
         stream_host::uv_pipe_init(loop_, pipe, 0);
         stream_host::uv_pipe_open(pipe, fd);
         let result = stream_host::uv_stream_set_blocking(pipe, i32::from(blocking));
         runtime::uv_close(pipe, None);
-        runtime::uv_run(loop_, r.run_nowait);
+        runtime::uv_run(loop_, crate::event::runtime::RUN_NOWAIT);
         runtime::uv_loop_close(loop_);
         result
     }

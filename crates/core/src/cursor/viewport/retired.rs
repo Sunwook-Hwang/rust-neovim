@@ -11,19 +11,12 @@ use super::{
 use crate::{cursor::plines, startup::globals_retired, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn nv_screengo(
-        operator: *mut c_void,
-        direction: i32,
-        distance: i32,
-        skip_conceal: bool,
-    ) -> bool;
-    pub(super) fn nv_g_home_m_cmd(command: *mut c_void);
-}
 pub(super) use crate::diff::retired::diff_get_corresponding_line;
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
 use crate::options::option_retired::reovim_option_lifecycle_host;
+pub(super) use crate::value::normal_mode::retired::{
+    entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
+};
 
 // `win_T` field offsets of the original initializers still exposed on `Host` / `ScrollHost`.
 const W_BOTFILL: usize = 380;

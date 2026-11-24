@@ -361,15 +361,11 @@ unsafe fn create_oneshot(event: Event, count: i32, h: *const AllocationHost) -> 
         result
     }
 }
-unsafe fn oneshot_entry(argv: *mut *mut c_void, _: *const AllocationHost) {
-    unsafe { oneshot(argv) }
-}
 macro_rules! export {
     ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
         /// # Safety
         /// Queue/list storage and the allocation host are valid and externally synchronized.
         /// Callbacks obey Native lifetime contracts; the host outlives queued one-shot events.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$ty,)*allocation:*const AllocationHost)->$ret {
             unsafe {$kernel($($arg,)*allocation)}
         }
@@ -377,7 +373,6 @@ macro_rules! export {
 }
 export!(reovim_multiqueue_new,new,(on_put:Option<unsafe extern "C" fn(*mut Queue,*mut c_void)>,data:*mut c_void)->*mut Queue);
 export!(reovim_multiqueue_new_child,child,(parent:*mut Queue)->*mut Queue);
-export!(reovim__multiqueue_new,create,(parent:*mut Queue,on_put:Option<unsafe extern "C" fn(*mut Queue,*mut c_void)>,data:*mut c_void)->*mut Queue);
 export!(reovim_multiqueue_free,free,(q:*mut Queue)->());
 export!(reovim_multiqueue_get,get,(q:*mut Queue)->Event);
 export!(reovim_multiqueue_put_event,put,(q:*mut Queue,event:Event)->());
@@ -385,14 +380,8 @@ export!(reovim_multiqueue_move_events,move_events,(destination:*mut Queue,source
 export!(reovim_multiqueue_process_events,process,(q:*mut Queue)->());
 export!(reovim_multiqueue_purge_events,purge,(q:*mut Queue)->());
 export!(reovim_multiqueue_empty,empty,(q:*mut Queue)->bool);
-export!(reovim_multiqueue_replace_parent,replace_parent,(q:*mut Queue,parent:*mut Queue)->());
 export!(reovim_multiqueue_size,size,(q:*mut Queue)->usize);
-export!(reovim_multiqueueitem_get_event,item_event,(item:*mut Item,remove:bool)->Event);
-export!(reovim_multiqueue_remove,remove,(q:*mut Queue)->Event);
-export!(reovim_multiqueue_push,push,(q:*mut Queue,event:Event)->());
-export!(reovim_multiqueue_node_data,node_data,(node:*mut Node)->*mut Item);
 export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
-export!(reovim_multiqueue_oneshot_event,oneshot_entry,(argv:*mut *mut c_void)->());
 
 use crate::foundations::memory_retired::reovim_allocation_host;
 

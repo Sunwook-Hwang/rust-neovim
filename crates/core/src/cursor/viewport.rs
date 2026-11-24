@@ -316,7 +316,7 @@ unsafe fn botline(h: &Host, w: *mut c_void) {
         } else {
             (load::<i32>(w, crate::value::window::WIN_TOPLINE), 0)
         };
-        while n <= load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+        while n <= load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
             let mut last = n;
             let mut folded = false;
             let rows = correct_topline(h, w, n, &mut last, true, &mut folded);

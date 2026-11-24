@@ -694,7 +694,6 @@ unsafe fn emoji_cells(
 /// p and len identify the decoded character; code follows utf_ptr2CharInfo_impl.
 /// The string is terminated through a possible following variation selector.
 /// Callbacks implement Neovim's current option-dependent width/property rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_cells(
     p: *const u8,
     code: i32,

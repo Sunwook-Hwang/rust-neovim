@@ -16,11 +16,10 @@ use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 
 unsafe extern "C" {
     fn get_ve_flags(window: *mut c_void) -> u32;
-    pub(super) fn get_sidescrolloff_value(window: *mut c_void) -> i64;
 }
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
+pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
 use crate::screen::retired::redraw_later;
-use crate::storage::change::retired::inserted_bytes;
 use crate::value::marks::retired::entry_mark_mb_adjustpos as mark_mb_adjustpos;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
@@ -29,11 +28,11 @@ const _: () =
 
 // Static C callbacks of the retired file whose C signature differs from the host field.
 /// `static bool reovim_cursor_anyfold(void *w) { return hasAnyFolding(w); }`
-unsafe extern "C" fn any_fold(window: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn any_fold(window: *mut c_void) -> bool {
     unsafe { hasAnyFolding(window) != 0 }
 }
 /// `static void reovim_cursor_redraw(void *w) { redraw_later(w, UPD_NOT_VALID); }`
-unsafe extern "C" fn redraw(window: *mut c_void) {
+pub(crate) unsafe extern "C" fn redraw(window: *mut c_void) {
     // UPD_NOT_VALID
     unsafe { redraw_later(window, 40) }
 }
@@ -55,10 +54,11 @@ pub static reovim_cursor_host: CursorHost = CursorHost {
     visual_active: (&raw const globals_retired::VIsual_active).cast(),
     selection: (&raw const globals_retired::p_sel).cast(),
     visual: (&raw mut globals_retired::VIsual).cast(),
-    // offsetof(win_T, w_virtcol / w_set_curswant), offsetof(buf_T, b_ml.ml_line_count)
+    // offsetof(win_T, w_virtcol / w_set_curswant)
     win_virtcol: 596,
     win_set_curswant: 152,
-    buf_lines: 8,
+    // offsetof(buf_T, b_ml.ml_line_count)
+    buf_lines: super::BUF_LINES,
     ve_flags: get_ve_flags,
     virtual_active: crate::foundations::state_retired::entry_virtual_active,
     breaks: utf8proc_grapheme_break_stateful,
@@ -69,21 +69,13 @@ pub static reovim_cursor_host: CursorHost = CursorHost {
             unsafe extern "C" fn(i32, *mut u8, bool) -> i32,
         >(crate::storage::memline::native::ml_replace)
     },
-    inserted: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C-unwind" fn(i32, i32, i32, i32),
-            unsafe extern "C" fn(i32, i32, i32, i32),
-        >(inserted_bytes)
-    },
     adjust: mark_mb_adjustpos,
-    any_fold,
     fold: unsafe {
         core::mem::transmute::<
             unsafe extern "C-unwind" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
             unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
         >(hasFolding)
     },
-    redraw,
 };
 
 const HOST: &CursorHost = &reovim_cursor_host;

@@ -35,9 +35,7 @@ use crate::startup::main_retired::{
 
 use crate::ffi::libc_ext::exit;
 
-unsafe extern "C" {
-    fn profile_dump();
-}
+use crate::profile_retired::profile_dump;
 
 unsafe fn wait_return(redraw: i32) {
     unsafe { reovim_wait_return(redraw, message_host()) }

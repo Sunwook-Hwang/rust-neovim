@@ -153,7 +153,7 @@ unsafe fn put_open_tree(file: *mut c_void, w: *mut c_void, array: *mut GArray, o
                 }
             } else {
                 let depth = level(&*c.tree, w, offset + (*f).top);
-                let limit = *field::<i64>(w, c.foldlevel);
+                let limit = *field::<i64>(w, super::retired::W_P_FDL);
                 if (((*f).flags == 1 && limit >= depth as i64)
                     || ((*f).flags != 1 && limit < (depth as i64)))
                     && put_open_close(file, f, offset) == 0

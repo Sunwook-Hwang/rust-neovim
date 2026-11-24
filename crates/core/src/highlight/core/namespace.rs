@@ -94,7 +94,7 @@ pub unsafe fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool, h: &
             h,
         );
         let mut valid = item.version >= (*p).hl_valid;
-        if !valid && (*p).highlight != (*h.providers).no_ref && *h.namespace_recursive == 0 {
+        if !valid && (*p).highlight != crate::decoration::NO_REF && *h.namespace_recursive == 0 {
             let mut arguments = [
                 integer(namespace as i64),
                 string(boundary::reovim_group_syn_id2name(id, h.groups)),

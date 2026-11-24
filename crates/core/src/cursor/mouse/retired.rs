@@ -6,6 +6,9 @@
 //! `tests/display_retired_mouse_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Host, click, control, jump};
+pub(super) use crate::value::normal_mode::retired::{
+    entry_may_start_select as may_start_select, entry_nv_scroll_line as nv_scroll_line,
+};
 use crate::{
     input::buffer::OperatorArguments,
     startup::globals_retired,
@@ -15,8 +18,6 @@ use core::ffi::c_void;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) fn may_start_select(c: i32);
-    pub(super) fn nv_scroll_line(cap: *mut c_void);
     pub(super) fn clearopbeep(oap: *mut c_void);
     pub(super) fn clearop(oap: *mut c_void);
     pub(super) fn prep_redo(

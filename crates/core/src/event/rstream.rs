@@ -172,7 +172,7 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
             space(s, h),
         );
         let result = super::libuv_proc::retired::reovim_rstream_file_read(
-            read(handle, r.handle_loop),
+            read(handle, crate::event::runtime::HANDLE_LOOP),
             read(s, sh.fd),
             buf,
             read(s, stream_host::FPOS),

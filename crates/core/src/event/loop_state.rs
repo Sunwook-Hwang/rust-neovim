@@ -39,49 +39,69 @@ unsafe fn init(loop_: *mut c_void, _data: *mut c_void, h: &Host) {
     unsafe {
         let uv = loop_.byte_add(h.loop_uv);
         runtime::uv_loop_init(uv);
-        write(loop_, h.recursive, 0i32);
-        write(loop_, h.closing, false);
-        write(uv, h.uv_data, loop_);
-        write(loop_, h.children_size, 0usize);
-        write(loop_, h.children_capacity, 0usize);
-        write(loop_, h.children_items, ptr::null_mut::<c_void>());
+        write(loop_, crate::event::runtime::RECURSIVE, 0i32);
+        write(loop_, crate::event::runtime::CLOSING, false);
+        write(uv, crate::event::runtime::UV_DATA, loop_);
+        write(loop_, crate::event::runtime::CHILDREN_SIZE, 0usize);
+        write(loop_, crate::event::runtime::CHILDREN_CAPACITY, 0usize);
+        write(
+            loop_,
+            crate::event::runtime::CHILDREN_ITEMS,
+            ptr::null_mut::<c_void>(),
+        );
         let events = q::reovim_multiqueue_new(Some(on_put_cb), loop_, h.allocation);
         write(loop_, h.loop_events, events);
         write(
             loop_,
-            h.loop_fast_events,
+            crate::event::runtime::LOOP_FAST_EVENTS,
             q::reovim_multiqueue_new_child(events, h.allocation),
         );
         write(
             loop_,
-            h.loop_thread_events,
+            crate::event::runtime::LOOP_THREAD_EVENTS,
             q::reovim_multiqueue_new(None, ptr::null_mut(), h.allocation),
         );
-        runtime::uv_mutex_init(loop_.byte_add(h.mutex));
-        runtime::uv_async_init(uv, loop_.byte_add(h.async_handle), async_native);
-        runtime::uv_signal_init(uv, loop_.byte_add(h.children_watcher));
-        for offset in [h.children_kill_timer, h.poll_timer, h.exit_delay_timer] {
+        runtime::uv_mutex_init(loop_.byte_add(crate::event::runtime::MUTEX));
+        runtime::uv_async_init(
+            uv,
+            loop_.byte_add(crate::event::runtime::ASYNC_HANDLE),
+            async_native,
+        );
+        runtime::uv_signal_init(uv, loop_.byte_add(crate::event::runtime::CHILDREN_WATCHER));
+        for offset in [
+            crate::event::runtime::CHILDREN_KILL_TIMER,
+            crate::event::runtime::POLL_TIMER,
+            crate::event::runtime::EXIT_DELAY_TIMER,
+        ] {
             runtime::uv_timer_init(uv, loop_.byte_add(offset));
         }
         let timeout = reovim_xmalloc(mem::size_of::<bool>(), h.allocation);
-        write(loop_.byte_add(h.poll_timer), h.handle_data, timeout);
+        write(
+            loop_.byte_add(crate::event::runtime::POLL_TIMER),
+            h.handle_data,
+            timeout,
+        );
     }
 }
 unsafe fn uv_run(loop_: *mut c_void, ms: i64, h: &Host) -> bool {
     unsafe {
-        let recursive = read::<i32>(loop_, h.recursive);
-        write(loop_, h.recursive, recursive.wrapping_add(1));
+        let recursive = read::<i32>(loop_, crate::event::runtime::RECURSIVE);
+        write(
+            loop_,
+            crate::event::runtime::RECURSIVE,
+            recursive.wrapping_add(1),
+        );
         if recursive != 0 {
             std::process::abort();
         }
-        let timer = loop_.byte_add(h.poll_timer);
+        let timer = loop_.byte_add(crate::event::runtime::POLL_TIMER);
         let expired = read::<*mut bool>(timer, h.handle_data);
         *expired = false;
-        let mut mode = h.run_once;
+        let mut mode = crate::event::runtime::RUN_ONCE;
         if ms > 0 {
             runtime::uv_timer_start(timer, timer_native, ms as u64, ms as u64);
         } else if ms == 0 {
-            mode = h.run_nowait;
+            mode = crate::event::runtime::RUN_NOWAIT;
         }
         runtime::uv_run(loop_.byte_add(h.loop_uv), mode);
         if ms > 0 {
@@ -89,8 +109,8 @@ unsafe fn uv_run(loop_: *mut c_void, ms: i64, h: &Host) -> bool {
         }
         write(
             loop_,
-            h.recursive,
-            read::<i32>(loop_, h.recursive).wrapping_sub(1),
+            crate::event::runtime::RECURSIVE,
+            read::<i32>(loop_, crate::event::runtime::RECURSIVE).wrapping_sub(1),
         );
         *expired
     }
@@ -98,16 +118,23 @@ unsafe fn uv_run(loop_: *mut c_void, ms: i64, h: &Host) -> bool {
 unsafe fn poll(loop_: *mut c_void, ms: i64, h: &Host) -> bool {
     unsafe {
         let expired = uv_run(loop_, ms, h);
-        q::reovim_multiqueue_process_events(queue(loop_, h.loop_fast_events), h.allocation);
+        q::reovim_multiqueue_process_events(
+            queue(loop_, crate::event::runtime::LOOP_FAST_EVENTS),
+            h.allocation,
+        );
         expired
     }
 }
 unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event, h: &Host) {
     unsafe {
-        let mutex = loop_.byte_add(h.mutex);
+        let mutex = loop_.byte_add(crate::event::runtime::MUTEX);
         runtime::uv_mutex_lock(mutex);
-        q::reovim_multiqueue_put_event(queue(loop_, h.loop_thread_events), event, h.allocation);
-        runtime::uv_async_send(loop_.byte_add(h.async_handle));
+        q::reovim_multiqueue_put_event(
+            queue(loop_, crate::event::runtime::LOOP_THREAD_EVENTS),
+            event,
+            h.allocation,
+        );
+        runtime::uv_async_send(loop_.byte_add(crate::event::runtime::ASYNC_HANDLE));
         runtime::uv_mutex_unlock(mutex);
     }
 }
@@ -138,7 +165,7 @@ unsafe fn deferred(argv: *mut *mut c_void, h: &Host) {
 }
 unsafe fn on_put(_queue: *mut q::Queue, data: *mut c_void, h: &Host) {
     unsafe {
-        if read::<i32>(data, h.recursive) != 0 {
+        if read::<i32>(data, crate::event::runtime::RECURSIVE) != 0 {
             runtime::uv_stop(data.byte_add(h.loop_uv));
         }
     }
@@ -153,26 +180,42 @@ unsafe fn walk(handle: *mut c_void, _data: *mut c_void, _h: &Host) {
 unsafe fn close(loop_: *mut c_void, wait: bool, h: &Host) -> bool {
     unsafe {
         let mut result = true;
-        write(loop_, h.closing, true);
-        runtime::uv_mutex_destroy(loop_.byte_add(h.mutex));
-        for offset in [h.children_watcher, h.children_kill_timer] {
+        write(loop_, crate::event::runtime::CLOSING, true);
+        runtime::uv_mutex_destroy(loop_.byte_add(crate::event::runtime::MUTEX));
+        for offset in [
+            crate::event::runtime::CHILDREN_WATCHER,
+            crate::event::runtime::CHILDREN_KILL_TIMER,
+        ] {
             runtime::uv_close(loop_.byte_add(offset), None);
         }
-        runtime::uv_close(loop_.byte_add(h.poll_timer), Some(timer_close_native));
-        for offset in [h.exit_delay_timer, h.async_handle] {
+        runtime::uv_close(
+            loop_.byte_add(crate::event::runtime::POLL_TIMER),
+            Some(timer_close_native),
+        );
+        for offset in [
+            crate::event::runtime::EXIT_DELAY_TIMER,
+            crate::event::runtime::ASYNC_HANDLE,
+        ] {
             runtime::uv_close(loop_.byte_add(offset), None);
         }
         let start = if wait { reovim_os_hrtime() } else { 0 };
         let mut didstop = false;
         let uv = loop_.byte_add(h.loop_uv);
         loop {
-            runtime::uv_run(uv, if didstop { h.run_default } else { h.run_nowait });
-            if runtime::uv_loop_close(uv) != h.busy || !wait {
+            runtime::uv_run(
+                uv,
+                if didstop {
+                    h.run_default
+                } else {
+                    crate::event::runtime::RUN_NOWAIT
+                },
+            );
+            if runtime::uv_loop_close(uv) != crate::event::runtime::BUSY || !wait {
                 break;
             }
             if reovim_os_hrtime().wrapping_sub(start) / 1_000_000_000 >= 2 {
                 result = false;
-                (h.report_hang)(uv);
+                crate::event::libuv_proc::retired::reovim_event_loop_report_hang(uv);
                 break;
             }
             if !h.exitfree && !didstop {
@@ -181,18 +224,28 @@ unsafe fn close(loop_: *mut c_void, wait: bool, h: &Host) -> bool {
                 didstop = true;
             }
         }
-        for offset in [h.loop_fast_events, h.loop_thread_events, h.loop_events] {
+        for offset in [
+            crate::event::runtime::LOOP_FAST_EVENTS,
+            crate::event::runtime::LOOP_THREAD_EVENTS,
+            h.loop_events,
+        ] {
             q::reovim_multiqueue_free(queue(loop_, offset), h.allocation);
         }
-        reovim_xfree(read(loop_, h.children_items), h.allocation);
+        reovim_xfree(
+            read(loop_, crate::event::runtime::CHILDREN_ITEMS),
+            h.allocation,
+        );
         result
     }
 }
 unsafe fn purge(loop_: *mut c_void, h: &Host) {
     unsafe {
-        let mutex = loop_.byte_add(h.mutex);
+        let mutex = loop_.byte_add(crate::event::runtime::MUTEX);
         runtime::uv_mutex_lock(mutex);
-        for offset in [h.loop_thread_events, h.loop_fast_events] {
+        for offset in [
+            crate::event::runtime::LOOP_THREAD_EVENTS,
+            crate::event::runtime::LOOP_FAST_EVENTS,
+        ] {
             q::reovim_multiqueue_purge_events(queue(loop_, offset), h.allocation);
         }
         runtime::uv_mutex_unlock(mutex);
@@ -200,22 +253,25 @@ unsafe fn purge(loop_: *mut c_void, h: &Host) {
 }
 unsafe fn size(loop_: *mut c_void, h: &Host) -> usize {
     unsafe {
-        let mutex = loop_.byte_add(h.mutex);
+        let mutex = loop_.byte_add(crate::event::runtime::MUTEX);
         runtime::uv_mutex_lock(mutex);
-        let result = q::reovim_multiqueue_size(queue(loop_, h.loop_thread_events), h.allocation);
+        let result = q::reovim_multiqueue_size(
+            queue(loop_, crate::event::runtime::LOOP_THREAD_EVENTS),
+            h.allocation,
+        );
         runtime::uv_mutex_unlock(mutex);
         result
     }
 }
 unsafe fn async_callback(handle: *mut c_void, h: &Host) {
     unsafe {
-        let uv = read::<*mut c_void>(handle, h.handle_loop);
-        let loop_ = read::<*mut c_void>(uv, h.uv_data);
-        let mutex = loop_.byte_add(h.mutex);
+        let uv = read::<*mut c_void>(handle, crate::event::runtime::HANDLE_LOOP);
+        let loop_ = read::<*mut c_void>(uv, crate::event::runtime::UV_DATA);
+        let mutex = loop_.byte_add(crate::event::runtime::MUTEX);
         runtime::uv_mutex_lock(mutex);
         q::reovim_multiqueue_move_events(
-            queue(loop_, h.loop_fast_events),
-            queue(loop_, h.loop_thread_events),
+            queue(loop_, crate::event::runtime::LOOP_FAST_EVENTS),
+            queue(loop_, crate::event::runtime::LOOP_THREAD_EVENTS),
             h.allocation,
         );
         runtime::uv_mutex_unlock(mutex);

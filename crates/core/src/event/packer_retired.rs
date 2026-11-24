@@ -18,9 +18,9 @@ unsafe extern "C-unwind" {
 }
 
 /// `LUA_NOREF` (lauxlib.h).
-const LUA_NOREF: i32 = -2;
+pub(super) const LUA_NOREF: i32 = -2;
 /// `EXT_OBJECT_TYPE_SHIFT` = `kObjectTypeBuffer`.
-const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
+pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 unsafe impl Sync for Host {}
@@ -36,8 +36,6 @@ pub static reovim_packer_host: Host = Host {
             api_free_luaref,
         )
     },
-    no_ref: LUA_NOREF,
-    ext_shift: EXT_OBJECT_TYPE_SHIFT,
 };
 
 fn host() -> *const Host {

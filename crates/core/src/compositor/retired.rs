@@ -18,21 +18,21 @@ use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
 use core::ptr;
 
 use crate::allocation::xrealloc;
-use crate::ui::retired::{
+pub(super) use crate::ui::retired::{
     ui_call_flush, ui_composed_call_grid_cursor_goto, ui_composed_call_grid_resize,
     ui_composed_call_grid_scroll, ui_composed_call_raw_line,
 };
 
 // Values of the C constants named by the retired initializer.
 /// `kOptRdbFlagCompositor`, `kOptRdbFlagInvalid`.
-const RDB_COMPOSITOR: u32 = 1;
-const RDB_INVALID: u32 = 4;
+pub(super) const RDB_COMPOSITOR: u32 = 1;
+pub(super) const RDB_INVALID: u32 = 4;
 /// `HLF_MSGSEP`.
 const HLF_MSGSEP: usize = 61;
 /// `schar_from_ascii(' ')`.
-const SPACE: u32 = u32::from_ne_bytes([b' ', 0, 0, 0]);
+pub(super) const SPACE: u32 = u32::from_ne_bytes([b' ', 0, 0, 0]);
 /// U+2800 BRAILLE PATTERN BLANK as an schar (`0xe2a08000` big endian, `0x0080a0e2` little).
-const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
+pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
     0xe2a0_8000
 } else {
     0x0080_a0e2
@@ -65,7 +65,7 @@ static mut dbghl_recompose: i32 = 0;
 
 // `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
-unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
+pub(super) unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
     unsafe {
         if count > layers.capacity {
             // kv_resize(layers, layers.capacity ? layers.capacity * 2 : 8)
@@ -82,11 +82,15 @@ unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
         }
     }
 }
-unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
+pub(super) unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
     // HL_ATTR(HLF_MSGSEP)
     unsafe { *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).add(HLF_MSGSEP) }
 }
-unsafe extern "C" fn reovim_compositor_invalid_position(row: bool, value: i64, grid: i64) {
+pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
+    row: bool,
+    value: i64,
+    grid: i64,
+) {
     if cfg!(debug_assertions) {
         let func = c"reovim_compositor_invalid_position";
         let kind = if row { "row" } else { "last column" };
@@ -102,7 +106,7 @@ unsafe extern "C" fn reovim_compositor_invalid_position(row: bool, value: i64, g
         }
     }
 }
-unsafe extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
+pub(super) unsafe extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
     if cfg!(debug_assertions) {
         unsafe {
             assert!(endcol <= chk_width as i64);
@@ -110,7 +114,7 @@ unsafe extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
         }
     }
 }
-unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
+pub(super) unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
     if cfg!(debug_assertions) {
         unsafe {
             chk_width = width;
@@ -140,26 +144,11 @@ pub static reovim_compositor_host: CompositorHost = CompositorHost {
     rows: (&raw const globals_retired::Rows).cast(),
     columns: (&raw const globals_retired::Columns).cast(),
     debug_flags: (&raw const globals_retired::rdb_flags).cast(),
-    debug_compositor: RDB_COMPOSITOR,
-    debug_invalid: RDB_INVALID,
     write_delay: (&raw const globals_retired::p_wd).cast(),
     debug_normal: &raw const dbghl_normal,
     debug_clear: &raw const dbghl_clear,
     debug_composed: &raw const dbghl_composed,
     debug_recompose: &raw const dbghl_recompose,
-    space: SPACE,
-    braille_space: BRAILLE_SPACE,
-    reserve_layers: reovim_compositor_reserve,
-    cursor_event: ui_composed_call_grid_cursor_goto,
-    raw_event: ui_composed_call_raw_line,
-    scroll_event: ui_composed_call_grid_scroll,
-    resize_event: ui_composed_call_grid_resize,
-    flush: ui_call_flush,
-    sleep: crate::os_time::entry_os_sleep,
-    separator_highlight: reovim_compositor_separator_highlight,
-    invalid_position: reovim_compositor_invalid_position,
-    check_size: reovim_compositor_check_size,
-    resized: reovim_compositor_resized,
     ui: &raw const crate::ui::retired::reovim_ui_host,
     groups: &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host,
     grids: &raw const crate::grid::retired::reovim_grid_host,

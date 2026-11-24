@@ -66,7 +66,7 @@ unsafe fn forwards(h: &Host, w: *mut c_void, lp: *mut LineOffset) {
         }
         (*lp).line += 1;
         (*lp).filler = 0;
-        (*lp).height = if (*lp).line > load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+        (*lp).height = if (*lp).line > load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
             i32::MAX
         } else if crate::value::window::eval_retired::reovim_window_folding(
             w,
@@ -254,7 +254,7 @@ unsafe fn screen_position(
         } else if local && n >= load::<i32>(w, crate::value::window::WIN_TOPLINE) {
             row = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) - 1;
         }
-        if (local || visible) && n > 0 && n <= load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+        if (local || visible) && n > 0 && n <= load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
             let coloff = col_off(h, w);
             let rowbase = if local {
                 0
@@ -348,13 +348,13 @@ scroll!(reovim_f_virtcol2col,(args:*mut crate::value::Value,ret:*mut crate::valu
  let h=&*s.viewport;let wh=&*h.windows;(*ret).data.number = -1;
  for i in 0..3{if crate::value::expression::reovim_tv_check_for_number_arg(s.expression,args,i)==0{return;}}
  let w=crate::value::window::reovim_find_win_by_nr_or_id(args,wh);if w.is_null(){return;}
- let mut error=false;let n=crate::value::reovim_tv_get_number_chk(wh.values,args.add(1),&mut error)as i32;if error||n<0||n>load::<i32>(buffer(h,w),(*h.cursor).buf_lines){return;}
+ let mut error=false;let n=crate::value::reovim_tv_get_number_chk(wh.values,args.add(1),&mut error)as i32;if error||n<0||n>load::<i32>(buffer(h,w),crate::cursor::BUF_LINES){return;}
  let col=crate::value::reovim_tv_get_number_chk(wh.values,args.add(2),&mut error)as i32;if error||col<0{return;}(*ret).data.number=i64::from(virtual_column(s,w,n,col));
 });
 scroll!(reovim_f_screenpos,(args:*mut crate::value::Value,ret:*mut crate::value::Value,_data:*mut c_void)->(),s,{
  let h=&*s.viewport;let wh=&*h.windows;crate::value::reovim_tv_dict_alloc_ret(wh.values,ret);let dict=(*ret).data.dict;let w=crate::value::window::reovim_find_win_by_nr_or_id(args,wh);if w.is_null(){return;}
  let mut p=Position{line:crate::value::reovim_tv_get_number_chk(wh.values,args.add(1),ptr::null_mut())as i32,col:crate::value::reovim_tv_get_number_chk(wh.values,args.add(2),ptr::null_mut())as i32-1,extra:0};
- if p.line>load::<i32>(buffer(h,w),(*h.cursor).buf_lines){(crate::value::typval_retired::reovim_value_number_error)(s.invalid_line_error,i64::from(p.line));return;}p.col=p.col.max(0);
+ if p.line>load::<i32>(buffer(h,w),crate::cursor::BUF_LINES){(crate::value::typval_retired::reovim_value_number_error)(s.invalid_line_error,i64::from(p.line));return;}p.col=p.col.max(0);
  let(mut row,mut start,mut col,mut end)=(0,0,0,0);screen_position(h,w,&mut p,&mut row,&mut start,&mut col,&mut end,false);
  for (key,n)in[(c"row",row),(c"col",start),(c"curscol",col),(c"endcol",end)]{crate::value::reovim_tv_dict_add_nr(wh.values,dict,key.as_ptr().cast(),key.to_bytes().len(),i64::from(n));}
 });
@@ -709,7 +709,7 @@ unsafe fn up(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool {
                             n += 1;
                         }
                     } else {
-                        if n >= load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+                        if n >= load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
                             break;
                         }
                         n += 1;
@@ -1148,7 +1148,7 @@ unsafe fn halfway(s: &ScrollHost, w: *mut c_void, atend: bool, prefer_above: boo
                     break;
                 }
                 used += lo.height;
-                if !atend && bo.line < load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+                if !atend && bo.line < load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
                     forwards(h, w, &mut bo);
                     used += bo.height;
                 }
@@ -1172,7 +1172,7 @@ unsafe fn halfway(s: &ScrollHost, w: *mut c_void, atend: bool, prefer_above: boo
                 } else {
                     round == 1 && below <= above
                 } {
-                    if bo.line < load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+                    if bo.line < load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
                         forwards(h, w, &mut bo);
                         used += bo.height;
                         if used > load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) {
@@ -1289,7 +1289,8 @@ unsafe fn cursor_top(s: &ScrollHost, w: *mut c_void, min_scroll: i32, always: bo
                 break;
             }
             used += n;
-            if i64::from(extra + n) <= off && bot < load::<i32>(buffer(h, w), (*h.cursor).buf_lines)
+            if i64::from(extra + n) <= off
+                && bot < load::<i32>(buffer(h, w), crate::cursor::BUF_LINES)
             {
                 used += plines::reovim_plines_win_full(
                     w,
@@ -1361,7 +1362,7 @@ unsafe fn page(
         let wh = &*h.windows;
         let current = || *wh.current_win;
         let mut moved = false;
-        let length = load::<i32>(*wh.current_buf, (*h.cursor).buf_lines);
+        let length = load::<i32>(*wh.current_buf, crate::cursor::BUF_LINES);
         let old_col = (*position(h, current())).col;
         let old_want = load::<i32>(current(), crate::value::window::WIN_CURSWANT);
         let old_line = (*position(h, current())).line;
@@ -1628,7 +1629,7 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
                     scrolled -= load::<i32>(w, super::W_EMPTY_ROWS);
                 }
             }
-            if bo.line < load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
+            if bo.line < load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
                 let previous = bo.line;
                 forwards(h, w, &mut bo);
                 used += bo.height;
@@ -1728,7 +1729,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
         let old_top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
         let old_fill = load::<i32>(w, crate::value::window::WIN_TOPFILL);
         let b = buffer(h, w);
-        if load::<i32>(b, (*h.cursor).buf_lines) == 1
+        if load::<i32>(b, crate::cursor::BUF_LINES) == 1
             && *crate::storage::memline::reovim_ml_get_buf(b, 1, (*h.cursor).memline) == 0
         {
             if load::<i32>(w, crate::value::window::WIN_TOPLINE) != 1 {

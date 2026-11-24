@@ -483,30 +483,3 @@ pub(crate) unsafe fn debug_results() {
 pub unsafe extern "C" fn reovim_hash_key_removed(host: *const HashHost) -> *const u8 {
     unsafe { (*host).removed }
 }
-
-crate::foundations::layout!(
-    reovim_foundations_hashtab_layout,
-    HashHost {
-        calloc,
-        free,
-        duplicate,
-        removed,
-        debug
-    },
-    HashDebug {
-        lookups,
-        perturbs,
-        diagnose,
-        print
-    },
-    HashTable {
-        mask,
-        used,
-        filled,
-        changed,
-        locked,
-        array,
-        smallarray
-    },
-    HashItem { hash, key }
-);

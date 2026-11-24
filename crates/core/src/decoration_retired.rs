@@ -3,11 +3,11 @@
 //! callbacks those tables named now live here. Every scalar is the value of the original
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/deco_retired_decoration_verify.py`).
-use crate::allocation::{Arena, xrealloc};
+use crate::allocation::xrealloc;
 use crate::decoration::{
-    self, ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString, DecorRange, DecorState,
-    DecorationHost, InlineDecoration, InlineHighlight, MarkPos, NativeVec, RangeSlot,
-    SignHighlight, SignTextAttrs, VirtChunk, VirtLine, VirtText,
+    self, ApiData, ApiDict, ApiObject, ApiPair, ApiString, DecorRange, DecorState, DecorationHost,
+    InlineDecoration, InlineHighlight, MarkPos, NativeVec, RangeSlot, SignHighlight, SignTextAttrs,
+    VirtChunk, VirtLine, VirtText,
 };
 use crate::decoration_lifecycle::{self as lifecycle, Host as LifecycleHost};
 use crate::startup::globals_retired;
@@ -68,16 +68,16 @@ unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
 unsafe extern "C" fn any_folding(window: *mut c_void) -> bool {
     unsafe { hasAnyFolding(window) != 0 }
 }
-unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
+pub(crate) unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
     unsafe { push_slot((&raw mut globals_retired::decor_items).cast()) }
 }
-unsafe extern "C" fn sign_meta(buffer: *mut c_void) -> u32 {
+pub(crate) unsafe extern "C" fn sign_meta(buffer: *mut c_void) -> u32 {
     unsafe { meta(buffer, K_MT_META_SIGN_TEXT) }
 }
-unsafe extern "C" fn reserve_slot(state: *mut DecorState) -> *mut RangeSlot {
+pub(crate) unsafe extern "C" fn reserve_slot(state: *mut DecorState) -> *mut RangeSlot {
     unsafe { push_slot(&raw mut (*state).slots) }
 }
-unsafe extern "C" fn reserve_index(state: *mut DecorState) {
+pub(crate) unsafe extern "C" fn reserve_index(state: *mut DecorState) {
     unsafe {
         push_slot(&raw mut (*state).indices);
     }
@@ -86,7 +86,7 @@ unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
     unsafe { meta(buffer, index as usize) }
 }
 /// `ns_in_win` (static inline in `api/extmark.h`).
-unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
     unsafe {
         let has = |set: *mut u8| {
             crate::maps::reovim_set_has(
@@ -101,11 +101,11 @@ unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> b
             || has(window.cast::<u8>().add(WIN_NS_SET))
     }
 }
-unsafe extern "C" fn has_folding(window: *mut c_void, line: i32) -> bool {
+pub(crate) unsafe extern "C" fn has_folding(window: *mut c_void, line: i32) -> bool {
     unsafe { hasFolding(window, line, ptr::null_mut(), ptr::null_mut()) }
 }
 /// `kv_splice(*destination, lines)`.
-unsafe extern "C" fn splice_lines(
+pub(crate) unsafe extern "C" fn splice_lines(
     destination: *mut NativeVec<VirtLine>,
     lines: NativeVec<VirtLine>,
 ) {
@@ -130,7 +130,7 @@ unsafe extern "C" fn splice_lines(
     }
 }
 /// `PUT_C(*dict, key, value)`.
-unsafe extern "C" fn put_dict(dict: *mut ApiDict, key: *const u8, value: ApiObject) {
+pub(crate) unsafe extern "C" fn put_dict(dict: *mut ApiDict, key: *const u8, value: ApiObject) {
     unsafe {
         let slot = (*dict).items.add((*dict).size);
         (*dict).size += 1;
@@ -190,8 +190,6 @@ pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_decoration_host: DecorationHost = DecorationHost {
-    arena_string: arena_text,
-
     items: (&raw mut globals_retired::decor_items).cast(),
     freelist: &raw mut decor_freelist,
     pending_virtual: &raw mut to_free_virt,
@@ -202,38 +200,17 @@ pub static reovim_decoration_host: DecorationHost = DecorationHost {
     state_window: (&raw mut globals_retired::decor_state)
         .wrapping_byte_add(mem::offset_of!(DecorState, window))
         .cast(),
-    reserve_sign,
     windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     sign_add_id: &raw mut SIGN_ADD_ID,
     win_min_sign_width: 676,
     buf_sign_count: 12440,
     buf_sign_max: 12432,
     views: &raw const crate::storage::change::retired::reovim_storage_view_host,
-    sign_meta,
     buf_marktree: 12504,
     win_conceallevel: 1128,
     buf_sign_auto: 12476,
-    reserve_slot,
-    reserve_index,
-    visible_namespace,
     meta_total,
     provider_host: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast(),
-    has_folding,
-    splice_lines,
-    put_dict,
-    // The Rust exports take `*mut Arena` where the host spells `Arena *` as `void *`.
-    text_array: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(NativeVec<VirtChunk>, bool, *mut Arena) -> ApiArray,
-            unsafe extern "C" fn(NativeVec<VirtChunk>, bool, *mut c_void) -> ApiArray,
-        >(crate::api::extmark::reovim_api_virt_text_to_array_native)
-    },
-    arena_array: unsafe {
-        mem::transmute::<
-            unsafe extern "C-unwind" fn(*mut Arena, usize) -> ApiArray,
-            unsafe extern "C" fn(*mut c_void, usize) -> ApiArray,
-        >(crate::api::incoming::reovim_api_direct_arena_array)
-    },
     highlight_modes: (&raw const globals_retired::hl_mode_str).cast(),
     virtual_positions: (&raw const globals_retired::virt_text_pos_str).cast(),
     groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
