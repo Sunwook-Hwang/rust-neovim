@@ -747,6 +747,10 @@ pub fn render_options_rs_with_resolver(
     for name in variables {
         if let Some(u) = resolver.resolve_mut_static(name) {
             direct_uses.insert(u);
+        } else if name == "p_vfile" && !resolver.mut_statics.is_empty() {
+            // `p_vfile` lives in `option_retired.rs`, the parent module of
+            // `mod table` where `options_table.rs` is included (`use super::*;`).
+            direct_uses.insert("use super::p_vfile;".to_owned());
         } else {
             extern_vars.push(name.as_str());
         }

@@ -114,12 +114,13 @@ fn walk_pub_mods(file_path: &Path, mod_prefix: &str, reachable: &mut BTreeMap<Pa
     let Ok(text) = fs::read_to_string(file_path) else {
         return;
     };
+    let is_crate_root = mod_prefix.is_empty();
     let lines: Vec<&str> = text.lines().collect();
     let mut depth: i32 = 0;
     for (idx, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
         if depth == 0
-            && let Some(sub) = parse_pub_mod_decl(trimmed)
+            && let Some(sub) = parse_mod_decl(trimmed, is_crate_root)
         {
             // Check preceding attribute lines for #[cfg(...)] or #[path = "..."]
             let mut has_cfg = false;
@@ -162,10 +163,15 @@ fn walk_pub_mods(file_path: &Path, mod_prefix: &str, reachable: &mut BTreeMap<Pa
     }
 }
 
-fn parse_pub_mod_decl(trimmed: &str) -> Option<&str> {
+fn parse_mod_decl(trimmed: &str, allow_private: bool) -> Option<&str> {
     let rest = trimmed
         .strip_prefix("pub(crate) mod ")
-        .or_else(|| trimmed.strip_prefix("pub mod "))?;
+        .or_else(|| trimmed.strip_prefix("pub mod "))
+        .or_else(|| {
+            allow_private
+                .then(|| trimmed.strip_prefix("mod "))
+                .flatten()
+        })?;
     let name = rest.strip_suffix(';')?.trim();
     if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         Some(name)

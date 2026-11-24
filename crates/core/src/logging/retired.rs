@@ -22,7 +22,7 @@ struct UvTimeval64 {
 use crate::ffi::libc_ext::fputs;
 use crate::ffi::libuv::uv_strerror;
 #[cfg(feature = "exitfree")]
-use crate::foundations::memory_retired::entered_free_all_mem;
+use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::os_time::entry_os_localtime as os_localtime;
 use crate::paths::path_tail;
 use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
