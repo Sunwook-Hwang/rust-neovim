@@ -106,7 +106,6 @@ unsafe fn error() -> ApiError {
 }
 /// # Safety
 /// Native RPC/Lua callbacks own their returned arenas and may reenter. Only active Object union fields are read; argv ownership transfers to job_start.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
     unsafe {
         let alloc =

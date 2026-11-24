@@ -55,7 +55,6 @@ fn empty_error() -> ApiError {
 }
 /// # Safety
 /// Native UI/channel services own references; channel ID is reread after each detach callback as in C.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
     unsafe {
         if !e.is_null() && (*e).forceit != 0 {
@@ -106,7 +105,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
 }
 /// # Safety
 /// Connect borrows the command address; error cleanup and optional process exit follow Native UI count semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
     unsafe {
         let stop = (*e).forceit != 0 && super::ex_docmd_retired::ui_active() == 1;
@@ -130,7 +128,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
 }
 /// # Safety
 /// Command argument and temporary modifier buffer are borrowed only during synchronous Lua execution.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
     unsafe {
         let mut error = empty_error();
@@ -169,7 +166,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
 }
 /// # Safety
 /// Lua error objects remain owned until message emission and exactly one clear.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg) {
     unsafe {
         let mut error = empty_error();
@@ -182,7 +178,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg) {
 }
 /// # Safety
 /// Native error text is static; Exarg retains its borrowed pointer until command error processing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_nogui(e: *mut Exarg) {
     unsafe {
         (*e).errmsg = super::filename::filename_error_text(16).cast_mut();
@@ -190,7 +185,6 @@ pub unsafe extern "C" fn reovim_ex_nogui(e: *mut Exarg) {
 }
 /// # Safety
 /// Host exit callback is the nonreturning Native getout service.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg) -> ! {
     unsafe {
         let status = if (*e).addr_count > 0 {

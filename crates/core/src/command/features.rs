@@ -27,7 +27,6 @@ unsafe fn name(e: *mut Exarg) -> *mut u8 {
 }
 /// # Safety
 /// Exarg and secure/autocmd state preserve Native dispatch/reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
     unsafe {
         if *native::secure() != 0 {
@@ -45,7 +44,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
 }
 /// # Safety
 /// Autocmd result and modeline services retain Native ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
     unsafe {
         let mut arg = (*e).arg;
@@ -59,7 +57,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
 }
 /// # Safety
 /// Current window is reacquired after the manual-fold permission callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
     unsafe {
         if super::ex_docmd_retired::foldManualAllowed(true) != 0 {
@@ -79,7 +76,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
 }
 /// # Safety
 /// Exarg ranges and fold services preserve Native argument types.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
     unsafe {
         let first = Position {
@@ -103,7 +99,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
 }
 /// # Safety
 /// Current window/exarg values are reread after fold/mark callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
     unsafe {
         let mut line = (*e).line1;
@@ -121,7 +116,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
 }
 /// # Safety
 /// Digraph input strings remain borrowed through Native services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
     unsafe {
         if *(*e).arg != 0 {
@@ -159,7 +153,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag_command(e: *mut Exarg, name: *cons
 }
 /// # Safety
 /// Exarg command index addresses the Native table and tag services remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
     unsafe {
         reovim_ex_tag_command(e, name(e));
@@ -167,7 +160,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
 }
 /// # Safety
 /// Split flags and tab state are restored after the Native tag callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
     unsafe {
         *native::postponed() = -1;
@@ -180,7 +172,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
 }
 /// # Safety
 /// Preview height and tag command services retain Native state ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
     unsafe {
         *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
@@ -189,7 +180,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
 }
 /// # Safety
 /// Writable pattern/exarg storage and regexp/path callbacks follow Native contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
     unsafe {
         let mut whole = true;
@@ -258,7 +248,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
 }
 /// # Safety
 /// Preview state is cleared after Native pattern search services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
     unsafe {
         *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
@@ -268,7 +257,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
 }
 /// # Safety
 /// Exarg flags and Native include-path search callbacks retain original contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
     unsafe {
         native::find(

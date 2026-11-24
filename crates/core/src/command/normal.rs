@@ -143,7 +143,6 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
 }
 /// # Safety
 /// Register/typeahead callbacks may execute nested commands; globals are refreshed on every loop iteration.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
     unsafe {
         let old_len = (*native::type_buffer()).length;
@@ -220,7 +219,6 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 }
 /// # Safety
 /// Range and character callbacks retain Native cursor, trailing special-byte and recursive Normal semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
     unsafe {
         if !(*slot::<*mut c_void>(*(*native::range()).buffer(), 0)).is_null()
@@ -318,7 +316,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
 }
 /// # Safety
 /// Parser has ensured a command character; postponed modifiers remain shared globals across window dispatch.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
     unsafe {
         let mut extra = 0;

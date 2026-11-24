@@ -69,7 +69,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
 }
 /// # Safety
 /// Ex argument remains borrowed; globals are reread after resource and variable callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
     unsafe {
         let mut arg = (*e).arg;

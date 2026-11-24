@@ -43,7 +43,6 @@ unsafe fn source(h: &SettingHost, i: usize) {
 }
 /// # Safety
 /// Exarg and filetype globals remain live across runtime/autocommand callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         let h = &*host;
@@ -159,7 +158,6 @@ pub unsafe extern "C-unwind" fn reovim_filetype_plugin_enable(host: *const Setti
 }
 /// # Safety
 /// Evaluation returns Native-owned strings; error suppression and message services remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         let h = &*host;
@@ -186,7 +184,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
 }
 /// # Safety
 /// Exarg strings and Native highlight/message services follow original contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         let _h = &*host;
@@ -198,7 +195,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Current buffer is reacquired after option callbacks; filetype flag is not retained across reentry.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         let h = &*host;
@@ -229,7 +225,6 @@ pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const Setting
 }
 /// # Safety
 /// Native highlighting and redraw services follow original contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         reovim_set_no_hlsearch(true, host);
@@ -238,7 +233,6 @@ pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg, host: *const Setti
 }
 /// # Safety
 /// Exarg stores a borrowed translated error string when execution is not skipped.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg, _host: *const SettingHost) {
     unsafe {
         if (*e).skip == 0 {
@@ -251,7 +245,6 @@ pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg, _host: *const SettingHost) 
 }
 /// # Safety
 /// Script getter returns Native-owned storage; skipped-script cleanup preserves ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         if (*e).skip == 0 {
@@ -268,7 +261,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Exarg stores the Native borrowed translated invalid-command string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg, _host: *const SettingHost) {
     unsafe {
         (*e).errmsg = c"E476: Invalid command".as_ptr().cast_mut().cast();

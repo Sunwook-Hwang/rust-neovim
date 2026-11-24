@@ -3410,7 +3410,6 @@ pub unsafe extern "C" fn reovim_clear_sub(sub: *mut Sub, host: *const RegexHost)
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 // Keep ABI fixed-span specialization outside the inlined Rust NFA kernel.
 pub unsafe extern "C" fn reovim_copy_sub(to: *mut Sub, from: *mut Sub, host: *const RegexHost) {
     unsafe {

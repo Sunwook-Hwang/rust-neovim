@@ -495,7 +495,6 @@ unsafe fn bounded_write(out: *mut u8, capacity: usize, parts: &[&[u8]]) -> usize
 }
 /// # Safety
 /// Command and argv are NUL terminated; fixed-size formatting preserves Native truncation before synchronous execution.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
     unsafe {
         let _p = &*native::printing();

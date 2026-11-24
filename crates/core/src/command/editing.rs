@@ -41,7 +41,6 @@ unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
 }
 /// # Safety
 /// Exit callbacks preserve Native nonreturning behavior and autocommands may change current state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
     unsafe {
         let l = &*normal_native::lifecycle();
@@ -83,7 +82,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
 }
 /// # Safety
 /// The selected window follows Native lifetime rules across QuitPre; no borrowed Rust references cross the callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
     unsafe {
         let l = &*normal_native::lifecycle();
@@ -145,7 +143,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
 }
 /// # Safety
 /// Host state follows the quit-all controller's save/restore contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg) {
     unsafe {
         let l = &*normal_native::lifecycle();
@@ -289,7 +286,6 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
 }
 /// # Safety
 /// Finder allocations and the transient argument retain Native ownership through the edit callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
     unsafe {
         let r = &*normal_native::range();
@@ -348,7 +344,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
 }
 /// # Safety
 /// Native preview helpers and editor preserve the saved window identity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
     unsafe {
         let nav = (*normal_native::lifecycle()).navigation();
@@ -498,7 +493,6 @@ fn matches_command(command: i32, indices: &[usize]) -> bool {
 }
 /// # Safety
 /// Tab/window creation may trigger autocommands; alternate-buffer updates use live current state and validate the saved window.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
     unsafe {
         let r = &*normal_native::range();
