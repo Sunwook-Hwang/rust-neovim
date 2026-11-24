@@ -386,7 +386,6 @@ pub unsafe extern "C" fn expand_cmdline(
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
-#[unsafe(export_name = "ExpandGeneric")]
 pub unsafe extern "C" fn ExpandGeneric(
     pat: *const u8,
     xp: *mut c_void,

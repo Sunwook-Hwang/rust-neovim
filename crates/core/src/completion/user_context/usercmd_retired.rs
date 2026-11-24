@@ -715,7 +715,6 @@ pub unsafe extern "C" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u
 ///
 /// # Safety
 /// The registry is initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_user_command_name(idx: i32, cmdidx: i32) -> *mut u8 {
     unsafe { reovim_get_user_command_name(idx, cmdidx) }
 }
@@ -803,7 +802,6 @@ pub unsafe extern "C" fn uc_validate_name(name: *mut u8) -> *mut u8 {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn uc_add_command(
     name: *mut u8,
     name_len: usize,
@@ -860,7 +858,6 @@ pub unsafe extern "C-unwind" fn ex_comclear(_eap: *mut c_void) {
 ///
 /// # Safety
 /// `cmd` is a valid `ucmd_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn free_ucmd(cmd: *mut Command) {
     unsafe { reovim_free_ucmd(cmd) }
 }
@@ -909,7 +906,6 @@ pub unsafe extern "C" fn uc_nargs_upper_bound(arg: *const u8, arglen: usize) -> 
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
     cmod: *const c_void,
@@ -936,7 +932,6 @@ pub unsafe extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool)
 ///
 /// # Safety
 /// `eap` is a valid `exarg_T` naming a user command.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
     unsafe { reovim_do_ucmd(eap, preview) }
 }

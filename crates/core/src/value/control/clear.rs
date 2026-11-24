@@ -176,7 +176,6 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
 /// # Safety
 /// Value owns its Native references, and host callbacks/allocator remain live
 /// throughout release. Container graph may contain shared or cyclic references.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_full(
     host: *const ControlHost,
     value: *mut Value,

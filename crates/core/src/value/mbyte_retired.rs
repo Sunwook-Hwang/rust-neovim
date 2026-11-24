@@ -713,7 +713,6 @@ impl MbyteHost {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn enc_canon_props(name: *const u8) -> i32 {
     unsafe { reovim_enc_canon_props(name, &raw const reovim_mbyte_host) }
 }
@@ -736,7 +735,6 @@ pub unsafe extern "C" fn remove_bom(s: *mut u8) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
     unsafe {
         let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
@@ -764,7 +762,6 @@ pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> 
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
     unsafe {
         let p = utf8proc_get_property(c);
@@ -800,7 +797,6 @@ pub unsafe extern "C" fn utf_char2cells(c: i32) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_emoji_like(c: i32) -> bool {
     unsafe { prop_is_emojilike(utf8proc_get_property(c)) }
 }
@@ -950,7 +946,6 @@ pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utfc_decode(p: *const u8, len: *mut i32, firstc: *mut i32) -> u32 {
     unsafe {
         let b0 = *p;
@@ -1005,7 +1000,6 @@ pub unsafe extern "C" fn utf_ptr2len(p_in: *const u8) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn utf_byte2len(b: i32) -> i32 {
     grapheme::reovim_utf_byte2len(b)
 }
@@ -1075,7 +1069,6 @@ pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
     unsafe {
         let category = *utf8proc_get_property(c).cast::<i16>() as i32;
@@ -1088,7 +1081,6 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
     reovim_utf_printable(c)
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_class(c: i32) -> i32 {
     unsafe {
         let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
@@ -1113,27 +1105,22 @@ pub unsafe extern "C" fn utf_fold(a: i32) -> i32 {
     unsafe { reovim_text_fold(a, UTF8PROC_CASEFOLD, utf8proc_decompose_char) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_toupper(a: i32) -> i32 {
     unsafe { reovim_mb_toupper(a, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_islower(a: i32) -> bool {
     unsafe { reovim_mb_islower(a, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_tolower(a: i32) -> i32 {
     unsafe { reovim_mb_tolower(a, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_isupper(a: i32) -> bool {
     unsafe { reovim_mb_isupper(a, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_isalpha(a: i32) -> bool {
     unsafe { reovim_mb_isalpha(a, &raw const reovim_mbyte_host) }
 }
@@ -1170,7 +1157,6 @@ pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) ->
     unsafe { reovim_text_utf_compare(s1, s2, nn, nn, UTF8PROC_CASEFOLD, utf8proc_decompose_char) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
     unsafe {
         reovim_text_utf_compare(
@@ -1184,7 +1170,6 @@ pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn show_utf8() {
     unsafe {
         reovim_show_utf8(&raw const reovim_mbyte_host);
@@ -1201,7 +1186,6 @@ pub unsafe extern "C" fn utfc_next_impl(cur: StrCharInfo) -> StrCharInfo {
     unsafe { reovim_utfc_next_direct(cur, utf8proc_grapheme_break_stateful, arabic_shape()) }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn utf_eat_space(cc: i32) -> bool {
     grapheme::reovim_utf_eat_space(cc)
 }
@@ -1228,7 +1212,6 @@ pub unsafe extern "C" fn mb_copy_char(fp: *mut *const u8, tp: *mut *mut u8) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
     unsafe { reovim_mb_off_next(base, p, &raw const reovim_mbyte_host) }
 }
@@ -1242,12 +1225,10 @@ pub unsafe extern "C" fn utf_cp_bounds_len(
     unsafe { reovim_text_cp_bounds(base, p_in, p_len) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_cp_bounds(base: *const u8, p_in: *const u8) -> CharBounds {
     unsafe { reovim_text_cp_bounds(base, p_in, i32::MAX) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_find_illegal() {
     unsafe {
         reovim_utf_find_illegal(&raw const reovim_mbyte_host);
@@ -1259,7 +1240,6 @@ pub unsafe extern "C" fn utf_valid_string(s: *const u8, end: *const u8) -> bool 
     unsafe { reovim_text_valid(s, end) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_adjust_cursor() {
     unsafe {
         let cursor = (*(&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>())
@@ -1273,14 +1253,12 @@ pub unsafe extern "C" fn mb_adjust_cursor() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_check_adjust_col(win_: *mut c_void) {
     unsafe {
         reovim_mb_check_adjust_col(win_, &raw const reovim_mbyte_host);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8 {
     unsafe { reovim_mb_prevptr(line, p, &raw const reovim_mbyte_host) }
 }
@@ -1329,17 +1307,14 @@ pub unsafe extern "C" fn enc_skip(p: *mut u8) -> *mut u8 {
     unsafe { reovim_text_encoding_skip(p) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn enc_canonize(enc: *mut u8) -> *mut u8 {
     unsafe { reovim_enc_canonize(enc, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn enc_locale() -> *mut u8 {
     unsafe { reovim_enc_locale(&raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
     unsafe { reovim_my_iconv_open(to, from, &raw const reovim_mbyte_host) }
 }
@@ -1351,12 +1326,10 @@ pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, fptr: *
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn convert_setup(vcp: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
     unsafe { reovim_convert_setup_ext(vcp, from, true, to, true, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn convert_setup_ext(
     vcp: *mut Conversion,
     from: *mut u8,
@@ -1376,7 +1349,6 @@ pub unsafe extern "C" fn convert_setup_ext(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn string_convert(
     vcp: *const Conversion,
     ptr: *mut u8,
@@ -1393,7 +1365,6 @@ pub unsafe extern "C" fn string_convert(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn string_convert_ext(
     vcp: *const Conversion,
     ptr: *mut u8,
@@ -1455,12 +1426,10 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_encoding_name(idx, &raw const reovim_mbyte_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {
     unsafe {
         reovim_mb_strcmp_ic(

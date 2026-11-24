@@ -1027,7 +1027,6 @@ pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i3
 pub type ConversionError = unsafe extern "C" fn() -> i32;
 /// # Safety
 /// Native UTF-16 input, OS conversion service and allocation ownership are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf16_to_utf8(
     input: *const u16,
     length: i32,
@@ -1055,7 +1054,6 @@ pub unsafe extern "C" fn reovim_utf16_to_utf8(
 }
 /// # Safety
 /// Native byte input, Windows conversion service and allocation ownership are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf8_to_utf16(
     input: *const u8,
     length: i32,

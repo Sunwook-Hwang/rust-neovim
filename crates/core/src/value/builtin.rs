@@ -95,7 +95,6 @@ unsafe fn state_char(h: &BuiltinHost, array: *mut GArray, include: *const u8, ch
 }
 /// # Safety
 /// Native growarray and optional NUL terminated inclusion string are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_state_char(
     host: *const BuiltinHost,
     array: *mut GArray,
@@ -255,7 +254,6 @@ builtin!(reovim_builtin_debugbreak, (h, args, ret), {
 });
 /// # Safety
 /// Output points to one writable Native seed word.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_init_srand(_host: *const BuiltinHost, output: *mut u32) {
     unsafe {
         let mut bytes = core::mem::MaybeUninit::<u32>::uninit();
@@ -488,7 +486,6 @@ builtin!(reovim_builtin_swapname, (h, args, ret), {
 });
 /// # Safety
 /// Native block fields and its borrowed line text remain valid through the copy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_block_string(
     host: *const BuiltinHost,
     block: *const c_void,
@@ -510,7 +507,6 @@ pub unsafe extern "C" fn reovim_builtin_block_string(
 }
 /// # Safety
 /// Result list and Native positions follow the original editor layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_region_range(
     host: *const BuiltinHost,
     result: *mut Value,

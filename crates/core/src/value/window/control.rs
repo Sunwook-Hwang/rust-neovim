@@ -66,7 +66,6 @@ control!(reovim_only_one_window,()->bool,h,{
 });
 /// # Safety
 /// Host references live command-line state and windows.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_prevwin_curwin(_host: *const ControlHost) -> *mut c_void {
     unsafe {
         let h = &eval_retired::REOVIM_WINDOW_HOST.0;
@@ -139,13 +138,11 @@ unsafe fn log_frame(frame: *mut c_void) {
 }
 /// # Safety
 /// The borrowed frame tree is live and trace is a non-mutating Native logging sink.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_frame_layout(frame: *mut c_void, _host: *const ControlHost) {
     unsafe { log_frame(frame) }
 }
 /// # Safety
 /// Output is writable for capacity usize values or null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<ControlHost>(),

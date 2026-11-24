@@ -12,7 +12,6 @@ pub struct NormalCommand {
 /// # Safety
 /// `commands` and `index` are disjoint arrays of `count` entries from normal.c.
 /// The caller guarantees that every table offset fits in an i16.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_init_normal_cmds(
     commands: *const NormalCommand,
     index: *mut i16,
@@ -35,7 +34,6 @@ pub unsafe extern "C" fn reovim_init_normal_cmds(
 /// # Safety
 /// The two tables, their size, and `max_linear` must match the most recent
 /// initialization by `reovim_init_normal_cmds`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_command(
     key: i32,
     commands: *const NormalCommand,

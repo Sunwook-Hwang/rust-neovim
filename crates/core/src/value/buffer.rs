@@ -683,7 +683,6 @@ export!(reovim_restore_buffer,restore_buffer,(save: *mut c_void) -> ());
 
 /// # Safety
 /// Output is writable for capacity usize values, or is null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[];
     if !out.is_null() && capacity >= DATA.len() {

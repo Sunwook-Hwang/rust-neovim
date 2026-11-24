@@ -505,7 +505,6 @@ val_entry!("tv_dict_get_bool", entry_tv_dict_get_bool, reovim_tv_dict_get_bool, 
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "tv_dict_get_string")]
 pub unsafe extern "C" fn entry_tv_dict_get_string(
     d: *const Dict,
     key: *const u8,
@@ -537,7 +536,7 @@ val_entry!("tv_dict_add_str_len", entry_tv_dict_add_str_len, reovim_tv_dict_add_
 val_entry!("tv_dict_add_allocated_str", entry_tv_dict_add_allocated_str, reovim_tv_dict_add_allocated_str, (d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "tv_dict_add_func")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_tv_dict_add_func(
     d: *mut Dict,
     key: *const u8,
@@ -646,7 +645,6 @@ val_entry!("tv_blob_alloc_ret", entry_tv_blob_alloc_ret, reovim_tv_blob_alloc_re
 val_entry!("tv_blob_copy", entry_tv_blob_copy, reovim_tv_blob_copy, (from: *const Blob, tv: *mut Value) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "tv_clear")]
 pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
     unsafe {
         super::control::clear::reovim_value_clear_full(&raw const reovim_value_control_host, value);

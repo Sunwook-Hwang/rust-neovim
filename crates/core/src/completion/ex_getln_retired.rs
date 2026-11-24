@@ -194,7 +194,6 @@ pub unsafe extern "C" fn c_getcmdline_prompt(
 
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "check_opt_wim")]
 pub unsafe extern "C" fn c_check_opt_wim() -> i32 {
     unsafe { reovim_check_opt_wim(option()) }
 }
@@ -245,7 +244,6 @@ pub unsafe extern "C" fn c_cmd_screencol(bytepos: i32) -> i32 {
 
 /// # Safety
 /// Arguments follow the C contract of `getexline`.
-#[unsafe(export_name = "getexline")]
 pub unsafe extern "C" fn c_getexline(
     c: i32,
     cookie: *mut c_void,
@@ -490,7 +488,6 @@ pub unsafe extern "C" fn c_get_list_range(
 
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "cmdline_init")]
 pub unsafe extern "C" fn c_cmdline_init() {
     unsafe { reovim_cmdline_init(&raw const reovim_command_boundary_host) }
 }

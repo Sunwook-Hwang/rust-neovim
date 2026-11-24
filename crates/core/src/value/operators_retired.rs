@@ -2937,7 +2937,6 @@ impl OpsHost {
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_op_type(char1: i32, char2: i32) -> i32 {
     unsafe { reovim_get_op_type(char1, char2, &raw const reovim_ops_host) }
 }
@@ -2950,35 +2949,30 @@ pub unsafe extern "C-unwind" fn op_on_lines(op: i32) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn op_is_change(op: i32) -> i32 {
     unsafe { reovim_op_is_change(op, &raw const reovim_ops_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_op_char(optype: i32) -> i32 {
     unsafe { reovim_get_op_char(optype, &raw const reovim_ops_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_extra_op_char(optype: i32) -> i32 {
     unsafe { reovim_get_extra_op_char(optype, &raw const reovim_ops_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn op_shift(oap: *mut c_void, curs_top: bool, amount: i32) {
     unsafe { reovim_op_shift(oap, curs_top, amount, &raw const reovim_ops_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn shift_line(
     left: bool,
     round: bool,
@@ -3011,7 +3005,6 @@ pub unsafe extern "C-unwind" fn op_tilde(oap: *mut c_void) {
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn swapchar(op_type: i32, pos: *mut Position) -> bool {
     unsafe { reovim_swapchar(op_type, pos, &raw const reovim_ops_host) }
 }
@@ -3030,14 +3023,12 @@ pub unsafe extern "C-unwind" fn op_change(oap: *mut c_void) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn adjust_cursor_eol() {
     unsafe { reovim_adjust_cursor_eol(&raw const reovim_ops_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn skip_comment(
     line: *mut u8,
     process: bool,
@@ -3057,7 +3048,6 @@ pub unsafe extern "C-unwind" fn skip_comment(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn do_join(
     count: usize,
     insert_space: bool,
@@ -3079,21 +3069,18 @@ pub unsafe extern "C-unwind" fn do_join(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reset_lbr() -> bool {
     unsafe { reovim_reset_lbr(&raw const reovim_ops_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn restore_lbr(lbr_saved: bool) {
     unsafe { reovim_restore_lbr(lbr_saved, &raw const reovim_ops_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn block_prep(
     oap: *mut c_void,
     bdp: *mut BlockDef,
@@ -3105,7 +3092,6 @@ pub unsafe extern "C-unwind" fn block_prep(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn charwise_block_prep(
     start: Position,
     end: Position,
@@ -3120,14 +3106,12 @@ pub unsafe extern "C-unwind" fn charwise_block_prep(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
     unsafe { reovim_op_addsub(oap, prenum1, g_cmd, &raw const reovim_ops_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn do_addsub(
     op_type: i32,
     pos: *mut Position,
@@ -3139,14 +3123,12 @@ pub unsafe extern "C-unwind" fn do_addsub(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn clear_oparg(oap: *mut c_void) {
     unsafe { reovim_clear_oparg(oap, &raw const reovim_ops_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn cursor_pos_info(dict: *mut c_void) {
     unsafe { reovim_cursor_pos_info(dict, &raw const reovim_ops_host) };
 }
@@ -3160,7 +3142,6 @@ pub unsafe extern "C-unwind" fn did_set_operatorfunc(args: *mut c_void) -> *cons
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn set_ref_in_opfunc(copy_id: i32) -> bool {
     unsafe { reovim_set_ref_in_opfunc(copy_id, &raw const reovim_ops_host) }
 }
@@ -3177,7 +3158,6 @@ pub unsafe extern "C-unwind" fn do_pending_operator(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_region_bytecount(
     buf: *mut c_void,
     start_lnum: i32,

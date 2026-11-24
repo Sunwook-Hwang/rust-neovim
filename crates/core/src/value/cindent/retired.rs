@@ -231,7 +231,6 @@ pub unsafe extern "C-unwind" fn native_cin_is_cinword(line: *const u8) -> bool {
 }
 /// # Safety
 /// `curbuf` is valid.
-#[unsafe(export_name = "cindent_on")]
 pub unsafe extern "C-unwind" fn native_cindent_on() -> bool {
     unsafe { reovim_cindent_on() }
 }
@@ -242,13 +241,11 @@ pub unsafe extern "C-unwind" fn native_parse_cino(buf: *mut c_void) {
 }
 /// # Safety
 /// `curbuf`/`curwin` are valid.
-#[unsafe(export_name = "get_c_indent")]
 pub unsafe extern "C-unwind" fn native_get_c_indent() -> i32 {
     unsafe { reovim_get_c_indent() }
 }
 /// # Safety
 /// `curbuf`/`curwin` are valid.
-#[unsafe(export_name = "in_cinkeys")]
 pub unsafe extern "C-unwind" fn native_in_cinkeys(
     keytyped: i32,
     when: i32,
@@ -258,7 +255,6 @@ pub unsafe extern "C-unwind" fn native_in_cinkeys(
 }
 /// # Safety
 /// `curbuf`/`curwin` are valid.
-#[unsafe(export_name = "do_c_expr_indent")]
 pub unsafe extern "C-unwind" fn native_do_c_expr_indent() {
     unsafe { reovim_do_c_expr_indent() }
 }

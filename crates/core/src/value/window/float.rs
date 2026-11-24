@@ -426,7 +426,6 @@ unsafe extern "C" fn float_zindex_cmp_native(a: *const c_void, b: *const c_void)
 
 /// # Safety
 /// Sorts `items[..count]` using libc `qsort` to preserve tie-breaking order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_window_sort_floats(items: *mut *mut c_void, count: usize) {
     unsafe {
         qsort(

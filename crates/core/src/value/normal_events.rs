@@ -93,7 +93,6 @@ impl NormalEvents {
 /// # Safety
 /// The host describes live editor globals and the field offsets from normal.c.
 /// Window and buffer pointers must be read again after each autocommand.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_normal_check_change_events(host: *const NormalEvents) {
     unsafe {
         let h = &*host;

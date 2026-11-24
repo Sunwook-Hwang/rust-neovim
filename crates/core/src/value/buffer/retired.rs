@@ -327,13 +327,12 @@ pub unsafe extern "C" fn entry_f_deletebufline(
 }
 /// # Safety
 /// Retains `find_buffer()`; same contract as the C function.
-#[unsafe(export_name = "find_buffer")]
 pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
     unsafe { super::find_buffer(&*HOST, avar) }
 }
 /// # Safety
 /// Retains `restore_buffer()`; same contract as the C function.
-#[unsafe(export_name = "restore_buffer")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_restore_buffer(save: *mut c_void) {
     unsafe { super::restore_buffer(&*HOST, save) }
 }

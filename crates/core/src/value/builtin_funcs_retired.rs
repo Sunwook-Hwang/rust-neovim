@@ -183,7 +183,6 @@ impl BuiltinHost {
 ///
 /// # Safety
 /// `x` points to the four-word xoshiro state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_expression_seed(x: *mut u32) {
     unsafe { reovim_builtin_init_srand(&reovim_builtin_host, x) }
 }
