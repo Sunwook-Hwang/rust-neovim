@@ -46,20 +46,11 @@ pub(crate) unsafe fn fold_window(
 }
 #[inline]
 pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
-    unsafe {
-        crate::options::lifecycle::reovim_get_ve_flags(
-            window,
-            crate::host_tables::option_lifecycle(),
-        )
-    }
+    unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
 }
 #[inline]
 pub(crate) unsafe fn concealed(window: *mut c_void) -> bool {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let m = super::messages(e);
-        crate::decoration_lifecycle::reovim_win_lines_concealed(window, (*(*m).screen).lifecycle)
-    }
+    unsafe { crate::decoration_lifecycle::reovim_win_lines_concealed(window) }
 }
 #[inline]
 pub(crate) unsafe fn conceal_line(window: *mut c_void, row: i32, check_cursor: bool) -> bool {

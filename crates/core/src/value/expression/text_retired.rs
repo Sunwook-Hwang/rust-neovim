@@ -7,10 +7,6 @@ use super::*;
 use crate::cursor::plines::retired::reovim_plines_host;
 use crate::value::expression::reovim_expression_host;
 #[inline]
-fn reovim_option_host() -> *const crate::options::OptionHost {
-    (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
-}
-#[inline]
 fn curbuf() -> *mut *mut u8 {
     (&raw mut crate::startup::globals_retired::curbuf).cast()
 }
@@ -105,7 +101,7 @@ unsafe fn option_string(opt_idx: i32) -> *const u8 {
         let opt = crate::options::retired::get_option(opt_idx);
         let varp = *(opt
             .cast::<u8>()
-            .add((*reovim_option_host()).option_var)
+            .add(crate::options::OPTION_VAR)
             .cast::<*const *const u8>());
         *varp
     }

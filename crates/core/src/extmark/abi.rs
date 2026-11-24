@@ -14,7 +14,6 @@ pub unsafe extern "C" fn reovim_em_extmark_move_region(
     new_col: i32,
     new_byte: isize,
     undo: i32,
-    host: *const Host,
 ) {
     unsafe {
         extmark_move_region(
@@ -29,7 +28,6 @@ pub unsafe extern "C" fn reovim_em_extmark_move_region(
             new_col,
             new_byte,
             undo,
-            &*host,
         )
     }
 }
@@ -42,9 +40,8 @@ pub unsafe extern "C" fn reovim_em_extmark_splice_cols(
     old_col: i32,
     new_col: i32,
     undo: i32,
-    host: *const Host,
 ) {
-    unsafe { extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo, &*host) }
+    unsafe { extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -60,12 +57,11 @@ pub unsafe extern "C" fn reovim_em_extmark_splice_impl(
     new_col: i32,
     new_byte: isize,
     undo: i32,
-    host: *const Host,
 ) {
     unsafe {
         extmark_splice_impl(
             buf, start_row, start_col, start_byte, old_row, old_col, old_byte, new_row, new_col,
-            new_byte, undo, &*host,
+            new_byte, undo,
         )
     }
 }
@@ -82,12 +78,10 @@ pub unsafe extern "C" fn reovim_em_extmark_splice(
     new_col: i32,
     new_byte: isize,
     undo: i32,
-    host: *const Host,
 ) {
     unsafe {
         extmark_splice(
-            buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte,
-            undo, &*host,
+            buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte, undo,
         )
     }
 }
@@ -100,18 +94,13 @@ pub unsafe extern "C" fn reovim_em_extmark_adjust(
     amount: i32,
     amount_after: i32,
     undo: i32,
-    host: *const Host,
 ) {
-    unsafe { extmark_adjust(buf, line1, line2, amount, amount_after, undo, &*host) }
+    unsafe { extmark_adjust(buf, line1, line2, amount, amount_after, undo) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-pub unsafe extern "C" fn reovim_em_extmark_apply_undo(
-    undo_info: UndoObject,
-    undo: bool,
-    host: *const Host,
-) {
-    unsafe { extmark_apply_undo(undo_info, undo, &*host) }
+pub unsafe extern "C" fn reovim_em_extmark_apply_undo(undo_info: UndoObject, undo: bool) {
+    unsafe { extmark_apply_undo(undo_info, undo) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -124,24 +113,18 @@ pub unsafe extern "C" fn reovim_em_extmark_splice_delete(
     uvp: *mut NativeVec<UndoObject>,
     only_copy: bool,
     op: i32,
-    host: *const Host,
 ) {
-    unsafe { extmark_splice_delete(buf, l_row, l_col, u_row, u_col, uvp, only_copy, op, &*host) }
+    unsafe { extmark_splice_delete(buf, l_row, l_col, u_row, u_col, uvp, only_copy, op) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-pub unsafe extern "C" fn reovim_em_extmark_free_all(buf: *mut c_void, host: *const Host) {
-    unsafe { extmark_free_all(buf, &*host) }
+pub unsafe extern "C" fn reovim_em_extmark_free_all(buf: *mut c_void) {
+    unsafe { extmark_free_all(buf) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-pub unsafe extern "C" fn reovim_em_extmark_from_id(
-    buf: *mut c_void,
-    ns_id: u32,
-    id: u32,
-    host: *const Host,
-) -> Pair {
-    unsafe { extmark_from_id(buf, ns_id, id, &*host) }
+pub unsafe extern "C" fn reovim_em_extmark_from_id(buf: *mut c_void, ns_id: u32, id: u32) -> Pair {
+    unsafe { extmark_from_id(buf, ns_id, id) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -150,9 +133,8 @@ pub unsafe extern "C" fn reovim_em_push_mark(
     ns_id: u32,
     type_filter: i32,
     mark: Pair,
-    host: *const Host,
 ) {
-    unsafe { push_mark(array, ns_id, type_filter, mark, &*host) }
+    unsafe { push_mark(array, ns_id, type_filter, mark) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -166,7 +148,6 @@ pub unsafe extern "C" fn reovim_em_extmark_get(
     amount: i64,
     type_filter: i32,
     overlap: bool,
-    host: *const Host,
 ) -> NativeVec<Pair> {
     unsafe {
         extmark_get(
@@ -180,7 +161,6 @@ pub unsafe extern "C" fn reovim_em_extmark_get(
             type_filter,
             overlap,
             false,
-            &*host,
         )
     }
 }
@@ -193,9 +173,8 @@ pub unsafe extern "C" fn reovim_em_extmark_clear(
     l_col: i32,
     u_row: i32,
     u_col: i32,
-    host: *const Host,
 ) -> bool {
-    unsafe { extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col, &*host) }
+    unsafe { extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -204,19 +183,13 @@ pub unsafe extern "C" fn reovim_em_extmark_del(
     itr: *mut Iter,
     key: Key,
     restore: bool,
-    host: *const Host,
 ) {
-    unsafe { extmark_del(buf, itr, key, restore, &*host) }
+    unsafe { extmark_del(buf, itr, key, restore) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-pub unsafe extern "C" fn reovim_em_extmark_del_id(
-    buf: *mut c_void,
-    ns_id: u32,
-    id: u32,
-    host: *const Host,
-) -> bool {
-    unsafe { extmark_del_id(buf, ns_id, id, &*host) }
+pub unsafe extern "C" fn reovim_em_extmark_del_id(buf: *mut c_void, ns_id: u32, id: u32) -> bool {
+    unsafe { extmark_del_id(buf, ns_id, id) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -226,9 +199,8 @@ pub unsafe extern "C" fn reovim_em_extmark_setraw(
     row: i32,
     col: i32,
     invalid: bool,
-    host: *const Host,
 ) {
-    unsafe { extmark_setraw(buf, mark, row, col, invalid, &*host) }
+    unsafe { extmark_setraw(buf, mark, row, col, invalid) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
@@ -247,7 +219,6 @@ pub unsafe extern "C" fn reovim_em_extmark_set(
     no_undo: bool,
     invalidate: bool,
     err: *mut c_void,
-    host: *const Host,
 ) {
     unsafe {
         extmark_set(
@@ -265,7 +236,6 @@ pub unsafe extern "C" fn reovim_em_extmark_set(
             no_undo,
             invalidate,
             err,
-            &*host,
         )
     }
 }

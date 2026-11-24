@@ -102,7 +102,7 @@ pub(super) unsafe extern "C" fn reovim_insert_line_width(s: *mut u8) -> i32 {
 
 /// `check_timestamps(focus)`, through the message host's pointer to the same C function.
 pub(super) unsafe extern "C" fn reovim_insert_timestamps(focus: i32) -> i32 {
-    unsafe { ((*message_core()).check_timestamps)(focus) }
+    unsafe { crate::fileio::retired::c_check_timestamps(focus) }
 }
 
 #[repr(transparent)]
@@ -117,10 +117,6 @@ pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
     NativeCallback(reovim_insert_line_width as *const ()),
     NativeCallback(reovim_insert_timestamps as *const ()),
 ];
-
-fn message_core() -> *const crate::message::Host {
-    crate::ui::retired::message_core_host()
-}
 
 // Globals another host already exposes; the collapsed host fields above read these.
 pub(super) unsafe fn arrow_used() -> *mut bool {

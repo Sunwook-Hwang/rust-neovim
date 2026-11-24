@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     allocation, decoration, decoration_lifecycle,
-    decoration_retired::reovim_decoration_lifecycle_host,
+    decoration_retired::reovim_decoration_host,
     garray::GArray,
     input::os,
     options,
@@ -62,9 +62,9 @@ unsafe fn can_syntax(w: *mut c_void, n: i32, col: i32) -> bool {
 }
 unsafe fn decor_column(w: *mut c_void, n: i32, previous: *mut i32, col: i32) -> i32 {
     unsafe {
-        let life = &reovim_decoration_lifecycle_host;
-        let dh = life.decoration;
-        let state = life.state;
+        let dh = &raw const reovim_decoration_host;
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<decoration::DecorState>();
         if *previous != n {
             decoration::reovim_decor_redraw_reset(w, state, dh);
             decoration::reovim_decor_providers_invoke_spell(
@@ -167,7 +167,8 @@ unsafe fn move_to(
         let mut wrapped = false;
         let mut n = (*cursor(w)).line;
         let mut decor_line = -1;
-        let state = reovim_decoration_lifecycle_host.state;
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<decoration::DecorState>();
         let saved = ptr::read(state);
         ptr::write(state, mem::zeroed());
         let result = 'search: {
@@ -323,10 +324,7 @@ unsafe fn move_to(
             }
             0
         };
-        decoration_lifecycle::reovim_decor_state_free(
-            state,
-            &raw const reovim_decoration_lifecycle_host,
-        );
+        decoration_lifecycle::reovim_decor_state_free(state);
         ptr::write(state, saved);
         allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
         result

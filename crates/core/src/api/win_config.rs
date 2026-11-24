@@ -177,14 +177,14 @@ unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
     unsafe {
         let g = &*(&raw const reovim_grid_host).cast::<GridHost>();
         let o = &*g.options;
-        let widths = (o.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             s,
             len,
             bounded,
             &widths,
             o.unicode_property,
-            (*g.regex).grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *g.arabic != 0 && *g.bidi == 0,
         ) as i32
     }
@@ -1015,12 +1015,7 @@ unsafe fn get_config(id: i32, a: *mut Arena, e: *mut Error) -> Options {
                 for (i, &hl_id) in cfg.border_hl_ids.iter().enumerate() {
                     let s =
                         helpers::reovim_api_cstrn_as_string((*c).border_chars[i].as_mut_ptr(), 32);
-                    let groups =
-                        (*(&raw const crate::api::extmark::reovim_decoration_lifecycle_host)
-                            .cast::<crate::decoration_lifecycle::Host>())
-                        .groups;
-                    let name =
-                        crate::highlight_group::boundary::reovim_group_syn_id2name(hl_id, groups);
+                    let name = crate::highlight_group::boundary::reovim_group_syn_id2name(hl_id);
                     let object = if *name != 0 {
                         let mut pair = helpers::reovim_api_arena_array(
                             &raw const crate::api::helpers::reovim_api_helpers_host,

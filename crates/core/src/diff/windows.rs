@@ -40,10 +40,6 @@ pub(super) struct SavedOptions {
 }
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 
-pub(super) unsafe fn option_string_host() -> *const strings::StringHost {
-    crate::host_tables::option_string()
-}
-
 const FOLLOW_WRAP: i32 = 0x800;
 
 unsafe fn copy_text(source: *const u8) -> *mut u8 {
@@ -51,7 +47,7 @@ unsafe fn copy_text(source: *const u8) -> *mut u8 {
 }
 
 unsafe fn release(text: *mut u8) {
-    unsafe { strings::reovim_free_string_option(text, crate::host_tables::option_string()) }
+    unsafe { strings::reovim_free_string_option(text) }
 }
 
 unsafe fn horizontal_scroll(enable: bool) {

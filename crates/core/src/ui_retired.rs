@@ -290,7 +290,6 @@ pub static reovim_ui_host: UiHost = UiHost {
     clients: (&raw mut uis).cast(),
     count: &raw mut ui_count,
     extensions: (&raw mut ui_ext).cast(),
-    options: ui_call_option_set,
     lua_runtime: &raw const reovim_lua_runtime_host,
     messages: &raw const reovim_message_core_host,
 };

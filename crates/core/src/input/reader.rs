@@ -605,10 +605,9 @@ impl ReaderHost {
     #[inline]
     pub(crate) unsafe fn command_active(&self) -> bool {
         unsafe {
-            let m = crate::input::input_hf::messages();
             {
                 let line = crate::completion::boundary::reovim_get_cmdline_info(
-                    (*(*(*m).screen).popup).command,
+                    &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
                 );
                 !(*(line
                     .cast::<u8>()

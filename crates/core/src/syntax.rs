@@ -2475,9 +2475,7 @@ use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_filename_h
 use crate::decoration_provider::reovim_message_core_host;
 use crate::fold::retired::{reovim_fold_host, reovim_fold_mutation_host};
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
-use crate::highlight_group::retired::{
-    reovim_highlight_group_boundary_host, reovim_highlight_group_host,
-};
+use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::input::os::retired::reovim_os_input_host;
 use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
 use crate::screen::retired::reovim_screen_host;
@@ -2602,27 +2600,13 @@ unsafe extern "C" fn reovim_syntax_find_comment(ind_maxcomment: i32) -> *mut c_v
     unsafe { crate::value::cindent::retired::native_find_start_comment(ind_maxcomment).cast() }
 }
 unsafe extern "C" fn reovim_syntax_group_name(id: i32) -> *mut u8 {
-    unsafe {
-        crate::highlight_group::boundary::reovim_group_highlight_group_name(
-            id,
-            &raw const reovim_highlight_group_boundary_host,
-        )
-    }
+    unsafe { crate::highlight_group::boundary::reovim_group_highlight_group_name(id) }
 }
 unsafe extern "C" fn reovim_syntax_group_count() -> i32 {
-    unsafe {
-        crate::highlight_group::boundary::reovim_group_highlight_num_groups(
-            &raw const reovim_highlight_group_boundary_host,
-        )
-    }
+    unsafe { crate::highlight_group::boundary::reovim_group_highlight_num_groups() }
 }
 unsafe extern "C" fn reovim_syntax_group_link(id: i32) -> i32 {
-    unsafe {
-        crate::highlight_group::boundary::reovim_group_highlight_link_id(
-            id,
-            &raw const reovim_highlight_group_boundary_host,
-        )
-    }
+    unsafe { crate::highlight_group::boundary::reovim_group_highlight_link_id(id) }
 }
 unsafe extern "C" fn reovim_syntax_list_header(
     did_header: bool,

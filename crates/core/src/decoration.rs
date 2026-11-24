@@ -811,8 +811,8 @@ impl DecorationHost {
         (&raw const crate::startup::globals_retired::virt_text_pos_str).cast()
     }
     #[inline(always)]
-    pub(crate) fn groups(&self) -> *const crate::highlight_group::boundary::BoundaryHost {
-        (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host).cast()
+    pub(crate) fn groups(&self) -> *const crate::highlight_group::GroupHost {
+        (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
     }
     #[inline(always)]
     pub(crate) fn grids(&self) -> *const crate::grid::controller::Host {
@@ -827,16 +827,8 @@ impl DecorationHost {
         (&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST).cast()
     }
     #[inline(always)]
-    pub(crate) fn lifecycle(&self) -> *const crate::decoration_lifecycle::Host {
-        &raw const crate::decoration_retired::reovim_decoration_lifecycle_host
-    }
-    #[inline(always)]
     pub(crate) fn signs(&self) -> *const crate::signs::Host {
         (&raw const crate::signs::retired::reovim_sign_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn extmarks(&self) -> *const crate::extmark::Host {
-        (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0).cast()
     }
 }
 const INVALID_DECOR: u32 = u32::MAX;
@@ -1027,11 +1019,8 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
                 if chunk.highlight > 0 {
                     *attr = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                         *attr,
-                        crate::highlight_group::boundary::reovim_group_syn_id2attr(
-                            chunk.highlight,
-                            h.groups(),
-                        ),
-                        (*(*h.groups()).groups).core,
+                        crate::highlight_group::boundary::reovim_group_syn_id2attr(chunk.highlight),
+                        (*h.groups()).core,
                     );
                 }
             }
@@ -1684,10 +1673,8 @@ unsafe fn add_sign(
         };
         if (*sh).highlight != 0 || !(*sh).url.is_null() || (*sh).flags & (64 | 16 | 32) != 0 {
             if (*sh).highlight != 0 {
-                range.attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(
-                    (*sh).highlight,
-                    h.groups(),
-                );
+                range.attr =
+                    crate::highlight_group::boundary::reovim_group_syn_id2attr((*sh).highlight);
             }
             insert_range(h, state, &mut range);
         }
@@ -2170,7 +2157,7 @@ unsafe fn redraw_col(
                     attr = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                         attr,
                         (*range).attr,
-                        (*(*h.groups()).groups).core,
+                        (*h.groups()).core,
                     );
                 }
                 if (*range).kind == 0 && (*range).data.sign.flags & 64 != 0 {
@@ -2193,7 +2180,7 @@ unsafe fn redraw_col(
                         attr = crate::highlight::core::abi::reovim_hlcore_hl_add_url(
                             attr,
                             sh.url,
-                            (*(*h.groups()).groups).core,
+                            (*h.groups()).core,
                         );
                     }
                 }
@@ -2281,7 +2268,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
                 *attr = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                     *attr,
                     (*range).attr,
-                    (*(*h.groups()).groups).core,
+                    (*h.groups()).core,
                 );
             }
         }
@@ -2766,10 +2753,9 @@ pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
     start: MarkPos,
     end: MarkPos,
     offset: i32,
-    host: *const DecorationHost,
+    _host: *const DecorationHost,
 ) {
     unsafe {
-        let h = &*host;
         let mut hl_start = 0;
         let mut hl_end = 0;
         for line in start.row..=end.row {
@@ -2815,7 +2801,6 @@ pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
                 true,
                 false,
                 ptr::null_mut(),
-                h.extmarks(),
             );
         }
     }
@@ -2870,11 +2855,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 h,
                 dict,
                 c"hl_group",
-                crate::decoration_lifecycle::reovim_hl_group_name(
-                    hl.highlight,
-                    highlight_name,
-                    h.lifecycle(),
-                ),
+                crate::decoration_lifecycle::reovim_hl_group_name(hl.highlight, highlight_name),
             );
             put(h, dict, c"hl_eol", boolean(hl.flags & 2 != 0));
             priority = hl.priority as i32;
@@ -3020,11 +3001,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                         h,
                         dict,
                         name,
-                        crate::decoration_lifecycle::reovim_hl_group_name(
-                            value,
-                            highlight_name,
-                            h.lifecycle(),
-                        ),
+                        crate::decoration_lifecycle::reovim_hl_group_name(value, highlight_name),
                     );
                 }
             }

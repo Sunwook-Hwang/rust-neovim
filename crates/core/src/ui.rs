@@ -45,9 +45,6 @@ pub struct UiHost {
     pub clients: *mut *mut RemoteUi,
     pub count: *mut usize,
     pub extensions: *mut bool,
-    // Kept: the `message.rs` unit-test fixture installs its own callback here, and
-    // `options/direct.rs` calls through it.
-    pub options: unsafe extern "C" fn(ApiString, ApiObject),
     pub lua_runtime: *const crate::lua::converter::executor::RuntimeHost,
     pub messages: *const crate::message::Host,
 }
@@ -164,7 +161,7 @@ unsafe fn refresh(h: &UiHost) {
         if had_messages != *h.extensions.add(4) {
             if *(&raw const crate::startup::globals_retired::ui_refresh_cmdheight).cast::<bool>() {
                 crate::options::reovim_set_option_value(
-                    (*(*(*h.messages).options).table).command_height_index,
+                    crate::options::lifecycle::COMMAND_HEIGHT_INDEX,
                     crate::options::OptionValue {
                         kind: 1,
                         data: crate::options::OptionData {
@@ -462,13 +459,13 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         let mut sent = false;
         if (*ui).extensions[7] {
             sent = crate::highlight::core::abi::reovim_hlcore_highlight_use_hlstate(
-                (*(*(*h.messages).groups).groups).core,
+                (*(*h.messages).groups).core,
             );
         }
         if !sent {
             crate::highlight::core::abi::reovim_hlcore_ui_send_all_hls(
                 ui.cast(),
-                (*(*(*h.messages).groups).groups).core,
+                (*(*h.messages).groups).core,
             );
         }
         refresh(h);
@@ -1158,7 +1155,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, clients),
         core::mem::offset_of!(UiHost, count),
         core::mem::offset_of!(UiHost, extensions),
-        core::mem::offset_of!(UiHost, options),
         core::mem::offset_of!(UiHost, lua_runtime),
         core::mem::offset_of!(UiHost, messages),
     ];

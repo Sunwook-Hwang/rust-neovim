@@ -39,17 +39,13 @@ pub struct Host {
     pub exmode: *const bool,
     pub default: *mut Grid,
     pub allocation: *const crate::allocation::AllocationHost,
-    pub scroll: unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64),
     pub arabic: *const i32,
     pub bidi: *const i32,
     pub options: *const crate::options::OptionHost,
-    pub regex: *const crate::regex::RegexHost,
-    pub arabic_host: *const crate::regex::ArabicHost,
     pub last_handle: *mut i32,
     pub highlight: *const crate::highlight::core::Host,
     pub windows: *const crate::value::window::WindowHost,
     pub resizing: *const bool,
-    pub resize: unsafe extern "C" fn(i64, i64, i64),
 
     pub message_grid: *mut Grid,
     pub default_hl: *mut *mut i32,
@@ -451,7 +447,7 @@ unsafe fn scroll_lines(
     col: i32,
     width: i32,
     insert: bool,
-    h: &Host,
+    _h: &Host,
 ) {
     unsafe {
         if count <= 0 {
@@ -493,7 +489,7 @@ unsafe fn scroll_lines(
             }
         }
         if !(*g).throttled {
-            (h.scroll)(
+            crate::ui::retired::ui_call_grid_scroll(
                 (*g).handle as i64,
                 row as i64,
                 end as i64,
@@ -770,7 +766,7 @@ pub(crate) unsafe fn schar_cells(sc: u32, h: &Host) -> i32 {
             return 1;
         }
         let o = &*h.options;
-        let w = (o.unicode_width_options)();
+        let w = crate::value::mbyte::retired::reovim_width_options();
         glyph_with(sc, h, |p| {
             crate::unicode::reovim_unicode_ptr2cells(p, &w, o.unicode_property)
         })
@@ -786,12 +782,11 @@ unsafe fn grid_assign_handle(g: *mut Grid, h: &Host) {
 }
 unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &Host) -> i32 {
     unsafe {
-        let r = &*h.regex;
         crate::grapheme::reovim_cluster_len(
             p,
             len,
             bounded,
-            r.grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *h.arabic != 0 && *h.bidi == 0,
         )
     }
@@ -814,7 +809,6 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
                 blen = cluster(p, 0, false, h);
             }
             let mut first = 0;
-            let r = &*h.regex;
             let mut glyph = crate::render::ptrlen2schar(
                 p,
                 blen,
@@ -825,14 +819,14 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
                         a,
                         b,
                         state,
-                        r.grapheme_break,
+                        crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                         *h.arabic != 0 && *h.bidi == 0,
                     )
                 },
                 |p, n| schar_from_buf(p, n, h),
             );
             let o = &*h.options;
-            let w = (o.unicode_width_options)();
+            let w = crate::value::mbyte::retired::reovim_width_options();
             let mut cells =
                 crate::unicode::reovim_unicode_ptr2cells_len(p, blen, &w, o.unicode_property);
             if cells > 2 || glyph == 0 {
@@ -899,7 +893,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &Host) {
                     next,
                     next1,
                     previous,
-                    h.arabic_host,
+                    &raw const crate::regex::REOVIM_ARABIC_HOST.0,
                 );
                 if new0 != c0 || new1 != c1 {
                     let mut old = [0; 32];
@@ -984,7 +978,11 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
             (*v).col = *field::<i32>(w, crate::value::window::WIN_COL) + *field::<i32>(w, o[10]);
         }
         if (*h.resizing || resized) && want {
-            (h.resize)((*g).handle as i64, (*g).cols as i64, (*g).rows as i64);
+            crate::ui::retired::ui_call_grid_resize(
+                (*g).handle as i64,
+                (*g).cols as i64,
+                (*g).rows as i64,
+            );
             crate::ui::reovim_ui_check_cursor_grid((*g).handle, h.ui);
         }
     }
@@ -1026,14 +1024,14 @@ unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &Host) -> i
 unsafe fn string_cells(p: *const u8, h: &Host) -> i32 {
     unsafe {
         let o = &*h.options;
-        let w = (o.unicode_width_options)();
+        let w = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
             0,
             false,
             &w,
             o.unicode_property,
-            (*h.regex).grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *h.arabic != 0 && *h.bidi == 0,
         ) as i32
     }
@@ -1078,7 +1076,7 @@ unsafe fn grid_draw_bordertext(
                 }
                 let o = &*h.options;
                 while *text != 0 && overflow > 0 {
-                    let w = (o.unicode_width_options)();
+                    let w = crate::value::mbyte::retired::reovim_width_options();
                     overflow -=
                         crate::unicode::reovim_unicode_ptr2cells(text, &w, o.unicode_property);
                     text = text.add(cluster(text, 0, false, h) as usize);

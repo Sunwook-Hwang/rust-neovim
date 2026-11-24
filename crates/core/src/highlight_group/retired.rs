@@ -7,7 +7,7 @@
 use super::{
     ColorName, GroupHost,
     boundary::{
-        BoundaryHost, reovim_group_get_highlight_name, reovim_group_highlight_exists,
+        reovim_group_get_highlight_name, reovim_group_highlight_exists,
         reovim_group_highlight_group_name, reovim_group_highlight_link_id,
         reovim_group_highlight_num_groups, reovim_group_syn_get_final_id, reovim_group_syn_id2attr,
         reovim_group_syn_id2name, reovim_group_syn_init_cmdline_highlight,
@@ -3818,7 +3818,6 @@ unsafe extern "C" fn reovim_highlight_group_event(name: ApiString, attribute: i3
 
 // SAFETY: both host tables are immutable and their pointers name process-lifetime objects.
 unsafe impl Sync for GroupHost {}
-unsafe impl Sync for BoundaryHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_highlight_group_host: GroupHost = GroupHost {
@@ -4157,44 +4156,34 @@ impl GroupHost {
     }
 }
 
-pub static reovim_highlight_group_boundary_host: BoundaryHost = BoundaryHost {
-    groups: &raw const reovim_highlight_group_host,
-};
-
 // All 31 non-static C entry points of `highlight_group.c`.
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_num_groups() -> i32 {
-    unsafe { reovim_group_highlight_num_groups(&raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_highlight_num_groups() }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_group_name(id: i32) -> *mut u8 {
-    unsafe {
-        reovim_group_highlight_group_name(id, &raw const reovim_highlight_group_boundary_host)
-    }
+    unsafe { reovim_group_highlight_group_name(id) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_link_id(id: i32) -> i32 {
-    unsafe { reovim_group_highlight_link_id(id, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_highlight_link_id(id) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_init_cmdline_highlight(reset: bool, init: bool) {
     unsafe {
-        reovim_group_syn_init_cmdline_highlight(
-            reset,
-            init,
-            &raw const reovim_highlight_group_boundary_host,
-        );
+        reovim_group_syn_init_cmdline_highlight(reset, init);
     }
 }
 
@@ -4292,7 +4281,7 @@ pub unsafe extern "C" fn syn_list_header(
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_name2id(name: *const u8) -> i32 {
-    unsafe { reovim_group_syn_name2id(name, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_syn_name2id(name) }
 }
 
 /// # Safety
@@ -4305,21 +4294,21 @@ pub unsafe extern "C" fn syn_name2id_len(name: *const u8, len: usize) -> i32 {
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_name2attr(name: *const u8) -> i32 {
-    unsafe { reovim_group_syn_name2attr(name, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_syn_name2attr(name) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_exists(name: *const u8) -> i32 {
-    unsafe { reovim_group_highlight_exists(name, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_highlight_exists(name) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_id2name(id: i32) -> *mut u8 {
-    unsafe { reovim_group_syn_id2name(id, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_syn_id2name(id) }
 }
 
 /// # Safety
@@ -4332,7 +4321,7 @@ pub unsafe extern "C" fn syn_check_group(name: *const u8, len: usize) -> i32 {
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_id2attr(hl_id: i32) -> i32 {
-    unsafe { reovim_group_syn_id2attr(hl_id, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_syn_id2attr(hl_id) }
 }
 
 /// # Safety
@@ -4352,7 +4341,7 @@ pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut b
 /// Arguments satisfy the C `highlight_group.c` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_get_final_id(hl_id: i32) -> i32 {
-    unsafe { reovim_group_syn_get_final_id(hl_id, &raw const reovim_highlight_group_boundary_host) }
+    unsafe { reovim_group_syn_get_final_id(hl_id) }
 }
 
 /// # Safety
@@ -4384,9 +4373,7 @@ pub unsafe extern "C" fn set_context_in_highlight_cmd(xp: *mut u8, arg: *const u
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe {
-        reovim_group_get_highlight_name(xp, idx, &raw const reovim_highlight_group_boundary_host)
-    }
+    unsafe { reovim_group_get_highlight_name(xp, idx) }
 }
 
 /// # Safety

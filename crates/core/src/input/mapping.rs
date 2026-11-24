@@ -1352,7 +1352,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
     let mut array=GArray {len:0,maxlen:0,itemsize:if fuzzy {core::mem::size_of::<FuzzyString>()} else {core::mem::size_of::<*mut u8>()} as i32,growsize:3,data:ptr::null_mut()};
     let score=|text:*mut u8| {
         if fuzzy {options.fuzzy_string_match(text,pattern)}
-        else if crate::regex::reovim_vim_regexec_string(expression,text,0,false,options.regex) {0}
+        else if crate::regex::reovim_vim_regexec_string(expression,text,0,false,&raw const crate::regex::reovim_regex_host) {0}
         else {i32::MIN}
     };
     let mut append=|text:*mut u8,score:i32| {

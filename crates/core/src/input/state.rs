@@ -76,10 +76,7 @@ impl StateHost {
     }
     #[inline]
     pub(crate) unsafe fn virtual_flags(&self, window: *mut c_void) -> u32 {
-        unsafe {
-            let m = crate::input::input_hf::messages();
-            crate::options::lifecycle::reovim_get_ve_flags(window, (*(*m).options).table)
-        }
+        unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
     }
     #[inline]
     pub(crate) unsafe fn log_key(&self, key: i32) {
@@ -110,10 +107,9 @@ impl StateHost {
     #[inline]
     pub(crate) unsafe fn command_one_key(&self) -> bool {
         unsafe {
-            let m = crate::input::input_hf::messages();
             {
                 let line = crate::completion::boundary::reovim_get_cmdline_info(
-                    (*(*(*m).screen).popup).command,
+                    &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
                 );
                 *(line
                     .cast::<u8>()
@@ -125,8 +121,9 @@ impl StateHost {
     #[inline]
     pub(crate) unsafe fn command_overstrike(&self) -> bool {
         unsafe {
-            let m = crate::input::input_hf::messages();
-            crate::completion::boundary::reovim_cmdline_overstrike((*(*(*m).screen).popup).command)
+            crate::completion::boundary::reovim_cmdline_overstrike(
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
+            )
         }
     }
 }

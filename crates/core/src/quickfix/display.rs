@@ -190,10 +190,8 @@ unsafe fn list(e: *mut Exarg) {
             .into_iter()
             .enumerate()
         {
-            let id = crate::highlight_group::boundary::reovim_group_syn_name2id(
-                name.as_ptr().cast(),
-                (*messages()).groups,
-            );
+            let id =
+                crate::highlight_group::boundary::reovim_group_syn_name2id(name.as_ptr().cast());
             *highlights[i] = if id == 0 {
                 FALLBACK[usize::from(i == 2)]
             } else {

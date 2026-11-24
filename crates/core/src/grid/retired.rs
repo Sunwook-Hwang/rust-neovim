@@ -20,7 +20,6 @@ use core::{
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
 use crate::highlight::core::retired::reovim_highlight_core_host;
-use crate::ui::retired::{ui_call_grid_resize, ui_call_grid_scroll};
 
 /// `DEFAULT_GRID_HANDLE`.
 const DEFAULT_GRID_HANDLE: i32 = 1;
@@ -119,19 +118,15 @@ pub static reovim_grid_host: Host = Host {
     exmode: (&raw const globals_retired::exmode_active).cast(),
     default: (&raw mut globals_retired::default_grid).cast(),
     allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    scroll: ui_call_grid_scroll,
     arabic: (&raw const globals_retired::p_arshape).cast(),
     bidi: (&raw const globals_retired::p_tbidi).cast(),
     options:
         (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
             .cast(),
-    regex: &raw const crate::regex::reovim_regex_host,
-    arabic_host: &raw const crate::regex::REOVIM_ARABIC_HOST.0,
     last_handle: &raw mut reovim_grid_last_handle,
     highlight: &raw const reovim_highlight_core_host,
     windows: &raw const crate::value::window::reovim_window_host.0,
     resizing: (&raw const globals_retired::resizing_screen).cast(),
-    resize: ui_call_grid_resize,
     message_grid: (&raw mut globals_retired::msg_grid).cast(),
     default_hl: (&raw mut globals_retired::hl_attr_active).cast(),
     decoration: &raw const crate::decoration_retired::reovim_decoration_host,

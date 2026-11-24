@@ -547,36 +547,40 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_drawn(&self) -> bool {
-        unsafe { crate::popupmenu::reovim_pum_drawn((*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_drawn() }
     }
     #[inline]
     pub(crate) unsafe fn popup_height(&self) -> i32 {
-        unsafe { crate::popupmenu::reovim_pum_get_height((*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_get_height() }
     }
     #[inline]
     pub(crate) unsafe fn popup_clear(&self) {
-        unsafe { crate::popupmenu::reovim_pum_clear((*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_clear() }
     }
     #[inline]
     pub(crate) unsafe fn popup_undisplay(&self, immediate: bool) {
-        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate, (*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate) }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_hide_popup(&self, immediate: bool) {
-        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate, (*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate) }
     }
     #[inline]
     pub(crate) unsafe fn popup_visible(&self) -> bool {
-        unsafe { crate::popupmenu::reovim_pum_visible((*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_visible() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_popup_check_clear(&self) {
-        unsafe { crate::popupmenu::reovim_pum_check_clear((*self.screen).popup) }
+        unsafe { crate::popupmenu::reovim_pum_check_clear() }
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string_match(&self, text: *mut u8, pattern: *const u8) -> i32 {
         unsafe {
-            crate::fuzzy::reovim_fuzzy_match_str(text, pattern, (*(*self.screen).popup).fuzzy)
+            crate::fuzzy::reovim_fuzzy_match_str(
+                text,
+                pattern,
+                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
+            )
         }
     }
     #[inline]
@@ -593,7 +597,7 @@ impl OptionHost {
                 matches,
                 count,
                 functions,
-                (*(*self.screen).popup).fuzzy,
+                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
             )
         }
     }
@@ -602,14 +606,17 @@ impl OptionHost {
         unsafe {
             crate::input::complete::reovim_set_cpt_callbacks(
                 args,
-                (*(*self.screen).popup).completion,
+                &raw const crate::input::complete::retired::reovim_complete_host,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn completion_word_end(&self, ptr: *mut u8) -> *mut u8 {
         unsafe {
-            crate::input::complete::reovim_find_word_end(ptr, (*(*self.screen).popup).completion)
+            crate::input::complete::reovim_find_word_end(
+                ptr,
+                &raw const crate::input::complete::retired::reovim_complete_host,
+            )
         }
     }
     #[inline]
@@ -617,7 +624,7 @@ impl OptionHost {
         unsafe {
             crate::completion::boundary::reovim_cmdline_compl_use_pum(
                 needed,
-                (*(*self.screen).popup).command,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
             )
         }
     }
@@ -625,14 +632,17 @@ impl OptionHost {
     pub(crate) unsafe fn prompt_generation(&self) -> u32 {
         unsafe {
             crate::completion::boundary::reovim_get_cmdline_last_prompt_id(
-                (*(*self.screen).popup).command,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn completion_initialize(&self, xp: *mut c_void) {
         unsafe {
-            crate::completion::boundary::reovim_ExpandInit(xp, (*(*self.screen).popup).command)
+            crate::completion::boundary::reovim_ExpandInit(
+                xp,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
+            )
         }
     }
     #[inline]
@@ -640,7 +650,7 @@ impl OptionHost {
         unsafe {
             crate::completion::boundary::reovim_init_incsearch_state(
                 state,
-                (*(*self.screen).popup).command,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
             )
         }
     }
@@ -649,7 +659,7 @@ impl OptionHost {
         unsafe {
             crate::completion::boundary::reovim_ui_ext_cmdline_hide(
                 abort,
-                (*(*self.screen).popup).command,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
             )
         }
     }
@@ -658,7 +668,7 @@ impl OptionHost {
         unsafe {
             crate::command::settings::reovim_set_no_hlsearch(
                 flag,
-                (*(*self.screen).matches).settings,
+                &raw const crate::command::ex_docmd_retired::reovim_ex_setting_host,
             )
         }
     }
@@ -893,15 +903,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn title_changed(&self) {
-        unsafe { lifecycle::reovim_did_set_title(self.table) }
+        unsafe { lifecycle::reovim_did_set_title() }
     }
     #[inline]
     pub(crate) unsafe fn redraw_titles(&self) {
-        unsafe { lifecycle::reovim_redraw_titles(self.table) }
+        unsafe { lifecycle::reovim_redraw_titles() }
     }
     #[inline]
     pub(crate) unsafe fn check_blending(&self, window: *mut c_void) {
-        unsafe { lifecycle::reovim_check_blending(window, self.table) }
+        unsafe { lifecycle::reovim_check_blending(window) }
     }
     #[inline]
     pub(crate) unsafe fn expand_string_generic(
@@ -910,14 +920,7 @@ impl OptionHost {
         count: *mut i32,
         matches: *mut *mut *mut u8,
     ) -> i32 {
-        unsafe {
-            strings::reovim_expand_set_str_generic(
-                args,
-                count,
-                matches,
-                &raw const REOVIM_OPTION_STRING_HOST.0,
-            )
-        }
+        unsafe { strings::reovim_expand_set_str_generic(args, count, matches) }
     }
     #[inline]
     pub(crate) unsafe fn canon_encoding(&self, enc: *mut u8) -> *mut u8 {
@@ -1799,17 +1802,7 @@ impl OptionHost {
         ur: i32,
         uc: i32,
     ) -> bool {
-        unsafe {
-            crate::extmark::abi::reovim_em_extmark_clear(
-                buf,
-                ns,
-                lr,
-                lc,
-                ur,
-                uc,
-                (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0),
-            )
-        }
+        unsafe { crate::extmark::abi::reovim_em_extmark_clear(buf, ns, lr, lc, ur, uc) }
     }
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
@@ -2102,7 +2095,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn ui_option_set(&self, name: OptionString, value: ApiObject) {
         unsafe {
-            ((*crate::host_tables::ui()).options)(
+            crate::ui::retired::ui_call_option_set(
                 ApiString {
                     data: name.data,
                     size: name.size,

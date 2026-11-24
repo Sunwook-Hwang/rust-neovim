@@ -27,7 +27,7 @@ pub struct Host {
     pub visual: *const bool,
     pub selection: *const *mut u8,
     pub text: *const crate::value::expression::text::TextHost,
-    pub groups: *const crate::highlight_group::boundary::BoundaryHost,
+    pub groups: *const crate::highlight_group::GroupHost,
     pub commandline: *const crate::completion::boundary::BoundaryHost,
     pub ui: *const crate::ui::UiHost,
     pub decorations: *const crate::decoration::DecorationHost,
@@ -181,7 +181,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                 first = crate::highlight_group::reovim_syn_check_group(
                                     p,
                                     slash.offset_from(p) as usize,
-                                    (*h.groups).groups,
+                                    h.groups,
                                 );
                                 p = slash.add(1);
                             }
@@ -189,7 +189,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                 let id = crate::highlight_group::reovim_syn_check_group(
                                     p,
                                     end.offset_from(p) as usize,
-                                    (*h.groups).groups,
+                                    h.groups,
                                 );
                                 (*h.table.add(idx)).id = id;
                                 (*h.table.add(idx)).language_id = id;
@@ -296,7 +296,7 @@ unsafe fn styles(h: &Host, arena: *mut c_void) -> ApiArray {
                     let attr = if id == 0 {
                         0
                     } else {
-                        crate::highlight_group::boundary::reovim_group_syn_id2attr(id, h.groups)
+                        crate::highlight_group::boundary::reovim_group_syn_id2attr(id)
                     };
                     put(&mut d, key, number(attr));
                 }

@@ -265,8 +265,7 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
         let pos = cursor(h);
         let top = || load::<i32>(w, crate::value::window::WIN_TOPLINE);
         let bottom = || load::<i32>(w, crate::value::window::WIN_BOTLINE);
-        let concealed =
-            || crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*v.screen).lifecycle);
+        let concealed = || crate::decoration_lifecycle::reovim_win_lines_concealed(w);
         let hidden =
             |row| crate::decoration::reovim_decor_conceal_line(w, row, true, (*v.text).decorations);
         let fold = |n, a, b| {

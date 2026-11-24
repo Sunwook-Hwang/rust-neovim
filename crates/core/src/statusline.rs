@@ -275,7 +275,7 @@ unsafe fn duplicate_bytes(text: *const u8, length: usize, h: &StatusHost) -> *mu
 unsafe fn text_width(text: *const u8, limit: i32, h: &StatusHost) -> i32 {
     unsafe {
         let o = &*(*h.messages()).options;
-        let widths = (o.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::text::reovim_text_screen_size(
             text,
             limit,
@@ -292,7 +292,7 @@ pub(crate) unsafe fn string_width(text: *const u8, h: &StatusHost) -> i32 {
 pub(crate) unsafe fn cluster_cells(text: *const u8, h: &StatusHost) -> i32 {
     unsafe {
         let o = &*(*h.messages()).options;
-        let widths = (o.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_unicode_ptr2cells(text, &widths, o.unicode_property)
     }
 }
@@ -683,7 +683,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         if (*records).user_highlight == 0 {
             current_attribute = attribute; current_group = group;
         } else if (*records).user_highlight < 0 {
-            let new = crate::highlight_group::boundary::reovim_group_syn_id2attr(-(*records).user_highlight, (*h.messages()).groups);
+            let new = crate::highlight_group::boundary::reovim_group_syn_id2attr(-(*records).user_highlight);
             current_attribute = if (*records).item == b'$' as i32 { crate::highlight::core::hl_combine_attr(current_attribute, new, &*(*(*h.screen()).highlights).core) } else { new };
             current_group = -(*records).user_highlight;
         } else {

@@ -128,8 +128,7 @@ unsafe impl Sync for Host {}
 pub static reovim_highlight_core_host: Host = Host {
     allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
     arrays: (&raw const crate::profile_retired::reovim_array_host).cast(),
-    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
-        .cast(),
+    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
     providers: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast(),
     entries: &raw mut attr_entries,
     combine: &raw mut combine_attr_entries,

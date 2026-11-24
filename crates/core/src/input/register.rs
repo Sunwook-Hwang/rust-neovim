@@ -206,12 +206,11 @@ impl RegisterHost {
         _do_concat: bool,
     ) -> *mut u8 {
         unsafe {
-            let m = crate::input::input_hf::messages();
             crate::completion::boundary::reovim_getcmdline(
                 first,
                 count,
                 indent,
-                (*(*(*m).screen).popup).command,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
             )
         }
     }
@@ -233,7 +232,7 @@ impl RegisterHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             let o = &*(*m).options;
-            let widths = (o.unicode_width_options)();
+            let widths = crate::value::mbyte::retired::reovim_width_options();
             crate::unicode::reovim_string_cells(
                 text,
                 size,
@@ -267,7 +266,7 @@ impl RegisterHost {
                 return 1;
             }
             let o = &*(*m).options;
-            let widths = (o.unicode_width_options)();
+            let widths = crate::value::mbyte::retired::reovim_width_options();
             crate::unicode::reovim_unicode_ptr2cells_len(text, size, &widths, o.unicode_property)
         }
     }
@@ -451,7 +450,7 @@ impl RegisterHost {
                 i32::from(*(*(*m).text).chartab.add(*text as usize) & 7)
             } else {
                 let o = &*(*m).options;
-                let widths = (o.unicode_width_options)();
+                let widths = crate::value::mbyte::retired::reovim_width_options();
                 crate::unicode::reovim_unicode_ptr2cells(text, &widths, o.unicode_property)
             }
         }

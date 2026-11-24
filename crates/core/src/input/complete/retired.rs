@@ -36,13 +36,11 @@ use super::{
     },
 };
 use crate::cursor::retired::reovim_cursor_host;
-use crate::extmark::native::REOVIM_EXTMARK_HOST as reovim_extmark_host;
 use crate::fileio::retired::c_vim_fgets as vim_fgets;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::input::register::retired::reovim_register_host;
 use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
-use crate::popupmenu::retired::reovim_pum_host;
 use crate::search::patterns::retired::reovim_search_path_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
 use crate::tag::retired::find_tags;
@@ -53,11 +51,9 @@ use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::value::typval_retired::reovim_value_host;
 use crate::{
     decoration::ApiString,
-    extmark::Host as ExtmarkHost,
     input::{HistoryFunctionData, InputHost, buffer::retired::reovim_input_buffer_host},
     lua::converter::executor::RuntimeHost as LuaRuntimeHost,
     options::{OptionHost, OptionSet},
-    popupmenu::Host as PumHost,
     search::patterns::PathHost as SearchPathHost,
     storage::{memline::Host as MemlineHost, undo::codec::Extmark, updates::Vector},
     value::{
@@ -285,10 +281,6 @@ impl CompleteHost {
         &raw const reovim_user_function_host
     }
     #[inline(always)]
-    pub(crate) fn extmark_owner(&self) -> *const crate::extmark::Host {
-        (&raw const reovim_extmark_host).cast::<ExtmarkHost>()
-    }
-    #[inline(always)]
     pub(crate) fn path_owner(&self) -> *const crate::search::patterns::PathHost {
         (&raw const reovim_search_path_host).cast::<SearchPathHost>()
     }
@@ -326,10 +318,6 @@ impl CompleteHost {
     #[inline(always)]
     pub(crate) fn match_reference_capacity(&self) -> usize {
         81
-    }
-    #[inline(always)]
-    pub(crate) fn popup_owner(&self) -> *const crate::popupmenu::Host {
-        (&raw const reovim_pum_host).cast::<PumHost>()
     }
     #[inline(always)]
     pub(crate) fn memline_owner(&self) -> *const crate::storage::memline::Host {

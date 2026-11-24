@@ -227,7 +227,7 @@ unsafe fn normal_check_stuff_buffer(h: &NormalHost, _s: *mut NormalState) {
         if buffer::reovim_stuff_empty(crate::input::state::state_hf::buffers()) {
             *h.did_timestamps() = false;
             if *(*h.messages()).need_timestamps {
-                ((*h.messages()).check_timestamps)(0);
+                crate::fileio::retired::c_check_timestamps(0);
             }
             if *crate::input::state::state_hf::wait_return() {
                 crate::message::reovim_wait_return(0, h.messages());

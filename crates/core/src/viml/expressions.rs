@@ -100,11 +100,10 @@ pub(crate) unsafe fn reovim_viml_new_node(kind: i32) -> *mut Node {
 /// AST is acyclic, owns all nodes and only string nodes own their data allocation.
 pub(crate) unsafe fn reovim_viml_free_ast(mut ast: Ast) {
     unsafe {
-        let reader = &crate::viml::retired::reovim_viml_reader_host.0;
         let mut storage = MaybeUninit::<Vector<*mut *mut Node, 16>>::uninit();
         let stack = storage.as_mut_ptr();
         initialize(stack);
-        push(stack, ptr::addr_of_mut!(ast.root), reader);
+        push(stack, ptr::addr_of_mut!(ast.root));
         while (*stack).size != 0 {
             let current = *(*stack).items.add((*stack).size - 1);
             if false {
@@ -131,9 +130,9 @@ pub(crate) unsafe fn reovim_viml_free_ast(mut ast: Ast) {
                         (*child).next.is_null() || (*(*child).next).next.is_null()
                     });
                 }
-                push(stack, ptr::addr_of_mut!((*(*current)).children), reader);
+                push(stack, ptr::addr_of_mut!((*(*current)).children));
             } else if !(*(*current)).next.is_null() {
-                push(stack, ptr::addr_of_mut!((*(*current)).next), reader);
+                push(stack, ptr::addr_of_mut!((*(*current)).next));
             } else {
                 (*stack).size -= 1;
                 if matches!((*(*current)).kind, 26 | 27) {
@@ -143,7 +142,7 @@ pub(crate) unsafe fn reovim_viml_free_ast(mut ast: Ast) {
                 *current = ptr::null_mut();
             }
         }
-        destroy(stack, reader);
+        destroy(stack);
     }
 }
 /// # Safety
@@ -279,7 +278,6 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
     error: *mut Error,
 ) -> bool {
     unsafe {
-        let reader = &crate::viml::retired::reovim_viml_reader_host.0;
         crate::viml::retired::reovim_viml_check((*stack).size != 0);
         let level = if matches!((*operator).kind, 5 | 10) {
             15
@@ -314,8 +312,8 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             *top_link = operator;
             (*operator).children = top;
             crate::viml::retired::reovim_viml_check((*top).next.is_null());
-            push(stack, top_link, reader);
-            push(stack, ptr::addr_of_mut!((*top).next), reader);
+            push(stack, top_link);
+            push(stack, ptr::addr_of_mut!((*top).next));
         } else {
             crate::viml::retired::reovim_viml_check(
                 top_level == level && top_ass == i32::from(b'r'),
@@ -326,13 +324,9 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             (*operator).children = (*(*top).children).next;
             (*(*top).children).next = operator;
             crate::viml::retired::reovim_viml_check((*(*operator).children).next.is_null());
-            push(stack, top_link, reader);
-            push(stack, ptr::addr_of_mut!((*(*top).children).next), reader);
-            push(
-                stack,
-                ptr::addr_of_mut!((*(*operator).children).next),
-                reader,
-            );
+            push(stack, top_link);
+            push(stack, ptr::addr_of_mut!((*(*top).children).next));
+            push(stack, ptr::addr_of_mut!((*(*operator).children).next));
             if (*operator).kind == 21 {
                 reovim_viml_set_error(
                     state,

@@ -7,7 +7,6 @@ pub struct ScrollHost {
     pub win_botfill: usize,
     pub dollar_column: *mut i32,
     pub side_scroll: *const i64,
-    pub options: *const crate::options::lifecycle::LifecycleHost,
     pub expression: *const crate::value::expression::ExpressionHost,
     pub mouse: *const crate::cursor::mouse::Host,
     pub invalid_line_error: *const u8,
@@ -90,7 +89,7 @@ unsafe fn top_offset(h: &Host, w: *mut c_void) -> bool {
         let so = crate::options::reovim_get_scrolloff_value(w, h.options);
         let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
         if i64::from((*position(h, w)).line) < i64::from(top) + so
-            || crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*h.screen).lifecycle)
+            || crate::decoration_lifecycle::reovim_win_lines_concealed(w)
         {
             let mut lo = LineOffset {
                 line: (*position(h, w)).line,
@@ -398,7 +397,7 @@ unsafe fn correct(s: &ScrollHost, w: *mut c_void) {
             >= i64::from(load::<i32>(w, crate::value::window::WIN_TOPLINE)) + above_wanted
             && i64::from(cln)
                 < i64::from(load::<i32>(w, crate::value::window::WIN_BOTLINE)) - below_wanted
-            && !crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*h.screen).lifecycle)
+            && !crate::decoration_lifecycle::reovim_win_lines_concealed(w)
         {
             return;
         }
@@ -656,11 +655,7 @@ unsafe fn up(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool {
         let sms = load::<i32>(w, crate::value::window::WIN_WRAP) != 0
             && load::<i32>(w, super::W_P_SMS) != 0;
         if sms
-            || (byfold
-                && crate::decoration_lifecycle::reovim_win_lines_concealed(
-                    w,
-                    (*h.screen).lifecycle,
-                ))
+            || (byfold && crate::decoration_lifecycle::reovim_win_lines_concealed(w))
             || plines::reovim_win_may_fill(w, h.text)
         {
             let width1 = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - col_off(h, w);
@@ -1383,10 +1378,7 @@ unsafe fn page(
                     + load::<i32>(current(), crate::value::window::WIN_VIEW_HEIGHT)
                     + count
                     > length
-                    || crate::decoration_lifecycle::reovim_win_lines_concealed(
-                        current(),
-                        (*h.screen).lifecycle,
-                    ))
+                    || crate::decoration_lifecycle::reovim_win_lines_concealed(current()))
             {
                 let mut n = correct_topline(
                     h,
@@ -1781,8 +1773,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
             if check_top {
                 let half = (load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) / 2 - 1).max(2);
                 let mut n = 0i64;
-                if crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*h.screen).lifecycle)
-                {
+                if crate::decoration_lifecycle::reovim_win_lines_concealed(w) {
                     let mut line = (*position(h, w)).line;
                     while i64::from(line)
                         < i64::from(load::<i32>(w, crate::value::window::WIN_TOPLINE)) + *so
@@ -1837,10 +1828,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                 if (*position(h, w)).line < load::<i32>(w, crate::value::window::WIN_BOTLINE) {
                     if i64::from((*position(h, w)).line)
                         >= i64::from(load::<i32>(w, crate::value::window::WIN_BOTLINE)) - *so
-                        || crate::decoration_lifecycle::reovim_win_lines_concealed(
-                            w,
-                            (*h.screen).lifecycle,
-                        )
+                        || crate::decoration_lifecycle::reovim_win_lines_concealed(w)
                     {
                         let mut n = load::<i32>(w, super::W_EMPTY_ROWS);
                         let mut lo = LineOffset {
@@ -1874,10 +1862,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                 }
                 if check_bot {
                     let mut n = 0i64;
-                    if crate::decoration_lifecycle::reovim_win_lines_concealed(
-                        w,
-                        (*h.screen).lifecycle,
-                    ) {
+                    if crate::decoration_lifecycle::reovim_win_lines_concealed(w) {
                         let mut line = (*position(h, w)).line;
                         while i64::from(line)
                             >= i64::from(load::<i32>(w, crate::value::window::WIN_BOTLINE)) - *so
@@ -2011,7 +1996,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
                 *field::<i32>(w, crate::value::window::WIN_WROW) += n;
             }
         } else if may_scroll && !load::<bool>(w, super::W_CLINE_FOLDED) {
-            let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(w, s.options);
+            let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(w);
             let left = i64::from(start - load::<i32>(w, crate::value::window::WIN_LEFTCOL)) - siso;
             let right = i64::from(end - load::<i32>(w, crate::value::window::WIN_LEFTCOL))
                 - (i64::from(load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH)) - siso)
@@ -2176,7 +2161,6 @@ pub unsafe extern "C" fn reovim_scroll_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(ScrollHost, win_botfill),
         core::mem::offset_of!(ScrollHost, dollar_column),
         core::mem::offset_of!(ScrollHost, side_scroll),
-        core::mem::offset_of!(ScrollHost, options),
         core::mem::offset_of!(ScrollHost, expression),
         core::mem::offset_of!(ScrollHost, mouse),
         core::mem::offset_of!(ScrollHost, invalid_line_error),

@@ -167,7 +167,7 @@ impl PatternHost {
     ) -> bool {
         unsafe {
             let options = &super::retired::REOVIM_OPTION_HOST.0;
-            let regex = options.regex;
+            let regex = &raw const crate::regex::reovim_regex_host;
             let mut m: Match = core::mem::zeroed();
             m.ic = *options.file_ignore_case != 0;
             m.prog = if prog.is_null() {

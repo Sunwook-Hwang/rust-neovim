@@ -289,10 +289,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat(_host: *const ControllerHost) {
                 *mode |= 32;
             }
         }
-        crate::options::lifecycle::reovim_set_iminsert_global(
-            super::buffer(e).cast(),
-            crate::host_tables::option_lifecycle(),
-        );
+        crate::options::lifecycle::reovim_set_iminsert_global(super::buffer(e).cast());
         show_mode();
         status_buffer();
     }

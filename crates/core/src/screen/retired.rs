@@ -175,11 +175,8 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     edit_submode: (&raw const globals::edit_submode).cast(),
     messages: (&raw const reovim_message_core_host).cast(),
     status: &raw const crate::statusline::retired::reovim_status_host,
-    popup: (&raw const crate::popupmenu::retired::reovim_pum_host).cast(),
     lazyredraw: (&raw const globals::p_lz).cast(),
     do_redraw: (&raw const globals::do_redraw).cast(),
-    lifecycle: &raw const crate::decoration_retired::reovim_decoration_lifecycle_host,
-    matches: &raw const crate::matches::retired::reovim_match_host,
 };
 
 const HOST: *const ScreenHost = &raw const reovim_screen_host;

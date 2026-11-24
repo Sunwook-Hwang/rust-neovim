@@ -3,8 +3,7 @@
 //! object or function as the original C initializer (checked by
 //! `tests/evalrpc_retired_viml_verify.py`).
 #![allow(unused_imports, non_upper_case_globals)]
-use super::{Host, Line, State};
-use crate::value::mbyte::MbyteHost;
+use super::{Line, State};
 use core::ffi::c_void;
 
 // One block for both retired files: the C objects their host initializers named.
@@ -14,25 +13,12 @@ pub(super) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
 }
 
 pub(super) use crate::keycodes::retired::reovim_key_host;
-use crate::value::mbyte::retired::reovim_mbyte_host;
 
 pub(super) use crate::ffi::libc_ext::stderr;
 
 /// `static void reovim_viml_check(bool condition) { assert(condition); }`: the Release
 /// build defines NDEBUG, so the assertion is compiled out.
 pub(crate) unsafe extern "C" fn reovim_viml_check(_condition: bool) {}
-
-#[repr(transparent)]
-pub struct ReaderWrap(pub(crate) Host);
-unsafe impl Sync for ReaderWrap {}
-
-pub static reovim_viml_reader_host: ReaderWrap = ReaderWrap(Host {
-    mbyte: &raw const reovim_mbyte_host,
-});
-
-fn host() -> *const Host {
-    &raw const reovim_viml_reader_host.0
-}
 
 /// # Safety
 /// Cookie points to the caller's live cursor into an array of ParserLine records.
@@ -44,5 +30,5 @@ pub unsafe extern "C" fn parser_simple_get_line(cookie: *mut c_void, ret_pline: 
 /// Parser state was initialized by `viml_parser_init` and is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_parser_destroy(pstate: *mut State) {
-    unsafe { super::reovim_viml_destroy(pstate, host()) }
+    unsafe { super::reovim_viml_destroy(pstate) }
 }

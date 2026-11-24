@@ -5,14 +5,14 @@
 //! (checked by `tests/misc_retired_match_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    Host, Search, builtins, clear_matches, get_prevcol_hl_flag, get_search_match_hl,
-    init_search_hl, prepare_search_hl, prepare_search_hl_line, update_search_hl,
+    Search, builtins, clear_matches, get_prevcol_hl_flag, get_search_match_hl, init_search_hl,
+    prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
 pub(super) use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_ex_setting_host};
 use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::highlight::core::retired::reovim_highlight_core_host;
-pub(super) use crate::highlight_group::retired::reovim_highlight_group_boundary_host;
+pub(super) use crate::highlight_group::retired::reovim_highlight_group_host;
 pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::startup::globals_retired::{
@@ -116,49 +116,41 @@ unsafe impl Sync for Callback {}
 pub static reovim_match_native_callbacks: [Callback; 1] =
     [Callback(reovim_match_folding as *const ())];
 
-// SAFETY: the table is immutable; its pointers name process-lifetime C globals and code.
-unsafe impl Sync for Host {}
-pub static reovim_match_host: Host = Host {
-    settings: (&raw const reovim_ex_setting_host).cast(),
-};
-
-// C entry points of the retired file.
-pub(super) const HOST: &Host = &reovim_match_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `match.c`; same contract as the C function.
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
-entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),clear_matches(wp,HOST));
+entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),clear_matches(wp));
 entry!("init_search_hl",entry_init_search_hl,(wp:*mut c_void,search_hl:*mut Search)->(),
-    init_search_hl(wp,search_hl,HOST));
+    init_search_hl(wp,search_hl));
 entry!("prepare_search_hl",entry_prepare_search_hl,(wp:*mut c_void,search_hl:*mut Search,lnum:i32)->(),
-    prepare_search_hl(wp,search_hl,lnum,HOST));
+    prepare_search_hl(wp,search_hl,lnum));
 entry!("prepare_search_hl_line",entry_prepare_search_hl_line,(wp:*mut c_void,lnum:i32,mincol:i32,
     line:*mut *mut u8,search_hl:*mut Search,search_attr:*mut i32,from_match:*mut bool)->bool,
-    prepare_search_hl_line(wp,lnum,mincol,line,search_hl,search_attr,from_match,HOST));
+    prepare_search_hl_line(wp,lnum,mincol,line,search_hl,search_attr,from_match));
 entry!("update_search_hl",entry_update_search_hl,(wp:*mut c_void,lnum:i32,col:i32,line:*mut *mut u8,
     search_hl:*mut Search,has_match_conc:*mut i32,match_conc:*mut i32,lcs_eol_todo:bool,
     on_last_col:*mut bool,from_match:*mut bool)->i32,
     update_search_hl(wp,lnum,col,line,search_hl,has_match_conc,match_conc,lcs_eol_todo,on_last_col,
-        from_match,HOST));
+        from_match));
 entry!("get_prevcol_hl_flag",entry_get_prevcol_hl_flag,(wp:*mut c_void,search_hl:*mut Search,
-    curcol:i32)->bool,get_prevcol_hl_flag(wp,search_hl,curcol,HOST));
+    curcol:i32)->bool,get_prevcol_hl_flag(wp,search_hl,curcol));
 entry!("get_search_match_hl",entry_get_search_match_hl,(wp:*mut c_void,search_hl:*mut Search,col:i32,
-    char_attr:*mut i32)->(),get_search_match_hl(wp,search_hl,col,char_attr,HOST));
+    char_attr:*mut i32)->(),get_search_match_hl(wp,search_hl,col,char_attr));
 // `fptr` is the pointer-sized `EvalFuncData` union; the builtins do not read it.
 entry!("f_clearmatches",entry_f_clearmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_clearmatches(argvars,rettv,HOST));
+    builtins::f_clearmatches(argvars,rettv));
 entry!("f_getmatches",entry_f_getmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_getmatches(argvars,rettv,HOST));
+    builtins::f_getmatches(argvars,rettv));
 entry!("f_setmatches",entry_f_setmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_setmatches(argvars,rettv,HOST));
+    builtins::f_setmatches(argvars,rettv));
 entry!("f_matchadd",entry_f_matchadd,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchadd(argvars,rettv,HOST));
+    builtins::f_matchadd(argvars,rettv));
 entry!("f_matchaddpos",entry_f_matchaddpos,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchaddpos(argvars,rettv,HOST));
+    builtins::f_matchaddpos(argvars,rettv));
 entry!("f_matcharg",entry_f_matcharg,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matcharg(argvars,rettv,HOST));
+    builtins::f_matcharg(argvars,rettv));
 entry!("f_matchdelete",entry_f_matchdelete,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchdelete(argvars,rettv,HOST));
-entry!("ex_match",entry_ex_match,(eap:*mut Exarg)->(),builtins::ex_match(eap,HOST));
+    builtins::f_matchdelete(argvars,rettv));
+entry!("ex_match",entry_ex_match,(eap:*mut Exarg)->(),builtins::ex_match(eap));

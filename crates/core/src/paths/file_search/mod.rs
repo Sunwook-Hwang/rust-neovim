@@ -208,7 +208,7 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::expression::evaluator::pa
         let win = &crate::value::window::reovim_window_host;
         *(*win.current_buf)
             .cast::<u8>()
-            .add((*crate::host_tables::option()).buffer_script_contexts)
+            .add(crate::options::BUFFER_SCRIPT_CONTEXTS)
             .cast::<crate::value::expression::evaluator::parser::ScriptContext>()
             .add(K_BUF_OPT_INCLUDEEXPR)
     }

@@ -112,8 +112,8 @@ pub(crate) mod helpers_hf {
         &raw const reovim_lua_runtime_host
     }
     #[inline(always)]
-    pub(crate) fn groups() -> *const crate::highlight_group::boundary::BoundaryHost {
-        &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host
+    pub(crate) fn groups() -> *const crate::highlight_group::GroupHost {
+        &raw const crate::highlight_group::retired::reovim_highlight_group_host
     }
     #[inline(always)]
     pub(crate) fn exceptions() -> *const crate::ex_eval::lifecycle::LifecycleHost {
@@ -895,17 +895,14 @@ unsafe fn hl_id(h: &Host, o: Object, what: *const u8, err: *mut Error) -> i32 {
                     crate::highlight_group::reovim_syn_check_group(
                         s.data,
                         s.size,
-                        (*helpers_hf::groups()).groups,
+                        helpers_hf::groups(),
                     )
                 }
             }
             2 => {
                 let id = o.data.integer as i32;
                 if id >= 1
-                    && id
-                        <= crate::highlight_group::boundary::reovim_group_highlight_num_groups(
-                            helpers_hf::groups(),
-                        )
+                    && id <= crate::highlight_group::boundary::reovim_group_highlight_num_groups()
                 {
                     id
                 } else {
@@ -1572,7 +1569,7 @@ unsafe fn stl(h: &Host, win: *mut c_void, bar: bool, id: i32) -> *const u8 {
                 c"WinBarNC".as_ptr().cast()
             }
         } else if id > 0 {
-            crate::highlight_group::boundary::reovim_group_syn_id2name(id, helpers_hf::groups())
+            crate::highlight_group::boundary::reovim_group_syn_id2name(id)
         } else if win == *helpers_hf::current_window() {
             c"StatusLine".as_ptr().cast()
         } else {

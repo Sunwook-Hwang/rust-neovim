@@ -13,7 +13,6 @@ use core::{ffi::c_void, ptr};
 
 pub(super) use crate::diff::retired::diff_get_corresponding_line;
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
-use crate::options::option_retired::reovim_option_lifecycle_host;
 pub(super) use crate::value::normal_mode::retired::{
     entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
 };
@@ -93,7 +92,6 @@ pub static reovim_scroll_host: ScrollHost = ScrollHost {
     win_botfill: W_BOTFILL,
     dollar_column: (&raw mut globals_retired::dollar_vcol).cast(),
     side_scroll: (&raw const globals_retired::p_ss).cast(),
-    options: (&raw const reovim_option_lifecycle_host).cast(),
     expression: (&raw const crate::input::edit::reovim_expression_host).cast(),
     mouse: (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast(),
     invalid_line_error: (&raw const globals_retired::e_invalid_line_number_nr).cast(),

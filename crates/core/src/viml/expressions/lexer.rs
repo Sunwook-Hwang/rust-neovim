@@ -32,11 +32,7 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
             data: core::mem::zeroed(),
         };
         let mut line = MaybeUninit::<Line>::uninit();
-        if !super::super::reovim_viml_remaining_line(
-            state,
-            line.as_mut_ptr(),
-            &raw const crate::viml::retired::reovim_viml_reader_host.0,
-        ) {
+        if !super::super::reovim_viml_remaining_line(state, line.as_mut_ptr()) {
             token.kind = 3;
             return token;
         }
@@ -403,11 +399,7 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
             }
         }
         if flags & 1 == 0 {
-            super::super::reovim_viml_advance(
-                state,
-                token.length,
-                &raw const crate::viml::retired::reovim_viml_reader_host.0,
-            );
+            super::super::reovim_viml_advance(state, token.length);
         }
         token
     }

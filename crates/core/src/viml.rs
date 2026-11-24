@@ -1,7 +1,7 @@
 //! VimL parser input and inline vectors keep Native allocation and ABI ownership.
 pub mod expressions;
 pub(crate) mod retired;
-use crate::value::mbyte::{self, Conversion, MbyteHost};
+use crate::value::mbyte::{self, Conversion};
 use core::{
     ffi::c_void,
     mem::{MaybeUninit, size_of},
@@ -54,10 +54,6 @@ pub struct State {
     pub(crate) colors: *mut Vector<Highlight, 16>,
     pub(crate) can_continue: bool,
 }
-#[repr(C)]
-pub struct Host {
-    pub(crate) mbyte: *const MbyteHost,
-}
 pub(crate) unsafe fn initialize<T, const N: usize>(vector: *mut Vector<T, N>) {
     unsafe {
         (*vector).size = 0;
@@ -65,7 +61,7 @@ pub(crate) unsafe fn initialize<T, const N: usize>(vector: *mut Vector<T, N>) {
         (*vector).items = ptr::addr_of_mut!((*vector).inline).cast();
     }
 }
-pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T, _h: &Host) {
+pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T) {
     unsafe {
         if (*vector).size == (*vector).capacity {
             let capacity = (*vector).capacity.wrapping_mul(2);
@@ -85,7 +81,7 @@ pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, it
         (*vector).size = (*vector).size.wrapping_add(1);
     }
 }
-pub(crate) unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>, _h: &Host) {
+pub(crate) unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
             crate::allocation::xfree((*vector).items.cast());
@@ -104,13 +100,8 @@ pub unsafe extern "C" fn reovim_viml_simple_line(cookie: *mut c_void, line: *mut
 }
 /// # Safety
 /// Reader is initialized; getter may update shared state, so fields are read after it returns.
-pub unsafe extern "C" fn reovim_viml_reader_line(
-    reader: *mut Reader,
-    output: *mut Line,
-    host: *const Host,
-) {
+pub unsafe extern "C" fn reovim_viml_reader_line(reader: *mut Reader, output: *mut Line) {
     unsafe {
-        let h = &*host;
         let mut line = MaybeUninit::<Line>::uninit();
         ((*reader).get_line.expect("parser line getter"))((*reader).cookie, line.as_mut_ptr());
         let mut line = line.assume_init();
@@ -125,27 +116,23 @@ pub unsafe extern "C" fn reovim_viml_reader_line(
                 line.data.cast_mut(),
                 &mut converted.size,
                 ptr::null_mut(),
-                h.mbyte,
+                &raw const crate::value::mbyte::retired::reovim_mbyte_host,
             );
             if line.allocated {
                 crate::allocation::xfree(line.data.cast_mut().cast());
             }
             line = converted;
         }
-        push(ptr::addr_of_mut!((*reader).lines), line, h);
+        push(ptr::addr_of_mut!((*reader).lines), line);
         *output = line;
     }
 }
 /// # Safety
 /// Position is on the final buffered line, or at its successor before obtaining a new line.
-pub unsafe extern "C" fn reovim_viml_remaining_line(
-    state: *mut State,
-    output: *mut Line,
-    host: *const Host,
-) -> bool {
+pub unsafe extern "C" fn reovim_viml_remaining_line(state: *mut State, output: *mut Line) -> bool {
     unsafe {
         if (*state).position.line == (*state).reader.lines.size {
-            reovim_viml_reader_line(ptr::addr_of_mut!((*state).reader), output, host);
+            reovim_viml_reader_line(ptr::addr_of_mut!((*state).reader), output);
         } else {
             *output = *(*state)
                 .reader
@@ -153,7 +140,7 @@ pub unsafe extern "C" fn reovim_viml_remaining_line(
                 .items
                 .add((*state).reader.lines.size.wrapping_sub(1));
         }
-        retired::reovim_viml_check(
+        crate::viml::retired::reovim_viml_check(
             (*state).position.line == (*state).reader.lines.size.wrapping_sub(1),
         );
         if !(*output).data.is_null() {
@@ -165,9 +152,8 @@ pub unsafe extern "C" fn reovim_viml_remaining_line(
 }
 /// # Safety
 /// Owns buffered allocated lines and the vector allocations established during parsing.
-pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State, host: *const Host) {
+pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State) {
     unsafe {
-        let h = &*host;
         let mut i = 0;
         while i < (*state).reader.lines.size {
             let line = *(*state).reader.lines.items.add(i);
@@ -176,8 +162,8 @@ pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State, host: *const Hos
             }
             i += 1;
         }
-        destroy(ptr::addr_of_mut!((*state).reader.lines), h);
-        destroy(ptr::addr_of_mut!((*state).stack), h);
+        destroy(ptr::addr_of_mut!((*state).reader.lines));
+        destroy(ptr::addr_of_mut!((*state).stack));
     }
 }
 /// # Safety
@@ -200,9 +186,9 @@ pub unsafe extern "C" fn reovim_viml_init(
 }
 /// # Safety
 /// State position and byte increment follow the Native parser advance contract.
-pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize, _host: *const Host) {
+pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize) {
     unsafe {
-        retired::reovim_viml_check(
+        crate::viml::retired::reovim_viml_check(
             (*state).position.line == (*state).reader.lines.size.wrapping_sub(1),
         );
         let line = *(*state)
@@ -226,7 +212,6 @@ pub unsafe extern "C" fn reovim_viml_highlight(
     start: Position,
     length: usize,
     group: *const u8,
-    host: *const Host,
 ) {
     unsafe {
         let colors = (*state).colors;
@@ -237,7 +222,7 @@ pub unsafe extern "C" fn reovim_viml_highlight(
             let last = &*(*colors).items.add((*colors).size - 1);
             last.start.line < start.line || last.end <= start.column
         };
-        retired::reovim_viml_check(ordered);
+        crate::viml::retired::reovim_viml_check(ordered);
         push(
             colors,
             Highlight {
@@ -245,12 +230,9 @@ pub unsafe extern "C" fn reovim_viml_highlight(
                 end: start.column.wrapping_add(length),
                 group,
             },
-            &*host,
         );
     }
 }
-
-crate::foundations::layout!(reovim_final_layout_13, Host { mbyte });
 
 crate::foundations::layout!(
     reovim_final_layout_47,

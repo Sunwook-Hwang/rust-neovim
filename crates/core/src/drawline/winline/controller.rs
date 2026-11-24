@@ -193,7 +193,6 @@ pub(crate) unsafe fn reovim_win_line(
                 screen_search(),
                 &mut area.search,
                 &mut area.search_from_match,
-                matches_host(),
             );
             position = text.offset(offset as isize);
         }
@@ -383,7 +382,6 @@ pub(crate) unsafe fn reovim_win_line(
                             eol_pending,
                             &mut last_column,
                             &mut area.search_from_match,
-                            matches_host(),
                         );
                         position = text.offset(offset as isize);
                         if *position == 0 {

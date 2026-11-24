@@ -64,20 +64,12 @@ pub(super) unsafe fn memline_host() -> *const crate::storage::memline::Host {
     (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
 }
 #[inline]
-pub(super) unsafe fn groups_host() -> *const crate::highlight_group::boundary::BoundaryHost {
-    (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host).cast()
-}
-#[inline]
 pub(super) unsafe fn syntax_host() -> *const crate::syntax::SyntaxHost {
     (&raw const crate::syntax::reovim_syntax_host).cast()
 }
 #[inline]
 pub(super) unsafe fn complete_host() -> *const crate::input::complete::CompleteHost {
     (&raw const crate::input::complete::retired::reovim_complete_host).cast()
-}
-#[inline]
-pub(super) unsafe fn matches_host() -> &'static crate::matches::Host {
-    &crate::matches::retired::reovim_match_host
 }
 #[inline]
 pub(super) unsafe fn screen_search() -> *mut crate::matches::Search {
@@ -765,8 +757,7 @@ pub(super) unsafe fn reovim_winline_highlights(
             screen.decorations,
         );
         let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());
-        let group =
-            |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id, groups_host());
+        let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
         if **field::<*mut u8>(w, crate::value::window::WIN_STATUSCOLUMN) != 0 {
             (*status).draw = true;
             (*status).signs = (*line).sign_attributes.as_mut_ptr();
@@ -1497,7 +1488,7 @@ unsafe fn text_cells(position: *const u8) -> i32 {
             return 1;
         }
         let options = &*(*grid_host()).options;
-        let widths = (options.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_unicode_ptr2cells(position, &widths, options.unicode_property)
     }
 }

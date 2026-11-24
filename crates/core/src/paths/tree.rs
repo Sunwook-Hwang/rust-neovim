@@ -157,7 +157,7 @@ impl Expansion {
             m.prog = reovim_vim_regcomp(
                 pat,
                 1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
-                options.regex,
+                &raw const crate::regex::reovim_regex_host,
             );
             (*(&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>()) -= silent;
             reovim_xfree(pat.cast(), alloc);
@@ -197,7 +197,13 @@ impl Expansion {
                             continue;
                         }
                         let matched = !m.prog.is_null()
-                            && reovim_vim_regexec_string(&mut m, name, 0, false, options.regex);
+                            && reovim_vim_regexec_string(
+                                &mut m,
+                                name,
+                                0,
+                                false,
+                                &raw const crate::regex::reovim_regex_host,
+                            );
                         if !matched
                             && (self.flags & NOTWILD == 0
                                 || reovim_path_fnamencmp(

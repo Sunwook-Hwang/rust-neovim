@@ -501,10 +501,7 @@ unsafe fn parse(
             }
             put(&mut ret, c"highlight", array(output));
         }
-        viml::destroy(
-            colors.as_mut_ptr(),
-            &*(&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
-        );
+        viml::destroy(colors.as_mut_ptr());
         let mut stack = MaybeUninit::<viml::Vector<Convert, 16>>::uninit();
         viml::initialize(stack.as_mut_ptr());
         let stack = stack.as_mut_ptr();
@@ -515,7 +512,6 @@ unsafe fn parse(
                 node: ptr::addr_of_mut!(tree.root),
                 output: &mut output,
             },
-            &*(&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
         );
         while (*stack).size != 0 {
             let cur = *(*stack).items.add((*stack).size - 1);
@@ -550,8 +546,6 @@ unsafe fn parse(
                         node: ptr::addr_of_mut!((*node).children),
                         output: children.items,
                     },
-                    &*(&raw const crate::viml::retired::reovim_viml_reader_host)
-                        .cast::<viml::Host>(),
                 );
             } else if !(*node).next.is_null() {
                 viml::push(
@@ -560,8 +554,6 @@ unsafe fn parse(
                         node: ptr::addr_of_mut!((*node).next),
                         output: cur.output.add(1),
                     },
-                    &*(&raw const crate::viml::retired::reovim_viml_reader_host)
-                        .cast::<viml::Host>(),
                 );
             } else {
                 (*stack).size -= 1;
@@ -680,17 +672,11 @@ unsafe fn parse(
                 *cur.node = ptr::null_mut();
             }
         }
-        viml::destroy(
-            stack,
-            &*(&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
-        );
+        viml::destroy(stack);
         put(&mut ret, c"ast", output);
         assert!(ret.size == ret.capacity);
         ast::reovim_viml_free_ast(tree);
-        viml::reovim_viml_destroy(
-            state.as_mut_ptr(),
-            (&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
-        );
+        viml::reovim_viml_destroy(state.as_mut_ptr());
         ret
     }
 }

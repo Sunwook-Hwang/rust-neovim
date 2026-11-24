@@ -724,8 +724,7 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
         }
         (*h.groups).len = count + index + 1;
         set_attr(h, count + index);
-        *table.add(index as usize) =
-            boundary::reovim_group_syn_id2attr(count + index + 1, (*h.core).groups);
+        *table.add(index as usize) = boundary::reovim_group_syn_id2attr(count + index + 1);
     }
 }
 
@@ -944,7 +943,7 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
             highlight_command(h, *initial.add(i), reset, true);
             i += 1;
         }
-        boundary::reovim_group_syn_init_cmdline_highlight(false, false, (*h.core).groups);
+        boundary::reovim_group_syn_init_cmdline_highlight(false, false);
     }
 }
 
@@ -1034,10 +1033,10 @@ pub unsafe extern "C" fn reovim_highlight_changed(host: *const GroupHost) {
 unsafe fn list_highlight(h: &GroupHost) {
     unsafe {
         for i in (0..10).rev() {
-            boundary::reovim_group_highlight_list_two(i, h.display_highlight(), (*h.core).groups);
+            boundary::reovim_group_highlight_list_two(i, h.display_highlight());
         }
         for _ in 0..40 {
-            boundary::reovim_group_highlight_list_two(99, 0, (*h.core).groups);
+            boundary::reovim_group_highlight_list_two(99, 0);
         }
     }
 }
@@ -1924,13 +1923,11 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                             && dark != (**h.background == b'd')
                                             && !crate::options::lifecycle::reovim_option_was_set(
                                                 h.background_index(),
-                                                (*(*h.messages).options).table,
                                             )
                                         {
                                             set_background(dark, h);
                                             crate::options::lifecycle::reovim_reset_option_was_set(
                                                 h.background_index(),
-                                                (*(*h.messages).options).table,
                                             );
                                         }
                                     }

@@ -130,8 +130,8 @@ impl CompositorHost {
         &raw const crate::ui::retired::reovim_ui_host
     }
     #[inline(always)]
-    pub(crate) fn groups(&self) -> *const crate::highlight_group::boundary::BoundaryHost {
-        &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host
+    pub(crate) fn groups(&self) -> *const crate::highlight_group::GroupHost {
+        &raw const crate::highlight_group::retired::reovim_highlight_group_host
     }
     #[inline(always)]
     pub(crate) fn grids(&self) -> *const crate::grid::controller::Host {
@@ -185,7 +185,7 @@ unsafe fn compose_debug(
         }
         let end_row = end_row.min((*h.default_grid()).rows as i64);
         let end = end.min((*h.default_grid()).cols as i64);
-        let attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(syntax, h.groups());
+        let attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(syntax);
         if delay {
             debug_delay(h, end_row - start_row);
         }
@@ -290,14 +290,14 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
                         *bg_attrs.add(i),
                         *(*h.attrs()).add(i),
                         &mut thru,
-                        &*(*(*h.groups()).groups).core,
+                        &*(*h.groups()).core,
                     );
                     if width == 2 {
                         *(*h.attrs()).add(i + 1) = crate::highlight::core::hl_blend_attrs(
                             *bg_attrs.add(i + 1),
                             *(*h.attrs()).add(i + 1),
                             &mut thru,
-                            &*(*(*h.groups()).groups).core,
+                            &*(*h.groups()).core,
                         );
                     }
                     if thru {

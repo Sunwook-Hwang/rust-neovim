@@ -10,7 +10,6 @@ use super::{
 use crate::grid::retired::reovim_grid_host;
 use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
-use crate::popupmenu::retired::reovim_pum_host;
 use crate::{
     allocation::{self, Arena},
     command::normal::{self, NormalCommandHost},
@@ -285,10 +284,6 @@ pub(crate) mod vim_hf {
     #[inline(always)]
     pub(crate) fn ui() -> *const crate::ui::UiHost {
         (&raw const crate::ui::retired::reovim_ui_host)
-    }
-    #[inline(always)]
-    pub(crate) fn popup() -> *const crate::popupmenu::Host {
-        (&raw const reovim_pum_host)
     }
     #[inline(always)]
     pub(crate) fn marks() -> *const value::marks::MarkHost {
@@ -1434,14 +1429,14 @@ unsafe fn strwidth(h: &Host, text: String, err: *mut Error) -> i64 {
         }
         let g = &*vim_hf::grids();
         let o = &*g.options;
-        let widths = (o.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             text.data,
             0,
             false,
             &widths,
             o.unicode_property,
-            (*g.regex).grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *g.arabic != 0 && *g.bidi == 0,
         ) as i64
     }
@@ -1729,7 +1724,7 @@ unsafe fn list_uis(h: &Host, arena: *mut Arena) -> Array {
     unsafe { crate::ui::reovim_ui_array(arena.cast(), vim_hf::ui()) }
 }
 unsafe fn select_popup(
-    h: &Host,
+    _h: &Host,
     item: i64,
     insert: bool,
     finish: bool,
@@ -1737,12 +1732,7 @@ unsafe fn select_popup(
     _err: *mut Error,
 ) {
     unsafe {
-        crate::popupmenu::reovim_pum_ext_select_item(
-            item as i32,
-            insert || finish,
-            finish,
-            vim_hf::popup(),
-        );
+        crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
     }
 }
 unsafe fn inspect_cell(
@@ -1756,8 +1746,10 @@ unsafe fn inspect_cell(
     unsafe {
         let mut out = helpers::empty_array();
         let mut g = (*vim_hf::grids()).default;
-        if grid == (*(*vim_hf::popup()).grid).handle as i64 {
-            g = (*vim_hf::popup()).grid;
+        let pum_grid =
+            (&raw mut crate::startup::globals_retired::pum_grid).cast::<crate::compositor::Grid>();
+        if grid == (*pum_grid).handle as i64 {
+            g = pum_grid;
         } else if grid > 1 {
             let win = crate::grid::controller::abi::reovim_grid_get_win_by_grid_handle(
                 grid as i32,
@@ -2481,8 +2473,9 @@ unsafe fn complete_set(
 ) -> Dict {
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(vim_hf::helpers(), arena, 2);
-        if crate::input::complete::tail::reovim_get_cot_flags((*vim_hf::popup()).completion)
-            & COMPLETE_POPUP_FLAG
+        if crate::input::complete::tail::reovim_get_cot_flags(
+            &raw const crate::input::complete::retired::reovim_complete_host,
+        ) & COMPLETE_POPUP_FLAG
             == 0
         {
             helpers::set_error(
@@ -2494,12 +2487,8 @@ unsafe fn complete_set(
             return out;
         }
         if (*opts).present & vim_hf::complete_info_bit() != 0 {
-            let win = crate::popupmenu::reovim_pum_set_info(
-                index as i32,
-                (*opts).info.data,
-                scratch,
-                vim_hf::popup(),
-            );
+            let win =
+                crate::popupmenu::reovim_pum_set_info(index as i32, (*opts).info.data, scratch);
             if !win.is_null() {
                 put(
                     &mut out,
@@ -2989,10 +2978,7 @@ unsafe fn eval_statusline(
                         stc_id,
                     )
                 } else if r.user_highlight < 0 {
-                    crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        -r.user_highlight,
-                        crate::api::helpers::helpers_hf::groups(),
-                    )
+                    crate::highlight_group::boundary::reovim_group_syn_id2name(-r.user_highlight)
                 } else {
                     let mut name = format!("User{}", r.user_highlight).into_bytes();
                     name.push(0);
@@ -3004,10 +2990,7 @@ unsafe fn eval_statusline(
                     .cast_const()
                 };
                 let combine = if r.item == b's' as i32 {
-                    crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        scl_id,
-                        crate::api::helpers::helpers_hf::groups(),
-                    )
+                    crate::highlight_group::boundary::reovim_group_syn_id2name(scl_id)
                 } else if r.item == b'C' as i32 {
                     group
                 } else {

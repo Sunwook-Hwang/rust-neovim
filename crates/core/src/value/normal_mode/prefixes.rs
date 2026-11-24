@@ -238,10 +238,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         let tree = &*control.tree();
         let old_enabled = load::<i32>(*h.current_win(), tree.enabled());
         let mut old_level = i64::from(load::<i64>(*h.current_win(), control.foldlevel()) as i32);
-        let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(
-            *h.current_win(),
-            (*v.scroll).options,
-        );
+        let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(*h.current_win());
         let mut code = (*cap).next;
         if (48..=57).contains(&code) && !ex_commands::nv_z_get_count(h, cap, &mut code) {
             return;

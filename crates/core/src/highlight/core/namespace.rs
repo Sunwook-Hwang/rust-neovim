@@ -26,7 +26,7 @@ pub unsafe fn ns_hl_def(
     unsafe {
         if ns == 0 {
             debug_assert!(!dict.is_null());
-            highlight_group::reovim_set_hl_group(id, attrs, dict.cast(), link, (*h.groups).groups);
+            highlight_group::reovim_set_hl_group(id, attrs, dict.cast(), link, h.groups);
             return;
         }
         let key = ColorKey {
@@ -97,7 +97,7 @@ pub unsafe fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool, h: &
         if !valid && (*p).highlight != crate::decoration::NO_REF && *h.namespace_recursive == 0 {
             let mut arguments = [
                 integer(namespace as i64),
-                string(boundary::reovim_group_syn_id2name(id, h.groups)),
+                string(boundary::reovim_group_syn_id2name(id)),
                 boolean(link),
             ];
             let array = ApiArray {
@@ -229,7 +229,7 @@ pub unsafe fn hl_ns_get_attrs(
 ) -> bool {
     unsafe {
         let mut opt = optional.is_null() || *optional;
-        let result = highlight_group::reovim_syn_ns_id2attr(ns, id, &mut opt, (*h.groups).groups);
+        let result = highlight_group::reovim_syn_ns_id2attr(ns, id, &mut opt, h.groups);
         if !optional.is_null() {
             *optional = opt;
         }
@@ -274,19 +274,12 @@ pub unsafe fn update_ns_hl(ns: i32, h: &Host) {
         let attrs = *slot;
         for index in 1..super::retired::HLF_COUNT {
             let name = *h.names.add(index as usize);
-            let id = highlight_group::reovim_syn_check_group(
-                name,
-                garray::string_len(name),
-                (*h.groups).groups,
-            );
+            let id =
+                highlight_group::reovim_syn_check_group(name, garray::string_len(name), h.groups);
             let optional = index == h.constants[0] || index == h.constants[1];
             *attrs.add(index as usize) = hl_get_ui_attr(ns, index, id, optional, h);
         }
-        let id = highlight_group::reovim_syn_check_group(
-            c"Normal".as_ptr().cast(),
-            6,
-            (*h.groups).groups,
-        );
+        let id = highlight_group::reovim_syn_check_group(c"Normal".as_ptr().cast(), 6, h.groups);
         *attrs = hl_get_ui_attr(ns, -1, id, true, h);
         (*provider(ns, h)).hl_cached = true;
     }
@@ -356,10 +349,7 @@ pub unsafe fn update_window_hl(window: *mut c_void, invalid: bool, h: &Host) {
                 *field::<i32>(window, o[10]).add(i) = attr;
             }
         }
-        crate::options::lifecycle::reovim_check_blending(
-            window,
-            (*(*(*(*h.groups).groups).messages).options).table,
-        );
+        crate::options::lifecycle::reovim_check_blending(window);
         let inactive = *attrs.add(h.constants[0] as usize);
         let normal_nc = if inactive == 0 {
             hl_combine_attr(

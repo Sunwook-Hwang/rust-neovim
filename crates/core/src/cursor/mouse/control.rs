@@ -145,7 +145,7 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
             return;
         }
         if *wh.current_win == old {
-            if crate::popupmenu::reovim_pum_visible((*v.screen).popup) {
+            if crate::popupmenu::reovim_pum_visible() {
                 return;
             }
             crate::input::edit::ui::reovim_undisplay_dollar(

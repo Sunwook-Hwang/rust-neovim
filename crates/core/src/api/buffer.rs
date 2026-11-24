@@ -812,7 +812,6 @@ unsafe fn set_lines(
                     0,
                     inserted,
                     1i32,
-                    &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
                 );
                 change::views::reovim_change_lines(
                     b,
@@ -1097,7 +1096,6 @@ unsafe fn set_text(
                 last_item.size as i32,
                 new_byte,
                 1i32,
-                &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
             );
             change::views::reovim_change_lines(
                 b,

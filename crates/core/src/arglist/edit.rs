@@ -93,7 +93,11 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
             if pat.is_null() {
                 break;
             }
-            m.prog = reovim_vim_regcomp(pat, i32::from(reovim_magic_isset(options)), options.regex);
+            m.prog = reovim_vim_regcomp(
+                pat,
+                i32::from(reovim_magic_isset(options)),
+                &raw const crate::regex::reovim_regex_host,
+            );
             if m.prog.is_null() {
                 reovim_xfree(pat.cast(), h.allocation);
                 break;
@@ -102,7 +106,13 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
             let mut j = 0;
             while j < (*current_list(h)).entries.len {
                 let item = super::reovim_arglist_name(entry(current_list(h), j), h);
-                if reovim_vim_regexec_string(&mut m, item, 0, false, options.regex) {
+                if reovim_vim_regexec_string(
+                    &mut m,
+                    item,
+                    0,
+                    false,
+                    &raw const crate::regex::reovim_regex_host,
+                ) {
                     found = true;
                     delete_range(j, j + 1, h);
                     let index = field::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX);

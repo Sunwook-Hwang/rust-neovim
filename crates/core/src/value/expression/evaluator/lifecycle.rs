@@ -6,7 +6,7 @@ use crate::event::libuv_proc::retired::reovim_server_host;
 use crate::ex_eval::retired::reovim_ex_cleanup_host;
 use crate::input::buffer::retired::reovim_input_buffer_host;
 use crate::input::os::retired::reovim_os_input_host;
-use crate::options::retired::{REOVIM_OPTION_HOST, REOVIM_OPTION_STRING_HOST};
+use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::profile_retired::reovim_profile_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
 use crate::value::expression::evaluator::vars::retired::{
@@ -46,10 +46,6 @@ pub(crate) fn regex_boundary_host() -> *const crate::regex::boundaries::Boundary
 #[inline]
 pub(crate) fn option_host() -> *const crate::options::OptionHost {
     (&raw const REOVIM_OPTION_HOST).cast()
-}
-#[inline]
-pub(crate) fn option_string_host() -> *const crate::options::strings::StringHost {
-    (&raw const REOVIM_OPTION_STRING_HOST).cast()
 }
 #[inline]
 pub(crate) fn value_control_host() -> *const crate::value::control::ControlHost {

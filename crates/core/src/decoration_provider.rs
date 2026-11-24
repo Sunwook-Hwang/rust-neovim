@@ -6,9 +6,7 @@
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
 use crate::decoration::{self, Provider, ProviderHost, ProviderVec};
-pub(crate) use crate::decoration_retired::{
-    reovim_decoration_host, reovim_decoration_lifecycle_host,
-};
+pub(crate) use crate::decoration_retired::reovim_decoration_host;
 pub(crate) use crate::marktree::retired::REOVIM_MARKTREE_HOST as reovim_marktree_host;
 pub(crate) use crate::startup::globals_retired::curbuf_splice_pending;
 use core::ffi::c_void;

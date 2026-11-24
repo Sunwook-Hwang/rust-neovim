@@ -1182,17 +1182,15 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn copy_win_options(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::options::lifecycle::reovim_win_copy_options(old, new, (*opt_host()).table) }
+        unsafe { crate::options::lifecycle::reovim_win_copy_options(old, new) }
     }
     #[inline]
     pub(crate) unsafe fn window_was_set(&self) -> bool {
-        unsafe {
-            crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW, (*opt_host()).table)
-        }
+        unsafe { crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW) }
     }
     #[inline]
     pub(crate) unsafe fn write_get_backup_options(&self, buffer: *mut c_void) -> u32 {
-        unsafe { crate::options::lifecycle::reovim_get_bkc_flags(buffer, (*opt_host()).table) }
+        unsafe { crate::options::lifecycle::reovim_get_bkc_flags(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn copy_buffer_options(&self, b: *mut c_void) {
@@ -1664,9 +1662,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn free_extmarks(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::extmark::extmark_free_all(buffer, &crate::extmark::native::REOVIM_EXTMARK_HOST.0)
-        }
+        unsafe { crate::extmark::extmark_free_all(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn clear_click(&self, p: *mut c_void, n: usize) {
@@ -1823,12 +1819,7 @@ impl WindowHost {
     // --- Wave 3 additions ---
     #[inline]
     pub(crate) unsafe fn free_string_option(&self, value: *mut u8) {
-        unsafe {
-            crate::options::strings::reovim_free_string_option(
-                value,
-                crate::host_tables::option_string(),
-            )
-        }
+        unsafe { crate::options::strings::reovim_free_string_option(value) }
     }
     #[inline]
     pub(crate) unsafe fn write_bytes_native(&self, fd: i32, buf: *mut u8, len: usize) -> i32 {
@@ -1993,7 +1984,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_flush(&self) {
-        unsafe { crate::popupmenu::reovim_pum_ui_flush(crate::api::vim::vim_hf::popup()) }
+        unsafe { crate::popupmenu::reovim_pum_ui_flush() }
     }
     #[inline]
     pub(crate) unsafe fn layout_error(&self, err: *mut c_void, kind: i32) {
@@ -2052,10 +2043,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_matches(&self, p: *mut c_void) {
         unsafe {
-            crate::matches::abi::reovim_match_clear_matches(
-                p,
-                (*crate::api::vim::vim_hf::screen()).matches,
-            );
+            crate::matches::abi::reovim_match_clear_matches(p);
         }
     }
     #[inline]

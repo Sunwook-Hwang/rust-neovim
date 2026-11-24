@@ -52,10 +52,7 @@ pub(crate) unsafe fn screen() -> i32 {
 }
 #[inline]
 pub(crate) unsafe fn clear_popup() {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::popupmenu::reovim_pum_check_clear((*(*m).screen).popup)
-    }
+    unsafe { crate::popupmenu::reovim_pum_check_clear() }
 }
 #[inline]
 pub(crate) unsafe fn cursor_info(force: bool) {

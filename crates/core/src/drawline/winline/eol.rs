@@ -1,7 +1,7 @@
 //! End-of-line selection, column highlights and final row submission.
 use super::{
     COMBINE_MODE, CURRENT_LINE_OFFSETS, CURRENT_LINE_VALID, CURSORCOLUMN_ATTRIBUTE, DIFF_FLAGS,
-    INCREASING_VCOL, attribute, combine, diff_attribute, field, matches_host, screen_search,
+    INCREASING_VCOL, attribute, combine, diff_attribute, field, screen_search,
 };
 use crate::{
     decoration::{NativeVec, VirtChunk},
@@ -29,8 +29,7 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
 ) {
     unsafe {
         let windows = &*windows_host();
-        let previous =
-            crate::matches::get_prevcol_hl_flag(w, screen_search(), column - 1, matches_host());
+        let previous = crate::matches::get_prevcol_hl_flag(w, screen_search(), column - 1);
         if eol_pending
             && ((area != 0
                 && (*line).virtual_column == (*line).from_column
@@ -53,7 +52,6 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
                     screen_search(),
                     column,
                     ptr::addr_of_mut!((*line).character_attribute),
-                    matches_host(),
                 );
             }
             let attr = if (*line).cursorline_attribute != 0 {

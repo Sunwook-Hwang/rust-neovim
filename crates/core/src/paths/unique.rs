@@ -51,7 +51,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
         }
         let mut m: Match = core::mem::zeroed();
         m.ic = true;
-        m.prog = reovim_vim_regcomp(regex_pattern, 3, options.regex);
+        m.prog = reovim_vim_regcomp(regex_pattern, 3, &raw const crate::regex::reovim_regex_host);
         reovim_xfree(regex_pattern.cast(), alloc);
         if m.prog.is_null() {
             return;
@@ -101,7 +101,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 && separator((*pattern.add(2)).into(), platform, true);
             if recursive_pattern
                 && !cutoff.is_null()
-                && reovim_vim_regexec_string(&mut m, cutoff, 0, false, options.regex)
+                && reovim_vim_regexec_string(
+                    &mut m,
+                    cutoff,
+                    0,
+                    false,
+                    &raw const crate::regex::reovim_regex_host,
+                )
                 && reovim_path_unique(cutoff, &*gap, i as i32, platform)
             {
                 ptr::copy(cutoff, path, length(cutoff) + 1);
@@ -110,8 +116,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 let mut sep = path.add(size - 1);
                 while reovim_path_previous_separator(path, &mut sep, platform, mb) != 0 {
                     let name = sep.add(1);
-                    if reovim_vim_regexec_string(&mut m, name, 0, false, options.regex)
-                        && reovim_path_unique(name, &*gap, i as i32, platform)
+                    if reovim_vim_regexec_string(
+                        &mut m,
+                        name,
+                        0,
+                        false,
+                        &raw const crate::regex::reovim_regex_host,
+                    ) && reovim_path_unique(name, &*gap, i as i32, platform)
                         && !cutoff.is_null()
                         && name >= cutoff
                     {

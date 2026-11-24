@@ -96,7 +96,6 @@ impl CompleteHost {
                 changed,
                 cmdline,
                 scratch.as_mut_ptr().cast(),
-                self.popup_owner(),
             );
         }
     }
@@ -270,9 +269,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn apply_extmark(&self, info: *const crate::storage::undo::codec::Extmark) {
-        unsafe {
-            crate::extmark::extmark_apply_undo(ptr::read(info.cast()), true, &*self.extmark_owner())
-        }
+        unsafe { crate::extmark::extmark_apply_undo(ptr::read(info.cast()), true) }
     }
     #[inline]
     pub(crate) unsafe fn splice_extmarks(
@@ -293,7 +290,6 @@ impl CompleteHost {
                 marks.cast(),
                 true,
                 self.extmark_undo(),
-                &*self.extmark_owner(),
             )
         }
     }
@@ -587,7 +583,13 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string(&self, text: *mut u8, pattern: *const u8) -> i32 {
-        unsafe { crate::fuzzy::reovim_fuzzy_match_str(text, pattern, (*self.popup_owner()).fuzzy) }
+        unsafe {
+            crate::fuzzy::reovim_fuzzy_match_str(
+                text,
+                pattern,
+                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_in_line(
@@ -605,7 +607,7 @@ impl CompleteHost {
                 length,
                 position,
                 score,
-                (*self.popup_owner()).fuzzy,
+                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
             )
         }
     }
@@ -632,7 +634,7 @@ impl CompleteHost {
                 length,
                 text,
                 score,
-                (*self.popup_owner()).fuzzy,
+                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
             )
         }
     }
@@ -667,7 +669,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_height(&self) -> i32 {
-        unsafe { crate::popupmenu::reovim_pum_get_height(self.popup_owner()) }
+        unsafe { crate::popupmenu::reovim_pum_get_height() }
     }
     #[inline]
     pub(crate) unsafe fn identifier(&self, c: i32) -> bool {
@@ -726,16 +728,11 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn clear_popup(&self) {
-        unsafe { crate::popupmenu::reovim_pum_clear(self.popup_owner()) }
+        unsafe { crate::popupmenu::reovim_pum_clear() }
     }
     #[inline]
     pub(crate) unsafe fn highlight(&self, name: *const u8) -> i32 {
-        unsafe {
-            crate::highlight_group::boundary::reovim_group_syn_name2attr(
-                name,
-                (*crate::input::input_hf::messages()).groups,
-            )
-        }
+        unsafe { crate::highlight_group::boundary::reovim_group_syn_name2attr(name) }
     }
     #[inline]
     pub(crate) unsafe fn dictionary_string(
@@ -791,7 +788,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_event_info(&self, dict: *mut Dict) {
-        unsafe { crate::popupmenu::reovim_pum_set_event_info(dict, self.popup_owner()) }
+        unsafe { crate::popupmenu::reovim_pum_set_event_info(dict) }
     }
     #[inline]
     pub(crate) unsafe fn window_valid(&self, window: *const c_void) -> bool {
@@ -835,7 +832,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn undisplay(&self, immediate: bool) {
-        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate, self.popup_owner()) }
+        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate) }
     }
     #[inline]
     pub(crate) unsafe fn line_length(&self) -> i32 {
@@ -867,7 +864,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_visible(&self) -> bool {
-        unsafe { crate::popupmenu::reovim_pum_visible(self.popup_owner()) }
+        unsafe { crate::popupmenu::reovim_pum_visible() }
     }
     #[inline]
     pub(crate) unsafe fn check_cursor(&self, window: *mut c_void) {

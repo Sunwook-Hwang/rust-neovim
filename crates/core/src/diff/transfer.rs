@@ -125,7 +125,6 @@ impl Region {
                 i32::MAX,
                 added,
                 1,
-                &raw const extmark::native::REOVIM_EXTMARK_HOST.0,
             );
             views::reovim_change_lines(
                 *w.current_buf,

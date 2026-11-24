@@ -1,6 +1,6 @@
 //! Shared iterative traversal and format output preserve Native encoding contracts.
 use super::*;
-use crate::viml::{self, Host, Vector};
+use crate::viml::{self, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
 pub(crate) struct Event {
@@ -23,7 +23,6 @@ struct Walker<'a, const FORMAT: i32> {
     output: *mut c_void,
     label: *const u8,
     stack: *mut Stack,
-    allocation: Host,
     copy_id: i32,
 }
 impl Event {
@@ -121,7 +120,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
         }
     }
     unsafe fn push(&self, value: ConversionValue) {
-        unsafe { viml::push(self.stack, value, &self.allocation) }
+        unsafe { viml::push(self.stack, value) }
     }
     // Native NOTDONE=2, successful recursion=1, failure=0.
     unsafe fn reference(&self, container: *const c_void, id: *mut i32, kind: i32) -> i32 {
@@ -680,7 +679,6 @@ unsafe fn walk<const FORMAT: i32>(
     unsafe {
         let values = &crate::value::typval_retired::reovim_value_host;
         let _array = &*values.array;
-        let allocation = Host { mbyte: ptr::null() };
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);
@@ -692,11 +690,10 @@ unsafe fn walk<const FORMAT: i32>(
             output,
             label,
             stack,
-            allocation,
             copy_id: reovim_get_copyID(evaluator),
         };
         let result = walker.walk(root);
-        viml::destroy(stack, &walker.allocation);
+        viml::destroy(stack);
         i32::from(result)
     }
 }

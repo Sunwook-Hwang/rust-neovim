@@ -2,7 +2,6 @@
 use super::*;
 use crate::autocmd::retired::{reovim_autocmd_context_host, reovim_autocmd_dispatch_host};
 use crate::decoration_provider::reovim_message_core_host;
-use crate::extmark::native::REOVIM_EXTMARK_HOST as reovim_extmark_host;
 use crate::fold::retired::{reovim_fold_host, reovim_fold_query_host};
 use crate::input::edit::retired::reovim_insert_motion_host;
 use crate::input::os::retired::reovim_os_input_host;
@@ -1901,15 +1900,7 @@ unsafe fn mark_adjust_buf(
             }
         }
         if op != 0 {
-            crate::extmark::abi::reovim_em_extmark_adjust(
-                b,
-                first,
-                last,
-                amount,
-                after,
-                op,
-                &raw const reovim_extmark_host.0,
-            );
+            crate::extmark::abi::reovim_em_extmark_adjust(b, first, last, amount, after, op);
         }
         if load::<*mut c_void>(*h.current_win(), 8_usize) == b {
             for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {

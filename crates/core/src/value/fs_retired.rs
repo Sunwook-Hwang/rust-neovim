@@ -18,7 +18,6 @@ pub(super) use crate::filesystem::windows_links::{
     reovim_os_is_reparse_point_include as os_is_reparse_point_include,
     reovim_os_resolve_shortcut as os_resolve_shortcut,
 };
-use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 pub(super) use crate::paths::file_search::{find_file_in_path_option, vim_findfile_cleanup};
 pub(super) use crate::paths::retired::entry_simplify_filename as simplify_filename;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
@@ -90,8 +89,10 @@ const K_OPT_WILDIGNORECASE: i32 = 350;
 unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
     unsafe {
         let opt = crate::options::retired::get_option(opt_idx);
-        let host = &*(&raw const reovim_option_host).cast::<crate::options::OptionHost>();
-        *(opt.cast::<u8>().add(host.option_var).cast::<*mut c_void>())
+        *(opt
+            .cast::<u8>()
+            .add(crate::options::OPTION_VAR)
+            .cast::<*mut c_void>())
     }
 }
 

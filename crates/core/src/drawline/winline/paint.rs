@@ -1,7 +1,7 @@
 //! Cell painting and virtual-column transitions inside the win-line loop.
 use super::{
     CURSOR_VALID, CURSORCOLUMN_ATTRIBUTE, INSECURE_WRAP, LIST_EXT, WINDOW_CONCEAL_LEVEL,
-    WINDOW_WRAP_FLAGS, attribute, combine, field, groups_host,
+    WINDOW_WRAP_FLAGS, attribute, combine, field,
 };
 use crate::{
     drawline::{
@@ -106,7 +106,7 @@ pub(super) unsafe fn kernel_paint(
                 let hl = highlight_host();
                 let line_attr = crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(low, hl);
                 let char_attr = crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(high, hl);
-                let groups = &*(*groups_host()).groups;
+                let groups = &crate::highlight_group::retired::reovim_highlight_group_host;
                 let (normal_bg, normal_cterm_bg) = if background != 0 {
                     let normal =
                         crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(background, hl);

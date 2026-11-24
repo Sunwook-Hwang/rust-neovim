@@ -90,8 +90,7 @@ pub static reovim_cursor_shape_host: Host = Host {
     visual: (&raw const globals_retired::VIsual_active).cast(),
     selection: (&raw const globals_retired::p_sel).cast(),
     text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
-    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
-        .cast(),
+    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
     commandline: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host)
         .cast(),
     ui: (&raw const crate::ui::retired::reovim_ui_host).cast(),

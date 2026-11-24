@@ -7,10 +7,7 @@ use crate::{
         ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString, ProviderHost,
     },
     garray::{self, ArrayHost},
-    highlight_group::{
-        self,
-        boundary::{self, BoundaryHost},
-    },
+    highlight_group::{self, GroupHost, boundary},
     maps::{self, Map, Set},
 };
 use ::core::{ffi::c_void, mem, ptr};
@@ -46,7 +43,7 @@ pub struct ColorItem {
 pub struct Host {
     pub allocation: *const AllocationHost,
     pub arrays: *const ArrayHost,
-    pub groups: *const BoundaryHost,
+    pub groups: *const GroupHost,
     pub providers: *const ProviderHost,
     pub entries: *mut Set,
     pub combine: *mut Map,
@@ -306,11 +303,9 @@ pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
             clear_map(h.through, h);
             maps::reovim_mh_clear(ptr::addr_of_mut!((*h.urls).hash), h.arrays);
             ptr::write_bytes(h.last_attributes, 0xff, retired::HLF_COUNT as usize);
-            highlight_group::reovim_highlight_attr_set_all((*h.groups).groups);
-            highlight_group::reovim_highlight_changed((*h.groups).groups);
-            crate::screen::reovim_screen_invalidate_highlights(
-                (*(*(*h.groups).groups).messages).screen,
-            );
+            highlight_group::reovim_highlight_attr_set_all(h.groups);
+            highlight_group::reovim_highlight_changed(h.groups);
+            crate::screen::reovim_screen_invalidate_highlights((*(*h.groups).messages).screen);
         } else {
             maps::reovim_set_destroy(h.entries, h.arrays);
             maps::reovim_map_destroy(h.combine, h.arrays);
@@ -347,7 +342,7 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
             if (*h.entries).hash.keys > retired::MAX_TYPENR as u32 {
                 if *h.recursive || retried {
                     {
-                        let messages = &*(*(*h.groups).groups).messages;
+                        let messages = &*(*h.groups).messages;
                         crate::message::reovim_emsg(
                             (crate::input::prompt::prompt_hf::translate)(h.too_many_text),
                             messages,
@@ -497,8 +492,7 @@ pub unsafe fn hl_get_ui_attr(
             if attrs.hl_blend == -1 && *h.popup_blend > 0 {
                 attrs.hl_blend = *h.popup_blend as i32;
             }
-            if crate::popupmenu::reovim_pum_drawn((*(*(*(*h.groups).groups).messages).screen).popup)
-            {
+            if crate::popupmenu::reovim_pum_drawn() {
                 *h.redraw_popup = true;
             }
         }
@@ -562,7 +556,7 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
 /// Normal-color pointers and background option obey Native option lifetimes.
 pub unsafe fn get_colors_force(mut attrs: HlAttrs, h: &Host) -> HlAttrs {
     unsafe {
-        let group = &*(*h.groups).groups;
+        let group = &*h.groups;
         reovim_hl_force_colors(
             &mut attrs,
             *group.normal_fg,
@@ -687,7 +681,7 @@ pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena, 
                 put(
                     &mut d,
                     c"hi_name".as_ptr().cast(),
-                    string(boundary::reovim_group_syn_id2name(value.id1, h.groups)),
+                    string(boundary::reovim_group_syn_id2name(value.id1)),
                 );
                 d
             }
@@ -707,7 +701,7 @@ pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena, 
                 put(
                     &mut d,
                     c"hi_name".as_ptr().cast(),
-                    string(boundary::reovim_group_syn_id2name(value.id2, h.groups)),
+                    string(boundary::reovim_group_syn_id2name(value.id2)),
                 );
                 d
             }
@@ -751,7 +745,7 @@ pub unsafe fn hl_invalidate_blends(h: &Host) {
     unsafe {
         clear_map(h.blend, h);
         clear_map(h.through, h);
-        highlight_group::reovim_highlight_changed((*h.groups).groups);
+        highlight_group::reovim_highlight_changed(h.groups);
         namespace::update_window_hl(*h.current_window, true, h);
     }
 }
@@ -770,7 +764,7 @@ unsafe fn call_definition(
             0,
             core::ptr::null_mut(),
             error,
-            (*(*(*(*h.groups).groups).messages).ui).lua_runtime,
+            (*(*(*h.groups).messages).ui).lua_runtime,
         )
     }
 }

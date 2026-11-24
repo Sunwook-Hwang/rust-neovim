@@ -5,10 +5,7 @@ use crate::{
     allocation::{self, AllocationHost},
     command::settings::{self, SettingHost},
     highlight::core::Host as HighlightHost,
-    highlight_group::{
-        self,
-        boundary::{self, BoundaryHost},
-    },
+    highlight_group::{self, GroupHost, boundary},
     profile,
     regex::{self, MultiMatch, Prog, RegexHost},
     screen::{self, ScreenHost},
@@ -63,138 +60,130 @@ pub struct Item {
     pub group: i32,
     pub conceal: i32,
 }
-#[repr(C)]
-pub struct Host {
-    pub settings: *const SettingHost,
+#[inline(always)]
+pub(crate) fn allocation_host() -> *const AllocationHost {
+    (&raw const retired::reovim_allocation_host).cast()
 }
-impl Host {
-    #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
-        (&raw const retired::reovim_allocation_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn regex(&self) -> *const RegexHost {
-        (&raw const retired::reovim_regex_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn groups(&self) -> *const BoundaryHost {
-        (&raw const retired::reovim_highlight_group_boundary_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn highlight(&self) -> *const HighlightHost {
-        (&raw const retired::reovim_highlight_core_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn memline(&self) -> *const memline::Host {
-        (&raw const retired::reovim_memline_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn screen(&self) -> *const ScreenHost {
-        (&raw const retired::reovim_screen_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn settings(&self) -> *const SettingHost {
-        (&raw const retired::reovim_ex_setting_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
-        (&raw const retired::reovim_value_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_window(&self) -> *mut *mut c_void {
-        (&raw mut retired::curwin).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> [usize; 10] {
-        [
-            retired::W_MATCH_HEAD,
-            retired::W_NEXT_MATCH_ID,
-            retired::W_BUFFER,
-            retired::W_CURSOR,
-            retired::W_TOPLINE,
-            retired::W_NS_HL_ATTR,
-            retired::W_P_LIST,
-            retired::W_P_WRAP,
-            retired::W_SKIPCOL,
-            retired::W_LEFTCOL,
-        ]
-    }
-    #[inline(always)]
-    pub(crate) fn called_error(&self) -> *const i32 {
-        (&raw const retired::called_emsg).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn interrupted(&self) -> *mut bool {
-        (&raw mut retired::got_int).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn redraw_time(&self) -> *const i64 {
-        (&raw const retired::p_rdt).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn first_line(&self) -> *const i32 {
-        (&raw const retired::search_first_line).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn last_line(&self) -> *const i32 {
-        (&raw const retired::search_last_line).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cursor_line(&self) -> *mut i32 {
-        (&raw mut retired::search_hl_has_cursor_lnum).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn compatibility(&self) -> *const *const u8 {
-        (&raw const retired::p_cpo).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn clock(&self) -> unsafe extern "C" fn() -> u64 {
-        retired::uv_hrtime
-    }
-    #[inline(always)]
-    pub(crate) fn folding(&self) -> unsafe extern "C" fn(*mut c_void, i32) -> bool {
-        retired::reovim_match_folding
-    }
-    #[inline(always)]
-    pub(crate) fn error_texts(&self) -> *const *const u8 {
-        (&raw const retired::reovim_match_error_texts).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn windows(&self) -> *const value::window::WindowHost {
-        (&raw const retired::reovim_window_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn evaluator_cursor(
-        &self,
-    ) -> *const value::expression::evaluator::cursor::CursorHost {
-        (&raw const retired::reovim_cursor_builtin_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn services(&self) -> *const crate::command::services::ServiceHost {
-        (&raw const retired::reovim_ex_service_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn conceal_scratch(&self) -> *mut u8 {
-        (&raw mut retired::conceal_scratch).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn trailing_error(&self) -> *const u8 {
-        (&raw const retired::e_trailing_arg).cast()
-    }
+#[inline(always)]
+pub(crate) fn regex_host() -> *const RegexHost {
+    (&raw const retired::reovim_regex_host).cast()
 }
-unsafe fn field<T>(w: *mut c_void, n: usize, h: &Host) -> *mut T {
-    unsafe { w.cast::<u8>().add(h.offsets()[n]).cast() }
+#[inline(always)]
+pub(crate) fn groups_host() -> *const GroupHost {
+    (&raw const retired::reovim_highlight_group_host).cast()
 }
-unsafe fn head(w: *mut c_void, h: &Host) -> *mut Item {
-    unsafe { *field(w, 0, h) }
+#[inline(always)]
+pub(crate) fn highlight_host() -> *const HighlightHost {
+    (&raw const retired::reovim_highlight_core_host).cast()
 }
-unsafe fn line(w: *mut c_void, n: i32, h: &Host) -> *mut u8 {
-    unsafe { memline::reovim_ml_get_buf(*field(w, 2, h), n, h.memline()) }
+#[inline(always)]
+pub(crate) fn memline_host() -> *const memline::Host {
+    (&raw const retired::reovim_memline_host).cast()
 }
-unsafe fn length(p: *const u8, h: &Host) -> i32 {
+#[inline(always)]
+pub(crate) fn screen_host() -> *const ScreenHost {
+    (&raw const retired::reovim_screen_host).cast()
+}
+#[inline(always)]
+pub(crate) fn settings_host() -> *const SettingHost {
+    (&raw const retired::reovim_ex_setting_host).cast()
+}
+#[inline(always)]
+pub(crate) fn values_host() -> *const ValueHost {
+    (&raw const retired::reovim_value_host).cast()
+}
+#[inline(always)]
+pub(crate) fn current_window() -> *mut *mut c_void {
+    (&raw mut retired::curwin).cast()
+}
+#[inline(always)]
+pub(crate) fn offsets() -> [usize; 10] {
+    [
+        retired::W_MATCH_HEAD,
+        retired::W_NEXT_MATCH_ID,
+        retired::W_BUFFER,
+        retired::W_CURSOR,
+        retired::W_TOPLINE,
+        retired::W_NS_HL_ATTR,
+        retired::W_P_LIST,
+        retired::W_P_WRAP,
+        retired::W_SKIPCOL,
+        retired::W_LEFTCOL,
+    ]
+}
+#[inline(always)]
+pub(crate) fn called_error() -> *const i32 {
+    (&raw const retired::called_emsg).cast()
+}
+#[inline(always)]
+pub(crate) fn interrupted() -> *mut bool {
+    (&raw mut retired::got_int).cast()
+}
+#[inline(always)]
+pub(crate) fn redraw_time() -> *const i64 {
+    (&raw const retired::p_rdt).cast()
+}
+#[inline(always)]
+pub(crate) fn first_line() -> *const i32 {
+    (&raw const retired::search_first_line).cast()
+}
+#[inline(always)]
+pub(crate) fn last_line() -> *const i32 {
+    (&raw const retired::search_last_line).cast()
+}
+#[inline(always)]
+pub(crate) fn cursor_line() -> *mut i32 {
+    (&raw mut retired::search_hl_has_cursor_lnum).cast()
+}
+#[inline(always)]
+pub(crate) fn compatibility() -> *const *const u8 {
+    (&raw const retired::p_cpo).cast()
+}
+#[inline(always)]
+pub(crate) fn clock() -> unsafe extern "C" fn() -> u64 {
+    retired::uv_hrtime
+}
+#[inline(always)]
+pub(crate) fn folding() -> unsafe extern "C" fn(*mut c_void, i32) -> bool {
+    retired::reovim_match_folding
+}
+#[inline(always)]
+pub(crate) fn error_texts() -> *const *const u8 {
+    (&raw const retired::reovim_match_error_texts).cast()
+}
+#[inline(always)]
+pub(crate) fn windows_host() -> *const value::window::WindowHost {
+    (&raw const retired::reovim_window_host).cast()
+}
+#[inline(always)]
+pub(crate) fn evaluator_cursor() -> *const value::expression::evaluator::cursor::CursorHost {
+    (&raw const retired::reovim_cursor_builtin_host).cast()
+}
+#[inline(always)]
+pub(crate) fn services_host() -> *const crate::command::services::ServiceHost {
+    (&raw const retired::reovim_ex_service_host).cast()
+}
+#[inline(always)]
+pub(crate) fn conceal_scratch() -> *mut u8 {
+    (&raw mut retired::conceal_scratch).cast()
+}
+#[inline(always)]
+pub(crate) fn trailing_error() -> *const u8 {
+    (&raw const retired::e_trailing_arg).cast()
+}
+unsafe fn field<T>(w: *mut c_void, n: usize) -> *mut T {
+    unsafe { w.cast::<u8>().add(offsets()[n]).cast() }
+}
+unsafe fn head(w: *mut c_void) -> *mut Item {
+    unsafe { *field(w, 0) }
+}
+unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
+    unsafe { memline::reovim_ml_get_buf(*field(w, 2), n, memline_host()) }
+}
+unsafe fn length(p: *const u8) -> i32 {
     unsafe {
         {
-            let regex = &*h.regex();
+            let regex = &*regex_host();
             crate::grapheme::reovim_cluster_len(
                 p,
                 0,
@@ -216,10 +205,10 @@ unsafe fn has_search_flag(mut text: *const u8) -> bool {
         false
     }
 }
-unsafe fn window_attr(w: *mut c_void, n: i32, h: &Host) -> i32 {
+unsafe fn window_attr(w: *mut c_void, n: i32) -> i32 {
     unsafe {
-        let attrs = *field::<*mut i32>(w, 5, h);
-        let hl = &*h.highlight();
+        let attrs = *field::<*mut i32>(w, 5);
+        let hl = &*highlight_host();
         *(if !attrs.is_null() && *hl.ns_fast < 0 {
             attrs
         } else {
@@ -228,7 +217,7 @@ unsafe fn window_attr(w: *mut c_void, n: i32, h: &Host) -> i32 {
         .add(n as usize)
     }
 }
-unsafe fn free_program(p: *mut Prog, _h: &Host) {
+unsafe fn free_program(p: *mut Prog) {
     unsafe {
         if !p.is_null() {
             crate::regex::entry_vim_regfree(p)
@@ -237,9 +226,9 @@ unsafe fn free_program(p: *mut Prog, _h: &Host) {
 }
 /// # Safety
 /// Window match links and Native-owned nodes remain exclusively mutable.
-pub unsafe fn get_match(w: *mut c_void, id: i32, h: &Host) -> *mut Item {
+pub unsafe fn get_match(w: *mut c_void, id: i32) -> *mut Item {
     unsafe {
-        let mut item = head(w, h);
+        let mut item = head(w);
         while !item.is_null() && (*item).id != id {
             item = (*item).next
         }
@@ -248,15 +237,15 @@ pub unsafe fn get_match(w: *mut c_void, id: i32, h: &Host) -> *mut Item {
 }
 /// # Safety
 /// Match allocation/regexp ownership transfers back to Native services.
-pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool, h: &Host) -> i32 {
+pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool) -> i32 {
     unsafe {
         if id < 1 {
             if report {
-                report_match_error(5, id as i64, ptr::null(), h)
+                report_match_error(5, id as i64, ptr::null())
             }
             return -1;
         }
-        let mut item = head(w, h);
+        let mut item = head(w);
         let mut previous = item;
         while !item.is_null() && (*item).id != id {
             previous = item;
@@ -264,49 +253,49 @@ pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool, h: &Host) -> i
         }
         if item.is_null() {
             if report {
-                report_match_error(6, id as i64, ptr::null(), h)
+                report_match_error(6, id as i64, ptr::null())
             }
             return -1;
         }
         if item == previous {
-            *field::<*mut Item>(w, 0, h) = (*item).next
+            *field::<*mut Item>(w, 0) = (*item).next
         } else {
             (*previous).next = (*item).next
         }
-        free_program((*item).regexp.prog, h);
-        allocation::reovim_xfree((*item).pattern.cast(), h.allocation());
+        free_program((*item).regexp.prog);
+        allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
         let mut redraw = UPD_SOME_VALID;
         if (*item).top != 0 {
-            screen::reovim_redraw_win_range_later(w, (*item).top, (*item).bottom, h.screen());
+            screen::reovim_redraw_win_range_later(w, (*item).top, (*item).bottom, screen_host());
             redraw = UPD_VALID
         }
-        allocation::reovim_xfree((*item).positions.cast(), h.allocation());
-        allocation::reovim_xfree(item.cast(), h.allocation());
-        screen::reovim_redraw_later(w, redraw, h.screen());
+        allocation::reovim_xfree((*item).positions.cast(), allocation_host());
+        allocation::reovim_xfree(item.cast(), allocation_host());
+        screen::reovim_redraw_later(w, redraw, screen_host());
         0
     }
 }
 /// # Safety
 /// All match nodes are exclusively owned by this live window.
-pub unsafe fn clear_matches(w: *mut c_void, h: &Host) {
+pub unsafe fn clear_matches(w: *mut c_void) {
     unsafe {
-        while !head(w, h).is_null() {
-            let item = head(w, h);
+        while !head(w).is_null() {
+            let item = head(w);
             let next = (*item).next;
-            free_program((*item).regexp.prog, h);
-            allocation::reovim_xfree((*item).pattern.cast(), h.allocation());
-            allocation::reovim_xfree((*item).positions.cast(), h.allocation());
-            allocation::reovim_xfree(item.cast(), h.allocation());
-            *field::<*mut Item>(w, 0, h) = next;
+            free_program((*item).regexp.prog);
+            allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
+            allocation::reovim_xfree((*item).positions.cast(), allocation_host());
+            allocation::reovim_xfree(item.cast(), allocation_host());
+            *field::<*mut Item>(w, 0) = next;
         }
-        screen::reovim_redraw_later(w, UPD_SOME_VALID, h.screen())
+        screen::reovim_redraw_later(w, UPD_SOME_VALID, screen_host())
     }
 }
 /// # Safety
 /// Search and window nodes are live; profile/attribute services obey Native lifetimes.
-pub unsafe fn init_search_hl(w: *mut c_void, search: *mut Search, h: &Host) {
+pub unsafe fn init_search_hl(w: *mut c_void, search: *mut Search) {
     unsafe {
-        let mut item = head(w, h);
+        let mut item = head(w);
         while !item.is_null() {
             ptr::copy_nonoverlapping(
                 ptr::addr_of!((*item).regexp),
@@ -316,18 +305,18 @@ pub unsafe fn init_search_hl(w: *mut c_void, search: *mut Search, h: &Host) {
             (*item).search.attr = if (*item).group == 0 {
                 0
             } else {
-                boundary::reovim_group_syn_id2attr((*item).group, h.groups())
+                boundary::reovim_group_syn_id2attr((*item).group)
             };
-            (*item).search.buffer = *field(w, 2, h);
+            (*item).search.buffer = *field(w, 2);
             (*item).search.line = 0;
             (*item).search.first = 0;
-            (*item).search.deadline = profile::reovim_profile_setlimit(*h.redraw_time(), h.clock());
+            (*item).search.deadline = profile::reovim_profile_setlimit(*redraw_time(), clock());
             item = (*item).next;
         }
-        (*search).buffer = *field(w, 2, h);
+        (*search).buffer = *field(w, 2);
         (*search).line = 0;
         (*search).first = 0;
-        (*search).attr = window_attr(w, HLF_L, h);
+        (*search).attr = window_attr(w, HLF_L);
     }
 }
 /// # Safety
@@ -387,12 +376,11 @@ pub unsafe fn next_search_hl(
     n: i32,
     min: i32,
     item: *mut Item,
-    h: &Host,
 ) {
     unsafe {
-        let before = *h.called_error();
+        let before = *called_error();
         let mut matched = 0;
-        if (n < *h.first_line() || n > *h.last_line()) && item.is_null() {
+        if (n < *first_line() || n > *last_line()) && item.is_null() {
             (*s).line = 0;
             return;
         }
@@ -408,24 +396,24 @@ pub unsafe fn next_search_hl(
             }
         }
         loop {
-            if profile::reovim_profile_passed_limit((*s).deadline, h.clock()) {
+            if profile::reovim_profile_passed_limit((*s).deadline, clock()) {
                 (*s).line = 0;
                 break;
             }
             let col = if (*s).line == 0 {
                 0
-            } else if !has_search_flag(*h.compatibility())
+            } else if !has_search_flag(*compatibility())
                 || ((*s).regexp.end[0].line == 0
                     && (*s).regexp.end[0].col <= (*s).regexp.start[0].col)
             {
                 let start = (*s).regexp.start[0].col;
-                let p =
-                    memline::reovim_ml_get_buf((*s).buffer, n, h.memline()).offset(start as isize);
+                let p = memline::reovim_ml_get_buf((*s).buffer, n, memline_host())
+                    .offset(start as isize);
                 if *p == 0 {
                     (*s).line = 0;
                     break;
                 }
-                start.wrapping_add(length(p, h))
+                start.wrapping_add(length(p))
             } else {
                 (*s).regexp.end[0].col
             };
@@ -444,19 +432,19 @@ pub unsafe fn next_search_hl(
                     col,
                     ptr::addr_of_mut!((*s).deadline),
                     &mut timeout,
-                    h.regex(),
+                    regex_host(),
                 );
                 if copy {
                     (*item).regexp.prog = (*item).search.regexp.prog
                 }
-                if *h.called_error() > before || *h.interrupted() || timeout != 0 {
+                if *called_error() > before || *interrupted() || timeout != 0 {
                     if s == global {
-                        free_program((*s).regexp.prog, h);
-                        settings::reovim_set_no_hlsearch(true, h.settings())
+                        free_program((*s).regexp.prog);
+                        settings::reovim_set_no_hlsearch(true, settings_host())
                     }
                     (*s).regexp.prog = ptr::null_mut();
                     (*s).line = 0;
-                    *h.interrupted() = false;
+                    *interrupted() = false;
                     break;
                 }
             } else if !item.is_null() {
@@ -479,9 +467,9 @@ pub unsafe fn next_search_hl(
 }
 /// # Safety
 /// Window/fold/regexp state may change during search; no borrowed line is retained.
-pub unsafe fn prepare_search_hl(w: *mut c_void, global: *mut Search, n: i32, h: &Host) {
+pub unsafe fn prepare_search_hl(w: *mut c_void, global: *mut Search, n: i32) {
     unsafe {
-        let mut item = head(w, h);
+        let mut item = head(w);
         let mut processed = false;
         while !item.is_null() || !processed {
             let s = if !processed {
@@ -493,8 +481,8 @@ pub unsafe fn prepare_search_hl(w: *mut c_void, global: *mut Search, n: i32, h: 
             if !(*s).regexp.prog.is_null() && (*s).line == 0 && (*(*s).regexp.prog).flags & 4 != 0 {
                 if (*s).first == 0 {
                     (*s).first = n;
-                    while (*s).first > *field::<i32>(w, 4, h) {
-                        if (h.folding())(w, (*s).first - 1) {
+                    while (*s).first > *field::<i32>(w, 4) {
+                        if (folding())(w, (*s).first - 1) {
                             break;
                         }
                         (*s).first -= 1
@@ -515,7 +503,6 @@ pub unsafe fn prepare_search_hl(w: *mut c_void, global: *mut Search, n: i32, h: 
                         (*s).first,
                         col,
                         if s == global { ptr::null_mut() } else { item },
-                        h,
                     );
                     progressing = !item.is_null() && (*item).position != 0;
                     if (*s).line != 0 {
@@ -538,9 +525,9 @@ pub unsafe fn prepare_search_hl(w: *mut c_void, global: *mut Search, n: i32, h: 
 }
 /// # Safety
 /// Cursor position and match capture zero are initialized Native coordinates.
-pub unsafe fn check_cur_search_hl(w: *mut c_void, s: *mut Search, h: &Host) {
+pub unsafe fn check_cur_search_hl(w: *mut c_void, s: *mut Search) {
     unsafe {
-        let cursor = field::<crate::value::mbyte::Position>(w, 3, h);
+        let cursor = field::<crate::value::mbyte::Position>(w, 3);
         let lines = (*s).regexp.end[0]
             .line
             .wrapping_sub((*s).regexp.start[0].line);
@@ -561,10 +548,9 @@ pub unsafe fn prepare_search_hl_line(
     global: *mut Search,
     attr: *mut i32,
     from_match: *mut bool,
-    h: &Host,
 ) -> bool {
     unsafe {
-        let mut item = head(w, h);
+        let mut item = head(w);
         let mut processed = false;
         let mut area = false;
         while !item.is_null() || !processed {
@@ -589,9 +575,8 @@ pub unsafe fn prepare_search_hl_line(
                 n,
                 min,
                 if s == global { ptr::null_mut() } else { item },
-                h,
             );
-            *text = line(w, n, h);
+            *text = line(w, n);
             if (*s).line != 0 && (*s).line <= n {
                 (*s).start = if (*s).line == n {
                     (*s).regexp.start[0].col
@@ -609,13 +594,11 @@ pub unsafe fn prepare_search_hl_line(
                     MAXCOL
                 };
                 if s == global {
-                    check_cur_search_hl(w, s, h)
+                    check_cur_search_hl(w, s)
                 }
                 if (*s).start == (*s).end {
                     let p = (*text).offset((*s).end as isize);
-                    (*s).end = (*s)
-                        .end
-                        .wrapping_add(if *p == 0 { 1 } else { length(p, h) })
+                    (*s).end = (*s).end.wrapping_add(if *p == 0 { 1 } else { length(p) })
                 }
                 if (*s).start < min {
                     (*s).current = (*s).attr;
@@ -644,10 +627,9 @@ pub unsafe fn update_search_hl(
     eol: bool,
     last: *mut bool,
     from_match: *mut bool,
-    h: &Host,
 ) -> i32 {
     unsafe {
-        let mut item = head(w, h);
+        let mut item = head(w);
         let mut processed = false;
         // These calculations are pure until a search step may run external services.
         // Invalidate both caches at that boundary, even for a positional search.
@@ -667,15 +649,15 @@ pub unsafe fn update_search_hl(
             while !(*s).regexp.prog.is_null() || (!item.is_null() && progressing) {
                 if (*s).start != MAXCOL && col >= (*s).start && col < (*s).end {
                     let next = col.wrapping_add(
-                        *char_length.get_or_insert_with(|| length((*text).offset(col as isize), h)),
+                        *char_length.get_or_insert_with(|| length((*text).offset(col as isize))),
                     );
                     if (*s).end < next {
                         (*s).end = next
                     }
                     if s == global && (*s).cursor {
-                        (*s).current = window_attr(w, HLF_LC, h);
+                        (*s).current = window_attr(w, HLF_LC);
                         if (*s).current != (*s).attr {
-                            *h.cursor_line() = n
+                            *cursor_line() = n
                         }
                     } else {
                         (*s).current = (*s).attr
@@ -683,10 +665,7 @@ pub unsafe fn update_search_hl(
                     if !item.is_null()
                         && s != global
                         && *conceal_group.get_or_insert_with(|| {
-                            boundary::reovim_group_syn_name2id(
-                                c"Conceal".as_ptr().cast(),
-                                h.groups(),
-                            )
+                            boundary::reovim_group_syn_name2id(c"Conceal".as_ptr().cast())
                         }) == (*item).group
                     {
                         *concealed = if col == (*s).start { 2 } else { 1 };
@@ -703,10 +682,9 @@ pub unsafe fn update_search_hl(
                         n,
                         col,
                         if s == global { ptr::null_mut() } else { item },
-                        h,
                     );
                     progressing = !item.is_null() && (*item).position != 0;
-                    *text = line(w, n, h);
+                    *text = line(w, n);
                     char_length = None;
                     conceal_group = None;
                     if (*s).line == n {
@@ -717,13 +695,11 @@ pub unsafe fn update_search_hl(
                             MAXCOL
                         };
                         if s == global {
-                            check_cur_search_hl(w, s, h)
+                            check_cur_search_hl(w, s)
                         }
                         if (*s).start == (*s).end {
                             let p = (*text).offset((*s).end as isize);
-                            (*s).end = (*s)
-                                .end
-                                .wrapping_add(if *p == 0 { 1 } else { length(p, h) })
+                            (*s).end = (*s).end.wrapping_add(if *p == 0 { 1 } else { length(p) })
                         }
                         continue;
                     }
@@ -736,7 +712,7 @@ pub unsafe fn update_search_hl(
         }
         *from_match = false;
         let mut attr = (*global).current;
-        item = head(w, h);
+        item = head(w);
         processed = false;
         while !item.is_null() || !processed {
             let s = if !processed && (item.is_null() || (*item).priority > 0) {
@@ -754,7 +730,7 @@ pub unsafe fn update_search_hl(
                 item = (*item).next
             }
         }
-        if *(*text).offset(col as isize) == 0 && (*field::<i32>(w, 6, h) != 0) && !eol {
+        if *(*text).offset(col as isize) == 0 && (*field::<i32>(w, 6) != 0) && !eol {
             attr = 0
         }
         attr
@@ -762,10 +738,10 @@ pub unsafe fn update_search_hl(
 }
 /// # Safety
 /// Window wrap/scroll state and match intervals contain Native-valid columns.
-pub unsafe fn get_prevcol_hl_flag(w: *mut c_void, global: *mut Search, col: i32, h: &Host) -> bool {
+pub unsafe fn get_prevcol_hl_flag(w: *mut c_void, global: *mut Search, col: i32) -> bool {
     unsafe {
         let mut previous = col;
-        if *field::<i32>(w, if *field::<i32>(w, 7, h) != 0 { 8 } else { 9 }, h) > previous {
+        if *field::<i32>(w, if *field::<i32>(w, 7) != 0 { 8 } else { 9 }) > previous {
             previous = previous.wrapping_add(1)
         }
         let has = |s: *mut Search| {
@@ -775,7 +751,7 @@ pub unsafe fn get_prevcol_hl_flag(w: *mut c_void, global: *mut Search, col: i32,
         if has(global) {
             return true;
         }
-        let mut item = head(w, h);
+        let mut item = head(w);
         while !item.is_null() {
             if has(ptr::addr_of_mut!((*item).search)) {
                 return true;
@@ -787,15 +763,9 @@ pub unsafe fn get_prevcol_hl_flag(w: *mut c_void, global: *mut Search, col: i32,
 }
 /// # Safety
 /// Ordered match list and character-attribute output remain valid throughout traversal.
-pub unsafe fn get_search_match_hl(
-    w: *mut c_void,
-    global: *mut Search,
-    col: i32,
-    attr: *mut i32,
-    h: &Host,
-) {
+pub unsafe fn get_search_match_hl(w: *mut c_void, global: *mut Search, col: i32, attr: *mut i32) {
     unsafe {
-        let mut item = head(w, h);
+        let mut item = head(w);
         let mut processed = false;
         while !item.is_null() || !processed {
             let s = if !processed && (item.is_null() || (*item).priority > 0) {
@@ -823,32 +793,31 @@ pub unsafe fn match_add(
     mut id: i32,
     positions: *mut List,
     conceal: *const u8,
-    h: &Host,
 ) -> i32 {
     unsafe {
         if *name == 0 || (!pattern.is_null() && *pattern == 0) {
             return -1;
         }
         if id < -1 || id == 0 {
-            report_match_error(0, id as i64, ptr::null(), h);
+            report_match_error(0, id as i64, ptr::null());
             return -1;
         }
         if id == -1 {
-            id = *field(w, 1, h);
-            *field::<i32>(w, 1, h) = id.wrapping_add(1)
+            id = *field(w, 1);
+            *field::<i32>(w, 1) = id.wrapping_add(1)
         } else {
-            if !get_match(w, id, h).is_null() {
-                report_match_error(1, id as i64, ptr::null(), h);
+            if !get_match(w, id).is_null() {
+                report_match_error(1, id as i64, ptr::null());
                 return -1;
             }
-            if *field::<i32>(w, 1, h) < id.wrapping_add(100) {
-                *field(w, 1, h) = id.wrapping_add(100)
+            if *field::<i32>(w, 1) < id.wrapping_add(100) {
+                *field(w, 1) = id.wrapping_add(100)
             }
         }
         let group = highlight_group::reovim_syn_check_group(
             name,
             crate::garray::string_len(name),
-            (*h.groups()).groups,
+            groups_host(),
         );
         if group == 0 {
             return -1;
@@ -856,14 +825,14 @@ pub unsafe fn match_add(
         let program = if pattern.is_null() {
             ptr::null_mut()
         } else {
-            regex::reovim_vim_regcomp(pattern, 1, h.regex())
+            regex::reovim_vim_regcomp(pattern, 1, regex_host())
         };
         if !pattern.is_null() && program.is_null() {
-            report_match_error(2, 0, pattern, h);
+            report_match_error(2, 0, pattern);
             return -1;
         }
         let item =
-            allocation::reovim_xcalloc(1, mem::size_of::<Item>(), h.allocation()).cast::<Item>();
+            allocation::reovim_xcalloc(1, mem::size_of::<Item>(), allocation_host()).cast::<Item>();
         let count = if positions.is_null() {
             0
         } else {
@@ -873,7 +842,7 @@ pub unsafe fn match_add(
             (*item).positions = allocation::reovim_xcalloc(
                 count as usize,
                 mem::size_of::<Position>(),
-                h.allocation(),
+                allocation_host(),
             )
             .cast();
             (*item).count = count
@@ -883,7 +852,7 @@ pub unsafe fn match_add(
         (*item).pattern = if pattern.is_null() {
             ptr::null_mut()
         } else {
-            allocation::reovim_xstrdup(pattern, h.allocation())
+            allocation::reovim_xstrdup(pattern, allocation_host())
         };
         (*item).group = group;
         (*item).regexp.prog = program;
@@ -912,12 +881,12 @@ pub unsafe fn match_add(
                         (*sub).first
                     };
                     if entry.is_null() {
-                        report_match_error(3, index, ptr::null(), h);
+                        report_match_error(3, index, ptr::null());
                         failed = true;
                         break;
                     }
                     n = value::reovim_tv_get_number_chk(
-                        h.values(),
+                        values_host(),
                         ptr::addr_of!((*entry).value),
                         &mut error,
                     ) as i32;
@@ -934,7 +903,7 @@ pub unsafe fn match_add(
                     entry = (*entry).next;
                     if !entry.is_null() {
                         col = value::reovim_tv_get_number_chk(
-                            h.values(),
+                            values_host(),
                             ptr::addr_of!((*entry).value),
                             &mut error,
                         ) as i32;
@@ -950,7 +919,7 @@ pub unsafe fn match_add(
                         entry = (*entry).next;
                         if !entry.is_null() {
                             len = value::reovim_tv_get_number_chk(
-                                h.values(),
+                                values_host(),
                                 ptr::addr_of!((*entry).value),
                                 &mut error,
                             ) as i32;
@@ -979,7 +948,7 @@ pub unsafe fn match_add(
                         len: 0,
                     };
                 } else {
-                    report_match_error(4, index, ptr::null(), h);
+                    report_match_error(4, index, ptr::null());
                     failed = true;
                     break;
                 }
@@ -995,40 +964,40 @@ pub unsafe fn match_add(
                 li = next;
             }
             if !failed && top != 0 {
-                screen::reovim_redraw_win_range_later(w, top, bottom, h.screen());
+                screen::reovim_redraw_win_range_later(w, top, bottom, screen_host());
                 (*item).top = top;
                 (*item).bottom = bottom;
                 redraw = UPD_VALID
             }
         }
         if failed {
-            free_program(program, h);
-            allocation::reovim_xfree((*item).pattern.cast(), h.allocation());
-            allocation::reovim_xfree((*item).positions.cast(), h.allocation());
-            allocation::reovim_xfree(item.cast(), h.allocation());
+            free_program(program);
+            allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
+            allocation::reovim_xfree((*item).positions.cast(), allocation_host());
+            allocation::reovim_xfree(item.cast(), allocation_host());
             return -1;
         }
-        let mut current = head(w, h);
+        let mut current = head(w);
         let mut previous = current;
         while !current.is_null() && priority >= (*current).priority {
             previous = current;
             current = (*current).next
         }
         if current == previous {
-            *field(w, 0, h) = item
+            *field(w, 0) = item
         } else {
             (*previous).next = item
         }
         (*item).next = current;
-        screen::reovim_redraw_later(w, redraw, h.screen());
+        screen::reovim_redraw_later(w, redraw, screen_host());
         id
     }
 }
 
-unsafe fn report_match_error(code: i32, value: i64, text: *const u8, h: &Host) {
+unsafe fn report_match_error(code: i32, value: i64, text: *const u8) {
     unsafe {
-        let messages = &*(*h.screen()).messages;
-        let format = *h.error_texts().add(code as usize);
+        let messages = &*(*screen_host()).messages;
+        let format = *error_texts().add(code as usize);
         if matches!(code, 7..=9 | 15) {
             let text = if code == 15 {
                 format

@@ -2704,7 +2704,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                     lifecycle::option_host(),
                 );
             }
-            crate::options::strings::reovim_free_string_option(saved, lifecycle::option_string_host());
+            crate::options::strings::reovim_free_string_option(saved);
         }
         if !result_len.is_null() {
             *result_len = len;

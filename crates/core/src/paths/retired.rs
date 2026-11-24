@@ -326,7 +326,7 @@ entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
     let opt = crate::options::retired::get_option(K_OPT_SUFFIXES);
     let su = **(opt
         .cast::<u8>()
-        .add((*crate::host_tables::option()).option_var)
+        .add(crate::options::OPTION_VAR)
         .cast::<*const *mut u8>());
     compare::reovim_path_match_suffix(fname, su, PLATFORM)
 });

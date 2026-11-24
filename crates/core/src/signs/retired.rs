@@ -15,11 +15,10 @@ use core::{ffi::c_void, mem, ptr};
 
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 pub(super) use crate::cursor::retired::reovim_cursor_host;
-pub(super) use crate::extmark::native::REOVIM_EXTMARK_HOST as reovim_extmark_host;
 pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break;
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::highlight_group::retired::reovim_highlight_group_boundary_host;
+pub(super) use crate::highlight_group::retired::reovim_highlight_group_host;
 pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 pub(super) use crate::regex::reovim_regex_host;

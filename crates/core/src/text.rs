@@ -813,7 +813,7 @@ pub(crate) unsafe fn vim_strsize(s: *const u8) -> i32 {
     unsafe {
         let m = &*crate::os_shell::message_host();
         let o = &*m.options;
-        let width = (o.unicode_width_options)();
+        let width = crate::value::mbyte::retired::reovim_width_options();
         reovim_text_screen_size(
             s,
             i32::MAX,

@@ -9,11 +9,11 @@ use crate::decoration::{
     InlineDecoration, InlineHighlight, MarkPos, NativeVec, RangeSlot, SignHighlight, SignTextAttrs,
     VirtChunk, VirtLine, VirtText,
 };
-use crate::decoration_lifecycle::{self as lifecycle, Host as LifecycleHost};
+use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
 use core::{ffi::c_void, mem, ptr};
 
-use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
+use crate::fold::retired::entry_hasFolding as hasFolding;
 use crate::foundations::garray_retired::reovim_array_host;
 pub(crate) use crate::grid::retired::reovim_grid_host;
 
@@ -63,9 +63,6 @@ unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
 }
 
 // `static` callbacks of the retired file, ported one to one.
-pub(crate) unsafe extern "C" fn any_folding(window: *mut c_void) -> bool {
-    unsafe { hasAnyFolding(window) != 0 }
-}
 pub(crate) unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
     unsafe { push_slot((&raw mut globals_retired::decor_items).cast()) }
 }
@@ -169,26 +166,12 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
     }
 }
 
-// SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
-unsafe impl Sync for LifecycleHost {}
-
-/// `reovim_decoration_lifecycle_host` of the retired `decoration.c`.
-#[allow(non_upper_case_globals)]
-pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
-    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
-    decoration: &raw const reovim_decoration_host,
-    state: (&raw mut globals_retired::decor_state).cast(),
-    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
-        .cast(),
-};
-
 /// `reovim_decoration_host` of the retired `decoration.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_decoration_host: DecorationHost = DecorationHost(0);
 
 const HOST: *const DecorationHost = &raw const reovim_decoration_host;
-const LIFECYCLE: *const LifecycleHost = &raw const reovim_decoration_lifecycle_host;
 
 // C entry points of the retired `decoration.c`, calling the Rust kernels directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
@@ -200,21 +183,21 @@ entry!("bufhl_add_hl_pos_offset",bufhl_add_hl_pos_offset,(buf:*mut c_void,src_id
 entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration),decoration::reovim_decor_redraw(buf,row1,row2,col1,decor,HOST));
 entry!("decor_redraw_sh",decor_redraw_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:SignHighlight),decoration::reovim_decor_redraw_sh(buf,row1,row2,sh,HOST));
 entry!("decor_put_sh",decor_put_sh,(item:SignHighlight)->u32,decoration::reovim_decor_put_sh(item,HOST));
-entry!("decor_put_vt",decor_put_vt,(vt:VirtText,next:*mut VirtText)->*mut VirtText,lifecycle::reovim_decor_put_vt(vt,next,LIFECYCLE));
+entry!("decor_put_vt",decor_put_vt,(vt:VirtText,next:*mut VirtText)->*mut VirtText,lifecycle::reovim_decor_put_vt(vt,next));
 entry!("decor_sh_from_inline",decor_sh_from_inline,(item:InlineHighlight)->SignHighlight,decoration::reovim_decor_sh_from_inline(item,HOST));
 entry!("buf_put_decor",buf_put_decor,(buf:*mut c_void,decor:InlineDecoration,row:i32,row2:i32),decoration::reovim_buf_put_decor(buf,decor,row,row2,HOST));
 entry!("buf_put_decor_sh",buf_put_decor_sh,(buf:*mut c_void,sh:*mut SignHighlight,row1:i32,row2:i32),decoration::reovim_buf_put_decor_sh(buf,sh,row1,row2,HOST));
 entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::reovim_buf_decor_remove(buf,row1,row2,col1,decor,free,HOST));
 entry!("buf_remove_decor_sh",buf_remove_decor_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:*mut SignHighlight),decoration::reovim_buf_remove_decor_sh(buf,row1,row2,sh,HOST));
 entry!("decor_free",decor_free,(decor:InlineDecoration),decoration::reovim_decor_free(decor,HOST));
-entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void),lifecycle::reovim_decor_state_invalidate(buf,LIFECYCLE));
+entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void),lifecycle::reovim_decor_state_invalidate(buf));
 entry!(
     "decor_check_to_be_deleted",
     decor_check_to_be_deleted,
     (),
     decoration::reovim_decor_check_to_be_deleted(HOST)
 );
-entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(state,LIFECYCLE));
+entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(state));
 entry!("clear_virttext",clear_virttext,(text:*mut NativeVec<VirtChunk>),decoration::reovim_clear_virttext(text,HOST));
 entry!("clear_virtlines",clear_virtlines,(lines:*mut NativeVec<VirtLine>),decoration::reovim_clear_virtlines(lines,HOST));
 entry!(
@@ -237,7 +220,7 @@ entry!("decor_init_draw_col",decor_init_draw_col,(win_col:i32,hidden:bool,item:*
 entry!("decor_recheck_draw_col",decor_recheck_draw_col,(win_col:i32,hidden:bool,state:*mut DecorState),decoration::reovim_decor_recheck_draw_col(win_col,hidden,state,HOST));
 entry!("decor_redraw_col_impl",decor_redraw_col_impl,(wp:*mut c_void,col:i32,win_col:i32,hidden:bool,state:*mut DecorState,max_col_last:i32)->i32,decoration::reovim_decor_redraw_col_impl(wp,col,win_col,hidden,state,max_col_last,HOST));
 entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(wp,row,check_cursor,HOST));
-entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::reovim_win_lines_concealed(wp,LIFECYCLE));
+entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::reovim_win_lines_concealed(wp));
 entry!("sign_item_cmp",sign_item_cmp,(p1:*const c_void,p2:*const c_void)->i32,decoration::reovim_sign_item_cmp(p1,p2,HOST));
 entry!("decor_redraw_signs",decor_redraw_signs,(wp:*mut c_void,buf:*mut c_void,row:i32,sattrs:*mut SignTextAttrs,line_id:*mut i32,cul_id:*mut i32,num_id:*mut i32),decoration::reovim_decor_redraw_signs(wp,buf,row,sattrs,line_id,cul_id,num_id,HOST));
 entry!("decor_find_sign",decor_find_sign,(decor:InlineDecoration)->*mut SignHighlight,decoration::reovim_decor_find_sign(decor,HOST));
@@ -247,4 +230,4 @@ entry!("decor_redraw_eol",decor_redraw_eol,(wp:*mut c_void,state:*mut DecorState
 entry!("decor_virt_lines",decor_virt_lines,(wp:*mut c_void,start_row:i32,end_row:i32,num_below:*mut i32,lines:*mut NativeVec<VirtLine>,apply_folds:bool)->i32,decoration::reovim_decor_virt_lines(wp,start_row,end_row,num_below,lines,apply_folds,HOST));
 entry!("decor_to_dict_legacy",decor_to_dict_legacy,(dict:*mut ApiDict,decor:InlineDecoration,hl_name:bool,arena:*mut c_void),decoration::reovim_decor_to_dict_legacy(dict,decor,hl_name,arena,HOST));
 entry!("decor_type_flags",decor_type_flags,(decor:InlineDecoration)->u16,decoration::reovim_decor_type_flags(decor,HOST));
-entry!("hl_group_name",hl_group_name,(hl_id:i32,hl_name:bool)->ApiObject,lifecycle::reovim_hl_group_name(hl_id,hl_name,LIFECYCLE));
+entry!("hl_group_name",hl_group_name,(hl_id:i32,hl_name:bool)->ApiObject,lifecycle::reovim_hl_group_name(hl_id,hl_name));

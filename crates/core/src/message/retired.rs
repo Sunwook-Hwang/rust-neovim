@@ -144,12 +144,11 @@ use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
 use crate::ex_eval::retired::reovim_ex_pending_host;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
-use crate::fileio::retired::c_check_timestamps as check_timestamps;
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grid::retired::reovim_grid_host;
-use crate::highlight_group::retired::reovim_highlight_group_boundary_host;
+use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::input::register::retired::reovim_register_host;
 use crate::keycodes::retired::reovim_key_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
@@ -412,7 +411,7 @@ pub static reovim_message_core_host: Host = Host {
     command_rightleft: (&raw const cmdmsg_rl).cast(),
     did_scroll: (&raw mut msg_did_scroll).cast(),
     redraw_flags: (&raw const rdb_flags).cast(),
-    groups: &raw const reovim_highlight_group_boundary_host,
+    groups: &raw const reovim_highlight_group_host,
     did_wait: (&raw mut did_wait_return).cast(),
     redrawing_command: (&raw const redrawing_cmdline).cast(),
     more: (&raw mut p_more).cast(),
@@ -446,7 +445,6 @@ pub static reovim_message_core_host: Host = Host {
     message_wait: &raw mut MSG_WAIT,
     global_busy: (&raw mut global_busy).cast(),
     need_timestamps: (&raw const need_check_timestamps).cast(),
-    check_timestamps,
     ignored_keys: IGNORED_KEYS,
     sleep_host: &raw const reovim_quit_host,
     do_redraw: (&raw mut do_redraw).cast(),

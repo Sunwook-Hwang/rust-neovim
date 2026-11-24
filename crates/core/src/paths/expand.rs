@@ -29,7 +29,7 @@ unsafe fn option_str(opt_idx: i32) -> *mut u8 {
         let opt = crate::options::retired::get_option(opt_idx);
         let varp = *(opt
             .cast::<u8>()
-            .add((*crate::host_tables::option()).option_var)
+            .add(crate::options::OPTION_VAR)
             .cast::<*const *mut u8>());
         *varp
     }

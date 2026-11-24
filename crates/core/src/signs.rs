@@ -5,7 +5,7 @@ use crate::{
     allocation::{self, AllocationHost},
     decoration::{ApiString, NativeVec, SignHighlight},
     garray::{self, ArrayHost},
-    highlight_group::{self, boundary::BoundaryHost},
+    highlight_group::{self, GroupHost},
     maps::{self, Map},
     options::OptionHost,
     regex::RegexHost,
@@ -68,8 +68,8 @@ impl Host {
         (&raw mut retired::decor_items).cast()
     }
     #[inline(always)]
-    pub(crate) fn groups(&self) -> *const BoundaryHost {
-        (&raw const retired::reovim_highlight_group_boundary_host).cast()
+    pub(crate) fn groups(&self) -> *const GroupHost {
+        (&raw const retired::reovim_highlight_group_host).cast()
     }
     #[inline(always)]
     pub(crate) fn screen(&self) -> *const ScreenHost {
@@ -98,10 +98,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn number_scratch(&self) -> *mut u8 {
         (&raw mut retired::NUMBER_SCRATCH).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn extmarks(&self) -> *const crate::extmark::Host {
-        (&raw const retired::reovim_extmark_host).cast()
     }
     #[inline(always)]
     pub(crate) fn namespace_ids(&self) -> *mut NativeVec<i64> {
@@ -364,7 +360,7 @@ unsafe fn init_sign_text(
                     )
                 },
             );
-            let width_options = (o.unicode_width_options)();
+            let width_options = crate::value::mbyte::retired::reovim_width_options();
             if !crate::unicode::reovim_isprint(code, width_options.chartab) {
                 break;
             }
@@ -450,7 +446,7 @@ unsafe fn sign_define_by_name(
                     highlight_group::reovim_syn_check_group(
                         arg,
                         garray::string_len(arg),
-                        (*h.groups()).groups,
+                        h.groups(),
                     )
                 };
             }
@@ -583,7 +579,7 @@ unsafe fn sign_get_info_dict(sp: *const Definition, h: &Host) -> *mut Dict {
                     ptr::null_mut(),
                     id - 1,
                     false,
-                    (*h.groups()).groups,
+                    h.groups(),
                 );
                 put_text(
                     dict,
@@ -746,8 +742,10 @@ unsafe fn buf_set_sign(
             next: u32::MAX,
             url: ptr::null(),
         };
-        let em = &*h.extmarks();
-        let index = crate::decoration::reovim_decor_put_sh(sign, em.decoration);
+        let index = crate::decoration::reovim_decor_put_sh(
+            sign,
+            &raw const crate::decoration_retired::reovim_decoration_host,
+        );
         let decor = crate::decoration::InlineDecoration {
             ext: true,
             data: crate::decoration::InlineData {
@@ -779,7 +777,6 @@ unsafe fn buf_set_sign(
             true,
             true,
             ptr::null_mut(),
-            em,
         );
     }
 }
@@ -796,14 +793,14 @@ unsafe fn buf_mod_sign(
         if ns < 0 || (!group.is_null() && ns == 0) {
             return 0;
         }
-        let em = &*h.extmarks();
         let mark = crate::marktree::iterator::marktree_lookup_ns(
             tree(buffer, h),
             ns as u32,
             *id,
             false,
             ptr::null_mut(),
-            &*em.tree,
+            &*(&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST)
+                .cast::<crate::marktree::TreeHost>(),
         );
         if mark.pos.row >= 0 {
             buf_set_sign(buffer, id, group, priority, mark.pos.row + 1, sp, h);
@@ -823,20 +820,21 @@ unsafe fn buf_findsign(buffer: *mut c_void, id: i32, group: *const u8, h: &Host)
             id as u32,
             false,
             ptr::null_mut(),
-            &*(*h.extmarks()).tree,
+            &*(&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST)
+                .cast::<crate::marktree::TreeHost>(),
         )
         .pos
         .row + 1
     }
 }
-unsafe fn sign_row_cmp(first: *const c_void, second: *const c_void, h: &Host) -> i32 {
+unsafe fn sign_row_cmp(first: *const c_void, second: *const c_void, _h: &Host) -> i32 {
     unsafe {
         let a = *first.cast::<crate::marktree::Key>();
         let b = *second.cast::<crate::marktree::Key>();
         if a.pos.row != b.pos.row {
             return if a.pos.row > b.pos.row { 1 } else { -1 };
         }
-        let decoration = (*h.extmarks()).decoration;
+        let decoration = &raw const crate::decoration_retired::reovim_decoration_host;
         let sa = crate::decoration::reovim_decor_find_sign(mark_decor(a), decoration);
         let sb = crate::decoration::reovim_decor_find_sign(mark_decor(b), decoration);
         assert!(!sa.is_null() && !sb.is_null());
@@ -873,13 +871,18 @@ unsafe fn buf_delete_signs(
             }
         };
         let t = tree(buffer, h);
-        let em = &*h.extmarks();
         if atline > 0 {
             if !marktree_itr_get_overlap(t, row, 0, &mut itr) {
                 return 0;
             }
             let mut pair: Pair = mem::zeroed();
-            while marktree_itr_step_overlap(t, &mut itr, &mut pair, &*em.tree) {
+            while marktree_itr_step_overlap(
+                t,
+                &mut itr,
+                &mut pair,
+                &*(&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST)
+                    .cast::<crate::marktree::TreeHost>(),
+            ) {
                 if (ns == u32::MAX as i64 || ns == pair.start.namespace as i64)
                     && is_sign(pair.start)
                 {
@@ -903,14 +906,14 @@ unsafe fn buf_delete_signs(
                     select(mark);
                     marktree_itr_next(t, &mut itr);
                 } else {
-                    crate::extmark::extmark_del(buffer, &mut itr, mark, true, em);
+                    crate::extmark::extmark_del(buffer, &mut itr, mark, true);
                 }
             } else {
                 marktree_itr_next(t, &mut itr);
             }
         }
         if let Some(mark) = best {
-            crate::extmark::extmark_del_id(buffer, mark.namespace, mark.id, em);
+            crate::extmark::extmark_del_id(buffer, mark.namespace, mark.id);
         } else if atline > 0 {
             return 0;
         }
@@ -971,9 +974,7 @@ unsafe fn sign_unplace_inner(
             }
         } else {
             let ns = group_get_ns(group, h);
-            if ns < 0
-                || !crate::extmark::extmark_del_id(buffer, ns as u32, id as u32, &*h.extmarks())
-            {
+            if ns < 0 || !crate::extmark::extmark_del_id(buffer, ns as u32, id as u32) {
                 return 0;
             }
         }
@@ -1005,8 +1006,10 @@ unsafe fn sign_unplace(
 unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key, h: &Host) -> *mut Dict {
     unsafe {
         let dict = value::reovim_tv_dict_alloc(h.values());
-        let sign =
-            crate::decoration::reovim_decor_find_sign(mark_decor(mark), (*h.extmarks()).decoration);
+        let sign = crate::decoration::reovim_decor_find_sign(
+            mark_decor(mark),
+            &raw const crate::decoration_retired::reovim_decoration_host,
+        );
         put_text(dict, c"name", sign_get_name(sign, h), h);
         value::reovim_tv_dict_add_nr(
             h.values(),

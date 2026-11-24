@@ -7,7 +7,6 @@ use crate::cursor::shape_retired::reovim_cursor_shape_host;
 use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
-use crate::options::retired::REOVIM_OPTION_STRING_HOST;
 use crate::profile_retired::{reovim_profile_host, reovim_startup_host};
 use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
@@ -66,10 +65,6 @@ pub(crate) fn normal_mode() -> *const crate::value::normal_mode::NormalHost {
 
 pub(crate) fn option() -> *const crate::options::OptionHost {
     (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
-}
-
-pub(crate) fn option_string() -> *const crate::options::strings::StringHost {
-    &raw const REOVIM_OPTION_STRING_HOST.0
 }
 
 pub(crate) fn os_input() -> *const crate::input::os::OsHost {
@@ -162,11 +157,11 @@ pub(crate) unsafe fn ex_exception() -> *const crate::ex_eval::ExceptionHost {
 }
 
 pub(crate) unsafe fn ex_setting() -> *const crate::command::settings::SettingHost {
-    unsafe { (*(*crate::api::vim::vim_hf::screen()).matches).settings }
+    &raw const crate::command::ex_docmd_retired::reovim_ex_setting_host
 }
 
 pub(crate) unsafe fn file_edit() -> *const crate::command::file_edit::FileEditHost {
-    unsafe { (*crate::api::vim::vim_hf::popup()).file_edit }
+    &raw const crate::command::ex_cmds_retired::reovim_file_edit_host
 }
 
 pub(crate) unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
@@ -195,10 +190,6 @@ pub(crate) unsafe fn mouse_control() -> *const crate::cursor::mouse::control::Ho
 
 pub(crate) unsafe fn ops() -> *const crate::value::operators::OpsHost {
     unsafe { (*normal_mode()).ops() }
-}
-
-pub(crate) unsafe fn option_lifecycle() -> *const crate::options::lifecycle::LifecycleHost {
-    unsafe { (*option()).table }
 }
 
 pub(crate) unsafe fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost

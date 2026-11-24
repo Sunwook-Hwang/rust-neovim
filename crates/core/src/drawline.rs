@@ -174,9 +174,7 @@ unsafe fn combine(base: i32, priority: i32) -> i32 {
     }
 }
 unsafe fn group_attribute(id: i32) -> i32 {
-    unsafe {
-        crate::highlight_group::boundary::reovim_group_syn_id2attr(id, (*highlight_host()).groups)
-    }
+    unsafe { crate::highlight_group::boundary::reovim_group_syn_id2attr(id) }
 }
 unsafe fn attribute_entry(id: i32) -> crate::highlight::HlAttrs {
     unsafe { crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(id, highlight_host()) }
@@ -200,7 +198,7 @@ unsafe fn text_cells(p: *const u8) -> i32 {
             return 1;
         }
         let options = &*(*grid_host()).options;
-        let widths = (options.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_unicode_ptr2cells(p, &widths, options.unicode_property)
     }
 }
@@ -217,7 +215,7 @@ unsafe fn cluster_length(p: *const u8) -> i32 {
             p,
             0,
             false,
-            (*grid.regex).grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *grid.arabic != 0 && *grid.bidi == 0,
         )
     }
@@ -244,7 +242,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
                     a,
                     b,
                     state,
-                    (*grid.regex).grapheme_break,
+                    crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                     *grid.arabic != 0 && *grid.bidi == 0,
                 )
             },
@@ -265,7 +263,7 @@ unsafe fn character_count(p: *const u8) -> i32 {
             p,
             0,
             false,
-            (*grid.regex).grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *grid.arabic != 0 && *grid.bidi == 0,
         )
     }
@@ -274,14 +272,14 @@ unsafe fn string_cells(p: *const u8) -> usize {
     unsafe {
         let grid = &*grid_host();
         let options = &*grid.options;
-        let widths = (options.unicode_width_options)();
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
             0,
             false,
             &widths,
             options.unicode_property,
-            (*grid.regex).grapheme_break,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             *grid.arabic != 0 && *grid.bidi == 0,
         )
     }

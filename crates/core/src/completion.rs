@@ -270,7 +270,7 @@ export!(reovim_find_cmd_after_substitute_cmd, (argument:*const u8) -> *const u8,
     let delimiter = *argument;
     if delimiter != 0 {
         argument = crate::regex::reovim_skip_regexp_ex(argument.add(1).cast_mut(),delimiter as i32,
-            crate::options::reovim_magic_isset(h) as i32,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),h.regex);
+            crate::options::reovim_magic_isset(h) as i32,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),&raw const crate::regex::reovim_regex_host);
         if *argument != 0 && *argument == delimiter {
             argument = argument.add(1);
             while *argument != 0 && *argument != delimiter {
@@ -507,7 +507,7 @@ internal!(reovim_realloc_cmdbuff, (length:i32) -> (), h, {
 internal!(reovim_correct_screencol, (index:i32,cells:i32,column:*mut i32) -> (), h, {
     let text = command_load::<*mut u8>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),0).add(index as usize);
     let columns = *(*h.windows).columns;
-    if h.cluster_length(text) > 1 && crate::unicode::reovim_unicode_ptr2cells(text,&(h.unicode_width_options)(),h.unicode_property) > 1
+    if h.cluster_length(text) > 1 && crate::unicode::reovim_unicode_ptr2cells(text,&crate::value::mbyte::retired::reovim_width_options(),h.unicode_property) > 1
         && *column % columns + cells > columns { *column += 1; }
 });
 internal!(reovim_cmd_screencol, (position:i32) -> i32, h, {
@@ -745,7 +745,7 @@ internal!(reovim_cmdline_paste_str, (text:*const u8,literally:bool) -> (), h, {
     }
 });
 
-unsafe fn option_hidden(h: &OptionHost, index: i32) -> bool {
+unsafe fn option_hidden(_h: &OptionHost, index: i32) -> bool {
     unsafe {
         if index == -1 {
             return false;
@@ -753,7 +753,7 @@ unsafe fn option_hidden(h: &OptionHost, index: i32) -> bool {
         let option = crate::options::retired::get_option(index);
         let default = field::<crate::options::OptionValue>(option, crate::options::OPTION_DEFAULT);
         load::<bool>(option, crate::options::OPTION_IMMUTABLE)
-            && load::<*mut c_void>(option, h.option_var)
+            && load::<*mut c_void>(option, crate::options::OPTION_VAR)
                 == ptr::addr_of_mut!((*default).data).cast()
     }
 }
@@ -840,7 +840,7 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
     *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = text.add(1);
     *state.start_column = text.add(1).offset_from(load::<*mut u8>(xp,crate::options::EXPAND_LINE)) as i32;
     let option = crate::options::retired::get_option(index);
-    let variable = load::<*const c_void>(option,h.option_var);
+    let variable = load::<*const c_void>(option,crate::options::OPTION_VAR);
     let special = core::slice::from_raw_parts(h.option_completion_variables,12);
     for (variable_index,context_index) in [(0,24),(1,25),(2,26)] {
         if variable == special[variable_index] { *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(h,context_index); return; }
@@ -903,7 +903,7 @@ unsafe fn copy_text(_h: &OptionHost, text: *const u8) -> *mut u8 {
 export!(reovim_match_str, (text:*mut u8,expression:*mut crate::regex::Match,matches:*mut *mut u8,index:i32,test_only:bool,fuzzy:bool,pattern:*const u8,fuzzy_matches:*mut FuzzyString) -> bool, h, {
 
     if !fuzzy {
-        if crate::regex::reovim_vim_regexec_string(expression,text,0,false,h.regex) {
+        if crate::regex::reovim_vim_regexec_string(expression,text,0,false,&raw const crate::regex::reovim_regex_host) {
             if !test_only { *matches.add(index as usize) = copy_text(h,text); }
             return true;
         }
@@ -938,7 +938,7 @@ export!(reovim_ExpandSettings, (xp:*mut c_void,expression:*mut crate::regex::Mat
             if matched { if pass == 0 { normal += 1; } else { copied += 1; } }
             else {
                 let short = load::<*mut u8>(option,crate::options::OPTION_SHORTNAME);
-                if !fuzzy && !short.is_null() && crate::regex::reovim_vim_regexec_string(expression,short,0,false,h.regex) {
+                if !fuzzy && !short.is_null() && crate::regex::reovim_vim_regexec_string(expression,short,0,false,&raw const crate::regex::reovim_regex_host) {
                     if pass == 0 { normal += 1; }
                     else { *(*matches).add(copied as usize) = copy_text(h,text); copied += 1; }
                 }
@@ -972,7 +972,7 @@ export!(reovim_ExpandGeneric, (pattern:*const u8,xp:*mut c_void,expression:*mut 
             if fuzzy {
                 score = h.fuzzy_string_match(text,pattern);
                 if score == i32::MIN { continue; }
-            } else if !crate::regex::reovim_vim_regexec_string(expression,text,0,false,h.regex) { continue; }
+            } else if !crate::regex::reovim_vim_regexec_string(expression,text,0,false,&raw const crate::regex::reovim_regex_host) { continue; }
         }
         let owned = if escaped { escape_text(h,text,c" \t\\.".as_ptr().cast()) } else { copy_text(h,text) };
         crate::garray::reovim_ga_grow((*(*h.windows).values).array,&mut array,1);
@@ -1454,7 +1454,7 @@ export!(reovim_set_context_for_wildcard_arg, (command:*mut c_void,argument:*cons
     }
     let pattern = load::<*const u8>(xp,crate::options::EXPAND_PATTERN);
     if *pattern == b'$' {
-        let table = (h.unicode_width_options)().chartab;
+        let table = crate::value::mbyte::retired::reovim_width_options().chartab;
         text = pattern.add(1);
         while *text != 0 && *table.add(*text as usize) & 0x20 != 0 { text = text.add(1); }
         if *text == 0 {
@@ -1522,7 +1522,7 @@ export!(reovim_ExpandUserDefined, (pattern:*const u8,xp:*mut c_void,expression:*
         let mut score = 0;
         let matched = if *load::<*mut u8>(xp,crate::options::EXPAND_PATTERN) == 0 { true }
             else if fuzzy { score = h.fuzzy_string_match(start,pattern); score != i32::MIN }
-            else { crate::regex::reovim_vim_regexec_string(expression,start,0,false,h.regex) };
+            else { crate::regex::reovim_vim_regexec_string(expression,start,0,false,&raw const crate::regex::reovim_regex_host) };
         *end = keep;
         if matched {
             let length = end.offset_from(start) as usize;
@@ -1640,7 +1640,7 @@ export!(reovim_set_context_in_match_cmd, (xp:*mut c_void,argument:*const u8) -> 
         if *argument != 0 {
             *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(h,9);
             argument = crate::regex::reovim_skip_regexp_ex(argument.add(1).cast_mut(),*argument as i32,
-                crate::options::reovim_magic_isset(h) as i32,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),h.regex);
+                crate::options::reovim_magic_isset(h) as i32,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),&raw const crate::regex::reovim_regex_host);
         }
     }
     h.completion_next_command(argument)
@@ -1746,7 +1746,7 @@ export!(reovim_is_regex_match, (pattern:*mut u8,text:*mut u8) -> bool, h, {
     if bytes(pattern) == bytes(text) { return true; }
     *h.completion_error_off += 1;
     *h.completion_message_silent += 1;
-    let program = crate::regex::reovim_vim_regcomp(pattern,3,h.regex);
+    let program = crate::regex::reovim_vim_regcomp(pattern,3,&raw const crate::regex::reovim_regex_host);
     *h.completion_error_off -= 1;
     *h.completion_message_silent -= 1;
     if program.is_null() { return false; }
@@ -1756,7 +1756,7 @@ export!(reovim_is_regex_match, (pattern:*mut u8,text:*mut u8) -> bool, h, {
     }
     *h.completion_error_off += 1;
     *h.completion_message_silent += 1;
-    let matched = crate::regex::reovim_vim_regexec_string(&mut expression,text,0,true,h.regex);
+    let matched = crate::regex::reovim_vim_regexec_string(&mut expression,text,0,true,&raw const crate::regex::reovim_regex_host);
     *h.completion_error_off -= 1;
     *h.completion_message_silent -= 1;
     h.completion_free_regex(expression.prog);
@@ -1856,7 +1856,7 @@ export!(reovim_ExpandFromContext, (xp:*mut c_void,pattern:*mut u8,matches:*mut *
     if current == *h.completion_special_contexts.add(6) { return h.completion_lua_matches(count,matches); }
     let mut expression = crate::regex::Match{prog:ptr::null_mut(),start:[ptr::null_mut();10],end:[ptr::null_mut();10],col:0,ic:false};
     if !fuzzy {
-        expression.prog = crate::regex::reovim_vim_regcomp(pattern,i32::from(crate::options::reovim_magic_isset(h)),h.regex);
+        expression.prog = crate::regex::reovim_vim_regcomp(pattern,i32::from(crate::options::reovim_magic_isset(h)),&raw const crate::regex::reovim_regex_host);
         if expression.prog.is_null() { crate::allocation::xfree(owned.cast()); return 0; }
         expression.ic = crate::search::patterns::reovim_ignorecase_opt(pattern,*h.completion_ignore_case,*h.completion_smart_case,h.completion_search) != 0;
     }
@@ -2330,7 +2330,7 @@ internal!(reovim_empty_pattern, (pattern:*mut u8,length:usize,delimiter:i32) -> 
     if length == 0 { return true; }
     let mut magic = 3;
     crate::regex::reovim_skip_regexp_ex(pattern,delimiter,crate::options::reovim_magic_isset(h) as i32,
-        ptr::null_mut(),ptr::null_mut(),&mut magic,h.regex);
+        ptr::null_mut(),ptr::null_mut(),&mut magic,&raw const crate::regex::reovim_regex_host);
     reovim_empty_pattern_magic(pattern,length,magic,h)
 });
 
@@ -2373,12 +2373,12 @@ internal!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Posit
         optional = *command != b'g';
     } else { return false; }
     text = skipwhite(text).cast_mut();
-    let chartab = (h.unicode_width_options)().chartab;
+    let chartab = crate::value::mbyte::retired::reovim_width_options().chartab;
     let search_delimiter = if optional && *text > 0 && *chartab.add(*text as usize) & 0x20 != 0 { b' ' as i32 }
         else { let value = *text as i32; text = text.add(1); value };
     *delimiter = search_delimiter;
     let mut magic = 0;
-    let end = crate::regex::reovim_skip_regexp_ex(text,search_delimiter,crate::options::reovim_magic_isset(h) as i32,ptr::null_mut(),ptr::null_mut(),&mut magic,h.regex);
+    let end = crate::regex::reovim_skip_regexp_ex(text,search_delimiter,crate::options::reovim_magic_isset(h) as i32,ptr::null_mut(),ptr::null_mut(),&mut magic,&raw const crate::regex::reovim_regex_host);
     let last_pattern = end == text && *end as i32 == search_delimiter;
     if end == text && !last_pattern { return false; }
     if !last_pattern {

@@ -36,7 +36,6 @@ use crate::ffi::libc_ext::{atoi, snprintf, strchr, strncmp, strnlen, strstr, str
 use crate::ffi::utf8proc::utf8proc_decompose_char;
 pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::foundations::garray_retired::reovim_array_host;
-use crate::options::retired::REOVIM_OPTION_HOST;
 
 impl RegexHost {
     #[inline(always)]
@@ -5124,7 +5123,7 @@ pub(crate) unsafe fn option_engine_ptr(h: &RegexHost) -> *mut i64 {
             let opt = crate::options::retired::get_option(idx);
             CACHED = *opt
                 .cast::<u8>()
-                .add(REOVIM_OPTION_HOST.0.option_var)
+                .add(crate::options::OPTION_VAR)
                 .cast::<*mut i64>();
         }
         CACHED
@@ -5143,7 +5142,7 @@ pub(crate) unsafe fn maxmem_value(h: &RegexHost) -> i64 {
             let opt = crate::options::retired::get_option(idx);
             CACHED = *opt
                 .cast::<u8>()
-                .add(REOVIM_OPTION_HOST.0.option_var)
+                .add(crate::options::OPTION_VAR)
                 .cast::<*const i64>();
         }
         *CACHED

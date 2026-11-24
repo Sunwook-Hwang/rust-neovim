@@ -189,7 +189,6 @@ unsafe fn highlight(
             false,
             false,
             ptr::null_mut(),
-            &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
         );
         ns
     }
@@ -264,7 +263,6 @@ unsafe fn virtual_text(
             false,
             false,
             ptr::null_mut(),
-            &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
         );
         source
     }
@@ -276,18 +274,11 @@ unsafe fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: *mut Error) -> Dict {
             capacity: 0,
             items: ptr::null_mut(),
         };
-        if highlight_group::boundary::reovim_group_syn_get_final_id(
-            id as i32,
-            (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host),
-        ) == 0
-        {
+        if highlight_group::boundary::reovim_group_syn_get_final_id(id as i32) == 0 {
             invalid(e, c"highlight id", ptr::null(), id, false);
             return empty;
         }
-        let attr = highlight_group::boundary::reovim_group_syn_id2attr(
-            id as i32,
-            (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host),
-        );
+        let attr = highlight_group::boundary::reovim_group_syn_id2attr(id as i32);
         crate::highlight::core::abi::reovim_hlcore_hl_get_attr_by_id(
             attr as i64,
             rgb,

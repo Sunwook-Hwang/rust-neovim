@@ -16,7 +16,6 @@ use crate::fold::retired::reovim_fold_query_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::reovim_os_input_host;
-use crate::options::retired::REOVIM_OPTION_STRING_HOST;
 use crate::regex::reovim_regex_boundary_host;
 use crate::storage::change::retired::reovim_storage_change_host;
 use crate::storage::memfile::reovim_memfile_host;
@@ -24,13 +23,16 @@ use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
 use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST;
 use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
+/// `offsetof(vimoption_T, var)`
+pub(crate) const OPTION_VAR: usize = 32;
+/// `offsetof(buf_T, b_p_script_ctx)`
+pub(crate) const BUFFER_SCRIPT_CONTEXTS: usize = 7896;
 #[repr(C)]
 pub struct OptionHost {
     pub windows: *const crate::value::window::WindowHost,
     pub empty: *mut u8,
     pub invalid_argument: *const u8,
     pub status_keys: *const u8,
-    pub option_var: usize,
     pub breakat_flags: *mut u8,
     pub keymodel_start: *mut bool,
     pub preview_active: *const bool,
@@ -60,7 +62,6 @@ pub struct OptionHost {
     pub keys: *const crate::keycodes::KeyHost,
     pub wild_character: *mut i64,
     pub wild_character_mapping: *mut i64,
-    pub buffer_script_contexts: usize,
     pub winbar_global: *mut *mut u8,
     pub secure_error: *const u8,
     pub unknown_option_error: *const u8,
@@ -72,7 +73,6 @@ pub struct OptionHost {
     pub fuzzy_blocked_contexts: *const i32,
     pub completion_contexts: *const i32,
     pub completion_commands: *const i32,
-    pub regex: *const crate::regex::RegexHost,
     pub file_ignore_case: *const i32,
     pub mbyte: *const crate::value::mbyte::MbyteHost,
     pub cmdline_offsets: *const usize,
@@ -91,7 +91,6 @@ pub struct OptionHost {
     pub skip_redraw: *mut bool,
     pub cmdline_redrawing: *mut bool,
     pub cmdline_was_drawn: *mut bool,
-    pub unicode_width_options: unsafe extern "C" fn() -> crate::unicode::WidthOptions,
     pub unicode_property: crate::unicode::Property,
     pub option_completion_variables: *const *const c_void,
     pub option_trailing_error: *const u8,
@@ -177,7 +176,6 @@ pub struct OptionHost {
     pub cmdwin_height: *const i64,
 
     pub cmdwin_constants: *const i32,
-    pub table: *const lifecycle::LifecycleHost,
 }
 
 pub(crate) unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
@@ -287,7 +285,7 @@ export!(reovim_opt_values, (index:i32, length:*mut usize) -> *const *const u8, h
 export!(reovim_check_str_opt, (index:i32, value:*mut *mut u8) -> i32, h, {
     let mut value = value;
     let option = option_ptr(h,index);
-    if value.is_null() { value = load(option, h.option_var); }
+    if value.is_null() { value = load(option, OPTION_VAR); }
     let list = load::<u32>(option, OPTION_FLAGS) & ((1 << 10) | (1 << 11)) != 0;
     string_flags(*value, option_values(h, index, ptr::null_mut()), load(option, OPTION_FLAGS_VAR), list)
 });
@@ -1719,7 +1717,7 @@ export!(reovim_stropt_copy_value, (original:*const u8, argument:*mut *mut u8, op
 
 export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, h, {
     let option = option_ptr(h,index);
-    let variable: *mut c_void = load(option, h.option_var);
+    let variable: *mut c_void = load(option, OPTION_VAR);
     let default = field::<OptionValue>(option, OPTION_DEFAULT);
     if load::<u32>(option, OPTION_FLAGS) & 1 == 0
         || (load::<bool>(option, OPTION_IMMUTABLE) && variable == ptr::addr_of_mut!((*default).data).cast()) { return ptr::null_mut(); }
@@ -2311,7 +2309,7 @@ unsafe fn option_effective_variable(
     known_index: Option<i32>,
 ) -> *mut c_void {
     unsafe {
-        let global: *mut c_void = load(option, h.option_var);
+        let global: *mut c_void = load(option, OPTION_VAR);
         let default = field::<OptionValue>(option, OPTION_DEFAULT);
         if (load::<bool>(option, OPTION_IMMUTABLE)
             && global == ptr::addr_of_mut!((*default).data).cast())
@@ -2355,7 +2353,7 @@ unsafe fn option_scope_variable(
                     .add(WINDOW_OPTIONS_SIZE)
                     .cast();
             }
-            return load(option, h.option_var);
+            return load(option, OPTION_VAR);
         }
         if flags & 2 != 0 && !scopes.is_power_of_two() {
             let index = known_index.unwrap_or_else(|| option_index(h, option));
@@ -2384,7 +2382,7 @@ export!(reovim_get_option_value, (index:i32, flags:i32) -> OptionValue, h, {
 export!(reovim_check_options, () -> (), h, {
     for index in 0..OPTION_COUNT {
         let option = option_ptr(h,index as i32);
-        if load::<i32>(option,OPTION_TYPE) == 2 && !load::<*mut c_void>(option,h.option_var).is_null() {
+        if load::<i32>(option,OPTION_TYPE) == 2 && !load::<*mut c_void>(option,OPTION_VAR).is_null() {
             let value = reovim_get_varp_from(option,*(*h.windows).current_buf,*(*h.windows).current_win,h).cast::<*mut u8>();
             if (*value).is_null() { *value = h.empty; }
         }
@@ -2645,7 +2643,7 @@ export!(reovim_set_option_sctx, (index:i32, flags:i32, context:OptionContext) ->
         let indices = field::<isize>(option,OPTION_SCOPE_INDICES);
         let w = &*h.windows;
         if scopes & 4 != 0 {
-            field::<OptionContext>(*w.current_buf,h.buffer_script_contexts).offset(*indices.add(2)).write(context);
+            field::<OptionContext>(*w.current_buf,BUFFER_SCRIPT_CONTEXTS).offset(*indices.add(2)).write(context);
         } else if scopes & 2 != 0 {
             let scope_index = *indices.add(1);
             field::<OptionContext>(*w.current_win,WINDOW_SCRIPT_CONTEXTS).offset(scope_index).write(context);
@@ -2809,7 +2807,7 @@ export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i
     let option = option_ptr(h,index);
     let both = flags & 3 == 0;
     let unset = reovim_is_option_local_value_unset(index,h);
-    let variable = if both && global_local_option(h,index) { load(option,h.option_var) } else { option_variable(h,index,flags) };
+    let variable = if both && global_local_option(h,index) { load(option,OPTION_VAR) } else { option_variable(h,index,flags) };
     let local = option_variable(h,index,2);
     let global = option_variable(h,index,1);
     let old = reovim_optval_from_varp(index,variable,h);
@@ -2847,7 +2845,7 @@ export!(reovim_set_option_value, (index:i32, value:OptionValue, flags:i32) -> *c
 export!(reovim_set_option_direct, (index:i32, value:OptionValue, flags:i32, script_id:i32) -> (), h, {
     let option = option_ptr(h,index);
     let default = field::<OptionValue>(option,OPTION_DEFAULT);
-    if load::<bool>(option,OPTION_IMMUTABLE) && load::<*mut c_void>(option,h.option_var) == ptr::addr_of_mut!((*default).data).cast() { return; }
+    if load::<bool>(option,OPTION_IMMUTABLE) && load::<*mut c_void>(option,OPTION_VAR) == ptr::addr_of_mut!((*default).data).cast() { return; }
     let result = reovim_set_option(index,reovim_optval_copy(value,h),flags,script_id,true,true,SET_DIRECT_ERROR,IO_CAPACITY,h);
     debug_assert!(result.is_null());
 });
@@ -3100,7 +3098,7 @@ export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_voi
     if flags == 1 { context = load(option,OPTION_CONTEXT); }
     else {
         let indices = field::<isize>(option,OPTION_SCOPE_INDICES);
-        if scopes & 4 != 0 { context = field::<OptionContext>(buffer,h.buffer_script_contexts).offset(*indices.add(2)).read(); }
+        if scopes & 4 != 0 { context = field::<OptionContext>(buffer,BUFFER_SCRIPT_CONTEXTS).offset(*indices.add(2)).read(); }
         if scopes & 2 != 0 { context = field::<OptionContext>(window,WINDOW_SCRIPT_CONTEXTS).offset(*indices.add(1)).read(); }
         if flags != 2 && context.id == 0 { context = load(option,OPTION_CONTEXT); }
     }
@@ -3148,7 +3146,7 @@ export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::decoration::Api
 export!(reovim_optval_default, (index:i32, variable:*mut c_void) -> i32, h, {
     let option = option_ptr(h,index);
     let default = field::<OptionValue>(option,OPTION_DEFAULT);
-    if load::<bool>(option,OPTION_IMMUTABLE) && load::<*mut c_void>(option,h.option_var) == ptr::addr_of_mut!((*default).data).cast() { return 1; }
+    if load::<bool>(option,OPTION_IMMUTABLE) && load::<*mut c_void>(option,OPTION_VAR) == ptr::addr_of_mut!((*default).data).cast() { return 1; }
     i32::from(reovim_optval_equal(reovim_optval_from_varp(index,variable,h),*default,h))
 });
 export!(reovim_ui_refresh_options, () -> (), h, {
@@ -3156,7 +3154,7 @@ export!(reovim_ui_refresh_options, () -> (), h, {
         let option = option_ptr(h,index as i32);
         if load::<u32>(option,OPTION_FLAGS) & (1<<5) == 0 { continue; }
         let name = load::<*mut u8>(option,OPTION_NAME);
-        let value = reovim_optval_as_object(reovim_optval_from_varp(index as i32,load(option,h.option_var),h),h);
+        let value = reovim_optval_as_object(reovim_optval_from_varp(index as i32,load(option,OPTION_VAR),h),h);
         h.ui_option_set(OptionString{data:name,size:bytes(name).len()},value);
     }
     if !(*MOUSE_OPTION).is_null() { h.set_mouse(); }
@@ -3635,7 +3633,7 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
         else { h.option_list_kind(); crate::completion::reovim_gotocmdline(true,h); *shown = true; }
         reovim_showoneopt(option,flags,h);
         if *OPTION_VERBOSE > 0 {
-            if variable == load::<*mut c_void>(option,h.option_var) {
+            if variable == load::<*mut c_void>(option,OPTION_VAR) {
                 crate::options::retired::last_set_msg(load(option,OPTION_CONTEXT));
             } else {
                 let scopes = load::<u8>(option,OPTION_SCOPES);
@@ -3643,7 +3641,7 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
                 if scopes & 2 != 0 {
                     crate::options::retired::last_set_msg(field::<OptionContext>(*w.current_win,WINDOW_SCRIPT_CONTEXTS).offset(*indices.add(1)).read());
                 } else if scopes & 4 != 0 {
-                    crate::options::retired::last_set_msg(field::<OptionContext>(*w.current_buf,h.buffer_script_contexts).offset(*indices.add(2)).read());
+                    crate::options::retired::last_set_msg(field::<OptionContext>(*w.current_buf,BUFFER_SCRIPT_CONTEXTS).offset(*indices.add(2)).read());
                 }
             }
         }
@@ -3777,7 +3775,7 @@ export!(reovim_put_set, (stream:*mut c_void,command:*mut u8,index:i32,variable:*
     let option = option_ptr(h,index);
     let name = load::<*mut u8>(option,OPTION_NAME);
     let flags = load::<u32>(option,OPTION_FLAGS);
-    if global_local_option(h,index) && variable != load::<*mut c_void>(option,h.option_var)
+    if global_local_option(h,index) && variable != load::<*mut c_void>(option,OPTION_VAR)
         && reovim_optval_equal(value,reovim_get_option_unset_value(index,h),h) { return 1; }
     match value.kind {
         -1 => std::process::abort(),
@@ -3842,7 +3840,7 @@ export!(reovim_makeset, (stream:*mut c_void,flags:i32,local_only:i32) -> i32, h,
             let w = &*h.windows;
             let mut variable = reovim_get_varp_scope_from(option,flags,*w.current_buf,*w.current_win,h);
             if variable.is_null() || (flags & 1 != 0 && reovim_optval_default(index,variable,h) != 0) { continue; }
-            let option_variable = load::<*const c_void>(option,h.option_var);
+            let option_variable = load::<*const c_void>(option,OPTION_VAR);
             if flags & 0x80 != 0 && (option_variable == *h.option_completion_variables.add(7) || option_variable == *h.option_completion_variables.add(6)) { continue; }
             let mut round = 2;
             let mut local = ptr::null_mut();
@@ -3964,7 +3962,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), h, {
         let cpo = bytes(cpoptions);
         if (!cpo.contains(&b'S') || flags & 1 == 0) && (initialized || (flags & 1 == 0 && cpo.contains(&b's'))) { should_copy = false; }
         if should_copy || flags & 2 != 0 {
-            ptr::write_bytes(field::<u8>(buffer,h.buffer_script_contexts),0,BUFFER_CONTEXT_BYTES);
+            ptr::write_bytes(field::<u8>(buffer,BUFFER_SCRIPT_CONTEXTS),0,BUFFER_CONTEXT_BYTES);
             let preserve_help = (flags & 4 != 0 && load::<bool>(buffer,BUFFER_HELP)) || initialized;
             let saved_keywords = if preserve_help {
                 let slot = field::<*mut u8>(buffer,BUFFER_KEYWORD_OPTION);
@@ -4008,14 +4006,8 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), h, {
 
 pub mod lifecycle;
 #[inline]
-unsafe fn option_ptr(h: &OptionHost, index: i32) -> *mut c_void {
-    unsafe {
-        if h.table.is_null() {
-            crate::options::retired::get_option(index)
-        } else {
-            lifecycle::reovim_get_option(index, h.table)
-        }
-    }
+unsafe fn option_ptr(_h: &OptionHost, index: i32) -> *mut c_void {
+    unsafe { lifecycle::reovim_get_option(index) }
 }
 
 pub mod strings;
@@ -4194,9 +4186,6 @@ pub(crate) unsafe fn vimrc_found(filename: *mut u8, environment: *mut u8) {
 /// fields a test fills (the C harnesses installed the same `forbidden` callbacks).
 #[cfg(test)]
 pub(crate) fn inert_option_host() -> OptionHost {
-    unsafe extern "C" fn no_width() -> crate::unicode::WidthOptions {
-        unreachable!("unicode_width_options")
-    }
     unsafe extern "C" fn no_property(_: i32) -> u32 {
         unreachable!("unicode_property")
     }
@@ -4204,7 +4193,6 @@ pub(crate) fn inert_option_host() -> OptionHost {
     // Every other field is a raw pointer, integer or bool, for which zero is valid.
     unsafe {
         let p = host.as_mut_ptr();
-        (&raw mut (*p).unicode_width_options).write(no_width);
         (&raw mut (*p).unicode_property).write(no_property);
         host.assume_init()
     }

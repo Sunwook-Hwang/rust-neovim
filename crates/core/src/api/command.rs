@@ -1394,7 +1394,7 @@ unsafe fn execute(
                                 crate::regex::reovim_vim_regcomp(
                                     info.modifiers.filter_pattern,
                                     1i32,
-                                    (*crate::api::vim::vim_hf::grids()).regex,
+                                    &raw const crate::regex::reovim_regex_host,
                                 );
                         }
                     }

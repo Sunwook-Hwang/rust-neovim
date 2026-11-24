@@ -1,5 +1,5 @@
 //! Run editor diffs against in-memory inputs, a diff expression or temporary files.
-use super::{DiffTabs, engine, hunk, patch, windows};
+use super::{DiffTabs, engine, hunk, patch};
 use crate::{
     allocation::xstrdup,
     command::substitution::append_redir,
@@ -104,7 +104,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
             w,
         );
         *h.modifiers = i32::from(had_modifiers);
-        reovim_free_string_option(*format, windows::option_string_host());
+        reovim_free_string_option(*format);
         *format = saved_format;
         *flags = (*flags & !1) | (saved_flags & 1);
         result

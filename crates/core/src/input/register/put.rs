@@ -39,12 +39,7 @@ pub(crate) unsafe fn adjust_eol() {
 }
 #[inline]
 pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
-    unsafe {
-        crate::options::lifecycle::reovim_get_ve_flags(
-            window,
-            (*crate::storage::change::retired::reovim_storage_change_host.options()).table,
-        )
-    }
+    unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
 }
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -64,18 +59,7 @@ pub(crate) unsafe fn splice(
         let m = crate::input::input_hf::messages();
         let _ = m;
         crate::extmark::extmark_splice(
-            buffer,
-            row,
-            col,
-            old_row,
-            old_col,
-            old_bytes,
-            new_row,
-            new_col,
-            new_bytes,
-            op,
-            &*(&raw const crate::extmark::native::REOVIM_EXTMARK_HOST)
-                .cast::<crate::extmark::Host>(),
+            buffer, row, col, old_row, old_col, old_bytes, new_row, new_col, new_bytes, op,
         )
     }
 }

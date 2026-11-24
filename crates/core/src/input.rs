@@ -39,7 +39,7 @@ impl InputHost {
     pub(crate) unsafe fn first_character(&self) -> i32 {
         unsafe {
             crate::completion::boundary::reovim_get_cmdline_firstc(
-                (*(*(*input_hf::messages()).screen).popup).command,
+                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
             )
         }
     }
@@ -178,7 +178,11 @@ impl InputHost {
     #[inline]
     pub(crate) unsafe fn compile(&self, text: *const u8, flags: i32) -> *mut Prog {
         unsafe {
-            crate::regex::reovim_vim_regcomp(text, flags, (*(*input_hf::messages()).options).regex)
+            crate::regex::reovim_vim_regcomp(
+                text,
+                flags,
+                &raw const crate::regex::reovim_regex_host,
+            )
         }
     }
     #[inline]
@@ -189,7 +193,7 @@ impl InputHost {
                 text,
                 column,
                 false,
-                (*(*input_hf::messages()).options).regex,
+                &raw const crate::regex::reovim_regex_host,
             )
         }
     }
@@ -549,7 +553,7 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, h, {
     if *input_hf::length() == 0 || !(0..5).contains(&kind) || *pattern == 0 || *input_hf::indices().add(kind as usize) < 0 { return 0; }
     let original = *input_hf::indices().add(kind as usize);
     let mut matched:Match = core::mem::zeroed();
-    matched.prog = crate::regex::reovim_vim_regcomp(pattern,3, (*(*input_hf::messages()).options).regex);
+    matched.prog = crate::regex::reovim_vim_regcomp(pattern,3, &raw const crate::regex::reovim_regex_host);
     if matched.prog.is_null() { return 0; }
     let table = *input_hf::history().add(kind as usize);
     let mut found = false;
@@ -558,7 +562,7 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, h, {
     loop {
         let entry = table.add(index as usize);
         if (*entry).string.is_null() { break; }
-        if crate::regex::reovim_vim_regexec_string(&mut matched,(*entry).string,0, false, (*(*input_hf::messages()).options).regex) {
+        if crate::regex::reovim_vim_regexec_string(&mut matched,(*entry).string,0, false, &raw const crate::regex::reovim_regex_host) {
             found = true;
             free_entry(entry,h);
         } else {

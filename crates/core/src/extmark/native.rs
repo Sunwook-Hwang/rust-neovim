@@ -5,14 +5,6 @@
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
 use super::*;
-use crate::decoration_provider::{SyncWrap, reovim_decoration_host, reovim_marktree_host};
-
-#[unsafe(export_name = "reovim_extmark_host")]
-pub static REOVIM_EXTMARK_HOST: SyncWrap<Host> = SyncWrap(Host {
-    tree: (&raw const reovim_marktree_host).cast(),
-    decoration: (&raw const reovim_decoration_host).cast(),
-});
-const H: *const Host = &raw const REOVIM_EXTMARK_HOST.0;
 
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -48,19 +40,18 @@ pub unsafe extern "C" fn extmark_set(
             no_undo,
             invalidate,
             err,
-            &*H,
         )
     }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
 pub unsafe extern "C" fn extmark_del_id(buf: *mut c_void, ns_id: u32, id: u32) -> bool {
-    unsafe { super::extmark_del_id(buf, ns_id, id, &*H) }
+    unsafe { super::extmark_del_id(buf, ns_id, id) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
 pub unsafe extern "C" fn extmark_del(buf: *mut c_void, itr: *mut Iter, key: Key, restore: bool) {
-    unsafe { super::extmark_del(buf, itr, key, restore, &*H) }
+    unsafe { super::extmark_del(buf, itr, key, restore) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -72,7 +63,7 @@ pub unsafe extern "C" fn extmark_clear(
     u_row: i32,
     u_col: i32,
 ) -> bool {
-    unsafe { super::extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col, &*H) }
+    unsafe { super::extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -99,19 +90,18 @@ pub unsafe extern "C" fn extmark_get(
             type_filter,
             overlap,
             false,
-            &*H,
         )
     }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
 pub unsafe extern "C" fn extmark_from_id(buf: *mut c_void, ns_id: u32, id: u32) -> Pair {
-    unsafe { super::extmark_from_id(buf, ns_id, id, &*H) }
+    unsafe { super::extmark_from_id(buf, ns_id, id) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
 pub unsafe extern "C" fn extmark_free_all(buf: *mut c_void) {
-    unsafe { super::extmark_free_all(buf, &*H) }
+    unsafe { super::extmark_free_all(buf) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -125,14 +115,12 @@ pub unsafe extern "C" fn extmark_splice_delete(
     only_copy: bool,
     op: i32,
 ) {
-    unsafe {
-        super::extmark_splice_delete(buf, l_row, l_col, u_row, u_col, uvp, only_copy, op, &*H)
-    }
+    unsafe { super::extmark_splice_delete(buf, l_row, l_col, u_row, u_col, uvp, only_copy, op) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
 pub unsafe extern "C" fn extmark_apply_undo(undo_info: UndoObject, undo: bool) {
-    unsafe { super::extmark_apply_undo(undo_info, undo, &*H) }
+    unsafe { super::extmark_apply_undo(undo_info, undo) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -144,7 +132,7 @@ pub unsafe extern "C" fn extmark_adjust(
     amount_after: i32,
     undo: i32,
 ) {
-    unsafe { super::extmark_adjust(buf, line1, line2, amount, amount_after, undo, &*H) }
+    unsafe { super::extmark_adjust(buf, line1, line2, amount, amount_after, undo) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -162,8 +150,7 @@ pub unsafe extern "C" fn extmark_splice(
 ) {
     unsafe {
         super::extmark_splice(
-            buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte,
-            undo, &*H,
+            buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte, undo,
         )
     }
 }
@@ -185,7 +172,7 @@ pub unsafe extern "C" fn extmark_splice_impl(
     unsafe {
         super::extmark_splice_impl(
             buf, start_row, start_col, start_byte, old_row, old_col, old_byte, new_row, new_col,
-            new_byte, undo, &*H,
+            new_byte, undo,
         )
     }
 }
@@ -199,7 +186,7 @@ pub unsafe extern "C" fn extmark_splice_cols(
     new_col: i32,
     undo: i32,
 ) {
-    unsafe { super::extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo, &*H) }
+    unsafe { super::extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
@@ -229,7 +216,6 @@ pub unsafe extern "C" fn extmark_move_region(
             new_col,
             new_byte,
             undo,
-            &*H,
         )
     }
 }
