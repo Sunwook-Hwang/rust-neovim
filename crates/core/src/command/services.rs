@@ -139,7 +139,6 @@ pub unsafe extern "C" fn reovim_ex_errmsg(
 }
 /// # Safety
 /// Exarg follows Native byte-navigation contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_goto(e: *mut Exarg, _host: *const ServiceHost) {
     unsafe {
         super::ex_docmd_retired::goto_byte((*e).line2);
@@ -147,7 +146,6 @@ pub unsafe extern "C" fn reovim_ex_goto(e: *mut Exarg, _host: *const ServiceHost
 }
 /// # Safety
 /// Native redo service owns undo state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_redo(_e: *mut Exarg, _host: *const ServiceHost) {
     unsafe {
         super::ex_docmd_retired::u_redo(1);
@@ -155,7 +153,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_redo(_e: *mut Exarg, _host: *const Ser
 }
 /// # Safety
 /// Exarg remains borrowed across the Native bang service.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg, _host: *const ServiceHost) {
     unsafe {
         crate::command::ex_docmd_retired::do_bang(
@@ -169,7 +166,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg, _host: *const Serv
 }
 /// # Safety
 /// Exarg follows Native floating-window removal contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_fclose(e: *mut Exarg, _host: *const ServiceHost) {
     unsafe {
         super::ex_docmd_retired::win_float_remove((*e).forceit != 0, (*e).line1);
@@ -177,7 +173,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_fclose(e: *mut Exarg, _host: *const Se
 }
 /// # Safety
 /// Popup pathname remains borrowed through the Native service.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg, _host: *const ServiceHost) {
     unsafe {
         super::ex_docmd_retired::pum_make_popup((*e).arg, (*e).forceit);
@@ -185,7 +180,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg, _host: *const Ser
 }
 /// # Safety
 /// Current buffer and preserve service remain valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg, host: *const ServiceHost) {
     unsafe {
         let h = &*host;

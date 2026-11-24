@@ -154,7 +154,6 @@ unsafe fn id(h: &OperationHost, i: usize) -> i32 {
 }
 /// # Safety
 /// Exarg, globals and callbacks follow Native controller lifetime/reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let _h = &*host;
@@ -169,7 +168,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg, host: *const Oper
 }
 /// # Safety
 /// Exarg and current cursor remain live across Native print callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -186,7 +184,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Exarg and current buffer/window obey Native operator reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -228,7 +225,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Exarg, buffer line storage and interrupt state remain live across print callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -272,7 +268,6 @@ unsafe fn put(e: *mut Exarg, h: &OperationHost, indent: bool) {
 }
 /// # Safety
 /// Exarg and current cursor obey Native put contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_put(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         put(e, &*host, false);
@@ -280,7 +275,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_put(e: *mut Exarg, host: *const Operat
 }
 /// # Safety
 /// Exarg and current cursor obey Native put contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         put(e, &*host, true);
@@ -288,7 +282,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg, host: *const Opera
 }
 /// # Safety
 /// Exarg and live buffer/cursor follow Native join contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_join(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -316,7 +309,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_join(e: *mut Exarg, host: *const Opera
 }
 /// # Safety
 /// Address parsing and change callbacks retain original ownership and reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -357,7 +349,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg, host: *const O
 }
 /// # Safety
 /// Magic override remains live and is restored after the original substitute callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -394,7 +385,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_submagic_preview(
 }
 /// # Safety
 /// Exarg and current cursor remain valid across beginline/setmark callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -417,7 +407,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg, host: *const Opera
 }
 /// # Safety
 /// Undo chain remains live; branch traversal and Native undo callbacks keep original ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -459,7 +448,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const Opera
 }
 /// # Safety
 /// Argument is terminated and numeric overflow follows Native parser contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_later(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -513,7 +501,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_later(e: *mut Exarg, host: *const Oper
 }
 /// # Safety
 /// Undo hash/output callbacks retain borrowed-buffer and hash lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;
@@ -529,7 +516,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg, host: *const Oper
 }
 /// # Safety
 /// Undo hash/input callbacks retain borrowed-buffer and hash lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_rundo(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
         let h = &*host;

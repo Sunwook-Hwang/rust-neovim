@@ -199,7 +199,6 @@ pub unsafe extern "C" fn reovim_cmd_expression_locked(host: *const LifecycleHost
 }
 /// # Safety
 /// Suspend callbacks observe completed autowrite and original UI notification order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
@@ -262,7 +261,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
 }
 /// # Safety
 /// Ex sleep arguments obey Native milliseconds/seconds syntax and cursor lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;

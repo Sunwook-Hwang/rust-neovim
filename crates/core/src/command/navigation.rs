@@ -166,7 +166,6 @@ unsafe fn current_tab(h: &NavigationHost) -> i32 {
 }
 /// # Safety
 /// Exarg and buffer navigation callbacks preserve Native mutation/ownership contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let _h = &*host;
@@ -194,7 +193,6 @@ unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32, _h: &Nav
 }
 /// # Safety
 /// Exarg remains live across buffer navigation callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_blast(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         buffer(e, 2, -1, 0, &*host);
@@ -202,7 +200,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_blast(e: *mut Exarg, host: *const Navi
 }
 /// # Safety
 /// Exarg remains live across buffer navigation callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_bmodified(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         buffer(e, 3, 1, (*e).line2, &*host);
@@ -210,7 +207,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_bmodified(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Exarg remains live across buffer navigation callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_bnext(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         buffer(e, 0, 1, (*e).line2, &*host);
@@ -218,7 +214,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_bnext(e: *mut Exarg, host: *const Navi
 }
 /// # Safety
 /// Exarg remains live across buffer navigation callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_bprevious(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         buffer(e, 0, -1, (*e).line2, &*host);
@@ -226,7 +221,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_bprevious(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Exarg remains live across buffer navigation callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         buffer(e, 1, 1, 0, &*host);
@@ -234,7 +228,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Exarg and delete callback retain Native buffer-number/action contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -282,7 +275,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_prepare_preview(host: *const Navigatio
 }
 /// # Safety
 /// Exarg remains live across preview/buffer/autocommand services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let saved = *(*(*host).range()).window();
@@ -293,7 +285,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Window list is borrowed only until the close callback; traversal stops after closing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -310,7 +301,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg, host: *const Nav
 }
 /// # Safety
 /// Exarg, command-window state and Native lock/close services remain valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -326,7 +316,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg, host: *const Navi
 }
 /// # Safety
 /// Window selection is reacquired after navigation callbacks; locks retain Native order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_only(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -344,7 +333,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_only(e: *mut Exarg, host: *const Navig
 }
 /// # Safety
 /// Exarg and selected window storage satisfy Native resize contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -373,7 +361,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg, host: *const Nav
 }
 /// # Safety
 /// Exarg and screen resize callbacks retain Native numeric/error contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -395,7 +382,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Exarg and selected window/lock services follow Native hide contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -500,7 +486,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(
 }
 /// # Safety
 /// Exarg and tab move service remain live across callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let n = reovim_ex_tab_argument(e, host);
@@ -511,7 +496,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Exarg and current tabs retain Native numeric/reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -611,7 +595,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32, host: *const Nav
 }
 /// # Safety
 /// Exarg, tab validity and close callbacks retain Native lifecycle contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -646,7 +629,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg, host: *const N
 }
 /// # Safety
 /// Tab closure can invalidate list entries; restart from fresh globals after each callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;

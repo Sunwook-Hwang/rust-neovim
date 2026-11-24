@@ -97,7 +97,6 @@ unsafe fn id(h: &DisplayHost, i: usize) -> i32 {
 }
 /// # Safety
 /// Current window and insertion globals are reread after Native callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg, host: *const DisplayHost) {
     unsafe {
         let h = &*host;
@@ -131,7 +130,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg, host: *cons
 }
 /// # Safety
 /// Native insertion globals and mode-clearing callback remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg, host: *const DisplayHost) {
     unsafe {
         let h = &*host;
@@ -142,7 +140,6 @@ pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg, host: *const Displ
 }
 /// # Safety
 /// Redraw globals are restored after screen/title services using original snapshot semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const DisplayHost) {
     unsafe {
         let h = &*host;
@@ -175,7 +172,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
 }
 /// # Safety
 /// Native display state is borrowed and restored across redraw callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *const DisplayHost) {
     unsafe {
         let h = &*host;
@@ -206,7 +202,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
 }
 /// # Safety
 /// Native disabled/lazy globals are restored after tabline drawing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg, host: *const DisplayHost) {
     unsafe {
         let h = &*host;
@@ -222,7 +217,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg, host: *c
 }
 /// # Safety
 /// Exarg and display callbacks follow Native :mode behavior.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg, host: *const DisplayHost) {
     unsafe {
         let h = &*host;

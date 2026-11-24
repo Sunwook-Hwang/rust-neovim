@@ -86,7 +86,6 @@ unsafe fn contains(mut p: *const u8, b: u8) -> bool {
 }
 /// # Safety
 /// Shada option is restored after Native read/write callbacks using original snapshot semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
@@ -104,7 +103,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg, host: *const File
 }
 /// # Safety
 /// Recovery/current buffer globals are reread across change/name/recovery callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
@@ -129,7 +127,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg, host: *const Fi
 }
 /// # Safety
 /// File/undo/line services retain Native reentry and returned buffer lifetime contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
@@ -224,7 +221,6 @@ pub unsafe extern "C" fn reovim_ex_other_file(
 }
 /// # Safety
 /// Exarg and current buffer are reacquired after lock/prompt checks before editing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
@@ -252,7 +248,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg, host: *const FileH
 }
 /// # Safety
 /// Swap storage is borrowed only for the message callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
