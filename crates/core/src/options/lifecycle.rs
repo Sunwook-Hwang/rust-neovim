@@ -44,7 +44,6 @@ macro_rules! lifecycle {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $s:ident, $h:ident, $body:block) => {
         /// # Safety
         /// Host fields and borrowed option/window storage obey the Native contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)* host:*const LifecycleHost)->$ret {
             unsafe { let $s=&*host; #[allow(unused_variables)] let $h=&*$s.base; $body }
         }

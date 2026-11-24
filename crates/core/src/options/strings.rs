@@ -31,7 +31,6 @@ macro_rules! string_callback {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $s:ident,$h:ident,$body:block) => {
         /// # Safety
         /// Borrowed arguments, host callbacks and option storage follow Native contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const StringHost)->$ret {
             unsafe {let $s=&*host; #[allow(unused_variables)] let $h=&*$s.base;$body}
         }

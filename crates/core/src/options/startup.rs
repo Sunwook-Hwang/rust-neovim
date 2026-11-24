@@ -16,7 +16,6 @@ macro_rules! startup {
     ($name:ident,($($arg:ident:$typ:ty),*),$s:ident,$a:ident,$h:ident,$body:block)=>{
         /// # Safety
         /// Native host storage and services obey the original startup/teardown contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const StartupHost) {
             unsafe {let $s=&*host;let $a=&*$s.initial;let $h=&*$a.base;$body}
         }
