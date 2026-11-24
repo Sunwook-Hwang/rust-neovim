@@ -88,7 +88,11 @@ unsafe fn stop(s: *mut c_void, h: &Host) {
 unsafe fn alloc(handle: *mut c_void, _suggested: usize, buf: *mut c_void, h: &Host) {
     unsafe {
         let s = read::<*mut c_void>(handle, (*(*h.stream).runtime).handle_data);
-        (h.fill_buf)(buf, read(s, rstream_host::WRITE_POS), space(s, h));
+        super::libuv_proc::retired::reovim_rstream_fill_buf(
+            buf,
+            read(s, rstream_host::WRITE_POS),
+            space(s, h),
+        );
     }
 }
 unsafe fn invoke(s: *mut c_void, eof: bool, h: &Host) {
@@ -138,7 +142,6 @@ unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &
             {
                 invoke(s, true, h);
             } else {
-                (h.log_error)(s, count as i32);
                 rstream_host::uv_read_stop(uv);
                 invoke(s, true, h);
             }
@@ -163,8 +166,12 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
         let r = &*sh.runtime;
         let s = read::<*mut c_void>(handle, r.handle_data);
         let buf = s.byte_add(rstream_host::UVBUF);
-        (h.fill_buf)(buf, read(s, rstream_host::WRITE_POS), space(s, h));
-        let result = (h.file_read)(
+        super::libuv_proc::retired::reovim_rstream_fill_buf(
+            buf,
+            read(s, rstream_host::WRITE_POS),
+            space(s, h),
+        );
+        let result = super::libuv_proc::retired::reovim_rstream_file_read(
             read(handle, r.handle_loop),
             read(s, sh.fd),
             buf,

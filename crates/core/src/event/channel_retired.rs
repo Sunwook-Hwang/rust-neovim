@@ -17,44 +17,42 @@ use super::{
     reovim_channel_on_channel_data, reovim_channel_on_job_stderr,
 };
 use crate::{
-    allocation::{AllocationHost, Arena},
+    allocation::Arena,
     decoration::{ApiArray as Array, ApiDict},
     event::{libuv_proc, rpc_channel as rpc},
-    garray::ArrayHost,
+    ffi::{
+        libc_ext::{dup2, fcntl, freopen, stderr},
+        libuv::uv_strerror,
+    },
+    foundations::{garray_retired::reovim_array_host, memory_retired::reovim_allocation_host},
     startup::globals_retired,
     value::{
         Callback, Dict, Value,
-        expression::{ExpressionHost, evaluator::CallbackReader as Reader},
+        expression::evaluator::{
+            CallbackReader as Reader, parser::encoding::retired::retired_encode_tv2json,
+            retired::hosts::reovim_expression_host,
+        },
     },
 };
-use core::{
-    ffi::{c_char, c_void},
-    ptr,
+use core::{ffi::c_void, ptr};
+
+pub(super) use crate::event::libuv_proc::retired::{
+    pty_proc_close_master, pty_proc_resize, pty_proc_resume, pty_proc_tty_name,
+};
+pub(super) use crate::terminal::retired::c_terminal_close as terminal_close;
+pub(crate) use crate::terminal::retired::{
+    c_terminal_buf as terminal_buf, c_terminal_destroy as terminal_destroy,
 };
 
-use crate::ffi::libuv::uv_strerror;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_array_host: ArrayHost;
-    static reovim_expression_host: ExpressionHost;
-    #[cfg(target_os = "macos")]
-    static mut __stderrp: *mut c_void;
-    #[cfg(target_os = "linux")]
-    static mut stderr: *mut c_void;
-    fn freopen(path: *const c_char, mode: *const c_char, stream: *mut c_void) -> *mut c_void;
-    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    fn dup2(oldfd: i32, newfd: i32) -> i32;
-    pub(super) fn pty_proc_close_master(ptyproc: *mut c_void);
-    pub(super) fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
-    pub(super) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
-    pub(super) fn pty_proc_resume(ptyproc: *mut c_void);
-    pub(super) fn terminal_close(term: *mut *mut c_void, status: i32);
-    pub(crate) fn terminal_destroy(term: *mut *mut c_void);
-    pub(crate) fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void;
-    pub(crate) fn terminal_buf(term: *mut c_void) -> i32;
-    fn encode_tv2json(tv: *mut Value, opts: *mut c_void) -> *mut u8;
+pub(crate) unsafe fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void {
+    unsafe {
+        crate::terminal::retired::c_terminal_alloc(
+            buf,
+            core::mem::transmute::<TerminalOptions, crate::terminal::retired::TerminalOptions>(
+                opts,
+            ),
+        )
+    }
 }
 
 const LOGLVL_ERR: i32 = 4;
@@ -76,11 +74,7 @@ pub(super) unsafe extern "C" fn reovim_channel_translate(s: *const u8) -> *const
 }
 
 pub(super) unsafe extern "C" fn reovim_channel_stderr_redirect() {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        let _ = freopen(c"/dev/null".as_ptr(), c"w".as_ptr(), __stderrp);
-    }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     unsafe {
         let _ = freopen(c"/dev/null".as_ptr(), c"w".as_ptr(), stderr);
     }
@@ -177,7 +171,7 @@ pub(super) unsafe extern "C" fn reovim_channel_log_created(
 }
 
 pub(super) unsafe extern "C" fn reovim_channel_json(tv: *mut Value) -> *mut u8 {
-    unsafe { encode_tv2json(tv, ptr::null_mut()) }
+    unsafe { retired_encode_tv2json(tv, ptr::null_mut()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_channel_autocmd(
@@ -218,7 +212,7 @@ pub static reovim_channel_host: Host = Host {
     allocation: &raw const reovim_allocation_host,
     array: &raw const reovim_array_host,
     values: &raw const crate::value::typval_retired::reovim_value_host,
-    expression: &raw const reovim_expression_host,
+    expression: (&raw const reovim_expression_host).cast(),
     evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
     rpc: &raw const rpc::retired::reovim_rpc_channel_host,
     rstream: &raw const libuv_proc::retired::reovim_rstream_host,

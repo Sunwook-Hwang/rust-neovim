@@ -169,4 +169,116 @@ unsafe extern "C" {
         nbufs: u32,
         cb: *const c_void,
     ) -> i32;
+    pub(crate) fn uv_accept(server: *mut c_void, client: *mut c_void) -> i32;
+    pub(crate) fn uv_async_init(
+        loop_: *mut c_void,
+        handle: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void),
+    ) -> i32;
+    pub(crate) fn uv_async_send(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_close(handle: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void)>);
+    pub(crate) fn uv_freeaddrinfo(ai: *mut c_void);
+    pub(crate) fn uv_fs_read(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        file: i32,
+        bufs: *const c_void,
+        nbufs: core::ffi::c_uint,
+        offset: i64,
+        cb: *const c_void,
+    ) -> i32;
+    pub(crate) fn uv_fs_write(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        file: i32,
+        bufs: *const c_void,
+        nbufs: core::ffi::c_uint,
+        offset: i64,
+        cb: *const c_void,
+    ) -> i32;
+    pub(crate) fn uv_getaddrinfo(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        cb: *const c_void,
+        node: *const u8,
+        service: *const u8,
+        hints: *const c_void,
+    ) -> i32;
+    pub(crate) fn uv_guess_handle(fd: i32) -> i32;
+    pub(crate) fn uv_handle_size(kind: i32) -> usize;
+    pub(crate) fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_idle_start(idle: *mut c_void, cb: unsafe extern "C" fn(*mut c_void)) -> i32;
+    pub(crate) fn uv_idle_stop(idle: *mut c_void) -> i32;
+    pub(crate) fn uv_is_closing(handle: *const c_void) -> i32;
+    pub(crate) fn uv_listen(
+        stream: *mut c_void,
+        backlog: i32,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(crate) fn uv_loop_close(loop_: *mut c_void) -> i32;
+    pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
+    pub(crate) fn uv_loop_size() -> usize;
+    pub(crate) fn uv_mutex_destroy(mutex: *mut c_void);
+    pub(crate) fn uv_mutex_init(mutex: *mut c_void) -> i32;
+    pub(crate) fn uv_mutex_lock(mutex: *mut c_void);
+    pub(crate) fn uv_mutex_unlock(mutex: *mut c_void);
+    pub(crate) fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32;
+    pub(crate) fn uv_pipe_bind2(
+        handle: *mut c_void,
+        name: *const u8,
+        namelen: usize,
+        flags: u32,
+    ) -> i32;
+    pub(crate) fn uv_pipe_connect(
+        req: *mut c_void,
+        handle: *mut c_void,
+        name: *const u8,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+    );
+    pub(crate) fn uv_read_start(
+        stream: *mut c_void,
+        alloc_cb: unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
+        read_cb: unsafe extern "C" fn(*mut c_void, isize, *const c_void),
+    ) -> i32;
+    pub(crate) fn uv_read_stop(stream: *mut c_void) -> i32;
+    pub(crate) fn uv_recv_buffer_size(handle: *mut c_void, value: *mut i32) -> i32;
+    pub(crate) fn uv_signal_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_signal_start(
+        handle: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+        signum: i32,
+    ) -> i32;
+    pub(crate) fn uv_signal_stop(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_spawn(loop_: *mut c_void, handle: *mut c_void, options: *const c_void) -> i32;
+    pub(crate) fn uv_stop(loop_: *mut c_void);
+    pub(crate) fn uv_stream_get_write_queue_size(handle: *const c_void) -> usize;
+    pub(crate) fn uv_stream_set_blocking(handle: *mut c_void, blocking: i32) -> i32;
+    pub(crate) fn uv_tcp_bind(handle: *mut c_void, addr: *const c_void, flags: u32) -> i32;
+    pub(crate) fn uv_tcp_connect(
+        req: *mut c_void,
+        handle: *mut c_void,
+        addr: *const c_void,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(crate) fn uv_tcp_getsockname(
+        handle: *mut c_void,
+        name: *mut c_void,
+        namelen: *mut core::ffi::c_int,
+    ) -> i32;
+    pub(crate) fn uv_tcp_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_tcp_nodelay(handle: *mut c_void, enable: i32) -> i32;
+    pub(crate) fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_timer_start(
+        handle: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void),
+        timeout: u64,
+        repeat: u64,
+    ) -> i32;
+    pub(crate) fn uv_timer_stop(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_unref(handle: *mut c_void);
+    pub(crate) fn uv_walk(
+        loop_: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        arg: *mut c_void,
+    );
 }

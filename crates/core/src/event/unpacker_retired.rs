@@ -12,7 +12,6 @@ use super::unpacker::{
 };
 use crate::allocation::Arena;
 use crate::decoration::{ApiError as Error, ApiObject as Object, ApiString as String};
-use crate::grid::controller::Host as GridHost;
 use crate::startup::globals_retired;
 use crate::value::decode::msgpack::{Node as DecodeNode, Parser as DecodeParser};
 use core::ffi::c_void;
@@ -47,8 +46,9 @@ pub(super) unsafe fn ui_client_get_redraw_handler(
     unsafe { transmute::<crate::ui_client::Handler, UiHandler>(handler) }
 }
 
+pub(super) use crate::grid::retired::reovim_grid_host;
+
 unsafe extern "C" {
-    pub(super) static reovim_grid_host: GridHost;
     pub(super) fn mpack_tokbuf_init(reader: *mut Reader);
     pub(super) fn mpack_read(
         reader: *mut Reader,

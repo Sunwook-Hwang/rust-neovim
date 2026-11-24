@@ -394,9 +394,7 @@ export!(reovim_multiqueue_node_data,node_data,(node:*mut Node)->*mut Item);
 export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
 export!(reovim_multiqueue_oneshot_event,oneshot_entry,(argv:*mut *mut c_void)->());
 
-unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-}
+use crate::foundations::memory_retired::reovim_allocation_host;
 
 macro_rules! c_entry {
     ($c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

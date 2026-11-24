@@ -35,16 +35,10 @@ pub struct Host {
     pub proc_cwd: usize,
     pub proc_exepath: usize,
     pub proc_env: usize,
-    pub pipe: unsafe extern "C" fn(*mut i32, i32, i32) -> i32,
-    pub close_fd: unsafe extern "C" fn(i32) -> i32,
     pub to_env: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub is_cmd: unsafe extern "C" fn(*const c_void) -> bool,
-    pub log_failure: unsafe extern "C" fn(*mut c_void, i32),
 }
-unsafe extern "C" {
-    static reovim_libuv_proc_host: Host;
-    pub(super) fn uv_spawn(loop_: *mut c_void, handle: *mut c_void, options: *const c_void) -> i32;
-}
+pub(super) use crate::ffi::libuv::uv_spawn;
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_libuv_proc_host }
+    &super::libuv_proc::retired::reovim_libuv_proc_host
 }

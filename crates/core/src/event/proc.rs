@@ -149,7 +149,7 @@ unsafe fn close(p: *mut c_void, h: &Host) {
         if kind == proc_host::UV_KIND {
             super::libuv_proc::close(p, super::libuv_proc::native_host());
         } else if kind == crate::event::proc_host::PTY_KIND {
-            (h.pty_close)(p);
+            super::libuv_proc::retired::pty_proc_close(p);
         }
     }
 }
@@ -167,7 +167,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
                 crate::event::proc_host::EXIT_SIGNAL,
                 proc_host::TERM_SIGNAL as u8,
             );
-            (h.tree_kill)(
+            super::libuv_proc::retired::reovim_proc_tree_kill(
                 read(p, crate::event::proc_host::PID),
                 proc_host::TERM_SIGNAL,
             );
@@ -178,7 +178,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
                 proc_host::HUP_SIGNAL as u8,
             );
             close_streams(p, h);
-            (h.pty_close_master)(p);
+            super::libuv_proc::retired::pty_proc_close_master(p);
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         event_runtime::uv_timer_start(loop_.byte_add(r.children_kill_timer), kill_native, 2000, 0);
@@ -204,7 +204,7 @@ unsafe fn kill(handle: *mut c_void, h: &Host) {
                     crate::event::proc_host::EXIT_SIGNAL,
                     crate::event::proc_host::KILL_SIGNAL as u8,
                 );
-                (h.tree_kill)(
+                super::libuv_proc::retired::reovim_proc_tree_kill(
                     read(p, crate::event::proc_host::PID),
                     crate::event::proc_host::KILL_SIGNAL,
                 );
@@ -214,7 +214,7 @@ unsafe fn kill(handle: *mut c_void, h: &Host) {
                     crate::event::proc_host::EXIT_SIGNAL,
                     proc_host::TERM_SIGNAL as u8,
                 );
-                (h.tree_kill)(
+                super::libuv_proc::retired::reovim_proc_tree_kill(
                     read(p, crate::event::proc_host::PID),
                     proc_host::TERM_SIGNAL,
                 );
@@ -247,13 +247,12 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
                 write(s, sh.closed, true);
             }
         }
-        (h.coverage)();
         let kind = read::<i32>(p, proc_host::KIND);
         let status = if kind == proc_host::UV_KIND {
             super::libuv_proc::spawn(p, super::libuv_proc::native_host())
         } else {
             assert!(kind == crate::event::proc_host::PTY_KIND);
-            (h.pty_spawn)(p)
+            super::libuv_proc::retired::pty_proc_spawn(p)
         };
         if status != 0 {
             for (offset, enabled) in [
@@ -328,7 +327,6 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
         }
         *read::<*mut *mut c_void>(loop_, r.children_items).add(size) = p;
         write(loop_, r.children_size, size + 1);
-        (h.log)(p, 0);
         0
     }
 }
@@ -353,7 +351,7 @@ unsafe fn teardown(loop_: *mut c_void, h: &Host) {
             read::<usize>(loop_, r.children_size) == 0
                 && q::reovim_multiqueue_empty(events, r.allocation)
         });
-        (h.pty_teardown)(loop_);
+        super::libuv_proc::retired::pty_proc_teardown(loop_);
     }
 }
 unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> i32 {
@@ -422,7 +420,7 @@ unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
         while !read::<bool>(s, sh.closed) && read::<usize>(s, rh.num_bytes) < maximum {
             let before = read::<usize>(s, rh.num_bytes);
             if kind == crate::event::proc_host::PTY_KIND && !read::<bool>(s, rh.did_eof) {
-                (h.pty_flush)(p);
+                super::libuv_proc::retired::pty_proc_flush_master(p);
             }
             loop_state::reovim_event_loop_loop_poll_events(
                 read(p, crate::event::proc_host::LOOP),
@@ -476,10 +474,10 @@ unsafe fn exit_event(argv: *mut *mut c_void, h: &Host) {
         if !*h.exiting {
             if *h.ui_channel != 0 {
                 *h.ui_status = status;
-                (h.os_exit)(status);
+                super::libuv_proc::retired::reovim_proc_os_exit(status);
             } else {
                 assert!(status == 0);
-                (h.preserve_exit)();
+                super::libuv_proc::retired::reovim_proc_preserve_exit();
             }
         }
     }
@@ -504,7 +502,6 @@ pub(crate) unsafe fn exit_on_closed_native(status: i32) {
 }
 unsafe fn exit_on_closed(status: i32, h: &Host) {
     unsafe {
-        (h.log)(ptr::null_mut(), 2);
         dispatch(
             read(h.main_loop, runtime(h).loop_fast_events),
             exit_native,
@@ -515,7 +512,6 @@ unsafe fn exit_on_closed(status: i32, h: &Host) {
 }
 unsafe fn on_exit(p: *mut c_void, h: &Host) {
     unsafe {
-        (h.log)(p, 1);
         let queue = read::<*mut q::Queue>(p, crate::event::proc_host::EVENTS);
         dispatch(
             if queue.is_null() {

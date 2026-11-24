@@ -41,49 +41,15 @@ pub struct Host {
     pub busy: i32,
     pub exitfree: bool,
 }
-pub(crate) use crate::ffi::libuv::uv_run;
-
-unsafe extern "C" {
-    static reovim_event_runtime_host: Host;
-    pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
-    pub(crate) fn uv_mutex_init(mutex: *mut c_void) -> i32;
-    pub(crate) fn uv_mutex_lock(mutex: *mut c_void);
-    pub(crate) fn uv_mutex_unlock(mutex: *mut c_void);
-    pub(crate) fn uv_mutex_destroy(mutex: *mut c_void);
-    pub(crate) fn uv_async_init(
-        loop_: *mut c_void,
-        handle: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void),
-    ) -> i32;
-    pub(crate) fn uv_async_send(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_signal_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
-    pub(crate) fn uv_signal_start(
-        handle: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void, i32),
-        signum: i32,
-    ) -> i32;
-    pub(crate) fn uv_signal_stop(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
-    pub(crate) fn uv_timer_start(
-        handle: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void),
-        timeout: u64,
-        repeat: u64,
-    ) -> i32;
-    pub(crate) fn uv_timer_stop(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_stop(loop_: *mut c_void);
-    pub(crate) fn uv_close(handle: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void)>);
-    pub(crate) fn uv_is_closing(handle: *const c_void) -> i32;
-    pub(crate) fn uv_loop_close(loop_: *mut c_void) -> i32;
-    pub(crate) fn uv_walk(
-        loop_: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        arg: *mut c_void,
-    );
-}
+pub(crate) use crate::ffi::libuv::{
+    uv_async_init, uv_async_send, uv_close, uv_is_closing, uv_loop_close, uv_loop_init,
+    uv_mutex_destroy, uv_mutex_init, uv_mutex_lock, uv_mutex_unlock, uv_run, uv_signal_init,
+    uv_signal_start, uv_signal_stop, uv_stop, uv_timer_init, uv_timer_start, uv_timer_stop,
+    uv_walk,
+};
 /// The Native descriptor is immutable and static; callbacks do not cache mutable state.
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_event_runtime_host }
+    &super::libuv_proc::retired::reovim_event_runtime_host
 }
 crate::foundations::layout!(
     reovim_event_runtime_layout,

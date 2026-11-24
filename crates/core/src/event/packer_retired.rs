@@ -10,13 +10,10 @@ use super::packer::{
     reovim_rpc_mpack_raw, reovim_rpc_mpack_str, reovim_rpc_mpack_uint64,
     reovim_rpc_packer_string_buffer, reovim_rpc_packer_take_string,
 };
-use crate::allocation::AllocationHost;
 use crate::decoration::{ApiArray as Array, ApiObject as Object, ApiString as String};
+use crate::foundations::memory_retired::reovim_allocation_host;
 
-// `api_free_luaref` is declared with the ABI the other crate modules use
-// (`usercmd_retired`, `lua::xdiff`).
 unsafe extern "C-unwind" {
-    static reovim_allocation_host: AllocationHost;
     fn api_free_luaref(reference: i32);
 }
 
@@ -33,7 +30,7 @@ unsafe impl Sync for Host {}
 #[allow(non_upper_case_globals)]
 pub static reovim_packer_host: Host = Host {
     allocation: &raw const reovim_allocation_host,
-    // SAFETY: `api_free_luaref` is the C function the original table named.
+    // SAFETY: `api_free_luaref` is the C/Rust symbol the original table named.
     free_luaref: unsafe {
         core::mem::transmute::<unsafe extern "C-unwind" fn(i32), unsafe extern "C" fn(i32)>(
             api_free_luaref,

@@ -1,6 +1,5 @@
 //! Native Stream metadata; libuv primitives remain external services.
 use super::runtime;
-use core::ffi::c_void;
 pub(super) const UVSTREAM: usize = 288;
 pub(super) const FPOS: usize = 304;
 pub(super) const CB_DATA: usize = 312;
@@ -23,24 +22,13 @@ pub struct Host {
     pub internal_close_cb: usize,
     pub internal_data: usize,
     pub closed: usize,
-    pub tty_init: unsafe extern "C" fn(*mut c_void, *mut c_void, i32),
-    pub tty_restore: unsafe extern "C" fn(*mut c_void),
-    pub log_closing: unsafe extern "C" fn(*mut c_void),
-    pub log_unwritten: unsafe extern "C" fn(*mut c_void, usize),
     pub windows: bool,
 }
-pub(crate) use crate::ffi::libuv::uv_pipe_init;
-pub(crate) use crate::ffi::libuv::uv_pipe_open;
-
-unsafe extern "C" {
-    static reovim_stream_host: Host;
-    pub(super) fn uv_loop_size() -> usize;
-    pub(super) fn uv_handle_size(kind: i32) -> usize;
-    pub(super) fn uv_guess_handle(fd: i32) -> i32;
-    pub(super) fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
-    pub(super) fn uv_stream_set_blocking(handle: *mut c_void, blocking: i32) -> i32;
-    pub(super) fn uv_stream_get_write_queue_size(handle: *const c_void) -> usize;
-}
+pub(super) use crate::ffi::libuv::{
+    uv_guess_handle, uv_handle_size, uv_idle_init, uv_loop_size, uv_stream_get_write_queue_size,
+    uv_stream_set_blocking,
+};
+pub(crate) use crate::ffi::libuv::{uv_pipe_init, uv_pipe_open};
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_stream_host }
+    &super::libuv_proc::retired::reovim_stream_host
 }

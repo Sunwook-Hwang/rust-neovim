@@ -7,18 +7,40 @@
 
 use super::{reovim_event_libuv_proc_libuv_proc_close, reovim_event_libuv_proc_libuv_proc_spawn};
 use crate::{
-    allocation::AllocationHost,
     event::{
         libuv_proc_host, proc_host, rstream_host, runtime, server, socket, socket_host,
         stream_host, wstream,
     },
-    garray::{ArrayHost, GArray},
-    startup::globals_retired as globals,
+    ffi::{
+        libc_ext::snprintf,
+        libuv::{
+            uv_fs_read, uv_fs_req_cleanup, uv_fs_write, uv_getaddrinfo, uv_strerror,
+            uv_tcp_getsockname, uv_write as libuv_uv_write,
+        },
+    },
+    foundations::{garray_retired::reovim_array_host, memory_retired::reovim_allocation_host},
+    garray::GArray,
+    startup::{
+        globals_retired as globals,
+        main_retired::{os_exit, preserve_exit},
+    },
 };
 use core::{
-    ffi::{c_char, c_int, c_uint, c_void},
+    ffi::{c_int, c_void},
     mem, ptr,
 };
+
+unsafe extern "C" {
+    fn log_uv_handles(uv: *mut c_void);
+    pub(crate) fn pty_proc_spawn(ptyproc: *mut c_void) -> i32;
+    pub(crate) fn pty_proc_close(ptyproc: *mut c_void);
+    pub(crate) fn pty_proc_close_master(ptyproc: *mut c_void);
+    pub(crate) fn pty_proc_flush_master(ptyproc: *mut c_void);
+    pub(crate) fn pty_proc_teardown(loop_: *mut c_void);
+    pub(crate) fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
+    pub(crate) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
+    pub(crate) fn pty_proc_resume(ptyproc: *mut c_void);
+}
 
 #[repr(C)]
 struct UvBuf {
@@ -30,62 +52,6 @@ struct UvBuf {
 struct RawFileResult {
     error: i32,
     result: isize,
-}
-
-use crate::ffi::libuv::uv_fs_req_cleanup;
-use crate::ffi::libuv::uv_strerror;
-
-use crate::ffi::libc_ext::close;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_array_host: ArrayHost;
-    fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32;
-    fn log_uv_handles(uv: *mut c_void);
-    fn uv_fs_read(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        file: i32,
-        bufs: *const c_void,
-        nbufs: c_uint,
-        offset: i64,
-        cb: *const c_void,
-    ) -> i32;
-    fn uv_fs_write(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        file: i32,
-        bufs: *const UvBuf,
-        nbufs: c_uint,
-        offset: i64,
-        cb: *const c_void,
-    ) -> i32;
-    #[link_name = "uv_write"]
-    fn libuv_uv_write(
-        req: *mut c_void,
-        handle: *mut c_void,
-        bufs: *const UvBuf,
-        nbufs: u32,
-        cb: *const c_void,
-    ) -> i32;
-    fn pty_proc_spawn(ptyproc: *mut c_void) -> i32;
-    fn pty_proc_close(ptyproc: *mut c_void);
-    fn pty_proc_close_master(ptyproc: *mut c_void);
-    fn pty_proc_flush_master(ptyproc: *mut c_void);
-    fn pty_proc_teardown(loop_: *mut c_void);
-    fn os_exit(r: i32) -> !;
-    fn preserve_exit(errmsg: *const u8);
-    fn uv_getaddrinfo(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        cb: *const c_void,
-        node: *const u8,
-        service: *const u8,
-        hints: *const c_void,
-    ) -> i32;
-    fn uv_tcp_getsockname(handle: *mut c_void, name: *mut c_void, namelen: *mut c_int) -> i32;
-    fn snprintf(s: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
 }
 
 const LOGLVL_WRN: i32 = 3;
@@ -131,8 +97,6 @@ unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.
-unsafe extern "C" fn reovim_libuv_log_failure(_proc: *mut c_void, _status: i32) {}
-
 unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
     unsafe {
         crate::logging::log_cstr(
@@ -147,9 +111,7 @@ unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn reovim_stream_log_closing(_stream: *mut c_void) {}
-
-unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
+pub(crate) unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
     unsafe {
         crate::logging::log_fmt(
             LOGLVL_WRN,
@@ -162,11 +124,11 @@ unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void, size: usiz
     }
 }
 
-unsafe extern "C" fn reovim_stream_tty_init(_loop: *mut c_void, _stream: *mut c_void, _fd: i32) {}
-
-unsafe extern "C" fn reovim_stream_tty_restore(_stream: *mut c_void) {}
-
-unsafe extern "C" fn reovim_rstream_fill_buf(buf: *mut c_void, data: *mut u8, size: usize) {
+pub(crate) unsafe extern "C" fn reovim_rstream_fill_buf(
+    buf: *mut c_void,
+    data: *mut u8,
+    size: usize,
+) {
     unsafe {
         buf.cast::<UvBuf>().write(UvBuf {
             base: data.cast(),
@@ -175,7 +137,7 @@ unsafe extern "C" fn reovim_rstream_fill_buf(buf: *mut c_void, data: *mut u8, si
     }
 }
 
-unsafe extern "C" fn reovim_rstream_file_read(
+pub(crate) unsafe extern "C" fn reovim_rstream_file_read(
     loop_: *mut c_void,
     fd: i32,
     buf: *mut c_void,
@@ -201,15 +163,13 @@ unsafe extern "C" fn reovim_rstream_file_read(
     }
 }
 
-unsafe extern "C" fn reovim_proc_os_exit(r: i32) {
+pub(crate) unsafe extern "C" fn reovim_proc_os_exit(r: i32) {
     unsafe {
         os_exit(r);
     }
 }
 
-unsafe extern "C" fn reovim_rstream_log_error(_stream: *mut c_void, _error: i32) {}
-
-unsafe extern "C" fn reovim_wstream_uv_write(
+pub(crate) unsafe extern "C" fn reovim_wstream_uv_write(
     req: *mut c_void,
     stream: *mut c_void,
     data: *mut c_void,
@@ -225,7 +185,7 @@ unsafe extern "C" fn reovim_wstream_uv_write(
     }
 }
 
-unsafe extern "C" fn reovim_wstream_file_write(
+pub(crate) unsafe extern "C" fn reovim_wstream_file_write(
     loop_: *mut c_void,
     fd: i32,
     data: *mut c_void,
@@ -242,7 +202,7 @@ unsafe extern "C" fn reovim_wstream_file_write(
             loop_,
             req.as_mut_ptr().cast(),
             fd,
-            &buf,
+            (&raw const buf).cast(),
             1,
             position,
             ptr::null(),
@@ -258,23 +218,19 @@ unsafe extern "C" fn reovim_wstream_file_write(
     }
 }
 
-unsafe extern "C" fn reovim_proc_tree_kill(pid: i32, sig: i32) {
+pub(crate) unsafe extern "C" fn reovim_proc_tree_kill(pid: i32, sig: i32) {
     unsafe {
         let _ = crate::os_proc::os_proc_tree_kill(pid, sig);
     }
 }
 
-unsafe extern "C" fn reovim_proc_preserve_exit() {
+pub(crate) unsafe extern "C" fn reovim_proc_preserve_exit() {
     unsafe {
         preserve_exit(ptr::null());
     }
 }
 
-unsafe extern "C" fn reovim_proc_coverage() {}
-
-unsafe extern "C" fn reovim_proc_log(_proc: *mut c_void, _event: i32) {}
-
-unsafe extern "C" fn reovim_socket_lookup(
+pub(crate) unsafe extern "C" fn reovim_socket_lookup(
     loop_: *mut c_void,
     host: *const u8,
     port: *const u8,
@@ -319,7 +275,7 @@ unsafe extern "C" fn reovim_socket_lookup(
     }
 }
 
-unsafe extern "C" fn reovim_socket_get_port(tcp: *mut c_void) -> u16 {
+pub(crate) unsafe extern "C" fn reovim_socket_get_port(tcp: *mut c_void) -> u16 {
     unsafe {
         let mut sas = [0u8; 128];
         let mut len: c_int = sas.len() as c_int;
@@ -329,11 +285,7 @@ unsafe extern "C" fn reovim_socket_get_port(tcp: *mut c_void) -> u16 {
     }
 }
 
-unsafe extern "C" fn reovim_socket_translate(text: *const u8) -> *const u8 {
-    text
-}
-
-unsafe extern "C" fn reovim_socket_log(event: i32, address: *const u8, result: i32) {
+pub(crate) unsafe extern "C" fn reovim_socket_log(event: i32, address: *const u8, result: i32) {
     unsafe {
         let addr = crate::logging::cstr_lossy(address);
         match event {
@@ -384,7 +336,10 @@ unsafe extern "C" fn reovim_socket_log(event: i32, address: *const u8, result: i
     }
 }
 
-unsafe extern "C" fn reovim_socket_alive_scratch(loop_: *mut c_void, addr: *const u8) -> bool {
+pub(crate) unsafe extern "C" fn reovim_socket_alive_scratch(
+    loop_: *mut c_void,
+    addr: *const u8,
+) -> bool {
     unsafe {
         let mut stream = [0u64; 58];
         let mut req = [0u64; 12];
@@ -398,18 +353,18 @@ unsafe extern "C" fn reovim_socket_alive_scratch(loop_: *mut c_void, addr: *cons
     }
 }
 
-unsafe extern "C" fn reovim_server_runtime_dir() -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_server_runtime_dir() -> *mut u8 {
     unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR) }
 }
 
-unsafe extern "C" fn reovim_server_primary() -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_server_primary() -> *const u8 {
     unsafe {
         crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_SEND_SERVER)
             .cast_const()
     }
 }
 
-unsafe extern "C" fn reovim_server_primary_set(value: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_server_primary_set(value: *const u8) {
     unsafe {
         crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string(
             VV_SEND_SERVER,
@@ -419,7 +374,7 @@ unsafe extern "C" fn reovim_server_primary_set(value: *const u8) {
     }
 }
 
-unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, status: i32) {
+pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, status: i32) {
     unsafe {
         match kind {
             0 => {
@@ -509,7 +464,11 @@ unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, status: i32) 
     }
 }
 
-unsafe extern "C" fn reovim_server_init_error(supplied: bool, status: i32, address: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_server_init_error(
+    supplied: bool,
+    status: i32,
+    address: *const u8,
+) {
     unsafe {
         let fmt = if supplied {
             c"Failed to --listen: %s: \"%s\""
@@ -526,7 +485,7 @@ unsafe extern "C" fn reovim_server_init_error(supplied: bool, status: i32, addre
         let _ = snprintf(
             (&raw mut globals::IObuff).cast(),
             IOSIZE,
-            fmt.as_ptr(),
+            fmt.as_ptr().cast(),
             reason,
             address,
         );
@@ -551,11 +510,8 @@ pub static reovim_libuv_proc_host: libuv_proc_host::Host = libuv_proc_host::Host
     proc_cwd: 48,
     proc_exepath: 64,
     proc_env: 72,
-    pipe: uv_pipe,
-    close_fd: close,
     to_env: reovim_libuv_to_env,
     is_cmd: reovim_libuv_is_cmd,
-    log_failure: reovim_libuv_log_failure,
 };
 
 #[unsafe(export_name = "reovim_event_runtime_host")]
@@ -608,10 +564,6 @@ pub static reovim_stream_host: stream_host::Host = stream_host::Host {
     internal_close_cb: 336,
     internal_data: 352,
     closed: 0,
-    tty_init: reovim_stream_tty_init,
-    tty_restore: reovim_stream_tty_restore,
-    log_closing: reovim_stream_log_closing,
-    log_unwritten: reovim_stream_log_unwritten,
     windows: cfg!(windows),
 };
 
@@ -621,16 +573,11 @@ pub static reovim_rstream_host: rstream_host::Host = rstream_host::Host {
     did_eof: 400,
     read_pos: 416,
     num_bytes: 456,
-    fill_buf: reovim_rstream_fill_buf,
-    file_read: reovim_rstream_file_read,
-    log_error: reovim_rstream_log_error,
 };
 
 #[unsafe(export_name = "reovim_wstream_host")]
 pub static reovim_wstream_host: wstream::Host = wstream::Host {
     stream: &raw const reovim_stream_host,
-    write: reovim_wstream_uv_write,
-    file_write: reovim_wstream_file_write,
 };
 
 #[unsafe(export_name = "reovim_proc_host")]
@@ -645,16 +592,6 @@ pub static reovim_proc_host: proc_host::Host = proc_host::Host {
     main_loop: (&raw mut globals::main_loop).cast(),
     ui_channel: (&raw mut globals::ui_client_channel_id).cast(),
     ui_status: (&raw mut globals::ui_client_exit_status).cast(),
-    pty_spawn: pty_proc_spawn,
-    pty_close: pty_proc_close,
-    pty_close_master: pty_proc_close_master,
-    pty_flush: pty_proc_flush_master,
-    pty_teardown: pty_proc_teardown,
-    tree_kill: reovim_proc_tree_kill,
-    coverage: reovim_proc_coverage,
-    log: reovim_proc_log,
-    os_exit: reovim_proc_os_exit,
-    preserve_exit: reovim_proc_preserve_exit,
     windows: cfg!(windows),
 };
 
@@ -662,12 +599,6 @@ pub static reovim_proc_host: proc_host::Host = proc_host::Host {
 pub static reovim_socket_host: socket_host::Host = socket_host::Host {
     base: &raw const reovim_stream_host,
     main_loop: (&raw mut globals::main_loop).cast(),
-    lookup: reovim_socket_lookup,
-    get_port: reovim_socket_get_port,
-    digits: crate::value::expression::text::retired::entry_try_getdigits,
-    translate: reovim_socket_translate,
-    log: reovim_socket_log,
-    alive_scratch: reovim_socket_alive_scratch,
 };
 
 #[unsafe(export_name = "reovim_server_host")]
@@ -677,16 +608,8 @@ pub static reovim_server_host: server::Host = server::Host {
     socket: &raw const reovim_socket_host,
     watchers: &raw mut REOVIM_SERVER_WATCHERS,
     count: &raw mut REOVIM_SERVER_COUNT,
-    watcher_size: 576,
-    address_size: 256,
     name: (&raw const globals::NameBuff).cast(),
     test_log: c"__NVIM_TEST_LOG".as_ptr().cast(),
-    runtime_dir: reovim_server_runtime_dir,
-    fix_name: crate::paths::retired::entry_fix_fname,
-    get_primary: reovim_server_primary,
-    set_primary: reovim_server_primary_set,
-    log: reovim_server_log,
-    init_error: reovim_server_init_error,
     windows: cfg!(windows),
 };
 

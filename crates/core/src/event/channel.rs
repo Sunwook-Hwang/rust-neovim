@@ -115,11 +115,8 @@ pub struct Host {
     pub windows: bool,
     pub debug: bool,
 }
-unsafe extern "C" {
-    static reovim_channel_host: Host;
-}
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_channel_host }
+    &retired::reovim_channel_host
 }
 fn arena() -> Arena {
     Arena {

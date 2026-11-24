@@ -29,20 +29,9 @@ const UNKNOWN: i32 = -4094;
 #[repr(C)]
 pub struct Host {
     pub stream: *const stream_host::Host,
-    pub write: unsafe extern "C" fn(
-        *mut c_void,
-        *mut c_void,
-        *mut c_void,
-        usize,
-        unsafe extern "C" fn(*mut c_void, i32),
-    ) -> i32,
-    pub file_write: unsafe extern "C" fn(*mut c_void, i32, *mut c_void, usize, i64) -> FileResult,
-}
-unsafe extern "C" {
-    static reovim_wstream_host: Host;
 }
 unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_wstream_host }
+    &super::libuv_proc::retired::reovim_wstream_host
 }
 unsafe fn init(s: *mut c_void, maxmem: usize, _h: &Host) {
     unsafe {
@@ -113,7 +102,7 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
         assert!(!read::<bool>(s, sh.closed));
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
-            let result = (h.file_write)(
+            let result = super::libuv_proc::retired::reovim_wstream_file_write(
                 read(s.byte_add(sh.uv), r.handle_loop),
                 read(s, sh.fd),
                 (*buffer).data,
@@ -149,7 +138,13 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
         write(request, REQUEST_BUFFER, buffer);
         let uvreq = request.byte_add(REQUEST_UV);
         write(uvreq, REQUEST_DATA, request);
-        let error = (h.write)(uvreq, uv, (*buffer).data, (*buffer).size, write_native);
+        let error = super::libuv_proc::retired::reovim_wstream_uv_write(
+            uvreq,
+            uv,
+            (*buffer).data,
+            (*buffer).size,
+            write_native,
+        );
         if error != 0 {
             reovim_xfree(request, r.allocation);
             release(buffer, h);

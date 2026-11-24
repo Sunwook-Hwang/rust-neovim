@@ -16,9 +16,23 @@ use crate::ui_client::retired::ui_client_stop;
 
 unsafe extern "C" {
     fn timer_teardown();
-    static mut exiting: bool;
-    static mut ui_client_channel_id: u64;
-    static mut used_stdin: bool;
+}
+
+#[inline]
+unsafe fn set_exiting(val: bool) {
+    unsafe {
+        *(&raw mut crate::startup::globals_retired::exiting).cast::<bool>() = val;
+    }
+}
+
+#[inline]
+unsafe fn ui_client_channel_id() -> u64 {
+    unsafe { *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>() }
+}
+
+#[inline]
+unsafe fn used_stdin() -> bool {
+    unsafe { *(&raw const crate::startup::globals_retired::used_stdin).cast::<bool>() }
 }
 
 /// # Safety
@@ -75,8 +89,8 @@ pub unsafe extern "C" fn reovim_os_exit(
     drain_output: unsafe extern "C" fn(),
 ) -> i32 {
     unsafe {
-        exiting = true;
-        if ui_client_channel_id != 0 {
+        set_exiting(true);
+        if ui_client_channel_id() != 0 {
             ui_client_stop();
             if status == 0 {
                 status = *(&raw mut crate::startup::globals_retired::ui_client_exit_status)
@@ -90,12 +104,12 @@ pub unsafe extern "C" fn reovim_os_exit(
             status = 1;
         }
         // Teardown can dispatch queued events. Read the live channel again.
-        if ui_client_channel_id != 0 {
+        if ui_client_channel_id() != 0 {
             drain_output();
         } else {
             memline_lifecycle::close_all(true);
         }
-        if used_stdin {
+        if used_stdin() {
             stream::set_blocking(0, true);
         }
         status

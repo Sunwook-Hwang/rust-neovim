@@ -29,7 +29,6 @@ pub(crate) unsafe fn init(
                 stream_host::uv_idle_init(loop_.byte_add(r.loop_uv), uv);
                 write(uv, r.handle_data, s);
             } else if h.windows && kind == stream_host::TTY_TYPE {
-                (h.tty_init)(loop_.byte_add(r.loop_uv), s, fd);
                 write(s, stream_host::UVSTREAM, uv);
             } else {
                 assert!(kind == stream_host::PIPE_TYPE || kind == stream_host::TTY_TYPE);
@@ -68,11 +67,7 @@ pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
         if read::<bool>(s, h.closed) {
             return;
         }
-        (h.log_closing)(s);
         write(s, h.closed, true);
-        if h.windows && stream_host::uv_guess_handle(read(s, h.fd)) == stream_host::TTY_TYPE {
-            (h.tty_restore)(s);
-        }
         if read::<usize>(s, stream_host::PENDING_REQS) == 0 {
             close_handle(s, h);
         }
@@ -86,7 +81,10 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
         } else {
             let size = stream_host::uv_stream_get_write_queue_size(uv);
             if size > 0 {
-                (h.log_unwritten)(s, stream_host::uv_stream_get_write_queue_size(uv));
+                super::libuv_proc::retired::reovim_stream_log_unwritten(
+                    s,
+                    stream_host::uv_stream_get_write_queue_size(uv),
+                );
             }
             uv
         };

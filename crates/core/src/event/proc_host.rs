@@ -36,23 +36,9 @@ pub struct Host {
     pub main_loop: *mut c_void,
     pub ui_channel: *mut u64,
     pub ui_status: *mut i32,
-    pub pty_spawn: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub pty_close: unsafe extern "C" fn(*mut c_void),
-    pub pty_close_master: unsafe extern "C" fn(*mut c_void),
-    pub pty_flush: unsafe extern "C" fn(*mut c_void),
-    pub pty_teardown: unsafe extern "C" fn(*mut c_void),
-    pub tree_kill: unsafe extern "C" fn(i32, i32),
-    pub coverage: unsafe extern "C" fn(),
-    pub log: unsafe extern "C" fn(*mut c_void, i32),
-    pub os_exit: unsafe extern "C" fn(i32),
-    pub preserve_exit: unsafe extern "C" fn(),
     pub windows: bool,
 }
-unsafe extern "C" {
-    static reovim_proc_host: Host;
-    pub(super) fn uv_unref(handle: *mut c_void);
-    pub(super) fn uv_recv_buffer_size(handle: *mut c_void, value: *mut i32) -> i32;
-}
+pub(super) use crate::ffi::libuv::{uv_recv_buffer_size, uv_unref};
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_proc_host }
+    &super::libuv_proc::retired::reovim_proc_host
 }

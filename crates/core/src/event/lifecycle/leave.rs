@@ -45,7 +45,7 @@ unsafe fn wait_return(redraw: i32) {
 
 pub(crate) unsafe fn getout(exitval: i32) -> ! {
     unsafe {
-        debug_assert!(super::ui_client_channel_id == 0);
+        debug_assert!(super::ui_client_channel_id() == 0);
         let exitval = reovim_getout(exitval);
         #[cfg(windows)]
         {
@@ -104,7 +104,7 @@ unsafe fn vim_leave(pre: bool) {
 /// The editor owns the process, option strings and all native callbacks throughout exit.
 pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
     unsafe {
-        super::exiting = true;
+        super::set_exiting(true);
         time_finish();
         if *(&raw mut crate::startup::globals_retired::exmode_active).cast::<bool>() {
             status = status.wrapping_add(
@@ -151,13 +151,13 @@ static PRESERVING: AtomicBool = AtomicBool::new(false);
 pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
     unsafe {
         if PRESERVING.swap(true, Ordering::Relaxed) {
-            if super::used_stdin {
+            if super::used_stdin() {
                 stream::set_blocking(0, true);
             }
             exit(2);
         }
         signal_reject_deadly();
-        if super::ui_client_channel_id != 0 {
+        if super::ui_client_channel_id() != 0 {
             super::ui_client_stop();
         }
         if !message.is_null() {
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
                 }
             }
         }
-        if super::ui_client_channel_id != 0 {
+        if super::ui_client_channel_id() != 0 {
             os_exit(1);
         }
         memline_lifecycle::close_notmod();

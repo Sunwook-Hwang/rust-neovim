@@ -20,11 +20,8 @@ pub struct Host {
     pub no_ref: i32,
     pub ext_shift: i32,
 }
-unsafe extern "C" {
-    static reovim_packer_host: Host;
-}
 unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_packer_host }
+    &super::packer_retired::reovim_packer_host
 }
 #[inline]
 unsafe fn byte(out: *mut *mut u8, value: u8) {

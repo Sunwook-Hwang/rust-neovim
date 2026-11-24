@@ -75,17 +75,27 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host
             let mut port = end.add(1);
             let mut parsed = 0i64;
             let mut cursor = port;
-            if !(h.digits)(&mut cursor, &mut parsed) || !(0..=65535).contains(&parsed) {
-                (h.log)(0, port, 0);
+            if !crate::value::expression::text::retired::entry_try_getdigits(
+                &mut cursor,
+                &mut parsed,
+            ) || !(0..=65535).contains(&parsed)
+            {
+                super::libuv_proc::retired::reovim_socket_log(0, port, 0);
                 return socket_host::INVALID;
             }
             if *port == 0 {
                 port = ptr::null_mut();
             }
             let mut ai = ptr::null_mut();
-            let status = (h.lookup)(loop_.byte_add(r.loop_uv), addr, port, false, &mut ai);
+            let status = super::libuv_proc::retired::reovim_socket_lookup(
+                loop_.byte_add(r.loop_uv),
+                addr,
+                port,
+                false,
+                &mut ai,
+            );
             if status != 0 {
-                (h.log)(1, endpoint, 0);
+                super::libuv_proc::retired::reovim_socket_log(1, endpoint, 0);
                 return status;
             }
             write(w, socket_host::ADDRINFO, ai);
@@ -152,7 +162,7 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
                 if result == 0 {
                     result = socket_host::uv_listen(handle, backlog, connection_native);
                     if result == 0 {
-                        append_port(w, (h.get_port)(uv), h);
+                        append_port(w, super::libuv_proc::retired::reovim_socket_get_port(uv), h);
                         break;
                     }
                 }
@@ -164,11 +174,11 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
                 socket_host::uv_pipe_bind2(uv, addr, length(addr), socket_host::NO_TRUNCATE as u32);
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
                 let loop_ = read::<*mut c_void>(read(handle, r.handle_loop), r.uv_data);
-                if !(h.alive_scratch)(loop_, addr) {
-                    (h.log)(2, addr, 0);
+                if !super::libuv_proc::retired::reovim_socket_alive_scratch(loop_, addr) {
+                    super::libuv_proc::retired::reovim_socket_log(2, addr, 0);
                     let removed = os_remove(addr);
                     if removed != 0 {
-                        (h.log)(3, addr, removed);
+                        super::libuv_proc::retired::reovim_socket_log(3, addr, removed);
                     } else {
                         let uv_loop = read::<*mut c_void>(uv, r.handle_loop);
                         let mut closed = false;
@@ -187,7 +197,7 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
                         );
                     }
                 } else {
-                    (h.log)(4, addr, 0);
+                    super::libuv_proc::retired::reovim_socket_log(4, addr, 0);
                 }
             }
             if result == 0 {
@@ -320,11 +330,18 @@ unsafe fn connect(
             if let Some(index) = end {
                 let end = addr.add(index);
                 *end = 0;
-                if (h.lookup)(loop_.byte_add(r.loop_uv), addr, end.add(1), true, &mut info) != 0 {
-                    *error = (h.translate)(c"failed to lookup host or port".as_ptr().cast());
+                if super::libuv_proc::retired::reovim_socket_lookup(
+                    loop_.byte_add(r.loop_uv),
+                    addr,
+                    end.add(1),
+                    true,
+                    &mut info,
+                ) != 0
+                {
+                    *error = c"failed to lookup host or port".as_ptr().cast();
                 }
             } else {
-                *error = (h.translate)(c"tcp address must be host:port".as_ptr().cast());
+                *error = c"tcp address must be host:port".as_ptr().cast();
             }
         }
         if !tcp || !info.is_null() {
@@ -363,7 +380,7 @@ unsafe fn connect(
                         continue;
                     }
                 }
-                *error = (h.translate)(c"connection refused".as_ptr().cast());
+                *error = c"connection refused".as_ptr().cast();
                 break;
             }
         }

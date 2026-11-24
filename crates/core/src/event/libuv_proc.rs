@@ -46,7 +46,7 @@ unsafe fn stdio(
             0
         };
         let mut pair = [-1i32; 2];
-        (h.pipe)(
+        crate::ffi::libuv::uv_pipe(
             pair.as_mut_ptr(),
             if readable {
                 child_flags
@@ -175,7 +175,6 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         let status = libuv_proc_host::uv_spawn(loop_.byte_add(r.loop_uv), handle, options);
         if status != 0 {
-            (h.log_failure)(p, status);
             let env = read::<*mut c_void>(options, libuv_proc_host::OPTION_ENV);
             if !env.is_null() {
                 reovim_os_free_fullenv(env.cast());
@@ -189,7 +188,7 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
         }
         for fd in to_close {
             if fd >= 0 {
-                (h.close_fd)(fd);
+                crate::ffi::libc_ext::close(fd);
             }
         }
         status

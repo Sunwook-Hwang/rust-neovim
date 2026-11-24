@@ -13,23 +13,21 @@ use super::{
 use crate::{
     allocation::{AllocationHost, Arena, Block},
     decoration::{ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object},
-    event::{multiqueue as q, rstream_host, runtime, unpacker, wstream},
+    event::{multiqueue as q, unpacker, wstream},
 };
 use core::{ffi::c_void, ptr};
 
+use crate::event::libuv_proc::retired::{
+    reovim_event_runtime_host, reovim_rstream_host, reovim_wstream_host,
+};
 use crate::ffi::libuv::uv_strerror;
-
+use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::input_blocking;
-use crate::ui_client::retired::ui_client_attach_to_restarted_server;
+use crate::startup::globals_retired::{main_loop, resize_events};
+use crate::ui_client::retired::{ui_client_attach_to_restarted_server, ui_client_event_raw_line};
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_rstream_host: rstream_host::Host;
-    static reovim_wstream_host: wstream::Host;
-    static reovim_event_runtime_host: runtime::Host;
-    static mut main_loop: u8;
-    static mut resize_events: *mut q::Queue;
     fn handle_nvim_get_mode(
         channel_id: u64,
         args: Array,
@@ -48,7 +46,6 @@ unsafe extern "C" {
         arena: *mut Arena,
         err: *mut Error,
     ) -> Object;
-    fn ui_client_event_raw_line(event: *mut unpacker::GridEvent);
 }
 
 /// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.
@@ -148,7 +145,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn resize_events(&self) -> *mut *mut q::Queue {
-        &raw mut resize_events
+        (&raw mut resize_events).cast()
     }
     #[inline(always)]
     pub(crate) fn id(&self) -> usize {
@@ -236,7 +233,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) unsafe fn raw_line(&self, a0: *mut crate::event::unpacker::GridEvent) {
-        unsafe { ui_client_event_raw_line(a0) }
+        unsafe { ui_client_event_raw_line(a0.cast()) }
     }
     #[inline(always)]
     pub(crate) unsafe fn flush_ui(&self, a0: *mut c_void) {

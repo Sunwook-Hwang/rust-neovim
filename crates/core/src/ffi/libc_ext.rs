@@ -95,6 +95,13 @@ unsafe extern "C" {
     pub(crate) fn _putenv_s(name: *const u8, value: *const u8) -> i32;
     #[cfg(windows)]
     pub(crate) fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
+    pub(crate) fn dup2(oldfd: i32, newfd: i32) -> i32;
+    pub(crate) fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    pub(crate) fn freopen(
+        path: *const c_char,
+        mode: *const c_char,
+        stream: *mut c_void,
+    ) -> *mut c_void;
 }
 
 // `pthread_exit` force-unwinds the calling thread, so it keeps the `C-unwind` ABI its callers

@@ -20,34 +20,11 @@ use core::{
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
 use crate::ffi::utf8proc::utf8proc_grapheme_break;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_highlight_core_host: crate::highlight::core::Host;
-}
+use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::ui::retired::{ui_call_grid_resize, ui_call_grid_scroll};
 
-// Values of the C constants named by the retired initializer.
-/// `kOptRdbFlagInvalid`, `kOptRdbFlagNodelta`.
-const RDB_INVALID: u32 = 4;
-const RDB_NODELTA: u32 = 8;
-/// `SLF_RIGHTLEFT`, `SLF_WRAP`, `SLF_INC_VCOL`.
-const SLF_RIGHTLEFT: i32 = 1;
-const SLF_WRAP: i32 = 2;
-const SLF_INC_VCOL: i32 = 4;
 /// `DEFAULT_GRID_HANDLE`.
 const DEFAULT_GRID_HANDLE: i32 = 1;
-/// `offsetof(win_T, w_grid)`, `w_grid_alloc`, `w_height_outer`, `w_width_outer`,
-/// `w_lines_size`, `w_lines_valid`, `w_lines`, `w_config` + `offsetof(WinConfig, border)`,
-/// `w_redr_border`, `w_winrow_off`, `w_wincol_off`.
-const WIN_OFFSETS: [usize; 11] = [10304, 10320, 532, 536, 632, 620, 624, 10488, 701, 492, 496];
-/// `offsetof(WinConfig, border_attr)`, `border_chars`, `title`, `title_width`, `title_pos`,
-/// `title_chunks`, `footer`, `footer_width`, `footer_pos`, `footer_chunks`.
-const CONFIG_OFFSETS: [usize; 10] = [356, 66, 388, 424, 392, 400, 428, 464, 432, 440];
-/// `sizeof(wline_T)`.
-const LINE_SIZE: usize = 16;
-/// `HLF_BTITLE`, `HLF_BFOOTER`.
-const BORDER_HL: [i32; 2] = [68, 69];
 
 // File-scope state of the retired file.
 static mut linebuf_size: usize = 0;
@@ -140,12 +117,7 @@ pub static reovim_grid_host: Host = Host {
     flags: &raw mut grid_line_flags,
     full_screen: (&raw const globals_retired::full_screen).cast(),
     debug: (&raw const globals_retired::rdb_flags).cast(),
-    invalid: RDB_INVALID,
-    nodelta: RDB_NODELTA,
     exmode: (&raw const globals_retired::exmode_active).cast(),
-    rightleft: SLF_RIGHTLEFT,
-    wrap: SLF_WRAP,
-    inc_vcol: SLF_INC_VCOL,
     default: (&raw mut globals_retired::default_grid).cast(),
     allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     scroll: ui_call_grid_scroll,
@@ -159,14 +131,10 @@ pub static reovim_grid_host: Host = Host {
     last_handle: &raw mut reovim_grid_last_handle,
     highlight: &raw const reovim_highlight_core_host,
     windows: &raw const crate::value::window::reovim_window_host,
-    win_offsets: WIN_OFFSETS,
-    config_offsets: CONFIG_OFFSETS,
-    line_size: LINE_SIZE,
     resizing: (&raw const globals_retired::resizing_screen).cast(),
     resize: ui_call_grid_resize,
     message_grid: (&raw mut globals_retired::msg_grid).cast(),
     default_hl: (&raw mut globals_retired::hl_attr_active).cast(),
-    border_hl: BORDER_HL,
     decoration: &raw const crate::decoration_retired::reovim_decoration_host,
     ui: &raw const crate::ui::retired::reovim_ui_host,
 };

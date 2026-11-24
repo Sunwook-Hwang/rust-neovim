@@ -1156,7 +1156,6 @@ export!(reovim_unpacker_push_additional_data,additional,(ad:*mut Bytes,data:*con
 export!(reovim_unpack_keydict,keydict,(value:*mut c_void,hash:Hash,ad:*mut Bytes,data:*mut *const u8,size:*mut usize,error:*mut *mut u8)->bool);
 /// # Safety
 /// Callback ABI matches Native mpack nodes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unpacker_api_parse_exit(
     parser: *mut Parser,
     node: *mut Node,
@@ -1168,7 +1167,6 @@ pub unsafe extern "C" fn reovim_unpacker_api_parse_exit(
 }
 /// # Safety
 /// Callback ABI matches Native mpack nodes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unpacker_parse_nop(
     parser: *mut Parser,
     node: *mut Node,
@@ -1178,87 +1176,6 @@ pub unsafe extern "C" fn reovim_unpacker_parse_nop(
         nop(parser, node);
     }
 }
-crate::foundations::layout!(
-    reovim_unpacker_layout,
-    Token { kind, len, data },
-    Reader {
-        pending,
-        token,
-        position,
-        length,
-        passthrough
-    },
-    Node {
-        token,
-        position,
-        key_visited,
-        data
-    },
-    Parser {
-        data,
-        size,
-        capacity,
-        status,
-        exiting,
-        reader,
-        nodes
-    },
-    Handler {
-        name,
-        function,
-        fast,
-        allocated
-    },
-    UiHandler { name, function },
-    GridEvent {
-        args,
-        cell,
-        count,
-        column,
-        attr,
-        clear,
-        wrap
-    },
-    Unpacker {
-        parser,
-        reader,
-        data,
-        size,
-        extension,
-        state,
-        kind,
-        request,
-        method_len,
-        handler,
-        error,
-        result,
-        unpack_error,
-        arena,
-        events,
-        calls,
-        ui,
-        line,
-        has_line
-    },
-    Bytes {
-        size,
-        capacity,
-        items
-    },
-    Strings {
-        size,
-        capacity,
-        items
-    },
-    Field {
-        name,
-        offset,
-        kind,
-        index,
-        highlight
-    },
-    Host { grid }
-);
 
 pub(crate) unsafe fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
     unsafe { reovim_unpacker_push_additional_data(ad, data, size, crate::host_tables::unpacker()) }

@@ -7,6 +7,16 @@ pub struct View {
     pub row: i32,
     pub col: i32,
 }
+const RDB_INVALID: u32 = 4;
+const RDB_NODELTA: u32 = 8;
+const SLF_RIGHTLEFT: i32 = 1;
+const SLF_WRAP: i32 = 2;
+const SLF_INC_VCOL: i32 = 4;
+const WIN_OFFSETS: [usize; 11] = [10304, 10320, 532, 536, 632, 620, 624, 10488, 701, 492, 496];
+const CONFIG_OFFSETS: [usize; 10] = [356, 66, 388, 424, 392, 400, 428, 464, 432, 440];
+const LINE_SIZE: usize = 16;
+const BORDER_HL: [i32; 2] = [68, 69];
+
 #[repr(C)]
 pub struct Host {
     pub size: *mut usize,
@@ -26,12 +36,7 @@ pub struct Host {
     pub flags: *mut i32,
     pub full_screen: *const bool,
     pub debug: *const u32,
-    pub invalid: u32,
-    pub nodelta: u32,
     pub exmode: *const bool,
-    pub rightleft: i32,
-    pub wrap: i32,
-    pub inc_vcol: i32,
     pub default: *mut Grid,
     pub allocation: *const crate::allocation::AllocationHost,
     pub scroll: unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64),
@@ -44,15 +49,11 @@ pub struct Host {
     pub last_handle: *mut i32,
     pub highlight: *const crate::highlight::core::Host,
     pub windows: *const crate::value::window::WindowHost,
-    pub win_offsets: [usize; 11],
-    pub config_offsets: [usize; 10],
-    pub line_size: usize,
     pub resizing: *const bool,
     pub resize: unsafe extern "C" fn(i64, i64, i64),
 
     pub message_grid: *mut Grid,
     pub default_hl: *mut *mut i32,
-    pub border_hl: [i32; 2],
     pub decoration: *const crate::decoration::DecorationHost,
     pub ui: *const crate::ui::UiHost,
 }
@@ -260,7 +261,7 @@ unsafe fn screengrid_line_start(g: *mut Grid, row: i32, col: i32, h: &Host) {
         *h.clear_attr = 0;
         *h.flags = 0;
         assert!(*h.max as usize <= *h.size);
-        if *h.full_screen && *h.debug & h.invalid != 0 {
+        if *h.full_screen && *h.debug & RDB_INVALID != 0 {
             assert!(!(*h.chars).is_null());
             ptr::write_bytes(*h.chars, 255, *h.size);
             ptr::write_bytes(*h.attrs, 255, *h.size);
@@ -380,7 +381,7 @@ unsafe fn grid_line_mirror(width: i32, h: &Host) {
             return;
         }
         linebuf_mirror(h.first, h.last, h.clear, width, h);
-        *h.flags |= h.rightleft;
+        *h.flags |= SLF_RIGHTLEFT;
     }
 }
 unsafe fn grid_free(g: *mut Grid, h: &Host) {
@@ -570,7 +571,7 @@ unsafe fn grid_put_linebuf(
             col -= 1;
         }
         let mut clear_start = end;
-        if flags & h.rightleft != 0 {
+        if flags & SLF_RIGHTLEFT != 0 {
             clear_start = col;
             col = end;
             end = clear;
@@ -615,7 +616,7 @@ unsafe fn grid_put_linebuf(
             *h.vcols,
             col as usize,
             end as usize,
-            *h.exmode || *h.debug & h.nodelta != 0,
+            *h.exmode || *h.debug & RDB_NODELTA != 0,
         );
         let mut start_dirty = delta.start;
         let mut end_dirty = delta.end;
@@ -629,9 +630,9 @@ unsafe fn grid_put_linebuf(
         }
         let mut clear_dirty = -1;
         let mut clear_end = -1;
-        if flags & h.rightleft != 0 {
+        if flags & SLF_RIGHTLEFT != 0 {
             for c in (clear_start..clear).rev() {
-                if flags & h.inc_vcol != 0 {
+                if flags & SLF_INC_VCOL != 0 {
                     last_vcol += 1;
                 }
                 *(*g).vcols.add(off + c as usize) = last_vcol;
@@ -642,7 +643,7 @@ unsafe fn grid_put_linebuf(
             let i = off + c as usize;
             if *(*g).chars.add(i) != ascii(b' ')
                 || *(*g).attrs.add(i) != clear_attr
-                || *h.debug & h.nodelta != 0
+                || *h.debug & RDB_NODELTA != 0
             {
                 *(*g).chars.add(i) = ascii(b' ');
                 *(*g).attrs.add(i) = clear_attr;
@@ -651,14 +652,14 @@ unsafe fn grid_put_linebuf(
                 }
                 clear_end = c + 1;
             }
-            if flags & h.rightleft == 0 {
-                if flags & h.inc_vcol != 0 {
+            if flags & SLF_RIGHTLEFT == 0 {
+                if flags & SLF_INC_VCOL != 0 {
                     last_vcol += 1;
                 }
                 *(*g).vcols.add(i) = last_vcol;
             }
         }
-        if flags & h.rightleft != 0 && start_dirty != -1 && clear_dirty != -1 {
+        if flags & SLF_RIGHTLEFT != 0 && start_dirty != -1 && clear_dirty != -1 {
             if (*g).throttled || clear_dirty >= start_dirty - 5 {
                 start_dirty = clear_dirty;
             } else {
@@ -670,7 +671,7 @@ unsafe fn grid_put_linebuf(
                     coloff + clear_dirty,
                     coloff + clear_end,
                     clear_attr,
-                    flags & h.wrap != 0,
+                    flags & SLF_WRAP != 0,
                     h.ui,
                 );
             }
@@ -693,7 +694,7 @@ unsafe fn grid_put_linebuf(
                     coloff + end_dirty,
                     coloff + clear_end,
                     clear_attr,
-                    flags & h.wrap != 0,
+                    flags & SLF_WRAP != 0,
                     h.ui,
                 );
             } else if !(*g).dirty_col.is_null() {
@@ -730,7 +731,7 @@ unsafe fn grid_line_flush(h: &Host) {
 unsafe fn grid_line_flush_if_valid_row(h: &Host) {
     unsafe {
         if *h.row < 0 || *h.row >= (**h.grid).rows {
-            if *h.debug & h.invalid != 0 {
+            if *h.debug & RDB_INVALID != 0 {
                 abort();
             } else {
                 *h.grid = ptr::null_mut();
@@ -942,7 +943,7 @@ unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
 }
 unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
     unsafe {
-        let o = &h.win_offsets;
+        let o = &WIN_OFFSETS;
         let wh = &*h.windows;
         let v = field::<View>(w, o[0]);
         let g = field::<Grid>(w, o[1]);
@@ -956,7 +957,7 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
             *field::<i32>(w, o[5]) = 0;
             let lines = field::<*mut c_void>(w, o[6]);
             free(h, *lines);
-            *lines = calloc(h, height as usize + 1, h.line_size);
+            *lines = calloc(h, height as usize + 1, LINE_SIZE);
             *field::<i32>(w, o[4]) = height;
         }
         let mut resized = false;
@@ -995,7 +996,7 @@ pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &Host) -> *mut c_voi
         let wh = &*h.windows;
         let mut w = *wh.first_win;
         while !w.is_null() {
-            if (*field::<Grid>(w, h.win_offsets[1])).handle == handle {
+            if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
                 return w;
             }
             w = *field::<*mut c_void>(w, wh.win_next);
@@ -1049,7 +1050,7 @@ unsafe fn grid_draw_bordertext(
     h: &Host,
 ) {
     unsafe {
-        let default = *hl.offset(h.border_hl[if bt == 0 { 0 } else { 1 }] as isize);
+        let default = *hl.offset(BORDER_HL[if bt == 0 { 0 } else { 1 }] as isize);
         if overflow > 0 {
             let attr = crate::highlight::core::abi::reovim_hlcore_hl_apply_winblend(
                 winbl,
@@ -1103,7 +1104,7 @@ unsafe fn grid_draw_border(
     h: &Host,
 ) {
     unsafe {
-        let o = &h.config_offsets;
+        let o = &CONFIG_OFFSETS;
         let attrs = field::<i32>(config, o[0]);
         let mut default = [1; 4];
         if adj.is_null() {

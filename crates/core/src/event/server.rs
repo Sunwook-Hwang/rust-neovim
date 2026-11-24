@@ -11,6 +11,7 @@ use crate::{
 };
 use core::{ffi::c_void, mem, ptr};
 use std::ffi::CStr;
+const WATCHER_SIZE: usize = 576;
 #[repr(C)]
 pub struct Host {
     pub allocation: *const AllocationHost,
@@ -18,23 +19,12 @@ pub struct Host {
     pub socket: *const socket_host::Host,
     pub watchers: *mut GArray,
     pub count: *mut u32,
-    pub watcher_size: usize,
-    pub address_size: usize,
     pub name: *const u8,
     pub test_log: *const u8,
-    pub runtime_dir: unsafe extern "C" fn() -> *mut u8,
-    pub fix_name: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub get_primary: unsafe extern "C" fn() -> *const u8,
-    pub set_primary: unsafe extern "C" fn(*const u8),
-    pub log: unsafe extern "C" fn(i32, *const u8, i32),
-    pub init_error: unsafe extern "C" fn(bool, i32, *const u8),
     pub windows: bool,
 }
-unsafe extern "C" {
-    static reovim_server_host: Host;
-}
 unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_server_host }
+    &super::libuv_proc::retired::reovim_server_host
 }
 unsafe fn text<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
@@ -50,7 +40,7 @@ unsafe fn address(w: *mut c_void, _h: &Host) -> *const u8 {
 }
 unsafe fn set_primary(g: *mut GArray, h: &Host) {
     unsafe {
-        (h.set_primary)(if (*g).len > 0 {
+        super::libuv_proc::retired::reovim_server_primary_set(if (*g).len > 0 {
             address(item(g, 0), h)
         } else {
             ptr::null()
@@ -109,13 +99,12 @@ fn decimal(out: &mut [u8; 256], used: &mut usize, mut n: u64) {
 }
 unsafe fn new_address(name: *const u8, h: &Host) -> *mut u8 {
     unsafe {
-        assert_eq!(h.address_size, 256);
         let mut out = [0u8; 256];
         let mut used = 0;
         let dir = if h.windows {
             ptr::null_mut()
         } else {
-            (h.runtime_dir)()
+            super::libuv_proc::retired::reovim_server_runtime_dir()
         };
         get_appname(true);
         if h.windows {
@@ -139,18 +128,18 @@ unsafe fn new_address(name: *const u8, h: &Host) -> *mut u8 {
             reovim_xfree(dir.cast(), h.allocation);
         }
         if used >= out.len() {
-            (h.log)(4, out.as_ptr(), 0);
+            super::libuv_proc::retired::reovim_server_log(4, out.as_ptr(), 0);
         }
         reovim_xstrdup(out.as_ptr(), h.allocation)
     }
 }
 unsafe fn owns(endpoint: *const u8, h: &Host) -> bool {
     unsafe {
-        let path = (h.fix_name)(endpoint);
+        let path = crate::paths::retired::entry_fix_fname(endpoint);
         let mut found = false;
         let mut i = 0;
         while i < (*h.watchers).len {
-            let addr = (h.fix_name)(address(item(h.watchers, i), h));
+            let addr = crate::paths::retired::entry_fix_fname(address(item(h.watchers, i), h));
             found = equal(path, addr);
             reovim_xfree(addr.cast(), h.allocation);
             if found {
@@ -162,10 +151,10 @@ unsafe fn owns(endpoint: *const u8, h: &Host) -> bool {
         found
     }
 }
-unsafe fn connection(w: *mut c_void, result: i32, _data: *mut c_void, h: &Host) {
+unsafe fn connection(w: *mut c_void, result: i32, _data: *mut c_void, _h: &Host) {
     unsafe {
         if result != 0 {
-            (h.log)(3, ptr::null(), result);
+            super::libuv_proc::retired::reovim_server_log(3, ptr::null(), result);
             return;
         }
         channel::reovim_channel_from_connection_native(w);
@@ -179,7 +168,7 @@ unsafe extern "C" fn connection_native(w: *mut c_void, result: i32, data: *mut c
 unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
     unsafe {
         if endpoint.is_null() || *endpoint == 0 {
-            (h.log)(0, ptr::null(), 0);
+            super::libuv_proc::retired::reovim_server_log(0, ptr::null(), 0);
             return 1;
         }
         let is_name = !text(endpoint)
@@ -190,7 +179,7 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
         } else {
             ptr::null_mut()
         };
-        let w = reovim_xmalloc(h.watcher_size, h.allocation);
+        let w = reovim_xmalloc(WATCHER_SIZE, h.allocation);
         let sh = &*h.socket;
         let mut result = socket::reovim_event_socket_socket_watcher_init(
             sh.main_loop,
@@ -206,7 +195,7 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
         let mut i = 0;
         while i < (*h.watchers).len {
             if equal(address(w, h), address(item(h.watchers, i), h)) {
-                (h.log)(1, address(w, h), 0);
+                super::libuv_proc::retired::reovim_server_log(1, address(w, h), 0);
                 let stream = w
                     .cast::<u8>()
                     .add(socket_host::STREAM)
@@ -234,7 +223,7 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
         result =
             socket::reovim_event_socket_socket_watcher_start(w, 32, connection_native, h.socket);
         if result < 0 {
-            (h.log)(2, address(w, h), result);
+            super::libuv_proc::retired::reovim_server_log(2, address(w, h), result);
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native), h.socket);
             return result;
         }
@@ -245,7 +234,7 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
             .add((*h.watchers).len as usize)
             .write(w);
         (*h.watchers).len += 1;
-        if *(h.get_primary)() == 0 {
+        if *super::libuv_proc::retired::reovim_server_primary() == 0 {
             set_primary(h.watchers, h);
         }
         0
@@ -269,11 +258,11 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
         }
         let result = start(endpoint, h);
         if reovim_os_env_exists(h.test_log, false) {
-            (h.log)(5, ptr::null(), 0);
+            super::libuv_proc::retired::reovim_server_log(5, ptr::null(), 0);
         }
         let ok = result == 0 || supplied == -1;
         if !ok {
-            (h.init_error)(supplied == 1, result, endpoint);
+            super::libuv_proc::retired::reovim_server_init_error(supplied == 1, result, endpoint);
         }
         if reovim_os_env_exists(env, false) {
             os_unsetenv(env);
@@ -286,7 +275,6 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
 }
 unsafe fn stop(endpoint: *const u8, keep: bool, h: &Host) -> bool {
     unsafe {
-        assert_eq!(h.address_size, 256);
         let mut addr = [0u8; 256];
         let source = text(endpoint);
         let len = source.len().min(addr.len() - 1);
@@ -297,7 +285,7 @@ unsafe fn stop(endpoint: *const u8, keep: bool, h: &Host) -> bool {
             i += 1;
         }
         if i >= (*g).len {
-            (h.log)(6, addr.as_ptr(), 0);
+            super::libuv_proc::retired::reovim_server_log(6, addr.as_ptr(), 0);
             return false;
         }
         let w = item(g, i);
@@ -307,7 +295,12 @@ unsafe fn stop(endpoint: *const u8, keep: bool, h: &Host) -> bool {
             (*g).data.cast::<*mut c_void>().add(i as usize).write(last);
         }
         (*g).len -= 1;
-        if !keep && equal(addr.as_ptr(), (h.get_primary)()) {
+        if !keep
+            && equal(
+                addr.as_ptr(),
+                super::libuv_proc::retired::reovim_server_primary(),
+            )
+        {
             set_primary(g, h);
         }
         true
