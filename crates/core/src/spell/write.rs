@@ -1,8 +1,16 @@
 //! Writer of the compiled spell (.spl) file: sections, then the three word trees.
-use super::affix::{FromTo, strlen};
+use super::affix::{
+    self, FromTo, OFF_SI_ASCII, OFF_SI_COLLAPSE, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS,
+    OFF_SI_COMPMAX, OFF_SI_COMPMINLEN, OFF_SI_COMPOPTIONS, OFF_SI_COMPPAT, OFF_SI_COMPSYLMAX,
+    OFF_SI_FOLLOWUP, OFF_SI_INFO, OFF_SI_MAP, OFF_SI_MIDWORD, OFF_SI_NOBREAK,
+    OFF_SI_NOCOMPOUNDSUGS, OFF_SI_NOSPLITSUGS, OFF_SI_NOSUGFILE, OFF_SI_PREFCOND, OFF_SI_PREFROOT,
+    OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR, OFF_SI_SOFOTO,
+    OFF_SI_SYLLABLE, strlen,
+};
+use super::retired::spelltab;
 use super::sugtable;
-use super::wordfile::WordFileHost;
-use super::wordtree::{self, Node, at};
+use super::wordfile::{OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME};
+use super::wordtree::{self, Node, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, at};
 use crate::{garray::GArray, hashtab::HashTable};
 use core::{ffi::c_void, ptr};
 
@@ -43,16 +51,10 @@ const WF_REGION: i32 = 0x01;
 const WF_AFX: i32 = 0x20;
 const PFX_FLAGS: u16 = 0xff00;
 
-#[repr(C)]
-pub struct WriteHost {
-    pub words: *const WordFileHost,
-    pub isw: *const bool,
-    pub isu: *const bool,
-    pub fold: *const u8,
-    pub add: usize,
-    pub memtot: usize,
-    pub sugtime: usize,
-}
+pub(super) const OFF_SI_ADD: usize = 100;
+pub(super) const OFF_SI_MEMTOT: usize = 136;
+pub(super) const OFF_SI_SUGTIME: usize = 592;
+
 unsafe extern "C" {
     fn fputc(c: i32, fd: *mut c_void) -> i32;
     fn fwrite(p: *const c_void, size: usize, count: usize, fd: *mut c_void) -> usize;
@@ -103,7 +105,6 @@ unsafe fn index(np: *mut Node) -> *mut i32 {
 }
 /// Number the nodes of a tree and, with a file, write them. Returns the next free index.
 pub(super) unsafe fn put_node(
-    _h: &WriteHost,
     fd: *mut c_void,
     node: *mut Node,
     idx: i32,
@@ -198,7 +199,7 @@ pub(super) unsafe fn put_node(
         let mut np = node;
         while !np.is_null() {
             if (*np).byte != 0 && (*(*np).child).next == node {
-                newindex = put_node(_h, fd, (*np).child, newindex, regionmask, prefixtree);
+                newindex = put_node(fd, (*np).child, newindex, regionmask, prefixtree);
             }
             np = (*np).sibling;
         }
@@ -206,11 +207,8 @@ pub(super) unsafe fn put_node(
     }
 }
 #[allow(clippy::too_many_lines)]
-pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -> i32 {
+pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
     unsafe {
-        let w = &*h.words;
-        let a = &*w.affix;
-        let t = &*a.tree;
         let mut retval = OK;
         let ptr_at = |offset: usize| *at::<*mut u8>(spin, offset);
         let int_at = |offset: usize| *at::<i32>(spin, offset);
@@ -238,7 +236,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
             fputc(VIMSPELLVERSION, fd);
 
             // <SECTIONS>: <section> ... <sectionend>
-            let info = ptr_at(a.info);
+            let info = ptr_at(OFF_SI_INFO);
             if !info.is_null() {
                 section(fd, SN_INFO, 0);
                 let len = strlen(info);
@@ -246,25 +244,25 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 fwv &= put_str(fd, info, len);
             }
 
-            let region_count = int_at(w.region_count);
+            let region_count = int_at(OFF_SI_REGION_COUNT);
             let regionmask = if region_count > 1 {
                 section(fd, SN_REGION, SNF_REQUIRED);
                 let len = region_count as usize * 2;
                 put_bytes(fd, len as u64, 4);
-                fwv &= put_str(fd, at(spin, w.region_name), len);
+                fwv &= put_str(fd, at(spin, OFF_SI_REGION_NAME), len);
                 (1 << region_count) - 1
             } else {
                 0
             };
 
             // The character flags and case-folded characters for 128-255.
-            if int_at(a.ascii) == 0 && int_at(h.add) == 0 {
+            if int_at(OFF_SI_ASCII) == 0 && int_at(OFF_SI_ADD) == 0 {
                 let mut folchars = [0u8; 128 * 8];
                 section(fd, SN_CHARFLAGS, SNF_REQUIRED);
                 let mut len = 0usize;
-                for i in 128..256 {
+                for &fold_byte in &spelltab.fold[128..256] {
                     len += crate::unicode::reovim_utf_char2bytes(
-                        i32::from(*h.fold.add(i)),
+                        i32::from(fold_byte),
                         folchars.as_mut_ptr().add(len),
                     ) as usize;
                 }
@@ -272,10 +270,10 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 fputc(128, fd);
                 for i in 128..256 {
                     let mut flags = 0;
-                    if *h.isw.add(i) {
+                    if spelltab.word[i] {
                         flags |= CF_WORD;
                     }
-                    if *h.isu.add(i) {
+                    if spelltab.upper[i] {
                         flags |= CF_UPPER;
                     }
                     fputc(flags, fd);
@@ -284,7 +282,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 fwv &= put_str(fd, folchars.as_ptr(), len);
             }
 
-            let midword = ptr_at(a.midword);
+            let midword = ptr_at(OFF_SI_MIDWORD);
             if !midword.is_null() {
                 section(fd, SN_MIDWORD, SNF_REQUIRED);
                 let len = strlen(midword);
@@ -292,7 +290,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 fwv &= put_str(fd, midword, len);
             }
 
-            let conds: *mut GArray = at(spin, a.prefcond);
+            let conds: *mut GArray = at(spin, OFF_SI_PREFCOND);
             if (*conds).len > 0 {
                 section(fd, SN_PREFCOND, SNF_REQUIRED);
                 let len = prefcond(ptr::null_mut(), conds, &mut fwv);
@@ -302,16 +300,16 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
 
             // SN_REP, SN_SAL and SN_REPSAL share one layout. SAL items are not written when
             // SOFO items are present.
-            let sofofr = ptr_at(a.sofofr);
-            let sofoto = ptr_at(a.sofoto);
+            let sofofr = ptr_at(OFF_SI_SOFOFR);
+            let sofoto = ptr_at(OFF_SI_SOFOTO);
             let sofo = !sofofr.is_null() && !sofoto.is_null();
-            let sal: *mut GArray = at(spin, a.sal);
+            let sal: *mut GArray = at(spin, OFF_SI_SAL);
             for round in 1..=3 {
                 let gap: *mut GArray = match round {
-                    1 => at(spin, a.rep),
+                    1 => at(spin, OFF_SI_REP),
                     2 if sofo => continue,
                     2 => sal,
-                    _ => at(spin, a.repsal),
+                    _ => at(spin, OFF_SI_REPSAL),
                 };
                 if (*gap).len <= 0 {
                     continue;
@@ -344,13 +342,13 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 put_bytes(fd, len as u64, 4);
                 if round == 2 {
                     let mut flags = 0;
-                    if int_at(a.followup) != 0 {
+                    if int_at(OFF_SI_FOLLOWUP) != 0 {
                         flags |= SAL_F0LLOWUP;
                     }
-                    if int_at(a.collapse) != 0 {
+                    if int_at(OFF_SI_COLLAPSE) != 0 {
                         flags |= SAL_COLLAPSE;
                     }
-                    if int_at(a.rem_accents) != 0 {
+                    if int_at(OFF_SI_REM_ACCENTS) != 0 {
                         flags |= SAL_REM_ACCENTS;
                     }
                     fputc(flags, fd);
@@ -379,7 +377,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
             }
 
             // Common words, first the total length and then the words.
-            let common: *mut HashTable = at(spin, a.commonwords);
+            let common: *mut HashTable = at(spin, OFF_SI_COMMONWORDS);
             if (*common).used > 0 {
                 section(fd, SN_WORDS, 0);
                 for round in 1..=2 {
@@ -387,7 +385,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                     let mut len = 0usize;
                     let mut hi = (*common).array;
                     while todo > 0 {
-                        if !super::affix::empty(t, hi) {
+                        if !affix::empty(hi) {
                             let l = strlen((*hi).key) + 1;
                             len += l;
                             if round == 2 {
@@ -403,7 +401,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 }
             }
 
-            let map: *mut GArray = at(spin, a.map);
+            let map: *mut GArray = at(spin, OFF_SI_MAP);
             if (*map).len > 0 {
                 section(fd, SN_MAP, 0);
                 let len = (*map).len as usize;
@@ -412,26 +410,26 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
             }
 
             // The time must be the same as in the .sug file, to see that they belong together.
-            if int_at(a.nosugfile) == 0 && ((*sal).len > 0 || sofo) {
+            if int_at(OFF_SI_NOSUGFILE) == 0 && ((*sal).len > 0 || sofo) {
                 section(fd, SN_SUGFILE, 0);
                 put_bytes(fd, 8, 4);
                 let now = time(ptr::null_mut());
-                *at::<i64>(spin, h.sugtime) = now;
+                *at::<i64>(spin, OFF_SI_SUGTIME) = now;
                 put_bytes(fd, now as u64, 8);
             }
-            if int_at(a.nosplitsugs) != 0 {
+            if int_at(OFF_SI_NOSPLITSUGS) != 0 {
                 section(fd, SN_NOSPLITSUGS, 0);
                 put_bytes(fd, 0, 4);
             }
-            if int_at(a.nocompoundsugs) != 0 {
+            if int_at(OFF_SI_NOCOMPOUNDSUGS) != 0 {
                 section(fd, SN_NOCOMPOUNDSUGS, 0);
                 put_bytes(fd, 0, 4);
             }
 
-            let compflags = ptr_at(a.compflags);
+            let compflags = ptr_at(OFF_SI_COMPFLAGS);
             if !compflags.is_null() {
                 section(fd, SN_COMPOUND, 0);
-                let pats: *mut GArray = at(spin, a.comppat);
+                let pats: *mut GArray = at(spin, OFF_SI_COMPPAT);
                 let count = (*pats).len as usize;
                 let pat = |i: usize| *(*pats).data.cast::<*mut u8>().add(i);
                 let mut len = strlen(compflags);
@@ -439,11 +437,11 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                     len += strlen(pat(i)) + 1;
                 }
                 put_bytes(fd, (len + 7) as u64, 4);
-                fputc(int_at(a.compmax), fd);
-                fputc(int_at(a.compminlen), fd);
-                fputc(int_at(a.compsylmax), fd);
+                fputc(int_at(OFF_SI_COMPMAX), fd);
+                fputc(int_at(OFF_SI_COMPMINLEN), fd);
+                fputc(int_at(OFF_SI_COMPSYLMAX), fd);
                 fputc(0, fd); // for Vim 7.0b compatibility
-                fputc(int_at(a.compoptions), fd);
+                fputc(int_at(OFF_SI_COMPOPTIONS), fd);
                 put_bytes(fd, count as u64, 2);
                 for i in 0..count {
                     let p = pat(i);
@@ -453,11 +451,11 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
                 fwv &= put_str(fd, compflags, strlen(compflags));
             }
 
-            if *at::<u8>(spin, a.nobreak) != 0 {
+            if *at::<u8>(spin, OFF_SI_NOBREAK) != 0 {
                 section(fd, SN_NOBREAK, 0);
                 put_bytes(fd, 0, 4);
             }
-            let syllable = ptr_at(a.syllable);
+            let syllable = ptr_at(OFF_SI_SYLLABLE);
             if !syllable.is_null() {
                 section(fd, SN_SYLLABLE, 0);
                 let len = strlen(syllable);
@@ -467,20 +465,20 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
             fputc(SN_END, fd);
 
             // <LWORDTREE> <KWORDTREE> <PREFIXTREE>
-            let memtot: *mut i32 = at(spin, h.memtot);
+            let memtot: *mut i32 = at(spin, OFF_SI_MEMTOT);
             *memtot = 0;
-            for root in [t.foldroot, t.keeproot, a.prefroot] {
-                let prefixtree = root == a.prefroot;
+            for root in [OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, OFF_SI_PREFROOT] {
+                let prefixtree = root == OFF_SI_PREFROOT;
                 let tree = (**at::<*mut Node>(spin, root)).sibling;
                 // Clear the index and wnode fields in the tree.
                 sugtable::reovim_spell_sug_clear_node(tree);
                 // Count the number of nodes; the indexes it leaves behind are needed for
                 // the references written below.
-                let nodecount = put_node(h, ptr::null_mut(), tree, 0, regionmask, prefixtree);
+                let nodecount = put_node(ptr::null_mut(), tree, 0, regionmask, prefixtree);
                 put_bytes(fd, nodecount as u64, 4);
                 *memtot += nodecount + nodecount * 4;
                 // Write the nodes.
-                put_node(h, fd, tree, 0, regionmask, prefixtree);
+                put_node(fd, tree, 0, regionmask, prefixtree);
             }
 
             // Write another byte to check for errors (file system full).
@@ -518,16 +516,14 @@ pub unsafe extern "C-unwind" fn reovim_spell_write_node(
     idx: i32,
     regionmask: i32,
     prefixtree: bool,
-    host: *const WriteHost,
 ) -> i32 {
-    unsafe { put_node(&*host, fd, node, idx, regionmask, prefixtree) }
+    unsafe { put_node(fd, node, idx, regionmask, prefixtree) }
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T` with its three trees built.
 pub unsafe extern "C-unwind" fn reovim_spell_write_file(
     spin: *mut c_void,
     fname: *const u8,
-    host: *const WriteHost,
 ) -> i32 {
-    unsafe { write(&*host, spin, fname) }
+    unsafe { write(spin, fname) }
 }

@@ -5,26 +5,28 @@ use crate::{
     screen::{FoldInfo, SpellVars},
 };
 use core::{mem, ptr};
-unsafe fn completion(w: *mut c_void, n: i32, current: bool, h: &Host) -> bool {
+
+unsafe fn completion(w: *mut c_void, n: i32, current: bool) -> bool {
     unsafe {
-        *(*(*h.lines).screen).state & 0x10 != 0
-            && crate::input::complete::tail::reovim_ins_compl_win_active(w, h.completion)
-            && (current || crate::input::complete::reovim_ins_compl_lnum_in_range(n, h.completion))
+        *(*screen_host()).state & 0x10 != 0
+            && crate::input::complete::tail::reovim_ins_compl_win_active(w, complete_host())
+            && (current
+                || crate::input::complete::reovim_ins_compl_lnum_in_range(n, complete_host()))
     }
 }
-unsafe fn reload(w: *mut c_void, n: i32, offset: i32, h: &Host) -> (*mut u8, *mut u8) {
+unsafe fn reload(w: *mut c_void, n: i32, offset: i32) -> (*mut u8, *mut u8) {
     unsafe {
-        let buffer = *field::<*mut c_void>(w, (*(*h.lines).windows).win_buffer);
-        let text = crate::storage::memline::reovim_ml_get_buf(buffer, n, h.memline);
+        let buffer = *field::<*mut c_void>(w, (*windows_host()).win_buffer);
+        let text = crate::storage::memline::reovim_ml_get_buf(buffer, n, memline_host());
         (text, text.offset(offset as isize))
     }
 }
+
 /// # Safety
 /// Window, spell/fold state and both CharsizeArg scratch pointers follow the
 /// Native win_line contract; screen scratch buffers fit the window width.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn reovim_win_line(
+pub(crate) unsafe fn reovim_win_line(
     w: *mut c_void,
     n: i32,
     start_row: i32,
@@ -35,13 +37,10 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
     info: FoldInfo,
     viewport_size: *mut c_void,
     check_size: *mut c_void,
-    host: *const Host,
 ) -> i32 {
     unsafe {
-        let h = &*host;
-        let l = &*h.lines;
-        let windows = &*l.windows;
-        let screen = &*l.screen;
+        let windows = &*windows_host();
+        let screen = &*screen_host();
         let width = *field::<i32>(w, windows.win_view_width);
         let height = *field::<i32>(w, windows.win_view_height);
         let current = w == *windows.current_win
@@ -61,7 +60,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
         vars.previous_number_attribute = -1;
         let line = ptr::addr_of_mut!(vars);
         let buffer = *field::<*mut c_void>(w, windows.win_buffer);
-        let draw_text = !concealed && n != *field::<i32>(buffer, (*h.cursor).buf_lines) + 1;
+        let draw_text = !concealed && n != *field::<i32>(buffer, (*cursor_host()).buf_lines) + 1;
         let mut preparation = prepare::State {
             extra: false,
             syntax: false,
@@ -74,10 +73,11 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             attr: 0,
         };
         if column_rows == 0 && draw_text {
-            prepare::reovim_winline_prepare(w, line, foldtext, &mut preparation, h);
-            reovim_winline_visual(w, line, current, foldtext, &mut visual, h);
+            prepare::reovim_winline_prepare(w, line, foldtext, &mut preparation);
+            reovim_winline_visual(w, line, current, foldtext, &mut visual);
         }
-        let background = crate::highlight::core::abi::reovim_hlcore_win_bg_attr(w, h.highlight);
+        let background =
+            crate::highlight::core::abi::reovim_hlcore_win_bg_attr(w, highlight_host());
         let mut changes: DiffLine = mem::zeroed();
         let mut diff = DiffState {
             index: -1,
@@ -85,7 +85,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             end: -1,
             area: visual.area,
         };
-        reovim_winline_diff_prepare(w, line, &mut changes, &mut diff, h);
+        reovim_winline_diff_prepare(w, line, &mut changes, &mut diff);
         visual.area = diff.area;
         let mut virtual_lines: NativeVec<VirtLine> = mem::zeroed();
         let mut status: crate::statusline::StatusColumn = mem::zeroed();
@@ -102,7 +102,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             &mut virtual_lines,
             &mut status,
             &mut highlights,
-            h,
         );
         visual.area = highlights.area;
         let saved_line = (*line).line_attribute;
@@ -115,38 +114,22 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
         };
         if (*spell).has_spell && column_rows == 0 && draw_text {
             preparation.extra = true;
-            reovim_winline_spell(
-                w,
-                n,
-                spell,
-                nextline.as_mut_ptr(),
-                &mut spell_preparation,
-                h,
-            );
+            reovim_winline_spell(w, n, spell, nextline.as_mut_ptr(), &mut spell_preparation);
         }
         let mut text = if draw_text {
-            reload(w, n, 0, h).0
+            reload(w, n, 0).0
         } else {
             c"".as_ptr().cast_mut().cast()
         };
         let mut position = text;
-        let eol = *field::<u32>(w, h.list_offsets[7]);
-        let mut precedes = *field::<u32>(w, h.list_offsets[8]);
+        let eol = *field::<u32>(w, LIST_OFFSETS[7]);
+        let mut precedes = *field::<u32>(w, LIST_OFFSETS[8]);
         let mut whitespace = Whitespace {
             trailing: i32::MAX,
             leading: 0,
             extra: preparation.extra,
         };
-        reovim_winline_whitespace(
-            w,
-            n,
-            text,
-            position,
-            foldtext,
-            draw_text,
-            &mut whitespace,
-            h,
-        );
+        reovim_winline_whitespace(w, n, text, position, foldtext, draw_text, &mut whitespace);
         preparation.extra = whitespace.extra;
         let mut viewport = Viewport {
             text,
@@ -168,7 +151,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             whitespace.leading,
             viewport_size,
             &mut viewport,
-            h,
         );
         text = viewport.text;
         position = viewport.position;
@@ -181,18 +163,17 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                 n,
                 offset,
                 w,
-                h.lines,
             );
-            (text, position) = reload(w, n, offset, h);
+            (text, position) = reload(w, n, offset);
         }
         crate::decoration::reovim_decor_redraw_line(
             w,
             n - 1,
-            l.decoration_state,
+            decoration_state(),
             screen.decorations,
         );
         let mut has_decor = crate::decoration::reovim_decor_has_more_decorations(
-            l.decoration_state,
+            decoration_state(),
             n - 1,
             screen.decorations,
         );
@@ -200,7 +181,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             preparation.extra = true;
         }
         let mut previous_start = -2;
-        reovim_winline_inversion(w, line, visual.no_invert, &mut previous_start, h);
+        reovim_winline_inversion(w, line, visual.no_invert, &mut previous_start);
         let mut area: AreaState = mem::zeroed();
         if column_rows == 0 && draw_text && !foldtext {
             let offset = position.offset_from(text) as i32;
@@ -209,17 +190,17 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                 n,
                 offset,
                 &mut text,
-                h.screen_search,
+                screen_search(),
                 &mut area.search,
                 &mut area.search_from_match,
-                &*h.matches,
+                matches_host(),
             );
             position = text.offset(offset as isize);
         }
-        if completion(w, n, current, h) {
+        if completion(w, n, current) {
             visual.area = true;
         }
-        crate::drawline::reovim_win_line_start(w, line, h.lines);
+        crate::drawline::reovim_win_line_start(w, line);
         let mut draw_columns = true;
         let mut left_width = 0;
         let mut column_offset = 0;
@@ -229,14 +210,14 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             windows.buf_terminal,
         );
         if !terminal.is_null() {
-            (h.terminal_attributes)(terminal, w, n, terminal_attrs.as_mut_ptr());
+            retired::terminal_get_line_attributes(terminal, w, n, terminal_attrs.as_mut_ptr());
             preparation.extra = true;
         }
         let tree = field::<crate::marktree::Tree>(
             *field::<*mut c_void>(w, windows.win_buffer),
-            h.buffer_marktree,
+            BUFFER_MARKTREE,
         );
-        let inline = !foldtext && (*tree).meta[h.inline_meta as usize] > 0;
+        let inline = !foldtext && (*tree).meta[INLINE_META] > 0;
         let mut virtual_index = -1;
         let mut virtual_flags = 0;
         let mut previous_column = -1;
@@ -257,7 +238,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
         let mut syntax_flags = 0;
         let mut syntax_sequence = 0;
         let mut previous_syntax = 0;
-        let conceal_attribute = attribute(w, h.conceal_attribute, h);
+        let conceal_attribute = attribute(w, CONCEAL_ATTRIBUTE);
         let mut concealing = false;
         let mut cursor_done = false;
         let mut match_character = 0;
@@ -272,12 +253,11 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             let mut decremented = false;
             if preparation.providers && position.offset_from(text) as i32 >= provider_end {
                 let offset = position.offset_from(text) as i32;
-                provider_end =
-                    crate::drawline::reovim_invoke_range_next(w, n, offset, 100, h.lines);
-                (text, position) = reload(w, n, offset, h);
+                provider_end = crate::drawline::reovim_invoke_range_next(w, n, offset, 100);
+                (text, position) = reload(w, n, offset);
                 if !has_decor
                     && crate::decoration::reovim_decor_has_more_decorations(
-                        l.decoration_state,
+                        decoration_state(),
                         n - 1,
                         screen.decorations,
                     )
@@ -315,7 +295,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     virtual_lines,
                     &mut status,
                     &mut margins,
-                    h,
                 );
                 text = margins.text;
                 position = margins.position;
@@ -337,11 +316,11 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     && (*line).virtual_column >= highlights.left
                     && (*line).virtual_column < highlights.right
                 {
-                    crate::drawline::reovim_apply_cursorline_highlight(w, line, h.lines);
+                    crate::drawline::reovim_apply_cursorline_highlight(w, line);
                 }
                 if *screen.dollar_column >= 0
                     && current
-                    && (*line).virtual_column >= *field::<i32>(w, (*h.cursor).win_virtcol)
+                    && (*line).virtual_column >= *field::<i32>(w, (*cursor_host()).win_virtcol)
                 {
                     crate::drawline::reovim_draw_virt_text(
                         w,
@@ -349,7 +328,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         column_offset,
                         ptr::addr_of_mut!((*line).column),
                         (*line).row,
-                        h.lines,
                     );
                     crate::drawline::reovim_wlv_put_linebuf(
                         w,
@@ -358,11 +336,10 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         false,
                         background,
                         0,
-                        h.lines,
                     );
                     (*line).row = if *field::<i32>(w, windows.win_cursorcolumn) != 0 {
-                        *field::<i32>(w, h.current_line_offsets[0])
-                            + *field::<i32>(w, h.current_line_offsets[1])
+                        *field::<i32>(w, CURRENT_LINE_OFFSETS[0])
+                            + *field::<i32>(w, CURRENT_LINE_OFFSETS[1])
                     } else {
                         height
                     };
@@ -370,7 +347,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                 }
                 let draw_folded = folded && (*line).row == start_row + (*line).filler_lines;
                 if draw_folded && (*line).extra_count == 0 {
-                    folded_attribute = attribute(w, h.folded_attribute, h);
+                    folded_attribute = attribute(w, FOLDED_ATTRIBUTE);
                     (*line).character_attribute = folded_attribute;
                     area.decoration = 0;
                 }
@@ -392,7 +369,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         inline,
                         if has_decor { provider_end } else { 0 },
                         &mut area,
-                        h,
                     );
                     if !foldtext && (*line).extra_count == 0 {
                         let offset = position.offset_from(text) as i32;
@@ -401,26 +377,26 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                             n,
                             offset,
                             &mut text,
-                            h.screen_search,
+                            screen_search(),
                             &mut match_conceal,
                             &mut match_character,
                             eol_pending,
                             &mut last_column,
                             &mut area.search_from_match,
-                            &*h.matches,
+                            matches_host(),
                         );
                         position = text.offset(offset as isize);
                         if *position == 0 {
                             match_conceal = 0;
                         }
-                        if completion(w, n, current, h) {
+                        if completion(w, n, current) {
                             let attr = crate::input::complete::reovim_ins_compl_col_range_attr(
                                 n,
                                 position.offset_from(text) as i32,
-                                h.completion,
+                                complete_host(),
                             );
                             if attr > 0 {
-                                area.search = combine(h, area.search, attr);
+                                area.search = combine(area.search, attr);
                             }
                         }
                     }
@@ -438,7 +414,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         folded_attribute,
                         area.decoration,
                         &mut priority,
-                        h,
                     );
                     primary = priority.primary;
                     base = priority.base;
@@ -462,7 +437,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     eol_pending,
                     eol,
                     &mut fold,
-                    h,
                 );
                 text = fold.text;
                 position = fold.position;
@@ -483,7 +457,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         decoration_attribute: area.decoration,
                         saved_decoration: area.saved_decoration,
                     };
-                    kernel_extra(w, &mut *line, width, position, &mut extra, h);
+                    kernel_extra(w, &mut *line, width, position, &mut extra);
                     code = extra.code;
                     length = extra.length;
                     cell = extra.cell;
@@ -513,15 +487,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         saved_attribute: saved_second,
                         decremented,
                     };
-                    kernel_character(
-                        w,
-                        &mut *line,
-                        width,
-                        area.area,
-                        area.search,
-                        &mut character,
-                        h,
-                    );
+                    kernel_character(w, &mut *line, width, area.area, area.search, &mut character);
                     position = character.position;
                     code = character.code;
                     length = character.length;
@@ -573,7 +539,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                             terminal_attrs.as_ptr(),
                             check_size,
                             &mut check,
-                            h,
                         );
                         text = check.text;
                         position = check.position;
@@ -614,7 +579,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         visual.area,
                         eol,
                         &mut special,
-                        h,
                     );
                     position = special.position;
                     code = special.code;
@@ -642,7 +606,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         wrapped,
                         decremented,
                         &mut conceal,
-                        h,
                     );
                     code = conceal.code;
                     cell = conceal.cell;
@@ -662,7 +625,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     third_count,
                     saved_third,
                 };
-                paint::kernel_prefix(w, &mut *line, current, &mut prefix, h);
+                paint::kernel_prefix(w, &mut *line, current, &mut prefix);
                 cursor_done = prefix.cursor_done;
                 area.search_from_match = prefix.search_from_match;
                 area.saved_search_from_match = prefix.saved_search_from_match;
@@ -683,7 +646,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         folded,
                         eol_pending,
                         &mut eol_offset,
-                        h,
                     );
                 }
                 if cell == 0 {
@@ -703,7 +665,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         fold_virtual,
                         current,
                         folded,
-                        h,
                     );
                     break;
                 }
@@ -737,7 +698,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     concealing,
                     provider_end,
                     &mut paint,
-                    h,
                 );
                 code = paint.code;
                 cell = paint.cell;
@@ -754,7 +714,7 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     || *position != 0
                     || (*line).filler_todo > 0
                     || (*field::<i32>(w, windows.win_list) != 0
-                        && *field::<u32>(w, h.list_offsets[7]) != 0
+                        && *field::<u32>(w, LIST_OFFSETS[7]) != 0
                         && eol_pending)
                     || ((*line).extra_count != 0
                         && ((*line).extra_cell != 0 || *(*line).extra_pointer != 0))
@@ -762,7 +722,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         && crate::drawline::reovim_has_more_inline_virt(
                             line,
                             position.offset_from(text),
-                            h.lines,
                         )))
             {
                 let mut row = RowState {
@@ -786,7 +745,6 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                     virtual_lines,
                     &mut status,
                     &mut row,
-                    h,
                 );
                 draw_columns = row.draw_columns;
                 precedes = row.precedes;
@@ -798,11 +756,8 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             }
         }
         crate::decoration::reovim_clear_virttext(&mut fold_virtual, screen.decorations);
-        crate::allocation::reovim_xfree(
-            virtual_lines.items.cast(),
-            (*(*l.screen).messages).allocation,
-        );
-        crate::allocation::reovim_xfree(fold_owned.cast(), (*(*l.screen).messages).allocation);
+        crate::allocation::reovim_xfree(virtual_lines.items.cast(), (*screen.messages).allocation);
+        crate::allocation::reovim_xfree(fold_owned.cast(), (*screen.messages).allocation);
         (*line).row
     }
 }

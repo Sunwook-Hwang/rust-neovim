@@ -1,6 +1,10 @@
 //! Adding a word to, or removing it from, a 'spellfile' word list (`zg`, `zw`, `zug`,
 //! `:spellgood` and friends), and choosing the default 'spellfile' name.
-use super::builder::{self, BuilderHost};
+use super::builder;
+use super::characters::{OFF_B_LANGP, OFF_B_P_SPL};
+use super::dictionary::OFF_BUF_LANGP;
+use super::language::OFF_B_P_SPF;
+use super::retired::{curbuf, curwin, reovim_option_host, reovim_screen_host};
 use core::{ffi::CStr, ffi::c_void, ptr};
 
 const MAXWLEN: usize = 254;
@@ -18,7 +22,6 @@ const M_ADDED: i32 = 8;
 
 #[repr(C)]
 pub struct WordListHost {
-    pub builder: *const BuilderHost,
     /// `(kind, fname, word, len, number)`
     pub message: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, i32, i32),
     pub int_wordlist: *mut *mut u8,
@@ -37,25 +40,19 @@ unsafe extern "C" {
     fn fclose(fd: *mut c_void) -> i32;
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
 }
-unsafe fn lang_host(h: &WordListHost) -> &super::language::LanguageHost {
-    unsafe { &*(*(*(*(*(*(*(*h.builder).sugfile).write).words).affix).tree).read).language }
-}
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile(h: &WordListHost) {
     unsafe {
-        let lang = lang_host(h);
-        let dict = &*lang.dictionary;
-        let chars = &*dict.characters;
-        let win_syn = super::characters::syntax(chars, *chars.window);
-        let buf_syn_offset = dict.offsets[1] - chars.offsets[3];
-        let buffer_lang = *(*chars.buffer)
+        let win_syn = super::characters::syntax(curwin);
+        let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
+        let buffer_lang = *curbuf
             .cast::<u8>()
-            .add(buf_syn_offset + chars.offsets[2])
+            .add(buf_syn_offset + OFF_B_P_SPL)
             .cast::<*mut u8>();
-        let window_lang = *win_syn.cast::<u8>().add(chars.offsets[2]).cast::<*mut u8>();
+        let window_lang = *win_syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*mut u8>();
         let langp = &*win_syn
             .cast::<u8>()
-            .add(chars.offsets[3])
+            .add(OFF_B_LANGP)
             .cast::<crate::garray::GArray>();
         if *window_lang == 0 || langp.len == 0 {
             return;
@@ -120,7 +117,7 @@ unsafe fn init_spellfile(h: &WordListHost) {
         buf.extend_from_slice(if ascii {
             b"ascii"
         } else {
-            CStr::from_ptr(super::characters::encoding(chars).cast()).to_bytes()
+            CStr::from_ptr(super::characters::encoding().cast()).to_bytes()
         });
         buf.extend_from_slice(b".add");
         buf.truncate(MAXPATHL - 1);
@@ -136,11 +133,9 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
             (h.message)(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
             return;
         }
-        let lang = lang_host(h);
-        let chars = &*(*lang.dictionary).characters;
         let get_spellfile = || -> *mut u8 {
-            let syn = super::characters::syntax(chars, *chars.window);
-            *syn.cast::<u8>().add(lang.offsets[3]).cast::<*mut u8>()
+            let syn = super::characters::syntax(curwin);
+            *syn.cast::<u8>().add(OFF_B_P_SPF).cast::<*mut u8>()
         };
         let mut buffer: *mut c_void = ptr::null_mut();
         let mut new_spf = false;
@@ -173,7 +168,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
                     fnamebuf.as_mut_ptr(),
                     MAXPATHL,
                     c",".as_ptr().cast_mut().cast(),
-                    chars.options,
+                    &raw const reovim_option_host,
                 );
                 if i == idx {
                     break;
@@ -296,12 +291,12 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
 
         if opened {
             // Update the .add.spl file.
-            builder::build(&*h.builder, 1, &mut fname, false, true, true);
+            builder::build(1, &mut fname, false, true, true);
             // If the .add file is edited somewhere, reload it.
             if !buffer.is_null() {
                 (h.buffer_reload)(buffer);
             }
-            crate::screen::reovim_redraw_all_later(35, lang.screen);
+            crate::screen::reovim_redraw_all_later(35, &raw const reovim_screen_host);
         }
     }
 }

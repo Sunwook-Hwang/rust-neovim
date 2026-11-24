@@ -1,7 +1,11 @@
 //! Navigation owns temporary decoration state and preserves live line/regex boundaries.
 use super::{
     characters,
-    lookup::{self, LookupHost},
+    lookup::{self, OFF_B_CAP_PROG},
+    retired::{
+        HLF_SPB, HLF_SPR, curwin, reovim_allocation_host, reovim_mbyte_host, reovim_option_host,
+        reovim_regex_boundary_host, reovim_text_host,
+    },
 };
 use crate::{
     allocation, decoration, decoration_lifecycle,
@@ -20,7 +24,6 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 #[repr(C)]
 pub struct NavigationHost {
-    pub lookup: *const LookupHost,
     pub lines: *const MemlineHost,
     pub syntax: *const SyntaxHost,
     pub decorations: *const decoration_lifecycle::Host,
@@ -37,9 +40,6 @@ pub struct NavigationHost {
 unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(off).cast() }
 }
-unsafe fn chars(h: &NavigationHost) -> &characters::CharacterHost {
-    unsafe { &*(*(*h.lookup).dictionary).characters }
-}
 unsafe fn buffer(h: &NavigationHost, w: *mut c_void) -> *mut c_void {
     unsafe { *field(w, h.offsets[0]) }
 }
@@ -52,8 +52,10 @@ unsafe fn lines(h: &NavigationHost, w: *mut c_void) -> i32 {
 unsafe fn line(h: &NavigationHost, w: *mut c_void, n: i32) -> *mut u8 {
     unsafe { memline::reovim_ml_get_buf(buffer(h, w), n, h.lines) }
 }
-unsafe fn back(h: &NavigationHost, base: *const u8, p: *mut u8) -> *mut u8 {
-    unsafe { p.sub(mbyte::reovim_utf_head_off(base, p.sub(1), chars(h).mbyte) as usize + 1) }
+unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
+    unsafe {
+        p.sub(mbyte::reovim_utf_head_off(base, p.sub(1), &raw const reovim_mbyte_host) as usize + 1)
+    }
 }
 unsafe fn can_syntax(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> bool {
     unsafe {
@@ -94,10 +96,7 @@ unsafe fn decor_column(
 }
 unsafe fn needs_cap(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> bool {
     unsafe {
-        let d = &*(*h.lookup).dictionary;
-        let c = chars(h);
-        if (*field::<*mut regex::Prog>(characters::syntax(c, w), (*h.lookup).offsets[1])).is_null()
-        {
+        if (*field::<*mut regex::Prog>(characters::syntax(w), OFF_B_CAP_PROG)).is_null() {
             return false;
         }
         let mut result = false;
@@ -116,7 +115,11 @@ unsafe fn needs_cap(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> boo
                 if *text::reovim_text_skipwhite(input) == 0 {
                     result = true;
                 } else {
-                    copy = value_text::reovim_concat_str(c.text, input, c" ".as_ptr().cast());
+                    copy = value_text::reovim_concat_str(
+                        &raw const reovim_text_host,
+                        input,
+                        c" ".as_ptr().cast(),
+                    );
                     input = copy;
                     end = text::length(input) as i32;
                 }
@@ -126,24 +129,28 @@ unsafe fn needs_cap(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> boo
         }
         if end > 0 {
             let mut matched: regex::Match = mem::zeroed();
-            matched.prog = *field(characters::syntax(c, w), (*h.lookup).offsets[1]);
+            matched.prog = *field(characters::syntax(w), OFF_B_CAP_PROG);
             let endpoint = input.add(end as usize);
             let mut p = endpoint;
             loop {
-                p = back(h, input, p);
-                if p == input || characters::reovim_spell_isword_nmw(p, w, c) {
+                p = back(input, p);
+                if p == input || characters::reovim_spell_isword_nmw(p, w) {
                     break;
                 }
-                if boundaries::reovim_regex_exec(&mut matched, p, 0, d.regex)
-                    && matched.end[0] == endpoint
+                if boundaries::reovim_regex_exec(
+                    &mut matched,
+                    p,
+                    0,
+                    &raw const reovim_regex_boundary_host,
+                ) && matched.end[0] == endpoint
                 {
                     result = true;
                     break;
                 }
             }
-            *field(characters::syntax(c, w), (*h.lookup).offsets[1]) = matched.prog;
+            *field(characters::syntax(w), OFF_B_CAP_PROG) = matched.prog;
         }
-        allocation::reovim_xfree(copy.cast(), d.allocation);
+        allocation::reovim_xfree(copy.cast(), &raw const reovim_allocation_host);
         result
     }
 }
@@ -156,8 +163,7 @@ unsafe fn move_to(
     attribute: *mut i32,
 ) -> usize {
     unsafe {
-        let c = chars(h);
-        if characters::reovim_spell_no_check(w, c) {
+        if characters::reovim_spell_no_check(w) {
             return 0;
         }
         let mut found: Position = mem::zeroed();
@@ -175,7 +181,6 @@ unsafe fn move_to(
         let state = (*h.decorations).state;
         let saved = ptr::read(state);
         ptr::write(state, mem::zeroed());
-        let d = &*(*h.lookup).dictionary;
         let result = 'search: {
             loop {
                 if *h.interrupted {
@@ -184,18 +189,19 @@ unsafe fn move_to(
                 let mut input = line(h, w, n);
                 let mut length = memline::reovim_ml_get_length(buffer(h, w), n, h.lines) as usize;
                 if capacity < length + 256 {
-                    allocation::reovim_xfree(data.cast(), d.allocation);
+                    allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
                     capacity = length + 256;
-                    data = allocation::reovim_xmalloc(capacity, d.allocation).cast();
+                    data = allocation::reovim_xmalloc(capacity, &raw const reovim_allocation_host)
+                        .cast();
                 }
                 if n == 1 {
                     capcol = 0;
                 }
                 if capcol == 0 {
                     capcol = text::reovim_text_white_columns(input) as i32;
-                } else if current_line && w == *c.window {
+                } else if current_line && w == curwin {
                     let column = text::reovim_text_white_columns(input) as i32;
-                    if needs_cap(h, *c.window, n, column) {
+                    if needs_cap(h, curwin, n, column) {
                         capcol = column;
                     }
                     input = line(h, w, n);
@@ -207,7 +213,6 @@ unsafe fn move_to(
                         data.add(text::length(data)),
                         line(h, w, n + 1),
                         254,
-                        c,
                     );
                 }
                 let mut p = data.add(skip as usize);
@@ -221,18 +226,11 @@ unsafe fn move_to(
                         break;
                     }
                     attr = h.attribute_count;
-                    length = lookup::reovim_spell_lookup_check(
-                        w,
-                        p,
-                        &mut attr,
-                        &mut capcol,
-                        false,
-                        h.lookup,
-                    );
+                    length = lookup::reovim_spell_lookup_check(w, p, &mut attr, &mut capcol, false);
                     if attr != h.attribute_count
                         && (behavior == 0
-                            || (behavior == 1 && attr == (*h.lookup).attributes[0])
-                            || (behavior == 2 && attr == (*h.lookup).attributes[2]))
+                            || (behavior == 1 && attr == HLF_SPB)
+                            || (behavior == 2 && attr == HLF_SPR))
                     {
                         if dir == -1
                             || n != (*cursor(h, w)).line
@@ -243,7 +241,7 @@ unsafe fn move_to(
                                 > (*cursor(h, w)).col
                         {
                             let col = p.offset_from(data) as i32;
-                            let no_plain = *field::<u32>(characters::syntax(c, w), h.offsets[3])
+                            let no_plain = *field::<u32>(characters::syntax(w), h.offsets[3])
                                 & h.no_plain
                                 != 0;
                             let mut allowed = !no_plain;
@@ -300,7 +298,7 @@ unsafe fn move_to(
                     } else {
                         n = lines(h, w);
                         wrapped = true;
-                        if !options::reovim_shortmess(b's'.into(), c.options) {
+                        if !options::reovim_shortmess(b's'.into(), &raw const reovim_option_host) {
                             (h.warning)(true);
                         }
                     }
@@ -313,7 +311,7 @@ unsafe fn move_to(
                     } else {
                         n = 1;
                         wrapped = true;
-                        if !options::reovim_shortmess(b's'.into(), c.options) {
+                        if !options::reovim_shortmess(b's'.into(), &raw const reovim_option_host) {
                             (h.warning)(false);
                         }
                     }
@@ -336,30 +334,29 @@ unsafe fn move_to(
         };
         decoration_lifecycle::reovim_decor_state_free(state, h.decorations);
         ptr::write(state, saved);
-        allocation::reovim_xfree(data.cast(), d.allocation);
+        allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
         result
     }
 }
 unsafe fn word_start(h: &NavigationHost, start: i32) -> i32 {
     unsafe {
-        let c = chars(h);
-        let w = *c.window;
-        if characters::reovim_spell_no_check(w, c) {
+        let w = curwin;
+        if characters::reovim_spell_no_check(w) {
             return start;
         }
         let input = line(h, w, (*cursor(h, w)).line);
         let mut p = input.add(start as usize);
         while p > input {
-            p = back(h, input, p);
-            if characters::reovim_spell_isword_nmw(p, w, c) {
+            p = back(input, p);
+            if characters::reovim_spell_isword_nmw(p, w) {
                 break;
             }
         }
         let mut col = 0;
         while p > input {
             col = p.offset_from(input) as i32;
-            p = back(h, input, p);
-            if !characters::reovim_spell_isword(p, w, c) {
+            p = back(input, p);
+            if !characters::reovim_spell_isword(p, w) {
                 break;
             }
             col = 0;
@@ -369,7 +366,7 @@ unsafe fn word_start(h: &NavigationHost, start: i32) -> i32 {
 }
 unsafe fn expand_cap(h: &NavigationHost, col: i32) {
     unsafe {
-        let w = *chars(h).window;
+        let w = curwin;
         *h.need_cap = needs_cap(h, w, (*cursor(h, w)).line, col);
     }
 }
@@ -393,43 +390,3 @@ export!(reovim_spell_navigation_cap,needs_cap,(w:*mut c_void,n:i32,c:i32)->bool)
 export!(reovim_spell_navigation_word_start,word_start,(c:i32)->i32);
 export!(reovim_spell_navigation_expand_cap,expand_cap,(c:i32)->());
 export!(reovim_spell_navigation_expand,expand,(n:i32,p:*mut u8,m:*mut *mut *mut u8)->i32);
-crate::foundations::layout!(
-    reovim_spell_navigation_layout,
-    NavigationHost {
-        lookup,
-        lines,
-        syntax,
-        decorations,
-        input,
-        offsets,
-        no_plain,
-        attribute_count,
-        interrupted,
-        wrapscan,
-        need_cap,
-        suggest,
-        warning
-    },
-    decoration::DecorState {
-        iterator,
-        slots,
-        indices,
-        current_end,
-        future_begin,
-        free_slot,
-        new_ordering,
-        window,
-        top_row,
-        row,
-        col_last,
-        current,
-        eol_col,
-        conceal,
-        conceal_char,
-        conceal_attr,
-        spell,
-        running_provider,
-        iterator_valid
-    },
-    Position { line, col, extra }
-);

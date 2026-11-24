@@ -22,7 +22,6 @@ pub mod suggest_sound;
 pub mod suggest_walk;
 pub mod sugload;
 pub mod sugtable;
-mod tree_debug;
 pub mod wordfile;
 pub mod wordlist;
 pub mod wordtree;

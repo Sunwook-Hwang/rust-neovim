@@ -1,6 +1,9 @@
 //! Lua spelling result assembly preserves the temporary Native window option.
 use super::*;
-use crate::spell::retired::{reovim_spell_character_host, reovim_spell_lookup_host};
+use crate::spell::{
+    characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
+    retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, curwin},
+};
 
 const HLF_COUNT: i32 = 76;
 unsafe extern "C-unwind" {
@@ -12,20 +15,11 @@ unsafe extern "C-unwind" {
 /// Native window option and syntax offsets are audited; Lua stack owns its strings.
 pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32 {
     unsafe {
-        let chars = &reovim_spell_character_host;
-        let lookup = &reovim_spell_lookup_host;
-        let window = chars.window;
-        let spell = chars.offsets[1];
-        let syntax_off = chars.offsets[0];
-        let language_off = chars.offsets[2];
-        // LookupHost stores [HLF_SPB, HLF_SPC, HLF_SPR, HLF_SPL].
-        let attributes = [
-            HLF_COUNT,
-            lookup.attributes[0],
-            lookup.attributes[2],
-            lookup.attributes[3],
-            lookup.attributes[1],
-        ];
+        let window = &raw mut curwin;
+        let spell = OFF_W_P_SPELL;
+        let syntax_off = OFF_W_S;
+        let language_off = OFF_B_P_SPL;
+        let attributes = [HLF_COUNT, HLF_SPB, HLF_SPR, HLF_SPL, HLF_SPC];
         if lua_gettop(state) < 1 {
             return luaL_error(state, c"Expected 1 argument".as_ptr().cast());
         }

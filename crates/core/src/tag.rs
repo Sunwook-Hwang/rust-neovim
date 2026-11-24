@@ -1,5 +1,5 @@
 //! Tag records borrow their packed line; patterns share canonical regex ownership.
-use crate::regex::{Match, RegexHost};
+use crate::regex::Match;
 use core::ptr;
 #[repr(C)]
 pub struct Pointers {
@@ -24,14 +24,8 @@ pub struct Pattern {
     pub head_len: i32,
     pub matched: Match,
 }
-#[repr(C)]
-pub struct TagHost {
-    pub regex: *const RegexHost,
-    pub options: *const crate::options::OptionHost,
-    pub length: *const i64,
-}
 #[inline]
-unsafe fn cluster_len(h: &TagHost, p: *const u8) -> i32 {
+unsafe fn cluster_len(p: *const u8) -> i32 {
     unsafe {
         if *p == 0 {
             return 0;
@@ -39,7 +33,7 @@ unsafe fn cluster_len(h: &TagHost, p: *const u8) -> i32 {
         if *p < 0x80 && *p.add(1) < 0x80 {
             return 1;
         }
-        let r = &*h.regex;
+        let r = &retired::reovim_regex_host;
         let arabic = *r.arabic_shape != 0 && *r.terminal_bidi == 0;
         crate::grapheme::cluster_from_length_with::<false>(
             p,
@@ -108,7 +102,7 @@ unsafe fn parse_line(line: *mut u8, t: *mut Pointers) -> i32 {
         1
     }
 }
-unsafe fn extra(h: &TagHost, position: *mut *mut u8) -> i32 {
+unsafe fn extra(position: *mut *mut u8) -> i32 {
     unsafe {
         let mut p = *position;
         let mut first = *p;
@@ -123,7 +117,7 @@ unsafe fn extra(h: &TagHost, position: *mut *mut u8) -> i32 {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    h.regex,
+                    &raw const retired::reovim_regex_host,
                 );
                 p = if *p != first {
                     ptr::null_mut()
@@ -154,7 +148,7 @@ unsafe fn extra(h: &TagHost, position: *mut *mut u8) -> i32 {
         }
     }
 }
-unsafe fn parse_match(h: &TagHost, mut line: *mut u8, t: *mut Pointers) -> i32 {
+unsafe fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
     unsafe {
         (*t).tag_filename = line.add(1);
         line = line.add(length((*t).tag_filename) + 2);
@@ -167,7 +161,7 @@ unsafe fn parse_match(h: &TagHost, mut line: *mut u8, t: *mut Pointers) -> i32 {
             return result;
         }
         let mut p = (*t).command;
-        if extra(h, &mut p) == 1 {
+        if extra(&mut p) == 1 {
             (*t).command_end = if p > (*t).command && *p.sub(1) == b'|' {
                 p.sub(1)
             } else {
@@ -177,7 +171,7 @@ unsafe fn parse_match(h: &TagHost, mut line: *mut u8, t: *mut Pointers) -> i32 {
             let separator = *p;
             p = p.add(1);
             if separator == b'\t' {
-                while (*p).is_ascii_alphabetic() || cluster_len(h, p) > 1 {
+                while (*p).is_ascii_alphabetic() || cluster_len(p) > 1 {
                     if prefix(p, b"kind:") {
                         (*t).kind = p.add(5);
                     } else if prefix(p, b"user_data:") {
@@ -198,21 +192,21 @@ unsafe fn parse_match(h: &TagHost, mut line: *mut u8, t: *mut Pointers) -> i32 {
                     if tab.is_null() {
                         break;
                     }
-                    p = tab.add(cluster_len(h, tab) as usize);
+                    p = tab.add(cluster_len(tab) as usize);
                 }
             }
         }
         if !(*t).kind.is_null() {
             p = (*t).kind;
             while *p != 0 && !matches!(*p, b'\t' | b'\r' | b'\n') {
-                p = p.add(cluster_len(h, p) as usize);
+                p = p.add(cluster_len(p) as usize);
             }
             (*t).kind_end = p;
         }
         if !(*t).user_data.is_null() {
             p = (*t).user_data;
             while *p != 0 && !matches!(*p, b'\t' | b'\r' | b'\n') {
-                p = p.add(cluster_len(h, p) as usize);
+                p = p.add(cluster_len(p) as usize);
             }
             (*t).user_data_end = p;
         }
@@ -252,7 +246,7 @@ unsafe fn compare(mut left: *const u8, mut right: *const u8, mut count: usize) -
         0
     }
 }
-unsafe fn prepare(h: &TagHost, p: *mut Pattern, has_regex: bool) {
+unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
     unsafe {
         (*p).head = (*p).pattern;
         (*p).head_len = (*p).len;
@@ -269,7 +263,8 @@ unsafe fn prepare(h: &TagHost, p: *mut Pattern, has_regex: bool) {
                 (*p).head_len = 0;
                 while *(*p).head.offset((*p).head_len as isize) != 0 {
                     // Keep the original repeated magic query: it is a Native option accessor.
-                    let magic = crate::options::reovim_magic_isset(h.options);
+                    let magic =
+                        crate::options::reovim_magic_isset(&raw const retired::reovim_option_host);
                     let byte = *(*p).head.offset((*p).head_len as isize);
                     if matches!(byte, b'\\' | b'$')
                         || magic && matches!(byte, b'.' | b'[' | b'~' | b'*')
@@ -279,79 +274,29 @@ unsafe fn prepare(h: &TagHost, p: *mut Pattern, has_regex: bool) {
                     (*p).head_len += 1;
                 }
             }
-            if *h.length != 0 && i64::from((*p).head_len) > *h.length {
-                (*p).head_len = *h.length as i32;
+            if retired::p_tl != 0 && i64::from((*p).head_len) > retired::p_tl {
+                (*p).head_len = retired::p_tl as i32;
             }
         }
         (*p).matched.prog = if has_regex {
             crate::regex::reovim_vim_regcomp(
                 (*p).pattern,
-                i32::from(crate::options::reovim_magic_isset(h.options)),
-                h.regex,
+                i32::from(crate::options::reovim_magic_isset(
+                    &raw const retired::reovim_option_host,
+                )),
+                &raw const retired::reovim_regex_host,
             )
         } else {
             ptr::null_mut()
         };
     }
 }
-macro_rules! export{
- ($symbol:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native inputs and host obey the packed tag/parser pointer and program ownership contracts.
- #[allow(dead_code)] pub(crate) unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const TagHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
- };
-}
-unsafe fn line_entry(_h: &TagHost, line: *mut u8, t: *mut Pointers) -> i32 {
-    unsafe { parse_line(line, t) }
-}
-unsafe fn static_entry(_h: &TagHost, t: *const Pointers) -> bool {
-    unsafe { static_tag(t) }
-}
-unsafe fn compare_entry(_h: &TagHost, left: *const u8, right: *const u8, n: usize) -> i32 {
-    unsafe { compare(left, right, n) }
-}
-unsafe fn packed_len(_h: &TagHost, line: *const u8) -> usize {
+unsafe fn packed_len(line: *const u8) -> usize {
     unsafe {
         let p = line.add(length(line.add(1)) + 2);
         p.offset_from(line) as usize + length(p)
     }
 }
-export!(reovim_tag_parse_line,line_entry,(line:*mut u8,t:*mut Pointers)->i32);
-export!(reovim_tag_parse_match,parse_match,(line:*mut u8,t:*mut Pointers)->i32);
-export!(reovim_tag_extra,extra,(position:*mut *mut u8)->i32);
-export!(reovim_tag_static,static_entry,(t:*const Pointers)->bool);
-export!(reovim_tag_compare,compare_entry,(left:*const u8,right:*const u8,n:usize)->i32);
-export!(reovim_tag_prepare,prepare,(p:*mut Pattern,has_regex:bool)->());
-export!(reovim_tag_packed_len,packed_len,(line:*const u8)->usize);
-crate::foundations::layout!(
-    reovim_tag_layout,
-    Pointers {
-        name,
-        name_end,
-        filename,
-        filename_end,
-        command,
-        command_end,
-        tag_filename,
-        kind,
-        kind_end,
-        user_data,
-        user_data_end,
-        line
-    },
-    Pattern {
-        pattern,
-        len,
-        head,
-        head_len,
-        matched
-    },
-    TagHost {
-        regex,
-        options,
-        length
-    }
-);
 
 pub mod files;
 

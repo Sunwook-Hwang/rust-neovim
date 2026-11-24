@@ -1,112 +1,83 @@
 //! Tag callback option and exit cleanup share existing Rust callback/stack owners.
-use super::{
-    files::FileHost,
-    stack::{Entry, StackHost},
-};
-use crate::{
-    options::{OptionHost, OptionSet},
-    value::{Callback, expression::ExpressionHost},
-};
+use crate::{options::OptionSet, value::Callback};
 use core::ptr;
-#[repr(C)]
-pub struct ResourceHost {
-    pub options: *const OptionHost,
-    pub expression: *const ExpressionHost,
-    pub stack: *const StackHost,
-    pub files: *const FileHost,
-    pub global: *mut Callback,
-    pub preview: *mut Entry,
-    pub flags: [i32; 2],
-}
-unsafe fn local(h: &ResourceHost, buffer: *mut core::ffi::c_void) {
+pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     unsafe {
+        let expr = &raw const super::retired::reovim_expression_host;
+        let global = &raw mut super::retired::tfu_cb;
         let cb = buffer
             .cast::<u8>()
-            .add((*(*h.stack).function).buffer_callback)
+            .add(super::function::BUFFER_CALLBACK)
             .cast::<Callback>();
-        crate::value::expression::reovim_callback_free(h.expression, cb);
-        if (*h.global).kind != 0 {
-            crate::value::expression::reovim_callback_copy(h.expression, cb, h.global);
+        crate::value::expression::reovim_callback_free(expr, cb);
+        if (*global).kind != 0 {
+            crate::value::expression::reovim_callback_copy(expr, cb, global);
         }
     }
 }
-unsafe fn set(h: &ResourceHost, args: *mut OptionSet) -> *const u8 {
+pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
     unsafe {
+        let options = &raw const super::retired::reovim_option_host;
         let buffer = (*args).buffer;
         let result;
-        if (*args).flags & h.flags[0] != 0 {
+        if (*args).flags & 2 != 0 {
             result = crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
                 buffer
                     .cast::<u8>()
-                    .add((*(*h.stack).function).buffer_callback)
+                    .add(super::function::BUFFER_CALLBACK)
                     .cast(),
-                h.options,
+                options,
             );
         } else {
             result = crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
-                h.global,
-                h.options,
+                &raw mut super::retired::tfu_cb,
+                options,
             );
-            if result == 1 && (*args).flags & h.flags[1] == 0 {
-                local(h, buffer);
+            if result == 1 && (*args).flags & 1 == 0 {
+                reovim_tag_option_local(buffer);
             }
         }
         if result == 0 {
-            (*h.options).invalid_argument
+            (*options).invalid_argument
         } else {
             ptr::null()
         }
     }
 }
-unsafe fn free(h: &ResourceHost) {
+#[allow(dead_code)]
+pub(crate) unsafe fn reovim_tag_option_free() {
     unsafe {
-        crate::value::expression::reovim_callback_free(h.expression, h.global);
+        crate::value::expression::reovim_callback_free(
+            &raw const super::retired::reovim_expression_host,
+            &raw mut super::retired::tfu_cb,
+        );
     }
 }
-unsafe fn reference(h: &ResourceHost, id: i32) -> bool {
+pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
     unsafe {
         crate::value::expression::evaluator::reovim_set_ref_in_callback(
-            (*(*h.stack).function).evaluator,
-            h.global,
+            &raw const super::retired::reovim_evaluator_host,
+            &raw mut super::retired::tfu_cb,
             id,
             ptr::null_mut(),
             ptr::null_mut(),
         )
     }
 }
-unsafe fn all(h: &ResourceHost) {
+#[allow(dead_code)]
+pub(crate) unsafe fn reovim_tag_free_all() {
     unsafe {
-        let f = &*h.files;
-        let r = &*(*f.tag).regex;
-        crate::garray::reovim_ga_clear_strings((*r.values).array, f.names);
-        if !(*(*(*h.stack).function).window).is_null() {
-            super::controller::free_cache(h.options);
+        let r = &super::retired::reovim_regex_host;
+        crate::garray::reovim_ga_clear_strings(
+            (*r.values).array,
+            &raw mut super::retired::tag_fnames,
+        );
+        if !super::retired::curwin.is_null() {
+            super::controller::free_cache();
         }
-        super::files::reovim_tag_free_match(h.files);
-        super::stack::reovim_tag_stack_free(h.preview, h.stack);
+        super::files::reovim_tag_free_match();
+        super::stack::reovim_tag_stack_free(&raw mut super::retired::ptag_entry);
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Callback ownership, option arguments and shared cleanup slots retain Native lifetimes/order.
-#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const ResourceHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
-};}
-export!(reovim_tag_option_set,set,(args:*mut OptionSet)->*const u8);
-export!(reovim_tag_option_local,local,(buffer:*mut core::ffi::c_void)->());
-export!(reovim_tag_option_free,free,()->());
-export!(reovim_tag_option_reference,reference,(id:i32)->bool);
-export!(reovim_tag_free_all,all,()->());
-crate::foundations::layout!(
-    reovim_tag_resource_layout,
-    ResourceHost {
-        options,
-        expression,
-        stack,
-        files,
-        global,
-        preview,
-        flags
-    }
-);

@@ -1,54 +1,43 @@
 //! Quickfix display bytes and callback ownership share the Native scratch buffers.
-use super::{Entry, List, lifecycle::LifecycleHost};
+use super::{Entry, List, retired};
 use crate::{
     garray::{self, GArray},
     value::{self, Callback, Payload, Value},
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct RenderHost {
-    pub lifecycle: *const LifecycleHost,
-    pub array: *mut GArray,
-    pub initialized: *mut bool,
-    pub short_type: *mut u8,
-    pub numbered_type: *mut u8,
-    pub recursive: *mut bool,
-    pub textlock: *mut i32,
-    pub buffer_name: usize,
-    pub buffer_short_name: usize,
-    pub shorten: unsafe extern "C" fn(*mut c_void, *mut u8),
-}
-unsafe fn control(h: &RenderHost) -> &super::control::ControlHost {
-    unsafe { &*(*(*h.lifecycle).setters).control }
-}
-unsafe fn values(h: &RenderHost) -> &value::ValueHost {
-    unsafe { &*(*(*(*control(h).flow).parser).ownership).values }
+pub(super) const BUFFER_NAME: usize = 176;
+pub(super) const BUFFER_SHORT_NAME: usize = 168;
+const PATH_FLAGS: u32 = 1;
+unsafe fn values() -> &'static value::ValueHost {
+    unsafe { &retired::reovim_value_host }
 }
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
 }
-unsafe fn get(h: &RenderHost) -> *mut GArray {
+unsafe fn get() -> *mut GArray {
     unsafe {
-        if !*h.initialized {
-            *h.initialized = true;
-            garray::reovim_ga_init(values(h).array, h.array, 1, 256);
+        let array = (&raw mut retired::qfga).cast::<GArray>();
+        if !retired::reovim_qf_render_initialized {
+            retired::reovim_qf_render_initialized = true;
+            garray::reovim_ga_init(values().array, array, 1, 256);
         }
-        (*h.array).len = 0;
-        h.array
+        (*array).len = 0;
+        array
     }
 }
-unsafe fn clear(h: &RenderHost) {
+unsafe fn clear() {
     unsafe {
-        if (*h.array).maxlen > 1000 {
-            garray::reovim_ga_clear(values(h).array, h.array);
+        let array = (&raw mut retired::qfga).cast::<GArray>();
+        if (*array).maxlen > 1000 {
+            garray::reovim_ga_clear(values().array, array);
         } else {
-            (*h.array).len = 0;
+            (*array).len = 0;
         }
     }
 }
-unsafe fn format(h: &RenderHost, gap: *mut GArray, mut text: *const u8) {
+unsafe fn format(gap: *mut GArray, mut text: *const u8) {
     unsafe {
-        let arrays = values(h).array;
+        let arrays = values().array;
         let end = text.add(crate::text::length(text));
         while text < end {
             // Grow at the same boundaries as appending one byte at a time.
@@ -95,7 +84,7 @@ fn decimal(n: i32, out: &mut [u8; 11]) -> &[u8] {
     }
     &out[i..]
 }
-unsafe fn range(h: &RenderHost, gap: *mut GArray, e: *const Entry) {
+unsafe fn range(gap: *mut GArray, e: *const Entry) {
     unsafe {
         let mut output = [0u8; 64];
         let mut len = 0;
@@ -118,15 +107,16 @@ unsafe fn range(h: &RenderHost, gap: *mut GArray, e: *const Entry) {
                 add(b"-", e.end_column);
             }
         }
-        let io = (*(*control(h).flow).input).io;
+        let io = &raw mut retired::IObuff;
         // Native IOSIZE is larger than the maximum four i32 fields plus separators.
         ptr::copy_nonoverlapping(output.as_ptr(), io, len);
         *io.add(len) = 0;
-        garray::reovim_ga_concat_len(values(h).array, gap, io, len);
+        garray::reovim_ga_concat_len(values().array, gap, io, len);
     }
 }
-unsafe fn types(h: &RenderHost, c: i32, n: i32) -> *mut u8 {
+unsafe fn types(c: i32, n: i32) -> *mut u8 {
     unsafe {
+        let short_type = (&raw mut retired::reovim_qf_render_short).cast::<u8>();
         let prefix = match c {
             87 | 119 => c" warning".as_ptr().cast(),
             73 | 105 => c" info".as_ptr().cast(),
@@ -135,17 +125,17 @@ unsafe fn types(h: &RenderHost, c: i32, n: i32) -> *mut u8 {
             0 if n > 0 => c" error".as_ptr().cast(),
             0 | 1 => c"".as_ptr().cast(),
             _ => {
-                *h.short_type = b' ';
-                *h.short_type.add(1) = c as u8;
-                *h.short_type.add(2) = 0;
-                h.short_type
+                *short_type = b' ';
+                *short_type.add(1) = c as u8;
+                *short_type.add(2) = 0;
+                short_type
             }
         };
         if n <= 0 {
             return prefix.cast_mut();
         }
         let len = crate::text::length(prefix);
-        let out = h.numbered_type;
+        let out = (&raw mut retired::reovim_qf_render_number).cast::<u8>();
         ptr::copy_nonoverlapping(prefix, out, len);
         *out.add(len) = b' ';
         let mut digits = [0; 11];
@@ -162,7 +152,6 @@ unsafe fn types(h: &RenderHost, c: i32, n: i32) -> *mut u8 {
     }
 }
 unsafe fn line(
-    h: &RenderHost,
     b: *mut c_void,
     n: i32,
     e: *const Entry,
@@ -171,35 +160,37 @@ unsafe fn line(
     first: bool,
 ) -> i32 {
     unsafe {
-        let gap = get(h);
-        let arrays = values(h).array;
+        let gap = get();
+        let arrays = values().array;
         if !custom.is_null() && *custom != 0 {
             garray::reovim_ga_concat(arrays, gap, custom);
         } else {
-            let f = &*control(h).flow;
             if !(*e).module.is_null() {
                 garray::reovim_ga_concat(arrays, gap, (*e).module);
             } else if (*e).buffer != 0 {
-                let error_buffer = value::window::reovim_buflist_findnr((*e).buffer, f.windows);
+                let error_buffer = value::window::reovim_buflist_findnr(
+                    (*e).buffer,
+                    &raw const retired::reovim_window_host,
+                );
                 if !error_buffer.is_null()
-                    && !(*field::<*mut u8>(error_buffer, h.buffer_name)).is_null()
+                    && !(*field::<*mut u8>(error_buffer, BUFFER_NAME)).is_null()
                 {
                     if (*e).kind == 1 {
-                        let tail = crate::paths::path_tail(*field(error_buffer, h.buffer_name));
+                        let tail = crate::paths::path_tail(*field(error_buffer, BUFFER_NAME));
                         garray::reovim_ga_concat(arrays, gap, tail);
                     } else {
-                        let short = *field::<*mut u8>(error_buffer, h.buffer_short_name);
+                        let short = *field::<*mut u8>(error_buffer, BUFFER_SHORT_NAME);
                         if first
                             && (short.is_null()
-                                || crate::paths::reovim_path_abs_name(short, f.path_flags))
+                                || crate::paths::reovim_path_abs_name(short, PATH_FLAGS))
                         {
                             if *directory == 0 {
                                 crate::filesystem::operations::reovim_os_dirname(directory, 4096);
                             }
-                            (h.shorten)(error_buffer, directory);
+                            retired::shorten_buf_fname(error_buffer, directory, false);
                         }
                         let name = if (*e).filename.is_null() {
-                            *field(error_buffer, h.buffer_name)
+                            *field(error_buffer, BUFFER_NAME)
                         } else {
                             (*e).filename
                         };
@@ -209,15 +200,14 @@ unsafe fn line(
             }
             garray::reovim_ga_append(arrays, gap, b'|');
             if (*e).line > 0 {
-                range(h, gap, e);
-                garray::reovim_ga_concat(arrays, gap, types(h, i32::from((*e).kind), (*e).number));
+                range(gap, e);
+                garray::reovim_ga_concat(arrays, gap, types(i32::from((*e).kind), (*e).number));
             } else if !(*e).pattern.is_null() {
-                format(h, gap, (*e).pattern);
+                format(gap, (*e).pattern);
             }
             garray::reovim_ga_append(arrays, gap, b'|');
             garray::reovim_ga_append(arrays, gap, b' ');
             format(
-                h,
                 gap,
                 if (*gap).len > 3 {
                     crate::text::reovim_text_skipwhite((*e).text)
@@ -234,31 +224,25 @@ unsafe fn line(
                 (*gap).data,
                 (*gap).len,
                 false,
-                (*(*control(h).flow).input).memline,
+                &raw const retired::reovim_memline_host,
             ) != 0,
         )
     }
 }
-unsafe fn callback(
-    h: &RenderHost,
-    l: *mut List,
-    win: i32,
-    first: i32,
-    last: i32,
-) -> *mut value::List {
+unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value::List {
     unsafe {
-        if *h.recursive {
+        if retired::reovim_qf_render_recursive {
             return ptr::null_mut();
         }
-        *h.recursive = true;
+        retired::reovim_qf_render_recursive = true;
         let mut result = ptr::null_mut();
         let cb: *mut Callback = if (*l).callback.kind != 0 {
             &raw mut (*l).callback
         } else {
-            (*h.lifecycle).callback
+            (&raw mut retired::qftf_cb).cast()
         };
         if (*cb).kind != 0 {
-            let v = values(h);
+            let v = values();
             let d = value::reovim_tv_dict_alloc_lock(v, 2);
             for (key, n) in [
                 (c"quickfix", i64::from((*l).kind == 0)),
@@ -276,9 +260,9 @@ unsafe fn callback(
                 data: Payload { dict: d },
             };
             let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-            *h.textlock += 1;
+            retired::textlock += 1;
             if value::expression::evaluator::reovim_callback_call(
-                (*(*h.lifecycle).setters).evaluator,
+                &raw const retired::reovim_evaluator_host,
                 cb,
                 1,
                 &mut argument,
@@ -292,10 +276,10 @@ unsafe fn callback(
                 }
                 value::clear_value(v, ret.as_mut_ptr());
             }
-            *h.textlock -= 1;
+            retired::textlock -= 1;
             value::reovim_tv_dict_unref(v, d);
         }
-        *h.recursive = false;
+        retired::reovim_qf_render_recursive = false;
         result
     }
 }
@@ -303,7 +287,7 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$t:ty),*) -> $r:ty, $func:ident) => {
         /// # Safety
         /// Native supplies live metadata, exclusive scratch storage and canonical services.
-        pub unsafe extern "C" fn $name($($arg:$t,)* host:*const RenderHost) -> $r { unsafe { $func(&*host,$($arg),*) } }
+        pub unsafe extern "C" fn $name($($arg:$t),*) -> $r { unsafe { $func($($arg),*) } }
     };
 }
 export!(reovim_qf_render_get, () -> *mut GArray, get);
@@ -322,34 +306,7 @@ pub unsafe extern "C" fn reovim_qf_render_line(
     directory: *mut u8,
     custom: *const u8,
     first: bool,
-    host: *const RenderHost,
 ) -> i32 {
-    unsafe { line(&*host, b, n, e, directory, custom, first) }
+    unsafe { line(b, n, e, directory, custom, first) }
 }
 export!(reovim_qf_render_callback, (l:*mut List,win:i32,first:i32,last:i32) -> *mut value::List, callback);
-/// # Safety
-/// Output has capacity usize slots.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_render_layout(out: *mut usize, capacity: usize) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let layout = [
-        size_of::<RenderHost>(),
-        align_of::<RenderHost>(),
-        offset_of!(RenderHost, lifecycle),
-        offset_of!(RenderHost, array),
-        offset_of!(RenderHost, initialized),
-        offset_of!(RenderHost, short_type),
-        offset_of!(RenderHost, numbered_type),
-        offset_of!(RenderHost, recursive),
-        offset_of!(RenderHost, textlock),
-        offset_of!(RenderHost, buffer_name),
-        offset_of!(RenderHost, buffer_short_name),
-        offset_of!(RenderHost, shorten),
-    ];
-    if capacity >= layout.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(layout.as_ptr(), out, layout.len());
-        }
-    }
-    layout.len()
-}

@@ -2,9 +2,16 @@
 //! word-number table. Everything lives in Native-visible structures.
 use super::affix::strlen;
 use super::models::Slang;
-use super::sugtable::{self, SugTableHost};
-use super::wordtree::{self, Block, Node, at};
-use super::write::{self, WriteHost};
+use super::retired::{
+    first_lang, got_int, p_verbose, reovim_spell_sugfile_line, reovim_spell_sugfile_line_count,
+    reovim_spell_sugfile_show, verbose_enter, verbose_leave,
+};
+use super::sugtable::{self, OFF_SI_SPELLBUF};
+use super::wordtree::{
+    self, Block, Node, OFF_SI_BLOCKS, OFF_SI_BLOCKS_CNT, OFF_SI_COMPRESS_CNT, OFF_SI_FIRST_FREE,
+    OFF_SI_FOLDROOT, OFF_SI_FOLDWCOUNT, OFF_SI_FREE_COUNT, OFF_SI_SUGTREE, OFF_SI_VERBOSE, at,
+};
+use super::write::{self, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use core::{ffi::c_void, mem, ptr};
 
 const MAXWLEN: usize = 254;
@@ -15,44 +22,28 @@ const EOF: i32 = -1;
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
 
-#[repr(C)]
-pub struct SugFileHost {
-    pub write: *const WriteHost,
-    pub table: *const SugTableHost,
-    pub line_count: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub line: unsafe extern "C" fn(*mut c_void, i32, *mut i32) -> *const u8,
-    pub verbose_enter: unsafe extern "C" fn(),
-    pub verbose_leave: unsafe extern "C" fn(),
-    pub say: unsafe extern "C-unwind" fn(*const u8),
-}
 unsafe extern "C" {
     fn fputc(c: i32, fd: *mut c_void) -> i32;
     fn fwrite(p: *const c_void, size: usize, count: usize, fd: *mut c_void) -> usize;
     fn fclose(fd: *mut c_void) -> i32;
 }
-unsafe fn tree(h: &SugFileHost) -> &wordtree::WordTreeHost {
-    unsafe { &*(*(*(*h.write).words).affix).tree }
-}
-pub(super) unsafe fn say(h: &SugFileHost, spin: *const c_void, text: *const u8) {
+pub(super) unsafe fn say(spin: *const c_void, text: *const u8) {
     unsafe {
-        let t = tree(h);
-        let verbose = *at::<i32>(spin.cast_mut(), t.verbose_flag) != 0;
-        if verbose || *t.verbose > 2 {
+        let verbose = *at::<i32>(spin.cast_mut(), OFF_SI_VERBOSE) != 0;
+        if verbose || p_verbose > 2 {
             if !verbose {
-                (h.verbose_enter)();
+                verbose_enter();
             }
-            (h.say)(text);
+            reovim_spell_sugfile_show(text);
             if !verbose {
-                (h.verbose_leave)();
+                verbose_leave();
             }
         }
     }
 }
 /// Build the sound-folded trie of every word in `slang`.
-unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i32 {
+unsafe fn fill_tree(spin: *mut c_void, slang: *mut Slang) -> i32 {
     unsafe {
-        let t = tree(h);
-        let dict = (*(*t.read).language).dictionary;
         let mut arridx = [0i32; MAXWLEN];
         let mut curi = [0i32; MAXWLEN];
         let mut tword = [0u8; MAXWLEN];
@@ -62,9 +53,9 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
 
         // The trie gets the soundfolded words; the word number is kept in the flags and
         // region fields, and every word gets its own node.
-        let root: *mut Node = wordtree::room(t, spin, mem::size_of::<Node>(), true).cast();
-        *at::<*mut Node>(spin, t.foldroot) = root;
-        *at::<i32>(spin, t.sugtree) = 1;
+        let root: *mut Node = wordtree::room(spin, mem::size_of::<Node>(), true).cast();
+        *at::<*mut Node>(spin, OFF_SI_FOLDROOT) = root;
+        *at::<i32>(spin, OFF_SI_SUGTREE) = 1;
 
         // Go through the whole case-folded tree, soundfold each word and put it in the trie.
         let byts = (*slang).sl_fbyts;
@@ -74,7 +65,7 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
         }
         curi[0] = 1;
         let mut depth = 0isize;
-        while depth >= 0 && !*t.got_int {
+        while depth >= 0 && !got_int {
             let d = depth as usize;
             if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
                 // Done all bytes at this node, go up one level.
@@ -97,11 +88,9 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
                         tword.as_mut_ptr(),
                         true,
                         tsalword.as_mut_ptr(),
-                        dict,
                     );
                     // The word count is stored in the flags and region fields.
                     if wordtree::add_word(
-                        t,
                         spin,
                         tsalword.as_ptr(),
                         root,
@@ -115,7 +104,7 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
                     words_done += 1;
                     wordcount[d] += 1;
                     // Reset the block count each time to avoid compression kicking in.
-                    *at::<i32>(spin, t.blocks_cnt) = 0;
+                    *at::<i32>(spin, OFF_SI_BLOCKS_CNT) = 0;
                     // Skip over any other NUL bytes (same word with different flags).
                     while n + 1 < (*slang).sl_fbyts_len && *byts.add(n as usize + 1) == 0 {
                         n += 1;
@@ -140,10 +129,8 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
         OK
     }
 }
-unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
+unsafe fn write_file(spin: *mut c_void, fname: *const u8) {
     unsafe {
-        let w = &*h.write;
-        let t = tree(h);
         let fd = crate::filesystem::reovim_os_fopen(fname, c"w".as_ptr().cast());
         if fd.is_null() {
             crate::message::semsg_fmt(
@@ -155,7 +142,7 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
         let mut msg = b"Writing suggestion file ".to_vec();
         msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
         msg.extend_from_slice(b"...\0");
-        say(h, spin, msg.as_ptr());
+        say(spin, msg.as_ptr());
 
         'body: {
             // <SUGHEADER>: <fileID> <versionnr> <timestamp>
@@ -165,27 +152,27 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
             }
             fputc(VIMSUGVERSION, fd);
             // The time must match the one in the .spl file.
-            write::put_bytes(fd, *at::<i64>(spin, w.sugtime) as u64, 8);
+            write::put_bytes(fd, *at::<i64>(spin, OFF_SI_SUGTIME) as u64, 8);
 
             // <SUGWORDTREE>
-            let memtot: *mut i32 = at(spin, w.memtot);
+            let memtot: *mut i32 = at(spin, OFF_SI_MEMTOT);
             *memtot = 0;
-            let root = (**at::<*mut Node>(spin, t.foldroot)).sibling;
+            let root = (**at::<*mut Node>(spin, OFF_SI_FOLDROOT)).sibling;
             // Clear the index and wnode fields, count the nodes, then write them.
             sugtable::clear(root);
-            let nodecount = write::put_node(w, ptr::null_mut(), root, 0, 0, false);
+            let nodecount = write::put_node(ptr::null_mut(), root, 0, 0, false);
             write::put_bytes(fd, nodecount as u64, 4);
             *memtot += nodecount + nodecount * 4;
-            write::put_node(w, fd, root, 0, 0, false);
+            write::put_node(fd, root, 0, 0, false);
 
             // <SUGTABLE>: <sugwcount> <sugline> ...
-            let buf = *at::<*mut c_void>(spin, (*h.table).spellbuf);
-            let wcount = (h.line_count)(buf);
+            let buf = *at::<*mut c_void>(spin, OFF_SI_SPELLBUF);
+            let wcount = reovim_spell_sugfile_line_count(buf);
             write::put_bytes(fd, wcount as u64, 4);
             for lnum in 1..=wcount {
                 // <sugline>: <sugnr> ... NUL
                 let mut len = 0i32;
-                let line = (h.line)(buf, lnum, &mut len);
+                let line = reovim_spell_sugfile_line(buf, lnum, &mut len);
                 len += 1;
                 if fwrite(line.cast(), len as usize, 1, fd) == 0 {
                     crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
@@ -199,20 +186,18 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
                 crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
             }
             let mem_msg = format!("Estimated runtime memory use: {} bytes\0", *memtot);
-            say(h, spin, mem_msg.as_ptr());
+            say(spin, mem_msg.as_ptr());
         }
         fclose(fd);
     }
 }
 /// Build the .sug file that goes with the spell file `wfname`.
-pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8) {
+pub(super) unsafe fn make(spin: *mut c_void, wfname: *const u8) {
     unsafe {
-        let t = tree(h);
-        let dict = (*(*t.read).language).dictionary;
         // Use the loaded language when there is one, otherwise read the .spl file back to
         // get the compressed tree of case-folded words.
         let mut free_slang = false;
-        let mut slang = *(*dict).first_language;
+        let mut slang = first_lang;
         while !slang.is_null() {
             if super::language::same_file(wfname, (*slang).sl_fname) {
                 break;
@@ -220,13 +205,12 @@ pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8)
             slang = (*slang).sl_next;
         }
         if slang.is_null() {
-            say(h, spin, c"Reading back spell file...".as_ptr().cast());
+            say(spin, c"Reading back spell file...".as_ptr().cast());
             slang = super::file_read::reovim_spell_file_load(
                 wfname.cast_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                t.read,
             );
             if slang.is_null() {
                 return;
@@ -235,32 +219,31 @@ pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8)
         }
 
         // Clear the info in "spin" that is used.
-        *at::<*mut Block>(spin, t.blocks) = ptr::null_mut();
-        *at::<i32>(spin, t.blocks_cnt) = 0;
-        *at::<i32>(spin, t.compress_cnt) = 0; // don't compress
-        *at::<i32>(spin, t.free_count) = 0;
-        *at::<*mut Node>(spin, t.first_free) = ptr::null_mut();
-        *at::<i32>(spin, t.foldwcount) = 0;
+        *at::<*mut Block>(spin, OFF_SI_BLOCKS) = ptr::null_mut();
+        *at::<i32>(spin, OFF_SI_BLOCKS_CNT) = 0;
+        *at::<i32>(spin, OFF_SI_COMPRESS_CNT) = 0; // don't compress
+        *at::<i32>(spin, OFF_SI_FREE_COUNT) = 0;
+        *at::<*mut Node>(spin, OFF_SI_FIRST_FREE) = ptr::null_mut();
+        *at::<i32>(spin, OFF_SI_FOLDWCOUNT) = 0;
 
         // Go through the trie of good words, soundfold each word and add it to the
         // soundfold trie; then make the table that maps a soundfolded word to the words.
-        say(h, spin, c"Performing soundfolding...".as_ptr().cast());
-        if fill_tree(h, spin, slang) != FAIL && sugtable::make_table(&*h.table, spin) != FAIL {
-            let buf = *at::<*mut c_void>(spin, (*h.table).spellbuf);
+        say(spin, c"Performing soundfolding...".as_ptr().cast());
+        if fill_tree(spin, slang) != FAIL && sugtable::make_table(spin) != FAIL {
+            let buf = *at::<*mut c_void>(spin, OFF_SI_SPELLBUF);
             crate::message::smsg_fmt(
                 0,
                 c"Number of words after soundfolding: %d".as_ptr().cast(),
                 &[crate::message::FormatArg::Unsigned(
-                    (h.line_count)(buf) as u64
+                    reovim_spell_sugfile_line_count(buf) as u64,
                 )],
             );
 
             // Compress the soundfold trie.
-            say(h, spin, c"Compressing word tree...".as_ptr().cast());
+            say(spin, c"Compressing word tree...".as_ptr().cast());
             wordtree::compress(
-                t,
                 spin,
-                *at::<*mut Node>(spin, t.foldroot),
+                *at::<*mut Node>(spin, OFF_SI_FOLDROOT),
                 c"case-folded".as_ptr().cast(),
             );
 
@@ -270,53 +253,37 @@ pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8)
             ptr::copy_nonoverlapping(wfname, fname.as_mut_ptr(), len);
             fname[len - 2] = b'u';
             fname[len - 1] = b'g';
-            write_file(h, spin, fname.as_ptr());
+            write_file(spin, fname.as_ptr());
         }
 
         if free_slang {
-            super::dictionary::reovim_spell_dictionary_free(slang, dict);
+            super::dictionary::reovim_spell_dictionary_free(slang);
         }
-        wordtree::reovim_spell_tree_free_blocks(*at::<*mut Block>(spin, t.blocks), t);
-        super::dictionary::reovim_spell_dictionary_close(
-            *at::<*mut c_void>(spin, (*h.table).spellbuf),
-            dict,
-        );
+        wordtree::reovim_spell_tree_free_blocks(*at::<*mut Block>(spin, OFF_SI_BLOCKS));
+        super::dictionary::reovim_spell_dictionary_close(*at::<*mut c_void>(spin, OFF_SI_SPELLBUF));
     }
 }
 
 /// # Safety
-/// Arguments and Host satisfy the pinned Native suggestion-file builder contract.
-pub unsafe extern "C-unwind" fn reovim_spell_sugfile_make(
-    spin: *mut c_void,
-    wfname: *const u8,
-    host: *const SugFileHost,
-) {
-    unsafe { make(&*host, spin, wfname) }
+/// Arguments satisfy the pinned Native suggestion-file builder contract.
+pub unsafe extern "C-unwind" fn reovim_spell_sugfile_make(spin: *mut c_void, wfname: *const u8) {
+    unsafe { make(spin, wfname) }
 }
 /// # Safety
 /// `slang` is a loaded language and `spin` a live `spellinfo_T`.
 pub unsafe extern "C-unwind" fn reovim_spell_sugfile_fill_tree(
     spin: *mut c_void,
     slang: *mut Slang,
-    host: *const SugFileHost,
 ) -> i32 {
-    unsafe { fill_tree(&*host, spin, slang) }
+    unsafe { fill_tree(spin, slang) }
 }
 /// # Safety
 /// `spin` holds the sound-folded tree and the word-number table.
-pub unsafe extern "C-unwind" fn reovim_spell_sugfile_write(
-    spin: *mut c_void,
-    fname: *const u8,
-    host: *const SugFileHost,
-) {
-    unsafe { write_file(&*host, spin, fname) }
+pub unsafe extern "C-unwind" fn reovim_spell_sugfile_write(spin: *mut c_void, fname: *const u8) {
+    unsafe { write_file(spin, fname) }
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T` and `text` a NUL-terminated message.
-pub unsafe extern "C-unwind" fn reovim_spell_sugfile_say(
-    spin: *const c_void,
-    text: *const u8,
-    host: *const SugFileHost,
-) {
-    unsafe { say(&*host, spin, text) }
+pub unsafe extern "C-unwind" fn reovim_spell_sugfile_say(spin: *const c_void, text: *const u8) {
+    unsafe { say(spin, text) }
 }

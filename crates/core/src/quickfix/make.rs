@@ -1,13 +1,8 @@
 //! Make/external grep command construction and cleanup retain Native ownership.
-use super::{command, intake::IntakeHost, jump, open, properties, window_state};
+use super::{command, intake, jump, properties, render, retired, window_state};
 use crate::{
     autocmd::dispatch,
-    command::{
-        buffer_commands::{self, BufferCommandHost},
-        ranges::Exarg,
-        shell_controller::{self, ShellControllerHost},
-        substitution,
-    },
+    command::{buffer_commands, ranges::Exarg, shell_controller, substitution},
     garray::string_len,
     message,
     value::ValueHost,
@@ -16,34 +11,16 @@ use core::{ffi::c_void, ptr};
 unsafe extern "C" {
     fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
-#[repr(C)]
-pub struct MakeHost {
-    pub intake: *const IntakeHost,
-    pub messages: *const message::Host,
-    pub shell: *const ShellControllerHost,
-    pub buffers: *const BufferCommandHost,
-    pub ids: [i32; 6],
-    pub quote: *const *mut u8,
-    pub pipe: *const *mut u8,
-    pub errorfile: *const *mut u8,
-    pub grep: *const *mut u8,
-    pub grepformat: *const *mut u8,
-    pub local_grep: usize,
-    pub local_grepformat: usize,
-    pub start: *mut i32,
-    pub offset: *mut i32,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-}
-unsafe fn opens(h: &MakeHost) -> &open::OpenHost {
-    unsafe { &*(*(*h.intake).jumps).opens }
-}
-unsafe fn values(h: &MakeHost) -> &ValueHost {
-    unsafe { &*open::owner(opens(h)).values }
+const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
+const LOCAL_GREP: usize = 10808;
+const LOCAL_GREPFORMAT: usize = 10800;
+unsafe fn values() -> &'static ValueHost {
+    unsafe { &retired::reovim_value_host }
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-fn name(h: &MakeHost, cmd: i32) -> *mut u8 {
+fn name(cmd: i32) -> *mut u8 {
     let names = [
         c"make",
         c"lmake",
@@ -52,54 +29,54 @@ fn name(h: &MakeHost, cmd: i32) -> *mut u8 {
         c"grepadd",
         c"lgrepadd",
     ];
-    h.ids
-        .iter()
+    IDS.iter()
         .position(|&i| cmd == i)
         .map_or(ptr::null_mut(), |i| names[i].as_ptr().cast_mut().cast())
 }
-unsafe fn full_command(h: &MakeHost, command: *const u8, file: *const u8) -> *mut u8 {
+unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
     unsafe {
-        let mut len = string_len(*h.quote) * 2 + string_len(command) + 1;
-        if **h.pipe != 0 {
-            len += string_len(*h.pipe) + string_len(file) + 3;
+        let mut len = string_len(retired::p_shq) * 2 + string_len(command) + 1;
+        if *retired::p_sp != 0 {
+            len += string_len(retired::p_sp) + string_len(file) + 3;
         }
-        let out = (values(h).malloc)(len).cast();
+        let out = (values().malloc)(len).cast();
         snprintf(
             out,
             len,
             c"%s%s%s".as_ptr().cast(),
-            *h.quote,
+            retired::p_shq,
             command,
-            *h.quote,
+            retired::p_shq,
         );
-        if **h.pipe != 0 {
+        if *retired::p_sp != 0 {
             substitution::reovim_filter_append_redir(
                 out,
                 len,
-                *h.pipe,
+                retired::p_sp,
                 file,
-                (*h.shell).substitution,
+                retired::reovim_shell_controller_host.substitution,
             );
         }
-        if *(*h.messages).column == 0 {
-            *(*h.messages).did_out = false;
+        let m = &raw const retired::reovim_message_core_host;
+        if *retired::reovim_message_core_host.column == 0 {
+            *retired::reovim_message_core_host.did_out = false;
         }
-        message::reovim_msg_start(h.messages);
-        message::reovim_msg_puts(c":!".as_ptr().cast(), h.messages);
-        message::reovim_msg_outtrans(out, 0, false, h.messages);
+        message::reovim_msg_start(m);
+        message::reovim_msg_puts(c":!".as_ptr().cast(), m);
+        message::reovim_msg_outtrans(out, 0, false, m);
         out
     }
 }
-unsafe fn errorfile(h: &MakeHost) -> *mut u8 {
+unsafe fn errorfile() -> *mut u8 {
     unsafe {
-        if **h.errorfile == 0 {
-            let p = ((*h.shell).tempname)();
+        if *retired::p_mef == 0 {
+            let p = (retired::reovim_shell_controller_host.tempname)();
             if p.is_null() {
                 crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
             }
             return p;
         }
-        let mut marker = *h.errorfile;
+        let mut marker = retired::p_mef;
         while *marker != 0 {
             if *marker == b'#' && *marker.add(1) == b'#' {
                 break;
@@ -107,45 +84,46 @@ unsafe fn errorfile(h: &MakeHost) -> *mut u8 {
             marker = marker.add(1);
         }
         if *marker == 0 {
-            let len = string_len(*h.errorfile) + 1;
-            let p = (values(h).malloc)(len).cast();
-            ptr::copy_nonoverlapping(*h.errorfile, p, len);
+            let len = string_len(retired::p_mef) + 1;
+            let p = (values().malloc)(len).cast();
+            ptr::copy_nonoverlapping(retired::p_mef, p, len);
             return p;
         }
         loop {
-            if *h.start == -1 {
-                *h.start = crate::environment::identity::reovim_os_get_pid() as i32;
+            if retired::reovim_qf_make_start == -1 {
+                retired::reovim_qf_make_start =
+                    crate::environment::identity::reovim_os_get_pid() as i32;
             } else {
-                *h.offset = (*h.offset).wrapping_add(19);
+                retired::reovim_qf_make_offset = retired::reovim_qf_make_offset.wrapping_add(19);
             }
-            let p = (values(h).malloc)(string_len(*h.errorfile) + 30).cast::<u8>();
-            ptr::copy_nonoverlapping(*h.errorfile, p, string_len(*h.errorfile) + 1);
-            let index = marker.offset_from(*h.errorfile) as usize;
+            let p = (values().malloc)(string_len(retired::p_mef) + 30).cast::<u8>();
+            ptr::copy_nonoverlapping(retired::p_mef, p, string_len(retired::p_mef) + 1);
+            let index = marker.offset_from(retired::p_mef) as usize;
             // The original capacity is the full copied pattern length, not the suffix capacity.
             snprintf(
                 p.add(index),
                 string_len(p),
                 c"%d%d".as_ptr().cast(),
-                *h.start,
-                *h.offset,
+                retired::reovim_qf_make_start,
+                retired::reovim_qf_make_offset,
             );
             let n = string_len(p);
             ptr::copy_nonoverlapping(marker.add(2), p.add(n), string_len(marker.add(2)) + 1);
-            if !(h.exists)(p) {
+            if !retired::reovim_qf_make_exists(p) {
                 return p;
             }
-            (values(h).free)(p.cast());
+            (values().free)(p.cast());
         }
     }
 }
-unsafe fn internal(h: &MakeHost, cmd: i32) -> i32 {
+unsafe fn internal(cmd: i32) -> i32 {
     unsafe {
-        if !h.ids[2..].contains(&cmd) {
+        if !IDS[2..].contains(&cmd) {
             return 0;
         }
-        let w = open::windows(opens(h));
-        let local = *field::<*mut u8>(*w.current_buf, h.local_grep);
-        let p = if *local == 0 { *h.grep } else { local };
+        let w = &retired::reovim_window_host;
+        let local = *field::<*mut u8>(*w.current_buf, LOCAL_GREP);
+        let p = if *local == 0 { retired::p_gp } else { local };
         let expected = b"internal\0";
         for (i, &b) in expected.iter().enumerate() {
             if *p.add(i) != b {
@@ -155,70 +133,68 @@ unsafe fn internal(h: &MakeHost, cmd: i32) -> i32 {
         1
     }
 }
-unsafe fn run(h: &MakeHost, e: *mut Exarg) {
+unsafe fn run(e: *mut Exarg) {
     unsafe {
-        let o = opens(h);
-        let w = open::windows(o);
-        let c = open::control(o);
-        let owner = open::owner(o);
-        let intake = &*h.intake;
-        let local = *field::<*mut u8>(*w.current_buf, intake.buffer_encoding);
-        let encoding = if *local != 0 { local } else { *intake.encoding };
-        if internal(h, (*e).cmdidx) != 0 {
+        let w = &retired::reovim_window_host;
+        let owner = &retired::reovim_quickfix_host;
+        let local = *field::<*mut u8>(*w.current_buf, intake::BUFFER_ENCODING);
+        let encoding = if *local != 0 { local } else { retired::p_menc };
+        if internal((*e).cmdidx) != 0 {
             super::vimgrep::reovim_qf_vimgrep_native(e);
             return;
         }
-        let au = name(h, (*e).cmdidx);
+        let au = name((*e).cmdidx);
         let event = |post: bool| {
             let b = *w.current_buf;
             dispatch::reovim_autocmd_apply(
-                intake.events[usize::from(post)],
+                intake::EVENTS[usize::from(post)],
                 au,
-                *field(b, (*(*(*o.commands).buffer).render).buffer_name),
+                *field(b, render::BUFFER_NAME),
                 true,
                 b,
-                intake.autocmd,
+                &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
-        if !au.is_null() && event(false) && ((*intake.autocmd).aborting)() {
+        if !au.is_null() && event(false) && (retired::reovim_autocmd_dispatch_host.aborting)() {
             return;
         }
-        let win =
-            if crate::command::lookup::reovim_cmd_is_loclist((*e).cmdidx, (*o.commands).lookup) {
-                *w.current_win
-            } else {
-                ptr::null_mut()
-            };
-        buffer_commands::reovim_cmd_autowrite_all(h.buffers);
-        let file = errorfile(h);
+        let win = if crate::command::lookup::reovim_cmd_is_loclist(
+            (*e).cmdidx,
+            &raw const retired::reovim_ex_lookup_host,
+        ) {
+            *w.current_win
+        } else {
+            ptr::null_mut()
+        };
+        buffer_commands::reovim_cmd_autowrite_all(&raw const retired::reovim_buffer_command_host);
+        let file = errorfile();
         if file.is_null() {
             return;
         }
-        ((*h.shell).remove)(file);
-        let cmd = full_command(h, (*e).arg, file);
-        shell_controller::reovim_do_shell(cmd, 0, h.shell);
+        (retired::reovim_shell_controller_host.remove)(file);
+        let cmd = full_command((*e).arg, file);
+        shell_controller::reovim_do_shell(cmd, 0, &raw const retired::reovim_shell_controller_host);
         super::reovim_qf_increment_busy(owner);
-        let format = if h.ids[..2].contains(&(*e).cmdidx) {
-            *c.global_format
+        let format = if IDS[..2].contains(&(*e).cmdidx) {
+            retired::p_efm
         } else {
-            let local = *field::<*mut u8>(*w.current_buf, h.local_grepformat);
-            if *local != 0 { local } else { *h.grepformat }
+            let local = *field::<*mut u8>(*w.current_buf, LOCAL_GREPFORMAT);
+            if *local != 0 { local } else { retired::p_gefm }
         };
         let result = command::reovim_qf_command_initialize(
             win,
             file,
             format,
-            i32::from(!h.ids[4..].contains(&(*e).cmdidx)),
-            command::reovim_qf_command_title(*(*e).cmdlinep, o.commands),
+            i32::from(!IDS[4..].contains(&(*e).cmdidx)),
+            command::reovim_qf_command_title(*(*e).cmdlinep),
             encoding,
-            o.commands,
         );
         let mut s = *owner.global;
         assert!(!s.is_null());
         if !win.is_null() {
             s = *field(
                 win,
-                if properties::ll_window(c, win) {
+                if properties::ll_window(win) {
                     owner.window_reference
                 } else {
                     owner.window_list
@@ -234,58 +210,27 @@ unsafe fn run(h: &MakeHost, e: *mut Exarg) {
             if !au.is_null() {
                 event(true);
             }
-            if result > 0 && (*e).forceit == 0 && window_state::reovim_qf_valid_id(win, id, c) {
-                jump::reovim_qf_jump_first(s, id, 0, intake.jumps);
+            if result > 0 && (*e).forceit == 0 && window_state::reovim_qf_valid_id(win, id) {
+                jump::reovim_qf_jump_first(s, id, 0);
             }
         }
         super::reovim_qf_decrement_busy(owner);
-        ((*h.shell).remove)(file);
-        (values(h).free)(file.cast());
-        (values(h).free)(cmd.cast());
+        (retired::reovim_shell_controller_host.remove)(file);
+        (values().free)(file.cast());
+        (values().free)(cmd.cast());
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native options, Ex arguments, buffers and allocator/services follow the original live-state contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const MakeHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_qf_make_command,full_command,(command:*const u8,file:*const u8)->*mut u8);
 export!(reovim_qf_make_errorfile,errorfile,()->*mut u8);
 export!(reovim_qf_make_internal,internal,(cmd:i32)->i32);
 export!(reovim_qf_make,run,(e:*mut Exarg)->());
 /// # Safety
-/// Host contains Native command identities.
-pub unsafe extern "C" fn reovim_qf_make_name(cmd: i32, host: *const MakeHost) -> *mut u8 {
-    unsafe { name(&*host, cmd) }
-}
-/// # Safety
-/// Output has capacity writable usize elements.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_make_layout(out: *mut usize, capacity: usize) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let a = [
-        size_of::<MakeHost>(),
-        align_of::<MakeHost>(),
-        offset_of!(MakeHost, intake),
-        offset_of!(MakeHost, messages),
-        offset_of!(MakeHost, shell),
-        offset_of!(MakeHost, buffers),
-        offset_of!(MakeHost, ids),
-        offset_of!(MakeHost, quote),
-        offset_of!(MakeHost, pipe),
-        offset_of!(MakeHost, errorfile),
-        offset_of!(MakeHost, grep),
-        offset_of!(MakeHost, grepformat),
-        offset_of!(MakeHost, local_grep),
-        offset_of!(MakeHost, local_grepformat),
-        offset_of!(MakeHost, start),
-        offset_of!(MakeHost, offset),
-        offset_of!(MakeHost, exists),
-    ];
-    if capacity >= a.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(a.as_ptr(), out, a.len());
-        }
-    }
-    a.len()
+/// Returns a static NUL-terminated command name or null.
+pub unsafe extern "C" fn reovim_qf_make_name(cmd: i32) -> *mut u8 {
+    name(cmd)
 }

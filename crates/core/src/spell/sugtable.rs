@@ -1,7 +1,7 @@
 //! Word-count indexes and the word-number table used for sound-folded suggestions.
 //! All state lives in Native-visible trees and buffers; nothing is cached across calls.
-use super::affix::AffixHost;
-use super::wordtree::{Node, at};
+use super::retired::{got_int, reovim_allocation_host, reovim_spell_sugtable_append};
+use super::wordtree::{Node, OFF_SI_FOLDROOT, at};
 use crate::{allocation, garray::GArray};
 use core::{ffi::c_void, ptr};
 
@@ -9,23 +9,17 @@ const MAXWLEN: usize = 254;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
-#[repr(C)]
-pub struct SugTableHost {
-    pub affix: *const AffixHost,
-    /// Append a line to the word-number buffer; returns true on failure.
-    pub append: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, i32) -> bool,
-    pub spellbuf: usize,
-}
+pub(super) const OFF_SI_SPELLBUF: usize = 88;
+
 /// Store in `idxs` the number of words below each node of the compressed tree `byts`.
-pub(super) unsafe fn count_words(h: &SugTableHost, byts: *const u8, byts_len: i32, idxs: *mut i32) {
+pub(super) unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32) {
     unsafe {
-        let got_int = (*(*h.affix).tree).got_int;
         let mut arridx = [0i32; MAXWLEN];
         let mut curi = [0i32; MAXWLEN];
         let mut wordcount = [0i32; MAXWLEN];
         curi[0] = 1;
         let mut depth = 0isize;
-        while depth >= 0 && !*got_int {
+        while depth >= 0 && !got_int {
             let d = depth as usize;
             if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
                 // Done all bytes at this node, go up one level.
@@ -117,13 +111,7 @@ unsafe fn offset_bytes(nr: i32, buf: *mut u8) -> i32 {
     }
 }
 /// Fill the table for one node and its children; returns the next word number or -1.
-unsafe fn fill(
-    h: &SugTableHost,
-    spin: *mut c_void,
-    node: *mut Node,
-    startwordnr: i32,
-    gap: *mut GArray,
-) -> i32 {
+unsafe fn fill(spin: *mut c_void, node: *mut Node, startwordnr: i32, gap: *mut GArray) -> i32 {
     unsafe {
         let mut wordnr = startwordnr;
         let mut p = node;
@@ -145,8 +133,8 @@ unsafe fn fill(
                 // add the NUL byte
                 *(*gap).data.add((*gap).len as usize) = 0;
                 (*gap).len += 1;
-                let buf = *at::<*mut c_void>(spin, h.spellbuf);
-                if (h.append)(buf, wordnr, (*gap).data, (*gap).len) {
+                let buf = *at::<*mut c_void>(spin, OFF_SI_SPELLBUF);
+                if reovim_spell_sugtable_append(buf, wordnr, (*gap).data, (*gap).len) {
                     return -1;
                 }
                 wordnr += 1;
@@ -158,7 +146,7 @@ unsafe fn fill(
                 (*p).flags = 0;
                 (*p).region = 0;
             } else {
-                wordnr = fill(h, spin, (*p).child, wordnr, gap);
+                wordnr = fill(spin, (*p).child, wordnr, gap);
                 if wordnr == -1 {
                     return -1;
                 }
@@ -168,13 +156,11 @@ unsafe fn fill(
         wordnr
     }
 }
-pub(super) unsafe fn make_table(h: &SugTableHost, spin: *mut c_void) -> i32 {
+pub(super) unsafe fn make_table(spin: *mut c_void) -> i32 {
     unsafe {
-        let t = &*(*h.affix).tree;
-        let dict = (*(*t.read).language).dictionary;
         // Allocate a buffer, use a growarray to collect the offsets of one word.
-        *at::<*mut c_void>(spin, h.spellbuf) =
-            super::dictionary::reovim_spell_dictionary_open(dict);
+        *at::<*mut c_void>(spin, OFF_SI_SPELLBUF) =
+            super::dictionary::reovim_spell_dictionary_open();
         let mut ga = GArray {
             len: 0,
             maxlen: 0,
@@ -183,16 +169,13 @@ pub(super) unsafe fn make_table(h: &SugTableHost, spin: *mut c_void) -> i32 {
             data: ptr::null_mut(),
         };
         // Go through the whole case-folded tree, soundfold each word and put it in the trie.
-        let root = *at::<*mut Node>(spin, t.foldroot);
-        let res = if fill(h, spin, (*root).sibling, 0, &mut ga) == -1 {
+        let root = *at::<*mut Node>(spin, OFF_SI_FOLDROOT);
+        let res = if fill(spin, (*root).sibling, 0, &mut ga) == -1 {
             FAIL
         } else {
             OK
         };
-        allocation::reovim_xfree(
-            ga.data.cast(),
-            (*(*(*t.read).language).dictionary).allocation,
-        );
+        allocation::reovim_xfree(ga.data.cast(), &raw const reovim_allocation_host);
         res
     }
 }
@@ -203,9 +186,8 @@ pub unsafe extern "C" fn reovim_spell_sug_count_words(
     byts: *const u8,
     byts_len: i32,
     idxs: *mut i32,
-    host: *const SugTableHost,
 ) {
-    unsafe { count_words(&*host, byts, byts_len, idxs) }
+    unsafe { count_words(byts, byts_len, idxs) }
 }
 /// # Safety
 /// `node` is NULL or a live word-tree node.
@@ -219,11 +201,8 @@ pub unsafe extern "C" fn reovim_spell_sug_clear_node(node: *mut Node) {
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T` with a case-folded tree.
-pub unsafe extern "C-unwind" fn reovim_spell_sug_make_table(
-    spin: *mut c_void,
-    host: *const SugTableHost,
-) -> i32 {
-    unsafe { make_table(&*host, spin) }
+pub unsafe extern "C-unwind" fn reovim_spell_sug_make_table(spin: *mut c_void) -> i32 {
+    unsafe { make_table(spin) }
 }
 /// # Safety
 /// `gap` is a byte growarray and `node` NULL or a live word-tree node.
@@ -232,9 +211,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_sug_fill_table(
     node: *mut Node,
     startwordnr: i32,
     gap: *mut GArray,
-    host: *const SugTableHost,
 ) -> i32 {
-    unsafe { fill(&*host, spin, node, startwordnr, gap) }
+    unsafe { fill(spin, node, startwordnr, gap) }
 }
 /// # Safety
 /// `buf` has room for four bytes.

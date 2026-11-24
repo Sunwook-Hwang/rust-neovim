@@ -1,32 +1,20 @@
 //! Jump controllers preserve list invalidation, live window state and recovery order.
 use super::{
-    Entry, List, Stack, buffer, control, lifecycle,
-    open::{self, OpenHost},
-    properties, window_state,
+    Entry, List, Stack, buffer, control, display, lifecycle, open, properties, retired,
+    window_state,
 };
 use crate::{
     command::{buffer_commands, file_edit},
     fold,
     garray::string_len,
-    input::edit::motion::{self, MotionHost},
-    search::patterns::{self, SearchHost},
+    input::edit::motion,
+    search::patterns,
     storage::{buffer::reovim_buffer_current_no_write, memline::Lines},
     value::{mbyte::Position, window},
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct JumpHost {
-    pub opens: *const OpenHost,
-    pub search: *const SearchHost,
-    pub motion: *const MotionHost,
-    pub folds: *const fold::QueryHost,
-    pub help_height: *const i64,
-    pub buffer_windows: usize,
-    pub fold_flags: *const u32,
-    pub fold_quickfix: u32,
-    pub advance: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub display: *const super::display::DisplayHost,
-}
+pub(super) const BUFFER_WINDOWS: usize = 136;
+const FOLD_QUICKFIX: u32 = 32;
 unsafe fn jump_error(code: i32) {
     let msg = match code {
         0 => c"E42: No Errors",
@@ -46,16 +34,15 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 unsafe fn current(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }
 }
-unsafe fn help_window(h: &JumpHost, s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
+unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
+        let w = &retired::reovim_window_host;
         let p = if *w.tab_modifier != 0 || new {
             ptr::null_mut()
         } else {
-            open::reovim_qf_open_find_help(o)
+            open::reovim_qf_open_find_help()
         };
-        if !p.is_null() && *field::<i32>(*field(p, w.win_buffer), h.buffer_windows) > 0 {
+        if !p.is_null() && *field::<i32>(*field(p, w.win_buffer), BUFFER_WINDOWS) > 0 {
             window::reovim_win_enter_ext(p, 1 | 8 | 16, w);
         } else {
             let mut flags = 0x20;
@@ -72,80 +59,72 @@ unsafe fn help_window(h: &JumpHost, s: *mut Stack, new: bool, opened: *mut bool)
                 return 0;
             }
             *opened = true;
-            if i64::from(*field::<i32>(*w.current_win, w.win_height)) < *h.help_height {
-                window::reovim_win_setheight_win(*h.help_height as i32, *w.current_win, w);
+            if i64::from(*field::<i32>(*w.current_win, w.win_height)) < retired::p_hh {
+                window::reovim_win_setheight_win(retired::p_hh as i32, *w.current_win, w);
             }
             if (*s).kind == 1 && !new {
-                lifecycle::reovim_qf_set_location(
-                    *w.current_win,
-                    s,
-                    (*(*(*o.commands).buffer).render).lifecycle,
-                );
+                lifecycle::reovim_qf_set_location(*w.current_win, s);
             }
         }
         *w.restart_edit = 0;
         1
     }
 }
-unsafe fn usable_window(h: &JumpHost, number: i32, new: bool, opened: *mut bool) -> i32 {
+unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
+        let w = &retired::reovim_window_host;
+        let owner = &retired::reovim_quickfix_host;
         let reference: *mut Stack = if new {
             ptr::null_mut()
         } else {
-            *field(*w.current_win, open::owner(o).window_reference)
+            *field(*w.current_win, owner.window_reference)
         };
         let mut selected = ptr::null_mut();
         let mut usable = false;
         if !reference.is_null() {
-            selected = properties::reovim_qf_find_file_window(reference, open::control(o));
+            selected = properties::reovim_qf_find_file_window(reference);
             usable = !selected.is_null();
         }
         if !usable {
-            usable = !open::reovim_qf_open_find_normal(o).is_null();
+            usable = !open::reovim_qf_open_find_normal().is_null();
         }
-        if !usable && *o.switch_flags & w.switchbuf_usetab != 0 {
-            usable = open::reovim_qf_open_tab_file(number, o);
+        if !usable && retired::swb_flags & w.switchbuf_usetab != 0 {
+            usable = open::reovim_qf_open_tab_file(number);
         }
-        if (*w.first_win == *w.last_win && open::is_type(o, *w.current_buf, 2)) || !usable || new {
-            if open::reovim_qf_open_file(reference, o) != 1 {
+        if (*w.first_win == *w.last_win && open::is_type(*w.current_buf, 2)) || !usable || new {
+            if open::reovim_qf_open_file(reference) != 1 {
                 return 0;
             }
             *opened = true;
-        } else if !(*field::<*mut Stack>(*w.current_win, open::owner(o).window_reference)).is_null()
-        {
-            open::reovim_qf_open_location_file(selected, number, reference, o);
+        } else if !(*field::<*mut Stack>(*w.current_win, owner.window_reference)).is_null() {
+            open::reovim_qf_open_location_file(selected, number, reference);
         } else {
-            open::reovim_qf_open_quick_file(number, o);
+            open::reovim_qf_open_quick_file(number);
         }
         1
     }
 }
-unsafe fn goto_line(h: &JumpHost, line: i32, column: i32, visual: i8, pattern: *mut u8) {
+unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
+        let w = &retired::reovim_window_host;
         let cursor = (*(*w.mouse).viewport).cursor;
         if pattern.is_null() {
             if line > 0 {
-                let lines = field::<Lines>(
-                    *w.current_buf,
-                    (*(*(*open::control(o).flow).input).memline).lines_offset,
-                );
+                let lines =
+                    field::<Lines>(*w.current_buf, retired::reovim_memline_host.lines_offset);
                 (*field::<Position>(*w.current_win, w.win_cursor)).line = line.min((*lines).count);
             }
             if column > 0 {
                 (*field::<Position>(*w.current_win, w.win_cursor)).extra = 0;
                 if visual == 1 {
-                    (h.advance)(*w.current_win, column - 1);
+                    retired::coladvance(*w.current_win, column - 1);
                 } else {
                     (*field::<Position>(*w.current_win, w.win_cursor)).col = column - 1;
                 }
                 *field::<bool>(*w.current_win, w.win_set_curswant) = true;
                 crate::cursor::reovim_check_cursor(*w.current_win, cursor);
             } else {
-                motion::reovim_beginline(1 | 4, h.motion);
+                motion::reovim_beginline(1 | 4, &raw const retired::reovim_insert_motion_host);
             }
         } else {
             let saved = *field::<Position>(*w.current_win, w.win_cursor);
@@ -159,7 +138,7 @@ unsafe fn goto_line(h: &JumpHost, line: i32, column: i32, visual: i8, pattern: *
                 1,
                 0x400,
                 ptr::null_mut(),
-                h.search,
+                &raw const retired::reovim_search_host,
             ) == 0
             {
                 *field::<Position>(*w.current_win, w.win_cursor) = saved;
@@ -167,13 +146,12 @@ unsafe fn goto_line(h: &JumpHost, line: i32, column: i32, visual: i8, pattern: *
         }
     }
 }
-unsafe fn changed(_h: &JumpHost, kind: i32) {
+unsafe fn changed(kind: i32) {
     unsafe {
         jump_error(if kind == 0 { 1 } else { 2 });
     }
 }
 unsafe fn edit_buffer(
-    h: &JumpHost,
     s: *mut Stack,
     e: *mut Entry,
     force: i32,
@@ -181,8 +159,7 @@ unsafe fn edit_buffer(
     opened: *mut bool,
 ) -> i32 {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
+        let w = &retired::reovim_window_host;
         let l = current(s);
         let tick = (*l).changed;
         let old = (*s).current;
@@ -190,9 +167,9 @@ unsafe fn edit_buffer(
         let id = (*l).id;
         let mut result = 1;
         if (*e).kind == 1 {
-            let buffers = (*(*(*(*o.file_edit).editing).normal).lifecycle).buffers;
+            let buffers = (*(*(*retired::reovim_file_edit_host.editing).normal).lifecycle).buffers;
             if !buffer_commands::reovim_cmd_can_abandon(*w.current_buf, force != 0, buffers) {
-                reovim_buffer_current_no_write((*open::control(o).flow).buffer);
+                reovim_buffer_current_no_write(&raw const retired::reovim_storage_buffer_host);
                 return 0;
             }
             result = file_edit::reovim_do_ecmd(
@@ -207,7 +184,7 @@ unsafe fn edit_buffer(
                 } else {
                     ptr::null_mut()
                 },
-                o.file_edit,
+                &raw const retired::reovim_file_edit_host,
             );
         } else {
             let number = (*e).buffer;
@@ -222,7 +199,7 @@ unsafe fn edit_buffer(
                 let p = *w.prev_win;
                 if window::reovim_tabpage_win_valid(*w.current_tab, p, w)
                     && *field::<i32>(p, w.win_fixbuf) == 0
-                    && !open::is_type(o, *field(p, w.win_buffer), 2)
+                    && !open::is_type(*field(p, w.win_buffer), 2)
                 {
                     window::reovim_win_goto(p, w);
                 }
@@ -242,22 +219,21 @@ unsafe fn edit_buffer(
         }
         if kind == 1 {
             let p = window::reovim_win_id2wp(previous, w);
-            if p.is_null() && *field::<*mut Stack>(*w.current_win, open::owner(o).window_list) != s
+            if p.is_null()
+                && *field::<*mut Stack>(*w.current_win, retired::reovim_quickfix_host.window_list)
+                    != s
             {
                 jump_error(4);
                 *opened = false;
                 return 6;
             }
         }
-        if kind == 0 && !window_state::reovim_qf_valid_id(ptr::null_mut(), id, open::control(o)) {
-            changed(h, 0);
+        if kind == 0 && !window_state::reovim_qf_valid_id(ptr::null_mut(), id) {
+            changed(0);
             return 6;
         }
-        if old != (*s).current
-            || tick != (*l).changed
-            || !control::reovim_qf_entry_present(l, e, open::control(o))
-        {
-            changed(h, kind);
+        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
+            changed(kind);
             return 6;
         }
         result
@@ -265,7 +241,6 @@ unsafe fn edit_buffer(
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn to_buffer(
-    h: &JumpHost,
     s: *mut Stack,
     index: i32,
     e: *mut Entry,
@@ -276,13 +251,12 @@ unsafe fn to_buffer(
     print: bool,
 ) -> i32 {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
+        let w = &retired::reovim_window_host;
         let old = *w.current_buf;
         let line = (*field::<Position>(*w.current_win, w.win_cursor)).line;
         let mut result = 1;
         if (*e).buffer != 0 {
-            result = edit_buffer(h, s, e, force, previous, opened);
+            result = edit_buffer(s, e, force, previous, opened);
             if result != 1 {
                 return result;
             }
@@ -290,100 +264,79 @@ unsafe fn to_buffer(
         if *w.current_buf == old {
             crate::value::marks::reovim_setpcmark(w.marks_host);
         }
-        goto_line(h, (*e).line, (*e).column, (*e).visual, (*e).pattern);
-        if *h.fold_flags & h.fold_quickfix != 0 && openfold != 0 {
-            fold::reovim_fold_open_cursor(h.folds);
+        goto_line((*e).line, (*e).column, (*e).visual, (*e).pattern);
+        if retired::fdo_flags & FOLD_QUICKFIX != 0 && openfold != 0 {
+            fold::reovim_fold_open_cursor(&raw const crate::fold::retired::reovim_fold_query_host);
         }
         if print {
-            super::display::reovim_qf_display_jump(s, index, e, old, line, h.display);
+            display::reovim_qf_display_jump(s, index, e, old, line);
         }
         result
     }
 }
-unsafe fn open_window(
-    h: &JumpHost,
-    s: *mut Stack,
-    e: *mut Entry,
-    new: bool,
-    opened: *mut bool,
-) -> i32 {
+unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
+        let w = &retired::reovim_window_host;
         let l = current(s);
         let tick = (*l).changed;
         let old = (*s).current;
         let kind = (*l).kind;
         if (*e).kind == 1
-            && (!open::is_type(o, *field(*w.current_win, w.win_buffer), 0) || *w.tab_modifier != 0)
-            && help_window(h, s, new, opened) == 0
+            && (!open::is_type(*field(*w.current_win, w.win_buffer), 0) || *w.tab_modifier != 0)
+            && help_window(s, new, opened) == 0
         {
             return 0;
         }
-        if old != (*s).current
-            || tick != (*l).changed
-            || !control::reovim_qf_entry_present(l, e, open::control(o))
-        {
-            changed(h, kind);
+        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
+            changed(kind);
             return 6;
         }
-        if open::is_type(o, *w.current_buf, 2) && !*opened {
+        if open::is_type(*w.current_buf, 2) && !*opened {
             if (*e).buffer == 0 {
                 return 2;
             }
-            if usable_window(h, (*e).buffer, new, opened) == 0 {
+            if usable_window((*e).buffer, new, opened) == 0 {
                 return 0;
             }
         }
-        if old != (*s).current
-            || tick != (*l).changed
-            || !control::reovim_qf_entry_present(l, e, open::control(o))
-        {
-            changed(h, kind);
+        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
+            changed(kind);
             return 6;
         }
         1
     }
 }
-unsafe fn jump_new(
-    h: &JumpHost,
-    mut s: *mut Stack,
-    direction: i32,
-    number: i32,
-    force: i32,
-    new: bool,
-) {
+unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, new: bool) {
     unsafe {
-        let o = &*h.opens;
-        let w = open::windows(o);
-        let old_switch = *o.switchbuf;
-        let old_flags = *o.switch_flags;
-        let key = *(*(*o.commands).buffer).key_typed;
+        let w = &retired::reovim_window_host;
+        let owner = &retired::reovim_quickfix_host;
+        let old_switch = retired::p_swb;
+        let old_flags = retired::swb_flags;
+        let key = retired::KeyTyped;
         if s.is_null() {
-            s = *open::owner(o).global;
+            s = *owner.global;
             assert!(!s.is_null());
         }
         if super::reovim_qf_stack_empty(s) || super::reovim_qf_list_empty(current(s)) {
             jump_error(0);
             return;
         }
-        super::reovim_qf_increment_busy(open::owner(o));
+        super::reovim_qf_increment_busy(owner);
         let l = current(s);
         let old_e = (*l).current;
         let old_index = (*l).index;
         let mut index = old_index;
-        let mut e =
-            control::reovim_qf_get_entry(l, number, direction, &mut index, open::control(o));
+        let mut e = control::reovim_qf_get_entry(l, number, direction, &mut index);
         if e.is_null() {
             e = old_e;
             index = old_index;
         } else {
             (*l).index = index;
             (*l).current = e;
-            let print = !buffer::reovim_qf_buffer_position(s, old_index, (*o.commands).buffer);
+            let print = !buffer::reovim_qf_buffer_position(s, old_index);
             let previous = *field::<i32>(*w.current_win, w.win_handle);
             let mut opened = false;
-            let result = open_window(h, s, e, new, &mut opened);
+            let result = open_window(s, e, new, &mut opened);
             if result == 0 {
                 e = old_e;
                 index = old_index;
@@ -392,7 +345,6 @@ unsafe fn jump_new(
                 e = ptr::null_mut();
             } else if result != 2 {
                 let result = to_buffer(
-                    h,
                     s,
                     index,
                     e,
@@ -421,32 +373,35 @@ unsafe fn jump_new(
             (*l).current = e;
             (*l).index = index;
         }
-        if *o.switchbuf != old_switch && *o.switchbuf == w.empty_option {
-            *o.switchbuf = old_switch;
-            *o.switch_flags = old_flags;
+        if retired::p_swb != old_switch && retired::p_swb == w.empty_option {
+            retired::p_swb = old_switch;
+            retired::swb_flags = old_flags;
         }
-        super::reovim_qf_decrement_busy(open::owner(o));
+        super::reovim_qf_decrement_busy(owner);
     }
 }
-unsafe fn jump(h: &JumpHost, s: *mut Stack, direction: i32, number: i32, force: i32) {
-    unsafe { jump_new(h, s, direction, number, force, false) }
+unsafe fn jump(s: *mut Stack, direction: i32, number: i32, force: i32) {
+    unsafe { jump_new(s, direction, number, force, false) }
 }
-unsafe fn first(h: &JumpHost, s: *mut Stack, id: u32, force: i32) {
+unsafe fn first(s: *mut Stack, id: u32, force: i32) {
     unsafe {
         if super::reovim_qf_restore(s, id) == 0
-            || !window::reovim_check_can_set_curbuf_forceit(force, open::windows(&*h.opens))
+            || !window::reovim_check_can_set_curbuf_forceit(
+                force,
+                &raw const retired::reovim_window_host,
+            )
         {
             return;
         }
         if !super::reovim_qf_list_empty(current(s)) {
-            jump(h, s, 0, 0, force);
+            jump(s, 0, 0, force);
         }
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Live Quickfix and editor state satisfy the corresponding Native jump contract.
-#[allow(clippy::too_many_arguments)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const JumpHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+#[allow(clippy::too_many_arguments)]pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_qf_jump_help,help_window,(s:*mut Stack,new:bool,opened:*mut bool)->i32);
 export!(reovim_qf_jump_usable,usable_window,(number:i32,new:bool,opened:*mut bool)->i32);
@@ -457,29 +412,3 @@ export!(reovim_qf_jump_open,open_window,(s:*mut Stack,e:*mut Entry,new:bool,open
 export!(reovim_qf_jump_new,jump_new,(s:*mut Stack,direction:i32,number:i32,force:i32,new:bool)->());
 export!(reovim_qf_jump,jump,(s:*mut Stack,direction:i32,number:i32,force:i32)->());
 export!(reovim_qf_jump_first,first,(s:*mut Stack,id:u32,force:i32)->());
-/// # Safety
-/// Output has capacity usize slots.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_jump_layout(out: *mut usize, capacity: usize) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let values = [
-        size_of::<JumpHost>(),
-        align_of::<JumpHost>(),
-        offset_of!(JumpHost, opens),
-        offset_of!(JumpHost, search),
-        offset_of!(JumpHost, motion),
-        offset_of!(JumpHost, folds),
-        offset_of!(JumpHost, help_height),
-        offset_of!(JumpHost, buffer_windows),
-        offset_of!(JumpHost, fold_flags),
-        offset_of!(JumpHost, fold_quickfix),
-        offset_of!(JumpHost, display),
-        offset_of!(JumpHost, advance),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}

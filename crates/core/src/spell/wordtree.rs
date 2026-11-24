@@ -1,6 +1,10 @@
 //! Word-tree block storage, insertion and compression for building spell files.
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
-use super::file_read::ReadHost;
+use super::retired::{
+    compress_added, compress_inc, compress_start, curwin, got_int, hash_removed, p_verbose,
+    reovim_allocation_host, reovim_hash_host, reovim_spell_wordtree_compressed,
+    reovim_spell_wordtree_compressing,
+};
 use crate::{allocation, hashtab, hashtab::HashTable};
 use core::{ffi::c_void, mem, ptr};
 
@@ -10,6 +14,19 @@ const WN_MASK: i32 = 0xffff;
 const WF_KEEPCAP: i32 = 0x80;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
+
+pub(super) const OFF_SI_FOLDROOT: usize = 0;
+pub(super) const OFF_SI_FOLDWCOUNT: usize = 8;
+pub(super) const OFF_SI_KEEPROOT: usize = 16;
+pub(super) const OFF_SI_KEEPWCOUNT: usize = 24;
+pub(super) const OFF_SI_SUGTREE: usize = 40;
+pub(super) const OFF_SI_BLOCKS: usize = 48;
+pub(super) const OFF_SI_BLOCKS_CNT: usize = 56;
+pub(super) const OFF_SI_COMPRESS_CNT: usize = 64;
+pub(super) const OFF_SI_FIRST_FREE: usize = 72;
+pub(super) const OFF_SI_FREE_COUNT: usize = 80;
+pub(super) const OFF_SI_VERBOSE: usize = 140;
+pub(super) const OFF_SI_MSG_COUNT: usize = 144;
 
 #[repr(C)]
 pub struct Block {
@@ -31,31 +48,6 @@ pub struct Node {
     // In SPELL_PRINTTREE builds C uses this otherwise unused tail padding.
     pub(super) number: i32,
 }
-#[repr(C)]
-pub struct WordTreeHost {
-    pub read: *const ReadHost,
-    pub got_int: *const bool,
-    pub verbose: *const i64,
-    pub compress_start: *const i32,
-    pub compress_inc: *const i32,
-    pub compress_added: *const i32,
-    pub removed: *const u8,
-    pub compressing: unsafe extern "C" fn(),
-    pub compressed: unsafe extern "C" fn(*mut c_void, *const u8, i32, i32, i64),
-    pub foldroot: usize,
-    pub foldwcount: usize,
-    pub keeproot: usize,
-    pub keepwcount: usize,
-    pub sugtree: usize,
-    pub blocks: usize,
-    pub blocks_cnt: usize,
-    pub compress_cnt: usize,
-    pub first_free: usize,
-    pub free_count: usize,
-    pub msg_count: usize,
-    pub verbose_flag: usize,
-    pub(super) debug: *const super::tree_debug::TreeDebug,
-}
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
 }
@@ -65,9 +57,9 @@ unsafe fn strlen(s: *const u8) -> usize {
 pub(super) unsafe fn at<T>(spin: *mut c_void, offset: usize) -> *mut T {
     unsafe { spin.cast::<u8>().add(offset).cast() }
 }
-pub(super) unsafe fn room(h: &WordTreeHost, spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
+pub(super) unsafe fn room(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
     unsafe {
-        let head: *mut *mut Block = at(spin, h.blocks);
+        let head: *mut *mut Block = at(spin, OFF_SI_BLOCKS);
         let mut bl = *head;
         debug_assert!(len <= SBLOCKSIZE);
         if align && !bl.is_null() {
@@ -75,17 +67,16 @@ pub(super) unsafe fn room(h: &WordTreeHost, spin: *mut c_void, len: usize, align
             (*bl).used = (((*bl).used as usize + word - 1) & !(word - 1)) as i32;
         }
         if bl.is_null() || (*bl).used as usize + len > SBLOCKSIZE {
-            let allocator = (*(*(*h.read).language).dictionary).allocation;
             bl = allocation::reovim_xcalloc(
                 1,
                 mem::offset_of!(Block, data) + SBLOCKSIZE + 1,
-                allocator,
+                &raw const reovim_allocation_host,
             )
             .cast();
             (*bl).next = *head;
             *head = bl;
             (*bl).used = 0;
-            *at::<i32>(spin, h.blocks_cnt) += 1;
+            *at::<i32>(spin, OFF_SI_BLOCKS_CNT) += 1;
         }
         let p = ptr::addr_of_mut!((*bl).data)
             .cast::<u8>()
@@ -94,35 +85,29 @@ pub(super) unsafe fn room(h: &WordTreeHost, spin: *mut c_void, len: usize, align
         p
     }
 }
-unsafe fn node_new(h: &WordTreeHost, spin: *mut c_void) -> *mut Node {
+unsafe fn node_new(spin: *mut c_void) -> *mut Node {
     unsafe {
-        let first: *mut *mut Node = at(spin, h.first_free);
-        let node: *mut Node = if (*first).is_null() {
-            room(h, spin, mem::size_of::<Node>(), true).cast()
+        let first: *mut *mut Node = at(spin, OFF_SI_FIRST_FREE);
+        if (*first).is_null() {
+            room(spin, mem::size_of::<Node>(), true).cast()
         } else {
             let n = *first;
             *first = (*n).child;
             ptr::write_bytes(n, 0, 1);
-            *at::<i32>(spin, h.free_count) -= 1;
+            *at::<i32>(spin, OFF_SI_FREE_COUNT) -= 1;
             n
-        };
-        if let Some(debug) = h.debug.as_ref() {
-            let sequence = at::<i32>(spin, debug.sequence);
-            *sequence += 1;
-            (*node).number = *sequence;
         }
-        node
     }
 }
-unsafe fn node_free(h: &WordTreeHost, spin: *mut c_void, n: *mut Node) {
+unsafe fn node_free(spin: *mut c_void, n: *mut Node) {
     unsafe {
-        let first: *mut *mut Node = at(spin, h.first_free);
+        let first: *mut *mut Node = at(spin, OFF_SI_FIRST_FREE);
         (*n).child = *first;
         *first = n;
-        *at::<i32>(spin, h.free_count) += 1;
+        *at::<i32>(spin, OFF_SI_FREE_COUNT) += 1;
     }
 }
-unsafe fn deref(h: &WordTreeHost, spin: *mut c_void, node: *mut Node) -> i32 {
+unsafe fn deref(spin: *mut c_void, node: *mut Node) -> i32 {
     unsafe {
         let mut cnt = 0;
         (*node).refs -= 1;
@@ -132,9 +117,9 @@ unsafe fn deref(h: &WordTreeHost, spin: *mut c_void, node: *mut Node) -> i32 {
                 // The free list reuses the child link, so read the sibling first.
                 let sibling = (*np).sibling;
                 if !(*np).child.is_null() {
-                    cnt += deref(h, spin, (*np).child);
+                    cnt += deref(spin, (*np).child);
                 }
-                node_free(h, spin, np);
+                node_free(spin, np);
                 cnt += 1;
                 np = sibling;
             }
@@ -168,7 +153,6 @@ fn key_byte(n: u32) -> u8 {
     if n == 0 { 1 } else { n as u8 }
 }
 unsafe fn compress_node(
-    h: &WordTreeHost,
     spin: *mut c_void,
     node: *mut Node,
     ht: *mut HashTable,
@@ -178,11 +162,12 @@ unsafe fn compress_node(
         let mut len = 0i32;
         let mut compressed = 0;
         let mut np = node;
-        while !np.is_null() && !*h.got_int {
+        let removed = &raw const hash_removed;
+        while !np.is_null() && !got_int {
             len += 1;
             let child = (*np).child;
             if !child.is_null() {
-                compressed += compress_node(h, spin, child, ht, tot);
+                compressed += compress_node(spin, child, ht, tot);
                 let key = (*child).hashkey.as_mut_ptr();
                 let hash = crate::reovim_hash_hash(key);
                 let hi = hashtab::reovim_hash_lookup(
@@ -191,15 +176,15 @@ unsafe fn compress_node(
                     key,
                     strlen(key),
                     hash,
-                    h.removed,
+                    removed,
                 );
-                if !(*hi).key.is_null() && (*hi).key != h.removed {
+                if !(*hi).key.is_null() && (*hi).key != removed {
                     let head = (*hi).key.cast_mut().cast::<Node>();
                     let mut tp = head;
                     while !tp.is_null() {
                         if equal(child, tp) {
                             (*tp).refs += 1;
-                            compressed += deref(h, spin, child);
+                            compressed += deref(spin, child);
                             (*np).child = tp;
                             break;
                         }
@@ -210,8 +195,13 @@ unsafe fn compress_node(
                         (*head).next = child;
                     }
                 } else {
-                    let hashes = (*(*(*h.read).language).dictionary).hashes;
-                    hashtab::reovim_hash_add_item_full(ht, hi, key, hash, hashes);
+                    hashtab::reovim_hash_add_item_full(
+                        ht,
+                        hi,
+                        key,
+                        hash,
+                        &raw const reovim_hash_host,
+                    );
                 }
             }
             np = (*np).sibling;
@@ -240,12 +230,7 @@ unsafe fn compress_node(
         compressed
     }
 }
-pub(super) unsafe fn compress(
-    h: &WordTreeHost,
-    spin: *mut c_void,
-    root: *mut Node,
-    name: *const u8,
-) {
+pub(super) unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u8) {
     unsafe {
         if (*root).sibling.is_null() {
             return;
@@ -253,8 +238,8 @@ pub(super) unsafe fn compress(
         let mut ht = mem::MaybeUninit::<HashTable>::uninit();
         hashtab::reovim_hash_init(ht.as_mut_ptr());
         let mut tot = 0;
-        let n = compress_node(h, spin, (*root).sibling, ht.as_mut_ptr(), &mut tot);
-        if !h.debug.is_null() || *at::<i32>(spin, h.verbose_flag) != 0 || *h.verbose > 2 {
+        let n = compress_node(spin, (*root).sibling, ht.as_mut_ptr(), &mut tot);
+        if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 || p_verbose > 2 {
             let perc = if tot > 1_000_000 {
                 (tot - n) / (tot / 100)
             } else if tot == 0 {
@@ -262,17 +247,12 @@ pub(super) unsafe fn compress(
             } else {
                 (tot - n) * 100 / tot
             };
-            (h.compressed)(spin, name, n, tot, i64::from(perc));
+            reovim_spell_wordtree_compressed(spin, name, n, tot, i64::from(perc));
         }
-        if let Some(debug) = h.debug.as_ref() {
-            debug.print_tree((*root).sibling);
-        }
-        let hashes = (*(*(*h.read).language).dictionary).hashes;
-        hashtab::reovim_hash_clear(ht.as_mut_ptr(), hashes);
+        hashtab::reovim_hash_clear(ht.as_mut_ptr(), &raw const reovim_hash_host);
     }
 }
 pub(super) unsafe fn add_word(
-    h: &WordTreeHost,
     spin: *mut c_void,
     word: *const u8,
     root: *mut Node,
@@ -281,7 +261,7 @@ pub(super) unsafe fn add_word(
     affix: i32,
 ) -> i32 {
     unsafe {
-        let sugtree = *at::<i32>(spin, h.sugtree) != 0;
+        let sugtree = *at::<i32>(spin, OFF_SI_SUGTREE) != 0;
         let mut node = root;
         let mut prev: *mut *mut Node = ptr::null_mut();
         let mut i = 0usize;
@@ -293,7 +273,7 @@ pub(super) unsafe fn add_word(
                 let mut copyprev = prev;
                 let mut copyp = node;
                 while !copyp.is_null() {
-                    let np = node_new(h, spin);
+                    let np = node_new(spin);
                     if np.is_null() {
                         return FAIL;
                     }
@@ -345,7 +325,7 @@ pub(super) unsafe fn add_word(
                         || i32::from((*node).flags) != (flags & WN_MASK)
                         || i32::from((*node).affix) != affix))
             {
-                let np = node_new(h, spin);
+                let np = node_new(spin);
                 if np.is_null() {
                     return FAIL;
                 }
@@ -372,41 +352,35 @@ pub(super) unsafe fn add_word(
             node = *prev;
             i += 1;
         }
-        if let Some(debug) = h.debug.as_ref() {
-            (debug.added)(word);
-            debug.print_tree((*root).sibling);
-        }
-        *at::<i32>(spin, h.msg_count) += 1;
-        let cnt: *mut i32 = at(spin, h.compress_cnt);
-        let blocks: *mut i32 = at(spin, h.blocks_cnt);
+        *at::<i32>(spin, OFF_SI_MSG_COUNT) += 1;
+        let cnt: *mut i32 = at(spin, OFF_SI_COMPRESS_CNT);
+        let blocks: *mut i32 = at(spin, OFF_SI_BLOCKS_CNT);
         if *cnt > 1 {
             *cnt -= 1;
             if *cnt == 1 {
-                *blocks += *h.compress_inc;
+                *blocks += compress_inc;
             }
         }
         let due = if *cnt == 1 {
-            *at::<i32>(spin, h.free_count) < MAXWLEN as i32
+            *at::<i32>(spin, OFF_SI_FREE_COUNT) < MAXWLEN as i32
         } else {
-            *blocks >= *h.compress_start
+            *blocks >= compress_start
         };
         if due {
-            *blocks -= *h.compress_inc;
-            *cnt = *h.compress_added;
-            if *at::<i32>(spin, h.verbose_flag) != 0 {
-                (h.compressing)();
+            *blocks -= compress_inc;
+            *cnt = compress_added;
+            if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 {
+                reovim_spell_wordtree_compressing();
             }
             compress(
-                h,
                 spin,
-                *at::<*mut Node>(spin, h.foldroot),
+                *at::<*mut Node>(spin, OFF_SI_FOLDROOT),
                 c"case-folded".as_ptr().cast(),
             );
             if affix >= 0 {
                 compress(
-                    h,
                     spin,
-                    *at::<*mut Node>(spin, h.keeproot),
+                    *at::<*mut Node>(spin, OFF_SI_KEEPROOT),
                     c"keep-case".as_ptr().cast(),
                 );
             }
@@ -431,7 +405,6 @@ pub(super) unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn add_with_prefixes(
-    h: &WordTreeHost,
     spin: *mut c_void,
     word: *const u8,
     root: usize,
@@ -452,15 +425,7 @@ unsafe fn add_with_prefixes(
                 } else {
                     i32::from(*p.cast::<i8>())
                 };
-                res = add_word(
-                    h,
-                    spin,
-                    word,
-                    *at::<*mut Node>(spin, root),
-                    flags,
-                    region,
-                    id,
-                );
+                res = add_word(spin, word, *at::<*mut Node>(spin, root), flags, region, id);
             }
             if !has {
                 break;
@@ -471,97 +436,68 @@ unsafe fn add_with_prefixes(
     }
 }
 macro_rules! export {
-    ($h:ident, $name:ident($($a:ident: $t:ty),*) -> $r:ty $body:block) => {
+    ($name:ident($($a:ident: $t:ty),*) -> $r:ty $body:block) => {
         /// # Safety
-        /// Arguments and Host satisfy the pinned Native spell-file builder contract.
-        pub unsafe extern "C" fn $name($($a: $t,)* host: *const WordTreeHost) -> $r {
-            #[allow(unused_variables)]
-            let $h = unsafe { &*host };
+        /// Arguments satisfy the pinned Native spell-file builder contract.
+        pub unsafe extern "C" fn $name($($a: $t),*) -> $r {
             unsafe { $body }
         }
     };
 }
-export!(h, reovim_spell_tree_getroom(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
-    room(h, spin, len, align)
+export!(reovim_spell_tree_getroom(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
+    room(spin, len, align)
 });
-export!(h, reovim_spell_tree_getroom_save(spin: *mut c_void, s: *const u8) -> *mut u8 {
+export!(reovim_spell_tree_getroom_save(spin: *mut c_void, s: *const u8) -> *mut u8 {
     let size = strlen(s) + 1;
-    let p = room(h, spin, size, false);
+    let p = room(spin, size, false);
     ptr::copy_nonoverlapping(s, p, size);
     p
 });
-export!(h, reovim_spell_tree_free_blocks(bl: *mut Block) -> () {
-    let allocator = (*(*(*h.read).language).dictionary).allocation;
+export!(reovim_spell_tree_free_blocks(bl: *mut Block) -> () {
     let mut bl = bl;
     while !bl.is_null() {
         let next = (*bl).next;
-        allocation::reovim_xfree(bl.cast(), allocator);
+        allocation::reovim_xfree(bl.cast(), &raw const reovim_allocation_host);
         bl = next;
     }
 });
-export!(h, reovim_spell_tree_alloc(spin: *mut c_void) -> *mut Node {
-    room(h, spin, mem::size_of::<Node>(), true).cast()
+export!(reovim_spell_tree_alloc(spin: *mut c_void) -> *mut Node {
+    room(spin, mem::size_of::<Node>(), true).cast()
 });
-export!(h, reovim_spell_tree_valid_word(word: *const u8, end: *const u8) -> bool {
+export!(reovim_spell_tree_valid_word(word: *const u8, end: *const u8) -> bool {
     valid_word(word, end)
 });
-export!(h, reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i32, region: i32, pfxlist: *const u8, need_affix: bool) -> i32 {
-    let chars = (*(*(*h.read).language).dictionary).characters;
+export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i32, region: i32, pfxlist: *const u8, need_affix: bool) -> i32 {
     let len = strlen(word);
-    let ct = super::characters::reovim_spell_caps(word, word.add(len), chars);
+    let ct = super::characters::reovim_spell_caps(word, word.add(len));
     let mut fold = [0u8; MAXWLEN];
     if !valid_word(word, word.add(len)) {
         return FAIL;
     }
-    super::characters::reovim_spell_casefold(*(*chars).window, word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32, chars);
-    let mut res = add_with_prefixes(h, spin, fold.as_ptr(), h.foldroot, ct | flags, region, pfxlist, need_affix);
-    *at::<i32>(spin, h.foldwcount) += 1;
+    super::characters::reovim_spell_casefold(curwin, word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
+    let mut res = add_with_prefixes(spin, fold.as_ptr(), OFF_SI_FOLDROOT, ct | flags, region, pfxlist, need_affix);
+    *at::<i32>(spin, OFF_SI_FOLDWCOUNT) += 1;
     if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {
-        res = add_with_prefixes(h, spin, word, h.keeproot, flags, region, pfxlist, need_affix);
-        *at::<i32>(spin, h.keepwcount) += 1;
+        res = add_with_prefixes(spin, word, OFF_SI_KEEPROOT, flags, region, pfxlist, need_affix);
+        *at::<i32>(spin, OFF_SI_KEEPWCOUNT) += 1;
     }
     res
 });
-export!(h, reovim_spell_tree_add_word(spin: *mut c_void, word: *const u8, root: *mut Node, flags: i32, region: i32, affix: i32) -> i32 {
-    add_word(h, spin, word, root, flags, region, affix)
+export!(reovim_spell_tree_add_word(spin: *mut c_void, word: *const u8, root: *mut Node, flags: i32, region: i32, affix: i32) -> i32 {
+    add_word(spin, word, root, flags, region, affix)
 });
-export!(h, reovim_spell_tree_get_node(spin: *mut c_void) -> *mut Node { node_new(h, spin) });
-export!(h, reovim_spell_tree_deref_node(spin: *mut c_void, node: *mut Node) -> i32 { deref(h, spin, node) });
-export!(h, reovim_spell_tree_free_node(spin: *mut c_void, node: *mut Node) -> () { node_free(h, spin, node) });
-export!(h, reovim_spell_tree_compress(spin: *mut c_void, root: *mut Node, name: *const u8) -> () {
-    compress(h, spin, root, name)
+export!(reovim_spell_tree_get_node(spin: *mut c_void) -> *mut Node { node_new(spin) });
+export!(reovim_spell_tree_deref_node(spin: *mut c_void, node: *mut Node) -> i32 { deref(spin, node) });
+export!(reovim_spell_tree_free_node(spin: *mut c_void, node: *mut Node) -> () { node_free(spin, node) });
+export!(reovim_spell_tree_compress(spin: *mut c_void, root: *mut Node, name: *const u8) -> () {
+    compress(spin, root, name)
 });
-export!(h, reovim_spell_tree_node_compress(spin: *mut c_void, node: *mut Node, ht: *mut HashTable, tot: *mut i32) -> i32 {
-    compress_node(h, spin, node, ht, tot)
+export!(reovim_spell_tree_node_compress(spin: *mut c_void, node: *mut Node, ht: *mut HashTable, tot: *mut i32) -> i32 {
+    compress_node(spin, node, ht, tot)
 });
-export!(h, reovim_spell_tree_node_equal(n1: *mut Node, n2: *mut Node) -> bool { equal(n1, n2) });
+export!(reovim_spell_tree_node_equal(n1: *mut Node, n2: *mut Node) -> bool { equal(n1, n2) });
 /// # Safety
 /// Both arguments point to `fromto_T` records whose first field is a NUL-terminated string.
 pub unsafe extern "C" fn reovim_spell_tree_rep_compare(a: *const c_void, b: *const c_void) -> i32 {
     unsafe { strcmp(*a.cast::<*const u8>(), *b.cast::<*const u8>()) }
-}
-/// Host and node layout values for the Native comparison.
-///
-/// # Safety
-/// `out` has room for `cap` values.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_spell_tree_layout(out: *mut usize, cap: usize) -> usize {
-    let values = [
-        mem::size_of::<WordTreeHost>(),
-        mem::size_of::<Node>(),
-        mem::offset_of!(Node, next),
-        mem::offset_of!(Node, child),
-        mem::offset_of!(Node, sibling),
-        mem::offset_of!(Node, refs),
-        mem::offset_of!(Node, byte),
-        mem::offset_of!(Node, affix),
-        mem::offset_of!(Node, flags),
-        mem::offset_of!(Node, region),
-        mem::offset_of!(Block, next),
-        mem::offset_of!(Block, data),
-    ];
-    for (i, v) in values.iter().enumerate().take(cap) {
-        unsafe { *out.add(i) = *v };
-    }
-    values.len()
 }

@@ -1,10 +1,9 @@
 //! Errorformat grammar compiles directly into the canonical regex owner.
-use super::Host;
-use crate::{
-    options::OptionHost,
-    regex::{Prog, boundaries::BoundaryHost},
-};
+use super::retired;
+use crate::regex::Prog;
 use core::{mem::size_of, ptr};
+const COMPILE_FLAGS: i32 = 3;
+const COMMAND_SIZE: usize = 1024;
 #[repr(C)]
 pub struct Format {
     pub program: *mut Prog,
@@ -31,16 +30,6 @@ pub struct Fields {
     pub kind: i8,
     pub user: *mut crate::value::Value,
     pub valid: bool,
-}
-#[repr(C)]
-pub struct ParserHost {
-    pub ownership: *const Host,
-    pub regex: *const BoundaryHost,
-    pub options: *const OptionHost,
-    pub start: *mut *mut Format,
-    pub backslash_filename: bool,
-    pub compile_flags: i32,
-    pub command_size: usize,
 }
 unsafe fn parser_error(code: i32, c: i32) {
     let (prefix, suffix): (&[u8], &[u8]) = match code {
@@ -104,7 +93,6 @@ unsafe fn write(out: *mut u8, text: &[u8]) -> *mut u8 {
     }
 }
 unsafe fn specifier(
-    h: &ParserHost,
     input: *const u8,
     mut output: *mut u8,
     info: *mut Format,
@@ -125,9 +113,6 @@ unsafe fn specifier(
         }
         (*info).captures[idx] = round.wrapping_add(1) as i8;
         output = write(output, b"\\(");
-        if h.backslash_filename && *input == b'f' {
-            output = append(output, b"\\%(\\a:\\)\\=");
-        }
         if *input == b'f' && *input.add(1) != 0 {
             output = append(
                 output,
@@ -143,13 +128,7 @@ unsafe fn specifier(
         write(output, b"\\)")
     }
 }
-unsafe fn scanf(
-    _h: &ParserHost,
-    slot: *mut *const u8,
-    base: *const u8,
-    len: i32,
-    mut output: *mut u8,
-) -> *mut u8 {
+unsafe fn scanf(slot: *mut *const u8, base: *const u8, len: i32, mut output: *mut u8) -> *mut u8 {
     unsafe {
         let mut p = *slot;
         let end = base.add(len as usize);
@@ -194,7 +173,7 @@ unsafe fn scanf(
         output
     }
 }
-unsafe fn prefix(_h: &ParserHost, mut p: *const u8, info: *mut Format) -> *const u8 {
+unsafe fn prefix(mut p: *const u8, info: *mut Format) -> *const u8 {
     unsafe {
         if matches!(*p, b'+' | b'-') {
             (*info).flags = *p as i8;
@@ -209,13 +188,7 @@ unsafe fn prefix(_h: &ParserHost, mut p: *const u8, info: *mut Format) -> *const
         p
     }
 }
-unsafe fn compile_pattern(
-    h: &ParserHost,
-    base: *const u8,
-    len: i32,
-    info: *mut Format,
-    mut out: *mut u8,
-) -> i32 {
+unsafe fn compile_pattern(base: *const u8, len: i32, info: *mut Format, mut out: *mut u8) -> i32 {
     unsafe {
         *out = b'^';
         out = out.add(1);
@@ -226,14 +199,14 @@ unsafe fn compile_pattern(
             if *p == b'%' {
                 p = p.add(1);
                 if let Some(i) = CODES.iter().position(|c| *c == *p) {
-                    out = specifier(h, p, out, info, i as i32, round);
+                    out = specifier(p, out, info, i as i32, round);
                     if out.is_null() {
                         return 0;
                     }
                     round += 1;
                 } else if *p == b'*' {
                     p = p.add(1);
-                    out = scanf(h, &mut p, base, len, out);
+                    out = scanf(&mut p, base, len, out);
                     if out.is_null() {
                         return 0;
                     }
@@ -246,7 +219,7 @@ unsafe fn compile_pattern(
                 } else if *p == b'>' {
                     (*info).continue_here = 1;
                 } else if p == base.add(1) {
-                    p = prefix(h, p, info);
+                    p = prefix(p, info);
                     if p.is_null() {
                         return 0;
                     }
@@ -273,23 +246,24 @@ unsafe fn compile_pattern(
         1
     }
 }
-unsafe fn free_formats(h: &ParserHost, slot: *mut *mut Format) {
+unsafe fn free_formats(slot: *mut *mut Format) {
     unsafe {
-        let v = &*(*h.ownership).values;
+        let v = &retired::reovim_value_host;
         while !(*slot).is_null() {
             let f = *slot;
             *slot = (*f).next;
-            crate::regex::boundaries::reovim_regex_free_program((*f).program, h.regex);
+            crate::regex::boundaries::reovim_regex_free_program(
+                (*f).program,
+                &raw const retired::reovim_regex_boundary_host,
+            );
             (v.free)(f.cast());
         }
-        *h.start = ptr::null_mut();
+        retired::fmt_start = ptr::null_mut();
     }
 }
-unsafe fn buffer_size(h: &ParserHost, input: *const u8) -> usize {
+unsafe fn buffer_size(input: *const u8) -> usize {
     unsafe {
-        42 + (crate::text::length(input) << 2)
-            + PATTERNS.iter().map(|p| p.len()).sum::<usize>()
-            + if h.backslash_filename { 12 } else { 2 }
+        42 + (crate::text::length(input) << 2) + PATTERNS.iter().map(|p| p.len()).sum::<usize>() + 2
     }
 }
 unsafe fn part_length(mut input: *const u8) -> i32 {
@@ -326,10 +300,10 @@ unsafe fn part_length(mut input: *const u8) -> i32 {
         input.offset_from(base) as i32
     }
 }
-unsafe fn parse(h: &ParserHost, mut input: *mut u8) -> *mut Format {
+unsafe fn parse(mut input: *mut u8) -> *mut Format {
     unsafe {
-        let v = &*(*h.ownership).values;
-        let buffer = (v.malloc)(buffer_size(h, input)).cast::<u8>();
+        let v = &retired::reovim_value_host;
+        let buffer = (v.malloc)(buffer_size(input)).cast::<u8>();
         let mut first: *mut Format = ptr::null_mut();
         let mut last: *mut Format = ptr::null_mut();
         while *input != 0 {
@@ -341,17 +315,23 @@ unsafe fn parse(h: &ParserHost, mut input: *mut u8) -> *mut Format {
             }
             last = f;
             let len = part_length(input);
-            if compile_pattern(h, input, len, f, buffer) == 0 {
-                free_formats(h, &mut first);
+            if compile_pattern(input, len, f, buffer) == 0 {
+                free_formats(&mut first);
                 break;
             }
-            (*f).program =
-                crate::regex::reovim_vim_regcomp(buffer, h.compile_flags, (*h.regex).regex);
+            (*f).program = crate::regex::reovim_vim_regcomp(
+                buffer,
+                COMPILE_FLAGS,
+                retired::reovim_regex_boundary_host.regex,
+            );
             if (*f).program.is_null() {
-                free_formats(h, &mut first);
+                free_formats(&mut first);
                 break;
             }
-            input = crate::options::reovim_skip_to_option_part(input.add(len as usize), h.options);
+            input = crate::options::reovim_skip_to_option_part(
+                input.add(len as usize),
+                &raw const retired::reovim_option_host,
+            );
         }
         // The empty-pattern error only applies to an initially empty option, not parse failures.
         if last.is_null() {
@@ -361,19 +341,19 @@ unsafe fn parse(h: &ParserHost, mut input: *mut u8) -> *mut Format {
         first
     }
 }
-unsafe fn allocate_fields(h: &ParserHost, f: *mut Fields) {
+unsafe fn allocate_fields(f: *mut Fields) {
     unsafe {
-        let v = &*(*h.ownership).values;
-        (*f).filename = (v.malloc)(h.command_size + 1).cast();
-        (*f).module = (v.malloc)(h.command_size + 1).cast();
-        (*f).message_capacity = h.command_size + 1;
+        let v = &retired::reovim_value_host;
+        (*f).filename = (v.malloc)(COMMAND_SIZE + 1).cast();
+        (*f).module = (v.malloc)(COMMAND_SIZE + 1).cast();
+        (*f).message_capacity = COMMAND_SIZE + 1;
         (*f).message = (v.malloc)((*f).message_capacity).cast();
-        (*f).pattern = (v.malloc)(h.command_size + 1).cast();
+        (*f).pattern = (v.malloc)(COMMAND_SIZE + 1).cast();
     }
 }
-unsafe fn free_fields(h: &ParserHost, f: *mut Fields) {
+unsafe fn free_fields(f: *mut Fields) {
     unsafe {
-        let v = &*(*h.ownership).values;
+        let v = &retired::reovim_value_host;
         (v.free)((*f).filename.cast());
         (v.free)((*f).module.cast());
         (v.free)((*f).message.cast());
@@ -383,7 +363,7 @@ unsafe fn free_fields(h: &ParserHost, f: *mut Fields) {
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Format/input/output memory and canonical regex state follow the Native parser contract.
-#[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ParserHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
 };}
 export!(reovim_qf_efm_specifier,specifier,(input:*const u8,out:*mut u8,info:*mut Format,index:i32,round:i32)->*mut u8);
 export!(reovim_qf_efm_scanf,scanf,(input:*mut *const u8,base:*const u8,len:i32,out:*mut u8)->*mut u8);
@@ -399,47 +379,10 @@ pub unsafe extern "C" fn reovim_qf_efm_part_length(input: *const u8) -> i32 {
 export!(reovim_qf_efm_parse,parse,(input:*mut u8)->*mut Format);
 export!(reovim_qf_fields_alloc,allocate_fields,(fields:*mut Fields)->());
 export!(reovim_qf_fields_free,free_fields,(fields:*mut Fields)->());
-crate::foundations::layout!(
-    reovim_qf_parser_layout,
-    Format {
-        program,
-        next,
-        captures,
-        prefix,
-        flags,
-        continue_here
-    },
-    Fields {
-        filename,
-        buffer,
-        module,
-        message,
-        message_capacity,
-        line,
-        end_line,
-        column,
-        end_column,
-        visual,
-        pattern,
-        number,
-        kind,
-        user,
-        valid
-    },
-    ParserHost {
-        ownership,
-        regex,
-        options,
-        start,
-        backslash_filename,
-        compile_flags,
-        command_size
-    }
-);
 unsafe extern "C" {
     fn atol(input: *const u8) -> core::ffi::c_long;
 }
-unsafe fn copy_message(_h: &ParserHost, input: *const u8, len: usize, f: *mut Fields) -> i32 {
+unsafe fn copy_message(input: *const u8, len: usize, f: *mut Fields) -> i32 {
     unsafe {
         if len >= (*f).message_capacity {
             (*f).message = crate::allocation::xrealloc((*f).message.cast(), len + 1).cast();
@@ -456,7 +399,6 @@ unsafe fn copy_message(_h: &ParserHost, input: *const u8, len: usize, f: *mut Fi
     }
 }
 unsafe fn field(
-    h: &ParserHost,
     m: *mut crate::regex::Match,
     index: i32,
     f: *mut Fields,
@@ -476,10 +418,10 @@ unsafe fn field(
                 }
                 let c = *end;
                 *end = 0;
-                ((*h.options).expand_environment)(
+                (retired::reovim_option_host.expand_environment)(
                     p,
                     (*f).filename,
-                    h.command_size,
+                    COMMAND_SIZE,
                     false,
                     false,
                     ptr::null(),
@@ -493,7 +435,12 @@ unsafe fn field(
             }
             1 => {
                 let n = atol(p) as i32;
-                if crate::value::window::reovim_buflist_findnr(n, (*h.options).windows).is_null() {
+                if crate::value::window::reovim_buflist_findnr(
+                    n,
+                    retired::reovim_option_host.windows,
+                )
+                .is_null()
+                {
                     return 0;
                 }
                 (*f).buffer = n;
@@ -508,7 +455,7 @@ unsafe fn field(
                 if end.is_null() {
                     return 0;
                 }
-                return copy_message(h, p, end.offset_from(p) as usize, f);
+                return copy_message(p, end.offset_from(p) as usize, f);
             }
             10 => {
                 if end.is_null() {
@@ -537,7 +484,7 @@ unsafe fn field(
                 if end.is_null() {
                     return 0;
                 }
-                let len = (end.offset_from(p) as usize).min(h.command_size - 5);
+                let len = (end.offset_from(p) as usize).min(COMMAND_SIZE - 5);
                 let output = (*f).pattern;
                 append(output, b"^\\V");
                 crate::text::reovim_text_strlcat(output, p, len + 4);
@@ -550,7 +497,7 @@ unsafe fn field(
                     return 0;
                 }
                 let len = end.offset_from(p) as usize;
-                let size = (crate::text::length((*f).module) + len + 1).min(h.command_size);
+                let size = (crate::text::length((*f).module) + len + 1).min(COMMAND_SIZE);
                 crate::text::reovim_text_strlcat((*f).module, p, size);
             }
             _ => unreachable!(),
@@ -570,7 +517,6 @@ unsafe fn tail(m: *mut crate::regex::Match, index: i32, slot: *mut *mut u8) -> i
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn extract(
-    h: &ParserHost,
     input: *const u8,
     len: usize,
     fmt: *mut Format,
@@ -593,19 +539,19 @@ unsafe fn extract(
         for i in 0..14 {
             let n = i32::from((*fmt).captures[i]);
             let status = if i == 0 && n > 0 {
-                field(h, m, n, f, 0, i32::from(prefix))
+                field(m, n, f, 0, i32::from(prefix))
             } else if i == 8 {
                 if (*fmt).flags == b'+' as i8 && multiscan == 0 {
-                    copy_message(h, input, len, f)
+                    copy_message(input, len, f)
                 } else if n > 0 {
-                    field(h, m, n, f, 8, 0)
+                    field(m, n, f, 8, 0)
                 } else {
                     1
                 }
             } else if i == 9 && n > 0 {
                 tail(m, n, out)
             } else if n > 0 {
-                field(h, m, n, f, i, 0)
+                field(m, n, f, i, 0)
             } else {
                 1
             };
@@ -618,7 +564,6 @@ unsafe fn extract(
 }
 #[allow(clippy::too_many_arguments)] // Native whole-match parser arguments.
 unsafe fn get_fields(
-    h: &ParserHost,
     input: *mut u8,
     len: usize,
     fmt: *mut Format,
@@ -650,21 +595,26 @@ unsafe fn get_fields(
         let m = m.as_mut_ptr();
         (*m).ic = true;
         (*m).prog = (*fmt).program;
-        let matched = crate::regex::boundaries::reovim_regex_exec(m, input, 0, h.regex);
+        let matched = crate::regex::boundaries::reovim_regex_exec(
+            m,
+            input,
+            0,
+            &raw const retired::reovim_regex_boundary_host,
+        );
         (*fmt).program = (*m).prog;
         if matched {
-            extract(h, input, len, fmt, m, f, multiline, multiscan, out)
+            extract(input, len, fmt, m, f, multiline, multiscan, out)
         } else {
             0
         }
     }
 }
-unsafe fn nomatch(h: &ParserHost, input: *const u8, len: usize, f: *mut Fields) -> i32 {
+unsafe fn nomatch(input: *const u8, len: usize, f: *mut Fields) -> i32 {
     unsafe {
         *(*f).filename = 0;
         (*f).line = 0;
         (*f).valid = false;
-        copy_message(h, input, len, f)
+        copy_message(input, len, f)
     }
 }
 export!(reovim_qf_copy_nonerror,copy_message,(input:*const u8,len:usize,fields:*mut Fields)->i32);
@@ -682,13 +632,8 @@ pub unsafe extern "C" fn reovim_qf_extract(
     multiline: i32,
     multiscan: i32,
     tail: *mut *mut u8,
-    host: *const ParserHost,
 ) -> i32 {
-    unsafe {
-        extract(
-            &*host, input, len, fmt, matched, fields, multiline, multiscan, tail,
-        )
-    }
+    unsafe { extract(input, len, fmt, matched, fields, multiline, multiscan, tail) }
 }
 macro_rules! field_export {
     ($name:ident,$code:expr) => {
@@ -698,9 +643,8 @@ macro_rules! field_export {
             m: *mut crate::regex::Match,
             index: i32,
             f: *mut Fields,
-            host: *const ParserHost,
         ) -> i32 {
-            unsafe { field(&*host, m, index, f, $code, 0) }
+            unsafe { field(m, index, f, $code, 0) }
         }
     };
 }
@@ -723,9 +667,8 @@ pub unsafe extern "C" fn reovim_qf_field_f(
     index: i32,
     f: *mut Fields,
     prefix: i32,
-    host: *const ParserHost,
 ) -> i32 {
-    unsafe { field(&*host, m, index, f, 0, prefix) }
+    unsafe { field(m, index, f, 0, prefix) }
 }
 /// # Safety
 /// The capture index and tail output slot are valid.

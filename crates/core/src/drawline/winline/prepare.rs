@@ -1,44 +1,45 @@
 //! Syntax-error preparation and initial color-column selection.
-use super::{Host, field};
-use crate::drawline::LineVars;
+use super::{
+    SYNTAX_ERROR, SYNTAX_SLOW, WINDOW_COLOR_COLUMNS, WINDOW_LINEBREAK, WINDOW_SYNTAX, field,
+    syntax_host,
+};
+use crate::drawline::{LineVars, retired, windows_host};
 use core::{ffi::c_void, ptr};
+
 #[repr(C)]
 pub struct State {
     pub extra: bool,
     pub syntax: bool,
     pub providers: bool,
 }
+
 /// # Safety
 /// Window and syntax hosts reference live Native state. Syntax initialization may
 /// update the block; reload its pointer before consuming the resulting flags.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_winline_prepare(
+pub(super) unsafe fn reovim_winline_prepare(
     w: *mut c_void,
     line: *mut LineVars,
     foldtext: bool,
     out: *mut State,
-    host: *const Host,
 ) {
     unsafe {
-        let h = &*host;
-        let l = &*h.lines;
-        let windows = &*l.windows;
-        (*out).extra = *field::<i32>(w, h.window_linebreak) != 0;
-        if crate::syntax::reovim_syntax_present(w, h.syntax) {
-            let block = *field::<*mut c_void>(w, h.window_syntax);
-            if !*field::<bool>(block, h.syntax_error)
-                && !*field::<bool>(block, h.syntax_slow)
+        let windows = &*windows_host();
+        (*out).extra = *field::<i32>(w, WINDOW_LINEBREAK) != 0;
+        if crate::syntax::reovim_syntax_present(w, syntax_host()) {
+            let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
+            if !*field::<bool>(block, SYNTAX_ERROR)
+                && !*field::<bool>(block, SYNTAX_SLOW)
                 && !foldtext
             {
-                let saved = *h.did_error;
-                *h.did_error = 0;
-                crate::syntax::reovim_syntax_start(w, (*line).line, h.syntax);
-                let block = *field::<*mut c_void>(w, h.window_syntax);
-                if *h.did_error != 0 {
-                    *field::<bool>(block, h.syntax_error) = true;
+                let saved = retired::did_emsg;
+                retired::did_emsg = 0;
+                crate::syntax::reovim_syntax_start(w, (*line).line, syntax_host());
+                let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
+                if retired::did_emsg != 0 {
+                    *field::<bool>(block, SYNTAX_ERROR) = true;
                 } else {
-                    *h.did_error = saved;
-                    if !*field::<bool>(block, h.syntax_slow) {
+                    retired::did_emsg = saved;
+                    if !*field::<bool>(block, SYNTAX_SLOW) {
                         (*out).syntax = true;
                         (*out).extra = true;
                     }
@@ -48,14 +49,13 @@ pub unsafe extern "C" fn reovim_winline_prepare(
         (*out).providers = true;
         let buffer = *field::<*mut c_void>(w, windows.win_buffer);
         (*line).color_columns = if (*field::<*mut c_void>(buffer, windows.buf_terminal)).is_null() {
-            *field::<*mut i32>(w, h.window_color_columns)
+            *field::<*mut i32>(w, WINDOW_COLOR_COLUMNS)
         } else {
             ptr::null_mut()
         };
         crate::drawline::reovim_advance_color_col(
             line,
             (*line).virtual_column - (*line).conceal_offset,
-            h.lines,
         );
     }
 }

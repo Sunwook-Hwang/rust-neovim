@@ -1,16 +1,10 @@
 //! Match selection shares the stream state; packed match arrays retain their owners.
 use super::{
     Pointers,
-    stream::{MatchArgs, SearchInfo, State, StreamHost},
+    stream::{MatchArgs, SearchInfo, State},
 };
-use crate::hashtab::HashHost;
 use core::{mem, ptr};
-#[repr(C)]
-pub struct MatchHost {
-    pub stream: *const StreamHost,
-    pub hash: *const HashHost,
-    pub fold_flags: i32,
-}
+const FOLD_FLAGS: i32 = 1024;
 unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
     fn utf8proc_decompose_char(
@@ -26,22 +20,22 @@ unsafe fn literal(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { strncmp(a.cast(), b.cast(), n) }
 }
 #[inline]
-unsafe fn folded(h: &MatchHost, a: *const u8, b: *const u8, n: usize) -> i32 {
+unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe {
         crate::text_unicode::reovim_text_utf_compare(
             a,
             b,
             n,
             n,
-            h.fold_flags,
+            FOLD_FLAGS,
             utf8proc_decompose_char,
         )
     }
 }
 #[inline]
-unsafe fn clamp(h: &MatchHost, n: i32) -> i32 {
+unsafe fn clamp(n: i32) -> i32 {
     unsafe {
-        let length = *(*(*h.stream).tag).length;
+        let length = super::retired::p_tl;
         if length != 0 && i64::from(n) > length {
             length as i32
         } else {
@@ -64,8 +58,7 @@ unsafe fn initial(p: *const u8, fold: bool) -> i32 {
         }
     }
 }
-unsafe fn parse(
-    h: &MatchHost,
+pub(crate) unsafe fn reovim_tag_parse_candidate(
     s: *mut State,
     t: *mut Pointers,
     a: *mut MatchArgs,
@@ -81,8 +74,8 @@ unsafe fn parse(
             if (*t).name_end.is_null() {
                 return 2;
             }
-            let mut n = clamp(h, (*t).name_end.offset_from((*t).name) as i32);
-            if (*s).flags & (*h.stream).flags[2] != 0 && (*pattern).head_len < n {
+            let mut n = clamp((*t).name_end.offset_from((*t).name) as i32);
+            if (*s).flags & 4 != 0 && (*pattern).head_len < n {
                 n = (*pattern).head_len;
             } else if (*s).state == 1 && (*pattern).head_len != n {
                 return 4;
@@ -120,21 +113,21 @@ unsafe fn parse(
                 }
                 return 3;
             } else if (*s).state == 3 {
-                if folded(h, (*t).name, (*pattern).head, n as usize) != 0 {
+                if folded((*t).name, (*pattern).head, n as usize) != 0 {
                     (*s).state = 4;
                 } else {
                     (*i).current = (*i).used;
                 }
                 return 4;
             } else if (*s).state == 4 {
-                if folded(h, (*t).name, (*pattern).head, n as usize) != 0 {
+                if folded((*t).name, (*pattern).head, n as usize) != 0 {
                     return if super::stream::tell_file((*s).file) > (*i).matched {
                         3
                     } else {
                         4
                     };
                 }
-            } else if folded(h, (*t).name, (*pattern).head, n as usize) != 0 {
+            } else if folded((*t).name, (*pattern).head, n as usize) != 0 {
                 return 4;
             }
             (*t).filename = (*t).name_end.add(1);
@@ -151,14 +144,18 @@ unsafe fn parse(
         if status == 0 { 2 } else { 1 }
     }
 }
-unsafe fn matches(h: &MatchHost, s: *mut State, t: *mut Pointers, a: *mut MatchArgs) -> bool {
+pub(crate) unsafe fn reovim_tag_match_candidate(
+    s: *mut State,
+    t: *mut Pointers,
+    a: *mut MatchArgs,
+) -> bool {
     unsafe {
         let pattern = (*s).pattern;
-        let n = clamp(h, (*t).name_end.offset_from((*t).name) as i32);
+        let n = clamp((*t).name_end.offset_from((*t).name) as i32);
         let mut matched = false;
         if (*pattern).len == n {
             if (*pattern).matched.ic {
-                matched = folded(h, (*t).name, (*pattern).pattern, n as usize) == 0;
+                matched = folded((*t).name, (*pattern).pattern, n as usize) == 0;
                 if matched {
                     (*a).exact_case = literal((*t).name, (*pattern).pattern, n as usize) == 0;
                 }
@@ -174,7 +171,7 @@ unsafe fn matches(h: &MatchHost, s: *mut State, t: *mut Pointers, a: *mut MatchA
                 ptr::addr_of_mut!((*pattern).matched),
                 (*t).name,
                 0,
-                (*h.stream).regex_boundary,
+                &raw const super::retired::reovim_regex_boundary_host,
             );
             if matched {
                 (*a).offset = (*pattern).matched.start[0].offset_from((*t).name) as i32;
@@ -184,7 +181,7 @@ unsafe fn matches(h: &MatchHost, s: *mut State, t: *mut Pointers, a: *mut MatchA
                         ptr::addr_of_mut!((*pattern).matched),
                         (*t).name,
                         0,
-                        (*h.stream).regex_boundary,
+                        &raw const super::retired::reovim_regex_boundary_host,
                     );
                     (*pattern).matched.ic = true;
                 }
@@ -195,9 +192,9 @@ unsafe fn matches(h: &MatchHost, s: *mut State, t: *mut Pointers, a: *mut MatchA
         matched
     }
 }
-unsafe fn copy(h: &MatchHost, s: *mut State, out: *mut *mut *mut u8) -> i32 {
+pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut u8) -> i32 {
     unsafe {
-        let r = &*(*(*h.stream).tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let names = (*s).flags & 2 != 0;
         let results = if (*s).count > 0 {
             (r.alloc)((*s).count as usize * mem::size_of::<*mut u8>()).cast::<*mut u8>()
@@ -233,25 +230,12 @@ unsafe fn copy(h: &MatchHost, s: *mut State, out: *mut *mut *mut u8) -> i32 {
                 index += 1;
             }
             crate::garray::clear((*r.values).array, ptr::addr_of_mut!((*s).arrays[bucket]));
-            crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*s).tables[bucket]), h.hash);
+            crate::hashtab::reovim_hash_clear(
+                ptr::addr_of_mut!((*s).tables[bucket]),
+                &raw const super::retired::reovim_hash_host,
+            );
         }
         *out = results;
         (*s).count
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Native borrowed lines, match state, packed records and caller-owned result obey original lifetimes.
-#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const MatchHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
-};}
-export!(reovim_tag_parse_candidate,parse,(state:*mut State,tag:*mut Pointers,arguments:*mut MatchArgs,info:*mut SearchInfo)->i32);
-export!(reovim_tag_match_candidate,matches,(state:*mut State,tag:*mut Pointers,arguments:*mut MatchArgs)->bool);
-export!(reovim_tag_copy_matches,copy,(state:*mut State,output:*mut *mut *mut u8)->i32);
-crate::foundations::layout!(
-    reovim_tag_match_layout,
-    MatchHost {
-        stream,
-        hash,
-        fold_flags
-    }
-);

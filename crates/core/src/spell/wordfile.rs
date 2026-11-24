@@ -1,10 +1,19 @@
 //! Dictionary (.dic) and word-list readers for building spell files, including the generation
 //! of affixed words. Words go into the Native-visible word tree; nothing is cached across calls.
 use super::affix::{
-    self, AFT_NUM, AH_KEY_LEN, AffEntry, AffFile, AffHeader, AffixHost, CompItem, MAXLINELEN,
-    MAXWLEN, strlen,
+    self, AFT_NUM, AH_KEY_LEN, AffEntry, AffFile, AffHeader, CompItem, MAXLINELEN, MAXWLEN,
+    OFF_SI_ASCII, OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
 };
-use super::wordtree::{self, Node, at};
+use super::retired::{
+    got_int, hash_removed, p_enc, p_verbose, reovim_allocation_host, reovim_hash_host,
+    reovim_mbyte_host, reovim_regex_boundary_host, reovim_spell_affix_conv_active,
+    reovim_spell_affix_conv_fail, reovim_spell_affix_conv_setup_failed, reovim_spell_affix_convert,
+    reovim_spell_wordfile_ignored, reovim_spell_wordfile_progress,
+    reovim_spell_wordfile_reading_dic, reovim_spell_wordfile_reading_words,
+};
+use super::wordtree::{
+    self, Node, OFF_SI_FOLDWCOUNT, OFF_SI_KEEPWCOUNT, OFF_SI_MSG_COUNT, OFF_SI_VERBOSE, at,
+};
 use crate::hashtab::{self, HashTable};
 use core::{ffi::c_void, mem, ptr};
 
@@ -45,23 +54,10 @@ const M_SLASH_IGNORED: i32 = 14;
 const M_REGION_NUMBER: i32 = 15;
 const M_FLAGS: i32 = 16;
 
-#[repr(C)]
-pub struct WordFileHost {
-    pub affix: *const AffixHost,
-    pub reading_dic: unsafe extern "C-unwind" fn(*mut c_void, *const u8),
-    pub reading_words: unsafe extern "C-unwind" fn(*mut c_void, *const u8),
-    pub progress: unsafe extern "C-unwind" fn(i32, i32, *const u8),
-    pub ignored: unsafe extern "C-unwind" fn(*mut c_void, i32),
-    pub region: usize,
-    pub region_count: usize,
-    pub region_name: usize,
-}
-unsafe fn dict(h: &WordFileHost) -> &super::dictionary::DictionaryHost {
-    unsafe { &*(*(*(*(*h.affix).tree).read).language).dictionary }
-}
-unsafe fn chars(h: &WordFileHost) -> &super::characters::CharacterHost {
-    unsafe { &*dict(h).characters }
-}
+pub(super) const OFF_SI_REGION: usize = 108;
+pub(super) const OFF_SI_REGION_COUNT: usize = 160;
+pub(super) const OFF_SI_REGION_NAME: usize = 164;
+
 unsafe fn mb_charlen(mut s: *const u8) -> i32 {
     unsafe {
         if s.is_null() {
@@ -76,14 +72,7 @@ unsafe fn mb_charlen(mut s: *const u8) -> i32 {
         count
     }
 }
-unsafe fn message(
-    h: &WordFileHost,
-    kind: i32,
-    fname: *const u8,
-    lnum: i32,
-    text: *const u8,
-    count: i32,
-) {
+unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count: i32) {
     use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
     let s = FormatArg::Str;
     let u = |v: i32| FormatArg::Unsigned(v as u64);
@@ -153,13 +142,12 @@ unsafe fn message(
                 );
             }
             M_ENCODING_UNSUPPORTED => {
-                let enc = *chars(h).encoding;
                 smsg_fmt(
                     0,
                     c"Conversion in %s not supported: from %s to %s"
                         .as_ptr()
                         .cast(),
-                    &[s(fname), s(text), s(enc)],
+                    &[s(fname), s(text), s(p_enc)],
                 );
             }
             M_REGIONS_DUPLICATE => {
@@ -204,7 +192,6 @@ unsafe fn message(
     }
 }
 unsafe fn store(
-    h: &WordFileHost,
     spin: *mut c_void,
     word: *mut u8,
     flags: i32,
@@ -213,15 +200,7 @@ unsafe fn store(
     need_affix: bool,
 ) -> i32 {
     unsafe {
-        wordtree::reovim_spell_tree_store_word(
-            spin,
-            word,
-            flags,
-            region,
-            pfxlist,
-            need_affix,
-            (*h.affix).tree,
-        )
+        wordtree::reovim_spell_tree_store_word(spin, word, flags, region, pfxlist, need_affix)
     }
 }
 /// `xstrlcpy(dst, src, MAXWLEN)`.
@@ -251,9 +230,9 @@ unsafe fn key_of(from: *const u8, to: *const u8) -> [u8; AH_KEY_LEN] {
         key
     }
 }
-unsafe fn affix_flags(a: &AffixHost, affile: *mut AffFile, afflist: *mut u8) -> i32 {
+unsafe fn affix_flags(affile: *mut AffFile, afflist: *mut u8) -> i32 {
     unsafe {
-        let has = |flag: u32| flag != 0 && affix::in_list(a, (*affile).flagtype, afflist, flag);
+        let has = |flag: u32| flag != 0 && affix::in_list((*affile).flagtype, afflist, flag);
         let mut flags = 0;
         if has((*affile).keepcase) {
             flags |= WF_KEEPCAP | WF_FIXCAP;
@@ -278,28 +257,21 @@ unsafe fn affix_flags(a: &AffixHost, affile: *mut AffFile, afflist: *mut u8) -> 
 }
 /// Collect into `out` the IDs of the postponed prefixes or (when `compound`) the compound
 /// flags that appear in `afflist`. Returns the number of IDs stored.
-unsafe fn id_list(
-    a: &AffixHost,
-    affile: *mut AffFile,
-    afflist: *mut u8,
-    out: *mut u8,
-    compound: bool,
-) -> i32 {
+unsafe fn id_list(affile: *mut AffFile, afflist: *mut u8, out: *mut u8, compound: bool) -> i32 {
     unsafe {
-        let t = &*a.tree;
         let mut cnt = 0usize;
         let mut p = afflist;
         while *p != 0 {
             let prevp = p;
-            if affix::get_item(a, (*affile).flagtype, &mut p) != 0 {
+            if affix::get_item((*affile).flagtype, &mut p) != 0 {
                 let key = key_of(prevp, p);
                 let table = if compound {
                     &(*affile).comp
                 } else {
                     &(*affile).pref
                 };
-                let hi = affix::hash_find(table, key.as_ptr(), t.removed);
-                if !affix::empty(t, hi) {
+                let hi = affix::hash_find(table, key.as_ptr(), &raw const hash_removed);
+                if !affix::empty(hi) {
                     let id = if compound {
                         (*(*hi).key.cast::<CompItem>()).new_id
                     } else {
@@ -322,7 +294,6 @@ unsafe fn id_list(
 }
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 unsafe fn aff_word(
-    h: &WordFileHost,
     spin: *mut c_void,
     word: *mut u8,
     afflist: *mut u8,
@@ -335,21 +306,19 @@ unsafe fn aff_word(
     pfxlen: i32,
 ) -> i32 {
     unsafe {
-        let a = &*h.affix;
-        let t = &*a.tree;
         let mut newword = [0u8; MAXWLEN];
         let mut retval = OK;
         let mut store_afflist = [0u8; MAXWLEN];
         let mut pfx_pfxlist = [0u8; MAXWLEN];
         let wordlen = strlen(word);
         let flagtype = (*affile).flagtype;
-        let has_compflags = !(*at::<*mut u8>(spin, a.compflags)).is_null();
-        let region = *at::<i32>(spin, h.region);
+        let has_compflags = !(*at::<*mut u8>(spin, OFF_SI_COMPFLAGS)).is_null();
+        let region = *at::<i32>(spin, OFF_SI_REGION);
 
         let mut todo = (*ht).used as i32;
         let mut hi = (*ht).array;
         while todo > 0 && retval == OK {
-            if affix::empty(t, hi) {
+            if affix::empty(hi) {
                 hi = hi.add(1);
                 continue;
             }
@@ -359,7 +328,7 @@ unsafe fn aff_word(
 
             // The affix must be allowed to combine and the word must have its flag.
             if !((condit & CONDIT_COMB == 0 || (*ah).combine != 0)
-                && affix::in_list(a, flagtype, afflist, (*ah).flag))
+                && affix::in_list(flagtype, afflist, (*ah).flag))
             {
                 continue;
             }
@@ -381,12 +350,12 @@ unsafe fn aff_word(
                             false,
                             word,
                             0,
-                            dict(h).regex,
+                            &raw const reovim_regex_boundary_host,
                         ))
                     && ((condit & CONDIT_CFIX == 0)
                         == (condit & CONDIT_AFF == 0
                             || (*e).flags.is_null()
-                            || !affix::in_list(a, flagtype, (*e).flags, (*affile).circumfix))))
+                            || !affix::in_list(flagtype, (*e).flags, (*affile).circumfix))))
                 {
                     continue;
                 }
@@ -420,7 +389,7 @@ unsafe fn aff_word(
                                 crate::value::mbyte::reovim_utf_head_off(
                                     base,
                                     p.sub(1),
-                                    chars(h).mbyte,
+                                    &raw const reovim_mbyte_host,
                                 ) as usize
                                     + 1,
                             );
@@ -440,15 +409,15 @@ unsafe fn aff_word(
                 let mut use_condit = condit | CONDIT_COMB | CONDIT_AFF;
                 if !(*e).flags.is_null() {
                     // Extra flags from the affix line.
-                    use_flags |= affix_flags(a, affile, (*e).flags);
+                    use_flags |= affix_flags(affile, (*e).flags);
                     if (*affile).needaffix != 0
-                        && affix::in_list(a, flagtype, (*e).flags, (*affile).needaffix)
+                        && affix::in_list(flagtype, (*e).flags, (*affile).needaffix)
                     {
                         need_affix = true;
                     }
                     // With CIRCUMFIX a second affix is required when this is the first one.
                     if (*affile).circumfix != 0
-                        && affix::in_list(a, flagtype, (*e).flags, (*affile).circumfix)
+                        && affix::in_list(flagtype, (*e).flags, (*affile).circumfix)
                     {
                         use_condit |= CONDIT_CFIX;
                         if condit & CONDIT_CFIX == 0 {
@@ -460,7 +429,7 @@ unsafe fn aff_word(
                         // Prefix IDs from the affix line, then the ones of the word.
                         let list = store_afflist.as_mut_ptr();
                         use_pfxlen = if (*affile).pfxpostpone != 0 {
-                            id_list(a, affile, (*e).flags, list, false)
+                            id_list(affile, (*e).flags, list, false)
                         } else {
                             0
                         };
@@ -479,7 +448,7 @@ unsafe fn aff_word(
                         // Compound flags from the affix line, then the ones of the word.
                         let comp = list.add(use_pfxlen as usize);
                         if has_compflags {
-                            id_list(a, affile, (*e).flags, comp, true);
+                            id_list(affile, (*e).flags, comp, true);
                         } else {
                             *comp = 0;
                         }
@@ -507,7 +476,7 @@ unsafe fn aff_word(
                 }
 
                 // With postponed prefixes the word must be marked as having an affix.
-                let prefroot = *at::<*mut Node>(spin, a.prefroot);
+                let prefroot = *at::<*mut Node>(spin, OFF_SI_PREFROOT);
                 if !prefroot.is_null() && !(*prefroot).sibling.is_null() {
                     use_flags |= WF_HAS_AFF;
                     // A non-combining affix drops the prefix IDs, keeps the compound IDs.
@@ -526,7 +495,7 @@ unsafe fn aff_word(
                 }
 
                 let new = newword.as_mut_ptr();
-                if store(h, spin, new, use_flags, region, use_pfxlist, need_affix) == FAIL {
+                if store(spin, new, use_flags, region, use_pfxlist, need_affix) == FAIL {
                     retval = FAIL;
                 }
 
@@ -534,7 +503,6 @@ unsafe fn aff_word(
                 if condit & CONDIT_SUF != 0
                     && !(*e).flags.is_null()
                     && aff_word(
-                        h,
                         spin,
                         new,
                         (*e).flags,
@@ -554,7 +522,6 @@ unsafe fn aff_word(
                 if !xht.is_null()
                     && (*ah).combine != 0
                     && (aff_word(
-                        h,
                         spin,
                         new,
                         afflist,
@@ -568,7 +535,6 @@ unsafe fn aff_word(
                     ) == FAIL
                         || (!(*e).flags.is_null()
                             && aff_word(
-                                h,
                                 spin,
                                 new,
                                 (*e).flags,
@@ -597,16 +563,8 @@ fn trimmed(line: &[u8; MAXLINELEN], len: usize) -> usize {
     l
 }
 #[allow(clippy::too_many_lines)]
-pub(super) unsafe fn read_dic(
-    h: &WordFileHost,
-    spin: *mut c_void,
-    fname: *const u8,
-    affile: *mut AffFile,
-) -> i32 {
+pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile) -> i32 {
     unsafe {
-        let a = &*h.affix;
-        let t = &*a.tree;
-        let allocator = (*(*(*t.read).language).dictionary).allocation;
         let mut line = [0u8; MAXLINELEN];
         let mut store_afflist = [0u8; MAXWLEN];
         let mut lnum = 1i32;
@@ -614,11 +572,11 @@ pub(super) unsafe fn read_dic(
         let mut retval = OK;
         let mut duplicate = 0i32;
         let mut last_msg_time = 0u64;
-        let ascii = *at::<i32>(spin, a.ascii) != 0;
+        let ascii = *at::<i32>(spin, OFF_SI_ASCII) != 0;
 
         let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            message(h, M_NOTOPEN, fname, 0, ptr::null(), 0);
+            message(M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
         }
         // The hashtable is only used to detect duplicated words.
@@ -626,9 +584,9 @@ pub(super) unsafe fn read_dic(
         hashtab::reovim_hash_init(ht.as_mut_ptr());
         let ht = ht.as_mut_ptr();
 
-        (h.reading_dic)(spin, fname);
+        reovim_spell_wordfile_reading_dic(spin, fname);
         // Start with a message for the first line.
-        let msg_count: *mut i32 = at(spin, t.msg_count);
+        let msg_count: *mut i32 = at(spin, OFF_SI_MSG_COUNT);
         *msg_count = 999_999;
 
         // The first line is the word count, which is not used.
@@ -640,11 +598,11 @@ pub(super) unsafe fn read_dic(
             }
         }
         if missing || !(*first).is_ascii_digit() {
-            message(h, M_NO_COUNT, fname, 0, ptr::null(), 0);
+            message(M_NO_COUNT, fname, 0, ptr::null(), 0);
         }
 
         // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-        while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*t.got_int {
+        while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !got_int {
             crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if line[0] == b'#' || line[0] == b'/' {
@@ -658,10 +616,10 @@ pub(super) unsafe fn read_dic(
 
             let pc;
             let w;
-            if (a.conv_active)(spin) {
-                pc = (a.convert)(spin, line.as_mut_ptr());
+            if reovim_spell_affix_conv_active(spin) {
+                pc = reovim_spell_affix_convert(spin, line.as_mut_ptr());
                 if pc.is_null() {
-                    message(h, M_DIC_CONVERSION, fname, lnum, line.as_ptr(), 0);
+                    message(M_DIC_CONVERSION, fname, lnum, line.as_ptr(), 0);
                     continue;
                 }
                 w = pc;
@@ -669,7 +627,7 @@ pub(super) unsafe fn read_dic(
                 pc = ptr::null_mut();
                 w = line.as_mut_ptr();
             }
-            let free_pc = || allocation_free(pc, allocator);
+            let free_pc = || allocation_free(pc);
 
             // Truncate the word at the "/", set "afflist" to what follows. "\/" and "\\"
             // stand for the second character.
@@ -695,17 +653,18 @@ pub(super) unsafe fn read_dic(
 
             // This takes time, print a message every 10000 words, but not more often than
             // once per second.
-            if *at::<i32>(spin, t.verbose_flag) != 0 && *msg_count > 10000 {
+            if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 && *msg_count > 10000 {
                 *msg_count = 0;
                 if crate::os_time::reovim_os_time() > last_msg_time {
                     last_msg_time = crate::os_time::reovim_os_time();
-                    let count = *at::<i32>(spin, t.foldwcount) + *at::<i32>(spin, t.keepwcount);
-                    (h.progress)(lnum, count, w);
+                    let count =
+                        *at::<i32>(spin, OFF_SI_FOLDWCOUNT) + *at::<i32>(spin, OFF_SI_KEEPWCOUNT);
+                    reovim_spell_wordfile_progress(lnum, count, w);
                 }
             }
 
             // Store the word in the hashtable to be able to find duplicates.
-            let dw = affix::save(t, spin, w);
+            let dw = affix::save(spin, w);
             let hash = crate::reovim_hash_hash(dw);
             let hi = hashtab::reovim_hash_lookup(
                 (*ht).array,
@@ -713,15 +672,15 @@ pub(super) unsafe fn read_dic(
                 dw,
                 strlen(dw),
                 hash,
-                t.removed,
+                &raw const hash_removed,
             );
-            if affix::empty(t, hi) {
-                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash, dict(h).hashes);
+            if affix::empty(hi) {
+                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash, &raw const reovim_hash_host);
             } else {
-                if *t.verbose > 0 {
-                    message(h, M_DUPLICATE, fname, lnum, dw, 0);
+                if p_verbose > 0 {
+                    message(M_DUPLICATE, fname, lnum, dw, 0);
                 } else if duplicate == 0 {
-                    message(h, M_FIRST_DUPLICATE, fname, lnum, dw, 0);
+                    message(M_FIRST_DUPLICATE, fname, lnum, dw, 0);
                 }
                 duplicate += 1;
             }
@@ -733,24 +692,24 @@ pub(super) unsafe fn read_dic(
             let list = store_afflist.as_mut_ptr();
             if !afflist.is_null() {
                 // Extract flags from the affix list.
-                flags |= affix_flags(a, affile, afflist);
+                flags |= affix_flags(affile, afflist);
                 if (*affile).needaffix != 0
-                    && affix::in_list(a, (*affile).flagtype, afflist, (*affile).needaffix)
+                    && affix::in_list((*affile).flagtype, afflist, (*affile).needaffix)
                 {
                     need_affix = true;
                 }
                 // The affix list holds the postponed prefix IDs, then the compound IDs.
                 if (*affile).pfxpostpone != 0 {
-                    pfxlen = id_list(a, affile, afflist, list, false);
+                    pfxlen = id_list(affile, afflist, list, false);
                 }
-                if !(*at::<*mut u8>(spin, a.compflags)).is_null() {
-                    id_list(a, affile, afflist, list.add(pfxlen as usize), true);
+                if !(*at::<*mut u8>(spin, OFF_SI_COMPFLAGS)).is_null() {
+                    id_list(affile, afflist, list.add(pfxlen as usize), true);
                 }
             }
 
             // Add the word to the word tree(s).
-            let region = *at::<i32>(spin, h.region);
-            if store(h, spin, dw, flags, region, list, need_affix) == FAIL {
+            let region = *at::<i32>(spin, OFF_SI_REGION);
+            if store(spin, dw, flags, region, list, need_affix) == FAIL {
                 retval = FAIL;
             }
 
@@ -760,14 +719,13 @@ pub(super) unsafe fn read_dic(
                 // Find all matching suffixes and add the resulting words, with the matching
                 // prefixes combined.
                 if aff_word(
-                    h, spin, dw, afflist, affile, suff, pref, CONDIT_SUF, flags, list, pfxlen,
+                    spin, dw, afflist, affile, suff, pref, CONDIT_SUF, flags, list, pfxlen,
                 ) == FAIL
                 {
                     retval = FAIL;
                 }
                 // Find all matching prefixes and add the resulting words.
                 if aff_word(
-                    h,
                     spin,
                     dw,
                     afflist,
@@ -787,46 +745,43 @@ pub(super) unsafe fn read_dic(
         }
 
         if duplicate > 0 {
-            message(h, M_DUPLICATE_TOTAL, fname, 0, ptr::null(), duplicate);
+            message(M_DUPLICATE_TOTAL, fname, 0, ptr::null(), duplicate);
         }
         if ascii && non_ascii > 0 {
-            message(h, M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
+            message(M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
         }
-        hashtab::reovim_hash_clear(ht, dict(h).hashes);
+        hashtab::reovim_hash_clear(ht, &raw const reovim_hash_host);
         super::file_read::close_file(fd);
         retval
     }
 }
-unsafe fn allocation_free(p: *mut u8, allocator: *const crate::allocation::AllocationHost) {
-    unsafe { crate::allocation::reovim_xfree(p.cast(), allocator) }
+unsafe fn allocation_free(p: *mut u8) {
+    unsafe { crate::allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
 }
 unsafe fn starts(s: *const u8, prefix: &[u8]) -> bool {
     unsafe { prefix.iter().enumerate().all(|(i, c)| *s.add(i) == *c) }
 }
 #[allow(clippy::too_many_lines)]
-pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *const u8) -> i32 {
+pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
     unsafe {
-        let a = &*h.affix;
-        let t = &*a.tree;
-        let allocator = (*(*(*t.read).language).dictionary).allocation;
         let mut lnum = 0i32;
         let mut rline = [0u8; MAXLINELEN];
         let mut pc: *mut u8 = ptr::null_mut();
         let mut retval = OK;
         let mut did_word = false;
         let mut non_ascii = 0i32;
-        let ascii = *at::<i32>(spin, a.ascii) != 0;
-        let region: *mut i32 = at(spin, h.region);
-        let region_count: *mut i32 = at(spin, h.region_count);
+        let ascii = *at::<i32>(spin, OFF_SI_ASCII) != 0;
+        let region: *mut i32 = at(spin, OFF_SI_REGION);
+        let region_count: *mut i32 = at(spin, OFF_SI_REGION_COUNT);
 
         let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            message(h, M_NOTOPEN, fname, 0, ptr::null(), 0);
+            message(M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
         }
-        (h.reading_words)(spin, fname);
+        reovim_spell_wordfile_reading_words(spin, fname);
 
-        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*t.got_int {
+        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !got_int {
             crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if rline[0] == b'#' {
@@ -839,12 +794,12 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
             rline[l] = 0;
 
             // Convert from "/encoding={encoding}" to 'encoding' when needed.
-            allocation_free(pc, allocator);
+            allocation_free(pc);
             let mut line;
-            if (a.conv_active)(spin) {
-                pc = (a.convert)(spin, rline.as_mut_ptr());
+            if reovim_spell_affix_conv_active(spin) {
+                pc = reovim_spell_affix_convert(spin, rline.as_mut_ptr());
                 if pc.is_null() {
-                    message(h, M_WORD_CONVERSION, fname, lnum, rline.as_ptr(), 0);
+                    message(M_WORD_CONVERSION, fname, lnum, rline.as_ptr(), 0);
                     continue;
                 }
                 line = pc;
@@ -856,40 +811,43 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
             if *line == b'/' {
                 line = line.add(1);
                 if starts(line, b"encoding=") {
-                    if (a.conv_active)(spin) {
-                        message(h, M_ENCODING_DUPLICATE, fname, lnum, line.sub(1), 0);
+                    if reovim_spell_affix_conv_active(spin) {
+                        message(M_ENCODING_DUPLICATE, fname, lnum, line.sub(1), 0);
                     } else if did_word {
-                        message(h, M_ENCODING_LATE, fname, lnum, line.sub(1), 0);
+                        message(M_ENCODING_LATE, fname, lnum, line.sub(1), 0);
                     } else {
                         // Set up conversion from the file's encoding to 'encoding'.
                         line = line.add(9);
-                        let enc = crate::value::mbyte::reovim_enc_canonize(line, chars(h).mbyte);
-                        if !ascii && (a.conv_setup_failed)(spin, enc) {
-                            message(h, M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
+                        let enc = crate::value::mbyte::reovim_enc_canonize(
+                            line,
+                            &raw const reovim_mbyte_host,
+                        );
+                        if !ascii && reovim_spell_affix_conv_setup_failed(spin, enc) {
+                            message(M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
                         }
-                        allocation_free(enc, allocator);
-                        (a.conv_fail)(spin);
+                        allocation_free(enc);
+                        reovim_spell_affix_conv_fail(spin);
                     }
                     continue;
                 }
                 if starts(line, b"regions=") {
                     if *region_count > 1 {
-                        message(h, M_REGIONS_DUPLICATE, fname, lnum, line, 0);
+                        message(M_REGIONS_DUPLICATE, fname, lnum, line, 0);
                     } else {
                         line = line.add(8);
                         let len = strlen(line);
                         if len > MAXREGIONS * 2 {
-                            message(h, M_REGIONS_TOO_MANY, fname, lnum, line, 0);
+                            message(M_REGIONS_TOO_MANY, fname, lnum, line, 0);
                         } else {
                             *region_count = len as i32 / 2;
-                            ptr::copy_nonoverlapping(line, at(spin, h.region_name), len + 1);
+                            ptr::copy_nonoverlapping(line, at(spin, OFF_SI_REGION_NAME), len + 1);
                             // Adjust the mask for a word valid in all regions.
                             *region = (1 << *region_count) - 1;
                         }
                     }
                     continue;
                 }
-                message(h, M_SLASH_IGNORED, fname, lnum, line.sub(1), 0);
+                message(M_SLASH_IGNORED, fname, lnum, line.sub(1), 0);
                 continue;
             }
 
@@ -916,12 +874,12 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
                         flags |= WF_REGION;
                         let nr = i32::from(*p - b'0');
                         if nr == 0 || nr > *region_count {
-                            message(h, M_REGION_NUMBER, fname, lnum, p, 0);
+                            message(M_REGION_NUMBER, fname, lnum, p, 0);
                             break;
                         }
                         regionmask |= 1 << (nr - 1);
                     } else {
-                        message(h, M_FLAGS, fname, lnum, p, 0);
+                        message(M_FLAGS, fname, lnum, p, 0);
                         break;
                     }
                     p = p.add(1);
@@ -935,40 +893,38 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
             }
 
             // Normal word: store it.
-            if store(h, spin, line, flags, regionmask, ptr::null(), false) == FAIL {
+            if store(spin, line, flags, regionmask, ptr::null(), false) == FAIL {
                 retval = FAIL;
                 break;
             }
             did_word = true;
         }
 
-        allocation_free(pc, allocator);
+        allocation_free(pc);
         super::file_read::close_file(fd);
         if ascii && non_ascii > 0 {
-            (h.ignored)(spin, non_ascii);
+            reovim_spell_wordfile_ignored(spin, non_ascii);
         }
         retval
     }
 }
 
 /// # Safety
-/// Arguments and Host satisfy the pinned Native dictionary reader contract.
+/// Arguments satisfy the pinned Native dictionary reader contract.
 pub unsafe extern "C-unwind" fn reovim_spell_wordfile_read_dic(
     spin: *mut c_void,
     fname: *const u8,
     affile: *mut AffFile,
-    host: *const WordFileHost,
 ) -> i32 {
-    unsafe { read_dic(&*host, spin, fname, affile) }
+    unsafe { read_dic(spin, fname, affile) }
 }
 /// # Safety
 /// `affile` is a live affix record and `afflist` a NUL-terminated flag list.
 pub unsafe extern "C" fn reovim_spell_wordfile_affix_flags(
     affile: *mut AffFile,
     afflist: *mut u8,
-    host: *const WordFileHost,
 ) -> i32 {
-    unsafe { affix_flags(&*(*host).affix, affile, afflist) }
+    unsafe { affix_flags(affile, afflist) }
 }
 /// # Safety
 /// `store_afflist` has room for every ID in `afflist` plus a NUL.
@@ -976,9 +932,8 @@ pub unsafe extern "C" fn reovim_spell_wordfile_pfxlist(
     affile: *mut AffFile,
     afflist: *mut u8,
     store_afflist: *mut u8,
-    host: *const WordFileHost,
 ) -> i32 {
-    unsafe { id_list(&*(*host).affix, affile, afflist, store_afflist, false) }
+    unsafe { id_list(affile, afflist, store_afflist, false) }
 }
 /// # Safety
 /// `store_afflist` has room for every ID in `afflist` plus a NUL.
@@ -986,14 +941,13 @@ pub unsafe extern "C" fn reovim_spell_wordfile_compflags(
     affile: *mut AffFile,
     afflist: *mut u8,
     store_afflist: *mut u8,
-    host: *const WordFileHost,
 ) {
     unsafe {
-        id_list(&*(*host).affix, affile, afflist, store_afflist, true);
+        id_list(affile, afflist, store_afflist, true);
     }
 }
 /// # Safety
-/// Arguments and Host satisfy the pinned Native dictionary reader contract.
+/// Arguments satisfy the pinned Native dictionary reader contract.
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C-unwind" fn reovim_spell_wordfile_aff_word(
     spin: *mut c_void,
@@ -1006,20 +960,18 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordfile_aff_word(
     flags: i32,
     pfxlist: *mut u8,
     pfxlen: i32,
-    host: *const WordFileHost,
 ) -> i32 {
     unsafe {
         aff_word(
-            &*host, spin, word, afflist, affile, ht, xht, condit, flags, pfxlist, pfxlen,
+            spin, word, afflist, affile, ht, xht, condit, flags, pfxlist, pfxlen,
         )
     }
 }
 /// # Safety
-/// Arguments and Host satisfy the pinned Native word-list reader contract.
+/// Arguments satisfy the pinned Native word-list reader contract.
 pub unsafe extern "C-unwind" fn reovim_spell_wordfile_read_words(
     spin: *mut c_void,
     fname: *const u8,
-    host: *const WordFileHost,
 ) -> i32 {
-    unsafe { read_words(&*host, spin, fname) }
+    unsafe { read_words(spin, fname) }
 }

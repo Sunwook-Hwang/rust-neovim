@@ -1,52 +1,50 @@
 //! Window/history lookup and entry line adjustment reuse canonical Quickfix owners.
-use super::{
-    Stack,
-    control::ControlHost,
-    lifecycle::{self, LifecycleHost},
-    properties,
-};
+use super::{Stack, lifecycle, properties, retired};
 use crate::value::window;
 use core::{ffi::c_void, ptr};
-unsafe fn owner(h: &ControlHost) -> &super::Host {
-    unsafe { &*(*(*h.flow).parser).ownership }
-}
+const WINDOW_HISTORY: usize = 1000;
+const BUFFER_ENTRY: usize = 10168;
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-unsafe fn sync_parent(h: &ControlHost, w: *mut c_void) {
+unsafe fn sync_parent(w: *mut c_void) {
     unsafe {
-        let p = properties::reovim_qf_find_file_window(*field(w, owner(h).window_reference), h);
+        let p = properties::reovim_qf_find_file_window(*field(
+            w,
+            retired::reovim_quickfix_host.window_reference,
+        ));
         if !p.is_null() {
-            *field::<i64>(p, h.window_history) = *field(w, h.window_history)
+            *field::<i64>(p, WINDOW_HISTORY) = *field(w, WINDOW_HISTORY)
         }
     }
 }
-unsafe fn sync_reference(h: &ControlHost, p: *mut c_void) {
+unsafe fn sync_reference(p: *mut c_void) {
     unsafe {
-        let s = *field::<*mut Stack>(p, owner(h).window_list);
+        let owner = &retired::reovim_quickfix_host;
+        let s = *field::<*mut Stack>(p, owner.window_list);
         if s.is_null() {
             return;
         }
-        let windows = &*(*h.flow).windows;
+        let windows = &retired::reovim_window_host;
         let mut w = *windows.first_win;
         while !w.is_null() {
-            if *field::<*mut Stack>(w, owner(h).window_reference) == s
+            if *field::<*mut Stack>(w, owner.window_reference) == s
                 && crate::storage::buffer::reovim_buffer_type(
                     *field(w, windows.win_buffer),
                     2,
-                    (*h.flow).buffer,
+                    &raw const retired::reovim_storage_buffer_host,
                 )
             {
-                *field::<i64>(w, h.window_history) = *field(p, h.window_history);
+                *field::<i64>(w, WINDOW_HISTORY) = *field(p, WINDOW_HISTORY);
                 return;
             }
             w = *field(w, windows.win_next)
         }
     }
 }
-unsafe fn find_buffer(h: &ControlHost, s: *mut Stack) -> *mut c_void {
+unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
     unsafe {
-        let windows = &*(*h.flow).windows;
+        let windows = &retired::reovim_window_host;
         if (*s).buffer != 0 {
             let b = window::reovim_buflist_findnr((*s).buffer, windows);
             if !b.is_null() {
@@ -62,7 +60,7 @@ unsafe fn find_buffer(h: &ControlHost, s: *mut Stack) -> *mut c_void {
                 *field(tab, windows.tab_first)
             };
             while !w.is_null() {
-                if properties::reovim_qf_is_window(w, s, h) != 0 {
+                if properties::reovim_qf_is_window(w, s) != 0 {
                     return *field(w, windows.win_buffer);
                 }
                 w = *field(w, windows.win_next)
@@ -72,30 +70,32 @@ unsafe fn find_buffer(h: &ControlHost, s: *mut Stack) -> *mut c_void {
         ptr::null_mut()
     }
 }
-unsafe fn current(h: &ControlHost, w: *mut c_void) -> i32 {
+unsafe fn current(w: *mut c_void) -> i32 {
     unsafe {
-        let mut s = *owner(h).global;
+        let owner = &retired::reovim_quickfix_host;
+        let mut s = *owner.global;
         assert!(!s.is_null());
-        if properties::ll_window(h, w) {
-            s = *field(w, owner(h).window_reference)
+        if properties::ll_window(w) {
+            s = *field(w, owner.window_reference)
         }
         (*(*s).lists.add((*s).current as usize)).index
     }
 }
-unsafe fn valid(h: &ControlHost, w: *mut c_void, id: u32) -> bool {
+unsafe fn valid(w: *mut c_void, id: u32) -> bool {
     unsafe {
-        let mut s = *owner(h).global;
+        let owner = &retired::reovim_quickfix_host;
+        let mut s = *owner.global;
         if !w.is_null() {
-            let windows = &*(*h.flow).windows;
+            let windows = &retired::reovim_window_host;
             if !window::reovim_tabpage_win_valid(*windows.current_tab, w, windows) {
                 return false;
             }
             s = *field(
                 w,
-                if properties::ll_window(h, w) {
-                    owner(h).window_reference
+                if properties::ll_window(w) {
+                    owner.window_reference
                 } else {
-                    owner(h).window_list
+                    owner.window_list
                 },
             );
         }
@@ -106,7 +106,6 @@ unsafe fn valid(h: &ControlHost, w: *mut c_void, id: u32) -> bool {
     }
 }
 unsafe fn adjust(
-    h: &ControlHost,
     b: *mut c_void,
     w: *mut c_void,
     first: i32,
@@ -115,12 +114,11 @@ unsafe fn adjust(
     after: i32,
 ) -> bool {
     unsafe {
-        let o = owner(h);
-        let f = &*h.flow;
+        let o = &retired::reovim_quickfix_host;
         let mut s = *o.global;
         assert!(!s.is_null());
         let flag = if w.is_null() { 1 } else { 2 };
-        if *field::<i32>(b, f.buffer_entry) & flag == 0 {
+        if *field::<i32>(b, BUFFER_ENTRY) & flag == 0 {
             return false;
         }
         if !w.is_null() {
@@ -136,8 +134,8 @@ unsafe fn adjust(
             if l.count > 0 {
                 let mut e = l.first;
                 let mut n = 1;
-                while !*h.interrupted && n <= l.count && !e.is_null() {
-                    if (*e).buffer == *field::<i32>(b, (*f.windows).buf_number) {
+                while !retired::got_int && n <= l.count && !e.is_null() {
+                    if (*e).buffer == *field::<i32>(b, retired::reovim_window_host.buf_number) {
                         found = true;
                         if (*e).line >= first && (*e).line <= last {
                             if amount == i32::MAX {
@@ -161,7 +159,7 @@ unsafe fn adjust(
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Live Native window/buffer fields and Quickfix chains satisfy the original contracts.
-pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
 };}
 export!(reovim_qf_sync_parent,sync_parent,(w:*mut c_void)->());
 export!(reovim_qf_sync_reference,sync_reference,(w:*mut c_void)->());
@@ -171,19 +169,14 @@ export!(reovim_qf_valid_id,valid,(w:*mut c_void,id:u32)->bool);
 export!(reovim_qf_adjust,adjust,(b:*mut c_void,w:*mut c_void,first:i32,last:i32,amount:i32,after:i32)->bool);
 /// # Safety
 /// Window and history stack are live and retain the original allocation/update services.
-pub unsafe extern "C" fn reovim_qf_resize_location(
-    w: *mut c_void,
-    n: i32,
-    h: *const LifecycleHost,
-) {
+pub unsafe extern "C" fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
     unsafe {
-        let c = &*(*(*h).setters).control;
-        if properties::ll_window(c, w) {
-            sync_parent(c, w)
+        if properties::ll_window(w) {
+            sync_parent(w)
         } else {
-            sync_reference(c, w)
+            sync_reference(w)
         }
-        let s = lifecycle::reovim_qf_location(w, h);
-        super::reovim_qf_resize(s, n, owner(c));
+        let s = lifecycle::reovim_qf_location(w);
+        super::reovim_qf_resize(s, n, &raw const retired::reovim_quickfix_host);
     }
 }

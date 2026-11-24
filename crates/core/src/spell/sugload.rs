@@ -1,6 +1,8 @@
 //! Loader of the suggestion (.sug) files that go with the languages of the current window.
+use super::characters::OFF_B_LANGP;
 use super::models::Slang;
-use super::sugtable::{self, SugTableHost};
+use super::retired::{curwin, reovim_spell_sugtable_append};
+use super::sugtable;
 use core::{ffi::c_void, ptr};
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
@@ -11,17 +13,13 @@ const M_NEWER: i32 = 3;
 const M_MISMATCH: i32 = 4;
 const M_READ_ERROR: i32 = 5;
 
-#[repr(C)]
-pub struct SugLoadHost {
-    pub table: *const SugTableHost,
-}
 unsafe extern "C" {
     fn getc(fd: *mut c_void) -> i32;
     fn fclose(fd: *mut c_void) -> i32;
     fn strrchr(s: *const u8, c: i32) -> *mut u8;
 }
 /// Read one .sug file into `slang`; returns the message kind of the failure, if any.
-unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i32> {
+unsafe fn read(slang: *mut Slang, fd: *mut c_void) -> Option<i32> {
     unsafe {
         // <SUGHEADER>: <fileID> <versionnr> <timestamp>
         let mut magic = [0u8; 6];
@@ -42,8 +40,6 @@ unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i3
             return Some(M_MISMATCH);
         }
         // <SUGWORDTREE>: <wordtree>
-        let read_host = (*(*(*h.table).affix).tree).read;
-        let dict = (*(*read_host).language).dictionary;
         if super::file_read::reovim_spell_file_tree(
             fd,
             &mut (*slang).sl_sbyts,
@@ -51,14 +47,13 @@ unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i3
             &mut (*slang).sl_sidxs,
             false,
             0,
-            read_host,
         ) != 0
         {
             return Some(M_READ_ERROR);
         }
         // <SUGTABLE>: <sugwcount> <sugline> ...
         // The table is kept in a buffer without a swap file: it is rarely used and large.
-        (*slang).sl_sugbuf = super::dictionary::reovim_spell_dictionary_open(dict);
+        (*slang).sl_sugbuf = super::dictionary::reovim_spell_dictionary_open();
         let wcount = super::file_read::get4c(fd);
         if wcount < 0 {
             return Some(M_READ_ERROR);
@@ -77,7 +72,7 @@ unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i3
                     break;
                 }
             }
-            if ((*h.table).append)(
+            if reovim_spell_sugtable_append(
                 (*slang).sl_sugbuf,
                 wordnr,
                 line.as_mut_ptr(),
@@ -87,30 +82,17 @@ unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i3
             }
         }
         // Count the words in the trees, needed to turn a word number into a word.
-        let table = &*h.table;
-        sugtable::count_words(
-            table,
-            (*slang).sl_fbyts,
-            (*slang).sl_fbyts_len,
-            (*slang).sl_fidxs,
-        );
-        sugtable::count_words(
-            table,
-            (*slang).sl_sbyts,
-            (*slang).sl_sbyts_len,
-            (*slang).sl_sidxs,
-        );
+        sugtable::count_words((*slang).sl_fbyts, (*slang).sl_fbyts_len, (*slang).sl_fidxs);
+        sugtable::count_words((*slang).sl_sbyts, (*slang).sl_sbyts_len, (*slang).sl_sidxs);
         None
     }
 }
-unsafe fn load(h: &SugLoadHost) {
+unsafe fn load() {
     unsafe {
-        let dict = (*(*(*(*(*h.table).affix).tree).read).language).dictionary;
-        let chars = &*(*dict).characters;
-        let syn = super::characters::syntax(chars, *chars.window);
+        let syn = super::characters::syntax(curwin);
         let langp = &*syn
             .cast::<u8>()
-            .add(chars.offsets[3])
+            .add(OFF_B_LANGP)
             .cast::<crate::garray::GArray>();
         // Do this for all languages that support sound folding.
         for lpi in 0..langp.len {
@@ -134,7 +116,7 @@ unsafe fn load(h: &SugLoadHost) {
             ptr::copy_nonoverlapping(c".sug".as_ptr().cast(), dotp, 5);
             let fd = crate::filesystem::reovim_os_fopen((*slang).sl_fname, c"r".as_ptr().cast());
             if !fd.is_null() {
-                if let Some(kind) = read(h, slang, fd) {
+                if let Some(kind) = read(slang, fd) {
                     let fmt = match kind {
                         M_NOT_SUG => c"E778: This does not look like a .sug file: %s",
                         M_OLD => c"E779: Old .sug file, needs to be updated: %s",
@@ -147,7 +129,7 @@ unsafe fn load(h: &SugLoadHost) {
                         &[crate::message::FormatArg::Str((*slang).sl_fname)],
                     );
                     if kind == M_READ_ERROR {
-                        super::dictionary::reovim_spell_dictionary_suggestion_clear(slang, dict);
+                        super::dictionary::reovim_spell_dictionary_suggestion_clear(slang);
                     }
                 }
                 fclose(fd);
@@ -157,7 +139,7 @@ unsafe fn load(h: &SugLoadHost) {
     }
 }
 /// # Safety
-/// Host is the Native suggestion loader Host.
-pub unsafe extern "C-unwind" fn reovim_spell_sugload_files(host: *const SugLoadHost) {
-    unsafe { load(&*host) }
+/// Current window and loaded languages satisfy the suggestion loader contract.
+pub unsafe extern "C-unwind" fn reovim_spell_sugload_files() {
+    unsafe { load() }
 }

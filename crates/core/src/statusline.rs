@@ -69,7 +69,7 @@ pub struct StatusHost {
     pub redraw_forbidden: *mut bool,
     pub typed_key: *mut bool,
     pub message_error_count: *const i32,
-    pub lines: *const crate::drawline::LineHost,
+    pub lines: *const crate::drawline::LineDeps,
     pub buffer_fullname: usize,
     pub invalid_option: i32,
     pub quickfix_name: unsafe extern "C" fn(bool) -> *mut u8,
@@ -2044,13 +2044,12 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 ptr::null_mut(),
                 (*column).fold_columns.as_mut_ptr(),
                 folds.as_mut_ptr(),
-                h.lines,
             );
             (*items.add(*current as usize)).minimum =
                 -if crate::drawline::reovim_use_cursor_line_highlight(win, *line_number, h.lines) {
-                    (*h.lines).cursor_fold_highlight
+                    crate::drawline::CURSOR_FOLD_HIGHLIGHT
                 } else {
-                    (*h.lines).fold_highlight
+                    crate::drawline::FOLD_HIGHLIGHT
                 };
             let mut length = 0;
             for index in 0..fold_width {

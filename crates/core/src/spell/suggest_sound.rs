@@ -3,9 +3,10 @@
 use super::characters;
 use super::models::Slang;
 use super::phonetic;
-use super::suggest_list::{self, ListHost, SugInfo};
+use super::retired::{reovim_hash_host, reovim_memline_host, reovim_message_core_host, sps_flags};
+use super::suggest_list::{self, SugInfo};
 use super::suggest_score;
-use super::suggest_walk::{self, WalkHost};
+use super::suggest_walk;
 use crate::allocation;
 use crate::hashtab::{self, HashItem};
 use crate::message;
@@ -36,23 +37,16 @@ pub struct LangP {
     pub replang: *mut Slang,
     pub region: i32,
 }
-#[repr(C)]
-pub struct SoundHost {
-    pub list: *const ListHost,
-    pub walk: *const WalkHost,
-    pub sps_flags: *const i32,
-    pub profiled: bool,
-}
 /// Whether `slang` has sound folding and a loaded sound-folded word tree.
 unsafe fn has_sound_tree(slang: *const Slang) -> bool {
     unsafe { (*slang).sl_sal.len > 0 && !(*slang).sl_sbyts.is_null() }
 }
 /// Prepare for calling `try_soundalike`.
-pub(super) unsafe fn prep(h: &SoundHost) {
+pub(super) unsafe fn prep() {
     unsafe {
         // Do this for all languages that support sound folding and for which a .sug file has
         // been loaded: prepare the hashtable used by add_sound_suggest().
-        let langs = suggest_list::win_langs(&*h.list);
+        let langs = suggest_list::win_langs();
         for lpi in 0..(*langs).len {
             let slang = (*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
             if has_sound_tree(slang) {
@@ -62,11 +56,9 @@ pub(super) unsafe fn prep(h: &SoundHost) {
     }
 }
 /// Find suggestions by comparing the word in a sound-a-like form.
-pub(super) unsafe fn try_soundalike(h: &SoundHost, su: *mut SugInfo) {
+pub(super) unsafe fn try_soundalike(su: *mut SugInfo) {
     unsafe {
-        let list = &*h.list;
-        let dict = suggest_list::dict(list);
-        let langs = suggest_list::win_langs(list);
+        let langs = suggest_list::win_langs();
         let mut salword = [0u8; MAXWLEN];
         for lpi in 0..(*langs).len {
             let lp = (*langs).data.cast::<LangP>().add(lpi as usize);
@@ -78,20 +70,18 @@ pub(super) unsafe fn try_soundalike(h: &SoundHost, su: *mut SugInfo) {
                     (*su).fbadword.as_mut_ptr(),
                     true,
                     salword.as_mut_ptr(),
-                    dict,
                 );
                 // try all kinds of inserts/deletes/swaps/etc.
-                suggest_walk::walk(h.walk, su, lp, salword.as_mut_ptr(), true, h.profiled);
+                suggest_walk::walk(su, lp, salword.as_mut_ptr(), true, false);
             }
         }
     }
 }
 /// Finish up after calling `try_soundalike`.
-pub(super) unsafe fn finish(h: &SoundHost) {
+pub(super) unsafe fn finish() {
     unsafe {
-        let list = &*h.list;
-        let hashes = suggest_list::dict(list).hashes;
-        let langs = suggest_list::win_langs(list);
+        let hashes = &raw const reovim_hash_host;
+        let langs = suggest_list::win_langs();
         for lpi in 0..(*langs).len {
             let slang = (*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
             if has_sound_tree(slang) {
@@ -100,7 +90,7 @@ pub(super) unsafe fn finish(h: &SoundHost) {
                 let mut todo = (*table).used as i32;
                 let mut hi = (*table).array;
                 while todo > 0 {
-                    if !(*hi).key.is_null() && (*hi).key != (*hashes).removed {
+                    if !(*hi).key.is_null() && (*hi).key != reovim_hash_host.removed {
                         allocation::xfree((*hi).key.cast_mut().sub(SFT_WORD).cast());
                         todo -= 1;
                     }
@@ -180,12 +170,7 @@ unsafe fn soundfold_find(slang: *const Slang, word: *const u8) -> i32 {
 }
 /// Find the keep-case word that matches case-folded `fword`; `kword` becomes empty when
 /// there is none.
-pub(super) unsafe fn find_keepcap_word(
-    h: &SoundHost,
-    slang: *const Slang,
-    fword: *const u8,
-    kword: *mut u8,
-) {
+pub(super) unsafe fn find_keepcap_word(slang: *const Slang, fword: *const u8, kword: *mut u8) {
     unsafe {
         let mut uword = [0u8; MAXWLEN]; // "fword" in upper-case
         let mut arridx = [0usize; MAXWLEN];
@@ -201,12 +186,8 @@ pub(super) unsafe fn find_keepcap_word(
             return;
         }
         // Make an all-cap version of "fword".
-        let chars = suggest_list::dict(&*h.list).characters;
-        characters::reovim_spell_allcap(fword, uword.as_mut_ptr(), chars);
+        characters::reovim_spell_allcap(fword, uword.as_mut_ptr());
 
-        // Each character needs to be tried both case-folded and upper-case. All this gets
-        // very complicated if we keep in mind that changing case may change the byte length
-        // of a multi-byte character...
         let mut depth = 0isize;
         while depth >= 0 {
             let d = depth as usize;
@@ -226,8 +207,6 @@ pub(super) unsafe fn find_keepcap_word(
                     depth -= 1;
                     continue;
                 }
-                // round[depth] == 1: Try using the folded-case character.
-                // round[depth] == 2: Try using the upper-case character.
                 let flen = utf8::reovim_utf_ptr2len(fword.add(fwordidx[d])) as usize;
                 let ulen = utf8::reovim_utf_ptr2len(uword.as_ptr().add(uwordidx[d])) as usize;
                 let (mut p, len) = if round[d] == 1 {
@@ -269,7 +248,6 @@ pub(super) unsafe fn find_keepcap_word(
                 }
                 if l == 0 {
                     // Found the matching char. Copy it to "kword" and go a level deeper.
-                    // strncpy: stop at a NUL and pad with NULs.
                     let dst = kword.add(kwordlen[d]);
                     let mut ended = false;
                     for i in 0..len {
@@ -293,25 +271,16 @@ pub(super) unsafe fn find_keepcap_word(
 /// A sound-a-like word was found in the trie: find all the original words that fold to it
 /// and add them as suggestions.
 pub(super) unsafe fn add_sound_suggest(
-    h: &SoundHost,
     su: *mut SugInfo,
     goodword: *mut u8,
     score: i32,
     lp: *mut LangP,
 ) {
     unsafe {
-        let list = &*h.list;
-        let sc = &*list.score;
-        let nav = suggest_list::nav(list);
-        let dict = suggest_list::dict(list);
-        let hashes = dict.hashes;
+        let hashes = &raw const reovim_hash_host;
         let slang = (*lp).slang;
         let mut theword = [0u8; MAXWLEN];
 
-        // It's very well possible that the same soundfold word is found several times with
-        // different scores. Since the following is quite slow only do the words that have a
-        // better score than we had before. Use a hashtable to remember the words that have
-        // been done.
         let table = ptr::addr_of_mut!((*slang).sl_sounddone);
         let hash = crate::reovim_hash_hash(goodword);
         let goodword_len = CStr::from_ptr(goodword.cast()).count_bytes();
@@ -323,7 +292,7 @@ pub(super) unsafe fn add_sound_suggest(
             hash,
             hashes,
         );
-        if (*hi).key.is_null() || (*hi).key == (*hashes).removed {
+        if (*hi).key.is_null() || (*hi).key == reovim_hash_host.removed {
             let sft = allocation::xmalloc(SFT_WORD + goodword_len + 1).cast::<u8>();
             sft.cast::<i16>().write(score as i16);
             ptr::copy_nonoverlapping(goodword, sft.add(SFT_WORD), goodword_len + 1);
@@ -339,13 +308,19 @@ pub(super) unsafe fn add_sound_suggest(
         // Find the word nr in the soundfold tree.
         let sfwordnr = soundfold_find(slang, goodword);
         if sfwordnr < 0 {
-            let messages = (*(*(*nav.input).buffers).input).messages;
-            message::reovim_internal_error(c"add_sound_suggest()".as_ptr().cast(), messages);
+            message::reovim_internal_error(
+                c"add_sound_suggest()".as_ptr().cast(),
+                &raw const reovim_message_core_host,
+            );
             return;
         }
 
         // Go over the list of good words that produce this soundfold word.
-        let mut nrline = memline::reovim_ml_get_buf((*slang).sl_sugbuf, sfwordnr + 1, nav.lines);
+        let mut nrline = memline::reovim_ml_get_buf(
+            (*slang).sl_sugbuf,
+            sfwordnr + 1,
+            &raw const reovim_memline_host,
+        );
         let mut orgnr = 0;
         while *nrline != 0 {
             // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.
@@ -404,7 +379,7 @@ pub(super) unsafe fn add_sound_suggest(
                 }
                 let p: *const u8 = if flags & WF_KEEPCAP != 0 {
                     // Must find the word in the keep-case tree.
-                    find_keepcap_word(h, slang, theword.as_ptr(), cword.as_mut_ptr());
+                    find_keepcap_word(slang, theword.as_ptr(), cword.as_mut_ptr());
                     cword.as_ptr()
                 } else {
                     flags |= (*su).badflags;
@@ -414,7 +389,6 @@ pub(super) unsafe fn add_sound_suggest(
                             theword.as_mut_ptr(),
                             cword.as_mut_ptr(),
                             flags,
-                            dict.characters,
                         );
                         cword.as_ptr()
                     } else {
@@ -423,11 +397,10 @@ pub(super) unsafe fn add_sound_suggest(
                 };
 
                 // Add the suggestion.
-                if *h.sps_flags & SPS_DOUBLE != 0 {
+                if sps_flags & SPS_DOUBLE != 0 {
                     // Add the suggestion if the score isn't too bad.
                     if score <= (*su).maxscore {
                         suggest_list::add(
-                            list,
                             su,
                             ptr::addr_of_mut!((*su).sga),
                             p,
@@ -448,41 +421,30 @@ pub(super) unsafe fn add_sound_suggest(
                     } else {
                         0
                     };
-                    // Add a small penalty for changing the first letter from lower to upper
-                    // case. Helps for "tath" -> "Kath", which is less common than "tath" ->
-                    // "path". Don't do it when the letter is the same, that has already been
-                    // counted.
                     let gc = utf8::reovim_utf_ptr2char(p);
-                    if suggest_score::isupper(sc, gc) {
+                    if suggest_score::isupper(gc) {
                         let bc = utf8::reovim_utf_ptr2char((*su).badword.as_ptr());
-                        if !suggest_score::isupper(sc, bc)
-                            && suggest_score::tofold(sc, bc) != suggest_score::tofold(sc, gc)
+                        if !suggest_score::isupper(bc)
+                            && suggest_score::tofold(bc) != suggest_score::tofold(gc)
                         {
                             goodscore += SCORE_ICASE / 2;
                         }
                     }
-                    // Compute the score for the good word. This only does letter insert/
-                    // delete/swap/replace. REP items are not considered, which may make the
-                    // score a bit higher. Use a limit for the score to make it work faster.
-                    // Use MAXSCORE(), because RESCORE() will change the score. If the limit
-                    // is very high then the iterative method is inefficient, using an array
-                    // is quicker.
                     let limit = (4 * ((*su).sfmaxscore - goodscore) - score) / 3;
                     goodscore += if limit > SCORE_LIMITMAX {
-                        suggest_score::edit_score(sc, slang, (*su).badword.as_ptr(), p)
+                        suggest_score::edit_score(slang, (*su).badword.as_ptr(), p)
                     } else {
-                        suggest_score::edit_score_limit(sc, slang, (*su).badword.as_ptr(), p, limit)
+                        suggest_score::edit_score_limit(slang, (*su).badword.as_ptr(), p, limit)
                     };
 
                     // When going over the limit don't bother to do the rest.
                     if goodscore < SCORE_MAXMAX {
                         // Give a bonus to words seen before.
-                        goodscore = suggest_score::wordcount_adj(sc, slang, goodscore, p, false);
+                        goodscore = suggest_score::wordcount_adj(slang, goodscore, p, false);
                         // Add the suggestion if the score isn't too bad.
                         goodscore = (3 * goodscore + score) / 4;
                         if goodscore <= (*su).sfmaxscore {
                             suggest_list::add(
-                                list,
                                 su,
                                 ptr::addr_of_mut!((*su).ga),
                                 p,
@@ -502,22 +464,19 @@ pub(super) unsafe fn add_sound_suggest(
 }
 
 /// # Safety
-/// Host is the Native sound-suggestion Host.
-pub unsafe extern "C" fn reovim_spell_sugsound_prep(host: *const SoundHost) {
-    unsafe { prep(&*host) }
+/// Current window and loaded languages satisfy the sound-suggestion contract.
+pub unsafe extern "C" fn reovim_spell_sugsound_prep() {
+    unsafe { prep() }
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-pub unsafe extern "C-unwind" fn reovim_spell_sugsound_try(
-    su: *mut SugInfo,
-    host: *const SoundHost,
-) {
-    unsafe { try_soundalike(&*host, su) }
+pub unsafe extern "C-unwind" fn reovim_spell_sugsound_try(su: *mut SugInfo) {
+    unsafe { try_soundalike(su) }
 }
 /// # Safety
-/// Host is the Native sound-suggestion Host.
-pub unsafe extern "C" fn reovim_spell_sugsound_finish(host: *const SoundHost) {
-    unsafe { finish(&*host) }
+/// Current window and loaded languages satisfy the sound-suggestion contract.
+pub unsafe extern "C" fn reovim_spell_sugsound_finish() {
+    unsafe { finish() }
 }
 /// # Safety
 /// `goodword` is a NUL-terminated sound-folded word found in the trie of `lp`.
@@ -526,9 +485,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugsound_add(
     goodword: *mut u8,
     score: i32,
     lp: *mut LangP,
-    host: *const SoundHost,
 ) {
-    unsafe { add_sound_suggest(&*host, su, goodword, score, lp) }
+    unsafe { add_sound_suggest(su, goodword, score, lp) }
 }
 /// # Safety
 /// `slang` has a sound-folded trie and `word` is NUL-terminated.
@@ -541,7 +499,6 @@ pub unsafe extern "C" fn reovim_spell_sugsound_keepcap(
     slang: *const Slang,
     fword: *const u8,
     kword: *mut u8,
-    host: *const SoundHost,
 ) {
-    unsafe { find_keepcap_word(&*host, slang, fword, kword) }
+    unsafe { find_keepcap_word(slang, fword, kword) }
 }

@@ -3,6 +3,7 @@ use super::*;
 use crate::garray::GArray;
 use userfunc::ExCommand;
 mod retired;
+
 #[repr(C)]
 pub struct Entry {
     number: i32,
@@ -14,53 +15,40 @@ pub struct Entry {
     value: *mut Value,
     level: i32,
 }
-#[repr(C)]
-pub struct Host {
-    evaluator: *const EvaluatorHost,
-    backtrace: *mut i32,
-    break_level: *mut i32,
-    nesting: *const i32,
-    interrupted: *mut bool,
-    greedy: *mut bool,
-    skipped: *mut bool,
-    skipped_name: *mut *mut u8,
-    breakpoint_name: *mut *mut u8,
-    breakpoint_line: *mut i32,
-    breakpoints: *const GArray,
-    has_expression: *mut bool,
-    messages_off: *mut i32,
-    stack_name: unsafe extern "C" fn() -> *mut u8,
-    source_line: unsafe extern "C" fn() -> i32,
-    message: unsafe extern "C" fn(i32, i32, *const u8, *const u8),
-    execute: unsafe extern "C" fn(*const u8) -> i32,
-    loop_host: *const LoopHost,
-    snr: [u8; 3],
-    profiles: *mut GArray,
-    old_value: *mut *mut u8,
-    new_value: *mut *mut u8,
-    matches: unsafe extern "C" fn(*mut *mut u8, bool, *const u8, i32) -> bool,
-    text: *const super::super::text::TextHost,
-    commands: [i32; 3],
-    last_number: *mut i32,
-    tick: *mut i32,
-    file_name: unsafe extern "C" fn() -> *mut u8,
-    cursor_line: unsafe extern "C" fn() -> i32,
-    expand: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    fix_name: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pattern: unsafe extern "C" fn(*const u8) -> *mut u8,
-    compile: unsafe extern "C" fn(*const u8, i32) -> *mut u8,
-    free_program: unsafe extern "C" fn(*mut u8),
-    regex_flags: i32,
-    home: unsafe extern "C" fn(*const u8),
-    name_buffer: *const u8,
-    list_message: unsafe extern "C" fn(bool, i32, *const u8, *const u8, i32),
+
+// {K_SPECIAL, KS_EXTRA, KE_SNR}
+const SNR: [u8; 3] = [128, 253, 82];
+// {CMD_profile, CMD_profdel, CMD_breakdel}
+const CMD_PROFILE: i32 = 332;
+const CMD_PROFDEL: i32 = 333;
+const CMD_BREAKDEL: i32 = 36;
+// RE_MAGIC + RE_STRING
+const REGEX_FLAGS: i32 = 3;
+// MODE_NORMAL, UPD_NOT_VALID, DOCMD_VERBOSE | DOCMD_EXCRESET
+const MODE_NORMAL: i32 = 1;
+const UPD_NOT_VALID: i32 = 40;
+const DOCMD_FLAGS: i32 = 17;
+
+unsafe fn evaluator() -> *const EvaluatorHost {
+    (&raw const retired::reovim_evaluator_host).cast()
 }
-unsafe fn values(h: &Host) -> &ValueHost {
-    unsafe { &*(*(*h.evaluator).expression).value }
+
+unsafe fn values() -> &'static ValueHost {
+    unsafe { &*(*(*evaluator()).expression).value }
 }
+
+unsafe fn text_host() -> *const super::super::text::TextHost {
+    (&raw const retired::reovim_text_host).cast()
+}
+
+unsafe fn input_host() -> *const crate::input::buffer::BufferHost {
+    (&raw const retired::reovim_input_buffer_host).cast()
+}
+
 unsafe extern "C" {
     fn atoi(text: *const u8) -> i32;
 }
+
 unsafe fn separator(mut text: *mut u8) -> *mut u8 {
     unsafe {
         while *text != 0 {
@@ -72,6 +60,7 @@ unsafe fn separator(mut text: *mut u8) -> *mut u8 {
         ptr::null_mut()
     }
 }
+
 /// # Safety
 /// Text is NULL or NUL-terminated.
 #[unsafe(no_mangle)]
@@ -92,62 +81,59 @@ pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
         }
     }
 }
+
 /// # Safety
 /// Backtrace pointers and stack-name ownership follow the Native debugger contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_check_backtrace(host: *const Host) {
+pub(crate) unsafe fn reovim_debug_check_backtrace() {
     unsafe {
-        let h = &*host;
-        if *h.backtrace < 0 {
-            *h.backtrace = 0;
-            (h.message)(0, 0, ptr::null(), ptr::null());
+        if retired::debug_backtrace_level < 0 {
+            retired::debug_backtrace_level = 0;
+            retired::reovim_debugger_native_message(0, 0, ptr::null(), ptr::null());
         } else {
-            let name = (h.stack_name)();
+            let name = retired::reovim_debugger_native_stack_name();
             let maximum = reovim_debug_max_backtrace(name);
-            if *h.backtrace > maximum {
-                *h.backtrace = maximum;
-                (h.message)(1, maximum, ptr::null(), ptr::null());
+            if retired::debug_backtrace_level > maximum {
+                retired::debug_backtrace_level = maximum;
+                retired::reovim_debugger_native_message(1, maximum, ptr::null(), ptr::null());
             }
-            (values(h).free)(name.cast());
+            (values().free)(name.cast());
         }
     }
 }
+
 /// # Safety
 /// Argument and debugger state are live Native storage.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_set_backtrace(host: *const Host, arg: *const u8) {
+pub(crate) unsafe fn reovim_debug_set_backtrace(arg: *const u8) {
     unsafe {
-        let h = &*host;
         let level = atoi(arg);
-        *h.backtrace = if *arg == b'+' || level < 0 {
-            (*h.backtrace).wrapping_add(level)
+        retired::debug_backtrace_level = if *arg == b'+' || level < 0 {
+            retired::debug_backtrace_level.wrapping_add(level)
         } else {
             level
         };
-        reovim_debug_check_backtrace(host);
+        reovim_debug_check_backtrace();
     }
 }
+
 /// # Safety
 /// Stack-name allocation is mutable and freed after frame formatting.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_show_backtrace(host: *const Host, command: *const u8) {
+pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
     unsafe {
-        let h = &*host;
-        let name = (h.stack_name)();
+        let name = retired::reovim_debugger_native_stack_name();
         let maximum = reovim_debug_max_backtrace(name);
         if !name.is_null() {
             let mut index: i32 = 0;
             let mut current = name;
             loop {
-                if *h.interrupted {
+                if retired::got_int {
                     break;
                 }
                 let next = separator(current);
                 if !next.is_null() {
                     *next = 0;
                 }
-                (h.message)(
-                    if index == maximum.wrapping_sub(*h.backtrace) {
+                retired::reovim_debugger_native_message(
+                    if index == maximum.wrapping_sub(retired::debug_backtrace_level) {
                         2
                     } else {
                         3
@@ -163,83 +149,85 @@ pub unsafe extern "C" fn reovim_debug_show_backtrace(host: *const Host, command:
                 *next = b'.';
                 current = next.add(2);
             }
-            (values(h).free)(name.cast());
+            (values().free)(name.cast());
         }
-        let line = (h.source_line)();
-        (h.message)(if line != 0 { 4 } else { 5 }, line, command, ptr::null());
+        let line = retired::reovim_debugger_native_source_line();
+        retired::reovim_debugger_native_message(
+            if line != 0 { 4 } else { 5 },
+            line,
+            command,
+            ptr::null(),
+        );
     }
 }
+
 /// # Safety
 /// Ex command storage and execution retain the Native nesting state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_command(host: *const Host, command: *mut ExCommand) {
+pub(crate) unsafe fn reovim_debug_command(command: *mut ExCommand) {
     unsafe {
-        let h = &*host;
-        let saved = *h.break_level;
-        *h.break_level = 9999;
-        (h.execute)((*command).arg);
-        *h.break_level = saved;
+        let saved = retired::debug_break_level;
+        retired::debug_break_level = 9999;
+        retired::do_cmdline_cmd((*command).arg.cast());
+        retired::debug_break_level = saved;
     }
 }
+
 /// # Safety
 /// Ex address fields match Native exarg_T.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_greedy(host: *const Host, command: *const ExCommand) {
+pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
     unsafe {
-        *(*host).greedy = (*command).address_count == 0 || (*command).lastline != 0;
+        retired::debug_greedy = (*command).address_count == 0 || (*command).lastline != 0;
     }
 }
+
 /// # Safety
 /// The breakpoint array contains live Native entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_update_expression(host: *const Host) {
+pub(crate) unsafe fn reovim_debug_update_expression() {
     unsafe {
-        let h = &*host;
-        *h.has_expression = false;
-        for index in 0..(*h.breakpoints).len {
-            if (*(*h.breakpoints).data.cast::<Entry>().add(index as usize)).kind == 3 {
-                *h.has_expression = true;
+        retired::has_expr_breakpoint = false;
+        let breakpoints = &raw const retired::dbg_breakp;
+        for index in 0..(*breakpoints).len {
+            if (*(*breakpoints).data.cast::<Entry>().add(index as usize)).kind == 3 {
+                retired::has_expr_breakpoint = true;
                 break;
             }
         }
     }
 }
+
 /// # Safety
 /// Expression evaluation can reenter, and Native message suppression is restored after return.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_eval(host: *const Host, entry: *const Entry) -> *mut Value {
+pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
     unsafe {
-        let h = &*host;
-        *h.messages_off = (*h.messages_off).wrapping_add(1);
+        retired::emsg_off = retired::emsg_off.wrapping_add(1);
         let result =
-            parser::reovim_eval_expr_ext(h.evaluator, (*entry).name, ptr::null_mut(), false);
-        *h.messages_off = (*h.messages_off).wrapping_sub(1);
+            parser::reovim_eval_expr_ext(evaluator(), (*entry).name, ptr::null_mut(), false);
+        retired::emsg_off = retired::emsg_off.wrapping_sub(1);
         result
     }
 }
+
 /// # Safety
 /// Breakpoint name remains borrowed until the Native command consumes it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_breakpoint(host: *const Host, name: *mut u8, line: i32) {
+pub(crate) unsafe fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
     unsafe {
-        *(*host).breakpoint_name = name;
-        *(*host).breakpoint_line = line;
+        retired::debug_breakpoint_name = name;
+        retired::debug_breakpoint_lnum = line;
     }
 }
+
 /// # Safety
 /// Ex command fields and breakpoint state match Native storage, including reentrant debug entry.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_check_breakpoint(host: *const Host, command: *mut ExCommand) {
+pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
     unsafe {
-        let h = &*host;
-        *h.skipped = false;
-        let name = *h.breakpoint_name;
+        retired::debug_skipped = false;
+        let name = retired::debug_breakpoint_name;
         if !name.is_null() {
             if (*command).skip == 0 {
-                let snr = *name == h.snr[0] && *name.add(1) == h.snr[1] && *name.add(2) == h.snr[2];
-                (h.message)(
+                let snr = *name == SNR[0] && *name.add(1) == SNR[1] && *name.add(2) == SNR[2];
+                retired::reovim_debugger_native_message(
                     6,
-                    *h.breakpoint_line,
+                    retired::debug_breakpoint_lnum,
                     if snr {
                         c"<SNR>".as_ptr().cast()
                     } else {
@@ -247,56 +235,52 @@ pub unsafe extern "C" fn reovim_debug_check_breakpoint(host: *const Host, comman
                     },
                     name.add(if snr { 3 } else { 0 }),
                 );
-                *h.breakpoint_name = ptr::null_mut();
-                reovim_debug_loop(h.loop_host, (*command).command);
+                retired::debug_breakpoint_name = ptr::null_mut();
+                reovim_debug_loop((*command).command);
             } else {
-                *h.skipped = true;
-                *h.skipped_name = name;
-                *h.breakpoint_name = ptr::null_mut();
+                retired::debug_skipped = true;
+                retired::debug_skipped_name = name;
+                retired::debug_breakpoint_name = ptr::null_mut();
             }
-        } else if *h.nesting <= *h.break_level {
+        } else if retired::ex_nesting_level <= retired::debug_break_level {
             if (*command).skip == 0 {
-                reovim_debug_loop(h.loop_host, (*command).command);
+                reovim_debug_loop((*command).command);
             } else {
-                *h.skipped = true;
-                *h.skipped_name = ptr::null_mut();
+                retired::debug_skipped = true;
+                retired::debug_skipped_name = ptr::null_mut();
             }
         }
     }
 }
+
 /// # Safety
 /// The caller supplies a skipped Native command; interrupt state is restored in original order.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_check_skipped(
-    host: *const Host,
-    command: *mut ExCommand,
-) -> bool {
+pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool {
     unsafe {
-        let h = &*host;
-        if !*h.skipped {
+        if !retired::debug_skipped {
             return false;
         }
-        let interrupted = *h.interrupted;
-        *h.interrupted = false;
-        *h.breakpoint_name = *h.skipped_name;
+        let interrupted = retired::got_int;
+        retired::got_int = false;
+        retired::debug_breakpoint_name = retired::debug_skipped_name;
         (*command).skip = 0;
-        reovim_debug_check_breakpoint(host, command);
+        reovim_debug_check_breakpoint(command);
         (*command).skip = 1;
-        *h.interrupted |= interrupted;
+        retired::got_int |= interrupted;
         true
     }
 }
-unsafe fn replace_value_text(h: &Host, slot: *mut *mut u8, value: *mut Value) {
+
+unsafe fn replace_value_text(slot: *mut *mut u8, value: *mut Value) {
     unsafe {
-        (values(h).free)((*slot).cast());
-        *slot = parser::reovim_typval_tostring(h.evaluator, value, true);
+        (values().free)((*slot).cast());
+        *slot = parser::reovim_typval_tostring(evaluator(), value, true);
     }
 }
+
 /// # Safety
 /// Native breakpoint records, pattern engines and expression values retain original ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_find(
-    host: *const Host,
+pub(crate) unsafe fn reovim_debug_find(
     file: bool,
     filename: *mut u8,
     after: i32,
@@ -304,15 +288,14 @@ pub unsafe extern "C" fn reovim_debug_find(
     force: *mut bool,
 ) -> i32 {
     unsafe {
-        let h = &*host;
         if (*array).len == 0 {
             return 0;
         }
         let mut line = 0;
         let mut name = filename;
-        if !file && *filename == h.snr[0] {
+        if !file && *filename == SNR[0] {
             let len = crate::garray::string_len(filename);
-            name = (values(h).malloc)(len + 3).cast();
+            name = (values().malloc)(len + 3).cast();
             ptr::copy_nonoverlapping(c"<SNR>".as_ptr().cast::<u8>(), name, 5);
             ptr::copy_nonoverlapping(filename.add(3), name.add(5), len - 2);
         }
@@ -321,46 +304,46 @@ pub unsafe extern "C" fn reovim_debug_find(
             let entry = (*array).data.cast::<Entry>().add(index as usize);
             if ((*entry).kind == 2) == file
                 && (*entry).kind != 3
-                && (array == h.profiles
+                && (array == &raw mut retired::prof_ga
                     || ((*entry).line > after && (line == 0 || (*entry).line < line)))
             {
-                let interrupted = *h.interrupted;
-                *h.interrupted = false;
-                if (h.matches)(ptr::addr_of_mut!((*entry).program), false, name, 0) {
+                let interrupted = retired::got_int;
+                retired::got_int = false;
+                if retired::vim_regexec_prog(ptr::addr_of_mut!((*entry).program), false, name, 0) {
                     line = (*entry).line;
                     if !force.is_null() {
                         *force = (*entry).force != 0;
                     }
                 }
-                *h.interrupted |= interrupted;
+                retired::got_int |= interrupted;
             } else if (*entry).kind == 3 {
                 let mut changed = false;
-                let current = reovim_debug_eval(host, entry);
+                let current = reovim_debug_eval(entry);
                 if !current.is_null() {
                     if (*entry).value.is_null() {
-                        replace_value_text(h, h.old_value, ptr::null_mut());
+                        replace_value_text(&raw mut retired::debug_oldval, ptr::null_mut());
                         (*entry).value = current;
-                        replace_value_text(h, h.new_value, (*entry).value);
+                        replace_value_text(&raw mut retired::debug_newval, (*entry).value);
                         changed = true;
                     } else {
-                        if reovim_typval_compare(h.evaluator, current, (*entry).value, 9, false)
+                        if reovim_typval_compare(evaluator(), current, (*entry).value, 9, false)
                             == 1
                             && (*current).data.number == 0
                         {
                             changed = true;
-                            replace_value_text(h, h.old_value, (*entry).value);
+                            replace_value_text(&raw mut retired::debug_oldval, (*entry).value);
                             // Comparison consumes current's payload; evaluate again for the saved value.
-                            let replacement = reovim_debug_eval(host, entry);
-                            replace_value_text(h, h.new_value, replacement);
-                            crate::value::reovim_tv_free(values(h), (*entry).value);
+                            let replacement = reovim_debug_eval(entry);
+                            replace_value_text(&raw mut retired::debug_newval, replacement);
+                            crate::value::reovim_tv_free(values(), (*entry).value);
                             (*entry).value = replacement;
                         }
-                        crate::value::reovim_tv_free(values(h), current);
+                        crate::value::reovim_tv_free(values(), current);
                     }
                 } else if !(*entry).value.is_null() {
-                    replace_value_text(h, h.old_value, (*entry).value);
-                    replace_value_text(h, h.new_value, ptr::null_mut());
-                    crate::value::reovim_tv_free(values(h), (*entry).value);
+                    replace_value_text(&raw mut retired::debug_oldval, (*entry).value);
+                    replace_value_text(&raw mut retired::debug_newval, ptr::null_mut());
+                    crate::value::reovim_tv_free(values(), (*entry).value);
                     (*entry).value = ptr::null_mut();
                     changed = true;
                 }
@@ -372,50 +355,49 @@ pub unsafe extern "C" fn reovim_debug_find(
             index = index.wrapping_add(1);
         }
         if name != filename {
-            (values(h).free)(name.cast());
+            (values().free)(name.cast());
         }
         line
     }
 }
+
 /// # Safety
 /// Function/file name and Native breakpoint array are live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_find_breakpoint(
-    host: *const Host,
+pub(crate) unsafe fn reovim_debug_find_breakpoint(
     file: bool,
     filename: *mut u8,
     after: i32,
 ) -> i32 {
     unsafe {
         reovim_debug_find(
-            host,
             file,
             filename,
             after,
-            (*host).breakpoints.cast_mut(),
+            &raw mut retired::dbg_breakp,
             ptr::null_mut(),
         )
     }
 }
+
 /// # Safety
 /// Function/file name and Native profiling array are live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_has_profiling(
-    host: *const Host,
+pub(crate) unsafe fn reovim_debug_has_profiling(
     file: bool,
     filename: *mut u8,
     force: *mut bool,
 ) -> bool {
-    unsafe { reovim_debug_find(host, file, filename, 0, (*host).profiles, force) != 0 }
+    unsafe { reovim_debug_find(file, filename, 0, &raw mut retired::prof_ga, force) != 0 }
 }
-unsafe fn duplicate(h: &Host, text: *const u8) -> *mut u8 {
+
+unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
         let len = crate::garray::string_len(text) + 1;
-        let copy = (values(h).malloc)(len).cast();
+        let copy = (values().malloc)(len).cast();
         ptr::copy_nonoverlapping(text, copy, len);
         copy
     }
 }
+
 unsafe fn contains_call(mut text: *const u8) -> bool {
     unsafe {
         while *text != 0 {
@@ -427,6 +409,7 @@ unsafe fn contains_call(mut text: *const u8) -> bool {
         false
     }
 }
+
 unsafe fn begins(text: *const u8, prefix: &[u8]) -> bool {
     unsafe {
         for (index, byte) in prefix.iter().enumerate() {
@@ -437,42 +420,38 @@ unsafe fn begins(text: *const u8, prefix: &[u8]) -> bool {
         true
     }
 }
+
 /// # Safety
 /// Grow-array storage and filename services preserve Native scratch and allocation ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_parse(
-    host: *const Host,
-    arg: *mut u8,
-    array: *mut GArray,
-) -> i32 {
+pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32 {
     unsafe {
-        let h = &*host;
         let mut text = arg;
         let mut here = false;
-        crate::garray::reovim_ga_grow(values(h).array, array, 1);
+        crate::garray::reovim_ga_grow(values().array, array, 1);
         let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
         if begins(text, b"func") {
             (*entry).kind = 1;
         } else if begins(text, b"file") {
             (*entry).kind = 2;
-        } else if array != h.profiles && begins(text, b"here") {
-            if (h.file_name)().is_null() {
-                (h.message)(8, 0, ptr::null(), ptr::null());
+        } else if array != &raw mut retired::prof_ga && begins(text, b"here") {
+            if retired::reovim_debugger_native_file_name().is_null() {
+                retired::reovim_debugger_native_message(8, 0, ptr::null(), ptr::null());
                 return 0;
             }
             (*entry).kind = 2;
             here = true;
-        } else if array != h.profiles && begins(text, b"expr") {
+        } else if array != &raw mut retired::prof_ga && begins(text, b"expr") {
             (*entry).kind = 3;
         } else {
-            (h.message)(7, 0, text, ptr::null());
+            retired::reovim_debugger_native_message(7, 0, text, ptr::null());
             return 0;
         }
         text = crate::text::reovim_text_skipwhite(text.add(4));
         if here {
-            (*entry).line = (h.cursor_line)();
-        } else if array != h.profiles && (*text).is_ascii_digit() {
-            (*entry).line = super::super::text::reovim_getdigits_int32(h.text, &mut text, true, 0);
+            (*entry).line = retired::reovim_debugger_native_cursor_line();
+        } else if array != &raw mut retired::prof_ga && (*text).is_ascii_digit() {
+            (*entry).line =
+                super::super::text::reovim_getdigits_int32(text_host(), &mut text, true, 0);
             text = crate::text::reovim_text_skipwhite(text);
         } else {
             (*entry).line = 0;
@@ -481,36 +460,33 @@ pub unsafe extern "C" fn reovim_debug_parse(
             || (here && *text != 0)
             || ((*entry).kind == 1 && contains_call(text))
         {
-            (h.message)(7, 0, arg, ptr::null());
+            retired::reovim_debugger_native_message(7, 0, arg, ptr::null());
             return 0;
         }
         if (*entry).kind == 1 {
-            (*entry).name = duplicate(
-                h,
-                if begins(text, b"g:") {
-                    text.add(2)
-                } else {
-                    text
-                },
-            );
+            (*entry).name = duplicate(if begins(text, b"g:") {
+                text.add(2)
+            } else {
+                text
+            });
         } else if here {
-            (*entry).name = duplicate(h, (h.file_name)());
+            (*entry).name = duplicate(retired::reovim_debugger_native_file_name());
         } else if (*entry).kind == 3 {
-            (*entry).name = duplicate(h, text);
-            (*entry).value = reovim_debug_eval(host, entry);
+            (*entry).name = duplicate(text);
+            (*entry).value = reovim_debug_eval(entry);
         } else {
-            let first = (h.expand)(text);
+            let first = retired::expand_env_save(text);
             if first.is_null() {
                 return 0;
             }
-            text = (h.expand)(first);
-            (values(h).free)(first.cast());
+            text = retired::expand_env_save(first);
+            (values().free)(first.cast());
             if text.is_null() {
                 return 0;
             }
             if *text != b'*' {
-                (*entry).name = (h.fix_name)(text);
-                (values(h).free)(text.cast());
+                (*entry).name = retired::fix_fname(text);
+                (values().free)(text.cast());
             } else {
                 (*entry).name = text;
             }
@@ -518,62 +494,60 @@ pub unsafe extern "C" fn reovim_debug_parse(
         i32::from(!(*entry).name.is_null())
     }
 }
+
 /// # Safety
 /// Ex command and Native debug arrays retain ownership through registration callbacks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_add(host: *const Host, command: *mut ExCommand) {
+pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
     unsafe {
-        let h = &*host;
-        let array = if (*command).index == h.commands[0] {
-            h.profiles
+        let array = if (*command).index == CMD_PROFILE {
+            &raw mut retired::prof_ga
         } else {
-            h.breakpoints.cast_mut()
+            &raw mut retired::dbg_breakp
         };
-        if reovim_debug_parse(host, (*command).arg, array) != 1 {
+        if reovim_debug_parse((*command).arg, array) != 1 {
             return;
         }
         let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
         (*entry).force = (*command).force;
         if (*entry).kind != 3 {
-            let pattern = (h.pattern)((*entry).name);
+            let pattern = retired::reovim_debugger_native_pattern((*entry).name);
             if !pattern.is_null() {
-                (*entry).program = (h.compile)(pattern, h.regex_flags);
-                (values(h).free)(pattern.cast());
+                (*entry).program = retired::vim_regcomp(pattern, REGEX_FLAGS);
+                (values().free)(pattern.cast());
             }
             if pattern.is_null() || (*entry).program.is_null() {
-                (values(h).free)((*entry).name.cast());
+                (values().free)((*entry).name.cast());
             } else {
                 if (*entry).line == 0 {
                     (*entry).line = 1;
                 }
-                if (*command).index != h.commands[0] {
-                    *h.last_number = (*h.last_number).wrapping_add(1);
-                    (*entry).number = *h.last_number;
-                    *h.tick = (*h.tick).wrapping_add(1);
+                if (*command).index != CMD_PROFILE {
+                    retired::last_breakp = retired::last_breakp.wrapping_add(1);
+                    (*entry).number = retired::last_breakp;
+                    retired::debug_tick = retired::debug_tick.wrapping_add(1);
                 }
                 (*array).len = (*array).len.wrapping_add(1);
             }
         } else {
             (*array).len = (*array).len.wrapping_add(1);
-            *h.last_number = (*h.last_number).wrapping_add(1);
-            (*entry).number = *h.last_number;
-            *h.tick = (*h.tick).wrapping_add(1);
-            if array == h.breakpoints.cast_mut() {
-                *h.has_expression = true;
+            retired::last_breakp = retired::last_breakp.wrapping_add(1);
+            (*entry).number = retired::last_breakp;
+            retired::debug_tick = retired::debug_tick.wrapping_add(1);
+            if array == &raw mut retired::dbg_breakp {
+                retired::has_expr_breakpoint = true;
             }
         }
     }
 }
+
 /// # Safety
 /// Native breakpoint allocations and regex programs are released once per removed entry.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_delete(host: *const Host, command: *mut ExCommand) {
+pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
     unsafe {
-        let h = &*host;
-        let array = if (*command).index == h.commands[1] {
-            h.profiles
+        let array = if (*command).index == CMD_PROFDEL {
+            &raw mut retired::prof_ga
         } else {
-            h.breakpoints.cast_mut()
+            &raw mut retired::dbg_breakp
         };
         let mut remove: i32 = -1;
         let mut all = false;
@@ -591,7 +565,7 @@ pub unsafe extern "C" fn reovim_debug_delete(host: *const Host, command: *mut Ex
             remove = 0;
             all = true;
         } else {
-            if reovim_debug_parse(host, arg, array) == 0 {
+            if reovim_debug_parse(arg, array) == 0 {
                 return;
             }
             let wanted = (*array).data.cast::<Entry>().add((*array).len as usize);
@@ -607,57 +581,56 @@ pub unsafe extern "C" fn reovim_debug_delete(host: *const Host, command: *mut Ex
                     best = (*item).line;
                 }
             }
-            (values(h).free)((*wanted).name.cast());
+            (values().free)((*wanted).name.cast());
         }
         if remove < 0 {
-            (h.message)(9, 0, arg, ptr::null());
+            retired::reovim_debugger_native_message(9, 0, arg, ptr::null());
             return;
         }
         while (*array).len != 0 {
             let entry = (*array).data.cast::<Entry>().add(remove as usize);
-            (values(h).free)((*entry).name.cast());
+            (values().free)((*entry).name.cast());
             if (*entry).kind == 3 && !(*entry).value.is_null() {
-                crate::value::reovim_tv_free(values(h), (*entry).value);
+                crate::value::reovim_tv_free(values(), (*entry).value);
             }
-            (h.free_program)((*entry).program);
+            retired::vim_regfree((*entry).program);
             (*array).len -= 1;
             if remove < (*array).len {
                 ptr::copy(entry.add(1), entry, ((*array).len - remove) as usize);
             }
-            if (*command).index == h.commands[2] {
-                *h.tick = (*h.tick).wrapping_add(1);
+            if (*command).index == CMD_BREAKDEL {
+                retired::debug_tick = retired::debug_tick.wrapping_add(1);
             }
             if !all {
                 break;
             }
         }
         if (*array).len == 0 {
-            crate::garray::reovim_ga_clear(values(h).array, array);
+            crate::garray::reovim_ga_clear(values().array, array);
         }
-        if array == h.breakpoints.cast_mut() {
-            reovim_debug_update_expression(host);
+        if array == &raw mut retired::dbg_breakp {
+            reovim_debug_update_expression();
         }
     }
 }
+
 /// # Safety
 /// Breakpoint names and shared filename buffer remain valid through message callbacks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_list(host: *const Host) {
+pub(crate) unsafe fn reovim_debug_list() {
     unsafe {
-        let h = &*host;
-        let array = h.breakpoints;
+        let array = &raw const retired::dbg_breakp;
         if (*array).len == 0 {
-            (h.message)(10, 0, ptr::null(), ptr::null());
+            retired::reovim_debugger_native_message(10, 0, ptr::null(), ptr::null());
             return;
         }
         let mut index = 0;
         while index < (*array).len {
             let entry = (*array).data.cast::<Entry>().add(index as usize);
             if (*entry).kind == 2 {
-                (h.home)((*entry).name);
+                retired::reovim_debugger_native_home((*entry).name);
             }
             let expression = (*entry).kind == 3;
-            (h.list_message)(
+            retired::reovim_debugger_native_list_message(
                 expression,
                 (*entry).number,
                 if (*entry).kind == 1 {
@@ -668,7 +641,7 @@ pub unsafe extern "C" fn reovim_debug_list(host: *const Host) {
                 if expression || (*entry).kind == 1 {
                     (*entry).name
                 } else {
-                    h.name_buffer
+                    (&raw const retired::NameBuff).cast()
                 },
                 (*entry).line,
             );
@@ -676,97 +649,89 @@ pub unsafe extern "C" fn reovim_debug_list(host: *const Host) {
         }
     }
 }
-#[repr(C)]
-pub struct LoopHost {
-    debugger: *const Host,
-    input: *const crate::input::buffer::BufferHost,
-    integers: [*mut i32; 12],
-    booleans: [*mut bool; 6],
-    last_command: *mut i32,
-    prompt: unsafe extern "C" fn() -> *mut u8,
-    start_message: unsafe extern "C" fn(),
-    execute_line: unsafe extern "C" fn(*const u8, i32) -> i32,
-    redraw: unsafe extern "C" fn(i32),
-    constants: [i32; 3],
-}
-unsafe fn source_message(h: &Host, command: *const u8) {
+
+unsafe fn source_message(command: *const u8) {
     unsafe {
-        let line = (h.source_line)();
-        (h.message)(if line != 0 { 4 } else { 5 }, line, command, ptr::null());
+        let line = retired::reovim_debugger_native_source_line();
+        retired::reovim_debugger_native_message(
+            if line != 0 { 4 } else { 5 },
+            line,
+            command,
+            ptr::null(),
+        );
     }
 }
+
 /// # Safety
 /// State pointers, prompt ownership and typeahead storage obey the Native debugger loop.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_debug_loop(host: *const LoopHost, command: *mut u8) {
+pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
     unsafe {
-        let l = &*host;
-        let h = &*l.debugger;
-        let n = l.integers;
-        let b = l.booleans;
-        let saved_scroll = *n[0];
-        let saved_state = *n[1];
-        let saved_error = *n[2];
-        let saved_silent_command = *b[0];
-        let saved_silent_message = *n[3];
-        let saved_silent_error = *n[4];
-        let saved_redirection = *b[1];
+        let saved_scroll = retired::msg_scroll;
+        let saved_state = retired::State;
+        let saved_error = retired::did_emsg;
+        let saved_silent_command = retired::cmd_silent;
+        let saved_silent_message = retired::msg_silent;
+        let saved_silent_error = retired::emsg_silent;
+        let saved_redirection = retired::redir_off;
         let mut typeahead =
             core::mem::MaybeUninit::<crate::input::buffer::SavedTypeahead>::uninit();
         let mut typeahead_saved = false;
         let mut saved_ignore = false;
         let mut line: *mut u8 = ptr::null_mut();
-        *n[5] = (*n[5]).wrapping_add(1);
-        *n[6] = (*n[6]).wrapping_add(1);
-        *n[2] = 0;
-        *b[0] = false;
-        *n[3] = 0;
-        *n[4] = 0;
-        *b[1] = true;
-        *n[1] = l.constants[0];
-        *b[2] = true;
-        if !*b[3] {
-            (h.message)(13, 0, ptr::null(), ptr::null());
+        retired::RedrawingDisabled = retired::RedrawingDisabled.wrapping_add(1);
+        retired::no_wait_return = retired::no_wait_return.wrapping_add(1);
+        retired::did_emsg = 0;
+        retired::cmd_silent = false;
+        retired::msg_silent = 0;
+        retired::emsg_silent = 0;
+        retired::redir_off = true;
+        retired::State = MODE_NORMAL;
+        retired::debug_mode = true;
+        if !retired::debug_did_msg {
+            retired::reovim_debugger_native_message(13, 0, ptr::null(), ptr::null());
         }
-        if !(*h.old_value).is_null() {
-            (h.message)(14, 0, *h.old_value, ptr::null());
-            (values(h).free)((*h.old_value).cast());
-            *h.old_value = ptr::null_mut();
+        if !retired::debug_oldval.is_null() {
+            retired::reovim_debugger_native_message(14, 0, retired::debug_oldval, ptr::null());
+            (values().free)(retired::debug_oldval.cast());
+            retired::debug_oldval = ptr::null_mut();
         }
-        if !(*h.new_value).is_null() {
-            (h.message)(15, 0, *h.new_value, ptr::null());
-            (values(h).free)((*h.new_value).cast());
-            *h.new_value = ptr::null_mut();
+        if !retired::debug_newval.is_null() {
+            retired::reovim_debugger_native_message(15, 0, retired::debug_newval, ptr::null());
+            (values().free)(retired::debug_newval.cast());
+            retired::debug_newval = ptr::null_mut();
         }
-        let name = (h.stack_name)();
+        let name = retired::reovim_debugger_native_stack_name();
         if !name.is_null() {
-            (h.message)(16, 0, name, ptr::null());
+            retired::reovim_debugger_native_message(16, 0, name, ptr::null());
         }
-        (values(h).free)(name.cast());
-        source_message(h, command);
+        (values().free)(name.cast());
+        source_message(command);
         loop {
-            *n[0] = 1;
-            *b[4] = false;
-            let busy = *n[7];
-            *n[7] = 0;
-            if !*h.greedy {
-                crate::input::buffer::reovim_save_typeahead(typeahead.as_mut_ptr(), l.input);
+            retired::msg_scroll = 1;
+            retired::need_wait_return = false;
+            let busy = retired::ex_normal_busy;
+            retired::ex_normal_busy = 0;
+            if !retired::debug_greedy {
+                crate::input::buffer::reovim_save_typeahead(typeahead.as_mut_ptr(), input_host());
                 typeahead_saved = true;
-                saved_ignore = *b[5];
-                *b[5] = true;
+                saved_ignore = retired::ignore_script;
+                retired::ignore_script = true;
             }
-            let level = *h.break_level;
-            *h.break_level = -1;
-            (values(h).free)(line.cast());
-            line = (l.prompt)();
-            *h.break_level = level;
+            let level = retired::debug_break_level;
+            retired::debug_break_level = -1;
+            (values().free)(line.cast());
+            line = retired::reovim_debugger_native_prompt();
+            retired::debug_break_level = level;
             if typeahead_saved {
-                crate::input::buffer::reovim_restore_typeahead(typeahead.as_mut_ptr(), l.input);
-                *b[5] = saved_ignore;
+                crate::input::buffer::reovim_restore_typeahead(
+                    typeahead.as_mut_ptr(),
+                    input_host(),
+                );
+                retired::ignore_script = saved_ignore;
             }
-            *n[7] = busy;
-            *n[8] = *n[9];
-            (l.start_message)();
+            retired::ex_normal_busy = busy;
+            retired::cmdline_row = retired::msg_row;
+            retired::msg_starthere();
             if !line.is_null() {
                 let mut p = crate::text::reovim_text_skipwhite(line);
                 if *p != 0 {
@@ -785,7 +750,7 @@ pub unsafe extern "C" fn reovim_debug_loop(host: *const LoopHost, command: *mut 
                         b'd' => (10, b"own"),
                         _ => (0, b""),
                     };
-                    *l.last_command = cmd;
+                    retired::reovim_debug_last_command = cmd;
                     if cmd != 0 {
                         p = p.add(1);
                         let mut index = 0;
@@ -794,137 +759,81 @@ pub unsafe extern "C" fn reovim_debug_loop(host: *const LoopHost, command: *mut 
                             index += 1;
                         }
                         if (*p).is_ascii_alphabetic() && cmd != 8 {
-                            *l.last_command = 0;
+                            retired::reovim_debug_last_command = 0;
                         }
                     }
                 }
-                if *l.last_command != 0 {
-                    match *l.last_command {
-                        1 => *h.break_level = -1,
-                        2 => *h.break_level = *h.nesting,
-                        3 => *h.break_level = 9999,
-                        4 => *h.break_level = (*h.nesting).wrapping_sub(1),
+                if retired::reovim_debug_last_command != 0 {
+                    match retired::reovim_debug_last_command {
+                        1 => retired::debug_break_level = -1,
+                        2 => retired::debug_break_level = retired::ex_nesting_level,
+                        3 => retired::debug_break_level = 9999,
+                        4 => {
+                            retired::debug_break_level = retired::ex_nesting_level.wrapping_sub(1);
+                        }
                         5 => {
-                            *h.interrupted = true;
-                            *h.break_level = -1;
+                            retired::got_int = true;
+                            retired::debug_break_level = -1;
                         }
                         6 => {
-                            *h.interrupted = true;
-                            *h.break_level = 9999;
-                            *l.last_command = 3;
+                            retired::got_int = true;
+                            retired::debug_break_level = 9999;
+                            retired::reovim_debug_last_command = 3;
                         }
                         7 => {
-                            reovim_debug_show_backtrace(l.debugger, command);
+                            reovim_debug_show_backtrace(command);
                             continue;
                         }
                         8 => {
                             if *p == 0 {
-                                reovim_debug_show_backtrace(l.debugger, command);
+                                reovim_debug_show_backtrace(command);
                             } else {
                                 p = crate::text::reovim_text_skipwhite(p);
-                                reovim_debug_set_backtrace(l.debugger, p);
+                                reovim_debug_set_backtrace(p);
                             }
                             continue;
                         }
                         9 => {
-                            *h.backtrace = (*h.backtrace).wrapping_add(1);
-                            reovim_debug_check_backtrace(l.debugger);
+                            retired::debug_backtrace_level =
+                                retired::debug_backtrace_level.wrapping_add(1);
+                            reovim_debug_check_backtrace();
                             continue;
                         }
                         10 => {
-                            *h.backtrace = (*h.backtrace).wrapping_sub(1);
-                            reovim_debug_check_backtrace(l.debugger);
+                            retired::debug_backtrace_level =
+                                retired::debug_backtrace_level.wrapping_sub(1);
+                            reovim_debug_check_backtrace();
                             continue;
                         }
                         _ => {}
                     }
-                    *h.backtrace = 0;
+                    retired::debug_backtrace_level = 0;
                     break;
                 }
-                let level = *h.break_level;
-                *h.break_level = -1;
-                (l.execute_line)(line, l.constants[2]);
-                *h.break_level = level;
+                let level = retired::debug_break_level;
+                retired::debug_break_level = -1;
+                retired::reovim_debugger_native_execute_line(line, DOCMD_FLAGS);
+                retired::debug_break_level = level;
             }
-            *n[10] = (*n[11]).wrapping_sub(1);
+            retired::lines_left = retired::Rows.wrapping_sub(1);
         }
-        (values(h).free)(line.cast());
-        *n[5] = (*n[5]).wrapping_sub(1);
-        *n[6] = (*n[6]).wrapping_sub(1);
-        (l.redraw)(l.constants[1]);
-        *b[4] = false;
-        *n[0] = saved_scroll;
-        *n[10] = (*n[11]).wrapping_sub(1);
-        *n[1] = saved_state;
-        *b[2] = false;
-        *n[2] = saved_error;
-        *b[0] = saved_silent_command;
-        *n[3] = saved_silent_message;
-        *n[4] = saved_silent_error;
-        *b[1] = saved_redirection;
-        *b[3] = true;
+        (values().free)(line.cast());
+        retired::RedrawingDisabled = retired::RedrawingDisabled.wrapping_sub(1);
+        retired::no_wait_return = retired::no_wait_return.wrapping_sub(1);
+        retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
+        retired::need_wait_return = false;
+        retired::msg_scroll = saved_scroll;
+        retired::lines_left = retired::Rows.wrapping_sub(1);
+        retired::State = saved_state;
+        retired::debug_mode = false;
+        retired::did_emsg = saved_error;
+        retired::cmd_silent = saved_silent_command;
+        retired::msg_silent = saved_silent_message;
+        retired::emsg_silent = saved_silent_error;
+        retired::redir_off = saved_redirection;
+        retired::debug_did_msg = true;
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_23,
-    Host {
-        evaluator,
-        backtrace,
-        break_level,
-        nesting,
-        interrupted,
-        greedy,
-        skipped,
-        skipped_name,
-        breakpoint_name,
-        breakpoint_line,
-        breakpoints,
-        has_expression,
-        messages_off,
-        stack_name,
-        source_line,
-        message,
-        execute,
-        loop_host,
-        snr,
-        profiles,
-        old_value,
-        new_value,
-        matches,
-        text,
-        commands,
-        last_number,
-        tick,
-        file_name,
-        cursor_line,
-        expand,
-        fix_name,
-        pattern,
-        compile,
-        free_program,
-        regex_flags,
-        home,
-        name_buffer,
-        list_message
-    }
-);
-
-crate::foundations::layout!(
-    reovim_final_layout_26,
-    LoopHost {
-        debugger,
-        input,
-        integers,
-        booleans,
-        last_command,
-        prompt,
-        start_message,
-        execute_line,
-        redraw,
-        constants
-    }
-);
 
 crate::foundations::layout!(
     reovim_final_layout_56,

@@ -13,17 +13,16 @@ use crate::command::{
         reovim_script_host_range,
     },
     commandline::CommandlineHost,
-    dispatch::{DispatchHost, NativeModifiers},
+    dispatch::NativeModifiers,
     display::DisplayHost,
     editing::EditingHost,
     file_edit::{FileEditHost, reovim_do_ecmd},
-    filename::FilenameHost,
     global::{
-        GlobalHost, reovim_ex_global, reovim_ex_oldfiles, reovim_ex_substitute_entry,
+        reovim_ex_global, reovim_ex_oldfiles, reovim_ex_substitute_entry,
         reovim_ex_substitute_preview_entry,
     },
     help::HelpHost,
-    line_editing::{LineEditingHost, reovim_do_ascii, reovim_do_move, reovim_ex_append},
+    line_editing::{reovim_do_ascii, reovim_do_move, reovim_ex_append},
     navigation::NavigationHost,
     normal::NormalCommandHost,
     operations::OperationHost,
@@ -36,11 +35,9 @@ use crate::command::{
     services::ServiceHost,
     settings::SettingHost,
     shell_controller::{ShellControllerHost, reovim_do_bang, reovim_do_shell},
-    sorting::{SortingHost, reovim_ex_sort, reovim_ex_uniq},
-    sub_preview::PreviewHost,
-    substitute_controller::{SubstituteHost, reovim_do_sub},
+    sorting::{reovim_ex_sort, reovim_ex_uniq},
     substitution::{
-        Flags, Replacement, SubstitutionHost, reovim_filter_append_redir, reovim_filter_command,
+        Replacement, SubstitutionHost, reovim_filter_append_redir, reovim_filter_command,
         reovim_sub_get, reovim_sub_set, reovim_vimgrep_pattern,
     },
     write_commands::{
@@ -51,78 +48,40 @@ use crate::command::{
         WriteControllerHost, reovim_check_overwrite, reovim_do_wqall, reovim_do_write,
     },
 };
-use crate::decoration::ApiString;
-use crate::decoration_retired::reovim_decoration_host;
-use crate::garray::string_len;
-use crate::regex::{MultiMatch, Prog, RegexHost};
-use crate::value::{Value, mbyte::Position};
+use crate::value::mbyte::Position;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 
-/// `OptVal` holding a `String` (`CSTR_AS_OPTVAL` / `STATIC_CSTR_AS_OPTVAL`).
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: ApiString,
-}
-
-/// `Callback` (`eval/typval_defs.h`), 16 bytes, 8-byte aligned.
-#[repr(C)]
-struct Callback {
-    data: *mut c_void,
-    kind: i32,
-}
-
-const CALLBACK_NONE: Callback = Callback {
-    data: ptr::null_mut(),
-    kind: 0,
-};
-
-const IOSIZE: usize = 1025;
 const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
 const CMOD_FLAGS: usize = 0;
 const CMOD_TAB: usize = 8;
-const OPT_VAL_STRING: i32 = 2;
-const OPT_SHORTMESS: i32 = 267;
-const OPT_INCCOMMAND: i32 = 144;
-const SID_NONE: i32 = -6;
-const EXPAND_NOTHING: i32 = 0;
-const HLF_R: i32 = 18;
 
 #[inline(always)]
 fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-#[inline(always)]
-unsafe fn borrowed(text: *const u8) -> ApiString {
-    ApiString {
-        data: text.cast_mut(),
-        size: unsafe { string_len(text) },
-    }
-}
-
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     // External host tables still defined in C.
-    static reovim_ex_range_host: RangeHost;
-    static reovim_ex_operation_host: OperationHost;
+    pub(super) static reovim_ex_range_host: RangeHost;
+    pub(super) static reovim_ex_operation_host: OperationHost;
     static reovim_ex_navigation_host: NavigationHost;
     static reovim_ex_setting_host: SettingHost;
     static reovim_ex_service_host: ServiceHost;
     static reovim_help_host: HelpHost;
-    static reovim_filename_host: FilenameHost;
-    static reovim_dispatch_host: DispatchHost;
-    static reovim_normal_command_host: NormalCommandHost;
-    static reovim_ex_display_host: DisplayHost;
+    pub(super) static reovim_normal_command_host: NormalCommandHost;
+    pub(super) static reovim_ex_display_host: DisplayHost;
     static reovim_editing_host: EditingHost;
     static reovim_commandline_host: CommandlineHost;
-    static reovim_regex_host: RegexHost;
+    pub(super) static reovim_filename_host: crate::command::filename::FilenameHost;
+    pub(super) static reovim_dispatch_host: crate::command::dispatch::DispatchHost;
+    pub(super) static reovim_regex_host: crate::regex::RegexHost;
 
-    // C globals referenced by the 12 host tables.
+    // C globals referenced by the host tables.
     static p_gd: i32;
     static p_sh: *mut u8;
     static p_shq: *mut u8;
@@ -149,14 +108,6 @@ unsafe extern "C" {
     static sandbox: i32;
     static mut au_new_curbuf: BufferReference;
     static mut redraw_tabline: bool;
-    static mut msg_scroll: i32;
-    static mut quit_more: bool;
-    static p_rdt: i64;
-    static p_ic: i32;
-    static mut IObuff: u8;
-    static mut disable_fold_update: i32;
-    static mut need_wait_return: bool;
-    static mut lines_left: i32;
     static p_wa: i32;
     static p_cpo: *mut u8;
     static p_dir: *mut u8;
@@ -169,8 +120,6 @@ unsafe extern "C" {
     static mut did_check_timestamps: bool;
     static mut need_check_timestamps: bool;
     static p_stmp: i32;
-    static p_shm: *mut u8;
-    static p_icm: *mut u8;
     static mut p_so: i64;
     static p_sol: i32;
     static p_ur: i64;
@@ -182,13 +131,6 @@ unsafe extern "C" {
     static cmdwin_buf: *mut c_void;
     static mut cmdwin_win: *mut c_void;
     static mut cmdwin_old_curwin: *mut c_void;
-    static mut no_u_sync: i32;
-    static mut p_lz: i32;
-    static mut search_match_lines: i32;
-    static mut search_match_endcol: i32;
-    static mut highlight_match: bool;
-    static p_ch: i64;
-    static p_cwh: i64;
     static p_aw: i32;
     static p_awa: i32;
     static p_write: i32;
@@ -204,7 +146,7 @@ unsafe extern "C" {
     static mut no_check_timestamps: i32;
     static mut emsg_off: i32;
 
-    // C functions referenced by the 12 host tables and static callbacks.
+    // C functions referenced by the host tables and static callbacks.
     fn vim_isIDc(c: i32) -> bool;
     fn rem_backslash(str: *const u8) -> bool;
     fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8;
@@ -215,7 +157,7 @@ unsafe extern "C" {
     fn check_cursor(win: *mut c_void);
     pub(super) fn changed_line_abv_curs();
     fn get_vim_var_str(index: i32) -> *mut u8;
-    fn get_indent_lnum(lnum: i32) -> i32;
+    pub(super) fn get_indent_lnum(lnum: i32) -> i32;
     pub(super) fn check_cursor_lnum(win: *mut c_void);
     fn save_re_pat(idx: i32, pat: *mut u8, patlen: usize, magic: i32);
     fn add_to_history(histype: i32, new_entry: *const u8, len: usize, in_map: bool, sep: i32);
@@ -224,16 +166,6 @@ unsafe extern "C" {
     fn fileinfo(fullname: i32, shorthelp: i32, forceit: bool);
     fn fname_expand(buf: *mut c_void, ffname: *mut *mut u8, sfname: *mut *mut u8);
     fn otherfile(ffname: *mut u8) -> bool;
-    fn vim_regfree(prog: *mut Prog);
-    fn tv_get_string(varp: *const Value) -> *const u8;
-    fn fast_breakcheck();
-    fn last_search_pat() -> *mut u8;
-    fn get_cursor_pos_ptr() -> *mut u8;
-    fn get_fileformat(buf: *const c_void) -> i32;
-    fn vim_isprintc(c: i32) -> bool;
-    fn transchar_nonprint(buf: *const c_void, charbuf: *mut u8, c: i32);
-    fn get_digraph_for_char(val: i32) -> *mut u8;
-    fn utf_iscomposing_first(c: i32) -> bool;
     fn dialog_msg(buff: *mut u8, format: *mut u8, fname: *mut u8);
     fn fix_fname(fname: *const u8) -> *mut u8;
     fn buflist_findname(ffname: *mut u8) -> *mut c_void;
@@ -258,7 +190,6 @@ unsafe extern "C" {
     ) -> usize;
     fn shell_build_argv(cmd: *const u8, extra_args: *const u8) -> *mut *mut u8;
     fn shell_free_argv(args: *mut *mut u8);
-    fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
     #[cfg(any(target_os = "macos", windows))]
     fn path_fix_case(name: *mut u8);
     pub(super) fn win_valid_any_tab(win: *mut c_void) -> bool;
@@ -281,22 +212,6 @@ unsafe extern "C" {
     pub(super) fn check_lnums(do_curwin: bool);
     pub(super) fn plines_m_win_fill(wp: *mut c_void, first: i32, last: i32) -> i32;
     pub(super) fn terminal_check_size(buf: *mut c_void);
-    fn re_multiline(prog: *const Prog) -> i32;
-    fn do_check_cursorbind();
-    fn getvcol(
-        wp: *mut c_void,
-        pos: *mut Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
-    fn gotocmdline(clr: bool);
-    fn scrollup_clamp();
-    fn scrolldown_clamp();
-    fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    fn hasAnyFolding(win: *mut c_void) -> i32;
-    fn changed_window_setting(wp: *mut c_void);
-    fn get_search_pat() -> *mut u8;
     fn set_bufref(bufref: *mut BufferReference, buf: *mut c_void);
     fn bufref_valid(bufref: *mut BufferReference) -> bool;
     fn bufIsChanged(buf: *mut c_void) -> bool;
@@ -314,24 +229,103 @@ unsafe extern "C" {
         len: usize,
         force: bool,
     ) -> i32;
+    pub(super) static mut msg_scroll: i32;
+    pub(super) static mut quit_more: bool;
+    pub(super) static p_rdt: i64;
+    pub(super) static mut IObuff: u8;
+    pub(super) static mut disable_fold_update: i32;
+    pub(super) static mut need_wait_return: bool;
+    pub(super) static mut lines_left: i32;
+    pub(super) static p_ic: i32;
+    pub(super) static p_shm: *mut u8;
+    pub(super) static p_icm: *mut u8;
+    pub(super) static mut no_u_sync: i32;
+    pub(super) static mut p_lz: i32;
+    pub(super) static mut search_match_lines: i32;
+    pub(super) static mut search_match_endcol: i32;
+    pub(super) static mut highlight_match: bool;
+    pub(super) static p_ch: i64;
+    pub(super) static p_cwh: i64;
+    pub(super) fn vim_regfree(prog: *mut crate::regex::Prog);
+    pub(super) fn tv_get_string(varp: *const crate::value::Value) -> *const u8;
+    pub(super) fn get_cursor_pos_ptr() -> *mut u8;
+    pub(super) fn get_fileformat(buf: *const c_void) -> i32;
+    pub(super) fn vim_isprintc(c: i32) -> bool;
+    pub(super) fn transchar_nonprint(buf: *const c_void, charbuf: *mut u8, c: i32);
+    pub(super) fn get_digraph_for_char(val: i32) -> *mut u8;
+    pub(super) fn utf_iscomposing_first(c: i32) -> bool;
+    pub(super) fn fast_breakcheck();
+    pub(super) fn last_search_pat() -> *mut u8;
+    pub(super) fn strtod(p: *const u8, end: *mut *mut u8) -> f64;
+    pub(super) fn set_option_direct(
+        option: i32,
+        value: super::sub_preview::OptVal,
+        flags: i32,
+        sid: i32,
+    );
+    pub(super) fn re_multiline(prog: *const crate::regex::Prog) -> i32;
+    pub(super) fn do_check_cursorbind();
+    pub(super) fn getvcol(
+        wp: *mut c_void,
+        pos: *mut Position,
+        start: *mut i32,
+        cursor: *mut i32,
+        end: *mut i32,
+    );
+    pub(super) fn gotocmdline(clr: bool);
+    pub(super) fn scrollup_clamp();
+    pub(super) fn scrolldown_clamp();
+    pub(super) fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
+    pub(super) fn hasAnyFolding(win: *mut c_void) -> i32;
+    pub(super) fn changed_window_setting(wp: *mut c_void);
+    pub(super) fn get_search_pat() -> *mut u8;
 }
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     fn check_can_set_curbuf_forceit(forceit: i32) -> bool;
     fn curbuf_locked() -> bool;
-    fn search_regcomp(
+    pub(super) fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, set_op: i32);
+    pub(super) fn search_regcomp(
         pat: *mut u8,
         patlen: usize,
         used_pat: *mut *mut u8,
         pat_save: i32,
         pat_use: i32,
         options: i32,
-        regmatch: *mut MultiMatch,
+        regmatch: *mut crate::regex::MultiMatch,
     ) -> i32;
-    fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, set_op: i32);
-    fn mark_adjust_nofold(line1: i32, line2: i32, amount: i32, amount_after: i32, set_op: i32);
-    fn foldMoveRange(wp: *mut c_void, gap: *mut c_void, line1: i32, line2: i32, dest: i32);
+    pub(super) fn mark_adjust_nofold(
+        line1: i32,
+        line2: i32,
+        amount: i32,
+        amount_after: i32,
+        set_op: i32,
+    );
+    pub(super) fn foldMoveRange(
+        wp: *mut c_void,
+        gap: *mut c_void,
+        line1: i32,
+        line2: i32,
+        dest: i32,
+    );
+    pub(super) fn buf_ensure_loaded(buf: *mut c_void) -> bool;
+    pub(super) fn getcmdline_prompt(
+        firstc: i32,
+        prompt: *mut u8,
+        hl_id: i32,
+        xp_context: i32,
+        xp_arg: *mut u8,
+        highlight_callback: super::substitute_controller::Callback,
+        one_key: bool,
+        mouse_used: *mut bool,
+    ) -> *mut u8;
+    pub(super) fn prompt_for_input(
+        prompt: *mut u8,
+        hl_id: i32,
+        cancel_on_ctrl_c: bool,
+        mouse_used: *mut bool,
+    ) -> i32;
     fn setaltfname(ffname: *mut u8, sfname: *mut u8, lnum: i32) -> *mut c_void;
     fn bt_dontwrite_msg(buf: *const c_void) -> bool;
     fn buf_name_changed(buf: *mut c_void);
@@ -348,7 +342,6 @@ unsafe extern "C-unwind" {
         silent: bool,
     ) -> i32;
     fn foldUpdate(wp: *mut c_void, top: i32, bot: i32);
-    fn buf_ensure_loaded(buf: *mut c_void) -> bool;
     pub(super) fn reset_VIsual();
     pub(super) fn close_buffer(
         win: *mut c_void,
@@ -370,22 +363,6 @@ unsafe extern "C-unwind" {
     #[link_name = "fileinfo"]
     pub(super) fn fileinfo_unwind(fullname: i32, shorthelp: i32, forceit: bool);
     pub(super) fn keymap_init() -> *mut u8;
-    fn getcmdline_prompt(
-        firstc: i32,
-        prompt: *mut u8,
-        hl_id: i32,
-        xp_context: i32,
-        xp_arg: *mut u8,
-        highlight_callback: Callback,
-        one_key: bool,
-        mouse_used: *mut bool,
-    ) -> *mut u8;
-    fn prompt_for_input(
-        prompt: *mut u8,
-        hl_id: i32,
-        cancel_on_ctrl_c: bool,
-        mouse_used: *mut bool,
-    ) -> i32;
     fn buf_write(
         buf: *mut c_void,
         fname: *mut u8,
@@ -412,34 +389,17 @@ unsafe extern "C-unwind" {
 // File-scope mutable state previously in `ex_cmds.c`.
 // ============================================================================
 
-static mut sortbuf1: *mut u8 = ptr::null_mut();
-static mut sortbuf2: *mut u8 = ptr::null_mut();
-static mut sort_lc: bool = false;
-static mut sort_ic: bool = false;
-static mut sort_nr: bool = false;
-static mut sort_rx: bool = false;
-static mut sort_flt: bool = false;
-static mut sort_abort: bool = false;
+pub(super) static mut sort_lc: bool = false;
+pub(super) static mut sort_ic: bool = false;
 static mut prevcmd: *mut u8 = ptr::null_mut();
 static mut global_need_msg_kind: bool = false;
-static mut append_indent: i32 = 0;
+pub(super) static mut append_indent: i32 = 0;
 static mut old_sub: Replacement = Replacement {
     sub: ptr::null_mut(),
     timestamp: 0,
     additional_data: ptr::null_mut(),
 };
 static mut global_need_beginline: i32 = 0;
-static mut reovim_substitute_flags: Flags = Flags {
-    do_all: false,
-    do_ask: false,
-    do_count: false,
-    do_error: true,
-    do_print: false,
-    do_list: false,
-    do_number: false,
-    do_ic: 0, // kSubHonorOptions
-};
-static mut reovim_substitute_highlight: i32 = 0;
 
 // ============================================================================
 // Verified offset and id tables (probed against build/reovim headers).
@@ -455,13 +415,6 @@ static reovim_printing_ids: [i32; 16] =
 
 static reovim_write_offsets: [usize; 8] = [160, 168, 176, 140, 784, 768, 0, 136];
 static reovim_write_ids: [i32; 14] = [2, 387, 5, 4, 8, 256, 70, 1, 2, 0, -1, 6, 1, 8];
-
-static reovim_global_ids: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
-
-static reovim_line_sorting_ids: [i32; 8] = [1, 2, 4, 128, 1, 0, 1, 5];
-
-static reovim_line_editing_offsets: [usize; 8] = [40, 8, 640, 7704, 7728, 40, 10108, 7840];
-static reovim_line_editing_ids: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
 
 static reovim_write_controller_offsets: [usize; 10] =
     [10616, 160, 176, 140, 16, 168, 10172, 10416, 12480, 10176];
@@ -479,11 +432,6 @@ static reovim_file_edit_ids: [i32; 21] = [
     256, 130, 1, 2, 7, 1, 2, 4, 32, 1, 128, 2, 8, 3, 16, 6, 5, 79, 70, 40, 49,
 ];
 
-static reovim_substitute_offsets: [usize; 9] = [148, 608, 10584, 1136, 952, 856, 7704, 7728, 12720];
-static reovim_substitute_ids: [i32; 14] = [
-    4096, 555, 2, 1, 0, 2147483647, 32, 117, 35, 2147483647, 0, 1, 2048, 5,
-];
-
 static reovim_buffer_command_offsets: [usize; 25] = [
     10616, 160, 176, 136, 168, 12480, 10176, 8, 40, 984, 10417, 10894, 10473, 140, 784, 1096, 776,
     0, 16, 8, 16, 10172, 10688, 10848, 40,
@@ -496,39 +444,8 @@ static reovim_buffer_command_ids: [i32; 23] = [
 // Static C callbacks previously in `ex_cmds.c` and `ex_cmds2.c`.
 // ============================================================================
 
-unsafe extern "C-unwind" fn do_sub(
-    eap: *mut Exarg,
-    tm: u64,
-    cmdpreview_ns: i32,
-    cmdpreview_bufnr: i32,
-) -> i32 {
-    unsafe {
-        reovim_do_sub(
-            eap,
-            tm,
-            cmdpreview_ns,
-            cmdpreview_bufnr,
-            &raw const reovim_substitute_controller_host,
-        )
-    }
-}
-
 pub(super) unsafe extern "C-unwind" fn delbuf_msg(name: *mut u8) {
     unsafe { reovim_write_deleted(name, &raw const reovim_write_host) }
-}
-
-unsafe extern "C" fn reovim_command_preview_shortmess(text: *const u8) {
-    unsafe {
-        set_option_direct(
-            OPT_SHORTMESS,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: borrowed(text),
-            },
-            0,
-            SID_NONE,
-        );
-    }
 }
 
 pub(super) unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
@@ -561,56 +478,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
     }
 }
 
-unsafe extern "C-unwind" fn reovim_substitute_command_prompt(prompt: *mut u8) -> *mut u8 {
-    unsafe {
-        getcmdline_prompt(
-            -1,
-            prompt,
-            0,
-            EXPAND_NOTHING,
-            ptr::null_mut(),
-            CALLBACK_NONE,
-            false,
-            ptr::null_mut(),
-        )
-    }
-}
-
-unsafe extern "C-unwind" fn reovim_substitute_prompt(prompt: *mut u8) -> i32 {
-    unsafe { prompt_for_input(prompt, HLF_R, true, ptr::null_mut()) }
-}
-
-unsafe extern "C" fn reovim_substitute_has_folds(window: *mut c_void) -> bool {
-    unsafe { hasAnyFolding(window) != 0 }
-}
-
-unsafe extern "C" fn reovim_substitute_disable_preview() {
-    unsafe {
-        set_option_direct(
-            OPT_INCCOMMAND,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: ApiString {
-                    data: s(c"").cast_mut(),
-                    size: 0,
-                },
-            },
-            0,
-            SID_NONE,
-        );
-    }
-}
-
-unsafe extern "C" fn reovim_substitute_mark_adjust(
-    line1: i32,
-    line2: i32,
-    amount: i32,
-    amount_after: i32,
-    set_op: i32,
-) {
-    unsafe { mark_adjust(line1, line2, amount, amount_after, set_op) }
-}
-
 unsafe extern "C-unwind" fn reovim_buffer_check_timestamp(buf: *mut c_void) -> i32 {
     unsafe { buf_check_timestamp(buf) }
 }
@@ -625,21 +492,16 @@ unsafe extern "C" fn reovim_buffer_full_name(
 }
 
 // ============================================================================
-// Exported host tables (11 from `ex_cmds.c` + 1 from `ex_cmds2.c`).
+// Exported host tables.
 // ============================================================================
 
 // SAFETY: these host tables are immutable and their pointers name process-lifetime objects.
 unsafe impl Sync for SubstitutionHost {}
 unsafe impl Sync for PrintingHost {}
 unsafe impl Sync for WriteHost {}
-unsafe impl Sync for GlobalHost {}
-unsafe impl Sync for SortingHost {}
-unsafe impl Sync for LineEditingHost {}
 unsafe impl Sync for WriteControllerHost {}
 unsafe impl Sync for ShellControllerHost {}
-unsafe impl Sync for PreviewHost {}
 unsafe impl Sync for FileEditHost {}
-unsafe impl Sync for SubstituteHost {}
 unsafe impl Sync for BufferCommandHost {}
 
 #[unsafe(no_mangle)]
@@ -732,65 +594,6 @@ pub static reovim_write_host: WriteHost = WriteHost {
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_global_host: GlobalHost = GlobalHost {
-    range: &raw const reovim_ex_range_host,
-    printing: &raw const reovim_printing_host,
-    filename: &raw const reovim_filename_host,
-    dispatch: &raw const reovim_dispatch_host,
-    ids: (&raw const reovim_global_ids).cast(),
-    scroll: &raw mut msg_scroll,
-    quit_more: &raw mut quit_more,
-    redraw_timeout: &raw const p_rdt,
-    compile: search_regcomp,
-    free_regexp: vim_regfree,
-    string: tv_get_string,
-    substitute: do_sub,
-};
-
-#[unsafe(no_mangle)]
-pub static reovim_line_sorting_host: SortingHost = SortingHost {
-    printing: &raw const reovim_printing_host,
-    first: &raw mut sortbuf1,
-    second: &raw mut sortbuf2,
-    locale: &raw mut sort_lc,
-    ignore_case: &raw mut sort_ic,
-    numeric: &raw mut sort_nr,
-    regex_key: &raw mut sort_rx,
-    float: &raw mut sort_flt,
-    aborted: &raw mut sort_abort,
-    regexp_ignore: &raw const p_ic,
-    ids: (&raw const reovim_line_sorting_ids).cast(),
-    breakcheck: fast_breakcheck,
-    last_pattern: last_search_pat,
-    free_regexp: vim_regfree,
-    adjust: mark_adjust,
-};
-
-#[unsafe(no_mangle)]
-pub static reovim_line_editing_host: LineEditingHost = LineEditingHost {
-    printing: &raw const reovim_printing_host,
-    normal: &raw const reovim_normal_command_host,
-    offsets: (&raw const reovim_line_editing_offsets).cast(),
-    ids: (&raw const reovim_line_editing_ids).cast(),
-    io: &raw mut IObuff,
-    io_size: IOSIZE,
-    disable_fold: &raw mut disable_fold_update,
-    append_indent: &raw mut append_indent,
-    wait_return: &raw mut need_wait_return,
-    lines_left: &raw mut lines_left,
-    adjust_nofold: mark_adjust_nofold,
-    fold_move: foldMoveRange,
-    indent: get_indent_lnum,
-    check_cursor_line: check_cursor_lnum,
-    cursor_data: get_cursor_pos_ptr,
-    fileformat: get_fileformat,
-    printable: vim_isprintc,
-    nonprint: transchar_nonprint,
-    digraph: get_digraph_for_char,
-    composing: utf_iscomposing_first,
-};
-
-#[unsafe(no_mangle)]
 pub static reovim_write_controller_host: WriteControllerHost = WriteControllerHost {
     write: &raw const reovim_write_host,
     normal: &raw const reovim_normal_command_host,
@@ -848,17 +651,6 @@ pub static reovim_shell_controller_host: ShellControllerHost = ShellControllerHo
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_command_preview_host: PreviewHost = PreviewHost {
-    range: &raw const reovim_ex_range_host,
-    operations: &raw const reovim_ex_operation_host,
-    decoration: &raw const reovim_decoration_host,
-    shortmess: &raw const p_shm,
-    inccommand: &raw const p_icm,
-    set_shortmess: reovim_command_preview_shortmess,
-    ensure_loaded: buf_ensure_loaded,
-};
-
-#[unsafe(no_mangle)]
 pub static reovim_file_edit_host: FileEditHost = FileEditHost {
     editing: &raw const reovim_editing_host,
     write: &raw const reovim_write_controller_host,
@@ -878,43 +670,6 @@ pub static reovim_file_edit_host: FileEditHost = FileEditHost {
     command_window: &raw mut cmdwin_win,
     command_window_old: &raw mut cmdwin_old_curwin,
     new_autocmd_buffer: &raw mut au_new_curbuf,
-};
-
-#[unsafe(no_mangle)]
-pub static reovim_substitute_controller_host: SubstituteHost = SubstituteHost {
-    global: &raw const reovim_global_host,
-    normal: &raw const reovim_normal_command_host,
-    display: &raw const reovim_ex_display_host,
-    substitution: &raw const reovim_substitution_host,
-    preview: &raw const reovim_command_preview_host,
-    regex: &raw const reovim_regex_host,
-    offsets: (&raw const reovim_substitute_offsets).cast(),
-    ids: (&raw const reovim_substitute_ids).cast(),
-    flags: &raw mut reovim_substitute_flags,
-    preview_highlight: &raw mut reovim_substitute_highlight,
-    no_undo_sync: &raw mut no_u_sync,
-    lazy: &raw mut p_lz,
-    search_lines: &raw mut search_match_lines,
-    search_endcol: &raw mut search_match_endcol,
-    highlight: &raw mut highlight_match,
-    command_height: &raw const p_ch,
-    command_window_height: &raw const p_cwh,
-    need_wait: &raw mut need_wait_return,
-    multiline: re_multiline,
-    free_regex: vim_regfree,
-    cursor_bind: do_check_cursorbind,
-    vcol: getvcol,
-    command_prompt: reovim_substitute_command_prompt,
-    prompt: reovim_substitute_prompt,
-    commandline: gotocmdline,
-    scroll_up: scrollup_clamp,
-    scroll_down: scrolldown_clamp,
-    mark_adjust: reovim_substitute_mark_adjust,
-    advance: coladvance,
-    has_folds: reovim_substitute_has_folds,
-    changed_window: changed_window_setting,
-    disable_preview: reovim_substitute_disable_preview,
-    search_pattern: get_search_pat,
 };
 
 #[unsafe(no_mangle)]
@@ -978,7 +733,7 @@ pub static reovim_buffer_command_host: BufferCommandHost = BufferCommandHost {
 /// Called from Neovim C command dispatch on the editor thread.
 #[unsafe(export_name = "do_ascii")]
 pub unsafe extern "C-unwind" fn retired_do_ascii(_eap: *mut Exarg) {
-    unsafe { reovim_do_ascii(&raw const reovim_line_editing_host) }
+    unsafe { reovim_do_ascii() }
 }
 
 /// # Safety
@@ -992,21 +747,21 @@ pub unsafe extern "C-unwind" fn retired_ex_align(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_sort")]
 pub unsafe extern "C-unwind" fn retired_ex_sort(eap: *mut Exarg) {
-    unsafe { reovim_ex_sort(eap, &raw const reovim_line_sorting_host) }
+    unsafe { reovim_ex_sort(eap) }
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_uniq")]
 pub unsafe extern "C-unwind" fn retired_ex_uniq(eap: *mut Exarg) {
-    unsafe { reovim_ex_uniq(eap, &raw const reovim_line_sorting_host) }
+    unsafe { reovim_ex_uniq(eap) }
 }
 
 /// # Safety
 /// Called on the editor thread with valid line numbers for the current buffer.
 #[unsafe(export_name = "do_move")]
 pub unsafe extern "C-unwind" fn retired_do_move(line1: i32, line2: i32, dest: i32) -> i32 {
-    unsafe { reovim_do_move(line1, line2, dest, &raw const reovim_line_editing_host) }
+    unsafe { reovim_do_move(line1, line2, dest) }
 }
 
 /// # Safety
@@ -1234,7 +989,7 @@ pub unsafe extern "C-unwind" fn retired_do_ecmd(
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_append")]
 pub unsafe extern "C-unwind" fn retired_ex_append(eap: *mut Exarg) {
-    unsafe { reovim_ex_append(eap, &raw const reovim_line_editing_host) }
+    unsafe { reovim_ex_append(eap) }
 }
 
 /// # Safety
@@ -1283,7 +1038,7 @@ pub unsafe extern "C-unwind" fn retired_do_sub_msg(count_only: bool) -> bool {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_global")]
 pub unsafe extern "C-unwind" fn retired_ex_global(eap: *mut Exarg) {
-    unsafe { reovim_ex_global(eap, &raw const reovim_global_host) }
+    unsafe { reovim_ex_global(eap) }
 }
 
 /// # Safety
@@ -1304,7 +1059,7 @@ pub unsafe extern "C-unwind" fn retired_prepare_tagpreview(undo_sync: bool) -> b
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_substitute")]
 pub unsafe extern "C-unwind" fn retired_ex_substitute(eap: *mut Exarg) {
-    unsafe { reovim_ex_substitute_entry(eap, &raw const reovim_global_host) }
+    unsafe { reovim_ex_substitute_entry(eap) }
 }
 
 /// # Safety
@@ -1315,14 +1070,7 @@ pub unsafe extern "C-unwind" fn retired_ex_substitute_preview(
     cmdpreview_ns: i32,
     cmdpreview_bufnr: i32,
 ) -> i32 {
-    unsafe {
-        reovim_ex_substitute_preview_entry(
-            eap,
-            cmdpreview_ns,
-            cmdpreview_bufnr,
-            &raw const reovim_global_host,
-        )
-    }
+    unsafe { reovim_ex_substitute_preview_entry(eap, cmdpreview_ns, cmdpreview_bufnr) }
 }
 
 /// # Safety
@@ -1340,7 +1088,7 @@ pub unsafe extern "C" fn retired_skip_vimgrep_pat(
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_oldfiles")]
 pub unsafe extern "C-unwind" fn retired_ex_oldfiles(eap: *mut Exarg) {
-    unsafe { reovim_ex_oldfiles(eap, &raw const reovim_global_host) }
+    unsafe { reovim_ex_oldfiles(eap) }
 }
 
 // ============================================================================

@@ -1,16 +1,10 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
-use super::{Pointers, search::SearchControllerHost};
+use super::Pointers;
 use crate::{
     message::Host,
     value::{self, Dict, List},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-#[repr(C)]
-pub struct ResultHost {
-    pub search: *const SearchControllerHost,
-    pub message: *const Host,
-    pub verbose: *const i64,
-}
 unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
@@ -33,8 +27,7 @@ unsafe fn duplicate(m: *const Host, field: *const u8) {
 pub(super) unsafe fn prefix(p: *const u8, s: *const u8, n: usize) -> bool {
     unsafe { strncmp(p.cast(), s.cast(), n) == 0 }
 }
-unsafe fn expand(
-    h: &ResultHost,
+pub(crate) unsafe fn reovim_tag_expand(
     names: bool,
     pat: *mut u8,
     count: *mut i32,
@@ -42,17 +35,14 @@ unsafe fn expand(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let search = &*h.search;
-        let ch = &*search.collect;
-        let files = &*ch.files;
-        let r = &*(*files.tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let mut size = 100;
         let mut buffer = (r.alloc)(size).cast::<u8>();
         let slash = *pat == b'/';
         let flags = 4 | 32 | 256 | if names { 2 } else { 0 } | if slash { 0 } else { 8 };
-        let filename = *(*files.buffer)
+        let filename = *super::retired::curbuf
             .cast::<u8>()
-            .add((*search.enumerate).buffer_filename)
+            .add(super::enumerate::BUFFER_FILENAME)
             .cast::<*mut u8>();
         let result = super::search::reovim_tag_find(
             if slash { pat.add(1) } else { pat },
@@ -62,14 +52,13 @@ unsafe fn expand(
             300,
             filename,
             frame,
-            h.search,
         );
         if result == 1 && !names {
             let mut i = 0;
             while i < *count {
                 let mut tag = MaybeUninit::<Pointers>::uninit();
                 let t = tag.as_mut_ptr();
-                super::parse_match(&*files.tag, *(*output).add(i as usize), t);
+                super::parse_match(*(*output).add(i as usize), t);
                 let mut len = (*t).name_end.offset_from((*t).name) as usize;
                 if len > size - 3 {
                     size = len + 3;
@@ -98,25 +87,17 @@ unsafe fn expand(
         result
     }
 }
-unsafe fn field(
-    h: &ResultHost,
-    d: *mut Dict,
-    key: *const u8,
-    start: *const u8,
-    mut end: *const u8,
-) -> i32 {
+unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const u8) -> i32 {
     unsafe {
-        let ch = &*(*h.search).collect;
-        let files = &*ch.files;
-        let r = &*(*files.tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let v = r.values;
         if !value::reovim_tv_dict_find(v, d, key, -1).is_null() {
-            if *h.verbose > 0 {
-                duplicate(h.message, key);
+            if super::retired::p_verbose > 0 {
+                duplicate(&raw const super::retired::reovim_message_core_host, key);
             }
             return 0;
         }
-        let buffer = (r.alloc)(files.max_path).cast::<u8>();
+        let buffer = (r.alloc)(super::files::MAX_PATH).cast::<u8>();
         let mut len = 0;
         if !start.is_null() {
             if end.is_null() {
@@ -125,7 +106,7 @@ unsafe fn field(
                     end = end.sub(1);
                 }
             }
-            len = (end.offset_from(start) as i32).min((files.max_path - 1) as i32) as usize;
+            len = (end.offset_from(start) as i32).min((super::files::MAX_PATH - 1) as i32) as usize;
             ptr::copy_nonoverlapping(start, buffer, len);
             *buffer.add(len) = 0;
         }
@@ -136,17 +117,14 @@ unsafe fn field(
         result
     }
 }
-unsafe fn get(
-    h: &ResultHost,
+pub(crate) unsafe fn reovim_tag_get_results(
     list: *mut List,
     pat: *mut u8,
     filename: *mut u8,
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let ch = &*(*h.search).collect;
-        let files = &*ch.files;
-        let r = &*(*files.tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let v = r.values;
         let mut count = MaybeUninit::<i32>::uninit();
         let mut matches = MaybeUninit::<*mut *mut u8>::uninit();
@@ -158,7 +136,6 @@ unsafe fn get(
             i32::MAX,
             filename,
             frame,
-            h.search,
         );
         let count = count.assume_init();
         let matches = matches.assume_init();
@@ -169,7 +146,7 @@ unsafe fn get(
         let t = tag.as_mut_ptr();
         for i in 0..count {
             let record = *matches.add(i as usize);
-            if super::parse_match(&*files.tag, record, t) == 0 {
+            if super::parse_match(record, t) == 0 {
                 (r.free)(record.cast());
                 continue;
             }
@@ -180,12 +157,11 @@ unsafe fn get(
             }
             let d = value::reovim_tv_dict_alloc(v);
             value::reovim_tv_list_append_dict(v, list, d);
-            let full = super::files::reovim_tag_full_filename(t, frame, ch.files);
-            if field(h, d, c"name".as_ptr().cast(), (*t).name, (*t).name_end) == 0
-                || field(h, d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
-                || field(h, d, c"cmd".as_ptr().cast(), (*t).command, (*t).command_end) == 0
+            let full = super::files::reovim_tag_full_filename(t, frame);
+            if field(d, c"name".as_ptr().cast(), (*t).name, (*t).name_end) == 0
+                || field(d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
+                || field(d, c"cmd".as_ptr().cast(), (*t).command, (*t).command_end) == 0
                 || field(
-                    h,
                     d,
                     c"kind".as_ptr().cast(),
                     (*t).kind,
@@ -229,7 +205,7 @@ unsafe fn get(
                                 p = p.add(1);
                             }
                             *key.add(len as usize) = 0;
-                            if field(h, d, key, start, p) == 0 {
+                            if field(d, key, start, p) == 0 {
                                 result = 0;
                             }
                             *key.add(len as usize) = b':';
@@ -251,30 +227,14 @@ unsafe fn get(
         result
     }
 }
-unsafe fn advance(h: &ResultHost, length: i32) {
+pub(crate) unsafe fn reovim_tag_length_advance(length: i32) {
     unsafe {
+        let message = &raw const super::retired::reovim_message_core_host;
         if length == i32::MAX {
-            crate::message::reovim_msg_putchar(i32::from(b'\n'), h.message);
-            crate::message::reovim_msg_advance(24, h.message);
+            crate::message::reovim_msg_putchar(i32::from(b'\n'), message);
+            crate::message::reovim_msg_advance(24, message);
         } else {
-            crate::message::reovim_msg_advance(length.wrapping_add(13), h.message);
+            crate::message::reovim_msg_advance(length.wrapping_add(13), message);
         }
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Packed records, mutable field delimiters, canonical containers and expansion frame retain Native lifetimes.
-#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const ResultHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
-};}
-export!(reovim_tag_expand,expand,(names:bool,pattern:*mut u8,count:*mut i32,output:*mut *mut *mut u8,frame:*mut c_void)->i32);
-export!(reovim_tag_add_field,field,(dict:*mut Dict,key:*const u8,start:*const u8,end:*const u8)->i32);
-export!(reovim_tag_get_results,get,(list:*mut List,pattern:*mut u8,filename:*mut u8,frame:*mut c_void)->i32);
-export!(reovim_tag_length_advance,advance,(length:i32)->());
-crate::foundations::layout!(
-    reovim_tag_result_layout,
-    ResultHost {
-        search,
-        message,
-        verbose
-    }
-);
