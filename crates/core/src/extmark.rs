@@ -120,8 +120,8 @@ unsafe fn tree(b: *mut c_void, h: &Host) -> *mut Tree {
 unsafe fn namespaces(b: *mut c_void, _h: &Host) -> *mut Map {
     unsafe { field(b, Host::NAMESPACE) }
 }
-unsafe fn lines(b: *mut c_void, h: &Host) -> *mut memline::Lines {
-    unsafe { field(b, (*h.memline()).lines_offset) }
+unsafe fn lines(b: *mut c_void, _h: &Host) -> *mut memline::Lines {
+    unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
 unsafe fn decor(key: Key) -> InlineDecoration {
     unsafe {
@@ -764,7 +764,7 @@ pub unsafe fn extmark_adjust(
             let old = line2 - line1 + 1;
             (
                 old,
-                *field::<usize>(b, (*h.memline()).deleted_bytes2) as isize,
+                *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) as isize,
                 after + old,
             )
         } else {
@@ -848,7 +848,7 @@ pub unsafe fn extmark_splice_impl(
     h: &Host,
 ) {
     unsafe {
-        *field::<usize>(b, (*h.memline()).deleted_bytes2) = 0;
+        *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) = 0;
         crate::storage::updates::reovim_update_splice(
             b,
             row,
@@ -869,7 +869,7 @@ pub unsafe fn extmark_splice_impl(
             extmark_splice_delete(b, row, col, end_row, end_col, uv, false, op, h);
         }
         if old_row > 0 || new_row > 0 {
-            let previous = field::<i32>(b, (*h.memline()).previous_lines);
+            let previous = field::<i32>(b, crate::storage::memline::PREVIOUS_LINES);
             let count = if *previous > 0 {
                 *previous
             } else {
@@ -990,7 +990,7 @@ pub unsafe fn extmark_move_region(
     h: &Host,
 ) {
     unsafe {
-        *field::<usize>(b, (*h.memline()).deleted_bytes2) = 0;
+        *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) = 0;
         crate::storage::updates::reovim_update_splice(
             b,
             row,

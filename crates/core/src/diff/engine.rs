@@ -87,7 +87,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
 ) -> bool {
     unsafe {
         let host = &REOVIM_MEMLINE_HOST.0;
-        let lines = field::<memline::Lines>(buffer, host.lines_offset);
+        let lines = field::<memline::Lines>(buffer, memline::LINES_OFFSET);
         let end = if end < 0 { (*lines).count } else { end };
         out.write(File {
             data: ptr::null_mut(),

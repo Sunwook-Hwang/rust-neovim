@@ -4934,7 +4934,7 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
         window::reovim_win_size_restore(&mut sizes,h.windows);*w.skip_cursor_fix.cast_mut()=false;
     }
     ((*w.values).free)(sizes.data.cast());*w.restart_edit=restart;*h.cmdline_rtl.cast_mut()=previous_rtl;
-    *h.state.cast_mut()=previous_state;h.cmdline_mode_changed();h.set_mouse();((*h.completion_search).setcursor)();
+    *h.state.cast_mut()=previous_state;h.cmdline_mode_changed();h.set_mouse();crate::screen::retired::setcursor();
     *w.cmdwin_result
 });
 

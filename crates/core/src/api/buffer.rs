@@ -1559,11 +1559,7 @@ unsafe fn stats(id: i32, arena: *mut Arena, e: *mut Error) -> Dict {
             c"flush_count",
             integer(read::<i32>(b, 12744usize) as i64),
         );
-        let l = field::<memline::Lines>(
-            b,
-            (*(&raw const reovim_memline_host).cast::<crate::storage::memline::Host>())
-                .lines_offset,
-        );
+        let l = field::<memline::Lines>(b, crate::storage::memline::LINES_OFFSET);
         put(&mut out, c"current_lnum", integer((*l).number as i64));
         put(
             &mut out,
@@ -1588,9 +1584,7 @@ unsafe fn stats(id: i32, arena: *mut Arena, e: *mut Error) -> Dict {
         put(
             &mut out,
             c"virt_blocks",
-            integer(((*(&raw const reovim_storage_view_host)
-                .cast::<crate::storage::change::views::ViewHost>())
-            .metadata)(b, 1i32) as i64),
+            integer(crate::storage::change::retired::metadata(b, 1i32) as i64),
         );
         let old = read::<*mut c_void>(b, 7768usize);
         let u = if old.is_null() {

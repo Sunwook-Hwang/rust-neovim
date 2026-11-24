@@ -73,8 +73,8 @@ pub unsafe fn select_swap(
                         let full = *field::<*mut u8>(buffer, lifecycle::B_FFNAME);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             super::native::path_fnamecmp(
-                                (l.path_tail)(full),
-                                (l.path_tail)((*z).filename.as_ptr()),
+                                crate::paths::retired::entry_path_tail(full),
+                                crate::paths::retired::entry_path_tail((*z).filename.as_ptr()),
                             ) != 0
                                 || !super::native::same_directory(name, full)
                         } else {
@@ -107,12 +107,13 @@ pub unsafe fn select_swap(
                     .contains(&ATTENTION_FLAG)
                 {
                     let mut choice = 0;
-                    if (l.exists)(*field::<*mut u8>(buffer, native::BUF_FNAME))
-                        && lifecycle::reovim_storage_swap_unchanged(
-                            name,
-                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                        )
-                    {
+                    if crate::filesystem::reovim_os_path_exists(*field::<*mut u8>(
+                        buffer,
+                        native::BUF_FNAME,
+                    )) && lifecycle::reovim_storage_swap_unchanged(
+                        name,
+                        &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+                    ) {
                         choice = 4;
                         if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>()
                             > 0
@@ -191,7 +192,7 @@ pub unsafe fn select_swap(
                         }
                         _ => {}
                     }
-                    if choice != 0 && !(l.exists)(name) {
+                    if choice != 0 && !crate::filesystem::reovim_os_path_exists(name) {
                         break;
                     }
                 }

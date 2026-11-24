@@ -1,4 +1,5 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
+use crate::decoration_provider::reovim_message_core_host;
 use crate::grapheme::{Break, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::utf8::{byte_length, decode_with_length, lead_length, reovim_utf_ptr2char};
@@ -1172,9 +1173,4 @@ mod wrapper_tests {
             );
         }
     }
-}
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_message_core_host: crate::message::Host;
 }

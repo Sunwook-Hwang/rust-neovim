@@ -150,7 +150,7 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *m
     unsafe { fileinfo(Query::Link(path), out) }
 }
 #[unsafe(export_name = "os_fileinfo_fd")]
-unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Fd(fd), out) }
 }
 
@@ -166,11 +166,11 @@ unsafe extern "C" fn reovim_os_fileinfo_id(info: *const Stat, id: *mut FileId) {
     unsafe { id.write((*info).id()) }
 }
 #[unsafe(export_name = "os_fileinfo_inode")]
-unsafe extern "C" fn reovim_os_fileinfo_inode(info: *const Stat) -> u64 {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_inode(info: *const Stat) -> u64 {
     unsafe { (*info).inode }
 }
 #[unsafe(export_name = "os_fileinfo_size")]
-unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u64 {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u64 {
     unsafe { (*info).size }
 }
 #[unsafe(export_name = "os_fileinfo_hardlinks")]
@@ -178,7 +178,7 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) 
     unsafe { (*info).links }
 }
 #[unsafe(export_name = "os_fileinfo_blocksize")]
-unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
     unsafe { (*info).block_size }
 }
 

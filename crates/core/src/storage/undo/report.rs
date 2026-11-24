@@ -77,7 +77,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == current(u)
                 && *field::<i64>(win, crate::value::window::WIN_CONCEAL) > 0
             {
-                ((*(*u.change).views).redraw)(win, crate::value::window::UPDATE_INVALID);
+                crate::screen::retired::redraw_later(win, crate::value::window::UPDATE_INVALID);
             }
             win = *field(win, crate::value::window::WIN_NEXT);
         }

@@ -1943,7 +1943,7 @@ impl WindowHost {
     // --- Pass-2 collapsed callbacks ---
     #[inline]
     pub(crate) unsafe fn check_dict(&self, args: *const Value, idx: i32) -> i32 {
-        unsafe { (crate::fuzzy::retired::reovim_fuzzy_host.dictionary_argument)(args, idx) }
+        unsafe { crate::value::typval_retired::entry_tv_check_for_nonnull_dict_arg(args, idx) }
     }
     #[inline]
     pub(crate) unsafe fn conceal_line(&self, w: *mut c_void, line: i32) -> bool {

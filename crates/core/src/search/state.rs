@@ -2,13 +2,14 @@
 use super::{Pattern, SearchHost};
 use crate::ffi::libc_ext::strnlen;
 use core::{ffi::c_void, ptr};
+/// `LSIZE`.
+pub(crate) const LINE_CAPACITY: usize = 512;
+
 #[repr(C)]
 pub struct StateHost {
     pub search: *const SearchHost,
     pub saved_endcol: *mut i32,
     pub saved_lines: *mut i32,
-    pub set_forward: unsafe extern "C" fn(bool),
-    pub line_capacity: usize,
 }
 macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$s:ident,$body:block)=>{
@@ -43,22 +44,20 @@ export!(reovim_search_character_until,()->i32,_h,s,{i32::from(*s.last_until)});
 export!(reovim_search_set_character_direction,(direction:i32)->(),_h,s,{*s.last_direction=direction;});
 export!(reovim_search_set_character_until,(until:i32)->(),_h,s,{*s.last_until=until!=0;});
 export!(reovim_search_last_used_pattern,()->*mut u8,_h,s,{(*s.patterns.add(*s.last_index as usize)).pattern});
-export!(reovim_search_reset_direction,()->(),h,s,{(*s.patterns).offset.dir=b'/';(h.set_forward)(true);});
+export!(reovim_search_reset_direction,()->(),_h,s,{(*s.patterns).offset.dir=b'/';super::retired::reovim_search_forward_value(true);});
 export!(reovim_search_set_direction,(direction:i32)->(),_h,s,{(*s.patterns).offset.dir=direction as u8;});
-export!(reovim_search_set_forward,()->(),h,s,{(h.set_forward)((*s.patterns).offset.dir==b'/');});
+export!(reovim_search_set_forward,()->(),_h,s,{super::retired::reovim_search_forward_value((*s.patterns).offset.dir==b'/');});
 export!(reovim_search_find_match_default,(oap:*mut c_void,initial:i32)->*mut crate::value::mbyte::Position,_h,s,{super::findmatchlimit(s,oap,initial,0,0)});
 export!(reovim_search_line_white,(line:i32)->bool,_h,s,{
-    let mut p=(s.line)(*s.current_buf,line);
+    let mut p=crate::storage::memline::native::ml_get_buf(*s.current_buf,line);
     while *p==b' '||*p==b'\t' {p=p.add(1);}
     *p==0
 });
-export_abi!(reovim_search_copy_line,(line:i32,buffer:*mut u8)->*mut u8,h,s,{
-    let source=(s.line)(*s.current_buf,line);
-    if h.line_capacity > 0 {
-        let copied = strnlen(source.cast(),h.line_capacity - 1);
-        ptr::copy_nonoverlapping(source,buffer,copied);
-        *buffer.add(copied) = 0;
-    }
+export_abi!(reovim_search_copy_line,(line:i32,buffer:*mut u8)->*mut u8,_h,s,{
+    let source=crate::storage::memline::native::ml_get_buf(*s.current_buf,line);
+    let copied = strnlen(source.cast(),LINE_CAPACITY - 1);
+    ptr::copy_nonoverlapping(source,buffer,copied);
+    *buffer.add(copied) = 0;
     buffer
 });
 export!(reovim_search_get_pattern,(pat:*mut Pattern)->(),_h,s,{ptr::copy(s.patterns,pat,1);});
@@ -68,10 +67,10 @@ export!(reovim_search_get_substitute,(pat:*mut Pattern)->(),_h,s,{
 });
 export!(reovim_search_pattern_timestamp,(substitute:bool)->u64,_h,s,{(*s.patterns.add(usize::from(substitute))).timestamp});
 export!(reovim_search_pattern_cleared,(substitute:bool)->bool,_h,s,{(*s.patterns.add(usize::from(substitute))).pattern.is_null()});
-export!(reovim_search_set_pattern,(pat:Pattern)->(),h,s,{
+export!(reovim_search_set_pattern,(pat:Pattern)->(),_h,s,{
     super::free_pattern(s,s.patterns);
     s.patterns.write(pat);
-    (h.set_forward)((*s.patterns).offset.dir==b'/');
+    super::retired::reovim_search_forward_value((*s.patterns).offset.dir==b'/');
 });
 export!(reovim_search_set_substitute,(pat:Pattern)->(),_h,s,{
     super::free_pattern(s,s.patterns.add(1));

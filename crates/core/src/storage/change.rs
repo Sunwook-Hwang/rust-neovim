@@ -50,17 +50,12 @@ pub struct ChangeHost {
     pub splice_pending: *const i32,
     pub delcombine: *const i32,
     pub restart: *const i32,
-    pub splice_cols: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
-    pub force_column: unsafe extern "C" fn(i32) -> i32,
-    pub visual_column: unsafe extern "C" fn() -> i32,
     pub undo: *const super::undo::UndoHost,
     pub state: *const i32,
     pub showmatch: *const i32,
     pub rightleft: *const i32,
     pub silent: *const i32,
     pub cpo: *const *const u8,
-    pub virtual_column:
-        unsafe extern "C" fn(*mut c_void, *mut Position, *mut i32, *mut i32, *mut i32),
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -74,8 +69,8 @@ unsafe fn cursor(h: &ChangeHost) -> *mut Position {
         field(*w.current_win, w.win_cursor)
     }
 }
-unsafe fn lines(b: *mut c_void, h: &ChangeHost) -> *mut Lines {
-    unsafe { field(b, (*h.memline).lines_offset) }
+unsafe fn lines(b: *mut c_void, _h: &ChangeHost) -> *mut Lines {
+    unsafe { field(b, super::memline::LINES_OFFSET) }
 }
 unsafe fn differing(a: *const u8, b: *const u8) -> bool {
     unsafe { CStr::from_ptr(a.cast()) != CStr::from_ptr(b.cast()) }

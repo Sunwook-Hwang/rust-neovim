@@ -191,7 +191,7 @@ unsafe fn buffer_args(
             intake_error(0);
             return 0;
         }
-        let lines = &*field::<Lines>(b, retired::memline_host().lines_offset);
+        let lines = &*field::<Lines>(b, crate::storage::memline::LINES_OFFSET);
         if lines.file.is_null() {
             intake_error(1);
             return 0;

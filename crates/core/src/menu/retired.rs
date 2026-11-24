@@ -38,24 +38,37 @@ pub(super) use crate::command::ex_docmd_retired::exec_normal_cmd;
 pub(super) use crate::command::ex_docmd_retired::restore_current_state;
 pub(super) use crate::command::ex_docmd_retired::save_current_state;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn msg_puts(text: *const u8);
-    pub(super) fn msg_outnum(n: i32);
-    pub(super) fn msg_puts_title(text: *const u8);
-    pub(super) fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
-    pub(super) fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool);
-    pub(super) fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32;
-    pub(super) fn str2special_save(
-        text: *const u8,
-        replace_spaces: bool,
-        replace_lt: bool,
-    ) -> *mut u8;
-    pub(super) fn get_real_state() -> i32;
+const MSG: *const crate::message::Host =
+    &raw const crate::decoration_provider::reovim_message_core_host;
+pub(super) unsafe fn msg_puts(text: *const u8) {
+    unsafe { crate::message::reovim_msg_puts(text, MSG) }
+}
+pub(super) unsafe fn msg_outnum(n: i32) {
+    unsafe { crate::message::reovim_msg_outnum(n, MSG) }
+}
+pub(super) unsafe fn msg_puts_title(text: *const u8) {
+    unsafe { crate::message::reovim_msg_puts_title(text, MSG) }
+}
+pub(super) unsafe fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32 {
+    unsafe { crate::message::reovim_msg_outtrans(text, hl_id, hist, MSG) }
+}
+pub(super) unsafe fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool) {
+    unsafe { crate::message::reovim_msg_puts_hl(text, hl_id, hist, MSG) }
+}
+pub(super) unsafe fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32 {
+    unsafe { crate::message::reovim_msg_outtrans_special(text, from, maxlen, MSG) }
+}
+pub(super) unsafe fn str2special_save(
+    text: *const u8,
+    replace_spaces: bool,
+    replace_lt: bool,
+) -> *mut u8 {
+    unsafe { crate::message::reovim_str2special_save(text, replace_spaces, replace_lt, MSG) }
 }
 pub(super) use crate::autocmd::retired::apply_autocmds;
 pub(super) use crate::cursor::retired::reovim_cursor_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::foundations::state_retired::entry_get_real_state as get_real_state;
 pub(super) use crate::input::buffer::retired::ins_typebuf;
 pub(super) use crate::keycodes::retired::reovim_key_host;
 pub(super) use crate::message::{emsg, msg_putchar};
@@ -66,11 +79,6 @@ pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
 pub(super) use crate::value::typval_retired::{
     entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
 };
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-
-    pub(crate) static mut VIsual_active: bool;
-}
 
 /// `HLF_D` and `HLF_8` (highlight_defs.h).
 const HLF_D: i32 = 5;

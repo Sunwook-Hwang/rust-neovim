@@ -18,7 +18,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
         let notify_ptr = &raw const retired::reovim_storage_notify_host;
         let c = &*(*notify_ptr).change;
         let w = &*c.window;
-        let v = &*c.views;
+        let _v = &*c.views;
         let marks: &MarkHost = &*(&raw const retired::reovim_mark_host).cast();
         let l = &*c.lifecycle;
         notify::reovim_change_modified(buffer, notify_ptr);
@@ -156,7 +156,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         *redraw = views::UPD_VALID;
                     }
                     if extra != 0 && *field::<i32>(win, REDRAW_TOP) != 0 {
-                        (v.redraw)(win, NOT_VALID);
+                        crate::screen::retired::redraw_later(win, NOT_VALID);
                     }
                     let mut last = end + extra - 1;
                     let top = *field::<i32>(win, crate::value::window::WIN_TOPLINE);

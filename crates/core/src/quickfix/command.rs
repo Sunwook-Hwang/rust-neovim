@@ -354,9 +354,11 @@ unsafe fn bottom(e: *mut Exarg) {
         if !w.is_null() {
             let wh = retired::window_host();
             let b = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-            let n =
-                (*field::<crate::storage::memline::Lines>(b, retired::memline_host().lines_offset))
-                    .count;
+            let n = (*field::<crate::storage::memline::Lines>(
+                b,
+                crate::storage::memline::LINES_OFFSET,
+            ))
+            .count;
             if (*field::<value::mbyte::Position>(w, wh.win_cursor)).line != n {
                 buffer::reovim_qf_buffer_goto(w, n);
             }

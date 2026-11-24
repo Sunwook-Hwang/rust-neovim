@@ -34,7 +34,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 super::retired::change_warning(b, 0);
             }
             if bottom > (*state(b, u)).count + 1 {
-                (u.error)(5);
+                super::retired::reovim_undo_native_error(5);
                 return 0;
             }
         }

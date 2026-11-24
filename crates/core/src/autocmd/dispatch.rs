@@ -89,7 +89,7 @@ export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bo
 export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
 
 pub(crate) unsafe fn is_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked((*crate::spell::language::host()).events) }
+    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
 }
 export!(reovim_autocmd_block,()->(),h,{if *BLOCKED==0{*RESPONSE_CHANGED=false;}*BLOCKED+=1;});
 export!(reovim_autocmd_unblock,()->(),h,{

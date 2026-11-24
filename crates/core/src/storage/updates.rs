@@ -291,7 +291,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let l = field::<Lines>(b, (*h.memline).lines_offset);
+        let l = field::<Lines>(b, super::memline::LINES_OFFSET);
         if (*l).file.is_null() {
             return false;
         }

@@ -1062,7 +1062,7 @@ screen_export!(reovim_default_grid_alloc, () -> bool, h, { allocate_default_grid
 screen_export!(reovim_screenclear, () -> (), h, { clear_screen(h); });
 
 pub(crate) unsafe fn clear() {
-    unsafe { reovim_screenclear((*crate::spell::language::host()).screen) }
+    unsafe { reovim_screenclear(&raw const crate::screen::retired::reovim_screen_host) }
 }
 
 screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
@@ -2223,7 +2223,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                                         )))
                                 || (!load::<*mut c_void>(win, WINDOW_MATCH_HEAD).is_null()
                                     && load::<bool>(buffer, BUFFER_MODIFIED)
-                                    && load::<i32>(buffer, (*h.syntax).buf_mod_xlines) != 0)))))
+                                    && load::<i32>(buffer, crate::syntax::BUF_MOD_XLINES) != 0)))))
                 || state.line == load::<i32>(win, crate::screen::WIN_CURSORLINE_ROW)
                 || state.line == load::<i32>(win, WINDOW_LAST_CURSORLINE);
             if redraw {
@@ -2379,7 +2379,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                     && state.modified_top != 0
                     && state.line >= state.modified_bottom
                     && load::<bool>(buffer, BUFFER_MODIFIED)
-                    && load::<i32>(buffer, (*h.syntax).buf_mod_xlines) != 0)
+                    && load::<i32>(buffer, crate::syntax::BUF_MOD_XLINES) != 0)
                     || (load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0
                         && load::<i32>(win, WINDOW_LAST_NUMBER_CURSOR)
                             != load::<i32>(win, w.win_cursor))

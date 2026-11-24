@@ -82,7 +82,7 @@ pub(super) fn option_host() -> &'static OptionHost {
 }
 #[inline]
 pub(super) fn hash_host() -> &'static HashHost {
-    unsafe { &reovim_hash_host }
+    &crate::foundations::hashtab_retired::REOVIM_HASH_HOST.0
 }
 #[inline]
 pub(super) fn storage_lifecycle_host() -> &'static LifecycleHost {
@@ -192,12 +192,9 @@ unsafe fn home_replace(
 
 pub(super) use crate::ffi::utf8proc::{utf8proc_decompose_char, utf8proc_grapheme_break_stateful};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_hash_host: HashHost;
-    pub(crate) static mut curwin: *mut c_void;
-    fn strerror(errnum: c_int) -> *const c_char;
-    pub(super) static hash_removed: u8;
+pub(super) use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
+unsafe fn strerror(errnum: c_int) -> *const c_char {
+    unsafe { crate::ffi::libc_ext::strerror(errnum).cast() }
 }
 
 // Constants verified against macOS arm64 Neovim C headers.

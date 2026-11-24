@@ -76,15 +76,20 @@ pub struct DataBlock {
     pub count: i64,
     pub indices: [u32; 0],
 }
+/// `offsetof(buf_T, b_ml)`.
+pub(crate) const LINES_OFFSET: usize = 8;
+/// `offsetof(buf_T, b_prev_line_count)`.
+pub(crate) const PREVIOUS_LINES: usize = 12648;
+/// `offsetof(buf_T, deleted_bytes)`.
+pub(crate) const DELETED_BYTES: usize = 12712;
+/// `offsetof(buf_T, deleted_bytes2)`.
+pub(crate) const DELETED_BYTES2: usize = 12720;
+
 #[repr(C)]
 pub struct Host {
     pub memfile: *const MemfileHost,
     pub allocation: *const AllocationHost,
     pub current: *mut *mut c_void,
-    pub lines_offset: usize,
-    pub previous_lines: usize,
-    pub deleted_bytes: usize,
-    pub deleted_bytes2: usize,
     pub inhibit: *const i32,
     pub recursive: *mut i32,
     pub questions: *mut u8,
@@ -94,16 +99,13 @@ pub struct Host {
     pub last_line: *mut i32,
     pub last_chunk_line: *mut i32,
     pub last_chunk: *mut i32,
-    pub file_format: unsafe extern "C" fn(*mut c_void) -> i32,
     pub allocate_lines: bool,
-    pub error: unsafe extern "C-unwind" fn(i32, *mut c_void, i64),
-    pub open_buffer: unsafe extern "C-unwind" fn() -> i32,
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
 }
-unsafe fn lines(b: *mut c_void, h: &Host) -> *mut Lines {
-    unsafe { field(b, h.lines_offset) }
+unsafe fn lines(b: *mut c_void, _h: &Host) -> *mut Lines {
+    unsafe { field(b, LINES_OFFSET) }
 }
 unsafe fn indices(d: *mut DataBlock) -> *mut u32 {
     unsafe { ptr::addr_of_mut!((*d).indices).cast() }
@@ -157,7 +159,7 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
         if n > (*l).count {
             if *h.recursive == 0 {
                 *h.recursive += 1;
-                (h.error)(0, b, i64::from(n));
+                native::ml_error(0, b, i64::from(n));
                 *h.recursive -= 1;
             }
             reovim_ml_flush(b, false, h);
@@ -170,7 +172,7 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
             if block.is_null() {
                 if *h.recursive == 0 {
                     *h.recursive += 1;
-                    (h.error)(1, b, i64::from(n));
+                    native::ml_error(1, b, i64::from(n));
                     *h.recursive -= 1;
                 }
                 return error_line(b, n, h);
@@ -252,10 +254,9 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
             len = string_len(text) as isize;
         }
         let bytes = (len as usize).wrapping_add(1);
-        *field::<usize>(b, h.deleted_bytes) =
-            (*field::<usize>(b, h.deleted_bytes)).wrapping_add(bytes);
-        *field::<usize>(b, h.deleted_bytes2) =
-            (*field::<usize>(b, h.deleted_bytes2)).wrapping_add(bytes);
+        *field::<usize>(b, DELETED_BYTES) = (*field::<usize>(b, DELETED_BYTES)).wrapping_add(bytes);
+        *field::<usize>(b, DELETED_BYTES2) =
+            (*field::<usize>(b, DELETED_BYTES2)).wrapping_add(bytes);
         if *field::<bool>(b, B_UPDATE_NEED_CODEPOINTS) {
             reovim_text_utflen(
                 text,
@@ -277,11 +278,11 @@ pub unsafe extern "C" fn reovim_ml_flush_deleted(
     host: *const Host,
 ) -> usize {
     unsafe {
-        let h = &*host;
-        let bytes = *field::<usize>(b, h.deleted_bytes);
+        let _h = &*host;
+        let bytes = *field::<usize>(b, DELETED_BYTES);
         *points = *field::<usize>(b, B_DELETED_CODEPOINTS);
         *units = *field::<usize>(b, B_DELETED_CODEUNITS);
-        *field::<usize>(b, h.deleted_bytes) = 0;
+        *field::<usize>(b, DELETED_BYTES) = 0;
         *field::<usize>(b, B_DELETED_CODEPOINTS) = 0;
         *field::<usize>(b, B_DELETED_CODEUNITS) = 0;
         bytes
@@ -369,7 +370,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
             }
             let p = d.cast::<PointerBlock>();
             if (*p).id != POINTER {
-                (h.error)(2, b, 0);
+                native::ml_error(2, b, 0);
                 memfile::reovim_mf_put(m, block, false, false, h.memfile);
                 break;
             }
@@ -405,9 +406,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
             }
             if index >= i32::from((*p).count) {
                 if n > (*l).count {
-                    (h.error)(3, b, i64::from(n - (*l).count));
+                    native::ml_error(3, b, i64::from(n - (*l).count));
                 } else {
-                    (h.error)(4, b, number);
+                    native::ml_error(4, b, number);
                 }
                 memfile::reovim_mf_put(m, block, false, false, h.memfile);
                 break;
@@ -467,7 +468,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32, ho
             let p = (*block).data.cast::<PointerBlock>();
             if (*p).id != POINTER {
                 memfile::reovim_mf_put((*l).file, block, false, false, h.memfile);
-                (h.error)(5, b, 0);
+                native::ml_error(5, b, 0);
                 break;
             }
             (*entries(p).add((*ip).index as usize)).count += count;
@@ -496,7 +497,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
             let text = (*l).text;
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
-                (h.error)(6, b, i64::from(n));
+                native::ml_error(6, b, i64::from(n));
             } else {
                 let d = (*block).data.cast::<DataBlock>();
                 let index = (n - (*l).low) as usize;
@@ -615,7 +616,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         if text.is_null() {
             return 0;
         }
-        if (*l).file.is_null() && (h.open_buffer)() == 0 {
+        if (*l).file.is_null() && native::ml_open_buffer() == 0 {
             return 0;
         }
         if copy {
@@ -1071,7 +1072,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
                 }
                 let mut p = (*block).data.cast::<PointerBlock>();
                 if (*p).id != POINTER {
-                    (h.error)(7, b, 0);
+                    native::ml_error(7, b, 0);
                     memfile::reovim_mf_put(m, block, false, false, h.memfile);
                     return 0;
                 }
@@ -1180,7 +1181,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
                 stack_index -= 1;
             }
             if stack_index < 0 {
-                (h.error)(8, b, 0);
+                native::ml_error(8, b, 0);
                 (*l).top = 0;
             }
         }
@@ -1204,7 +1205,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
         }
         if (*l).count == 1 {
             if flags & 1 != 0 {
-                (h.error)(9, b, 0);
+                native::ml_error(9, b, 0);
             }
             let ret = reovim_ml_replace_buf(b, 1, c"".as_ptr().cast_mut().cast(), true, false, h);
             (*l).flags |= 1;
@@ -1252,7 +1253,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
                 }
                 let p = (*block).data.cast::<PointerBlock>();
                 if (*p).id != POINTER {
-                    (h.error)(10, b, 0);
+                    native::ml_error(10, b, 0);
                     memfile::reovim_mf_put(m, block, false, false, h.memfile);
                     return 0;
                 }
@@ -1544,7 +1545,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
     unsafe {
         let h = &*host;
         let l = lines(b, h);
-        let dos = i32::from(!no_ff && (h.file_format)(b) == 1);
+        let dos = i32::from(!no_ff && crate::options::option_retired::c_get_fileformat(b) == 1);
         let mut extra = 0;
         let cache = n != 0 && dos == 0 && (*l).number == n;
         if n == 0 || (*l).number < n || !no_ff {
@@ -1721,7 +1722,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_current(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        if (*lines(*h.current, h)).file.is_null() && (h.open_buffer)() == 0 {
+        if (*lines(*h.current, h)).file.is_null() && native::ml_open_buffer() == 0 {
             return 0;
         }
         reovim_ml_append_flush(*h.current, n, text, len, flags, h)

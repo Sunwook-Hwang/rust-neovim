@@ -11,10 +11,7 @@ use super::{
 pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use core::{ffi::c_void, mem, ptr};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn get_lisp_indent() -> i32;
-}
+pub(super) use crate::value::indent::retired::entry_get_lisp_indent as get_lisp_indent;
 
 const MSG: *const crate::message::Host =
     &raw const crate::decoration_provider::reovim_message_core_host;
@@ -144,7 +141,7 @@ pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
 }
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
-pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
+pub(crate) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
     unsafe {
         let offset = views::B_MARKTREE;
         let tree = buffer.cast::<u8>().add(offset);
@@ -251,32 +248,20 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     splice_pending: (&raw const curbuf_splice_pending).cast(),
     delcombine: (&raw const p_deco).cast(),
     restart: (&raw const restart_edit).cast(),
-    splice_cols: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32),
-            unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
-        >(extmark_splice_cols)
-    },
-    force_column: coladvance_force,
-    visual_column: getviscol,
     undo: (&raw const reovim_storage_undo_host).cast(),
     state: (&raw const State).cast(),
     showmatch: (&raw const p_sm).cast(),
     rightleft: (&raw const p_ri).cast(),
     silent: (&raw const msg_silent).cast(),
     cpo: (&raw const p_cpo).cast(),
-    virtual_column: getvcol,
 };
 
 /// `reovim_storage_view_host` of the retired `change.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_view_host: ViewHost = ViewHost {
-    redraw: redraw_later,
-
     change: &raw const reovim_storage_change_host,
     updates: (&raw const reovim_storage_update_host).cast(),
-    metadata,
 };
 
 /// `reovim_storage_notify_host` of the retired `change.c`.

@@ -208,8 +208,8 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
 pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         let host = &crate::syntax::reovim_syntax_host;
-        let buf = xp.cast::<u8>().add(host.xp_buf);
-        reovim_get_env_name(buf, host.xp_buf_len, index)
+        let buf = xp.cast::<u8>().add(host.xp_buf());
+        reovim_get_env_name(buf, host.xp_buf_len(), index)
     }
 }
 

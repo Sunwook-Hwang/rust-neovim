@@ -116,7 +116,7 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
         let cursor = (*(*w.mouse).viewport).cursor;
         if pattern.is_null() {
             if line > 0 {
-                let lines = field::<Lines>(*w.current_buf, retired::memline_host().lines_offset);
+                let lines = field::<Lines>(*w.current_buf, crate::storage::memline::LINES_OFFSET);
                 (*field::<Position>(*w.current_win, w.win_cursor)).line = line.min((*lines).count);
             }
             if column > 0 {

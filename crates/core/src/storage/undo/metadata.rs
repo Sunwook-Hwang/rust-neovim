@@ -34,7 +34,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
         if filename.is_null() {
             return ptr::null_mut();
         }
-        let l: &LifecycleHost = &*(&raw const retired::reovim_storage_lifecycle_host).cast();
+        let _l: &LifecycleHost = &*(&raw const retired::reovim_storage_lifecycle_host).cast();
         let a = retired::reovim_storage_undo_host.allocation;
         // Native's path limit is platform-dependent; allocation avoids assuming MAXPATHL.
         let cap = crate::storage::memline::lifecycle::PATH_CAPACITY;
@@ -88,7 +88,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                         crate::storage::memline::native::concat_fnames(directory, munged, true);
                 }
             }
-            if !result.is_null() && (!reading || (l.exists)(result)) {
+            if !result.is_null() && (!reading || crate::filesystem::reovim_os_path_exists(result)) {
                 break;
             }
             allocation::reovim_xfree(result.cast(), a);

@@ -75,11 +75,6 @@ unsafe impl Sync for SavedOptions {}
 unsafe impl Send for Commands {}
 unsafe impl Sync for Commands {}
 
-unsafe extern "C" {
-
-    static reovim_option_host: OptionHost;
-}
-
 unsafe extern "C" fn diff_file_error(code: i32) {
     unsafe {
         match code {
@@ -197,7 +192,7 @@ static COMMANDS: Commands = Commands {
 };
 
 pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
-    TABS.get_or_init(|| unsafe {
+    TABS.get_or_init(|| {
         let update = reovim_normal_mode_host.tab_diff_update;
         let invalid = update - size_of::<i32>();
         let buffers = invalid - SLOTS * size_of::<*mut c_void>();
@@ -216,8 +211,10 @@ pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
 
 unsafe fn diff_files() -> &'static Files {
     FILES.get_or_init(|| unsafe {
-        let expr = option_variable(&reovim_option_host, K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
-        let redirect = option_variable(&reovim_option_host, K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
+        let expr =
+            option_variable(&*crate::host_tables::option(), K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
+        let redirect =
+            option_variable(&*crate::host_tables::option(), K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
         Files {
             tabs: diff_tabs(),
             format: crate::options::BUFFER_FORMAT,
@@ -237,8 +234,14 @@ unsafe fn diff_anchors() -> &'static Anchors {
         let curbuf = *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<WindowHost>())
         .current_buf as usize;
-        let dia_ptr = option_variable(&reovim_option_host, K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
-        let global = option_variable(&reovim_option_host, K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
+        let dia_ptr =
+            option_variable(&*crate::host_tables::option(), K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
+        let global = option_variable(
+            &*crate::host_tables::option(),
+            K_OPT_DIFFANCHORS,
+            OPT_GLOBAL,
+        )
+        .cast();
         Anchors {
             tabs: diff_tabs(),
             local: dia_ptr - curbuf,
@@ -255,7 +258,7 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
             anchors: diff_anchors(),
             busy: &raw mut DIFF_BUSY,
             pending: &raw mut DIFF_NEED_UPDATE,
-            memfile: crate::storage::memfile::reovim_memfile_host.buffer_memfile,
+            memfile: crate::storage::memfile::BUFFER_MEMFILE,
             updated_event: EVENT_DIFFUPDATED,
         }
     })
@@ -368,8 +371,8 @@ pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
 #[unsafe(export_name = "diffopt_changed")]
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
     unsafe {
-        let dip =
-            *option_variable(&reovim_option_host, K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
+        let dip = *option_variable(&*crate::host_tables::option(), K_OPT_DIFFOPT, OPT_GLOBAL)
+            .cast::<*const u8>();
         i32::from(options::reovim_diffopt_changed(
             dip,
             diff_tabs(),
@@ -401,8 +404,8 @@ pub extern "C" fn diffopt_filler() -> bool {
 
 pub unsafe extern "C" fn diff_internal() -> i32 {
     unsafe {
-        let dex =
-            *option_variable(&reovim_option_host, K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
+        let dex = *option_variable(&*crate::host_tables::option(), K_OPT_DIFFEXPR, OPT_GLOBAL)
+            .cast::<*const u8>();
         i32::from(options::reovim_diff_internal(DIFF_FLAGS, dex))
     }
 }
@@ -510,7 +513,4 @@ pub unsafe extern "C" fn f_diff_hl_id(
     }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_normal_mode_host: NormalHost;
-}
+use crate::value::normal_mode::retired::reovim_normal_mode_host;

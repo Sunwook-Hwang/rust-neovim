@@ -88,10 +88,7 @@ pub struct UndoHost {
     pub no_sync: *const i32,
     pub sandbox: *const i32,
     pub textlock: *const i32,
-    pub locked: unsafe extern "C" fn() -> bool,
-    pub error: unsafe extern "C-unwind" fn(i32),
     pub save: *const save::SaveHost,
-    pub beep: unsafe extern "C" fn(),
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -99,8 +96,8 @@ unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
 unsafe fn current(h: &UndoHost) -> *mut c_void {
     unsafe { *(*h.memline).current }
 }
-unsafe fn state(b: *mut c_void, h: &UndoHost) -> *mut Lines {
-    unsafe { field(b, (*h.memline).lines_offset) }
+unsafe fn state(b: *mut c_void, _h: &UndoHost) -> *mut Lines {
+    unsafe { field(b, super::memline::LINES_OFFSET) }
 }
 unsafe fn cursor(h: &UndoHost) -> *mut Position {
     unsafe { field(*(*h.window).current_win, (*h.window).win_cursor) }
@@ -127,13 +124,13 @@ pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void, host: *const
             Some(0)
         } else if *h.sandbox != 0 {
             Some(1)
-        } else if *h.textlock != 0 || (h.locked)() {
+        } else if *h.textlock != 0 || crate::command::ex_docmd_retired::expr_map_locked() {
             Some(2)
         } else {
             None
         };
         if let Some(id) = failure {
-            (h.error)(id);
+            retired::reovim_undo_native_error(id);
             false
         } else {
             true
@@ -429,13 +426,12 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_range(
 /// Buffer tree points to a live newest header, or Native corruption reporting is allowed.
 pub unsafe extern "C-unwind" fn reovim_undo_head_entry(
     b: *mut c_void,
-    host: *const UndoHost,
+    _host: *const UndoHost,
 ) -> *mut Entry {
     unsafe {
-        let h = &*host;
         let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
         if newest.is_null() || (*newest).entry.is_null() {
-            (h.error)(3);
+            retired::reovim_undo_native_error(3);
             ptr::null_mut()
         } else {
             (*newest).entry
@@ -456,7 +452,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void, host: *const 
             let extra = (*state(b, h)).count - (*e).line_count;
             (*e).bottom = (*e).top + (*e).size + 1 + extra;
             if (*e).bottom < 1 || (*e).bottom > (*state(b, h)).count {
-                (h.error)(4);
+                retired::reovim_undo_native_error(4);
                 (*e).bottom = (*e).top + 1;
             }
             (*(*field::<*mut Header>(b, B_U_NEWHEAD))).bottom_entry = ptr::null_mut();
@@ -614,7 +610,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
         if (*field::<*mut u8>(current(h), B_U_LINE_PTR)).is_null()
             || *field::<i32>(current(h), B_U_LINE_LNUM) > (*state(current(h), h)).count
         {
-            (h.beep)();
+            crate::input::buffer::retired::beep_flush();
             return;
         }
         let line = *field::<i32>(current(h), B_U_LINE_LNUM);

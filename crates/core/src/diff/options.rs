@@ -1,7 +1,7 @@
 //! Parse 'diffopt' before committing changes to the editor's global diff state.
 use super::{DiffTabs, diff_redraw};
 use crate::options::{field, load};
-use crate::value::normal_mode::{NormalHost, reovim_check_scrollbind};
+use crate::value::normal_mode::reovim_check_scrollbind;
 use core::ffi::CStr;
 
 const FILLER: i32 = 0x001;
@@ -138,7 +138,7 @@ pub(super) unsafe fn reovim_diffopt_changed(
         *linematch = values.linematch;
         *algorithm = values.algorithm;
         diff_redraw(true);
-        reovim_check_scrollbind(0, 0, &raw const reovim_normal_mode_host);
+        reovim_check_scrollbind(0, 0, crate::host_tables::normal_mode());
     }
     true
 }
@@ -157,9 +157,4 @@ pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
 }
 pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
     flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
-}
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_normal_mode_host: NormalHost;
 }

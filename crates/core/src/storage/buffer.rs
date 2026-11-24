@@ -24,6 +24,13 @@ pub struct Changedtick {
     pub flags: u8,
     pub key: [u8; 12],
 }
+/// `offsetof(buf_T, changedtick_di)`.
+pub(crate) const CHANGEDTICK: usize = 216;
+/// `offsetof(buf_T, b_p_channel)`.
+pub(crate) const CHANNEL: usize = 10176;
+/// `DOBUF_FORCEIT`.
+pub(crate) const FORCE: i32 = 1;
+
 #[repr(C)]
 pub struct Host {
     pub window: *const WindowHost,
@@ -31,9 +38,6 @@ pub struct Host {
     pub allocation: *const AllocationHost,
     pub top_number: *const i32,
     pub free_count: *const i32,
-    pub changedtick: usize,
-    pub channel: usize,
-    pub force: i32,
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -97,7 +101,7 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *
         let tick = (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
             .data
             .number;
-        let item = field::<Changedtick>(b, h.changedtick);
+        let item = field::<Changedtick>(b, CHANGEDTICK);
         item.write(Changedtick {
             value: Value {
                 kind: 1,
@@ -120,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void, host: *const
     unsafe {
         let h = &*host;
         let m = &*h.memline;
-        let lines = field::<super::memline::Lines>(b, m.lines_offset);
+        let lines = field::<super::memline::Lines>(b, super::memline::LINES_OFFSET);
         (*lines).count == 1 && *reovim_ml_get_impl(b, 1, false, m) == 0
     }
 }
@@ -163,7 +167,7 @@ pub unsafe extern "C" fn reovim_buffer_dispatch(
             start,
             direction,
             count,
-            if force != 0 { h.force } else { 0 },
+            if force != 0 { FORCE } else { 0 },
             h.window,
         )
     }
@@ -195,13 +199,12 @@ pub unsafe extern "C" fn reovim_buffer_highest_number(host: *const Host) -> i32 
 pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
     b: *mut c_void,
     bang: bool,
-    host: *const Host,
+    _host: *const Host,
 ) {
     unsafe {
-        let h = &*host;
         let running = !(*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
             && crate::event::channel::reovim_channel_job_running_native(
-                *field::<i64>(b, h.channel) as u64,
+                *field::<i64>(b, CHANNEL) as u64
             );
         super::buffer_retired::storage_no_write_error(
             i32::from(!running) + if bang { 0 } else { 2 },

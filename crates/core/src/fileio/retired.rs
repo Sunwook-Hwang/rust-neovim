@@ -23,10 +23,7 @@ use crate::{
     paths::{NativePathHost, retired::reovim_native_path_host},
     screen::{ScreenHost, retired::reovim_screen_host},
     startup::globals_retired,
-    storage::{
-        memfile::{Host as MemfileHost, reovim_memfile_host},
-        memline::native::REOVIM_MEMLINE_HOST,
-    },
+    storage::memfile::{Host as MemfileHost, reovim_memfile_host},
     value::{
         mbyte::{MbyteHost, Position, retired::reovim_mbyte_host},
         window::reovim_window_host,
@@ -582,8 +579,8 @@ pub(super) const INPUT_EVENTS: [i32; 11] = [
 ];
 
 pub(super) unsafe fn deleted_offsets() -> [usize; 4] {
-    let del0 = REOVIM_MEMLINE_HOST.0.deleted_bytes;
-    let del1 = REOVIM_MEMLINE_HOST.0.deleted_bytes2;
+    let del0 = crate::storage::memline::DELETED_BYTES;
+    let del1 = crate::storage::memline::DELETED_BYTES2;
     [
         del0,
         del1,

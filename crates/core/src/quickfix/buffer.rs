@@ -15,7 +15,7 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
 }
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
-    unsafe { field(b, retired::memline_host().lines_offset) }
+    unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
 unsafe fn current_list(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }

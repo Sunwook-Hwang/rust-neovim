@@ -13,12 +13,12 @@ use super::{
 };
 use crate::{
     allocation,
-    autocmd::dispatch::{self, DispatchHost},
+    autocmd::dispatch,
     command::services,
     garray::{self, GArray},
     options,
     regex::{self, Prog, boundaries},
-    screen::{self, ScreenHost},
+    screen,
     storage::buffer,
     text, text_unicode,
     value::{expression::text as value_text, window},
@@ -37,21 +37,6 @@ pub struct LoadState {
     pub sl_lang: [u8; 255],
     pub sl_slang: *mut Slang,
     pub sl_nobreak: i32,
-}
-
-pub(crate) struct ExternalHosts {
-    pub(crate) events: *const DispatchHost,
-    pub(crate) screen: *const ScreenHost,
-}
-unsafe impl Sync for ExternalHosts {}
-
-static EXTERNAL_HOSTS: ExternalHosts = ExternalHosts {
-    events: &raw const reovim_autocmd_dispatch_host,
-    screen: &raw const reovim_screen_host,
-};
-
-pub(crate) unsafe fn host() -> *const ExternalHosts {
-    &raw const EXTERNAL_HOSTS
 }
 
 use crate::ffi::libc_ext::strcmp;

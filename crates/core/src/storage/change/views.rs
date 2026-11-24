@@ -21,11 +21,8 @@ pub(super) const UPD_VALID: i32 = 10;
 
 #[repr(C)]
 pub struct ViewHost {
-    pub redraw: unsafe extern "C" fn(*mut c_void, i32),
-
     pub change: *const ChangeHost,
     pub updates: *const UpdateHost,
-    pub metadata: unsafe extern "C" fn(*mut c_void, i32) -> u32,
 }
 unsafe fn cached(w: *mut c_void, index: usize, _host: &WindowHost) -> *mut CachedLine {
     unsafe { (*field::<*mut CachedLine>(w, crate::value::window::WIN_LINES)).add(index) }

@@ -35,6 +35,10 @@ pub struct MemFile {
 }
 const MEMFILE_HOST_BUFFER_LINES: usize = 8;
 const MEMFILE_HOST_BUFFER_MAY_SWAP: usize = 11168;
+/// `offsetof(buf_T, b_next)`.
+pub(crate) const BUFFER_NEXT: usize = 120;
+/// `offsetof(buf_T, b_ml.ml_mfp)`.
+pub(crate) const BUFFER_MEMFILE: usize = 16;
 #[repr(C)]
 pub struct Host {
     pub arrays: *const ArrayHost,
@@ -43,24 +47,7 @@ pub struct Host {
     pub write_error: *mut bool,
     pub recursive: *const i32,
     pub first_buffer: *mut *mut c_void,
-    pub buffer_next: usize,
-    pub buffer_memfile: usize,
     pub flags: [i32; 5],
-    pub block_size: unsafe extern "C" fn(i32) -> u64,
-    pub seek: unsafe extern "C" fn(i32, i64, i32) -> i64,
-    pub read: unsafe extern "C" fn(i32, *mut c_void, usize) -> isize,
-    pub write: unsafe extern "C" fn(i32, *mut c_void, usize) -> isize,
-    pub close: unsafe extern "C" fn(i32) -> i32,
-    pub open: unsafe extern "C" fn(*const u8, i32, i32) -> i32,
-    pub cloexec: unsafe extern "C" fn(i32),
-    pub link_exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub full_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
-    pub error: unsafe extern "C-unwind" fn(i32),
-    pub char_available: unsafe extern "C" fn() -> bool,
-    pub breakcheck: unsafe extern "C" fn(),
-    pub fsync: unsafe extern "C" fn(i32) -> i32,
-    pub get_line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    pub open_swap: unsafe extern "C-unwind" fn(*mut c_void),
 }
 unsafe fn field<T>(base: *mut c_void, offset: usize) -> *mut T {
     unsafe { base.cast::<u8>().add(offset).cast() }
@@ -140,7 +127,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_open(
         ptr::write_bytes(&raw mut (*m).translations, 0, 1);
         (*m).page_size = 4096;
         if (*m).fd >= 0 {
-            let size = (h.block_size)((*m).fd);
+            let size = block_size((*m).fd);
             if (1048..=50000).contains(&size) {
                 (*m).page_size = size as u32;
             }
@@ -148,7 +135,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_open(
         let size = if (*m).fd < 0 || flags & (h.flags[0] | h.flags[1]) != 0 {
             0
         } else {
-            (h.seek)((*m).fd, 0, 2)
+            lseek((*m).fd, 0, 2)
         };
         if size <= 0 {
             (*m).maximum = 0;
@@ -187,8 +174,8 @@ pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool, h
             return;
         }
         let h = &*host;
-        if (*m).fd >= 0 && (h.close)((*m).fd) < 0 {
-            (h.error)(0);
+        if (*m).fd >= 0 && close((*m).fd) < 0 {
+            error(0);
         }
         if delete && !(*m).name.is_null() {
             os_remove((*m).name);
@@ -217,19 +204,19 @@ pub unsafe extern "C-unwind" fn reovim_mf_close_file(
 ) {
     unsafe {
         let h = &*host;
-        let m = *field::<*mut MemFile>(buf, h.buffer_memfile);
+        let m = *field::<*mut MemFile>(buf, BUFFER_MEMFILE);
         if m.is_null() || (*m).fd < 0 {
             return;
         }
         if getlines {
             let mut line = 1;
             while line <= *field::<i32>(buf, MEMFILE_HOST_BUFFER_LINES) {
-                (h.get_line)(buf, line);
+                ml_get_buf(buf, line);
                 line += 1;
             }
         }
-        if (h.close)((*m).fd) < 0 {
-            (h.error)(0);
+        if close((*m).fd) < 0 {
+            error(0);
         }
         (*m).fd = -1;
         if !(*m).name.is_null() {
@@ -341,7 +328,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_put(
         let h = &*host;
         let mut flags = (*b).flags;
         if flags & LOCKED == 0 {
-            (h.error)(1);
+            error(1);
         }
         flags &= !LOCKED;
         if dirty {
@@ -406,11 +393,11 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(
                     status = 0;
                 }
                 if flags & 2 != 0 {
-                    if (h.char_available)() {
+                    if os_char_avail() {
                         break;
                     }
                 } else if *h.recursive == 0 {
-                    (h.breakcheck)();
+                    os_breakcheck();
                 }
                 if *h.interrupt {
                     break;
@@ -421,7 +408,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(
         if b.is_null() || status == 0 {
             (*m).dirty = 0;
         }
-        if flags & 4 != 0 && (h.fsync)((*m).fd) != 0 {
+        if flags & 4 != 0 && os_fsync((*m).fd) != 0 {
             status = 0;
         }
         *h.interrupt |= saved;
@@ -451,10 +438,10 @@ pub unsafe extern "C-unwind" fn reovim_mf_release_all(host: *const Host) -> bool
         let mut released = false;
         let mut buf = *h.first_buffer;
         while !buf.is_null() {
-            let m = *field::<*mut MemFile>(buf, h.buffer_memfile);
+            let m = *field::<*mut MemFile>(buf, BUFFER_MEMFILE);
             if !m.is_null() {
                 if (*m).fd < 0 && *field::<bool>(buf, MEMFILE_HOST_BUFFER_MAY_SWAP) {
-                    (h.open_swap)(buf);
+                    ml_open_file(buf);
                 }
                 if (*m).fd >= 0 {
                     let mut i = 0;
@@ -472,7 +459,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_release_all(host: *const Host) -> bool
                     }
                 }
             }
-            buf = *field::<*mut c_void>(buf, h.buffer_next);
+            buf = *field::<*mut c_void>(buf, BUFFER_NEXT);
         }
         released
     }
@@ -523,23 +510,22 @@ pub unsafe extern "C" fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
 pub unsafe extern "C-unwind" fn reovim_mf_read(
     m: *const MemFile,
     b: *mut Block,
-    host: *const Host,
+    _host: *const Host,
 ) -> i32 {
     unsafe {
-        let h = &*host;
         if (*m).fd < 0 {
             return 0;
         }
         let page = (*m).page_size;
         let offset = (*b).number.wrapping_mul(i64::from(page));
-        if (h.seek)((*m).fd, offset, 0) != offset {
-            (h.error)(2);
+        if lseek((*m).fd, offset, 0) != offset {
+            error(2);
             return 0;
         }
         assert!(page > 0 && (*b).pages <= u32::MAX / page);
         let size = page * (*b).pages;
-        if (h.read)((*m).fd, (*b).data, size as usize) as u32 != size {
-            (h.error)(3);
+        if read_eintr((*m).fd, (*b).data, size as usize) as u32 != size {
+            error(3);
             return 0;
         }
         1
@@ -574,8 +560,8 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(
             let size = page.wrapping_mul(pages);
             for attempt in 1..=2 {
                 if (*m).fd >= 0 {
-                    if (h.seek)((*m).fd, offset, 0) != offset {
-                        (h.error)(4);
+                    if lseek((*m).fd, offset, 0) != offset {
+                        error(4);
                         return 0;
                     }
                     let data = if other.is_null() {
@@ -583,20 +569,20 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(
                     } else {
                         (*other).data
                     };
-                    if (h.write)((*m).fd, data, size as usize) as u32 == size {
+                    if write_eintr((*m).fd, data, size as usize) as u32 == size {
                         break;
                     }
                 }
                 if attempt == 1 {
                     if (*m).fd >= 0 {
-                        (h.close)((*m).fd);
+                        close((*m).fd);
                     }
-                    (*m).fd = (h.open)((*m).name, (*m).open_flags, 0o600);
+                    (*m).fd = os_open((*m).name, (*m).open_flags, 0o600);
                     (*m).reopen = (*m).fd < 0;
                 }
                 if attempt == 2 || (*m).fd < 0 {
                     if !*h.write_error {
-                        (h.error)(5);
+                        error(5);
                     }
                     *h.write_error = true;
                     return 0;
@@ -707,10 +693,10 @@ pub unsafe extern "C" fn reovim_mf_free_names(m: *mut MemFile, host: *const Host
 }
 /// # Safety
 /// name ownership transfers to m; Native full-name allocation follows original ordering.
-pub unsafe extern "C" fn reovim_mf_set_names(m: *mut MemFile, name: *mut u8, host: *const Host) {
+pub unsafe extern "C" fn reovim_mf_set_names(m: *mut MemFile, name: *mut u8, _host: *const Host) {
     unsafe {
         (*m).name = name;
-        (*m).fullname = ((*host).full_name)(name, false);
+        (*m).fullname = FullName_save(name, false);
     }
 }
 /// # Safety
@@ -743,19 +729,19 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
         let h = &*host;
         reovim_mf_set_names(m, name, h);
         assert!(!(*m).name.is_null());
-        if flags & h.flags[3] != 0 && (h.link_exists)((*m).name) {
+        if flags & h.flags[3] != 0 && link_exists((*m).name) {
             (*m).fd = -1;
-            (h.error)(6);
+            error(6);
         } else {
             flags |= h.flags[4];
             (*m).open_flags = flags;
-            (*m).fd = (h.open)((*m).name, flags, 0o600);
+            (*m).fd = os_open((*m).name, flags, 0o600);
         }
         if (*m).fd < 0 {
             reovim_mf_free_names(m, h);
             return false;
         }
-        (h.cloexec)((*m).fd);
+        cloexec((*m).fd);
         true
     }
 }
@@ -778,13 +764,12 @@ unsafe fn iemsg(text: *const u8) {
     }
 }
 
-unsafe extern "C" {
-    fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
-    fn os_fileinfo_blocksize(info: *const crate::filesystem::Stat) -> u64;
-}
 use crate::filesystem::descriptors::{os_set_cloexec, reovim_os_open as os_open};
 use crate::filesystem::operations::{os_fsync, reovim_os_remove as os_remove};
 use crate::filesystem::reovim_os_fileinfo_link as os_fileinfo_link;
+use crate::filesystem::{
+    reovim_os_fileinfo_blocksize as os_fileinfo_blocksize, reovim_os_fileinfo_fd as os_fileinfo_fd,
+};
 use crate::input::os::retired::{os_breakcheck, os_char_avail};
 use crate::message::emsg;
 use crate::paths::retired::entry_full_name_save as FullName_save;
@@ -877,30 +862,7 @@ pub static reovim_memfile_host: Host = Host {
         .wrapping_add(1920)
         .cast(),
     first_buffer: (&raw mut crate::startup::globals_retired::firstbuf).cast(),
-    // offsetof(buf_T, b_next / b_ml.ml_mfp / b_ml.ml_line_count / b_may_swap).
-    buffer_next: 120,
-    buffer_memfile: 16,
     flags: OPEN_FLAGS,
-    block_size,
-    seek: lseek,
-    read: read_eintr,
-    write: write_eintr,
-    close,
-    open: os_open,
-    cloexec,
-    link_exists,
-    full_name: FullName_save,
-    error,
-    char_available: os_char_avail,
-    breakcheck: os_breakcheck,
-    fsync: os_fsync,
-    get_line: unsafe {
-        mem::transmute::<
-            unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8,
-            unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-        >(ml_get_buf)
-    },
-    open_swap: ml_open_file,
 };
 macro_rules! native {
     ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $inner:ident($($call:expr),*);)*) => {$(

@@ -146,7 +146,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                     native::recovery_message(7, (*file).name, zero);
                     break 'recover;
                 }
-                let size = (f.seek)((*file).fd, 0, 2);
+                let size = crate::ffi::libc_ext::lseek((*file).fd, 0, 2);
                 (*file).maximum = if size <= 0 {
                     0
                 } else {
@@ -172,7 +172,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             }
             native::recovery_kind(1);
             *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
-            (l.home_replace)(
+            crate::environment::home::home_replace_c(
                 ptr::null(),
                 (*file).name,
                 (&raw mut native::NameBuff).cast::<u8>(),
@@ -188,7 +188,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                     lifecycle::PATH_CAPACITY,
                 );
             } else {
-                (l.home_replace)(
+                crate::environment::home::home_replace_c(
                     ptr::null(),
                     *field::<*mut u8>(*m.current, lifecycle::B_FFNAME),
                     (&raw mut native::NameBuff).cast::<u8>(),
@@ -203,8 +203,9 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             let full = *field::<*mut u8>(*m.current, lifecycle::B_FFNAME);
             let mtime = reovim_ml_bytes_to_long((*zero).mtime.as_ptr()) as i32;
             if !full.is_null()
-                && (l.stat)(full, &mut original)
-                && (((l.stat)((*file).name, &mut swap) && original.seconds > swap.seconds)
+                && super::native::storage_stat(full, &mut original)
+                && ((super::native::storage_stat((*file).name, &mut swap)
+                    && original.seconds > swap.seconds)
                     || original.seconds != i64::from(mtime))
             {
                 native::recovery_message(10, ptr::null(), ptr::null_mut());

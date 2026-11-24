@@ -5,11 +5,16 @@ use crate::regex::{ExtMatch, Pos};
 use core::ffi::c_void;
 use core::mem::{self, ManuallyDrop};
 use core::ptr;
+/// `offsetof(buf_T, b_mod_xlines)`.
+pub(crate) const BUF_MOD_XLINES: usize = 284;
+/// `offsetof(expand_T, xp_buf)`.
+pub(crate) const XP_BUF: usize = 120;
+/// `sizeof(((expand_T *)0)->xp_buf)`.
+pub(crate) const XP_BUF_LEN: usize = 256;
+
 #[repr(C)]
 pub struct SyntaxHost {
-    pub buf_mod_xlines: usize,
-    pub xp_buf: usize,
-    pub xp_buf_len: usize,
+    _reserved: u8,
 }
 impl SyntaxHost {
     #[inline(always)]
@@ -134,15 +139,15 @@ impl SyntaxHost {
     }
     #[inline(always)]
     pub(crate) const fn buf_mod_xlines(&self) -> usize {
-        284
+        BUF_MOD_XLINES
     }
     #[inline(always)]
     pub(crate) const fn xp_buf(&self) -> usize {
-        120
+        XP_BUF
     }
     #[inline(always)]
     pub(crate) const fn xp_buf_len(&self) -> usize {
-        256
+        XP_BUF_LEN
     }
     #[inline(always)]
     pub(crate) fn runtime_state(&self) -> *mut SynRuntime {
@@ -2467,13 +2472,11 @@ use crate::ffi::utf8proc::{utf8proc_decompose_char, utf8proc_grapheme_break_stat
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
 
-unsafe extern "C" {
-    static hash_removed: u8;
-}
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_filename_host};
 use crate::decoration_provider::reovim_message_core_host;
 use crate::fold::retired::{reovim_fold_host, reovim_fold_mutation_host};
+use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::highlight_group::retired::{
     reovim_highlight_group_boundary_host, reovim_highlight_group_host,
 };
@@ -2737,11 +2740,7 @@ unsafe impl Sync for SyntaxHost {}
 /// Retired `syntax.c` host table (`reovim_syntax_host`).
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_syntax_host: SyntaxHost = SyntaxHost {
-    buf_mod_xlines: 284,
-    xp_buf: 120,
-    xp_buf_len: 256,
-};
+pub static reovim_syntax_host: SyntaxHost = SyntaxHost { _reserved: 0 };
 unsafe fn syn_combine_list(
     h: &SyntaxHost,
     first: *mut *mut i16,

@@ -13,7 +13,7 @@ macro_rules! layout {
 }
 pub(crate) use layout;
 
-mod hashtab_retired;
+pub(crate) mod hashtab_retired;
 pub(crate) mod map_retired;
 
 pub(crate) mod garray_retired;

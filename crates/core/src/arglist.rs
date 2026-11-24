@@ -301,10 +301,9 @@ pub(crate) mod retired {
         }
     }
 
-    unsafe extern "C" {
-
-        #[cfg(windows)]
-        fn slash_adjust(p: *mut u8);
+    #[cfg(windows)]
+    unsafe extern "C" fn slash_adjust(p: *mut u8) {
+        unsafe { crate::paths::native_paths().slash_adjust(p) }
     }
 
     unsafe extern "C" fn lock_error() {

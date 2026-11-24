@@ -77,10 +77,7 @@ pub(super) unsafe fn verbose_leave() {
     unsafe { crate::message::reovim_verbose_leave(MSG) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn redrawWinline(w: *mut c_void, line: i32);
-}
+pub(super) use crate::screen::retired::redrawWinline;
 
 use crate::allocation::xfree;
 pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
@@ -108,7 +105,6 @@ pub(super) use crate::filesystem::operations::{
 use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
 pub(super) use crate::filesystem::{reovim_os_getperm as os_getperm, reovim_os_isdir as os_isdir};
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
-use crate::input::buffer::retired::beep_flush;
 pub(super) use crate::input::edit::retired::entry_beginline as beginline;
 pub(super) use crate::input::os::retired::fast_breakcheck;
 pub(super) use crate::os_time::{entry_os_localtime_r as os_localtime_r, entry_os_time as os_time};
@@ -176,7 +172,7 @@ const fn s(text: &CStr) -> *const u8 {
 // Static C callbacks of the retired file, ported. `reovim_undo_native_callbacks` lists
 // them so the retirement test can compare the host fields against them.
 
-unsafe extern "C-unwind" fn reovim_undo_native_error(id: i32) {
+pub(crate) unsafe extern "C-unwind" fn reovim_undo_native_error(id: i32) {
     unsafe {
         match id {
             0 => {
@@ -587,14 +583,7 @@ pub static reovim_storage_undo_host: UndoHost = UndoHost {
     no_sync: (&raw const crate::startup::globals_retired::no_u_sync).cast(),
     sandbox: (&raw const crate::startup::globals_retired::sandbox).cast(),
     textlock: (&raw const crate::startup::globals_retired::textlock).cast(),
-    locked: unsafe {
-        core::mem::transmute::<unsafe extern "C-unwind" fn() -> bool, unsafe extern "C" fn() -> bool>(
-            crate::command::ex_docmd_retired::expr_map_locked,
-        )
-    },
-    error: reovim_undo_native_error,
     save: &raw const reovim_storage_undo_save_host,
-    beep: beep_flush,
 };
 pub static reovim_storage_undo_save_host: SaveHost = SaveHost {
     undo: &raw const reovim_storage_undo_host,

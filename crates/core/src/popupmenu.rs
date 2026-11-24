@@ -1208,7 +1208,7 @@ unsafe fn show_menu(
         (*state).size = 0;
         let mode = crate::menu::execution::reovim_get_menu_mode_flag(
             *h.mode,
-            crate::menu::retired::VIsual_active,
+            *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
             *h.visual_select,
             *h.finish_operator,
         );

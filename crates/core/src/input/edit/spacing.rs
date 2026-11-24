@@ -56,12 +56,7 @@ pub(super) unsafe fn soft() -> i32 {
 pub(super) unsafe fn lines() -> *mut crate::storage::memline::Lines {
     unsafe {
         buffer(&crate::input::edit::retired::reovim_edit_host)
-            .add(
-                (*(*((&raw const crate::storage::change::retired::reovim_storage_change_host)
-                    .cast::<crate::storage::change::ChangeHost>()))
-                .memline)
-                    .lines_offset,
-            )
+            .add(crate::storage::memline::LINES_OFFSET)
             .cast()
     }
 }

@@ -128,10 +128,6 @@ pub static reovim_storage_buffer_host: StorageBufferHost = StorageBufferHost(Hos
     allocation: REOVIM_MEMLINE_HOST.0.allocation,
     top_number: &raw const top_file_num,
     free_count: &raw const buf_free_count,
-    // offsetof(buf_T, changedtick_di), offsetof(buf_T, b_p_channel)
-    changedtick: 216,
-    channel: 10176,
-    force: 1, // DOBUF_FORCEIT
 });
 
 // Entry points on `reovim_storage_buffer_host`.

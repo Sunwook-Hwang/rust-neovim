@@ -48,12 +48,6 @@ pub struct LifecycleHost {
     pub did_check: *mut bool,
     pub need_check: *mut bool,
     pub version: *const *mut u8,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub full_path: unsafe extern "C" fn(*const u8, *mut u8, usize, bool) -> i32,
-    pub path_tail: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub concat: unsafe extern "C" fn(*const u8, *const u8, bool) -> *mut u8,
-    pub home_replace: unsafe extern "C" fn(*const c_void, *const u8, *mut u8, usize, bool) -> usize,
-    pub stat: unsafe extern "C" fn(*const u8, *mut FileStat) -> bool,
 }
 unsafe fn mf(h: &LifecycleHost) -> &MemfileHost {
     unsafe { &*(*h.lines).memfile }
@@ -230,7 +224,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
             reovim_ml_long_to_bytes(i64::from((*m).page_size), (*z).page_size.as_mut_ptr());
             if !boolean(b, B_SPELL) {
                 (*z).filename[899] = if integer(b, B_CHANGED) != 0 { 0x55 } else { 0 };
-                (*z).filename[898] = ((*h.lines).file_format)(b) as u8 + 1;
+                (*z).filename[898] = crate::options::option_retired::c_get_fileformat(b) as u8 + 1;
                 reovim_storage_header_name(z, b, h);
                 super::native::os_get_username((*z).user.as_mut_ptr(), 40);
                 (*z).user[39] = 0;
@@ -366,7 +360,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(
                 break;
             }
             if (*m).fd >= 0 {
-                (mf(h).close)((*m).fd);
+                crate::ffi::libc_ext::close((*m).fd);
                 (*m).fd = -1;
             }
             if super::native::vim_rename((*m).name, name) == 0 {
@@ -379,12 +373,12 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(
             reovim_xfree(name.cast(), (*h.lines).allocation);
         }
         if (*m).fd == -1 {
-            (*m).fd = (mf(h).open)((*m).name, mf(h).flags[2], 0);
+            (*m).fd = crate::filesystem::descriptors::reovim_os_open((*m).name, mf(h).flags[2], 0);
             if (*m).fd < 0 {
                 super::native::storage_error(1, b);
                 return;
             }
-            (mf(h).cloexec)((*m).fd);
+            crate::filesystem::descriptors::os_set_cloexec((*m).fd);
         }
         if !success {
             super::native::storage_error(2, b);
@@ -574,7 +568,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                             0
                         };
                     memfile::reovim_mf_sync((*line_state(b, h)).file, flags, mf(h));
-                    if check_char != 0 && (mf(h).char_available)() {
+                    if check_char != 0 && crate::input::os::retired::os_char_avail() {
                         break;
                     }
                 }
@@ -601,7 +595,8 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_flags(
         }
         let z = (*block).data.cast::<ZeroBlock>();
         (*z).filename[899] = if integer(b, B_CHANGED) != 0 { 0x55 } else { 0 };
-        (*z).filename[898] = ((*z).filename[898] & !3) | (((*h.lines).file_format)(b) + 1) as u8;
+        (*z).filename[898] = ((*z).filename[898] & !3)
+            | (crate::options::option_retired::c_get_fileformat(b) + 1) as u8;
         reovim_storage_add_encoding(z, b, h);
         (*block).flags |= 1;
         memfile::reovim_mf_sync(m, 8, mf(h));
@@ -772,18 +767,21 @@ pub unsafe extern "C" fn reovim_storage_swap_unchanged(
 ) -> bool {
     unsafe {
         let h = &*host;
-        if !(h.exists)(name) {
+        if !crate::filesystem::reovim_os_path_exists(name) {
             return false;
         }
-        let fd = (mf(h).open)(name, READONLY_FLAG, 0);
+        let fd = crate::filesystem::descriptors::reovim_os_open(name, READONLY_FLAG, 0);
         if fd < 0 {
             return false;
         }
         let mut zero = mem::MaybeUninit::<ZeroBlock>::uninit();
-        if (mf(h).read)(fd, zero.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
-            != mem::size_of::<ZeroBlock>() as isize
+        if crate::fileio::retired::c_read_eintr(
+            fd,
+            zero.as_mut_ptr().cast(),
+            mem::size_of::<ZeroBlock>(),
+        ) != mem::size_of::<ZeroBlock>() as isize
         {
-            (mf(h).close)(fd);
+            crate::ffi::libc_ext::close(fd);
             return false;
         }
         let mut z = zero.assume_init();
@@ -807,7 +805,7 @@ pub unsafe extern "C" fn reovim_storage_swap_unchanged(
         {
             result = false;
         }
-        (mf(h).close)(fd);
+        crate::ffi::libc_ext::close(fd);
         result
     }
 }

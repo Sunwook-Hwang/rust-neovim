@@ -31,10 +31,11 @@ pub(crate) use crate::value::expression::evaluator::userfunc::retired::{
     entry_func_tbl_get as func_tbl_get, entry_get_current_funccal as get_current_funccal,
 };
 
+pub(crate) use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
+
 unsafe extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
-    pub(crate) static hash_removed: u8;
 }
 
 /// `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)` (runtime_defs.h).

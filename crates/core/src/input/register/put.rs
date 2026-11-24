@@ -278,13 +278,7 @@ unsafe fn save_cursor(_h: &PutHost) -> bool {
 }
 unsafe fn visual_position(_h: &PutHost, first: *mut i32, middle: *mut i32, last: *mut i32) {
     unsafe {
-        (crate::storage::change::retired::reovim_storage_change_host.virtual_column)(
-            window(),
-            cursor(),
-            first,
-            middle,
-            last,
-        )
+        crate::cursor::plines::retired::entry_getvcol(window(), cursor(), first, middle, last)
     }
 }
 unsafe fn next(info: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
@@ -305,16 +299,7 @@ unsafe fn next(info: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     }
 }
 unsafe fn splice_columns(_h: &PutHost, line: i32, col: i32, old: i32, new: i32) {
-    unsafe {
-        (crate::storage::change::retired::reovim_storage_change_host.splice_cols)(
-            buffer(),
-            line,
-            col,
-            old,
-            new,
-            1,
-        )
-    }
+    unsafe { crate::extmark::native::extmark_splice_cols(buffer(), line, col, old, new, 1) }
 }
 unsafe fn changed_lines(_h: &PutHost, first: i32, col: i32, last: i32, extra: i32) {
     unsafe {
@@ -563,7 +548,7 @@ pub unsafe extern "C" fn reovim_do_put(
             }
             if ve == 4 && motion == 0 {
                 if character() == 9 {
-                    let virtual_col = (changes.visual_column)();
+                    let virtual_col = crate::cursor::retired::entry_getviscol();
                     let ind =
                         &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
                             .cast::<crate::value::indent::IndentEditHost>());
@@ -574,12 +559,14 @@ pub unsafe extern "C" fn reovim_do_put(
                     } else {
                         (*cursor()).extra > 0
                     } {
-                        (changes.force_column)(virtual_col);
+                        crate::cursor::retired::entry_coladvance_force(virtual_col);
                     } else {
                         (*cursor()).extra = 0;
                     }
                 } else if (*cursor()).extra > 0 || character() == 0 {
-                    (changes.force_column)((changes.visual_column)() + i32::from(direction == 1));
+                    crate::cursor::retired::entry_coladvance_force(
+                        crate::cursor::retired::entry_getviscol() + i32::from(direction == 1),
+                    );
                 }
             }
             let mut number = (*cursor()).line;
@@ -789,7 +776,7 @@ pub unsafe extern "C" fn reovim_do_put(
                                 col,
                                 extra: 0,
                             };
-                            (changes.virtual_column)(
+                            crate::cursor::plines::retired::entry_getvcol(
                                 window(),
                                 &mut pos,
                                 ptr::null_mut(),

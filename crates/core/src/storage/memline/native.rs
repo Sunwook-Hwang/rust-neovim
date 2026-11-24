@@ -160,12 +160,6 @@ unsafe fn shorten_dir(text: *mut u8) {
     unsafe { crate::paths::native_paths().shorten_dir(text, 0) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn get_fileformat(buf: *mut c_void) -> i32;
-    fn os_fileinfo_size(info: *const FileInfo) -> u64;
-    fn os_fileinfo_inode(info: *const FileInfo) -> u64;
-}
 pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
 pub(crate) use crate::cursor::retired::entry_coladvance as coladvance;
 pub(crate) use crate::environment::home::home_replace_c as home_replace;
@@ -177,7 +171,11 @@ use crate::filesystem::{
     reovim_os_fileinfo as os_fileinfo, reovim_os_fileinfo_link as os_fileinfo_link,
     reovim_os_path_exists as os_path_exists,
 };
+use crate::filesystem::{
+    reovim_os_fileinfo_inode as os_fileinfo_inode, reovim_os_fileinfo_size as os_fileinfo_size,
+};
 pub(super) use crate::input::os::retired::line_breakcheck;
+use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
 pub(crate) use crate::os_time::entry_os_time as os_time;
 pub(crate) use crate::paths::retired::{
@@ -222,17 +220,30 @@ unsafe fn set_fileformat(format: i32, flags: i32) {
     unsafe { dn_set_fileformat(format as _, flags as _) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn has_autocmd(event: i32, name: *mut u8, buffer: *mut c_void) -> bool;
-    fn prompt_for_input(
-        prompt: *const c_char,
-        highlight: i32,
-        one_key: bool,
-        mouse: *mut bool,
-    ) -> i32;
-    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
-    fn redraw_curbuf_later(kind: i32);
+use crate::autocmd::retired::has_autocmd;
+use crate::input::prompt::retired::prompt_for_input as dn_prompt_for_input;
+use crate::options::option_retired::c_set_option_value_give_err as dn_set_option_value_give_err;
+use crate::screen::retired::redraw_curbuf_later;
+
+#[inline]
+unsafe fn prompt_for_input(
+    prompt: *const c_char,
+    highlight: i32,
+    one_key: bool,
+    mouse: *mut bool,
+) -> i32 {
+    unsafe { dn_prompt_for_input(prompt.cast_mut().cast(), highlight, one_key, mouse) }
+}
+
+#[inline]
+unsafe fn set_option_value_give_err(index: i32, value: OptVal, flags: i32) {
+    unsafe {
+        dn_set_option_value_give_err(
+            index,
+            core::mem::transmute::<OptVal, crate::options::OptionValue>(value),
+            flags,
+        )
+    }
 }
 
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
@@ -307,7 +318,7 @@ unsafe impl<T> Sync for SyncWrap<T> {}
 
 // `_()` is the identity here: the REOVIM_RUST_CORE build has no HAVE_WORKING_LIBINTL.
 
-unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
+pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
     unsafe {
         match kind {
             0 => {
@@ -348,7 +359,7 @@ unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
         }
     }
 }
-unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
+pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
 }
 
@@ -357,11 +368,6 @@ pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     memfile: &raw const crate::storage::memfile::reovim_memfile_host,
     allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     current: (&raw mut crate::startup::globals_retired::curbuf).cast(),
-    // offsetof(buf_T, b_ml), b_prev_line_count, deleted_bytes, deleted_bytes2
-    lines_offset: 8,
-    previous_lines: 12648,
-    deleted_bytes: 12712,
-    deleted_bytes2: 12720,
     inhibit: (&raw const crate::startup::globals_retired::inhibit_delete_count).cast(),
     recursive: &raw mut RECURSIVE,
     questions: (&raw mut QUESTIONS).cast(),
@@ -371,11 +377,8 @@ pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     last_line: &raw mut LAST_LINE,
     last_chunk_line: &raw mut LAST_CHUNK_LINE,
     last_chunk: &raw mut LAST_CHUNK,
-    file_format: get_fileformat,
     // ML_GET_ALLOC_LINES is only defined for address-sanitizer builds.
     allocate_lines: false,
-    error: ml_error,
-    open_buffer: ml_open_buffer,
 });
 
 pub(crate) unsafe extern "C-unwind" fn find_swap_name(
@@ -396,8 +399,8 @@ pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat
         *out = FileStat {
             seconds: (*info).mtime_seconds,
             nanos: (*info).mtime_nanos,
-            size: os_fileinfo_size(info),
-            inode: os_fileinfo_inode(info),
+            size: os_fileinfo_size(info.cast()),
+            inode: os_fileinfo_inode(info.cast()),
             mode: (*info).mode as i32,
         };
         true
@@ -460,12 +463,6 @@ pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(Lif
     need_check: (&raw mut crate::startup::globals_retired::need_check_timestamps).cast(),
     // &Versions[0]
     version: (&raw const crate::version::retired::Versions).cast(),
-    exists: os_path_exists,
-    full_path: vim_FullName,
-    path_tail,
-    concat: concat_fnames,
-    home_replace,
-    stat: storage_stat,
     // STRICMP(a, b) is strcasecmp with HAVE_STRCASECMP.
 });
 
