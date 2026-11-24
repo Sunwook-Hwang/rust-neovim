@@ -51,12 +51,13 @@ unsafe extern "system" {
     ) -> Handle;
     fn SendMessageA(window: Handle, message: u32, what: usize, icon: isize) -> isize;
 }
+use crate::ffi::libc_ext::snprintf;
+
 unsafe extern "C" {
     fn _open_osfhandle(handle: isize, flags: i32) -> i32;
     fn _get_osfhandle(fd: i32) -> isize;
     fn _close(fd: i32) -> i32;
     fn uv_tty_set_vterm_state(state: i32);
-    fn snprintf(dst: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
 }
 unsafe fn device(name: &CStr) -> Handle {
     unsafe {

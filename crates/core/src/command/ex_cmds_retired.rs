@@ -241,10 +241,21 @@ unsafe extern "C" {
     pub(super) fn get_search_pat() -> *mut u8;
 }
 
+pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
+pub(super) use crate::quickfix::retired::ex_cc;
+pub(super) use crate::quickfix::retired::ex_cnext;
+pub(super) use crate::spell::retired::entry_parse_spelllang as parse_spelllang;
+pub(super) use crate::storage::buffer_retired::buf_ensure_loaded;
+pub(super) use crate::storage::buffer_retired::buf_freeall;
+pub(super) use crate::storage::buffer_retired::buf_name_changed;
+pub(super) use crate::storage::buffer_retired::close_buffer;
+pub(super) use crate::storage::buffer_retired::no_write_message;
+pub(super) use crate::storage::buffer_retired::no_write_message_buf;
+pub(super) use crate::storage::buffer_retired::setaltfname;
+pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(super) fn check_can_set_curbuf_forceit(forceit: i32) -> bool;
-    pub(super) fn curbuf_locked() -> bool;
     pub(super) fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, set_op: i32);
     pub(super) fn search_regcomp(
         pat: *mut u8,
@@ -269,7 +280,6 @@ unsafe extern "C-unwind" {
         line2: i32,
         dest: i32,
     );
-    pub(super) fn buf_ensure_loaded(buf: *mut c_void) -> bool;
     pub(super) fn getcmdline_prompt(
         firstc: i32,
         prompt: *mut u8,
@@ -286,11 +296,8 @@ unsafe extern "C-unwind" {
         cancel_on_ctrl_c: bool,
         mouse_used: *mut bool,
     ) -> i32;
-    pub(super) fn setaltfname(ffname: *mut u8, sfname: *mut u8, lnum: i32) -> *mut c_void;
     pub(super) fn bt_dontwrite_msg(buf: *const c_void) -> bool;
-    pub(super) fn buf_name_changed(buf: *mut c_void);
     pub(super) fn do_doautocmd(arg: *mut u8, do_msg: bool, did_something: *mut bool) -> i32;
-    pub(super) fn no_write_message_buf(buf: *mut c_void);
     pub(crate) fn readfile(
         fname: *mut u8,
         sfname: *mut u8,
@@ -303,14 +310,6 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub(super) fn foldUpdate(wp: *mut c_void, top: i32, bot: i32);
     pub(super) fn reset_VIsual();
-    pub(super) fn close_buffer(
-        win: *mut c_void,
-        buf: *mut c_void,
-        action: i32,
-        abort_if_last: bool,
-        ignore_abort: bool,
-    ) -> bool;
-    pub(super) fn buf_freeall(buf: *mut c_void, flags: i32);
     fn apply_autocmds_retval(
         event: i32,
         fname: *mut u8,
@@ -319,7 +318,6 @@ unsafe extern "C-unwind" {
         buf: *mut c_void,
         retval: *mut i32,
     ) -> bool;
-    pub(super) fn parse_spelllang(wp: *mut c_void) -> *mut u8;
     #[link_name = "fileinfo"]
     pub(super) fn fileinfo_unwind(fullname: i32, shorthelp: i32, forceit: bool);
     pub(super) fn keymap_init() -> *mut u8;
@@ -335,10 +333,7 @@ unsafe extern "C-unwind" {
         reset_changed: bool,
         filtering: bool,
     ) -> i32;
-    pub(super) fn no_write_message();
     pub(super) fn do_argfile(eap: *mut Exarg, argn: i32);
-    pub(super) fn ex_cc(eap: *mut Exarg);
-    pub(super) fn ex_cnext(eap: *mut Exarg);
     pub(super) fn set_arglist(str: *mut u8);
     pub(super) fn ex_all(eap: *mut Exarg);
     pub(super) fn ex_rewind(eap: *mut Exarg);

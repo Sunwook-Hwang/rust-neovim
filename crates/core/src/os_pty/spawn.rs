@@ -41,6 +41,9 @@ pub(super) struct Config {
     pub(super) wsignaled: unsafe extern "C" fn(i32) -> i32,
     pub(super) wtermsig: unsafe extern "C" fn(i32) -> i32,
 }
+use crate::ffi::libuv::uv_chdir;
+use crate::ffi::libuv::uv_strerror;
+
 unsafe extern "C" {
     static reovim_unix_pty_spawn: Config;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
@@ -51,8 +54,6 @@ unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn waitpid(pid: i32, status: *mut i32, opts: i32) -> i32;
     fn uv_disable_stdio_inheritance();
-    fn uv_chdir(path: *const u8) -> i32;
-    fn uv_strerror(code: i32) -> *const u8;
     fn strerror(code: i32) -> *mut u8;
 }
 macro_rules! error {

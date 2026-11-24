@@ -20,9 +20,10 @@ use crate::{
 use core::ffi::{c_char, c_int};
 use core::ptr;
 
+use crate::ffi::libc_ext::snprintf;
+
 unsafe extern "C" {
     fn alist_name(entry: *mut u8) -> *mut c_char;
-    fn snprintf(out: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
 }
 
 // Native offsets describe the active C build. Read fields again after calls

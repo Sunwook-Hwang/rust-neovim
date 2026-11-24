@@ -28,31 +28,23 @@ pub(super) unsafe fn expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usiz
     unsafe { crate::environment::expand::reovim_expand_env(src.cast_const().cast(), dst, dstlen) }
 }
 
+pub(super) use crate::ffi::libc_ext::isalpha;
+use crate::ffi::libc_ext::qsort;
+pub(super) use crate::ffi::utf8proc::utf8proc_decompose_char;
+pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) static reovim_array_host: ArrayHost;
     pub(super) static reovim_file_pattern_host: PatternHost;
-    pub(super) fn isalpha(c: i32) -> i32;
-    fn qsort(
-        base: *mut c_void,
-        nmemb: usize,
-        size: usize,
-        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
-    pub(super) fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    pub(super) fn utf8proc_decompose_char(
-        c: i32,
-        dst: *mut i32,
-        bufsize: isize,
-        options: i32,
-        last_boundclass: *mut i32,
-    ) -> isize;
     fn os_fileinfo_id(info: *const crate::filesystem::Stat, id: *mut FileId);
     pub(super) fn os_scandir(dir: *mut c_void, path: *const u8) -> bool;
     pub(super) fn os_closedir(dir: *mut c_void);
     #[cfg(windows)]
     pub(super) fn _getdrive() -> i32;
 }
+
+pub(super) use crate::completion::retired::globpath;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
@@ -71,13 +63,6 @@ unsafe extern "C-unwind" {
         ret_len: *mut usize,
     ) -> *mut u8;
     pub(super) fn expand_env_save_opt(src: *mut u8, one: bool) -> *mut u8;
-    pub(super) fn globpath(
-        path: *mut u8,
-        file: *mut u8,
-        ga: *mut GArray,
-        expand_options: i32,
-        dirs: bool,
-    );
 }
 
 #[repr(C, align(8))]

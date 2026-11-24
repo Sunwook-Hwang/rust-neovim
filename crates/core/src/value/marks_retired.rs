@@ -4,11 +4,11 @@
 use super::*;
 use crate::startup::globals_retired as globals;
 
+use crate::ffi::libc_ext::snprintf;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_cursor_host: crate::cursor::CursorHost;
-
-    fn snprintf(buf: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
     fn msg(s: *const u8, hl_id: i32) -> bool;
     fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
 }

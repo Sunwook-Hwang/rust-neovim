@@ -23,12 +23,13 @@ struct Timespec {
     nanos: i32,
 }
 
+use crate::ffi::libuv::uv_err_name;
+use crate::ffi::libuv::uv_sleep;
+
 unsafe extern "C" {
     fn uv_hrtime() -> u64;
     fn uv_now(loop_state: *const c_void) -> u64;
-    fn uv_sleep(ms: u32);
     fn uv_clock_gettime(id: i32, time: *mut Timespec) -> i32;
-    fn uv_err_name(status: i32) -> *const u8;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, time: *const c_void) -> usize;
     fn reovim_text_gettext(message: *const u8) -> *const u8;
     #[cfg(unix)]

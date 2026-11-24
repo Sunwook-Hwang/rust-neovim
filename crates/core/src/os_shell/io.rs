@@ -11,9 +11,10 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
+use crate::ffi::libuv::uv_err_name;
+
 unsafe extern "C" {
     static reovim_message_core_host: MessageHost;
-    fn uv_err_name(status: i32) -> *const u8;
 }
 
 pub(super) unsafe extern "C" fn reovim_system_data_cb(

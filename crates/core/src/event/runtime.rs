@@ -41,6 +41,8 @@ pub struct Host {
     pub busy: i32,
     pub exitfree: bool,
 }
+pub(crate) use crate::ffi::libuv::uv_run;
+
 unsafe extern "C" {
     static reovim_event_runtime_host: Host;
     pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
@@ -69,7 +71,6 @@ unsafe extern "C" {
         repeat: u64,
     ) -> i32;
     pub(crate) fn uv_timer_stop(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
     pub(crate) fn uv_stop(loop_: *mut c_void);
     pub(crate) fn uv_close(handle: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void)>);
     pub(crate) fn uv_is_closing(handle: *const c_void) -> i32;

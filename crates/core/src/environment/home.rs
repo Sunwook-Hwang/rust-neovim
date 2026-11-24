@@ -17,9 +17,10 @@ const LOGLVL_ERR: i32 = 4;
 
 static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
 
+use crate::ffi::libuv::uv_strerror;
+
 unsafe extern "C" {
     fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_strerror(status: i32) -> *const u8;
     fn modify_fname(
         src: *const u8,
         tilde: bool,

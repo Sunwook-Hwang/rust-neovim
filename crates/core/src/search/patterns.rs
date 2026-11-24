@@ -2164,20 +2164,15 @@ unsafe fn searchit_compiled(
 export_abi!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
 export_abi!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
 
+use crate::ffi::libc_ext::snprintf;
+use crate::ffi::libc_ext::strcmp;
+use crate::ffi::libc_ext::strncmp;
+use crate::ffi::utf8proc::utf8proc_decompose_char;
+use crate::ffi::utf8proc::utf8proc_grapheme_break;
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+
 unsafe extern "C" {
     fn atol(source: *const u8) -> i64;
-    fn strcmp(left: *const u8, right: *const u8) -> i32;
-    fn strncmp(left: *const core::ffi::c_char, right: *const core::ffi::c_char, len: usize) -> i32;
-    fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn utf8proc_decompose_char(
-        code: i32,
-        dst: *mut i32,
-        len: isize,
-        options: i32,
-        boundclass: *mut i32,
-    ) -> isize;
-    fn utf8proc_grapheme_break(a: i32, b: i32) -> bool;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
     #[cfg(target_vendor = "apple")]
     fn __error() -> *mut i32;
     #[cfg(all(unix, not(target_vendor = "apple")))]

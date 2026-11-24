@@ -29,13 +29,14 @@ pub struct Host {
     pub log_unwritten: unsafe extern "C" fn(*mut c_void, usize),
     pub windows: bool,
 }
+pub(crate) use crate::ffi::libuv::uv_pipe_init;
+pub(crate) use crate::ffi::libuv::uv_pipe_open;
+
 unsafe extern "C" {
     static reovim_stream_host: Host;
     pub(super) fn uv_loop_size() -> usize;
     pub(super) fn uv_handle_size(kind: i32) -> usize;
     pub(super) fn uv_guess_handle(fd: i32) -> i32;
-    pub(crate) fn uv_pipe_init(loop_: *mut c_void, handle: *mut c_void, ipc: i32) -> i32;
-    pub(crate) fn uv_pipe_open(handle: *mut c_void, fd: i32) -> i32;
     pub(super) fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub(super) fn uv_stream_set_blocking(handle: *mut c_void, blocking: i32) -> i32;
     pub(super) fn uv_stream_get_write_queue_size(handle: *const c_void) -> usize;

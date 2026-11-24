@@ -27,6 +27,10 @@ use core::{
 
 // C functions and globals the tables name. Other modules declare some of them with other
 // pointee types or the other unwind ABI.
+pub(super) use crate::command::ex_docmd_retired::exec_normal_cmd;
+pub(super) use crate::command::ex_docmd_retired::restore_current_state;
+pub(super) use crate::command::ex_docmd_retired::save_current_state;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     pub(super) fn msg_puts(text: *const u8);
@@ -35,8 +39,6 @@ unsafe extern "C-unwind" {
     pub(super) fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
     pub(super) fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool);
     pub(super) fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32;
-    pub(super) fn save_current_state(saved: *mut c_void) -> bool;
-    pub(super) fn restore_current_state(saved: *mut c_void);
     pub(super) fn str2special_save(
         text: *const u8,
         replace_spaces: bool,
@@ -44,7 +46,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     pub(super) fn pum_show_popupmenu(menu: *mut Menu);
     pub(super) fn get_real_state() -> i32;
-    pub(super) fn exec_normal_cmd(cmd: *mut u8, remap: i32, silent: bool);
 }
 pub(super) use crate::autocmd::retired::apply_autocmds;
 pub(super) use crate::cursor::retired::reovim_cursor_host;

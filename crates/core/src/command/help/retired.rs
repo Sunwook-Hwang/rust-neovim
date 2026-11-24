@@ -33,12 +33,13 @@ pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::input::os::retired::line_breakcheck;
 
+pub(crate) use crate::ffi::libc_ext::fclose;
+pub(crate) use crate::ffi::libc_ext::strcmp;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(crate) fn FreeWild(count: i32, files: *mut *mut u8);
-    pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
-    pub(crate) fn fclose(file: *mut c_void) -> i32;
     pub(crate) fn add_pathsep(path: *mut u8) -> bool;
     pub(super) fn path_full_compare(
         a: *const u8,
@@ -57,18 +58,12 @@ unsafe extern "C" {
     ) -> ApiObject;
     static reovim_array_host: ArrayHost;
 }
+pub(super) use crate::tag::retired::do_tag;
+pub(super) use crate::tag::retired::find_tags;
+pub(crate) use crate::value::window::retired::win_split;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(super) fn find_tags(
-        pat: *mut u8,
-        count: *mut i32,
-        matches: *mut *mut *mut u8,
-        flags: i32,
-        mincount: i32,
-        buf_ffname: *mut u8,
-    ) -> i32;
-    pub(crate) fn win_split(size: i32, flags: i32) -> i32;
-    pub(super) fn do_tag(tag: *mut u8, kind: i32, count: i32, forceit: i32, verbose: bool);
     pub(crate) fn gen_expand_wildcards(
         count: i32,
         patterns: *mut *mut u8,

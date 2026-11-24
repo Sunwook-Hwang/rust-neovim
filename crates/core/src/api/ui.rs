@@ -89,12 +89,13 @@ pub struct Host {
 unsafe impl Sync for Host {}
 /// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
 static mut CONNECTED_UIS: crate::maps::Map = unsafe { mem::zeroed() };
+use crate::ffi::libc_ext::strcmp;
+
 unsafe extern "C" {
     static reovim_packer_host: packer::Host;
     static reovim_highlight_core_host: highlight::Host;
     static reovim_grid_host: grid::Host;
     static reovim_array_host: crate::garray::ArrayHost;
-    fn strcmp(left: *const u8, right: *const u8) -> i32;
 }
 use crate::autocmd::retired::do_autocmd_focusgained;
 pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;

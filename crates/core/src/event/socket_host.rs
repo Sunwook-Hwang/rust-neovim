@@ -34,9 +34,10 @@ pub struct Host {
     pub log: unsafe extern "C" fn(i32, *const u8, i32),
     pub alive_scratch: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
 }
+pub(super) use crate::ffi::libuv::uv_req_size;
+
 unsafe extern "C" {
     static reovim_socket_host: Host;
-    pub(super) fn uv_req_size(kind: i32) -> usize;
     pub(super) fn uv_freeaddrinfo(ai: *mut c_void);
     pub(super) fn uv_tcp_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub(super) fn uv_tcp_nodelay(handle: *mut c_void, enable: i32) -> i32;

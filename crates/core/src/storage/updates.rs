@@ -614,7 +614,6 @@ unsafe extern "C-unwind" {
     static reovim_window_host: WindowHost;
     static reovim_allocation_host: AllocationHost;
     static reovim_lua_runtime_host: RuntimeHost;
-    static cmdpreview: bool;
     static mut textlock: i32;
 }
 use crate::event::rpc_channel::retired::rpc_send_event;
@@ -646,7 +645,7 @@ pub static reovim_storage_update_host: UpdateHost = UpdateHost {
     callbacks: 12680,
     handle: 0,
     need_points: 12704,
-    preview: &raw const cmdpreview,
+    preview: (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>(),
     textlock: &raw mut textlock,
     event: unsafe {
         mem::transmute::<

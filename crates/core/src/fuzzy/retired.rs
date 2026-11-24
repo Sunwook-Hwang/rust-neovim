@@ -14,6 +14,9 @@ use core::ffi::c_void;
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
+use crate::ffi::libc_ext::qsort;
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     fn callback_call(
@@ -24,13 +27,6 @@ unsafe extern "C" {
     ) -> bool;
     fn callback_free(callback: *mut Callback);
     fn xstrdup(string: *const u8) -> *mut u8;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn qsort(
-        array: *mut c_void,
-        count: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
     static reovim_array_host: crate::garray::ArrayHost;
 }
 use crate::value::expression::text::retired::entry_vim_iswordc as vim_iswordc;

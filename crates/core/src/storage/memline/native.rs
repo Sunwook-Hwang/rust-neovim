@@ -105,6 +105,8 @@ struct OptVal {
 
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
+use crate::ffi::libuv::uv_strerror;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     fn get_fileformat(buf: *mut c_void) -> i32;
@@ -124,12 +126,10 @@ unsafe extern "C" {
         seps: *const u8,
     ) -> usize;
     pub(super) fn msg_reset_scroll();
-
     fn os_fileinfo_size(info: *const FileInfo) -> u64;
     fn os_fileinfo_inode(info: *const FileInfo) -> u64;
     fn os_get_uname(uid: u32, out: *mut u8, len: usize) -> i32;
     fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
-    fn uv_strerror(err: i32) -> *const u8;
 }
 pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
 pub(crate) use crate::cursor::retired::entry_coladvance as coladvance;
@@ -173,11 +173,12 @@ pub(super) unsafe fn os_ctime_r(
 ) -> *mut u8 {
     unsafe { crate::os_time::entry_os_ctime_r(clock.cast(), out, len, newline) }
 }
+use crate::storage::buffer_retired::open_buffer;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     fn get_trans_bufname(buf: *mut c_void);
     fn shorten_dir(text: *mut u8);
-    fn open_buffer(stdin: bool, cmd: *mut c_void, flags: i32) -> i32;
     fn after_pathsep(base: *const u8, p: *const u8) -> i32;
     fn expand_env(src: *const c_char, dst: *mut c_char, size: i32) -> usize;
     fn apply_autocmds(

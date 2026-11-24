@@ -106,20 +106,21 @@ use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_host;
 
+use crate::ffi::libc_ext::isalpha;
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+
 unsafe extern "C" {
     static reovim_option_host: crate::options::OptionHost;
     #[cfg(windows)]
     static psepc: core::ffi::c_char;
     #[cfg(windows)]
     static psepcN: core::ffi::c_char;
-    fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
     fn path_fnamencmp(a: *const u8, b: *const u8, n: usize) -> i32;
     fn get_cursor_line_ptr() -> *mut u8;
     fn was_set_insecurely(win: *mut core::ffi::c_void, opt_idx: i32, opt_flags: i32) -> i32;
     fn set_vim_var_string(nr: i32, val: *const u8, len: isize);
     fn has_event(event: i32) -> bool;
-    fn isalpha(c: i32) -> i32;
     fn pathcmp(p: *const u8, q: *const u8, maxlen: i32) -> i32;
     fn FullName_save(fname: *const u8, force: bool) -> *mut u8;
     fn vim_FullName(

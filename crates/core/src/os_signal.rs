@@ -64,8 +64,9 @@ const NAMES: [&CStr; 9] = [
 
 static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
+use crate::ffi::libc_ext::snprintf;
+
 unsafe extern "C" {
-    fn snprintf(buf: *mut u8, cap: usize, fmt: *const u8, ...) -> i32;
     #[cfg(not(windows))]
     fn sigemptyset(set: *mut c_void) -> i32;
     #[cfg(not(windows))]

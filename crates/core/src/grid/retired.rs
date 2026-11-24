@@ -19,10 +19,11 @@ use core::{
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
+use crate::ffi::utf8proc::utf8proc_grapheme_break;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_highlight_core_host: crate::highlight::core::Host;
-    fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool;
 }
 use crate::ui::retired::{ui_call_grid_resize, ui_call_grid_scroll};
 

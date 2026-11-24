@@ -17,6 +17,8 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
+use crate::ffi::libuv::uv_strerror;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_allocation_host: AllocationHost;
@@ -24,11 +26,7 @@ unsafe extern "C" {
     static reovim_wstream_host: wstream::Host;
     static reovim_event_runtime_host: runtime::Host;
     static mut main_loop: u8;
-    static mut ch_before_blocking_events: *mut q::Queue;
     static mut resize_events: *mut q::Queue;
-    static ui_client_attached: bool;
-    static ui_client_channel_id: u64;
-    static ui_client_error_exit: i32;
     fn handle_nvim_get_mode(
         channel_id: u64,
         args: Array,
@@ -53,7 +51,6 @@ unsafe extern "C" {
     fn reovim_api_direct_remote_ui_flush_pending_data(ui: *mut c_void);
     fn reovim_api_direct_remote_ui_disconnect(channel_id: u64, err: *mut Error, reset: bool);
     fn ui_client_attach_to_restarted_server();
-    fn uv_strerror(err: i32) -> *const u8;
 }
 
 /// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.
@@ -148,7 +145,8 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn before_blocking(&self) -> *mut *mut q::Queue {
-        &raw mut ch_before_blocking_events
+        (&raw mut crate::startup::globals_retired::ch_before_blocking_events)
+            .cast::<*mut q::Queue>()
     }
     #[inline(always)]
     pub(crate) fn resize_events(&self) -> *mut *mut q::Queue {
@@ -204,15 +202,15 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn ui_attached(&self) -> *const bool {
-        &raw const ui_client_attached
+        (&raw const crate::startup::globals_retired::ui_client_attached).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn ui_channel(&self) -> *const u64 {
-        &raw const ui_client_channel_id
+        (&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
     }
     #[inline(always)]
     pub(crate) fn ui_error_exit(&self) -> *const i32 {
-        &raw const ui_client_error_exit
+        (&raw const crate::startup::globals_retired::ui_client_error_exit).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn get_mode(&self) -> Option<crate::event::unpacker::Dispatch> {

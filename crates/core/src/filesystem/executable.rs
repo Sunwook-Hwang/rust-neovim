@@ -38,11 +38,12 @@ const ENV_SEP: u8 = b';';
 #[cfg(not(windows))]
 const ENV_SEP: u8 = b':';
 
+use crate::ffi::libuv::uv_chdir;
+
 unsafe extern "C" {
     static reovim_message_core_host: MessageHost;
     #[cfg(windows)]
     static reovim_option_host: OptionHost;
-    fn uv_chdir(path: *const u8) -> i32;
     #[cfg(windows)]
     fn uv_guess_handle(fd: i32) -> i32;
     #[cfg(windows)]

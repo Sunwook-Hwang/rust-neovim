@@ -79,20 +79,12 @@ unsafe extern "C-unwind" {
         flags: i32,
     ) -> i32;
 }
+pub(in crate::completion) use crate::ffi::libc_ext::snprintf;
+pub(in crate::completion) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(in crate::completion) fn snprintf(
-        output: *mut u8,
-        size: usize,
-        format: *const u8,
-        ...
-    ) -> i32;
     pub(in crate::completion) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
-    pub(in crate::completion) fn utf8proc_grapheme_break_stateful(
-        a: i32,
-        b: i32,
-        state: *mut i32,
-    ) -> bool;
     pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_dictionary(
         arena: *mut c_void,
         size: usize,

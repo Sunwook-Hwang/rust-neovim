@@ -12,9 +12,10 @@ use core::{
     mem::MaybeUninit,
 };
 
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+
 unsafe extern "C" {
     fn get_ve_flags(window: *mut c_void) -> u32;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
     fn get_sidescrolloff_value(window: *mut c_void) -> i64;
 }
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};

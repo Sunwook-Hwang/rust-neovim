@@ -32,6 +32,8 @@ use core::{
     ptr,
 };
 
+use crate::ffi::libuv::uv_strerror;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_allocation_host: AllocationHost;
@@ -41,11 +43,9 @@ unsafe extern "C" {
     static mut __stderrp: *mut c_void;
     #[cfg(target_os = "linux")]
     static mut stderr: *mut c_void;
-
     fn freopen(path: *const c_char, mode: *const c_char, stream: *mut c_void) -> *mut c_void;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn dup2(oldfd: i32, newfd: i32) -> i32;
-    fn uv_strerror(err: i32) -> *const u8;
     pub(super) fn pty_proc_close_master(ptyproc: *mut c_void);
     pub(super) fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
     pub(super) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);

@@ -13,10 +13,8 @@ use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
     fn timer_teardown();
-
     static mut exiting: bool;
     static mut ui_client_channel_id: u64;
-    static mut ui_client_exit_status: i32;
     static mut used_stdin: bool;
     fn ui_client_stop();
     fn ui_call_stop();
@@ -80,7 +78,8 @@ pub unsafe extern "C" fn reovim_os_exit(
         if ui_client_channel_id != 0 {
             ui_client_stop();
             if status == 0 {
-                status = ui_client_exit_status;
+                status = *(&raw mut crate::startup::globals_retired::ui_client_exit_status)
+                    .cast::<i32>();
             }
         } else {
             ui::flush();

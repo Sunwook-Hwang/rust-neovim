@@ -9,11 +9,14 @@ use core::ffi::c_char;
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
+pub(super) use crate::ffi::libc_ext::fclose;
+pub(super) use crate::ffi::libc_ext::fwrite;
+use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) fn fwrite(p: *const c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     pub(super) fn fread(p: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     pub(super) fn getc(f: *mut c_void) -> i32;
     pub(super) fn get2c(f: *mut c_void) -> i32;
@@ -34,14 +37,11 @@ unsafe extern "C" {
     ) -> usize;
     pub(super) fn close(fd: i32) -> i32;
     pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    pub(super) fn fclose(f: *mut c_void) -> i32;
     pub(super) fn fflush(f: *mut c_void) -> i32;
     pub(super) fn verbose_enter();
     pub(super) fn verbose_leave();
     fn read_eintr(fd: i32, buf: *mut c_void, len: usize) -> isize;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, tm: *const c_void) -> usize;
-    /// `os_strerror` is a macro for `uv_strerror`.
-    fn uv_strerror(code: i32) -> *const u8;
     #[cfg(unix)]
     fn getuid() -> u32;
 }

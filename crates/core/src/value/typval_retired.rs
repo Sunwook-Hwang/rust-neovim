@@ -5,6 +5,8 @@
 use super::control::{ControlHost, SortCallback, SortInfo};
 use super::*;
 
+use crate::ffi::libc_ext::qsort;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_array_host: ArrayHost;
@@ -12,19 +14,12 @@ unsafe extern "C" {
     static encode_bool_var_names: [*const u8; 2];
     static encode_special_var_names: [*const u8; 1];
     static hash_removed: u8;
-
     fn api_free_luaref(ref_id: i32);
     fn eexe_mod_op(tv1: *mut Value, tv2: *const Value, op: *const u8) -> i32;
     fn hash_add(ht: *mut HashTable, key: *mut u8) -> i32;
     fn hash_remove(ht: *mut HashTable, hi: *mut HashItem);
     fn hash_unlock(ht: *mut HashTable);
     fn hash_clear(ht: *mut HashTable);
-    fn qsort(
-        base: *mut c_void,
-        nel: usize,
-        width: usize,
-        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
 }
 
 #[repr(transparent)]

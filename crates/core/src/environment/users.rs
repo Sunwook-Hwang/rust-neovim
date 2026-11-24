@@ -51,8 +51,9 @@ struct Passwd {
     pw_expire: isize,
 }
 
+use crate::ffi::libc_ext::snprintf;
+
 unsafe extern "C" {
-    fn snprintf(out: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
     #[cfg(unix)]
     fn setpwent();
     #[cfg(unix)]

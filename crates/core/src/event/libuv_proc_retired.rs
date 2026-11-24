@@ -32,14 +32,15 @@ struct RawFileResult {
     result: isize,
 }
 
+use crate::ffi::libuv::uv_fs_req_cleanup;
+use crate::ffi::libuv::uv_strerror;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_allocation_host: AllocationHost;
     static reovim_array_host: ArrayHost;
-
     fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32;
     fn close(fd: i32) -> i32;
-    fn uv_strerror(err: i32) -> *const u8;
     fn log_uv_handles(uv: *mut c_void);
     fn uv_fs_read(
         loop_: *mut c_void,
@@ -59,7 +60,6 @@ unsafe extern "C" {
         offset: i64,
         cb: *const c_void,
     ) -> i32;
-    fn uv_fs_req_cleanup(req: *mut c_void);
     #[link_name = "uv_write"]
     fn libuv_uv_write(
         req: *mut c_void,

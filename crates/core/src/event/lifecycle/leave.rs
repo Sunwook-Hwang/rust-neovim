@@ -26,17 +26,6 @@ use core::{
 type Handle = *mut c_void;
 
 unsafe extern "C" {
-    static mut exmode_active: bool;
-    static mut ex_exitval: i32;
-    static mut v_dying: i32;
-    static mut first_tabpage: Handle;
-    static mut firstbuf: Handle;
-    static mut did_emsg: i32;
-    static mut no_wait_return: i32;
-    static mut garbage_collect_at_exit: bool;
-    static mut p_title: i32;
-    static mut p_titleold: *const c_char;
-
     fn reovim_exit_set_status(value: i32);
     fn reovim_exit_reason_empty() -> bool;
     fn reovim_exit_set_quit_reason();
@@ -53,7 +42,6 @@ unsafe extern "C" {
     fn reovim_exit_shada_enabled() -> bool;
     fn profile_dump();
     fn reovim_exit_restore_title();
-
     fn reovim_exit_stderr(message: *const c_char);
     fn os_exit(status: i32) -> !;
     fn exit(status: i32) -> !;
@@ -78,7 +66,7 @@ pub(crate) unsafe fn getout(exitval: i32) -> ! {
 
 unsafe fn leave_buffers() {
     unsafe {
-        let mut tab = first_tabpage;
+        let mut tab = *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<Handle>();
         while !tab.is_null() {
             let mut next = reovim_exit_next_tab(tab);
             let mut win = reovim_exit_first_window(tab);
@@ -89,14 +77,15 @@ unsafe fn leave_buffers() {
                         buf_set_changedtick(buf, -1);
                     }
                     // Any window or tab can disappear inside BufWinLeave.
-                    next = first_tabpage;
+                    next =
+                        *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<Handle>();
                     break;
                 }
                 win = reovim_exit_next_window(win);
             }
             tab = next;
         }
-        let mut buf = firstbuf;
+        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Handle>();
         while !buf.is_null() {
             if reovim_exit_buffer_loaded(buf) && !reovim_exit_buffer_event(buf, true) {
                 break;
@@ -125,8 +114,10 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
     unsafe {
         super::exiting = true;
         time_finish();
-        if exmode_active {
-            status = status.wrapping_add(ex_exitval);
+        if *(&raw mut crate::startup::globals_retired::exmode_active).cast::<bool>() {
+            status = status.wrapping_add(
+                *(&raw mut crate::startup::globals_retired::ex_exitval).cast::<i32>(),
+            );
         }
         reovim_exit_set_status(status);
         if reovim_exit_reason_empty() {
@@ -134,25 +125,27 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
         }
         invoke_all_defer();
         hash_debug_results();
-        if v_dying <= 1 {
+        if *(&raw mut crate::startup::globals_retired::v_dying).cast::<i32>() <= 1 {
             leave_buffers();
             vim_leave(true);
         }
         if reovim_exit_shada_enabled() {
             shada_write_file(core::ptr::null(), false);
         }
-        if v_dying <= 1 {
+        if *(&raw mut crate::startup::globals_retired::v_dying).cast::<i32>() <= 1 {
             vim_leave(false);
         }
         profile_dump();
-        if did_emsg != 0 {
-            no_wait_return = 0;
+        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() != 0 {
+            *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() = 0;
             wait_return(0);
         }
-        if p_title != 0 && *p_titleold != 0 {
+        if *(&raw mut crate::startup::globals_retired::p_title).cast::<i32>() != 0
+            && **(&raw mut crate::startup::globals_retired::p_titleold).cast::<*const c_char>() != 0
+        {
             reovim_exit_restore_title();
         }
-        if garbage_collect_at_exit {
+        if *(&raw mut crate::startup::globals_retired::garbage_collect_at_exit).cast::<bool>() {
             garbage_collect(false);
         }
         status
@@ -188,7 +181,7 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
             os_exit(1);
         }
         memline_lifecycle::close_notmod();
-        let mut buf = firstbuf;
+        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Handle>();
         while !buf.is_null() {
             if reovim_exit_buffer_has_swap(buf) {
                 if !message.is_null() {
