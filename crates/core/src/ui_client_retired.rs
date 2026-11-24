@@ -57,20 +57,20 @@ struct Event {
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_highlight_core_host: HighlightHost;
-    static reovim_startup_host: StartupHost;
+    pub(crate) static reovim_allocation_host: AllocationHost;
+    pub(crate) static reovim_highlight_core_host: HighlightHost;
+    pub(crate) static reovim_startup_host: StartupHost;
 
-    static mut ui_client_channel_id: u64;
-    static mut ui_client_attached: bool;
-    static mut ui_client_forward_stdin: bool;
-    static t_colors: i32;
-    static stdin_isatty: bool;
-    static stdout_isatty: bool;
-    static stderr_isatty: bool;
-    static mut grid_line_buf_size: usize;
-    static mut grid_line_buf_char: *mut u32;
-    static mut grid_line_buf_attr: *mut i32;
+    pub(crate) static mut ui_client_channel_id: u64;
+    pub(crate) static mut ui_client_attached: bool;
+    pub(crate) static mut ui_client_forward_stdin: bool;
+    pub(crate) static t_colors: i32;
+    pub(crate) static stdin_isatty: bool;
+    pub(crate) static stdout_isatty: bool;
+    pub(crate) static stderr_isatty: bool;
+    pub(crate) static mut grid_line_buf_size: usize;
+    pub(crate) static mut grid_line_buf_char: *mut u32;
+    pub(crate) static mut grid_line_buf_attr: *mut i32;
     static mut ui_client_exit_status: i32;
     static mut ui_client_error_exit: i32;
     static mut main_loop: c_void;
@@ -157,17 +157,17 @@ unsafe extern "C" {
 }
 
 // File-scope state of retired `ui_client.c`.
-static mut tui: *mut c_void = ptr::null_mut();
-static mut tui_width: i32 = 0;
-static mut tui_height: i32 = 0;
-static mut tui_term: *mut u8 = c"".as_ptr().cast_mut().cast();
-static mut tui_rgb: bool = false;
-static mut restart_args: ApiArray = ApiArray {
+pub(crate) static mut tui: *mut c_void = ptr::null_mut();
+pub(crate) static mut tui_width: i32 = 0;
+pub(crate) static mut tui_height: i32 = 0;
+pub(crate) static mut tui_term: *mut u8 = c"".as_ptr().cast_mut().cast();
+pub(crate) static mut tui_rgb: bool = false;
+pub(crate) static mut restart_args: ApiArray = ApiArray {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
 };
-static mut restart_pending: bool = false;
+pub(crate) static mut restart_pending: bool = false;
 
 #[repr(transparent)]
 struct EventHandlers([Handler; 27]);
@@ -459,29 +459,9 @@ pub(super) unsafe fn reovim_ui_client_process_events() {
 
 #[unsafe(no_mangle)]
 pub static reovim_ui_client_host: Host = Host {
-    allocation: &raw const reovim_allocation_host,
-    tui: &raw mut tui,
-    width: &raw mut tui_width,
-    height: &raw mut tui_height,
-    term: &raw mut tui_term,
-    rgb: &raw mut tui_rgb,
-    channel: &raw mut ui_client_channel_id,
-    attached: &raw mut ui_client_attached,
-    forward_stdin: &raw mut ui_client_forward_stdin,
-    colors: &raw const t_colors,
-    stdin_tty: &raw const stdin_isatty,
-    stdout_tty: &raw const stdout_isatty,
-    stderr_tty: &raw const stderr_isatty,
-    line_size: &raw mut grid_line_buf_size,
-    line_chars: &raw mut grid_line_buf_char,
-    line_attrs: &raw mut grid_line_buf_attr,
     exit_status: &raw mut ui_client_exit_status,
     error_exit: &raw mut ui_client_error_exit,
-    restart_args: &raw mut restart_args,
-    restart_pending: &raw mut restart_pending,
-    highlight: &raw const reovim_highlight_core_host,
     handlers: EVENT_HANDLERS.0.as_ptr(),
-    startup: &raw const reovim_startup_host,
 };
 
 #[unsafe(no_mangle)]

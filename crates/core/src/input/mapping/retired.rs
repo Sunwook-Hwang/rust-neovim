@@ -1,10 +1,9 @@
 //! Retired `mapping.c` (REOVIM_RUST_CORE): its C entry points, the file-scope mapping
 //! tables and expansion state, the `E224`..`E227`/`E460`/`E1276` texts and the
-//! `reovim_mapping_host`/`reovim_mapping_entry_host` tables now live here. Every scalar
+//! `reovim_mapping_host` table now lives here. Every scalar
 //! host field is the value of the original C initializer and every pointer names the same
 //! object or function (checked by `tests/input_retired_mapping_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::entry::EntryHost;
 use super::{MapBlock, MappingHost};
 use crate::startup::globals_retired as globals;
 use crate::{
@@ -98,7 +97,6 @@ pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
 
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
 unsafe impl Sync for MappingHost {}
-unsafe impl Sync for EntryHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_mapping_host: MappingHost = MappingHost {
@@ -157,13 +155,6 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     dictionary_number_buffer:
         (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast(),
     illegal_mode_format: E_ILLEGAL_MAP_MODE,
-};
-
-/// `const ReovimMappingEntryHost reovim_mapping_entry_host={&reovim_mapping_host,&secure};`
-#[unsafe(no_mangle)]
-pub static reovim_mapping_entry_host: EntryHost = EntryHost {
-    mapping: &raw const reovim_mapping_host,
-    secure: (&raw mut globals::secure).cast(),
 };
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
@@ -267,7 +258,7 @@ macro_rules! ex_entry {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(eap: *mut c_void) {
             unsafe {
-                super::entry::reovim_mapping_ex(eap.cast(), $kind, &raw const reovim_mapping_entry_host)
+                super::entry::reovim_mapping_ex(eap.cast(), $kind, core::ptr::null())
             }
         }
     )*};

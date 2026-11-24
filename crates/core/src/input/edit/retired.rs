@@ -20,43 +20,43 @@ use core::{ffi::c_void, ptr};
 // symbols with other types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static mut reovim_option_lifecycle_host: u8;
-    static mut reovim_prompt_host: u8;
+    pub(crate) static mut reovim_option_lifecycle_host: u8;
+    pub(crate) static mut reovim_prompt_host: u8;
     static reovim_message_core_host: crate::message::Host;
 }
 
 // File-scope state of the retired file.
-static mut compl_busy: bool = false;
-static mut Insstart_textlen: i32 = 0;
-static mut Insstart_blank_vcol: i32 = 0;
-static mut update_Insstart_orig: bool = true;
+pub(crate) static mut compl_busy: bool = false;
+pub(crate) static mut Insstart_textlen: i32 = 0;
+pub(crate) static mut Insstart_blank_vcol: i32 = 0;
+pub(crate) static mut update_Insstart_orig: bool = true;
 static mut last_insert: ApiString = ApiString {
     data: ptr::null_mut(),
     size: 0,
 };
 static mut last_insert_skip: i32 = 0;
-static mut new_insert_skip: i32 = 0;
-static mut did_restart_edit: i32 = 0;
+pub(crate) static mut new_insert_skip: i32 = 0;
+pub(crate) static mut did_restart_edit: i32 = 0;
 static mut can_cindent: bool = false;
 static mut revins_on: bool = false;
-static mut revins_chars: i32 = 0;
-static mut revins_legal: i32 = 0;
-static mut revins_scol: i32 = 0;
+pub(crate) static mut revins_chars: i32 = 0;
+pub(crate) static mut revins_legal: i32 = 0;
+pub(crate) static mut revins_scol: i32 = 0;
 static mut ins_need_undo: bool = false;
 /// `TriState dont_sync_undo = kFalse`.
-static mut dont_sync_undo: i32 = 0;
-static mut o_lnum: i32 = 0;
+pub(crate) static mut dont_sync_undo: i32 = 0;
+pub(crate) static mut o_lnum: i32 = 0;
 static mut replace_stack: crate::storage::updates::Vector<u8> = crate::storage::updates::Vector {
     size: 0,
     capacity: 0,
     items: ptr::null_mut(),
 };
-static mut pc_status: i32 = 0;
-static mut pc_schar: u32 = 0;
-static mut pc_attr: i32 = 0;
-static mut pc_row: i32 = 0;
-static mut pc_col: i32 = 0;
-static mut reovim_insert_escape_disabled: bool = false;
+pub(crate) static mut pc_status: i32 = 0;
+pub(crate) static mut pc_schar: u32 = 0;
+pub(crate) static mut pc_attr: i32 = 0;
+pub(crate) static mut pc_row: i32 = 0;
+pub(crate) static mut pc_col: i32 = 0;
+pub(crate) static mut reovim_insert_escape_disabled: bool = false;
 /// `e_noinstext` from errors.h (gettext keys on the text, not the address).
 static E_NOINSTEXT: &core::ffi::CStr = c"E29: No inserted text yet";
 
@@ -225,19 +225,7 @@ pub static reovim_edit_host: EditHost = EditHost {
 #[unsafe(no_mangle)]
 pub static reovim_insert_arrow_host: arrow::ArrowHost = arrow::ArrowHost {
     edit: &raw const reovim_edit_host,
-    undo: (&raw const crate::storage::undo::retired::reovim_storage_undo_host).cast(),
-    arrow: ptr::null_mut(), // &arrow_used, read through input_buffer().arrow_used
     start: (&raw mut globals::Insstart).cast(),
-    original_start: (&raw const globals::Insstart_orig).cast(),
-    update_original: (&raw mut update_Insstart_orig).cast(),
-    start_width: (&raw mut Insstart_textlen).cast(),
-    indent_column: (&raw mut globals::ai_col).cast(),
-    original_lines: (&raw mut globals::orig_line_count).cast(),
-    changed_lines: (&raw mut globals::vr_lines_changed).cast(),
-    skip: (&raw mut new_insert_skip).cast(),
-    spell_line: (&raw mut globals::spell_redraw_lnum).cast(),
-    paste: (&raw const globals::p_paste).cast(),
-    no_abbreviation: ptr::null(), // &no_abbr, read through option().cmdline_no_abbreviation
     mappings: (&raw const crate::input::mapping::retired::reovim_mapping_host).cast(),
     line_count_offset: 8, // offsetof(buf_T,b_ml.ml_line_count)
     lifecycle: &raw const reovim_insert_lifecycle_host,
@@ -245,24 +233,11 @@ pub static reovim_insert_arrow_host: arrow::ArrowHost = arrow::ArrowHost {
 #[unsafe(no_mangle)]
 pub static reovim_insert_lifecycle_host: lifecycle::LifecycleHost = lifecycle::LifecycleHost {
     arrow: &raw const reovim_insert_arrow_host,
-    restarted: (&raw const did_restart_edit).cast(),
-    auto_indent: (&raw mut globals::did_ai).cast(),
-    smart_indent: (&raw mut globals::did_si).cast(),
-    can_smart: (&raw mut globals::can_si).cast(),
-    can_smart_back: (&raw mut globals::can_si_back).cast(),
-    visual: (&raw const globals::VIsual_active).cast(),
-    compatibility: (&raw const globals::p_cpo).cast(),
     format_option_offset: 10424, // offsetof(buf_T,b_p_fo)
     mark_host: (&raw const crate::value::marks::retired::reovim_mark_host).cast(),
-    start_select: ptr::null(), // &km_startsel, read through option().keymodel_start
     restart_visual: (&raw mut globals::restart_VIsual_select).cast(),
-    restart_edit: (&raw mut globals::restart_edit).cast(),
-    at_eol: ptr::null_mut(), // &ins_at_eol, read through normal_mode().ins_at_eol
     reverse: (&raw const revins_on).cast(),
-    old_indent: (&raw mut globals::old_indent).cast(),
-    open: (&raw const crate::storage::change::retired::reovim_storage_open_host).cast(),
     ui: &raw const reovim_insert_ui_host,
-    views: (&raw const crate::storage::change::retired::reovim_storage_view_host).cast(),
     marks: [7704, 7716, 7728],
     selection_keys: [
         -12619, -13387, -20587, -13131, -20075, -13643, -13347, -26917, -1277, -1533, -14122,
@@ -271,17 +246,8 @@ pub static reovim_insert_lifecycle_host: lifecycle::LifecycleHost = lifecycle::L
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_movement_host: movement::MovementHost = movement::MovementHost {
-    lifecycle: &raw const reovim_insert_lifecycle_host,
-    sync_undo: (&raw mut dont_sync_undo).cast(),
-    fold_flags: (&raw const globals::fdo_flags).cast(),
-    typed: (&raw const globals::KeyTyped).cast(),
-    horizontal_fold: 4, // kOptFdoFlagHor
-    beep_flags: 4,      // kOptBoFlagCursor
-    reverse_column: (&raw const revins_scol).cast(),
-    reverse_legal: (&raw mut revins_legal).cast(),
-    reverse_characters: (&raw mut revins_chars).cast(),
-    wrap: (&raw const globals::p_ww).cast(),
-    first_tab: (&raw const globals::first_tabpage).cast(),
+    horizontal_fold: 4,     // kOptFdoFlagHor
+    beep_flags: 4,          // kOptBoFlagCursor
     next_tab_offset: 8,     // offsetof(tabpage_T,tp_next)
     want_offset: 148,       // offsetof(win_T,w_curswant)
     set_want_offset: 152,   // offsetof(win_T,w_set_curswant)
@@ -297,25 +263,15 @@ pub static reovim_insert_movement_host: movement::MovementHost = movement::Movem
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_motion_host: motion::MotionHost = motion::MotionHost {
-    movement: &raw const reovim_insert_movement_host,
-    text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
-    start_of_line: ptr::null(), // &p_sol, read through window().start_of_line
-    window_buffer: 8,           // offsetof(win_T,w_buffer)
-    all_folds: 1,               // kOptFdoFlagAll
-    onemore: 8,                 // kOptVeFlagOnemore
-    options: (&raw const reovim_option_lifecycle_host).cast(),
+    window_buffer: 8, // offsetof(win_T,w_buffer)
+    all_folds: 1,     // kOptFdoFlagAll
+    onemore: 8,       // kOptVeFlagOnemore
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_controller_host: controller::ControllerHost = controller::ControllerHost {
     lifecycle: &raw const reovim_insert_lifecycle_host,
-    completion: (&raw const crate::input::complete::retired::reovim_complete_host).cast(),
-    busy: (&raw mut compl_busy).cast(),
-    disable_fold: (&raw mut globals::disable_fold_update).cast(),
-    held: ptr::null_mut(), // &did_cursorhold, read through os_input().hold_triggered
-    event_key: -26365,     // K_EVENT
+    event_key: -26365, // K_EVENT
     movement: &raw const reovim_insert_movement_host,
-    options: (&raw const reovim_option_lifecycle_host).cast(),
-    reverse_option: (&raw mut globals::p_ri).cast(),
     input_mode_offset: 7840,  // offsetof(buf_T,b_p_iminsert)
     changed_tick_offset: 224, // offsetof(buf_T,changedtick_di.di_tv.vval.v_number)
     leave_event: 74,          // EVENT_INSERTLEAVE
@@ -332,19 +288,12 @@ pub static reovim_insert_controller_host: controller::ControllerHost = controlle
 pub static reovim_insert_text_host: text::InsertTextHost = text::InsertTextHost {
     controller: &raw const reovim_insert_controller_host,
     changes: (&raw const crate::storage::change::retired::reovim_storage_change_host).cast(),
-    digraphs: (&raw const crate::input::digraph::retired::reovim_digraph_host).cast(),
     text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
-    put_status: (&raw mut pc_status).cast(),
     no_text_error: E_NOINSTEXT.as_ptr().cast(),
     keyword_offset: 5592,            // offsetof(buf_T,b_chartab)
     format_expression_offset: 10520, // offsetof(buf_T,b_p_fex)
-    blank_column: (&raw const Insstart_blank_vcol).cast(),
-    end_comment: (&raw mut globals::end_comment_pending).cast(),
-    disable_available: ptr::null(), // &test_disable_char_avail, read through input_buffer().disable_available
-    character_pre_event: 72,        // EVENT_INSERTCHARPRE
+    character_pre_event: 72,         // EVENT_INSERTCHARPRE
     redraw: &raw const reovim_insert_redraw_host,
-    ui: &raw const reovim_insert_ui_host,
-    text_lock: (&raw mut globals::textlock).cast(),
     character_variable: 50,      // VV_CHAR
     prompt_append_offset: 11216, // offsetof(buf_T,b_prompt_append_new_line)
     indent: (&raw const crate::value::indent::retired::reovim_indent_edit_host).cast(),
@@ -367,37 +316,21 @@ pub static reovim_insert_ui_host: ui::InsertUiHost = ui::InsertUiHost {
     list: 948,                   // offsetof(win_T,w_p_list)
     window_buffer: 8,            // offsetof(win_T,w_buffer)
     buffer_file: 16,             // offsetof(buf_T,b_ml.ml_mfp)
-    attributes: (&raw const globals::hl_attr_active).cast(),
-    highlight_index: 1, // HLF_8
-    space: 32,          // schar_from_ascii(' ')
-    saved_character: (&raw mut pc_schar).cast(),
-    saved_attribute: (&raw mut pc_attr).cast(),
-    saved_row: (&raw mut pc_row).cast(),
-    saved_column: (&raw mut pc_col).cast(),
-    dollar_column: (&raw mut globals::dollar_vcol).cast(),
+    highlight_index: 1,          // HLF_8
+    space: 32,                   // schar_from_ascii(' ')
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_escape_host: escape::EscapeHost = escape::EscapeHost {
-    controller: &raw const reovim_insert_controller_host,
-    disabled: (&raw mut reovim_insert_escape_disabled).cast(),
-    redraw_disabled: (&raw mut globals::RedrawingDisabled).cast(),
-    command_flags: (&raw const globals::cmdmod).cast(),
-    keep_jumps: 1024,       // CMOD_KEEPJUMPS
-    leave_pre_event: 75,    // EVENT_INSERTLEAVEPRE
-    window_valid: 540,      // offsetof(win_T,w_valid)
-    virtual_all: 4,         // kOptVeFlagAll
-    recording: ptr::null(), // &reg_recording, read through input_buffer().recording_register
+    keep_jumps: 1024,    // CMOD_KEEPJUMPS
+    leave_pre_event: 75, // EVENT_INSERTLEAVEPRE
+    window_valid: 540,   // offsetof(win_T,w_valid)
+    virtual_all: 4,      // kOptVeFlagAll
     show_mode: (&raw const globals::p_smd).cast(),
-    command_height: ptr::null(), // &p_ch, read through window().command_height
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_redraw_host: redraw::RedrawHost = redraw::RedrawHost {
-    text: &raw const reovim_insert_text_host,
-    last_window: (&raw mut globals::last_cursormoved_win).cast(),
-    last_position: (&raw mut globals::last_cursormoved).cast(),
     invalid: 212, // offsetof(buf_T,b_changed_invalid)
     needed: (&raw const globals::must_redraw).cast(),
-    error_display: (&raw mut globals::emsg_on_display).cast(),
     events: [41, 125, 126, 8],
     ticks: [256, 264],
     command_flags: [
@@ -409,18 +342,10 @@ pub static reovim_insert_redraw_host: redraw::RedrawHost = redraw::RedrawHost {
 #[unsafe(no_mangle)]
 pub static reovim_insert_register_host: register::RegisterInsertHost =
     register::RegisterInsertHost {
-        text: &raw const reovim_insert_text_host,
-        registers: (&raw const crate::input::register::retired::reovim_register_host).cast(),
-        no_sync: (&raw mut globals::no_u_sync).cast(),
-        sync_once: (&raw mut globals::u_sync_once).cast(),
-        stop: (&raw const globals::stop_insert_mode).cast(),
-        beep_flags: 32768,           // kOptBoFlagRegister
-        mapping_reader: ptr::null(), // &reovim_mapping_reader_host, read through input_buffer().reader.mapping
+        beep_flags: 32768, // kOptBoFlagRegister
     };
 #[unsafe(no_mangle)]
 pub static reovim_insert_machine_host: machine::MachineHost = machine::MachineHost {
-    text: &raw const reovim_insert_text_host,
-    stop: (&raw const globals::stop_insert_mode).cast(),
     ignore: -13821,          // K_IGNORE
     no_op: -25085,           // K_NOP
     backspace: -25195,       // K_BS
@@ -434,19 +359,11 @@ pub static reovim_insert_machine_host: machine::MachineHost = machine::MachineHo
     height_offset: 500,      // offsetof(win_T,w_view_height)
     scrollbind_offset: 1096, // offsetof(win_T,w_p_scb)
     cursorbind_offset: 1136, // offsetof(win_T,w_p_crb)
-    did_timestamps: (&raw mut globals::did_check_timestamps).cast(),
-    need_timestamps: (&raw const globals::need_check_timestamps).cast(),
-    message_scroll: (&raw mut globals::msg_scroll).cast(),
-    fold_insert: 256, // kOptFdoFlagInsert
-    dispatch: &raw const reovim_insert_dispatch_host,
+    fold_insert: 256,        // kOptFdoFlagInsert
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_entry_host: machine::EntryHost = machine::EntryHost {
-    machine: &raw const reovim_insert_machine_host,
-    normal_busy: (&raw const globals::ex_normal_busy).cast(),
-    force_restart: ptr::null_mut(), // &force_restart_edit, read through reovim_normal_command_host.force_restart
     sandbox: (&raw const globals::sandbox).cast(),
-    quit: ptr::null(), // &reovim_quit_host, read through reovim_normal_command_host.lifecycle
     start: &raw const reovim_insert_start_host,
     errors: [
         (&raw const globals::e_sandbox).cast(),
@@ -455,25 +372,13 @@ pub static reovim_insert_entry_host: machine::EntryHost = machine::EntryHost {
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_start_host: start::StartHost = start::StartHost {
-    machine: &raw const reovim_insert_machine_host,
-    escape: &raw const reovim_insert_escape_host,
-    paste: (&raw mut globals::where_paste_started).cast(),
-    old_line: (&raw mut o_lnum).cast(),
-    need_start: (&raw mut globals::need_start_insertmode).cast(),
-    silent: (&raw const globals::msg_silent).cast(),
-    highlight_needed: (&raw const globals::need_highlight_changed).cast(),
     last_tick: 248,  // offsetof(buf_T,b_last_changedtick)
     enter_event: 73, // EVENT_INSERTENTER
     leave_event: 74, // EVENT_INSERTLEAVE
-    notify: (&raw const crate::storage::change::retired::reovim_storage_notify_host).cast(),
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_dispatch_host: dispatch::DispatchHost = dispatch::DispatchHost {
-    text: &raw const reovim_insert_text_host,
-    registers: &raw const reovim_insert_register_host,
-    prompt: (&raw const reovim_prompt_host).cast(),
-    reverse_allowed: ptr::null(), // &p_ari, read through option().cmdline_allow_reverse
-    command_window: ptr::null(),  // &cmdwin_type, read through window().cmdwin_type
+    command_window: ptr::null(), // &cmdwin_type, read through window().cmdwin_type
     command_result: ptr::null_mut(), // &cmdwin_result, read through window().cmdwin_result
     popup_active: unsafe {
         &raw mut (*(&raw mut globals::pum_want).cast::<crate::popupmenu::Want>()).active
@@ -481,16 +386,10 @@ pub static reovim_insert_dispatch_host: dispatch::DispatchHost = dispatch::Dispa
     popup_finish: unsafe {
         &raw const (*(&raw const globals::pum_want).cast::<crate::popupmenu::Want>()).finish
     },
-    submode: ptr::null_mut(), // &edit_submode_extra, read through completion.extra_submode
     location_list: 10936,     // offsetof(win_T,w_llist_ref)
     undo_synced: 7780,        // offsetof(buf_T,b_u_synced)
     completion_option: 10256, // offsetof(buf_T,b_p_cpt)
-    backspace: &raw const reovim_insert_backspace_host,
-    spacing: &raw const reovim_insert_spacing_host,
-    mouse: &raw const crate::cursor::mouse::retired::reovim_mouse_click_host,
-    scroll: &raw const crate::cursor::mouse::retired::reovim_mouse_control_host,
-    commandline: (&raw const crate::command::ex_docmd_retired::reovim_commandline_host).cast(),
-    quickfix_flags: 11, // DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED
+    quickfix_flags: 11,       // DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED
     keys: [
         -18795, -20477, -22773, -12581, -12651, -14845, -22783, -17515, -20733, -25195, -11517,
         -17917, -11773, -12029, -18173, -25853, -12285, -12541, -12797, -13053, -13309, -13565,
@@ -502,16 +401,13 @@ pub static reovim_insert_dispatch_host: dispatch::DispatchHost = dispatch::Dispa
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_spacing_host: spacing::SpacingHost = spacing::SpacingHost {
-    text: &raw const reovim_insert_text_host,
     expand: 10388,        // offsetof(buf_T,b_p_et)
     soft: 10648,          // offsetof(buf_T,b_p_sts)
     variable_soft: 10760, // offsetof(buf_T,b_p_vsts_array)
     shift: 10624,         // offsetof(buf_T,b_p_sw)
-    smart: ptr::null(),   // &p_sta, read through normal_mode().smarttab
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_backspace_host: backspace::BackspaceHost = backspace::BackspaceHost {
-    spacing: &raw const reovim_insert_spacing_host,
     autoindent: 10108,  // offsetof(buf_T,b_p_ai)
     tab_character: 220, // offsetof(win_T,w_p_lcs_chars.tab1)
 };

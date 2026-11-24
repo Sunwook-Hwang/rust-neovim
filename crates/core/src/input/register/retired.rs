@@ -78,7 +78,7 @@ static mut execreg_lastc: i32 = 0;
 static mut reovim_recording_name: i32 = 0;
 static mut reovim_empty_register: YankRegister = EMPTY;
 static mut reovim_register_expression_depth: i32 = 0;
-static mut reovim_yank_recursive: bool = false;
+pub(crate) static mut reovim_yank_recursive: bool = false;
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
 pub(super) unsafe extern "C" fn reovim_register_plural(
@@ -144,22 +144,10 @@ pub static reovim_register_host: RegisterHost = RegisterHost {
 
 #[unsafe(no_mangle)]
 pub static reovim_register_controller_host: ControllerHost = ControllerHost {
-    registers: &raw const reovim_register_host,
     memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
-    text: &raw const crate::value::expression::text::retired::reovim_text_host,
-    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
-    selection: (&raw const globals::p_sel).cast(),
-    compatibility: (&raw const globals::p_cpo).cast(),
-    report: (&raw const globals::p_report).cast(),
-    command_flags: (&raw const globals::cmdmod).cast(),
     operation_start: BUF_OP_START,
     operation_end: BUF_OP_END,
     cursor_want: WIN_CURSWANT,
-    redraw: (&raw const globals::must_redraw).cast(),
-    recursive: &raw mut reovim_yank_recursive,
-    text_lock: (&raw mut globals::textlock).cast(),
-    skip_flush: (&raw mut globals::msg_ext_skip_flush).cast(),
-    redirect_register: (&raw const globals::redir_reg).cast(),
     highlight: HLF_8,
     yank_formats: [
         concat!("block of %", prid64!(), " line yanked%s\0").as_ptr(),
@@ -171,15 +159,10 @@ pub static reovim_register_controller_host: ControllerHost = ControllerHost {
 
 #[unsafe(no_mangle)]
 pub static reovim_register_put_host: PutHost = PutHost {
-    controller: &raw const reovim_register_controller_host,
     changes: &raw const crate::storage::change::retired::reovim_storage_change_host,
-    insert: &raw const crate::input::edit::retired::reovim_insert_text_host,
     terminal: BUF_TERMINAL,
     visual_start: BUF_VISUAL_START,
     visual_end: BUF_VISUAL_END,
-    marks: &raw const crate::value::marks::retired::reovim_mark_host,
-    extmark_owner: (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST).cast(),
-    too_long_text: (&raw const globals::e_resulting_text_too_long).cast(),
 };
 
 const HOST: *const RegisterHost = &raw const reovim_register_host;

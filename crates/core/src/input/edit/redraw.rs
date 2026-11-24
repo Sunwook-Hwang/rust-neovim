@@ -1,18 +1,14 @@
 //! Insert redraw dispatch preserves autocommand state changes and viewport-owner services.
-use super::{Position, buffer, cursor, text::InsertTextHost};
+use super::{buffer, cursor};
 use crate::value::expression::evaluator::AutoCommandSave;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 #[repr(C)]
 pub struct RedrawHost {
-    pub text: *const InsertTextHost,
-    pub last_window: *mut *mut c_void,
-    pub last_position: *mut Position,
     pub events: [i32; 4],
     pub ticks: [usize; 2],
     pub invalid: usize,
     pub needed: *const i32,
     pub command_flags: [*const bool; 3],
-    pub error_display: *mut bool,
 }
 impl RedrawHost {
     #[inline]
@@ -37,7 +33,14 @@ impl RedrawHost {
     #[inline]
     pub(crate) unsafe fn scrolled_resized(&self) {
         unsafe {
-            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                    .cast::<crate::input::edit::text::InsertTextHost>())
+                .controller)
+                    .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::value::window::reovim_may_trigger_win_scrolled_resized((*(*m).screen).windows)
         }
     }
@@ -47,35 +50,70 @@ impl RedrawHost {
     #[inline]
     pub(crate) unsafe fn syntax(&self, window: *mut c_void) -> bool {
         unsafe {
-            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                    .cast::<crate::input::edit::text::InsertTextHost>())
+                .controller)
+                    .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::syntax::reovim_syntax_present(window, (*(*m).screen).syntax)
         }
     }
     #[inline]
     pub(crate) unsafe fn screen(&self) -> i32 {
         unsafe {
-            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                    .cast::<crate::input::edit::text::InsertTextHost>())
+                .controller)
+                    .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::screen::reovim_update_screen((*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn clear_popup(&self) {
         unsafe {
-            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                    .cast::<crate::input::edit::text::InsertTextHost>())
+                .controller)
+                    .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::popupmenu::reovim_pum_check_clear((*(*m).screen).popup)
         }
     }
     #[inline]
     pub(crate) unsafe fn cursor_info(&self, force: bool) {
         unsafe {
-            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                    .cast::<crate::input::edit::text::InsertTextHost>())
+                .controller)
+                    .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::screen::reovim_show_cursor_info_later(force, (*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn status(&self) {
         unsafe {
-            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                    .cast::<crate::input::edit::text::InsertTextHost>())
+                .controller)
+                    .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::screen::reovim_redraw_statuslines((*m).screen)
         }
     }
@@ -87,20 +125,25 @@ impl RedrawHost {
 pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost) {
     unsafe {
         let h = &*host;
-        let t = &*h.text;
+        let t = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+            .cast::<crate::input::edit::text::InsertTextHost>();
         let c = &*t.controller;
         let a = &*(*c.lifecycle).arrow;
         let e = &*a.edit;
         let b = &*e.buffers;
-        let complete = &*c.completion;
+        let complete = &*(&raw const crate::input::complete::retired::reovim_complete_host)
+            .cast::<crate::input::complete::CompleteHost>();
         if crate::input::buffer::reovim_char_avail(b) {
             return;
         }
         let position = *cursor(e);
-        let last = *h.last_position;
+        let last = *(&raw mut crate::startup::globals_retired::last_cursormoved)
+            .cast::<crate::value::mbyte::Position>();
         if ready
             && t.has_event(h.events[0])
-            && (*h.last_window != *b.current_window
+            && (*(&raw mut crate::startup::globals_retired::last_cursormoved_win)
+                .cast::<*mut core::ffi::c_void>()
+                != *b.current_window
                 || last.line != position.line
                 || last.col != position.col
                 || last.extra != position.extra)
@@ -111,8 +154,10 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
             }
             h.cursor_want();
             super::controller::reovim_ins_apply_autocmds(h.events[0], c);
-            *h.last_window = *b.current_window;
-            *h.last_position = *cursor(e);
+            *(&raw mut crate::startup::globals_retired::last_cursormoved_win)
+                .cast::<*mut core::ffi::c_void>() = *b.current_window;
+            *(&raw mut crate::startup::globals_retired::last_cursormoved)
+                .cast::<crate::value::mbyte::Position>() = *cursor(e);
         }
         for index in 0..2 {
             if ready
@@ -136,7 +181,12 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
                     *buffer(e).add(c.changed_tick_offset).cast::<i64>();
                 if tick != *buffer(e).add(c.changed_tick_offset).cast::<i64>() {
                     let line = (*cursor(e)).line;
-                    crate::storage::undo::reovim_undo_save_current(line, line + 1, a.undo);
+                    crate::storage::undo::reovim_undo_save_current(
+                        line,
+                        line + 1,
+                        (&raw const crate::storage::undo::retired::reovim_storage_undo_host)
+                            .cast::<crate::storage::undo::UndoHost>(),
+                    );
                 }
             }
         }
@@ -159,7 +209,10 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
         }
         crate::input::state::reovim_may_trigger_safestate(
             ready
-                && !crate::input::complete::tail::reovim_ins_compl_active(c.completion)
+                && !crate::input::complete::tail::reovim_ins_compl_active(
+                    (&raw const crate::input::complete::retired::reovim_complete_host)
+                        .cast::<crate::input::complete::CompleteHost>(),
+                )
                 && !complete.popup_visible(),
             b.state,
         );
@@ -174,7 +227,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
             }
         }
         c.set_cursor();
-        *h.error_display = false;
+        *(&raw mut crate::startup::globals_retired::emsg_on_display).cast::<bool>() = false;
     }
 }
 
@@ -182,7 +235,12 @@ impl RedrawHost {
     #[inline]
     pub(crate) unsafe fn cursor_want(&self) {
         unsafe {
-            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let e = &*(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+                .cast::<crate::input::edit::text::InsertTextHost>())
+            .controller)
+                .lifecycle)
+                .arrow)
+                .edit;
             let v = super::viewport(e);
             crate::cursor::viewport::reovim_update_curswant(v)
         }

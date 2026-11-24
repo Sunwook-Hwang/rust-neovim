@@ -5,27 +5,14 @@ use core::ptr;
 #[repr(C)]
 pub struct LifecycleHost {
     pub arrow: *const ArrowHost,
-    pub restarted: *const i32,
-    pub auto_indent: *mut bool,
-    pub smart_indent: *mut bool,
-    pub can_smart: *mut bool,
-    pub can_smart_back: *mut bool,
-    pub visual: *const bool,
-    pub compatibility: *const *const u8,
     pub marks: [usize; 3],
     pub format_option_offset: usize,
     pub mark_host: *const crate::value::marks::MarkHost,
-    pub start_select: *const bool,
     pub selection_keys: [i32; 12],
     pub restart_visual: *mut i32,
-    pub restart_edit: *mut i32,
-    pub at_eol: *mut bool,
     pub reverse: *const bool,
-    pub old_indent: *mut i32,
-    pub open: *const core::ffi::c_void,
 
     pub ui: *const super::ui::InsertUiHost,
-    pub views: *const crate::storage::change::views::ViewHost,
 }
 impl LifecycleHost {
     #[inline]
@@ -108,7 +95,7 @@ impl LifecycleHost {
     #[inline]
     pub(crate) unsafe fn format_option(&self, character: i32) -> bool {
         unsafe {
-            *(*self.arrow).paste == 0
+            *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() == 0
                 && !crate::text_unicode::reovim_text_strchr(
                     *buffer(&*(*self.arrow).edit)
                         .add(self.format_option_offset)
@@ -180,15 +167,23 @@ pub unsafe extern "C" fn reovim_stop_insert(
         let added = if inserted.data.is_null() {
             0
         } else {
-            (inserted.size as i32).wrapping_sub(*a.skip)
+            (inserted.size as i32).wrapping_sub(
+                *(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>(),
+            )
         };
-        if *h.restarted == 0 || added > 0 {
+        if *(&raw const crate::input::edit::retired::did_restart_edit).cast::<i32>() == 0
+            || added > 0
+        {
             crate::allocation::reovim_xfree((*e.last).data.cast(), e.allocation);
             *e.last = crate::decoration::ApiString {
                 data: inserted.data,
                 size: inserted.size,
             };
-            *e.skip = if added < 0 { 0 } else { *a.skip };
+            *e.skip = if added < 0 {
+                0
+            } else {
+                *(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>()
+            };
         } else {
             crate::allocation::reovim_xfree(inserted.data.cast(), e.allocation);
         }
@@ -219,10 +214,11 @@ pub unsafe extern "C" fn reovim_stop_insert(
             h.check_auto_format(true);
             // Re-read the current window/buffer after each formatting or deletion service.
             if no_move == 0
-                && *h.auto_indent
+                && *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>()
                 && (escape != 0
-                    || (!compatibility_indent(*h.compatibility)
-                        && (*cursor(e)).line != (*end).line))
+                    || (!compatibility_indent(
+                        *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>(),
+                    ) && (*cursor(e)).line != (*end).line))
                 && (*end).line <= *buffer(e).add(a.line_count_offset).cast::<i32>()
             {
                 let mut saved = *cursor(e);
@@ -247,18 +243,20 @@ pub unsafe extern "C" fn reovim_stop_insert(
                         (*cursor(e)).col += 1;
                     }
                 }
-                if *h.visual {
+                if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
                     h.check_visual();
                 }
             }
         }
-        *h.auto_indent = false;
-        *h.smart_indent = false;
-        *h.can_smart = false;
-        *h.can_smart_back = false;
+        *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
+        *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>() = false;
+        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = false;
+        *(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>() = false;
         if !end.is_null() {
             *buffer(e).add(h.marks[0]).cast::<Position>() = *a.start;
-            *buffer(e).add(h.marks[1]).cast::<Position>() = *a.original_start;
+            *buffer(e).add(h.marks[1]).cast::<Position>() =
+                *(&raw const crate::startup::globals_retired::Insstart_orig)
+                    .cast::<crate::value::mbyte::Position>();
             *buffer(e).add(h.marks[2]).cast::<Position>() = *end;
         }
     }
@@ -330,13 +328,14 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o(host: *const LifecycleHost) {
         let b = &*(*(*h.arrow).edit).buffers;
         *h.restart_visual = 0;
         let mode = *(*b.state).mode;
-        *h.restart_edit = if mode & 0x200 != 0 {
-            86
-        } else if mode & 0x100 != 0 {
-            82
-        } else {
-            73
-        };
+        *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() =
+            if mode & 0x200 != 0 {
+                86
+            } else if mode & 0x100 != 0 {
+                82
+            } else {
+                73
+            };
         *super::retired::ins_at_eol() = if virtual_active(h, *b.current_window) {
             false
         } else {
@@ -375,10 +374,10 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
         let result = crate::storage::change::open::reovim_change_open_line(
             1,
             if h.format_option(114) { 2 } else { 0 },
-            *h.old_indent,
+            *(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>(),
             ptr::null_mut(),
         );
-        *h.old_indent = 0;
+        *(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>() = 0;
         *e.cindent = true;
         a.open_fold();
         result
@@ -435,7 +434,8 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
             crate::storage::change::views::reovim_change_bytes(
                 (*cursor(e)).line,
                 (*cursor(e)).col,
-                h.views,
+                (&raw const crate::storage::change::retired::reovim_storage_view_host)
+                    .cast::<crate::storage::change::views::ViewHost>(),
             );
         } else if character == 0 {
             reovim_del_char_after_col(limit, h);

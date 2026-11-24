@@ -181,7 +181,7 @@ const UI_CMDLINE: i32 = 0;
 /// `LUA_REFNIL`.
 const LUA_REFNIL: i32 = -1;
 
-const _: () = assert!(size_of::<RuntimeHost>() == 648);
+const _: () = assert!(size_of::<RuntimeHost>() == 400);
 const _: () = assert!(size_of::<RefState>() == 12);
 const _: () = assert!(size_of::<Event>() == 88);
 const _: () = assert!(size_of::<PrintMessage>() == 24);
@@ -211,20 +211,20 @@ fn main_loop_at(offset: usize) -> *mut c_void {
 /// `lua_State *active_lstate = NULL;`
 #[unsafe(no_mangle)]
 pub static mut active_lstate: *mut State = ptr::null_mut();
-static mut global_lstate: *mut State = ptr::null_mut();
-static mut in_fast_callback: i32 = 0;
-static mut in_script: bool = false;
-static mut require_ref: i32 = LUA_REFNIL;
+pub(crate) static mut global_lstate: *mut State = ptr::null_mut();
+pub(crate) static mut in_fast_callback: i32 = 0;
+pub(crate) static mut in_script: bool = false;
+pub(crate) static mut require_ref: i32 = LUA_REFNIL;
 static mut main_thread: usize = 0;
 /// `static garray_T expand_result_array = GA_EMPTY_INIT_VALUE;`
-static mut expand_result_array: GArray = GArray {
+pub(crate) static mut expand_result_array: GArray = GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 1,
     data: ptr::null_mut(),
 };
-static mut reovim_lua_key_recursive: bool = false;
+pub(crate) static mut reovim_lua_key_recursive: bool = false;
 
 /// `static ModuleDef builtin_modules[]` (lua/vim_module.generated.h), embedded by `build.rs`.
 #[repr(transparent)]
@@ -983,14 +983,7 @@ unsafe impl Sync for RuntimeHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
-    cursor_owner: &raw const crate::cursor::retired::reovim_cursor_host,
-    converter: &raw const crate::lua::converter::converter_retired::reovim_lua_converter_host,
-    global: &raw mut global_lstate,
-    refs: (&raw mut globals::nlua_global_refs).cast(),
-    fast: &raw mut in_fast_callback,
-    script: &raw mut in_script,
     ref_size: size_of::<RefState>(),
-    io_buffer: (&raw mut globals::IObuff).cast(),
     io_size: IOSIZE,
     memory_error: LUA_ERRMEM,
     callback_noexit: LUVF_CALLBACK_NOEXIT,
@@ -998,15 +991,10 @@ pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
         .cast::<u8>()
         .wrapping_add(LOOP_CLOSING)
         .cast(),
-    namespace: (&raw const globals::ui_event_ns_id).cast(),
-    textlock: (&raw mut globals::textlock).cast(),
-    expr_lock: (&raw mut globals::expr_map_lock).cast(),
     callable_ok: FCERR_NONE,
     callable_error: FCERR_OTHER,
     modules: (&raw const BUILTIN_MODULES).cast(),
     module_count: BUILTIN_MODULES.0.len(),
-    disable_preload: (&raw const globals::nlua_disable_preload).cast(),
-    interrupted: (&raw mut globals::got_int).cast(),
     fast_error: s(E_FAST_API_DISABLED),
     timer_size: TIME_WATCHER_SIZE,
     timer_events_offset: TIME_WATCHER_EVENTS,
@@ -1018,46 +1006,27 @@ pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
         .cast::<u8>()
         .wrapping_add(LOOP_FAST_EVENTS)
         .cast(),
-    array: &raw const crate::foundations::garray_retired::reovim_array_host,
-    require_ref: &raw mut require_ref,
-    time_file: (&raw const globals::time_fd).cast(),
     equal_command: CMD_equal,
     expansion_ref: XP_LUAREF,
     expansion_pattern: XP_PATTERN,
     expansion_line: XP_LINE,
     expansion_column: XP_COL,
-    expansion_results: &raw mut expand_result_array,
-    key_recursive: &raw mut reovim_lua_key_recursive,
-    modifiers: (&raw const globals::mod_mask).cast(),
-    values: &raw const crate::value::typval_retired::reovim_value_host,
     fast_function_offset: EVAL_FUNC_FAST,
-    force_abort: (&raw mut globals::force_abort).cast(),
-    suppress_errthrow: (&raw mut globals::suppress_errthrow).cast(),
-    did_throw: (&raw mut globals::did_throw).cast(),
-    did_emsg: (&raw mut globals::did_emsg).cast(),
-    script_context: (&raw mut globals::current_sctx).cast(),
-    stdlib: &raw const crate::lua::converter::stdlib::retired::reovim_lua_stdlib_host,
     windows: cfg!(windows),
-    active: &raw mut active_lstate,
     // `NLUA_TRACK_REFS` (AddressSanitizer builds only) is unset.
     track_refs: ptr::null_mut(),
     // `EXITFREE` is unset.
     exit_free: false,
-    verbose: (&raw const globals::p_verbose).cast(),
     debug_size: LUA_DEBUG_SIZE,
     debug_what: LUA_DEBUG_WHAT,
     debug_source: LUA_DEBUG_SOURCE,
     debug_line: LUA_DEBUG_LINE,
     script_lua_flag: SCRIPT_LUA,
-    widget_names: (&raw const globals::ui_ext_names).cast(),
-    refresh_cmdheight: (&raw mut globals::ui_refresh_cmdheight).cast(),
     debug_defined: LUA_DEBUG_DEFINED,
-    current_buffer: (&raw mut globals::curbuf).cast(),
     buffer_line_count: BUFFER_LINE_COUNT,
     redraw_code: UPD_NOT_VALID,
     user_command_offsets: UCMD_OFFSETS,
     argument_flags: ARGUMENT_FLAGS,
-    command_modifiers: (&raw mut globals::cmdmod).cast(),
     modifier_offsets: CMDMOD_OFFSETS,
     split_flags: SPLIT_FLAGS,
     modifier_flags: MODIFIER_FLAGS,

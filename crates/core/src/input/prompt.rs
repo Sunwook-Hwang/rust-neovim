@@ -3,23 +3,15 @@ use super::{
     buffer::{self, BufferHost},
     os::{self, OsHost},
 };
-use crate::{
-    allocation::{self, AllocationHost},
-    options::OptionHost,
-};
+use crate::allocation::{self};
 use core::{ffi::c_void, ptr};
 mod retired;
 #[repr(C)]
 pub struct PromptHost {
     pub buffers: *const BufferHost,
     pub os: *const OsHost,
-    pub options: *const OptionHost,
-    pub allocation: *const AllocationHost,
-    pub mapped_control_c: *mut i32,
     pub no_wait: *mut i32,
-    pub wait_return: *mut bool,
     pub command_row: *mut i32,
-    pub message_row: *const i32,
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
 }
 impl PromptHost {
@@ -90,7 +82,11 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
         *h.no_wait += 1;
         let format = (h.translate)(c"%s (y/n)?".as_ptr().cast());
         snprintf(input.io_buffer, input.io_capacity, format, question);
-        let prompt = allocation::reovim_xstrdup(input.io_buffer, h.allocation);
+        let prompt = allocation::reovim_xstrdup(
+            input.io_buffer,
+            (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                .cast::<crate::allocation::AllocationHost>(),
+        );
         let mut answer = 32;
         while !matches!(answer, 121 | 110) {
             answer = reovim_prompt_for_input(prompt, HLF_R, true, ptr::null_mut(), h);
@@ -101,11 +97,16 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
                 }
             }
         }
-        *h.wait_return = *(*(*(*h.buffers).input).messages).scrolled != 0;
+        *(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>() =
+            *(*(*(*h.buffers).input).messages).scrolled != 0;
         *h.no_wait -= 1;
         *mode = saved;
         h.set_mouse();
-        allocation::reovim_xfree(prompt.cast(), h.allocation);
+        allocation::reovim_xfree(
+            prompt.cast(),
+            (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                .cast::<crate::allocation::AllocationHost>(),
+        );
         answer
     }
 }
@@ -117,9 +118,9 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
         let h = &*host;
         let b = &*h.buffers;
         let modifiers = b.modifiers.cast_mut();
-        let saved = *h.mapped_control_c;
+        let saved = *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>();
         *modifiers = 0;
-        *h.mapped_control_c = 0;
+        *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() = 0;
         let mut bytes = ptr::null_mut::<u8>();
         let mut capacity = 150;
         let mut length = 0;
@@ -127,11 +128,21 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
             h.flush();
             let mut maximum = (capacity - 6 - length) / 3;
             if bytes.is_null() {
-                bytes = allocation::reovim_xmalloc(capacity as usize, h.allocation).cast();
+                bytes = allocation::reovim_xmalloc(
+                    capacity as usize,
+                    (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                        .cast::<crate::allocation::AllocationHost>(),
+                )
+                .cast();
             } else if maximum < 10 {
                 capacity += 100;
-                bytes = allocation::reovim_xrealloc(bytes.cast(), capacity as usize, h.allocation)
-                    .cast();
+                bytes = allocation::reovim_xrealloc(
+                    bytes.cast(),
+                    capacity as usize,
+                    (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                        .cast::<crate::allocation::AllocationHost>(),
+                )
+                .cast();
                 maximum = (capacity - 6 - length) / 3;
             }
             let mut count = os::reovim_input_get(
@@ -188,8 +199,12 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
             } as usize) = 0;
             break crate::utf8::reovim_utf_ptr2char(bytes);
         };
-        allocation::reovim_xfree(bytes.cast(), h.allocation);
-        *h.mapped_control_c = saved;
+        allocation::reovim_xfree(
+            bytes.cast(),
+            (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                .cast::<crate::allocation::AllocationHost>(),
+        );
+        *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() = saved;
         buffer::reovim_merge_modifiers(character, modifiers, b)
     }
 }
@@ -211,7 +226,11 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
         let saved = if (*(*messages).kept).is_null() {
             ptr::null_mut()
         } else {
-            allocation::reovim_xstrdup(*(*messages).kept, h.allocation)
+            allocation::reovim_xstrdup(
+                *(*messages).kept,
+                (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                    .cast::<crate::allocation::AllocationHost>(),
+            )
         };
         if prompt.is_null() {
             prompt = (h.translate)(if mouse_used.is_null() {
@@ -225,7 +244,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             })
             .cast_mut();
         }
-        *h.command_row = *h.message_row;
+        *h.command_row = *(&raw const crate::startup::globals_retired::msg_row).cast::<i32>();
         h.flush();
         *b.no_mapping += 1;
         *b.allow_keys += 1;
@@ -238,7 +257,8 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             core::mem::zeroed(),
             one_key,
             mouse_used,
-            h.options,
+            (&raw const crate::options::retired::REOVIM_OPTION_HOST)
+                .cast::<crate::options::OptionHost>(),
         );
         *b.allow_keys -= 1;
         *b.no_mapping -= 1;
@@ -248,11 +268,19 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             } else {
                 atoi(response)
             };
-            allocation::reovim_xfree(response.cast(), h.allocation);
+            allocation::reovim_xfree(
+                response.cast(),
+                (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                    .cast::<crate::allocation::AllocationHost>(),
+            );
         }
         if !saved.is_null() {
             h.keep(saved, *(*messages).kept_highlight);
-            allocation::reovim_xfree(saved.cast(), h.allocation);
+            allocation::reovim_xfree(
+                saved.cast(),
+                (&raw const crate::foundations::memory_retired::reovim_allocation_host)
+                    .cast::<crate::allocation::AllocationHost>(),
+            );
         }
         result
     }

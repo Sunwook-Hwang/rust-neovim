@@ -1,16 +1,10 @@
 //! Insert-register dispatch connects Rust register lookup, replay and undo boundaries.
-use super::{cursor, text::InsertTextHost};
+use super::cursor;
 use crate::input::{buffer, register};
 use core::ptr;
 #[repr(C)]
 pub struct RegisterInsertHost {
-    pub text: *const InsertTextHost,
-    pub registers: *const register::RegisterHost,
-    pub no_sync: *mut i32,
-    pub sync_once: *mut i32,
-    pub stop: *const bool,
     pub beep_flags: u32,
-    pub mapping_reader: *const crate::input::reader::MappingReaderHost,
 }
 impl RegisterInsertHost {
     #[inline]
@@ -26,7 +20,8 @@ impl RegisterInsertHost {
 pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
     unsafe {
         let h = &*host;
-        let t = &*h.text;
+        let t = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
+            .cast::<crate::input::edit::text::InsertTextHost>();
         let c = &*t.controller;
         let l = &*c.lifecycle;
         let a = &*l.arrow;
@@ -35,11 +30,16 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         let m = &*c.movement;
         let mut redraw = false;
         let mut literal = 0;
-        let visual = *l.visual;
-        *t.put_status = 0;
+        let visual = *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>();
+        *(&raw mut crate::input::edit::retired::pc_status).cast::<i32>() = 0;
         if t.redrawing() && !buffer::reovim_char_avail(b) {
             super::redraw::reovim_ins_redraw(false, t.redraw);
-            super::ui::reovim_edit_putchar(34, true, t.ui);
+            super::ui::reovim_edit_putchar(
+                34,
+                true,
+                (&raw const crate::input::edit::retired::reovim_insert_ui_host)
+                    .cast::<crate::input::edit::ui::InsertUiHost>(),
+            );
             t.show_character(18);
         }
         *b.no_mapping += 1;
@@ -60,19 +60,34 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         }
         *b.no_mapping -= 1;
         *b.allow_keys -= 1;
-        *h.no_sync += 1;
+        *(&raw mut crate::startup::globals_retired::no_u_sync).cast::<i32>() += 1;
         if name == 61 {
             let saved = *cursor(e);
-            *h.sync_once = 2;
-            name = register::reovim_get_expr_register(h.registers);
+            *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() = 2;
+            name = register::reovim_get_expr_register(
+                (&raw const crate::input::register::retired::reovim_register_host)
+                    .cast::<crate::input::register::RegisterHost>(),
+            );
             *cursor(e) = saved;
             t.check_cursor(*b.current_window);
         }
-        if name == 0 || !register::reovim_valid_yank_reg(name, false, h.registers) {
+        if name == 0
+            || !register::reovim_valid_yank_reg(
+                name,
+                false,
+                (&raw const crate::input::register::retired::reovim_register_host)
+                    .cast::<crate::input::register::RegisterHost>(),
+            )
+        {
             m.beep(h.beep_flags);
             redraw = true;
         } else {
-            let source = register::reovim_get_yank_register(name, 0, h.registers);
+            let source = register::reovim_get_yank_register(
+                name,
+                0,
+                (&raw const crate::input::register::retired::reovim_register_host)
+                    .cast::<crate::input::register::RegisterHost>(),
+            );
             if matches!(literal, 15 | 16) {
                 buffer::reovim_AppendCharToRedobuff(18, b);
                 buffer::reovim_AppendCharToRedobuff(literal, b);
@@ -83,7 +98,9 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                     -1,
                     1,
                     if literal == 16 { 3 } else { 2 },
-                    (*h.registers).put_host,
+                    (*(&raw const crate::input::register::retired::reovim_register_host)
+                        .cast::<crate::input::register::RegisterHost>())
+                    .put_host,
                 );
             } else if (*source).count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
                 buffer::reovim_AppendCharToRedobuff(18, b);
@@ -94,27 +111,38 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                     -1,
                     1,
                     2,
-                    (*h.registers).put_host,
+                    (*(&raw const crate::input::register::retired::reovim_register_host)
+                        .cast::<crate::input::register::RegisterHost>())
+                    .put_host,
                 );
-            } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0, h.registers)
-                == 0
+            } else if register::reovim_insert_reg(
+                name,
+                ptr::null_mut(),
+                literal != 0,
+                (&raw const crate::input::register::retired::reovim_register_host)
+                    .cast::<crate::input::register::RegisterHost>(),
+            ) == 0
             {
                 m.beep(h.beep_flags);
                 redraw = true;
-            } else if *h.stop {
+            } else if *(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+            {
                 redraw = true;
             }
         }
-        *h.no_sync -= 1;
-        if *h.sync_once == 1 {
+        *(&raw mut crate::startup::globals_retired::no_u_sync).cast::<i32>() -= 1;
+        if *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() == 1 {
             *e.need_undo.cast_mut() = true;
         }
-        *h.sync_once = 0;
+        *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() = 0;
         if redraw || buffer::reovim_stuff_empty(b) {
-            super::ui::reovim_edit_unputchar(t.ui);
+            super::ui::reovim_edit_unputchar(
+                (&raw const crate::input::edit::retired::reovim_insert_ui_host)
+                    .cast::<crate::input::edit::ui::InsertUiHost>(),
+            );
         }
         t.clear_show();
-        if !visual && *l.visual {
+        if !visual && *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
             h.end_visual();
         }
     }

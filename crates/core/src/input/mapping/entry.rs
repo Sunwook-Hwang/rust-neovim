@@ -1,18 +1,14 @@
 //! Mapping entry controllers compose existing Rust map argument and table kernels.
 use super::*;
-#[repr(C)]
-pub struct EntryHost {
-    pub mapping: *const MappingHost,
-    pub secure: *mut i32,
-}
-impl EntryHost {
-    #[inline]
-    pub(crate) unsafe fn show_secure_command(&self, command: *const u8) {
-        unsafe {
-            let m = (*(*self.mapping).input).messages;
-            crate::message::reovim_msg_outtrans(command, 0, false, m);
-            crate::message::reovim_msg_putchar(b'\n' as i32, m);
-        }
+#[inline]
+unsafe fn show_secure_command(command: *const u8) {
+    unsafe {
+        let m = (*(*(&raw const crate::input::mapping::retired::reovim_mapping_host)
+            .cast::<crate::input::mapping::MappingHost>())
+        .input)
+            .messages;
+        crate::message::reovim_msg_outtrans(command, 0, false, m);
+        crate::message::reovim_msg_putchar(b'\n' as i32, m);
     }
 }
 /// # Safety
@@ -69,14 +65,10 @@ pub unsafe extern "C" fn reovim_mapping_clear(
 /// # Safety
 /// Ex command fields and secure state are initialized and Native UI callbacks remain live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mapping_ex(
-    command: *mut c_void,
-    kind: i32,
-    host: *const EntryHost,
-) {
+pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c_void) {
     unsafe {
-        let e = &*host;
-        let h = &*e.mapping;
+        let h = &*(&raw const crate::input::mapping::retired::reovim_mapping_host)
+            .cast::<crate::input::mapping::MappingHost>();
         let options = &*h.options;
         if kind == 0 {
             reovim_do_exmap(command, 1, h);
@@ -99,13 +91,13 @@ pub unsafe extern "C" fn reovim_mapping_ex(
             reovim_mapping_clear(text, argument, force, i32::from(kind == 1), h);
             return;
         }
-        if kind == 2 && *e.secure != 0 {
-            *e.secure = 2;
+        if kind == 2 && *(&raw mut crate::startup::globals_retired::secure).cast::<i32>() != 0 {
+            *(&raw mut crate::startup::globals_retired::secure).cast::<i32>() = 2;
             let text = *command
                 .cast::<u8>()
                 .add(options.completion_ex_command)
                 .cast::<*const u8>();
-            e.show_secure_command(text);
+            show_secure_command(text);
         }
         reovim_do_exmap(command, 0, h);
     }

@@ -34,13 +34,8 @@ unsafe impl Sync for PromptHost {}
 pub static reovim_prompt_input_host: PromptHost = PromptHost {
     buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
     os: &raw const crate::input::os::retired::reovim_os_input_host,
-    options: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
-    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    mapped_control_c: (&raw mut globals::mapped_ctrl_c).cast(),
     no_wait: (&raw mut globals::no_wait_return).cast(),
-    wait_return: (&raw mut globals::need_wait_return).cast(),
     command_row: (&raw mut globals::cmdline_row).cast(),
-    message_row: (&raw const globals::msg_row).cast(),
     translate: reovim_input_native_translation,
 };
 

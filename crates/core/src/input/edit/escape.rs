@@ -1,24 +1,24 @@
 //! Insert exit repeats redo and restores mode/cursor in Native callback order.
-use super::{controller::ControllerHost, cursor};
+use super::cursor;
 #[repr(C)]
 pub struct EscapeHost {
-    pub controller: *const ControllerHost,
-    pub disabled: *mut bool,
-    pub redraw_disabled: *mut i32,
-    pub command_flags: *const i32,
     pub keep_jumps: i32,
     pub leave_pre_event: i32,
     pub window_valid: usize,
     pub virtual_all: u32,
-    pub recording: *const i32,
     pub show_mode: *const i32,
-    pub command_height: *const i64,
 }
 impl EscapeHost {
     #[inline]
     pub(crate) unsafe fn mouse(&self) {
         unsafe {
-            let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_controller_host)
+                    .cast::<crate::input::edit::controller::ControllerHost>())
+                .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::ui::reovim_ui_cursor_shape((*m).ui);
             crate::ui::reovim_ui_check_mouse((*m).ui)
         }
@@ -26,21 +26,39 @@ impl EscapeHost {
     #[inline]
     pub(crate) unsafe fn skip_mode(&self) -> bool {
         unsafe {
-            let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_controller_host)
+                    .cast::<crate::input::edit::controller::ControllerHost>())
+                .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::screen::reovim_skip_showmode((*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn external_messages(&self) -> bool {
         unsafe {
-            let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_controller_host)
+                    .cast::<crate::input::edit::controller::ControllerHost>())
+                .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::ui::reovim_ui_has(4, (*m).ui)
         }
     }
     #[inline]
     pub(crate) unsafe fn unshow(&self, force: bool) {
         unsafe {
-            let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
+            let m = super::messages(
+                &*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_controller_host)
+                    .cast::<crate::input::edit::controller::ControllerHost>())
+                .lifecycle)
+                    .arrow)
+                    .edit,
+            );
             crate::screen::reovim_unshowmode(force, (*m).screen)
         }
     }
@@ -57,7 +75,8 @@ pub unsafe extern "C" fn reovim_ins_esc(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let c = &*h.controller;
+        let c = &*(&raw const crate::input::edit::retired::reovim_insert_controller_host)
+            .cast::<crate::input::edit::controller::ControllerHost>();
         let l = &*c.lifecycle;
         let a = &*l.arrow;
         let e = &*a.edit;
@@ -66,9 +85,10 @@ pub unsafe extern "C" fn reovim_ins_esc(
         let motion = &*m.motion;
         super::arrow::reovim_check_spell_redraw(a);
         let column = (*cursor(e)).col;
-        if *h.disabled {
-            *h.redraw_disabled -= 1;
-            *h.disabled = false;
+        if *(&raw mut crate::input::edit::retired::reovim_insert_escape_disabled).cast::<bool>() {
+            *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() -= 1;
+            *(&raw mut crate::input::edit::retired::reovim_insert_escape_disabled).cast::<bool>() =
+                false;
         }
         if !*super::retired::arrow_used() {
             if !matches!(command, 114 | 118) {
@@ -82,7 +102,8 @@ pub unsafe extern "C" fn reovim_ins_esc(
             }
             *count -= 1;
             if *count > 0 {
-                let mut p = *l.compatibility;
+                let mut p =
+                    *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
                 while *p != 0 {
                     if *p == b'X' {
                         *(*b.state).mode.cast_mut() &= !0x100;
@@ -94,8 +115,9 @@ pub unsafe extern "C" fn reovim_ins_esc(
                 if matches!(command, 114 | 118) {
                     super::super::buffer::reovim_stuffRedoReadbuff(c"\x1b".as_ptr().cast(), b);
                 }
-                *h.redraw_disabled += 1;
-                *h.disabled = true;
+                *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() += 1;
+                *(&raw mut crate::input::edit::retired::reovim_insert_escape_disabled)
+                    .cast::<bool>() = true;
                 return false;
             }
             super::lifecycle::reovim_stop_insert(cursor(e), 1, i32::from(no_move), l);
@@ -110,12 +132,15 @@ pub unsafe extern "C" fn reovim_ins_esc(
                 .add(m.set_want_offset)
                 .cast::<bool>() = true;
         }
-        if *h.command_flags & h.keep_jumps == 0 {
+        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>() & h.keep_jumps == 0 {
             crate::input::edit::retired::reovim_insert_exit_mark();
         }
         if !no_move
             && ((*cursor(e)).col != 0 || (*cursor(e)).extra > 0)
-            && (*b.restart_edit == 0 || (l.character() == 0 && !*l.visual))
+            && (*b.restart_edit == 0
+                || (l.character() == 0
+                    && !*(&raw const crate::startup::globals_retired::VIsual_active)
+                        .cast::<bool>()))
             && !*l.reverse
         {
             if (*cursor(e)).extra > 0 || motion.virtual_flags(*b.current_window) == h.virtual_all {

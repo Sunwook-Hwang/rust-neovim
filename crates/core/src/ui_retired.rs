@@ -46,39 +46,39 @@ const _: () = assert!(size_of::<NativeEvent>() == 88 && align_of::<NativeEvent>(
 unsafe extern "C" {
     static reovim_cursor_shape_host: CursorShapeHost;
     static reovim_lua_runtime_host: LuaRuntimeHost;
-    static reovim_window_host: WindowHost;
+    pub(crate) static reovim_window_host: WindowHost;
     static reovim_message_core_host: MessageHost;
 
-    static ui_ext_names: [*const u8; EXT_COUNT];
-    static p_tgc: i32;
-    static ui_client_channel_id: u64;
-    static State: i32;
-    static VIsual_active: bool;
-    static p_mouse: *mut u8;
-    static full_screen: bool;
-    static ui_refresh_cmdheight: bool;
-    static updating_screen: bool;
-    static mut p_lz: i32;
-    static exiting: bool;
-    static default_grid: u8;
-    static mut ui_event_ns_id: u32;
-    static mut textlock: i32;
-    static mut expr_map_lock: i32;
-    static starting: i32;
-    static p_guicursor: *mut u8;
-    static p_wd: i64;
-    static rdb_flags: u32;
+    pub(crate) static ui_ext_names: [*const u8; EXT_COUNT];
+    pub(crate) static p_tgc: i32;
+    pub(crate) static ui_client_channel_id: u64;
+    pub(crate) static State: i32;
+    pub(crate) static VIsual_active: bool;
+    pub(crate) static p_mouse: *mut u8;
+    pub(crate) static full_screen: bool;
+    pub(crate) static ui_refresh_cmdheight: bool;
+    pub(crate) static updating_screen: bool;
+    pub(crate) static mut p_lz: i32;
+    pub(crate) static exiting: bool;
+    pub(crate) static default_grid: u8;
+    pub(crate) static mut ui_event_ns_id: u32;
+    pub(crate) static mut textlock: i32;
+    pub(crate) static mut expr_map_lock: i32;
+    pub(crate) static starting: i32;
+    pub(crate) static p_guicursor: *mut u8;
+    pub(crate) static p_wd: i64;
+    pub(crate) static rdb_flags: u32;
     static normal_fg: i32;
     static normal_bg: i32;
     static normal_sp: i32;
     static cterm_normal_fg_color: i32;
     static cterm_normal_bg_color: i32;
-    static mut called_vim_beep: bool;
-    static emsg_silent: i32;
-    static in_assert_fails: bool;
-    static bo_flags: u32;
-    static p_vb: i32;
-    static p_debug: *mut u8;
+    pub(crate) static mut called_vim_beep: bool;
+    pub(crate) static emsg_silent: i32;
+    pub(crate) static in_assert_fails: bool;
+    pub(crate) static bo_flags: u32;
+    pub(crate) static p_vb: i32;
+    pub(crate) static p_debug: *mut u8;
     static mut resize_events: *mut c_void;
 
     pub(super) fn do_autocmd_uienter(chanid: u64, attached: bool);
@@ -224,14 +224,14 @@ unsafe extern "C" {
 static mut uis: [*mut RemoteUi; MAX_UI_COUNT] = [ptr::null_mut(); MAX_UI_COUNT];
 static mut ui_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
 static mut ui_count: usize = 0;
-static mut ui_mode_idx: i32 = SHAPE_IDX_N;
-static mut cursor_row: i32 = 0;
-static mut cursor_col: i32 = 0;
-static mut pending_cursor_update: bool = false;
-static mut busy: i32 = 0;
-static mut pending_mode_info_update: bool = false;
-static mut pending_mode_update: bool = false;
-static mut cursor_grid_handle: i32 = DEFAULT_GRID_HANDLE;
+pub(crate) static mut ui_mode_idx: i32 = SHAPE_IDX_N;
+pub(crate) static mut cursor_row: i32 = 0;
+pub(crate) static mut cursor_col: i32 = 0;
+pub(crate) static mut pending_cursor_update: bool = false;
+pub(crate) static mut busy: i32 = 0;
+pub(crate) static mut pending_mode_info_update: bool = false;
+pub(crate) static mut pending_mode_update: bool = false;
+pub(crate) static mut cursor_grid_handle: i32 = DEFAULT_GRID_HANDLE;
 static mut ui_event_cbs: Map = Map {
     set: Set {
         hash: MapHash {
@@ -251,13 +251,13 @@ static mut ui_event_cbs: Map = Map {
 #[unsafe(no_mangle)]
 pub static mut ui_cb_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
 
-static mut has_mouse: bool = false;
-static mut pending_has_mouse: i32 = -1;
-static mut pending_default_colors: bool = false;
-static mut reovim_flush_was_busy: bool = false;
-static mut reovim_flush_cursor_obscured: bool = false;
-static mut reovim_beep_count: i32 = 0;
-static mut reovim_beep_start: u64 = 0;
+pub(crate) static mut has_mouse: bool = false;
+pub(crate) static mut pending_has_mouse: i32 = -1;
+pub(crate) static mut pending_default_colors: bool = false;
+pub(crate) static mut reovim_flush_was_busy: bool = false;
+pub(crate) static mut reovim_flush_cursor_obscured: bool = false;
+pub(crate) static mut reovim_beep_count: i32 = 0;
+pub(crate) static mut reovim_beep_start: u64 = 0;
 #[allow(dead_code)]
 static mut uilog_seen: usize = 0;
 #[allow(dead_code)]
@@ -399,54 +399,12 @@ pub static reovim_ui_host: UiHost = UiHost {
     clients: (&raw mut uis).cast(),
     count: &raw mut ui_count,
     extensions: (&raw mut ui_ext).cast(),
-    callback_extensions: (&raw const ui_cb_ext).cast(),
-    extension_names: (&raw const ui_ext_names).cast(),
-    windows: &raw const reovim_window_host,
-    termguicolors: &raw const p_tgc,
-    client_channel: &raw const ui_client_channel_id,
-    cursor_row: &raw mut cursor_row,
-    cursor_col: &raw mut cursor_col,
-    cursor_grid: &raw mut cursor_grid_handle,
-    pending_cursor: &raw mut pending_cursor_update,
-    pending_mode: &raw mut pending_mode_update,
-    pending_mouse: &raw mut pending_has_mouse,
-    mode_index: &raw mut ui_mode_idx,
-    has_mouse: &raw mut has_mouse,
-    state: &raw const State,
-    visual_active: &raw const VIsual_active,
-    mouse: &raw const p_mouse,
-    full_screen: &raw const full_screen,
-    refresh_cmdheight: &raw const ui_refresh_cmdheight,
-    updating_screen: &raw const updating_screen,
-    lazyredraw: &raw mut p_lz,
-    exiting: &raw const exiting,
-    default_grid: (&raw const default_grid).cast(),
     options: ui_call_option_set,
     callback_count: unsafe { &raw mut ui_event_cbs.set.hash.keys },
     callback_keys: unsafe { (&raw mut ui_event_cbs.set.keys).cast() },
     callback_values: unsafe { (&raw mut ui_event_cbs.values).cast() },
-    event_namespace: &raw mut ui_event_ns_id,
-    text_lock: &raw mut textlock,
-    expression_lock: &raw mut expr_map_lock,
-    flush_was_busy: &raw mut reovim_flush_was_busy,
-    flush_cursor_obscured: &raw mut reovim_flush_cursor_obscured,
-    pending_mode_info: &raw mut pending_mode_info_update,
-    starting: &raw const starting,
-    guicursor: &raw const p_guicursor,
-    write_delay: &raw const p_wd,
-    redraw_debug: &raw const rdb_flags,
-    called_beep: &raw mut called_vim_beep,
-    silent_errors: &raw const emsg_silent,
-    assert_fails: &raw const in_assert_fails,
-    bell_flags: &raw const bo_flags,
-    visual_bell: &raw const p_vb,
-    debug: &raw const p_debug,
-    beep_count: &raw mut reovim_beep_count,
-    beep_start: &raw mut reovim_beep_start,
     lua_runtime: &raw const reovim_lua_runtime_host,
     messages: &raw const reovim_message_core_host,
-    busy: &raw mut busy,
-    pending_colors: &raw mut pending_default_colors,
     colors: [
         &raw const normal_fg,
         &raw const normal_bg,
