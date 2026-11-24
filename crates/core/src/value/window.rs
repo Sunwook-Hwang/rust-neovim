@@ -11,7 +11,6 @@ pub struct WindowHost {
     pub prev_win: *mut *mut c_void,
     pub current_tab: *mut *mut c_void,
     pub first_tab: *mut *mut c_void,
-    pub last_tab: *mut *mut c_void,
     pub current_buf: *mut *mut c_void,
     pub command_win: *mut *mut c_void,
     pub visual_active: *mut bool,
@@ -74,15 +73,10 @@ pub struct WindowHost {
     pub win_vsep: usize,
     pub win_hsep: usize,
     pub frame_parent: usize,
-    pub frame_prev: usize,
     pub frame_height: usize,
     pub frame_width: usize,
     pub min_height: *const i64,
-    pub wanted_height: *const i64,
-    pub min_width: *const i64,
-    pub wanted_width: *const i64,
     pub command_height: *const i64,
-    pub show_tabline: *const i64,
     pub last_status: *const i64,
     pub rows: *const i32,
     pub winbar: *const *mut u8,
@@ -102,10 +96,8 @@ pub struct WindowHost {
     pub split_below: *const i32,
     pub split_right: *const i32,
     pub lastused_tab: *mut *mut c_void,
-    pub tabclose_flags: *const u32,
     pub win_row_offset: usize,
     pub win_foldcolumn: usize,
-    pub skip_scroll_fix: *const bool,
     pub tab_move_disallowed: *const i32,
     pub redraw_tabline: *mut bool,
     pub win_scrollbind: usize,
@@ -116,8 +108,6 @@ pub struct WindowHost {
     pub win_col_offset: usize,
     pub win_scroll: usize,
     pub buf_terminal: usize,
-    pub split_keep: *const *mut u8,
-    pub exiting: *const bool,
     pub folding: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
     pub terminal_size: unsafe extern "C" fn(*mut c_void),
     pub skip_cursor_fix: *const bool,
@@ -131,19 +121,13 @@ pub struct WindowHost {
     pub tab_max: *const i64,
     pub restart_edit: *mut i32,
     pub mode_displayed: *const bool,
-    pub clear_cmdline: *mut bool,
-    pub stop_insert: *mut bool,
-    pub state: *const i32,
     pub buf_prompt_insert: usize,
-    pub starting: *const i32,
     pub diff_scrollbind: *mut bool,
     pub enter_autocmd: i32,
     pub leave_autocmd: i32,
     pub win_alist: usize,
     pub win_arg_index: usize,
-    pub grid_handle: usize,
     pub cmdline_win: *mut *mut c_void,
-    pub invalid_argument: *const u8,
     pub window_option: *mut i64,
 
     pub equal_always: *const i32,
@@ -151,7 +135,6 @@ pub struct WindowHost {
     pub split_vertical: i32,
     pub buf_windows: usize,
     pub win_llist_ref: usize,
-    pub equal_direction: *const *mut u8,
     pub first_buffer: *mut *mut c_void,
     pub cmdwin_old_win: *mut *mut c_void,
     pub cmdwin_result: *mut i32,
@@ -163,15 +146,10 @@ pub struct WindowHost {
     pub switchbuf_useopen: u32,
     pub switchbuf_usetab: u32,
     pub tab_modifier: *mut i32,
-    pub postponed_tab: *mut i32,
     pub redrawing_disabled: *mut i32,
     pub buffer_locked: usize,
     pub command_size: i32,
-    pub global_dir: *mut *mut u8,
-    pub last_chdir_reason: *mut *mut u8,
     pub cmdwin_buffer: *mut *mut c_void,
-    pub aucmd_items: *mut *mut c_void,
-    pub aucmd_count: *const usize,
     pub config_size: usize,
     pub config_cmdline_offset: usize,
     pub init_config: unsafe extern "C" fn(*mut c_void),
@@ -181,11 +159,9 @@ pub struct WindowHost {
     pub tab_diff_invalid: usize,
     pub win_scbind_pos: usize,
     pub win_config: usize,
-    pub win_viewport_invalid: usize,
     pub win_ns_hl: usize,
     pub win_scrolloff: usize,
     pub win_cursorbind: usize,
-    pub global_alist: *mut c_void,
     pub win_onebuf_options: usize,
     pub win_lines: usize,
     pub win_statuscol_click: usize,
@@ -194,20 +170,13 @@ pub struct WindowHost {
     pub buffer_infos_size: usize,
     pub buffer_infos_items: usize,
     pub autocmd_busy: *const bool,
-    pub pending_free_win: *mut *mut c_void,
     pub enter_undo: i32,
     pub event_winnew: i32,
     pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub confirm: *const i32,
-    pub write_enabled: *const i32,
-    pub command_flags: *const i32,
-    pub cmdline_row_mut: *mut i32,
     pub message_row: *mut i32,
-    pub full_screen: *const bool,
     pub config_width: usize,
     pub config_height: usize,
     pub config_mouse: usize,
-    pub win_empty_rows: usize,
     pub win_redraw_type: usize,
     pub win_diff: usize,
     pub ruler: *const i32,
@@ -216,22 +185,16 @@ pub struct WindowHost {
     pub config_anchor: usize,
     pub config_hide: usize,
     pub win_gridview: usize,
-    pub default_grid: *mut c_void,
     pub empty_option: *mut u8,
     pub win_statusline: usize,
-    pub no_mapping: *mut i32,
-    pub allow_keys: *mut i32,
     pub tag_preview: *mut i32,
-    pub preview_height: *const i64,
     pub postponed_split: *mut i32,
     pub win_number: usize,
     pub win_relativenumber: usize,
     pub win_cursorline: usize,
     pub win_cursorcolumn: usize,
     pub win_list: usize,
-    pub win_fill_eob: usize,
     pub win_statuscolumn: usize,
-    pub win_border_redraw: usize,
     pub win_float_info: usize,
     pub win_wrap: usize,
     pub config_border: usize,
@@ -240,18 +203,13 @@ pub struct WindowHost {
     pub config_border_char_size: usize,
     pub mouse_row: *const i32,
     pub mouse_col: *const i32,
-    pub mouse_grid: *const i32,
-    pub last_buffer: *mut *mut c_void,
     pub buffer_full_name: usize,
     pub buffer_memfile: usize,
     pub buffer_hidden: usize,
     pub fmark_position: usize,
     pub buffer_free_count: unsafe extern "C" fn() -> *mut i32,
-    pub hidden_option: *const i32,
     pub start_of_line: *const i32,
-    pub jump_options: *const u32,
     pub window_foldlevel: usize,
-    pub foldlevel_start: *const i64,
     pub didset_window_options: unsafe extern "C" fn(*mut c_void, bool),
     pub buffer_flags: usize,
     pub buffer_last_used: usize,
@@ -264,11 +222,9 @@ pub struct WindowHost {
     pub buffer_start_eol: usize,
     pub buffer_bom: usize,
     pub buffer_start_bom: usize,
-    pub updating_screen: *const bool,
     pub empty_ml_flag: i32,
     pub buffer_binary: usize,
     pub buffer_noeol_line: usize,
-    pub auto_chdir_option: *const i32,
     pub prep_buffer: unsafe extern "C" fn(*mut c_void, *mut c_void),
     pub restore_buffer: unsafe extern "C" fn(*mut c_void),
     pub buffer_vars: usize,
@@ -276,18 +232,13 @@ pub struct WindowHost {
     pub cleanup_b_p_bt: usize,
     pub cleanup_b_p_sua: usize,
     pub cleanup_b_p_ar: usize,
-    pub no_local_undo: i64,
     pub buffer_start_encoding: usize,
-    pub modeline_lines: *const i64,
     pub readonly_mode: *const bool,
     pub text_host: *const crate::value::expression::text::TextHost,
-    pub modeline_secure: *mut i32,
-    pub modeline_context: *mut crate::value::expression::evaluator::parser::ScriptContext,
     pub read_mtime: usize,
     pub read_mtime_ns: usize,
     pub message_scroll: *mut i32,
     pub message_silent: *mut i32,
-    pub io_buffer: *mut u8,
     pub file_ignore_case: *const i32,
     pub switchbuf_vsplit: u32,
     pub switchbuf_newtab: u32,
@@ -296,23 +247,18 @@ pub struct WindowHost {
     pub buffer_last_cursor: usize,
     pub buffer_change_marks: usize,
     pub buffer_change_count: usize,
-    pub pending_free_buffer: *mut *mut c_void,
     pub need_fileinfo: *mut bool,
     pub buffer_help: usize,
     pub buffer_filetype: usize,
 
     pub current_time: unsafe extern "C" fn() -> i64,
-    pub keymap_init_flag: i16,
     pub visual_reselect: *mut i32,
     pub swap_action: *mut i32,
-    pub swap_did_quit: *mut bool,
     pub swap_quit: i32,
     pub message_puts: unsafe extern "C" fn(*const u8),
-    pub skip_help_commands: *const i32,
     pub force_buffer_flag: i32,
     pub dummy_creation_flags: i32,
     pub buffer_interrupt: *const bool,
-    pub buffer_report: *const i64,
     pub buffer_readonly: usize,
     pub buffer_modified_set: usize,
     pub buffer_last_tick: usize,
@@ -331,13 +277,6 @@ pub struct WindowHost {
     pub buffer_options_initialized: usize,
     pub dummy_buffer_creation_flag: i32,
     pub marks_host: *const crate::value::marks::MarkHost,
-    pub title_enabled: *const i32,
-    pub icon_enabled: *const i32,
-    pub title_length: *const i64,
-    pub title_format: *mut *mut u8,
-    pub icon_format: *mut *mut u8,
-    pub statusline_syntax: *const i32,
-    pub need_title: *mut bool,
     pub last_title_value: unsafe extern "C" fn(bool) -> *mut *mut u8,
     pub buffer_no_enter: *mut i32,
     pub buffer_no_leave: *mut i32,
@@ -345,31 +284,13 @@ pub struct WindowHost {
     pub message_wait_return: *const bool,
 
     pub buffer_modifiable: usize,
-    pub list_name_buffer: *mut u8,
     pub message_column: *const i32,
     pub terminal_running: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub autocommand_new_buffer: *mut c_void,
-    pub completion_ignore_case: *const i32,
-    pub backup_extension: *mut *mut u8,
-    pub backup_directories: *mut *mut u8,
-    pub keep_backup: *const i32,
-    pub has_file_xattr: bool,
-    pub backup_probe_open_flags: i32,
     pub file_info_modified_seconds: usize,
     pub buffer_undofile: usize,
     pub buffer_modified_seconds: usize,
     pub buffer_modified_nanoseconds: usize,
-    pub write_open_append: i32,
-    pub write_open_create: i32,
-    pub write_open_truncate: i32,
-    pub write_patch_open_flags: i32,
-    pub write_sync_unsupported: i32,
     pub ex_no_reprint: *mut bool,
-    pub write_backup_enabled: *const i32,
-    pub write_patch_mode: *mut *mut u8,
-    pub write_backup_skip: *mut *mut u8,
-    pub write_charconvert: *mut *mut u8,
-    pub write_fsync_enabled: *const i32,
 }
 #[repr(C)]
 pub(crate) struct BufferRef {
@@ -966,8 +887,8 @@ unsafe fn f_tabpagenr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_v
                 match CStr::from_ptr(text.cast()).to_bytes() {
                     b"$" => tabpage_index(h, ptr::null_mut()) - 1,
                     b"#" => {
-                        if frame::valid_tabpage(h, *h.last_tab) {
-                            tabpage_index(h, *h.last_tab)
+                        if frame::valid_tabpage(h, *LAST_TAB) {
+                            tabpage_index(h, *LAST_TAB)
                         } else {
                             0
                         }
@@ -1794,18 +1715,18 @@ unsafe fn frame_append(h: &WindowHost, after: *mut c_void, fr: *mut c_void) {
         *field::<*mut c_void>(fr, h.frame_next) = next;
         *field::<*mut c_void>(after, h.frame_next) = fr;
         if !next.is_null() {
-            *field::<*mut c_void>(next, h.frame_prev) = fr
+            *field::<*mut c_void>(next, FRAME_PREV) = fr
         }
-        *field::<*mut c_void>(fr, h.frame_prev) = after
+        *field::<*mut c_void>(fr, FRAME_PREV) = after
     }
 }
 export!(reovim_frame_append,frame_append,(after:*mut c_void,fr:*mut c_void)->());
 unsafe fn frame_insert(h: &WindowHost, before: *mut c_void, fr: *mut c_void) {
     unsafe {
-        let prev = load::<*mut c_void>(before, h.frame_prev);
+        let prev = load::<*mut c_void>(before, FRAME_PREV);
         *field::<*mut c_void>(fr, h.frame_next) = before;
-        *field::<*mut c_void>(fr, h.frame_prev) = prev;
-        *field::<*mut c_void>(before, h.frame_prev) = fr;
+        *field::<*mut c_void>(fr, FRAME_PREV) = prev;
+        *field::<*mut c_void>(before, FRAME_PREV) = fr;
         if !prev.is_null() {
             *field::<*mut c_void>(prev, h.frame_next) = fr
         } else {
@@ -1816,7 +1737,7 @@ unsafe fn frame_insert(h: &WindowHost, before: *mut c_void, fr: *mut c_void) {
 export!(reovim_frame_insert,frame_insert,(before:*mut c_void,fr:*mut c_void)->());
 unsafe fn frame_remove(h: &WindowHost, fr: *mut c_void) {
     unsafe {
-        let prev = load::<*mut c_void>(fr, h.frame_prev);
+        let prev = load::<*mut c_void>(fr, FRAME_PREV);
         let next = load::<*mut c_void>(fr, h.frame_next);
         if !prev.is_null() {
             *field::<*mut c_void>(prev, h.frame_next) = next
@@ -1824,7 +1745,7 @@ unsafe fn frame_remove(h: &WindowHost, fr: *mut c_void) {
             *field::<*mut c_void>(load(fr, h.frame_parent), h.frame_child) = next
         }
         if !next.is_null() {
-            *field::<*mut c_void>(next, h.frame_prev) = prev
+            *field::<*mut c_void>(next, FRAME_PREV) = prev
         }
     }
 }
@@ -2010,11 +1931,11 @@ unsafe fn frame_minimum<const HEIGHT: bool>(
     unsafe {
         let wp = load::<*mut c_void>(fr, h.frame_win);
         if !wp.is_null() {
-            let min = if height { *h.min_height } else { *h.min_width };
+            let min = if height { *h.min_height } else { *MIN_WIDTH };
             let wanted = if height {
-                *h.wanted_height
+                *WANTED_HEIGHT
             } else {
-                *h.wanted_width
+                *WANTED_WIDTH
             };
             let extra = if height {
                 load::<i32>(wp, h.win_bar_height)
@@ -2126,7 +2047,7 @@ unsafe fn frame_new_width(
                 }
                 if fixed {
                     while frame_fixed_width(h, child) {
-                        child = load(child, h.frame_prev)
+                        child = load(child, FRAME_PREV)
                     }
                 }
             }
@@ -2143,14 +2064,7 @@ unsafe fn frame_new_width(
                         break;
                     }
                     loop {
-                        child = load(
-                            child,
-                            if leftfirst {
-                                h.frame_next
-                            } else {
-                                h.frame_prev
-                            },
-                        );
+                        child = load(child, if leftfirst { h.frame_next } else { FRAME_PREV });
                         if !fixed || child.is_null() || !frame_fixed_width(h, child) {
                             break;
                         }
@@ -2265,7 +2179,7 @@ unsafe fn tabline_height(h: &WindowHost) -> i32 {
         if h.ui_tabline() {
             return 0;
         }
-        match *h.show_tabline {
+        match *SHOW_TABLINE {
             0 => 0,
             1 => i32::from(!load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()),
             _ => 1,
@@ -2356,7 +2270,7 @@ unsafe fn frame_new_height(
                 }
                 if fixed {
                     while frame_fixed_height(h, child) {
-                        child = load(child, h.frame_prev)
+                        child = load(child, FRAME_PREV)
                     }
                 }
             }
@@ -2373,7 +2287,7 @@ unsafe fn frame_new_height(
                         break;
                     }
                     loop {
-                        child = load(child, if topfirst { h.frame_next } else { h.frame_prev });
+                        child = load(child, if topfirst { h.frame_next } else { FRAME_PREV });
                         if !fixed || child.is_null() || !frame_fixed_height(h, child) {
                             break;
                         }
@@ -2568,7 +2482,6 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, prev_win),
         core::mem::offset_of!(WindowHost, current_tab),
         core::mem::offset_of!(WindowHost, first_tab),
-        core::mem::offset_of!(WindowHost, last_tab),
         core::mem::offset_of!(WindowHost, current_buf),
         core::mem::offset_of!(WindowHost, command_win),
         core::mem::offset_of!(WindowHost, visual_active),
@@ -2631,15 +2544,10 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, win_vsep),
         core::mem::offset_of!(WindowHost, win_hsep),
         core::mem::offset_of!(WindowHost, frame_parent),
-        core::mem::offset_of!(WindowHost, frame_prev),
         core::mem::offset_of!(WindowHost, frame_height),
         core::mem::offset_of!(WindowHost, frame_width),
         core::mem::offset_of!(WindowHost, min_height),
-        core::mem::offset_of!(WindowHost, wanted_height),
-        core::mem::offset_of!(WindowHost, min_width),
-        core::mem::offset_of!(WindowHost, wanted_width),
         core::mem::offset_of!(WindowHost, command_height),
-        core::mem::offset_of!(WindowHost, show_tabline),
         core::mem::offset_of!(WindowHost, last_status),
         core::mem::offset_of!(WindowHost, rows),
         core::mem::offset_of!(WindowHost, winbar),
@@ -2659,10 +2567,8 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, split_below),
         core::mem::offset_of!(WindowHost, split_right),
         core::mem::offset_of!(WindowHost, lastused_tab),
-        core::mem::offset_of!(WindowHost, tabclose_flags),
         core::mem::offset_of!(WindowHost, win_row_offset),
         core::mem::offset_of!(WindowHost, win_foldcolumn),
-        core::mem::offset_of!(WindowHost, skip_scroll_fix),
         core::mem::offset_of!(WindowHost, tab_move_disallowed),
         core::mem::offset_of!(WindowHost, redraw_tabline),
         core::mem::offset_of!(WindowHost, win_scrollbind),
@@ -2673,8 +2579,6 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, win_col_offset),
         core::mem::offset_of!(WindowHost, win_scroll),
         core::mem::offset_of!(WindowHost, buf_terminal),
-        core::mem::offset_of!(WindowHost, split_keep),
-        core::mem::offset_of!(WindowHost, exiting),
         core::mem::offset_of!(WindowHost, folding),
         core::mem::offset_of!(WindowHost, terminal_size),
         core::mem::offset_of!(WindowHost, skip_cursor_fix),
@@ -2688,26 +2592,19 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, tab_max),
         core::mem::offset_of!(WindowHost, restart_edit),
         core::mem::offset_of!(WindowHost, mode_displayed),
-        core::mem::offset_of!(WindowHost, clear_cmdline),
-        core::mem::offset_of!(WindowHost, stop_insert),
-        core::mem::offset_of!(WindowHost, state),
         core::mem::offset_of!(WindowHost, buf_prompt_insert),
-        core::mem::offset_of!(WindowHost, starting),
         core::mem::offset_of!(WindowHost, diff_scrollbind),
         core::mem::offset_of!(WindowHost, enter_autocmd),
         core::mem::offset_of!(WindowHost, leave_autocmd),
         core::mem::offset_of!(WindowHost, win_alist),
         core::mem::offset_of!(WindowHost, win_arg_index),
-        core::mem::offset_of!(WindowHost, grid_handle),
         core::mem::offset_of!(WindowHost, cmdline_win),
-        core::mem::offset_of!(WindowHost, invalid_argument),
         core::mem::offset_of!(WindowHost, window_option),
         core::mem::offset_of!(WindowHost, equal_always),
         core::mem::offset_of!(WindowHost, split_modifiers),
         core::mem::offset_of!(WindowHost, split_vertical),
         core::mem::offset_of!(WindowHost, buf_windows),
         core::mem::offset_of!(WindowHost, win_llist_ref),
-        core::mem::offset_of!(WindowHost, equal_direction),
         core::mem::offset_of!(WindowHost, first_buffer),
         core::mem::offset_of!(WindowHost, cmdwin_old_win),
         core::mem::offset_of!(WindowHost, cmdwin_result),
@@ -2719,15 +2616,10 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, switchbuf_useopen),
         core::mem::offset_of!(WindowHost, switchbuf_usetab),
         core::mem::offset_of!(WindowHost, tab_modifier),
-        core::mem::offset_of!(WindowHost, postponed_tab),
         core::mem::offset_of!(WindowHost, redrawing_disabled),
         core::mem::offset_of!(WindowHost, buffer_locked),
         core::mem::offset_of!(WindowHost, command_size),
-        core::mem::offset_of!(WindowHost, global_dir),
-        core::mem::offset_of!(WindowHost, last_chdir_reason),
         core::mem::offset_of!(WindowHost, cmdwin_buffer),
-        core::mem::offset_of!(WindowHost, aucmd_items),
-        core::mem::offset_of!(WindowHost, aucmd_count),
         core::mem::offset_of!(WindowHost, config_size),
         core::mem::offset_of!(WindowHost, config_cmdline_offset),
         core::mem::offset_of!(WindowHost, init_config),
@@ -2737,11 +2629,9 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, tab_diff_invalid),
         core::mem::offset_of!(WindowHost, win_scbind_pos),
         core::mem::offset_of!(WindowHost, win_config),
-        core::mem::offset_of!(WindowHost, win_viewport_invalid),
         core::mem::offset_of!(WindowHost, win_ns_hl),
         core::mem::offset_of!(WindowHost, win_scrolloff),
         core::mem::offset_of!(WindowHost, win_cursorbind),
-        core::mem::offset_of!(WindowHost, global_alist),
         core::mem::offset_of!(WindowHost, win_onebuf_options),
         core::mem::offset_of!(WindowHost, win_lines),
         core::mem::offset_of!(WindowHost, win_statuscol_click),
@@ -2750,20 +2640,13 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, buffer_infos_size),
         core::mem::offset_of!(WindowHost, buffer_infos_items),
         core::mem::offset_of!(WindowHost, autocmd_busy),
-        core::mem::offset_of!(WindowHost, pending_free_win),
         core::mem::offset_of!(WindowHost, enter_undo),
         core::mem::offset_of!(WindowHost, event_winnew),
         core::mem::offset_of!(WindowHost, virtual_active),
-        core::mem::offset_of!(WindowHost, confirm),
-        core::mem::offset_of!(WindowHost, write_enabled),
-        core::mem::offset_of!(WindowHost, command_flags),
-        core::mem::offset_of!(WindowHost, cmdline_row_mut),
         core::mem::offset_of!(WindowHost, message_row),
-        core::mem::offset_of!(WindowHost, full_screen),
         core::mem::offset_of!(WindowHost, config_width),
         core::mem::offset_of!(WindowHost, config_height),
         core::mem::offset_of!(WindowHost, config_mouse),
-        core::mem::offset_of!(WindowHost, win_empty_rows),
         core::mem::offset_of!(WindowHost, win_redraw_type),
         core::mem::offset_of!(WindowHost, win_diff),
         core::mem::offset_of!(WindowHost, ruler),
@@ -2772,22 +2655,16 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, config_anchor),
         core::mem::offset_of!(WindowHost, config_hide),
         core::mem::offset_of!(WindowHost, win_gridview),
-        core::mem::offset_of!(WindowHost, default_grid),
         core::mem::offset_of!(WindowHost, empty_option),
         core::mem::offset_of!(WindowHost, win_statusline),
-        core::mem::offset_of!(WindowHost, no_mapping),
-        core::mem::offset_of!(WindowHost, allow_keys),
         core::mem::offset_of!(WindowHost, tag_preview),
-        core::mem::offset_of!(WindowHost, preview_height),
         core::mem::offset_of!(WindowHost, postponed_split),
         core::mem::offset_of!(WindowHost, win_number),
         core::mem::offset_of!(WindowHost, win_relativenumber),
         core::mem::offset_of!(WindowHost, win_cursorline),
         core::mem::offset_of!(WindowHost, win_cursorcolumn),
         core::mem::offset_of!(WindowHost, win_list),
-        core::mem::offset_of!(WindowHost, win_fill_eob),
         core::mem::offset_of!(WindowHost, win_statuscolumn),
-        core::mem::offset_of!(WindowHost, win_border_redraw),
         core::mem::offset_of!(WindowHost, win_float_info),
         core::mem::offset_of!(WindowHost, win_wrap),
         core::mem::offset_of!(WindowHost, config_border),
@@ -2796,18 +2673,13 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, config_border_char_size),
         core::mem::offset_of!(WindowHost, mouse_row),
         core::mem::offset_of!(WindowHost, mouse_col),
-        core::mem::offset_of!(WindowHost, mouse_grid),
-        core::mem::offset_of!(WindowHost, last_buffer),
         core::mem::offset_of!(WindowHost, buffer_full_name),
         core::mem::offset_of!(WindowHost, buffer_memfile),
         core::mem::offset_of!(WindowHost, buffer_hidden),
         core::mem::offset_of!(WindowHost, fmark_position),
         core::mem::offset_of!(WindowHost, buffer_free_count),
-        core::mem::offset_of!(WindowHost, hidden_option),
         core::mem::offset_of!(WindowHost, start_of_line),
-        core::mem::offset_of!(WindowHost, jump_options),
         core::mem::offset_of!(WindowHost, window_foldlevel),
-        core::mem::offset_of!(WindowHost, foldlevel_start),
         core::mem::offset_of!(WindowHost, didset_window_options),
         core::mem::offset_of!(WindowHost, buffer_flags),
         core::mem::offset_of!(WindowHost, buffer_last_used),
@@ -2820,11 +2692,9 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, buffer_start_eol),
         core::mem::offset_of!(WindowHost, buffer_bom),
         core::mem::offset_of!(WindowHost, buffer_start_bom),
-        core::mem::offset_of!(WindowHost, updating_screen),
         core::mem::offset_of!(WindowHost, empty_ml_flag),
         core::mem::offset_of!(WindowHost, buffer_binary),
         core::mem::offset_of!(WindowHost, buffer_noeol_line),
-        core::mem::offset_of!(WindowHost, auto_chdir_option),
         core::mem::offset_of!(WindowHost, prep_buffer),
         core::mem::offset_of!(WindowHost, restore_buffer),
         core::mem::offset_of!(WindowHost, buffer_vars),
@@ -2832,18 +2702,13 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, cleanup_b_p_bt),
         core::mem::offset_of!(WindowHost, cleanup_b_p_sua),
         core::mem::offset_of!(WindowHost, cleanup_b_p_ar),
-        core::mem::offset_of!(WindowHost, no_local_undo),
         core::mem::offset_of!(WindowHost, buffer_start_encoding),
-        core::mem::offset_of!(WindowHost, modeline_lines),
         core::mem::offset_of!(WindowHost, readonly_mode),
         core::mem::offset_of!(WindowHost, text_host),
-        core::mem::offset_of!(WindowHost, modeline_secure),
-        core::mem::offset_of!(WindowHost, modeline_context),
         core::mem::offset_of!(WindowHost, read_mtime),
         core::mem::offset_of!(WindowHost, read_mtime_ns),
         core::mem::offset_of!(WindowHost, message_scroll),
         core::mem::offset_of!(WindowHost, message_silent),
-        core::mem::offset_of!(WindowHost, io_buffer),
         core::mem::offset_of!(WindowHost, file_ignore_case),
         core::mem::offset_of!(WindowHost, switchbuf_vsplit),
         core::mem::offset_of!(WindowHost, switchbuf_newtab),
@@ -2852,22 +2717,17 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, buffer_last_cursor),
         core::mem::offset_of!(WindowHost, buffer_change_marks),
         core::mem::offset_of!(WindowHost, buffer_change_count),
-        core::mem::offset_of!(WindowHost, pending_free_buffer),
         core::mem::offset_of!(WindowHost, need_fileinfo),
         core::mem::offset_of!(WindowHost, buffer_help),
         core::mem::offset_of!(WindowHost, buffer_filetype),
         core::mem::offset_of!(WindowHost, current_time),
-        core::mem::offset_of!(WindowHost, keymap_init_flag),
         core::mem::offset_of!(WindowHost, visual_reselect),
         core::mem::offset_of!(WindowHost, swap_action),
-        core::mem::offset_of!(WindowHost, swap_did_quit),
         core::mem::offset_of!(WindowHost, swap_quit),
         core::mem::offset_of!(WindowHost, message_puts),
-        core::mem::offset_of!(WindowHost, skip_help_commands),
         core::mem::offset_of!(WindowHost, force_buffer_flag),
         core::mem::offset_of!(WindowHost, dummy_creation_flags),
         core::mem::offset_of!(WindowHost, buffer_interrupt),
-        core::mem::offset_of!(WindowHost, buffer_report),
         core::mem::offset_of!(WindowHost, buffer_readonly),
         core::mem::offset_of!(WindowHost, buffer_modified_set),
         core::mem::offset_of!(WindowHost, buffer_last_tick),
@@ -2886,44 +2746,19 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, buffer_options_initialized),
         core::mem::offset_of!(WindowHost, dummy_buffer_creation_flag),
         core::mem::offset_of!(WindowHost, marks_host),
-        core::mem::offset_of!(WindowHost, title_enabled),
-        core::mem::offset_of!(WindowHost, icon_enabled),
-        core::mem::offset_of!(WindowHost, title_length),
-        core::mem::offset_of!(WindowHost, title_format),
-        core::mem::offset_of!(WindowHost, icon_format),
-        core::mem::offset_of!(WindowHost, statusline_syntax),
-        core::mem::offset_of!(WindowHost, need_title),
         core::mem::offset_of!(WindowHost, last_title_value),
         core::mem::offset_of!(WindowHost, buffer_no_enter),
         core::mem::offset_of!(WindowHost, buffer_no_leave),
         core::mem::offset_of!(WindowHost, window_virtual_column),
         core::mem::offset_of!(WindowHost, message_wait_return),
         core::mem::offset_of!(WindowHost, buffer_modifiable),
-        core::mem::offset_of!(WindowHost, list_name_buffer),
         core::mem::offset_of!(WindowHost, message_column),
         core::mem::offset_of!(WindowHost, terminal_running),
-        core::mem::offset_of!(WindowHost, autocommand_new_buffer),
-        core::mem::offset_of!(WindowHost, completion_ignore_case),
-        core::mem::offset_of!(WindowHost, backup_extension),
-        core::mem::offset_of!(WindowHost, backup_directories),
-        core::mem::offset_of!(WindowHost, keep_backup),
-        core::mem::offset_of!(WindowHost, has_file_xattr),
-        core::mem::offset_of!(WindowHost, backup_probe_open_flags),
         core::mem::offset_of!(WindowHost, file_info_modified_seconds),
         core::mem::offset_of!(WindowHost, buffer_undofile),
         core::mem::offset_of!(WindowHost, buffer_modified_seconds),
         core::mem::offset_of!(WindowHost, buffer_modified_nanoseconds),
-        core::mem::offset_of!(WindowHost, write_open_append),
-        core::mem::offset_of!(WindowHost, write_open_create),
-        core::mem::offset_of!(WindowHost, write_open_truncate),
-        core::mem::offset_of!(WindowHost, write_patch_open_flags),
-        core::mem::offset_of!(WindowHost, write_sync_unsupported),
         core::mem::offset_of!(WindowHost, ex_no_reprint),
-        core::mem::offset_of!(WindowHost, write_backup_enabled),
-        core::mem::offset_of!(WindowHost, write_patch_mode),
-        core::mem::offset_of!(WindowHost, write_backup_skip),
-        core::mem::offset_of!(WindowHost, write_charconvert),
-        core::mem::offset_of!(WindowHost, write_fsync_enabled),
         core::mem::size_of::<SwitchWin>(),
         core::mem::align_of::<SwitchWin>(),
         core::mem::offset_of!(SwitchWin, window),
@@ -2945,10 +2780,12 @@ pub(crate) mod eval_retired;
 pub(crate) mod frame;
 pub(crate) mod retired;
 pub(crate) use consts::*;
+mod refs;
 pub(crate) use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
     reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,
 };
+pub(crate) use refs::*;
 pub mod control;
 pub(crate) use frame::reovim_win_comp_scroll;
 

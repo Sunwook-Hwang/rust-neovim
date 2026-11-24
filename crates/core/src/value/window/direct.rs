@@ -498,14 +498,14 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn write_message_conversion_line(&self, line: i32) {
-        let existing = unsafe { CStr::from_ptr(self.io_buffer.cast()) }
+        let existing = unsafe { CStr::from_ptr(super::IO_BUFFER.cast()) }
             .to_bytes()
             .len();
         let added = format!(" in line {line};");
         if existing < 1024 {
             unsafe {
                 cstr_copy(
-                    self.io_buffer.add(existing),
+                    super::IO_BUFFER.add(existing),
                     1024 - existing,
                     added.as_bytes(),
                 );
@@ -758,7 +758,7 @@ impl WindowHost {
             b"E517: No buffers were wiped out"
         };
         unsafe {
-            cstr_copy(self.io_buffer, 1024, msg);
+            cstr_copy(super::IO_BUFFER, 1024, msg);
         }
     }
     #[inline]
@@ -881,7 +881,7 @@ impl WindowHost {
     pub(crate) unsafe fn write_message_success(&self) -> *mut u8 {
         unsafe {
             crate::message::reovim_msg_progress(
-                self.io_buffer,
+                super::IO_BUFFER,
                 c"bufwrite".as_ptr().cast(),
                 c"success".as_ptr().cast(),
                 0,
@@ -2503,10 +2503,12 @@ impl WindowHost {
             } else {
                 CStr::from_ptr(num.cast()).to_str().unwrap_or("")
             };
-            let io_s = if self.io_buffer.is_null() {
+            let io_s = if super::IO_BUFFER.is_null() {
                 ""
             } else {
-                CStr::from_ptr(self.io_buffer.cast()).to_str().unwrap_or("")
+                CStr::from_ptr(super::IO_BUFFER.cast())
+                    .to_str()
+                    .unwrap_or("")
             };
             let err_ptr = super::uv_strerror(error);
             let err_s = if err_ptr.is_null() {

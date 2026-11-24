@@ -373,26 +373,26 @@ unsafe fn buf_get_backup_name(
     extension: *mut u8,
 ) -> *mut u8 {
     unsafe {
-        let length = h.backup_option_part(directories, h.io_buffer);
-        let end = h.io_buffer.add(length);
-        if **directories == 0 && !h.is_directory(h.io_buffer) {
+        let length = h.backup_option_part(directories, super::IO_BUFFER);
+        let end = super::IO_BUFFER.add(length);
+        if **directories == 0 && !h.is_directory(super::IO_BUFFER) {
             let mut failed = ptr::null_mut();
-            let result = h.mkdir_backup(h.io_buffer, &mut failed);
+            let result = h.mkdir_backup(super::IO_BUFFER, &mut failed);
             if result != 0 {
                 h.mkdir_backup_error(failed, result);
                 ((*h.values).free)(failed.cast());
             }
         }
         let mut backup = ptr::null_mut();
-        if length > 1 && h.after_path_separator(h.io_buffer, end) && *end.sub(1) == *end.sub(2) {
-            let name = h.percent_swap_name(h.io_buffer, end, filename);
+        if length > 1 && h.after_path_separator(super::IO_BUFFER, end) && *end.sub(1) == *end.sub(2) {
+            let name = h.percent_swap_name(super::IO_BUFFER, end, filename);
             if !name.is_null() {
                 backup = eval_retired::modname(name, extension, no_dot);
                 ((*h.values).free)(name.cast());
             }
         }
         if backup.is_null() {
-            let root = h.file_in_directory(filename, h.io_buffer);
+            let root = h.file_in_directory(filename, super::IO_BUFFER);
             if !root.is_null() {
                 backup = eval_retired::modname(root, extension, no_dot);
                 ((*h.values).free)(root.cast());
@@ -579,7 +579,7 @@ unsafe fn buf_write_do_autocmds(
             || nofile_error
             || h.script_aborting()
         {
-            if !buffer.is_null() && *h.command_flags & h.lock_marks_flag != 0 {
+            if !buffer.is_null() && *super::COMMAND_FLAGS & h.lock_marks_flag != 0 {
                 *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start) =
                     original_start;
                 *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end) =
@@ -711,7 +711,7 @@ unsafe fn buf_write_make_backup(
                     number = number.wrapping_add(123);
                 }
                 let descriptor =
-                    h.open_file(temporary_name, h.backup_probe_open_flags, permissions);
+                    h.open_file(temporary_name, super::BACKUP_PROBE_OPEN_FLAGS, permissions);
                 if descriptor < 0 {
                     *copy = true;
                 } else {
@@ -753,12 +753,12 @@ unsafe fn buf_write_make_backup(
                 *copy = false;
             }
         }
-        let extension = if **h.backup_extension == 0 {
+        let extension = if **super::BACKUP_EXTENSION == 0 {
             c".bak".as_ptr().cast_mut().cast()
         } else {
-            *h.backup_extension
+            *super::BACKUP_EXTENSION
         };
-        let mut directories = *h.backup_directories;
+        let mut directories = *super::BACKUP_DIRECTORIES;
         if *copy {
             let mut allocation_error = false;
             while *directories != 0 {
@@ -774,7 +774,7 @@ unsafe fn buf_write_make_backup(
                     if h.file_info_same(new_info, old_info) {
                         ((*h.values).free)((*backup).cast());
                         *backup = ptr::null_mut();
-                    } else if *h.keep_backup == 0 {
+                    } else if *super::KEEP_BACKUP == 0 {
                         let name_length = CStr::from_ptr((*backup).cast()).to_bytes().len();
                         let extension_length = CStr::from_ptr(extension.cast()).to_bytes().len();
                         let replace =
@@ -830,7 +830,7 @@ unsafe fn buf_write_make_backup(
                         );
                     }
                     h.set_file_acl(*backup, acl);
-                    if h.has_file_xattr {
+                    if super::HAS_FILE_XATTR {
                         h.copy_file_xattr(filename, *backup);
                     }
                     write_error(h, error, None);
@@ -864,7 +864,7 @@ unsafe fn buf_write_make_backup(
             }
             while *directories != 0 {
                 *backup = buf_get_backup_name(h, filename, &mut directories, false, extension);
-                if !(*backup).is_null() && *h.keep_backup == 0 && h.file_exists(*backup) {
+                if !(*backup).is_null() && *super::KEEP_BACKUP == 0 && h.file_exists(*backup) {
                     let name_length = CStr::from_ptr((*backup).cast()).to_bytes().len();
                     let extension_length = CStr::from_ptr(extension.cast()).to_bytes().len();
                     let replace = (*backup).add(name_length.saturating_sub(1 + extension_length));
@@ -936,10 +936,10 @@ unsafe fn restore_write_backup(
 }
 unsafe fn write_message_append(h: &WindowHost, text: &CStr) {
     unsafe {
-        let length = CStr::from_ptr(h.io_buffer.cast()).to_bytes().len();
+        let length = CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes().len();
         let translated = ((*h.values).translate_text)(text.as_ptr().cast());
         fileinfo_append(
-            h.io_buffer.add(length),
+            super::IO_BUFFER.add(length),
             1025 - length,
             CStr::from_ptr(translated.cast()).to_bytes(),
         );
@@ -1057,13 +1057,13 @@ unsafe fn buf_write(
         if event_status != 2 {
             return event_status;
         }
-        if *h.command_flags & h.lock_marks_flag != 0 {
+        if *super::COMMAND_FLAGS & h.lock_marks_flag != 0 {
             *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start) =
                 original_start;
             *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end) = original_end;
         }
         *h.message_scroll =
-            i32::from(!(h.write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*h.exiting));
+            i32::from(!(h.write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*super::EXITING));
         if !filtering {
             eval_retired::reovim_write_busy_message(buffer, if cfg!(unix) { filename } else { short_name });
         }
@@ -1116,17 +1116,17 @@ unsafe fn buf_write(
                 acl = h.write_get_acl(filename);
             }
             let mut do_backup =
-                *h.write_backup_enabled != 0 || *h.keep_backup != 0 || **h.write_patch_mode != 0;
+                *super::WRITE_BACKUP_ENABLED != 0 || *super::KEEP_BACKUP != 0 || **super::WRITE_PATCH_MODE != 0;
             if do_backup
-                && **h.write_backup_skip != 0
-                && h.write_skip_file(*h.write_backup_skip, short_name, full_name)
+                && **super::WRITE_BACKUP_SKIP != 0
+                && h.write_skip_file(*super::WRITE_BACKUP_SKIP, short_name, full_name)
             {
                 do_backup = false;
             }
             previous_interrupt = *h.buffer_interrupt;
             *h.buffer_interrupt.cast_mut() = false;
             *field::<bool>(buffer, h.buffer_saving) = true;
-            if !(append && **h.write_patch_mode == 0)
+            if !(append && **super::WRITE_PATCH_MODE == 0)
                 && !filtering
                 && permissions >= 0
                 && do_backup
@@ -1170,21 +1170,21 @@ unsafe fn buf_write(
                     .contains(&b'Z')
             {
                 *field::<i32>(buffer, h.buffer_readonly) = 0;
-                *h.need_title = true;
+                *super::NEED_TITLE = true;
                 h.status_redraw_all();
             }
             end = end.min(load(buffer, h.buf_lines));
             if load::<i32>(buffer, h.buffer_mlflags) & h.empty_ml_flag != 0 {
                 start = end + 1;
             }
-            if reset_changed && !new_file && overwriting && !(*h.exiting && !backup.is_null()) {
+            if reset_changed && !new_file && overwriting && !(*super::EXITING && !backup.is_null()) {
                 let fsync = load::<i32>(buffer, super::CLEANUP_B_P_FS);
                 h.write_preserve(
                     buffer,
                     if fsync >= 0 {
                         fsync
                     } else {
-                        *h.write_fsync_enabled
+                        *super::WRITE_FSYNC_ENABLED
                     } != 0,
                 );
                 if *h.buffer_interrupt {
@@ -1247,7 +1247,7 @@ unsafe fn buf_write(
                         end = 0;
                     }
                     state.first = 1;
-                } else if **h.write_charconvert != 0 {
+                } else if **super::WRITE_CHARCONVERT != 0 {
                     destination = eval_retired::vim_tempname();
                     if destination.is_null() {
                         write_error(
@@ -1309,9 +1309,9 @@ unsafe fn buf_write(
                 } else {
                     let open_flags = super::WRITE_OPEN_BASE
                         | if append {
-                            h.write_open_append | if force { h.write_open_create } else { 0 }
+                            super::WRITE_OPEN_APPEND | if force { super::WRITE_OPEN_CREATE } else { 0 }
                         } else {
-                            h.write_open_create | h.write_open_truncate
+                            super::WRITE_OPEN_CREATE | super::WRITE_OPEN_TRUNCATE
                         };
                     let mode = if permissions < 0 {
                         0o666
@@ -1548,16 +1548,16 @@ unsafe fn buf_write(
                 if (if fsync >= 0 {
                     fsync
                 } else {
-                    *h.write_fsync_enabled
+                    *super::WRITE_FSYNC_ENABLED
                 }) != 0
                 {
                     let sync_error = h.write_fsync(descriptor);
-                    if sync_error != 0 && sync_error != h.write_sync_unsupported && !device {
+                    if sync_error != 0 && sync_error != super::WRITE_SYNC_UNSUPPORTED && !device {
                         error = reovim_bufwrite_set_err_arg(h.write_error_text(1), sync_error);
                         end = 0;
                     }
                 }
-                if !backup_copy && h.has_file_xattr {
+                if !backup_copy && super::HAS_FILE_XATTR {
                     h.copy_file_xattr(backup, destination);
                 }
                 #[cfg(unix)]
@@ -1729,8 +1729,8 @@ unsafe fn buf_write(
                     !super::BUFFER_WRITE_MASK
                 };
             }
-            if **h.write_patch_mode != 0 && do_backup {
-                let original = eval_retired::modname(filename, *h.write_patch_mode, false);
+            if **super::WRITE_PATCH_MODE != 0 && do_backup {
+                let original = eval_retired::modname(filename, *super::WRITE_PATCH_MODE, false);
                 if !backup.is_null() {
                     if original.is_null() {
                         h.write_patch_error(0);
@@ -1753,7 +1753,7 @@ unsafe fn buf_write(
                     } else {
                         h.open_file(
                             original,
-                            h.write_patch_open_flags,
+                            super::WRITE_PATCH_OPEN_FLAGS,
                             if permissions < 0 {
                                 0o666
                             } else {
@@ -1772,7 +1772,7 @@ unsafe fn buf_write(
                     ((*h.values).free)(original.cast());
                 }
             }
-            if *h.keep_backup == 0
+            if *super::KEEP_BACKUP == 0
                 && !backup.is_null()
                 && state.conversion_error == 0
                 && h.remove_file(backup) != 0

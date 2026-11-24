@@ -1,8 +1,7 @@
 //! The main autocommand transaction owns event gates, execution, and ordered restoration.
 use super::{
     dispatch::DispatchHost,
-    execution::{self, ExecutionHost},
-    field,
+    execution, field,
     registration::{self, ActiveCommand},
     registry,
 };
@@ -14,33 +13,7 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 #[repr(C)]
 pub struct EngineHost {
-    pub execution: *const ExecutionHost,
-    pub dispatch: *const DispatchHost,
-    pub allocation: *const crate::allocation::AllocationHost,
-    pub nesting: *mut i32,
-    pub shell_busy: *mut bool,
-    pub filename: *mut *mut u8,
-    pub filename_full: *mut bool,
-    pub busy: *mut bool,
-    pub no_enter: *const i32,
-    pub no_leave: *const i32,
-    pub flags: *const u16,
     pub buffer: [usize; 10],
-    pub window: [usize; 3],
-    pub tab_first: usize,
-    pub first_window: *const *mut c_void,
-    pub pending_buffer: *mut *mut c_void,
-    pub pending_window: *mut *mut c_void,
-    pub redraw_disabled: *mut i32,
-    pub profiling: *const i32,
-    pub key_typed: *mut bool,
-    pub need_title: *mut bool,
-    pub did_emsg: *mut i32,
-    pub max_path: usize,
-    pub stack_type: i32,
-    pub cmd_flags: i32,
-    pub force_offset: usize,
-    pub getter: Getter,
 }
 const AFILE_NULL: u16 = 1;
 const NO_EXPAND: u16 = 2;
@@ -68,91 +41,88 @@ pub(super) unsafe fn apply(
     data: *mut ApiObject,
 ) -> bool {
     unsafe {
-        let e = &*h.execution;
-        let reg = &*e.registration;
-        let groups = &*reg.groups;
-        let r = &*groups.registry;
-        let m = &*groups.metadata;
-        let d = &*h.dispatch;
+        let d = &*DISPATCH;
         let mut short = ptr::null_mut();
         let mut result = false;
-        let key = *h.key_typed;
-        let flags = if event == m.count {
+        let key = *KEY_TYPED;
+        let flags = if event == super::COUNT {
             0
         } else {
-            *h.flags.add(event as usize)
+            *FLAGS.add(event as usize)
         };
         'run: {
-            if event == m.count || (*r.commands.add(event as usize)).size == 0 || *d.blocked != 0 {
+            if event == super::COUNT
+                || (*crate::autocmd::registry::COMMANDS.add(event as usize)).size == 0
+                || *crate::autocmd::dispatch::BLOCKED != 0
+            {
                 break 'run;
             }
-            if *h.busy && !(force || *e.nested) {
+            if *BUSY && !(force || *crate::autocmd::execution::NESTED) {
                 break 'run;
             }
             if (d.aborting)() {
                 break 'run;
             }
-            if *h.shell_busy && flags & (SHELL | SHELL_POST) != 0 {
+            if *SHELL_BUSY && flags & (SHELL | SHELL_POST) != 0 {
                 break 'run;
             }
-            if super::reovim_autocmd_event_ignored(event, *m.ignored, groups.metadata) {
+            if super::reovim_autocmd_event_ignored(event, *super::IGNORED, ptr::null()) {
                 break 'run;
             }
             let mut win_ignore = false;
-            if (*m.names.add(event as usize)).event <= 0 {
-                if buf == *m.current_buffer {
+            if (*super::NAMES.add(event as usize)).event <= 0 {
+                if buf == *super::CURRENT_BUFFER {
                     win_ignore = super::reovim_autocmd_event_ignored(
                         event,
-                        *field::<*mut u8>(*reg.window, h.window[1]),
-                        groups.metadata,
+                        *field::<*mut u8>(*crate::autocmd::registration::WINDOW, WINDOW[1]),
+                        ptr::null(),
                     );
                 } else if !buf.is_null() && *field::<i32>(buf, h.buffer[4]) > 0 {
                     win_ignore = true;
-                    let mut tab = *reg.first_tab;
+                    let mut tab = *crate::autocmd::registration::FIRST_TAB;
                     while !tab.is_null() {
-                        let mut win = if tab == *reg.tab {
-                            *h.first_window
+                        let mut win = if tab == *crate::autocmd::registration::TAB {
+                            *FIRST_WINDOW
                         } else {
-                            *field::<*mut c_void>(tab, h.tab_first)
+                            *field::<*mut c_void>(tab, TAB_FIRST)
                         };
                         while !win.is_null() {
-                            if *field::<*mut c_void>(win, h.window[0]) == buf
+                            if *field::<*mut c_void>(win, WINDOW[0]) == buf
                                 && !super::reovim_autocmd_event_ignored(
                                     event,
-                                    *field::<*mut u8>(win, h.window[1]),
-                                    groups.metadata,
+                                    *field::<*mut u8>(win, WINDOW[1]),
+                                    ptr::null(),
                                 )
                             {
                                 win_ignore = false;
                                 break;
                             }
-                            win = *field::<*mut c_void>(win, h.window[2]);
+                            win = *field::<*mut c_void>(win, WINDOW[2]);
                         }
                         // Native break exits only the inner window loop; visit later tabs too.
-                        tab = *field::<*mut c_void>(tab, reg.next_tab);
+                        tab = *field::<*mut c_void>(tab, crate::autocmd::registration::NEXT_TAB);
                     }
                 }
             }
             if win_ignore {
                 break 'run;
             }
-            if *h.nesting == 10 {
+            if *NESTING == 10 {
                 super::retired::reovim_autocmd_deep_error();
                 break 'run;
             }
-            if (*h.no_enter != 0 && flags & ENTER != 0) || (*h.no_leave != 0 && flags & LEAVE != 0)
-            {
+            if (*NO_ENTER != 0 && flags & ENTER != 0) || (*NO_LEAVE != 0 && flags & LEAVE != 0) {
                 break 'run;
             }
-            let saved_fname = *h.filename;
-            let saved_full = *h.filename_full;
-            let saved_number = *e.number;
-            let saved_match = *e.matched;
-            let saved_busy = *h.busy;
-            let saved_nested = *e.nested;
-            let saved_changed = *field::<i32>(*m.current_buffer, h.buffer[0]) != 0;
-            let old_buffer = *m.current_buffer;
-            *h.filename = if !io.is_null() {
+            let saved_fname = *FILENAME;
+            let saved_full = *FILENAME_FULL;
+            let saved_number = *crate::autocmd::execution::NUMBER;
+            let saved_match = *crate::autocmd::execution::MATCHED;
+            let saved_busy = *BUSY;
+            let saved_nested = *crate::autocmd::execution::NESTED;
+            let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, h.buffer[0]) != 0;
+            let old_buffer = *super::CURRENT_BUFFER;
+            *FILENAME = if !io.is_null() {
                 io
             } else if flags & AFILE_NULL != 0 {
                 ptr::null_mut()
@@ -164,16 +134,15 @@ pub(super) unsafe fn apply(
                 ptr::null_mut()
             };
             let mut original = ptr::null_mut();
-            if !(*h.filename).is_null() {
-                original = execution::duplicate(e, *h.filename);
-                *h.filename =
-                    crate::allocation::reovim_xstrnsave(*h.filename, h.max_path, h.allocation);
+            if !(*FILENAME).is_null() {
+                original = execution::duplicate(*FILENAME);
+                *FILENAME = crate::allocation::reovim_xstrnsave(*FILENAME, MAX_PATH, ALLOCATION);
             }
-            *h.filename_full = false;
-            *e.number.cast_mut() = if buf.is_null() {
+            *FILENAME_FULL = false;
+            *crate::autocmd::execution::NUMBER.cast_mut() = if buf.is_null() {
                 0
             } else {
-                *field::<i32>(buf, m.buffer_number)
+                *field::<i32>(buf, super::BUFFER_NUMBER)
             };
             if fname.is_null() || *fname == 0 {
                 fname = if buf.is_null() {
@@ -184,25 +153,25 @@ pub(super) unsafe fn apply(
                     *field::<*mut u8>(buf, h.buffer[8])
                 } else {
                     if !(*field::<*mut u8>(buf, h.buffer[6])).is_null() {
-                        short = execution::duplicate(e, *field::<*mut u8>(buf, h.buffer[6]));
+                        short = execution::duplicate(*field::<*mut u8>(buf, h.buffer[6]));
                     }
                     *field::<*mut u8>(buf, h.buffer[5])
                 };
                 if fname.is_null() {
                     fname = c"".as_ptr().cast_mut().cast();
                 }
-                fname = execution::duplicate(e, fname);
+                fname = execution::duplicate(fname);
             } else {
-                short = execution::duplicate(e, fname);
+                short = execution::duplicate(fname);
                 if flags & NO_EXPAND != 0 {
-                    fname = execution::duplicate(e, fname);
-                    *h.filename_full = true;
+                    fname = execution::duplicate(fname);
+                    *FILENAME_FULL = true;
                 } else {
                     fname = super::retired::FullName_save(fname, false);
                 }
             }
             if fname.is_null() {
-                ((*r.arrays).free)(short.cast());
+                ((*crate::autocmd::registry::ARRAYS).free)(short.cast());
                 break 'run;
             }
             // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
@@ -213,38 +182,38 @@ pub(super) unsafe fn apply(
                 }
                 super::retired::forward_slash(fname);
             }
-            *e.matched.cast_mut() = fname;
-            *h.redraw_disabled += 1;
-            super::retired::estack_push(h.stack_type, ptr::null_mut(), 0);
-            let stack_length = (*reg.stack).len;
-            let saved_script = *e.script;
+            *crate::autocmd::execution::MATCHED.cast_mut() = fname;
+            *REDRAW_DISABLED += 1;
+            super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
+            let stack_length = (*crate::autocmd::registration::STACK).len;
+            let saved_script = *crate::autocmd::execution::SCRIPT;
             let mut wait = MaybeUninit::<u64>::uninit();
-            if *h.profiling == 1 {
+            if *PROFILING == 1 {
                 super::retired::prof_child_enter(wait.as_mut_ptr());
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
             super::retired::save_funccal(call.as_mut_ptr());
             let mut redo = MaybeUninit::<SavedRedo>::uninit();
             let mut saved_redo = false;
-            if !*h.busy {
+            if !*BUSY {
                 super::retired::save_search_patterns();
                 if !super::retired::ins_compl_active() {
                     super::retired::saveRedobuff(redo.as_mut_ptr());
                     saved_redo = true;
                 }
-                *field::<bool>(*m.current_buffer, h.buffer[1]) =
-                    *field::<bool>(*m.current_buffer, h.buffer[2]);
+                *field::<bool>(*super::CURRENT_BUFFER, h.buffer[1]) =
+                    *field::<bool>(*super::CURRENT_BUFFER, h.buffer[2]);
             }
-            *h.busy = true;
-            *h.shell_busy = flags & SHELL != 0;
-            *h.nesting += 1;
+            *BUSY = true;
+            *SHELL_BUSY = flags & SHELL != 0;
+            *NESTING += 1;
             if flags & FILETYPE != 0 {
-                *field::<bool>(*m.current_buffer, h.buffer[1]) = true;
+                *field::<bool>(*super::CURRENT_BUFFER, h.buffer[1]) = true;
             }
             let mut apc = ActiveCommand {
                 last_pattern: ptr::null_mut(),
                 index: 0,
-                size: (*r.commands.add(event as usize)).size,
+                size: (*crate::autocmd::registry::COMMANDS.add(event as usize)).size,
                 original_file: original,
                 filename: fname,
                 shortname: short,
@@ -252,43 +221,41 @@ pub(super) unsafe fn apply(
                 group,
                 event,
                 script: core::mem::zeroed(),
-                buffer: *e.number,
+                buffer: *crate::autocmd::execution::NUMBER,
                 data: ptr::null_mut(),
                 next: ptr::null_mut(),
             };
-            execution::next(e, &mut apc);
+            execution::next(&mut apc);
             if !apc.last_pattern.is_null() {
-                let active = reg.active.cast_mut();
+                let active = crate::autocmd::registration::ACTIVE.cast_mut();
                 apc.next = *active;
                 *active = &mut apc;
                 apc.data = data;
                 let saved_bang = super::retired::reovim_autocmd_get_bang();
                 let saved_cmdarg = if !eap.is_null() {
                     let s = super::retired::set_cmdarg(eap.cast(), ptr::null_mut());
-                    super::retired::reovim_autocmd_set_bang(
-                        *field::<i32>(eap, h.force_offset) as i64
-                    );
+                    super::retired::reovim_autocmd_set_bang(*field::<i32>(eap, FORCE_OFFSET) as i64);
                     s
                 } else {
                     ptr::null_mut()
                 };
                 result = true;
-                if *h.nesting == 1 {
+                if *NESTING == 1 {
                     super::retired::check_lnums(true);
                 } else {
                     super::retired::check_lnums_nested(true);
                 }
-                let errors = *h.did_emsg;
+                let errors = *DID_EMSG;
                 let pressed = super::retired::get_pressedreturn();
                 super::retired::do_cmdline(
                     ptr::null_mut(),
-                    Some(h.getter),
+                    Some(crate::autocmd::retired::getnextac),
                     ptr::addr_of_mut!(apc).cast(),
-                    h.cmd_flags,
+                    CMD_FLAGS,
                 );
-                *h.did_emsg += errors;
+                *DID_EMSG += errors;
                 super::retired::set_pressedreturn(pressed);
-                if *h.nesting == 1 {
+                if *NESTING == 1 {
                     super::retired::reset_lnums();
                 }
                 if !eap.is_null() {
@@ -299,61 +266,63 @@ pub(super) unsafe fn apply(
                     *active = apc.next;
                 }
             }
-            *h.redraw_disabled -= 1;
-            *h.busy = saved_busy;
-            *h.shell_busy = false;
-            *e.nested = saved_nested;
-            let entry = execution::stack_entry(e);
-            ((*r.arrays).free)((*field::<*mut u8>(entry.cast(), e.stack_name)).cast());
+            *REDRAW_DISABLED -= 1;
+            *BUSY = saved_busy;
+            *SHELL_BUSY = false;
+            *crate::autocmd::execution::NESTED = saved_nested;
+            let entry = execution::stack_entry();
+            ((*crate::autocmd::registry::ARRAYS).free)(
+                (*field::<*mut u8>(entry.cast(), crate::autocmd::execution::STACK_NAME)).cast(),
+            );
             super::retired::reovim_autocmd_stack_check(stack_length);
             super::retired::estack_pop();
-            ((*r.arrays).free)(original.cast());
-            ((*r.arrays).free)((*h.filename).cast());
-            *h.filename = saved_fname;
-            *h.filename_full = saved_full;
-            *e.number.cast_mut() = saved_number;
-            *e.matched.cast_mut() = saved_match;
-            *e.script = saved_script;
+            ((*crate::autocmd::registry::ARRAYS).free)(original.cast());
+            ((*crate::autocmd::registry::ARRAYS).free)((*FILENAME).cast());
+            *FILENAME = saved_fname;
+            *FILENAME_FULL = saved_full;
+            *crate::autocmd::execution::NUMBER.cast_mut() = saved_number;
+            *crate::autocmd::execution::MATCHED.cast_mut() = saved_match;
+            *crate::autocmd::execution::SCRIPT = saved_script;
             super::retired::restore_funccal();
-            if *h.profiling == 1 {
+            if *PROFILING == 1 {
                 super::retired::prof_child_exit(wait.as_mut_ptr());
             }
-            *h.key_typed = key;
-            ((*r.arrays).free)(fname.cast());
-            ((*r.arrays).free)(short.cast());
-            *h.nesting -= 1;
-            if !*h.busy {
+            *KEY_TYPED = key;
+            ((*crate::autocmd::registry::ARRAYS).free)(fname.cast());
+            ((*crate::autocmd::registry::ARRAYS).free)(short.cast());
+            *NESTING -= 1;
+            if !*BUSY {
                 super::retired::restore_search_patterns();
                 if saved_redo {
                     super::retired::restoreRedobuff(redo.as_mut_ptr());
                 }
-                *field::<bool>(*m.current_buffer, h.buffer[1]) = false;
-                while !(*h.pending_buffer).is_null() {
-                    let old = *h.pending_buffer;
+                *field::<bool>(*super::CURRENT_BUFFER, h.buffer[1]) = false;
+                while !(*PENDING_BUFFER).is_null() {
+                    let old = *PENDING_BUFFER;
                     let next = *field::<*mut c_void>(old, h.buffer[9]);
-                    ((*r.arrays).free)(old);
-                    *h.pending_buffer = next;
+                    ((*crate::autocmd::registry::ARRAYS).free)(old);
+                    *PENDING_BUFFER = next;
                 }
-                while !(*h.pending_window).is_null() {
-                    let old = *h.pending_window;
-                    let next = *field::<*mut c_void>(old, h.window[2]);
-                    ((*r.arrays).free)(old);
-                    *h.pending_window = next;
+                while !(*PENDING_WINDOW).is_null() {
+                    let old = *PENDING_WINDOW;
+                    let next = *field::<*mut c_void>(old, WINDOW[2]);
+                    ((*crate::autocmd::registry::ARRAYS).free)(old);
+                    *PENDING_WINDOW = next;
                 }
             }
-            if *m.current_buffer == old_buffer && flags & RESTORE_CHANGED != 0 {
-                if (*field::<i32>(*m.current_buffer, h.buffer[0]) != 0) != saved_changed {
-                    *h.need_title = true;
+            if *super::CURRENT_BUFFER == old_buffer && flags & RESTORE_CHANGED != 0 {
+                if (*field::<i32>(*super::CURRENT_BUFFER, h.buffer[0]) != 0) != saved_changed {
+                    *NEED_TITLE = true;
                 }
-                *field::<i32>(*m.current_buffer, h.buffer[0]) = i32::from(saved_changed);
+                *field::<i32>(*super::CURRENT_BUFFER, h.buffer[0]) = i32::from(saved_changed);
             }
-            registry::cleanup(r);
+            registry::cleanup();
         }
         if flags & WIPE != 0 && !buf.is_null() {
-            registration::reovim_autocmd_remove_buffer(buf, e.registration);
+            registration::reovim_autocmd_remove_buffer(buf, ptr::null());
         }
         if result && flags & FILETYPE != 0 {
-            *field::<bool>(*m.current_buffer, h.buffer[3]) = true;
+            *field::<bool>(*super::CURRENT_BUFFER, h.buffer[3]) = true;
         }
         result
     }
@@ -375,38 +344,7 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
 ) -> bool {
     unsafe { apply(&*host, event, fname, io, force, group, buf, eap, data) }
 }
-crate::foundations::layout!(
-    reovim_autocmd_engine_layout,
-    EngineHost {
-        execution,
-        dispatch,
-        allocation,
-        nesting,
-        shell_busy,
-        filename,
-        filename_full,
-        busy,
-        no_enter,
-        no_leave,
-        flags,
-        buffer,
-        window,
-        tab_first,
-        first_window,
-        pending_buffer,
-        pending_window,
-        redraw_disabled,
-        profiling,
-        key_typed,
-        need_title,
-        did_emsg,
-        max_path,
-        stack_type,
-        cmd_flags,
-        force_offset,
-        getter
-    }
-);
+crate::foundations::layout!(reovim_autocmd_engine_layout, EngineHost { buffer });
 
 /// # Safety
 /// Output must have room for the provided capacity.
@@ -428,3 +366,67 @@ pub unsafe extern "C" fn reovim_autocmd_engine_saved_layout(
     }
     4
 }
+
+// Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
+// C initializer expression of the removed field in the retired `autocmd.c`.
+/// `&reovim_autocmd_dispatch_host`
+pub(crate) const DISPATCH: *const DispatchHost =
+    &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host;
+/// `&reovim_allocation_host`
+pub(crate) const ALLOCATION: *const crate::allocation::AllocationHost =
+    &raw const crate::foundations::memory_retired::reovim_allocation_host;
+/// `&reovim_autocmd_nesting`
+pub(crate) const NESTING: *mut i32 = &raw mut crate::autocmd::retired::reovim_autocmd_nesting;
+/// `&reovim_autocmd_shell_busy`
+pub(crate) const SHELL_BUSY: *mut bool =
+    &raw mut crate::autocmd::retired::reovim_autocmd_shell_busy;
+/// `&autocmd_fname`
+pub(crate) const FILENAME: *mut *mut u8 =
+    (&raw mut crate::startup::globals_retired::autocmd_fname).cast();
+/// `&autocmd_fname_full`
+pub(crate) const FILENAME_FULL: *mut bool =
+    (&raw mut crate::startup::globals_retired::autocmd_fname_full).cast();
+/// `&autocmd_busy`
+pub(crate) const BUSY: *mut bool = (&raw mut crate::startup::globals_retired::autocmd_busy).cast();
+/// `&autocmd_no_enter`
+pub(crate) const NO_ENTER: *const i32 =
+    (&raw const crate::startup::globals_retired::autocmd_no_enter).cast();
+/// `&autocmd_no_leave`
+pub(crate) const NO_LEAVE: *const i32 =
+    (&raw const crate::startup::globals_retired::autocmd_no_leave).cast();
+/// `&ENGINE_FLAGS`
+pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
+/// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`
+pub(crate) const WINDOW: [usize; 3] = [8, 840, 112];
+/// `offsetof(tabpage_T, tp_firstwin)`
+pub(crate) const TAB_FIRST: usize = 40;
+/// `&firstwin`
+pub(crate) const FIRST_WINDOW: *const *mut c_void =
+    (&raw const crate::startup::globals_retired::firstwin).cast();
+/// `&au_pending_free_buf`
+pub(crate) const PENDING_BUFFER: *mut *mut c_void =
+    (&raw mut crate::startup::globals_retired::au_pending_free_buf).cast();
+/// `&au_pending_free_win`
+pub(crate) const PENDING_WINDOW: *mut *mut c_void =
+    (&raw mut crate::startup::globals_retired::au_pending_free_win).cast();
+/// `&RedrawingDisabled`
+pub(crate) const REDRAW_DISABLED: *mut i32 =
+    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast();
+/// `&do_profiling`
+pub(crate) const PROFILING: *const i32 =
+    (&raw const crate::startup::globals_retired::do_profiling).cast();
+/// `&KeyTyped`
+pub(crate) const KEY_TYPED: *mut bool = (&raw mut crate::startup::globals_retired::KeyTyped).cast();
+/// `&need_maketitle`
+pub(crate) const NEED_TITLE: *mut bool =
+    (&raw mut crate::startup::globals_retired::need_maketitle).cast();
+/// `&did_emsg`
+pub(crate) const DID_EMSG: *mut i32 = (&raw mut crate::startup::globals_retired::did_emsg).cast();
+/// `MAXPATHL`
+pub(crate) const MAX_PATH: usize = 4096;
+/// `ETYPE_AUCMD`
+pub(crate) const STACK_TYPE: i32 = 3;
+/// `DOCMD_NOWAIT | DOCMD_VERBOSE | DOCMD_REPEAT`
+pub(crate) const CMD_FLAGS: i32 = 7;
+/// `offsetof(exarg_T, forceit)`
+pub(crate) const FORCE_OFFSET: usize = 76;

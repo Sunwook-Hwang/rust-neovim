@@ -172,7 +172,7 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             );
             if groups::reovim_autocmd_group_exists(
                 c"filetypedetect".as_ptr().cast(),
-                &raw const crate::autocmd::retired::reovim_autocmd_group_host,
+                core::ptr::null(),
             ) {
                 services::reovim_do_cmdline_cmd(
                     c":doau filetypedetect BufRead".as_ptr().cast(),

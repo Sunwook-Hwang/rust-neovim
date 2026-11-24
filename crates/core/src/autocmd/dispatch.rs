@@ -1,35 +1,18 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
-use super::{
-    groups::{self, GroupHost},
-    parse,
-    registry::RegistryHost,
-    white,
-};
+use super::{groups, parse, white};
 use crate::{decoration::ApiString, garray::string_len};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct DispatchHost {
-    pub groups: *const GroupHost,
-    pub blocked: *mut i32,
-    pub response_changed: *mut bool,
-    pub did_hold: *const bool,
-    pub recording: *const i32,
-    pub type_length: *const i32,
-    pub events: [i32; 3],
-    pub normal: i32,
-    pub insert: i32,
     pub aborting: unsafe extern "C-unwind" fn() -> bool,
     pub engine: *const super::engine::EngineHost,
 }
-unsafe fn registry(h: &DispatchHost) -> &RegistryHost {
-    unsafe { &*(*h.groups).registry }
+pub(super) unsafe fn has_event(event: i32) -> bool {
+    unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
 }
-pub(super) unsafe fn has_event(h: &DispatchHost, event: i32) -> bool {
-    unsafe { (*registry(h).commands.add(event as usize)).size != 0 }
-}
-unsafe fn duplicate(h: &DispatchHost, text: *const u8, length: usize) -> *mut u8 {
+unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let p = ((*registry(h).arrays).alloc)(length + 1).cast::<u8>();
+        let p = ((*crate::autocmd::registry::ARRAYS).alloc)(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -86,11 +69,10 @@ pub(super) unsafe fn apply_group(
         }
     }
 }
-unsafe fn cursorhold(h: &DispatchHost) -> bool {
+unsafe fn cursorhold() -> bool {
     unsafe {
         has_event(
-            h,
-            h.events[if super::retired::get_real_state() == h.normal {
+            EVENTS[if super::retired::get_real_state() == NORMAL {
                 0
             } else {
                 1
@@ -102,51 +84,51 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Host points to actual editor state; input pointers follow the Native lifetime contract.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const DispatchHost)->$ret{unsafe{let $h=&*host;$body}}
+ #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const DispatchHost)->$ret{unsafe{#[allow(unused_variables)] let $h=&*host;$body}}
  };
 }
-export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(h,event)});
-export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold(h)});
+export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});
+export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold()});
 export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
- if !*h.did_hold && cursorhold(h) && *h.recording==0 && *h.type_length==0 && !super::retired::ins_compl_active(){let state=super::retired::get_real_state();state==h.normal || state & h.insert!=0}else{false}
+ if !*DID_HOLD && cursorhold() && *RECORDING==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){let state=super::retired::get_real_state();state==NORMAL || state & INSERT!=0}else{false}
 });
 export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,ptr::null_mut())});
 export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,eap)});
 export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
  if super::retired::should_abort(*retval){return false;}let did=apply(h,event,fname,io,force,buf,ptr::null_mut());if did && (h.aborting)(){*retval=0;}did
 });
-export!(reovim_autocmd_is_blocked,()->bool,h,{*h.blocked!=0});
+export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
 
 pub(crate) unsafe fn is_blocked() -> bool {
     unsafe { reovim_autocmd_is_blocked((*crate::spell::language::host()).events) }
 }
-export!(reovim_autocmd_block,()->(),h,{if *h.blocked==0{*h.response_changed=false;}*h.blocked+=1;});
+export!(reovim_autocmd_block,()->(),h,{if *BLOCKED==0{*RESPONSE_CHANGED=false;}*BLOCKED+=1;});
 export!(reovim_autocmd_unblock,()->(),h,{
- *h.blocked-=1;
- if *h.blocked==0 && *h.response_changed && has_event(h,h.events[2]){
+ *BLOCKED-=1;
+ if *BLOCKED==0 && *RESPONSE_CHANGED && has_event(EVENTS[2]){
   let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
   // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
-  let copy=if text.is_null(){ptr::null_mut()}else{duplicate(h,text,length)};
-  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});((*registry(h).arrays).free)(copy.cast());
+  let copy=if text.is_null(){ptr::null_mut()}else{duplicate(text,length)};
+  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});((*crate::autocmd::registry::ARRAYS).free)(copy.cast());
  }
 });
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
- let ignored=*(*(*h.groups).metadata).ignored;let length=string_len(ignored);let size=string_len(what);
- let saved=duplicate(h,ignored,length);let new=((*registry(h).arrays).alloc)(length+size+1).cast::<u8>();
+ let ignored=*super::IGNORED;let length=string_len(ignored);let size=string_len(what);
+ let saved=duplicate(ignored,length);let new=((*crate::autocmd::registry::ARRAYS).alloc)(length+size+1).cast::<u8>();
  ptr::copy_nonoverlapping(ignored,new,length);
  if *what==b',' && *ignored==0{ptr::copy_nonoverlapping(what.add(1),new,size);}else{ptr::copy_nonoverlapping(what,new.add(length),size+1);}
- super::retired::reovim_autocmd_set_ignore(new);((*registry(h).arrays).free)(new.cast());saved
+ super::retired::reovim_autocmd_set_ignore(new);((*crate::autocmd::registry::ARRAYS).free)(new.cast());saved
 });
-export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);((*registry(h).arrays).free)(old.cast());}});
+export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);((*crate::autocmd::registry::ARRAYS).free)(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
- let groups=&*h.groups;let metadata=&*groups.metadata;let mut arg=start;let mut nothing=true;
- if !did.is_null(){*did=false;}let group=groups::argument_group(groups,&mut arg);
+ let mut arg=start;let mut nothing=true;
+ if !did.is_null(){*did=false;}let group=groups::argument_group(&mut arg);
  if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,ptr::null());return 0;}
- let mut fname=groups::event_skip(groups,arg,group!=-3);if fname.is_null(){return 0;}
+ let mut fname=groups::event_skip(arg,group!=-3);if fname.is_null(){return 0;}
  while white(*fname){fname=fname.add(1);}
  while crate::completion::user::reovim_ends_excmd(*arg as i8 as i32)==0 && !white(*arg){
-  let event=parse(metadata,arg,&mut arg);
-  if apply_group(h,event,fname,ptr::null_mut(),true,group,*metadata.current_buffer,ptr::null_mut(),ptr::null_mut()){nothing=false;}
+  let event=parse(arg,&mut arg);
+  if apply_group(h,event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }
  if nothing && message && !(h.aborting)(){super::retired::reovim_autocmd_dispatch_message(1,start);}
  if !did.is_null(){*did = !nothing;}
@@ -160,15 +142,6 @@ pub unsafe extern "C" fn reovim_autocmd_dispatch_layout(out: *mut usize, capacit
     let layout = [
         size_of::<DispatchHost>(),
         align_of::<DispatchHost>(),
-        offset_of!(DispatchHost, groups),
-        offset_of!(DispatchHost, blocked),
-        offset_of!(DispatchHost, response_changed),
-        offset_of!(DispatchHost, did_hold),
-        offset_of!(DispatchHost, recording),
-        offset_of!(DispatchHost, type_length),
-        offset_of!(DispatchHost, events),
-        offset_of!(DispatchHost, normal),
-        offset_of!(DispatchHost, insert),
         offset_of!(DispatchHost, aborting),
         offset_of!(DispatchHost, engine),
     ];
@@ -191,3 +164,27 @@ pub(crate) mod direct {
         unsafe { reovim_autocmd_has_event(event, crate::host_tables::autocmd_dispatch()) }
     }
 }
+
+// Compile-time values that replaced `DispatchHost` fields (batch 21 h2). Each doc comment is the
+// C initializer expression of the removed field in the retired `autocmd.c`.
+/// `&autocmd_blocked`
+pub(crate) const BLOCKED: *mut i32 = &raw mut crate::autocmd::retired::autocmd_blocked;
+/// `&termresponse_changed`
+pub(crate) const RESPONSE_CHANGED: *mut bool =
+    &raw mut crate::autocmd::retired::termresponse_changed;
+/// `&did_cursorhold`
+pub(crate) const DID_HOLD: *const bool =
+    (&raw const crate::startup::globals_retired::did_cursorhold).cast();
+/// `&reg_recording`
+pub(crate) const RECORDING: *const i32 =
+    (&raw const crate::startup::globals_retired::reg_recording).cast();
+/// `&typebuf.tb_len`
+pub(crate) const TYPE_LENGTH: *const i32 = (&raw const crate::startup::globals_retired::typebuf)
+    .wrapping_byte_add(crate::autocmd::retired::TYPEBUF_LEN)
+    .cast();
+/// `{EVENT_CURSORHOLD, EVENT_CURSORHOLDI, EVENT_TERMRESPONSE}`
+pub(crate) const EVENTS: [i32; 3] = [37, 38, 123];
+/// `MODE_NORMAL_BUSY`
+pub(crate) const NORMAL: i32 = 4097;
+/// `MODE_INSERT`
+pub(crate) const INSERT: i32 = 16;

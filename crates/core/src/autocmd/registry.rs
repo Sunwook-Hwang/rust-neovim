@@ -7,56 +7,45 @@ use crate::{
     value::expression::{self, ExpressionHost},
 };
 use core::ptr;
-#[repr(C)]
-pub struct RegistryHost {
-    pub commands: *mut Commands,
-    pub count: i32,
-    pub busy: *const bool,
-    pub need_clean: *mut bool,
-    pub arrays: *const ArrayHost,
-    pub expression: *const ExpressionHost,
-    pub names: *mut Map,
-    pub ids: *mut Map,
-}
-pub(super) unsafe fn release(h: &RegistryHost, ac: *mut Command) {
+pub(super) unsafe fn release(ac: *mut Command) {
     unsafe {
         let pat = (*ac).pattern;
         if !pat.is_null() {
             (*pat).refs -= 1;
             if (*pat).refs == 0 {
-                ((*h.arrays).free)((*pat).pattern.cast());
+                ((*ARRAYS).free)((*pat).pattern.cast());
                 (*pat).pattern = ptr::null_mut();
                 super::retired::vim_regfree((*pat).regex.cast());
-                ((*h.arrays).free)(pat.cast());
+                ((*ARRAYS).free)(pat.cast());
             }
         }
         (*ac).pattern = ptr::null_mut();
         if !(*ac).command.is_null() {
-            ((*h.arrays).free)((*ac).command.cast());
+            ((*ARRAYS).free)((*ac).command.cast());
             (*ac).command = ptr::null_mut();
         } else {
-            expression::reovim_callback_free(h.expression, ptr::addr_of_mut!((*ac).callback));
+            expression::reovim_callback_free(EXPRESSION, ptr::addr_of_mut!((*ac).callback));
         }
-        ((*h.arrays).free)((*ac).desc.cast());
+        ((*ARRAYS).free)((*ac).desc.cast());
         (*ac).desc = ptr::null_mut();
-        *h.need_clean = true;
+        *NEED_CLEAN = true;
     }
 }
-unsafe fn destroy(h: &RegistryHost, commands: *mut Commands) {
+unsafe fn destroy(commands: *mut Commands) {
     unsafe {
-        ((*h.arrays).free)((*commands).items.cast());
+        ((*ARRAYS).free)((*commands).items.cast());
         (*commands).items = ptr::null_mut();
         (*commands).size = 0;
         (*commands).capacity = 0;
     }
 }
-pub(super) unsafe fn cleanup(h: &RegistryHost) {
+pub(super) unsafe fn cleanup() {
     unsafe {
-        if *h.busy || !*h.need_clean {
+        if *BUSY || !*NEED_CLEAN {
             return;
         }
-        for event in 0..h.count {
-            let commands = h.commands.add(event as usize);
+        for event in 0..COUNT {
+            let commands = COMMANDS.add(event as usize);
             let mut size = 0;
             for i in 0..(*commands).size {
                 let ac = (*commands).items.add(i);
@@ -70,12 +59,12 @@ pub(super) unsafe fn cleanup(h: &RegistryHost) {
                 }
             }
             if size == 0 {
-                destroy(h, commands);
+                destroy(commands);
             } else {
                 (*commands).size = size;
             }
         }
-        *h.need_clean = false;
+        *NEED_CLEAN = false;
     }
 }
 macro_rules! export {
@@ -83,66 +72,66 @@ macro_rules! export {
         /// # Safety
         /// Host and editor-owned storage obey the Native autocommand lifetime contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty,)* host:*const RegistryHost) -> $ret {
-            unsafe { ($body)(&*host) }
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty,)* _h:*const core::ffi::c_void) -> $ret {
+            unsafe { ($body)() }
         }
     };
 }
-export!(reovim_autocmd_release, (ac:*mut Command) -> (), |h| release(h,ac));
+export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(ac));
 export!(reovim_autocmd_cleanup, () -> (), cleanup);
-export!(reovim_autocmd_commands, (event:i32) -> *mut Commands, |h:&RegistryHost| h.commands.add(event as usize));
-export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (), |h:&RegistryHost| {
-    let commands=h.commands.add(event as usize);
+export!(reovim_autocmd_commands, (event:i32) -> *mut Commands,|| COMMANDS.add(event as usize));
+export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
+    let commands=COMMANDS.add(event as usize);
     let mut i=0;
     while i<(*commands).size {
         let ac=(*commands).items.add(i);
-        if !(*ac).pattern.is_null() && (*(*ac).pattern).group==group { release(h,ac); }
+        if !(*ac).pattern.is_null() && (*(*ac).pattern).group==group { release(ac); }
         i+=1;
     }
-    cleanup(h);
+    cleanup();
 });
-export!(reovim_autocmd_delete_id, (id:i64) -> bool, |h:&RegistryHost| {
+export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
     debug_assert!(id>0);
     let mut success=false;
-    for event in 0..h.count {
-        let commands=h.commands.add(event as usize);
+    for event in 0..COUNT {
+        let commands=COMMANDS.add(event as usize);
         let mut i=0;
         while i<(*commands).size {
             let ac=(*commands).items.add(i);
-            if (*ac).id==id { release(h,ac);success=true; }
+            if (*ac).id==id { release(ac);success=true; }
             i+=1;
         }
     }
     success
 });
-export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8, |h:&RegistryHost| {
+export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
     if (*ac).command.is_null() {
-        expression::reovim_callback_to_string(h.expression,ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
+        expression::reovim_callback_to_string(EXPRESSION,ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
     } else {
         let length=string_len((*ac).command)+1;
-        let result=((*h.arrays).alloc)(length).cast::<u8>();
+        let result=((*ARRAYS).alloc)(length).cast::<u8>();
         ptr::copy_nonoverlapping((*ac).command,result,length);
         result
     }
 });
-export!(reovim_autocmd_free_all, () -> (), |h:&RegistryHost| {
-    for event in 0..h.count {
-        let commands=h.commands.add(event as usize);
+export!(reovim_autocmd_free_all, () -> (),|| {
+    for event in 0..COUNT {
+        let commands=COMMANDS.add(event as usize);
         let mut i=0;
-        while i<(*commands).size { release(h,(*commands).items.add(i));i+=1; }
-        destroy(h,commands);
-        *h.need_clean=false;
+        while i<(*commands).size { release((*commands).items.add(i));i+=1; }
+        destroy(commands);
+        *NEED_CLEAN=false;
     }
-    for i in 0..(*h.names).set.hash.keys {
-        let name=(*h.names).set.keys.cast::<ApiString>().add(i as usize);
-        ((*h.arrays).free)((*name).data.cast());
+    for i in 0..(*NAMES).set.hash.keys {
+        let name=(*NAMES).set.keys.cast::<ApiString>().add(i as usize);
+        ((*ARRAYS).free)((*name).data.cast());
     }
-    maps::reovim_map_destroy(h.names,h.arrays);
-    for i in 0..(*h.ids).set.hash.keys {
-        let name=(*h.ids).values.cast::<ApiString>().add(i as usize);
-        ((*h.arrays).free)((*name).data.cast());
+    maps::reovim_map_destroy(NAMES,ARRAYS);
+    for i in 0..(*IDS).set.hash.keys {
+        let name=(*IDS).values.cast::<ApiString>().add(i as usize);
+        ((*ARRAYS).free)((*name).data.cast());
     }
-    maps::reovim_map_destroy(h.ids,h.arrays);
+    maps::reovim_map_destroy(IDS,ARRAYS);
 });
 /// # Safety
 /// Output has room for `capacity` layout values.
@@ -150,16 +139,6 @@ export!(reovim_autocmd_free_all, () -> (), |h:&RegistryHost| {
 pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacity: usize) -> usize {
     use core::mem::{align_of, offset_of, size_of};
     let values = [
-        size_of::<RegistryHost>(),
-        align_of::<RegistryHost>(),
-        offset_of!(RegistryHost, commands),
-        offset_of!(RegistryHost, count),
-        offset_of!(RegistryHost, busy),
-        offset_of!(RegistryHost, need_clean),
-        offset_of!(RegistryHost, arrays),
-        offset_of!(RegistryHost, expression),
-        offset_of!(RegistryHost, names),
-        offset_of!(RegistryHost, ids),
         size_of::<Command>(),
         align_of::<Command>(),
         offset_of!(Command, pattern),
@@ -183,3 +162,25 @@ pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacit
     }
     values.len()
 }
+
+// Compile-time values that replaced `RegistryHost` fields (batch 21 h2). Each doc comment is the
+// C initializer expression of the removed field in the retired `autocmd.c`.
+/// `&autocmds`
+pub(crate) const COMMANDS: *mut Commands = (&raw mut crate::autocmd::retired::autocmds).cast();
+/// `NUM_EVENTS`
+pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
+/// `&autocmd_busy`
+pub(crate) const BUSY: *const bool =
+    (&raw const crate::startup::globals_retired::autocmd_busy).cast();
+/// `&au_need_clean`
+pub(crate) const NEED_CLEAN: *mut bool = &raw mut crate::autocmd::retired::au_need_clean;
+/// `&reovim_array_host`
+pub(crate) const ARRAYS: *const ArrayHost =
+    &raw const crate::foundations::garray_retired::reovim_array_host;
+/// `&reovim_expression_host`
+pub(crate) const EXPRESSION: *const ExpressionHost =
+    (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host).cast();
+/// `&map_augroup_name_to_id`
+pub(crate) const NAMES: *mut Map = &raw mut crate::autocmd::retired::map_augroup_name_to_id;
+/// `&map_augroup_id_to_name`
+pub(crate) const IDS: *mut Map = &raw mut crate::autocmd::retired::map_augroup_id_to_name;

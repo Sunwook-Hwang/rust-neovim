@@ -804,3 +804,19 @@ pub(crate) const SHORTMESS_OVERWRITE_FLAG: i32 = 111;
 pub(crate) const SHORTMESS_WRITE_FLAG: i32 = 87;
 /// `SHM_WRI`
 pub(crate) const SHORTMESS_ABBREVIATION_FLAG: i32 = 119;
+/// `offsetof(frame_T,fr_prev)`
+pub(crate) const FRAME_PREV: usize = 40;
+/// `offsetof(win_T,w_grid_alloc.handle)`
+pub(crate) const GRID_HANDLE: usize = 10320;
+/// `offsetof(win_T,w_viewport_invalid)`
+pub(crate) const WIN_VIEWPORT_INVALID: usize = 564;
+/// `offsetof(win_T,w_empty_rows)`
+pub(crate) const WIN_EMPTY_ROWS: usize = 612;
+/// `offsetof(win_T,w_p_fcs_chars.eob)`
+pub(crate) const WIN_FILL_EOB: usize = 348;
+/// `offsetof(win_T,w_redr_border)`
+pub(crate) const WIN_BORDER_REDRAW: usize = 701;
+/// `NO_LOCAL_UNDOLEVEL`
+pub(crate) const NO_LOCAL_UNDO: i64 = -123456;
+/// `KEYMAP_INIT`
+pub(crate) const KEYMAP_INIT_FLAG: i16 = 1;

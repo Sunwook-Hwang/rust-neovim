@@ -30,10 +30,6 @@ pub(super) struct Commands {
     pub(super) error: unsafe extern "C" fn(i32, *const u8),
 }
 
-pub(crate) unsafe fn autocmd_context_host() -> *const context::ContextHost {
-    &raw const crate::autocmd::retired::reovim_autocmd_context_host
-}
-
 unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
     unsafe {
         let w = tabs.windows();

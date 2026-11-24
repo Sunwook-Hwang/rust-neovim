@@ -69,11 +69,11 @@ lifecycle!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,s,h,{let value=load(bu
 lifecycle!(reovim_get_ve_flags,(window:*mut c_void)->u32,s,h,{let value=load(window,super::WINDOW_VIRTUAL_FLAGS);(if value!=0 {value} else {*s.virtual_flags}) & !s.virtual_mask});
 lifecycle!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,s,h,{let _=h;let value=load(window,s.window_side_scroll);if value<0 {*s.side_scroll} else {value}});
 lifecycle!(reovim_check_redraw,(flags:u32)->(),s,h,{let _=s;let w=&*h.windows;reovim_check_redraw_for(*w.current_buf,*w.current_win,flags,h)});
-lifecycle!(reovim_redraw_titles,()->(),s,h,{let _=s;*h.need_title=true;*h.tabline_redraw=true});
+lifecycle!(reovim_redraw_titles,()->(),s,h,{let _=s;*super::NEED_TITLE=true;*h.tabline_redraw=true});
 lifecycle!(reovim_check_blending,(window:*mut c_void)->(),s,h,{let _=h;*field::<bool>(window,s.window_blending)=load::<i64>(window,s.window_blend)>0 || (load::<bool>(window,s.window_floating)&&load::<bool>(window,s.window_shadow))});
 lifecycle!(reovim_check_win_options,(window:*mut c_void)->(),s,h,{let _=s;reovim_check_winopt(field::<c_void>(window,s.window_options),h);reovim_check_winopt(field::<c_void>(window,s.window_all_options),h)});
 lifecycle!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),s,h,{let _=s;reovim_copy_winopt(field::<c_void>(from,s.window_options),field::<c_void>(to,s.window_options),h);reovim_copy_winopt(field::<c_void>(from,s.window_all_options),field::<c_void>(to,s.window_all_options),h);reovim_didset_window_options(to,true,h)});
-lifecycle!(reovim_did_set_title,()->(),s,h,{if *h.startup!=s.no_screen {(s.make_title)()}});
+lifecycle!(reovim_did_set_title,()->(),s,h,{if *super::STARTUP!=s.no_screen {(s.make_title)()}});
 lifecycle!(reovim_did_set_title_icon,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,h);reovim_did_set_title(s);ptr::null()});
 lifecycle!(reovim_did_set_modifiable,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,h);reovim_redraw_titles(s);ptr::null()});
 lifecycle!(reovim_did_set_eof_eol_fixeol_bomb,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,h);reovim_redraw_titles(s);ptr::null()});
@@ -92,7 +92,7 @@ lifecycle!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(
 lifecycle!(reovim_set_init_tablocal,()->(),s,h,{*s.command_height=(*field::<OptionValue>(reovim_get_option(s.command_height_index,s),super::OPTION_DEFAULT)).data.number});
 lifecycle!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.insert_mode_global=load(buffer,super::BUFFER_INSERT_MODE)});
 lifecycle!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.search_mode_global=load(buffer,super::BUFFER_SEARCH_MODE)});
-lifecycle!(reovim_reset_modifiable,()->(),s,h,{*field::<i32>(*(*h.windows).current_buf,super::BUFFER_MODIFIABLE)=0;*h.modifiable_global.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s)});
+lifecycle!(reovim_reset_modifiable,()->(),s,h,{*field::<i32>(*(*h.windows).current_buf,super::BUFFER_MODIFIABLE)=0;*super::MODIFIABLE_GLOBAL.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s)});
 lifecycle!(reovim_set_title_defaults,()->(),s,h,{let _=h;for (index,variable) in [(s.title_index,s.title),(s.icon_index,s.icon)] {if !reovim_option_was_set(index,s) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s);*variable=0;}}});
 crate::foundations::layout!(
     reovim_option_lifecycle_layout,

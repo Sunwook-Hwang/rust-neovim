@@ -21,40 +21,40 @@ use crate::message::{semsg_fmt, smsg_fmt};
 unsafe extern "C" {
     static mut allbuf_lock: i32;
     static mut allow_keys: i32;
-    static mut bkc_flags: u32;
+    pub(crate) static mut bkc_flags: u32;
     static mut breakat_flags: u8;
-    static cia_flags: u8;
+    pub(crate) static cia_flags: u8;
     static mut cmd_silent: bool;
     static cmdline_star: i32;
     static mut cmdline_was_last_drawn: bool;
-    static mut cmdmod: u8;
+    pub(crate) static mut cmdmod: u8;
     static cmdmsg_rl: bool;
     static cmdpreview: bool;
     static mut cmdwin_level: i32;
     static mut cmdwin_type: i32;
-    static cot_flags: u32;
+    pub(crate) static cot_flags: u32;
     static mut current_sctx: u8;
     static mut default_gridview: u8;
     static mut did_emsg: i32;
-    static mut didset_vim: bool;
-    static mut didset_vimruntime: bool;
+    pub(crate) static mut didset_vim: bool;
+    pub(crate) static mut didset_vimruntime: bool;
     static mut empty_string_option: u8;
     static mut emsg_off: i32;
     static mut emsg_on_display: bool;
     static mut emsg_silent: u8;
-    static mut escape_chars: *mut u8;
+    pub(crate) static mut escape_chars: *mut u8;
     static mut ex_normal_busy: i32;
     static mut exec_from_reg: bool;
     static mut exmode_active: bool;
     static mut global_busy: i32;
     static mut got_int: bool;
     static mut highlight_match: u8;
-    static mut info_message: bool;
+    pub(crate) static mut info_message: bool;
     static mut IObuff: u8;
     static KeyStuffed: i32;
     static mut KeyTyped: u8;
     static mut km_startsel: bool;
-    static mut km_stopsel: bool;
+    pub(crate) static mut km_stopsel: bool;
     static mut lines_left: i32;
     static mut magic_overruled: i32;
     static mut mod_mask: i32;
@@ -64,126 +64,126 @@ unsafe extern "C" {
     static mut msg_no_more: bool;
     static mut msg_silent: u8;
     static mut NameBuff: u8;
-    static mut need_maketitle: u8;
+    pub(crate) static mut need_maketitle: u8;
     static mut new_last_cmdline: *mut u8;
     static mut no_abbr: bool;
     static mut no_hlsearch: bool;
     static mut no_mapping: i32;
     static mut opt_bh_values: *const u8;
-    static mut opt_bkc_values: *const u8;
-    static mut opt_bt_values: *const u8;
-    static mut opt_cot_values: *const u8;
-    static mut opt_dip_algorithm_values: *const u8;
-    static mut opt_dip_inline_values: *const u8;
+    pub(crate) static mut opt_bkc_values: *const u8;
+    pub(crate) static mut opt_bt_values: *const u8;
+    pub(crate) static mut opt_cot_values: *const u8;
+    pub(crate) static mut opt_dip_algorithm_values: *const u8;
+    pub(crate) static mut opt_dip_inline_values: *const u8;
     static mut opt_ff_values: *const u8;
-    static mut opt_scl_values: *const u8;
-    static mut opt_spo_values: *const u8;
-    static mut opt_ssop_values: *const u8;
-    static mut opt_tc_values: *const u8;
-    static mut opt_ve_values: *const u8;
+    pub(crate) static mut opt_scl_values: *const u8;
+    pub(crate) static mut opt_spo_values: *const u8;
+    pub(crate) static mut opt_ssop_values: *const u8;
+    pub(crate) static mut opt_tc_values: *const u8;
+    pub(crate) static mut opt_ve_values: *const u8;
     static mut p_ari: i32;
     static p_arshape: i32;
     static mut p_bdir: u8;
-    static mut p_bex: *mut u8;
-    static mut p_bg: *mut u8;
-    static mut p_bin: i32;
-    static mut p_bkc: *mut u8;
-    static mut p_breakat: *mut u8;
-    static mut p_bs: *mut u8;
+    pub(crate) static mut p_bex: *mut u8;
+    pub(crate) static mut p_bg: *mut u8;
+    pub(crate) static mut p_bin: i32;
+    pub(crate) static mut p_bkc: *mut u8;
+    pub(crate) static mut p_breakat: *mut u8;
+    pub(crate) static mut p_bs: *mut u8;
     static p_cdpath: *mut u8;
-    static mut p_cedit: *mut u8;
-    static p_chi: i64;
-    static mut p_cia: *mut u8;
-    static mut p_columns: i64;
-    static mut p_cot: *mut u8;
+    pub(crate) static mut p_cedit: *mut u8;
+    pub(crate) static p_chi: i64;
+    pub(crate) static mut p_cia: *mut u8;
+    pub(crate) static mut p_columns: i64;
+    pub(crate) static mut p_cot: *mut u8;
     static p_cwh: i64;
-    static mut p_deco: u8;
+    pub(crate) static mut p_deco: u8;
     static mut p_dir: *mut u8;
-    static mut p_ea: i32;
+    pub(crate) static mut p_ea: i32;
     static mut p_ei: u8;
-    static mut p_enc: *mut u8;
-    static mut p_ep: *mut u8;
-    static mut p_fcs: *mut u8;
-    static mut p_fenc: *mut u8;
-    static mut p_ff: *mut u8;
+    pub(crate) static mut p_enc: *mut u8;
+    pub(crate) static mut p_ep: *mut u8;
+    pub(crate) static mut p_fcs: *mut u8;
+    pub(crate) static mut p_fenc: *mut u8;
+    pub(crate) static mut p_ff: *mut u8;
     static mut p_ffs: *const u8;
-    static mut p_ffu: *mut u8;
+    pub(crate) static mut p_ffu: *mut u8;
     static p_fic: i32;
-    static mut p_flp: *mut u8;
+    pub(crate) static mut p_flp: *mut u8;
     static mut p_ft: u8;
-    static p_hh: i64;
-    static p_hlg: *mut u8;
-    static p_hls: i32;
+    pub(crate) static p_hh: i64;
+    pub(crate) static p_hlg: *mut u8;
+    pub(crate) static p_hls: i32;
     static mut p_ic: i32;
     static p_icm: *mut u8;
     static mut p_iminsert: i64;
     static mut p_imsearch: i64;
     static mut p_is: i32;
-    static mut p_isk: *mut u8;
+    pub(crate) static mut p_isk: *mut u8;
     static mut p_keymap: u8;
-    static mut p_km: *mut u8;
-    static mut p_kp: *mut u8;
-    static mut p_lcs: *mut u8;
-    static mut p_lines: i64;
-    static mut p_ma: i32;
-    static mut p_magic: i32;
-    static mut p_mle: i32;
-    static p_mouse: *mut u8;
-    static mut p_mousescroll: *mut u8;
-    static p_mousescroll_hor: i64;
-    static p_mousescroll_vert: i64;
+    pub(crate) static mut p_km: *mut u8;
+    pub(crate) static mut p_kp: *mut u8;
+    pub(crate) static mut p_lcs: *mut u8;
+    pub(crate) static mut p_lines: i64;
+    pub(crate) static mut p_ma: i32;
+    pub(crate) static mut p_magic: i32;
+    pub(crate) static mut p_mle: i32;
+    pub(crate) static p_mouse: *mut u8;
+    pub(crate) static mut p_mousescroll: *mut u8;
+    pub(crate) static p_mousescroll_hor: i64;
+    pub(crate) static p_mousescroll_vert: i64;
     static mut p_paste: u8;
-    static p_path: *mut u8;
-    static mut p_pm: *mut u8;
+    pub(crate) static p_path: *mut u8;
+    pub(crate) static mut p_pm: *mut u8;
     static p_pp: *mut u8;
     static mut p_pumborder: *mut u8;
     static mut p_ri: u8;
     static p_rtp: *mut u8;
     static mut p_ru: i32;
-    static p_ruf: u8;
-    static mut p_sbr: *mut u8;
+    pub(crate) static p_ruf: u8;
+    pub(crate) static mut p_sbr: *mut u8;
     static mut p_scs: i32;
-    static mut p_shada: *mut u8;
-    static mut p_shm: *mut u8;
-    static p_sj: i64;
+    pub(crate) static mut p_shada: *mut u8;
+    pub(crate) static mut p_shm: *mut u8;
+    pub(crate) static p_sj: i64;
     static mut p_sm: u8;
     static mut p_so: i64;
-    static p_sps: *mut u8;
+    pub(crate) static p_sps: *mut u8;
     static mut p_sta: i32;
     static mut p_syn: u8;
-    static p_tags: *mut u8;
+    pub(crate) static p_tags: *mut u8;
     static p_tal: u8;
     static p_tbidi: i32;
-    static mut p_tc: *mut u8;
-    static mut p_titlelen: i64;
-    static mut p_ts: i64;
-    static mut p_uc: i64;
-    static mut p_udf: i32;
-    static p_ul: i64;
+    pub(crate) static mut p_tc: *mut u8;
+    pub(crate) static mut p_titlelen: i64;
+    pub(crate) static mut p_ts: i64;
+    pub(crate) static mut p_uc: i64;
+    pub(crate) static mut p_udf: i32;
+    pub(crate) static p_ul: i64;
     static p_vdir: *const u8;
-    static mut p_ve: *mut u8;
-    static mut p_verbose: i64;
-    static p_vfile: *const u8;
-    static mut p_vts: *mut u8;
+    pub(crate) static mut p_ve: *mut u8;
+    pub(crate) static mut p_verbose: i64;
+    pub(crate) static p_vfile: *const u8;
+    pub(crate) static mut p_vts: *mut u8;
     static mut p_wbr: *mut u8;
     static mut p_wc: i64;
     static mut p_wcm: i64;
-    static p_wh: i64;
+    pub(crate) static p_wh: i64;
     static p_wic: i32;
     static mut p_wim: *mut u8;
     static mut p_winborder: *mut u8;
-    static mut p_window: i64;
-    static p_wiw: i64;
-    static mut p_wmh: i64;
+    pub(crate) static mut p_window: i64;
+    pub(crate) static p_wiw: i64;
+    pub(crate) static mut p_wmh: i64;
     static mut p_wmnu: i32;
-    static mut p_wmw: i64;
+    pub(crate) static mut p_wmw: i64;
     static mut pum_want: u8;
     static mut quit_more: bool;
-    static mut readonlymode: bool;
+    pub(crate) static mut readonlymode: bool;
     static mut redir_off: bool;
     static mut redraw_tabline: u8;
     static mut redrawing_cmdline: bool;
-    static reovim_decor_provider_host: u8;
+    pub(crate) static reovim_decor_provider_host: u8;
     static reovim_evaluator_host: u8;
     static reovim_expression_host: u8;
     static reovim_highlight_group_host: crate::highlight_group::GroupHost;
@@ -195,30 +195,30 @@ unsafe extern "C" {
     static reovim_search_host: crate::search::patterns::SearchHost;
     static reovim_syntax_host: u8;
     static mut reovim_window_host: u8;
-    static mut Rows: u8;
-    static mut ru_wid: i32;
-    static mut sandbox: i32;
+    pub(crate) static mut Rows: u8;
+    pub(crate) static mut ru_wid: i32;
+    pub(crate) static mut sandbox: i32;
     static mut save_p_ls: i32;
     static mut save_p_wmh: i32;
     static mut script_items: crate::garray::GArray;
     static search_last_line: i32;
     static mut search_match_endcol: i32;
     static mut search_match_lines: i32;
-    static mut secure: i32;
-    static mut silent_mode: u8;
+    pub(crate) static mut secure: i32;
+    pub(crate) static mut silent_mode: u8;
     static skip_redraw: bool;
-    static mut spo_flags: u32;
-    static ssop_flags: u32;
-    static mut starting: i32;
+    pub(crate) static mut spo_flags: u32;
+    pub(crate) static ssop_flags: u32;
+    pub(crate) static mut starting: i32;
     static mut State: u8;
-    static mut stl_syntax: i32;
-    static mut t_colors: i32;
-    static tc_flags: u32;
+    pub(crate) static mut stl_syntax: i32;
+    pub(crate) static mut t_colors: i32;
+    pub(crate) static tc_flags: u32;
     static mut textlock: u8;
     static typebuf: u8;
-    static updating_screen: bool;
-    static mut ve_flags: u32;
-    static mut VIsual_active: bool;
+    pub(crate) static updating_screen: bool;
+    pub(crate) static mut ve_flags: u32;
+    pub(crate) static mut VIsual_active: bool;
     static wild_menu_showing: u8;
     static mut wim_flags: u8;
     static mut wop_flags: u32;
@@ -360,27 +360,27 @@ fn string_host() -> *const StringHost {
 // File-scope state of the retired file.
 
 /// `static char *set_opt_callback_orig_option = NULL;`
-static mut set_opt_callback_orig_option: *mut u8 = ptr::null_mut();
+pub(crate) static mut set_opt_callback_orig_option: *mut u8 = ptr::null_mut();
 /// `static char *((*set_opt_callback_func)(expand_T *, int));`
-static mut set_opt_callback_func: Option<OptionGetter> = None;
+pub(crate) static mut set_opt_callback_func: Option<OptionGetter> = None;
 /// `static bool expand_eiw = false;`
-static mut expand_eiw: bool = false;
+pub(crate) static mut expand_eiw: bool = false;
 /// `static int reovim_option_syntax_recursion;`
-static mut reovim_option_syntax_recursion: i32 = 0;
+pub(crate) static mut reovim_option_syntax_recursion: i32 = 0;
 /// `static char reovim_status_option_error[ERR_BUFLEN];`
-static mut STATUS_OPTION_ERROR: [u8; STATUS_ERROR_CAPACITY] = [0; STATUS_ERROR_CAPACITY];
+pub(crate) static mut STATUS_OPTION_ERROR: [u8; STATUS_ERROR_CAPACITY] = [0; STATUS_ERROR_CAPACITY];
 /// `static char reovim_option_set_value_error[IOSIZE], reovim_option_set_direct_error[IOSIZE],
 /// reovim_option_set_tty_error[IOSIZE];`
-static mut SET_VALUE_ERROR: [u8; 1025] = [0; 1025];
-static mut SET_DIRECT_ERROR: [u8; 1025] = [0; 1025];
-static mut SET_TTY_ERROR: [u8; 1025] = [0; 1025];
+pub(crate) static mut SET_VALUE_ERROR: [u8; 1025] = [0; 1025];
+pub(crate) static mut SET_DIRECT_ERROR: [u8; 1025] = [0; 1025];
+pub(crate) static mut SET_TTY_ERROR: [u8; 1025] = [0; 1025];
 /// `static char SHM_ALL[]`: every 'shortmess' flag (the letters before the NUL are removed
 /// flags that are ignored).
 static mut SHM_ALL: [u8; 23] = *b"rmlwaWtToOsAIcCqFSnfxi\x00";
 
 // `chars_tab` tables of 'listchars' / 'fillchars' (`fcs_chars_T` / `lcs_chars_T` are arrays of
 // `schar_T`).
-static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWrap([
+pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
         character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(0),
         name: OptionString {
@@ -491,8 +491,8 @@ static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWrap([
     },
 ]);
 /// `static lcs_chars_T lcs_chars;`
-static mut lcs_chars: [u32; 20] = [0; 20];
-static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWrap([
+pub(crate) static mut lcs_chars: [u32; 20] = [0; 20];
+pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
         character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(0),
         name: OptionString {
@@ -684,10 +684,10 @@ static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWrap([
     },
 ]);
 /// `static fcs_chars_T fcs_chars;`
-static mut fcs_chars: [u32; 21] = [0; 21];
+pub(crate) static mut fcs_chars: [u32; 21] = [0; 21];
 
 /// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
-static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
+pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
     (&raw mut p_sm).cast(),
     &raw mut p_sta,
     &raw mut p_ru,
@@ -748,7 +748,7 @@ const fn key(key: i32, action: i32) -> CommandKeyRule {
 /// kOptSessionoptions, kOptViewoptions, kOptFoldopen, kOptDisplay, kOptJumpoptions,
 /// kOptRedrawdebug, kOptTagcase, kOptTermpastefilter, kOptVirtualedit, kOptSwitchbuf,
 /// kOptTabclose, kOptWildoptions, kOptClipboard
-static STRING_OPTION_INDICES: [i32; STRING_OPTION_COUNT] = [
+pub(crate) static STRING_OPTION_INDICES: [i32; STRING_OPTION_COUNT] = [
     31, 16, 20, 54, 253, 342, 112, 76, 157, 231, 306, 315, 343, 298, 301, 353, 43,
 ];
 /// `reovim_buffer_strings_before_cino`: offsetof(buf_T,b_p_bh), offsetof(buf_T,b_p_bt),
@@ -761,7 +761,7 @@ static STRING_OPTION_INDICES: [i32; STRING_OPTION_COUNT] = [
 /// offsetof(buf_T,b_p_syn), offsetof(buf_T,b_s.b_syn_isk), offsetof(buf_T,b_s.b_p_spc),
 /// offsetof(buf_T,b_s.b_p_spf), offsetof(buf_T,b_s.b_p_spl), offsetof(buf_T,b_s.b_p_spo),
 /// offsetof(buf_T,b_p_sua), offsetof(buf_T,b_p_cink), offsetof(buf_T,b_p_cino)
-static BUFFER_STRINGS_BEFORE_CINO: [usize; BUFFER_STRINGS_BEFORE_CINO_COUNT] = [
+pub(crate) static BUFFER_STRINGS_BEFORE_CINO: [usize; BUFFER_STRINGS_BEFORE_CINO_COUNT] = [
     10144, 10152, 10400, 10408, 10456, 10464, 10472, 10488, 10504, 10512, 10520, 10536, 10568,
     10424, 10432, 10448, 10224, 10232, 10592, 10608, 10688, 12424, 12344, 12360, 12368, 12376,
     10664, 10200, 10192,
@@ -776,7 +776,7 @@ static BUFFER_STRINGS_BEFORE_CINO: [usize; BUFFER_STRINGS_BEFORE_CINO_COUNT] = [
 /// offsetof(buf_T,b_p_dia), offsetof(buf_T,b_p_tsr), offsetof(buf_T,b_p_tsrfu),
 /// offsetof(buf_T,b_p_lw), offsetof(buf_T,b_p_bkc), offsetof(buf_T,b_p_menc),
 /// offsetof(buf_T,b_p_vsts), offsetof(buf_T,b_p_vts)
-static BUFFER_STRINGS_AFTER_CINO: [usize; BUFFER_STRINGS_AFTER_CINO_COUNT] = [
+pub(crate) static BUFFER_STRINGS_AFTER_CINO: [usize; BUFFER_STRINGS_AFTER_CINO_COUNT] = [
     10552, 10416, 10208, 10216, 10240, 10256, 10280, 10304, 10792, 10800, 10808, 10816, 10824,
     10832, 10840, 10856, 10352, 10328, 10864, 10880, 10888, 10896, 10904, 10944, 10120, 10560,
     10752, 10776,
@@ -790,7 +790,7 @@ static BUFFER_STRINGS_AFTER_CINO: [usize; BUFFER_STRINGS_AFTER_CINO_COUNT] = [
 /// offsetof(winopt_T,wo_briopt), offsetof(winopt_T,wo_winhl), offsetof(winopt_T,wo_lcs),
 /// offsetof(winopt_T,wo_fcs), offsetof(winopt_T,wo_ve), offsetof(winopt_T,wo_wbr),
 /// offsetof(winopt_T,wo_stc)
-static WINDOW_OPTION_STRING_FIELDS: [usize; WINDOW_STRING_COUNT] = [
+pub(crate) static WINDOW_OPTION_STRING_FIELDS: [usize; WINDOW_STRING_COUNT] = [
     24, 40, 56, 80, 88, 112, 120, 128, 32, 336, 208, 256, 272, 240, 248, 312, 8, 360, 368, 376,
     152, 280, 264,
 ];
@@ -853,14 +853,14 @@ static SEARCH_ADDRESS_OFFSETS: [usize; 3] = [84, 88, 80];
 /// `reovim_cmdline_trigger_key`: K_SPECIAL, KS_EXTRA, KE_WILD, 0
 static CMDLINE_TRIGGER_KEY: [u8; 4] = [128, 253, 108, 0];
 /// `reovim_option_guard_indices`: kOptSyntax, kOptFiletype
-static OPTION_GUARD_INDICES: [i32; 2] = [300, 97];
+pub(crate) static OPTION_GUARD_INDICES: [i32; 2] = [300, 97];
 /// `reovim_buffer_help_contexts`: offsetof(buf_T,b_p_script_ctx[kBufOptIskeyword]),
 /// offsetof(buf_T,b_p_script_ctx[kBufOptTabstop]),
 /// offsetof(buf_T,b_p_script_ctx[kBufOptVartabstop]),
 /// offsetof(buf_T,b_p_script_ctx[kBufOptModifiable])
-static BUFFER_HELP_CONTEXTS: [usize; 4] = [9096, 9816, 10056, 9336];
+pub(crate) static BUFFER_HELP_CONTEXTS: [usize; 4] = [9096, 9816, 10056, 9336];
 /// `reovim_buffer_help_indices`: kOptIskeyword, kOptTabstop, kOptVartabstop, kOptModifiable
-static BUFFER_HELP_INDICES: [i32; 4] = [154, 304, 338, 194];
+pub(crate) static BUFFER_HELP_INDICES: [i32; 4] = [154, 304, 338, 194];
 /// `reovim_command_mouse_release_keys`: K_LEFTRELEASE, K_RIGHTRELEASE
 static COMMAND_MOUSE_RELEASE_KEYS: [i32; 2] = [-12029, -13565];
 /// `reovim_cmdline_history_layout`: sizeof(histentry_T), offsetof(histentry_T,hisstr),
@@ -891,7 +891,7 @@ static CMDLINE_ENTER_CONSTANTS: [i32; 4] = [-1, 1, -1, 1];
 /// `reovim_cmdwin_constants`: kOptBufhidden, kOptFiletype, HIST_CMD, HIST_DEBUG, K_XF1, K_XF2,
 /// MODE_INSERT, MODE_NORMAL
 static CMDWIN_CONSTANTS: [i32; 8] = [27, 97, 0, 4, -14845, -15101, 16, 1];
-static LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
+pub(crate) static LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
     t[3] = local(2, 0, 808); // kOptArabic
     t[6] = local(1, 2, 10104); // kOptAutocomplete
@@ -1037,7 +1037,7 @@ static LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     t[368] = local(1, 0, 10728); // kOptWrapmargin
     t
 };
-static FORCED_LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
+pub(crate) static FORCED_LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
     t[6] = local(1, 0, 10104); // kOptAutocomplete
     t[10] = local(1, 0, 10848); // kOptAutoread
@@ -1075,7 +1075,7 @@ static FORCED_LOCAL_OPTION_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     t[355] = local(2, 0, 1088); // kOptWinbar
     t
 };
-static INSECURE_LOCAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
+pub(crate) static INSECURE_LOCAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
     t[104] = local(2, 0, 1212); // kOptFoldexpr
     t[113] = local(2, 0, 1216); // kOptFoldtext
@@ -1087,14 +1087,14 @@ static INSECURE_LOCAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     t[367] = local(2, 0, 1200); // kOptWrap
     t
 };
-static INSECURE_GLOBAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
+pub(crate) static INSECURE_GLOBAL_FIELDS: [LocalOptionField; OPTION_COUNT] = {
     let mut t = [NO_LOCAL_OPTION_FIELD; OPTION_COUNT];
     t[104] = local(2, 0, 2852); // kOptFoldexpr
     t[113] = local(2, 0, 2856); // kOptFoldtext
     t[367] = local(2, 0, 2840); // kOptWrap
     t
 };
-static OPTION_NUMBER_RULES: [NumberRule; OPTION_COUNT] = {
+pub(crate) static OPTION_NUMBER_RULES: [NumberRule; OPTION_COUNT] = {
     let mut t = [NO_NUMBER_RULE; OPTION_COUNT];
     t[35] = number(3, 0, 2147483647); // kOptChannel
     t[37] = number(7, 1, 100); // kOptChistory
@@ -1344,7 +1344,7 @@ static COMPLETION_CONTEXT_RULES: [CommandContextRule; COMMAND_COUNT] = {
     t[552] = context(2, 63); // CMD_equal
     t
 };
-static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT] = [
+pub(crate) static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT] = [
     copy(0, 4, 0),
     copy(140, 4, 0),
     copy(368, 8, 1),
@@ -1407,7 +1407,7 @@ static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT] = [
     copy(408, 4, 0),
     copy(416, 1224, 0),
 ];
-static OPTION_FOLD_FIELDS: [OptionFoldField; 8] = [
+pub(crate) static OPTION_FOLD_FIELDS: [OptionFoldField; 8] = [
     fold(109, 888),
     fold(104, 920),
     fold(108, 936),
@@ -1489,17 +1489,20 @@ static CMDLINE_KEY_RULES: [CommandKeyRule; CMDLINE_KEY_RULE_COUNT] = [
     key(31, 24),
     key(113, 25),
 ];
-static E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL: &CStr = c"E589: 'backupext' and 'patchmode' are equal";
-static E_COMMA_REQUIRED: &CStr = c"E536: Comma required";
-static E_CONFLICTS_WITH_VALUE_OF_FILLCHARS: &CStr = c"E835: Conflicts with value of 'fillchars'";
-static E_CONFLICTS_WITH_VALUE_OF_LISTCHARS: &CStr = c"E834: Conflicts with value of 'listchars'";
-static E_SHOWBREAK_CONTAINS_UNPRINTABLE_OR_WIDE_CHARACTER: &CStr =
+pub(crate) static E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL: &CStr =
+    c"E589: 'backupext' and 'patchmode' are equal";
+pub(crate) static E_COMMA_REQUIRED: &CStr = c"E536: Comma required";
+pub(crate) static E_CONFLICTS_WITH_VALUE_OF_FILLCHARS: &CStr =
+    c"E835: Conflicts with value of 'fillchars'";
+pub(crate) static E_CONFLICTS_WITH_VALUE_OF_LISTCHARS: &CStr =
+    c"E834: Conflicts with value of 'listchars'";
+pub(crate) static E_SHOWBREAK_CONTAINS_UNPRINTABLE_OR_WIDE_CHARACTER: &CStr =
     c"E595: 'showbreak' contains unprintable or wide character";
-static E_UNBALANCED_GROUPS: &CStr = c"E542: Unbalanced groups";
-static E_UNCLOSED_EXPRESSION_SEQUENCE: &CStr = c"E540: Unclosed expression sequence";
-static E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR: &CStr =
+pub(crate) static E_UNBALANCED_GROUPS: &CStr = c"E542: Unbalanced groups";
+pub(crate) static E_UNCLOSED_EXPRESSION_SEQUENCE: &CStr = c"E540: Unclosed expression sequence";
+pub(crate) static E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR: &CStr =
     c"E1512: Wrong character width for field \"%s\"";
-static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
+pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
     c"E1511: Wrong number of characters for field \"%s\"";
 
 // Former `static` helpers the host names.
@@ -2341,135 +2344,38 @@ unsafe extern "C" fn check_chars_options() -> *const u8 {
 #[unsafe(export_name = "reovim_option_host")]
 pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     windows: (&raw mut reovim_window_host).cast_const().cast(),
-    secure: (&raw mut secure).cast_const(),
     empty: &raw mut empty_string_option,
     invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
-    unclosed_expression: E_UNCLOSED_EXPRESSION_SEQUENCE.as_ptr().cast(),
-    unbalanced_groups: E_UNBALANCED_GROUPS.as_ptr().cast(),
     status_keys: c"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@".as_ptr().cast(),
-    status_error: (&raw mut STATUS_OPTION_ERROR).cast(),
-    sign_values: (&raw mut opt_scl_values).cast_const(),
     option_var: 32, // offsetof(vimoption_T,var)
-    string_option_indices: STRING_OPTION_INDICES.as_ptr(),
-    backspace: &raw mut p_bs,
-    backup_extension: &raw mut p_bex,
-    patch_extension: &raw mut p_pm,
-    breakat: &raw mut p_breakat,
-    help_language: (&raw const p_hlg).cast_mut(),
-    keymodel: &raw mut p_km,
-    verbose_file: (&raw const p_vfile).cast_mut().cast(),
-    complete_options: &raw mut p_cot,
     breakat_flags: &raw mut breakat_flags,
-    keymodel_stop: &raw mut km_stopsel,
     keymodel_start: &raw mut km_startsel,
-    visual_active: (&raw mut VIsual_active).cast_const(),
     preview_active: &raw const cmdpreview,
     highlight_initial: c"8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert".as_ptr().cast(),
-    backup_equal_error: E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL.as_ptr().cast(),
     unsupported_option: c"E519: Option not supported".as_ptr().cast(),
-    showbreak_error: E_SHOWBREAK_CONTAINS_UNPRINTABLE_OR_WIDE_CHARACTER.as_ptr().cast(),
     percent_error: c"E1577: Invalid format string, only one \"%s\" is allowed".as_ptr().cast(),
-    comma_error: E_COMMA_REQUIRED.as_ptr().cast(),
-    complete_values: (&raw mut opt_cot_values).cast_const(),
-    complete_flags: (&raw const cot_flags).cast_mut(),
-    keyword_global: &raw mut p_isk,
     fileformats: (&raw mut p_ffs).cast(),
-    showbreak: &raw mut p_sbr,
-    backupcopy: &raw mut p_bkc,
-    tagcase: &raw mut p_tc,
-    virtualedit: &raw mut p_ve,
-    itemalign: &raw mut p_cia,
-    backup_flags: &raw mut bkc_flags,
-    tag_flags: (&raw const tc_flags).cast_mut(),
-    virtual_flags: &raw mut ve_flags,
-    itemalign_flags: (&raw const cia_flags).cast_mut().cast(),
-    session_flags: (&raw const ssop_flags).cast_mut(),
-    spell_flags: &raw mut spo_flags,
-    backup_values: (&raw mut opt_bkc_values).cast_const(),
-    tag_values: (&raw mut opt_tc_values).cast_const(),
-    virtual_values: (&raw mut opt_ve_values).cast_const(),
-    session_values: (&raw mut opt_ssop_values).cast_const(),
-    spell_values: (&raw mut opt_spo_values).cast_const(),
     magic_override: (&raw mut magic_overruled).cast_const(),
-    magic: (&raw mut p_magic).cast_const(),
     state: (&raw mut State).cast_const().cast(),
     window_cursorline_flags: 4096, // offsetof(win_T,w_p_culopt_flags)
     buffer_format: 10408, // offsetof(buf_T,b_p_ff)
     buffer_binary: 10136, // offsetof(buf_T,b_p_bin)
     global_scrolloff: (&raw mut p_so).cast_const(),
     tabline_redraw: (&raw mut redraw_tabline).cast(),
-    need_title: (&raw mut need_maketitle).cast(),
-    title_syntax: &raw mut stl_syntax,
-    indent: (&raw const crate::value::indent::retired::reovim_indent_host).cast(),
-    equalalways: (&raw mut p_ea).cast_const(),
-    highlight_search: &raw const p_hls,
-    desired_height: &raw const p_wh,
-    desired_width: &raw const p_wiw,
-    help_height: &raw const p_hh,
-    title_length: (&raw mut p_titlelen).cast_const(),
-    window_lines: &raw mut p_window,
-    update_count: &raw mut p_uc,
-    undo_levels: (&raw const p_ul).cast_mut(),
-    screen_rows: (&raw mut Rows).cast_const().cast(),
-    startup: (&raw mut starting).cast_const(),
-    readonly_mode: &raw mut readonlymode,
     window_scrollbind_pos: 4120, // offsetof(win_T,w_scbind_pos)
-    mouse_scroll: &raw mut p_mousescroll,
-    shada: &raw mut p_shada,
-    listchars: &raw mut p_lcs,
-    fillchars: &raw mut p_fcs,
-    mouse_vertical: (&raw const p_mousescroll_vert).cast_mut(),
-    mouse_horizontal: (&raw const p_mousescroll_hor).cast_mut(),
-    listchars_conflict: E_CONFLICTS_WITH_VALUE_OF_LISTCHARS.as_ptr().cast(),
-    fillchars_conflict: E_CONFLICTS_WITH_VALUE_OF_FILLCHARS.as_ptr().cast(),
     modifiable_error: c"E21: Cannot make changes, 'modifiable' is off".as_ptr().cast(),
-    didset_vim: (&raw mut didset_vim).cast_const(),
-    didset_runtime: (&raw mut didset_vimruntime).cast_const(),
-    list_char_table: LCS_TAB.0.as_ptr(),
-    fill_char_table: FCS_TAB.0.as_ptr(),
-    list_char_state: (&raw mut lcs_chars).cast(),
-    fill_char_state: (&raw mut fcs_chars).cast(),
-    char_count_error: E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR.as_ptr().cast(),
-    char_width_error: E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR.as_ptr().cast(),
     leadtab_error: c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified".as_ptr().cast(),
-    buffer_strings_before_cino: BUFFER_STRINGS_BEFORE_CINO.as_ptr(),
-    buffer_strings_after_cino: BUFFER_STRINGS_AFTER_CINO.as_ptr(),
-    tags_global: (&raw const p_tags).cast_mut(),
-    path_global: (&raw const p_path).cast_mut(),
-    spell_suggest_global: (&raw const p_sps).cast_mut(),
     name_buffer: &raw mut NameBuff,
-    keyword_program: &raw mut p_kp,
-    background: &raw mut p_bg,
-    file_encoding: &raw mut p_fenc,
-    encoding: &raw mut p_enc,
     insert_mode_global: &raw mut p_iminsert,
     search_mode_global: &raw mut p_imsearch,
-    buffer_type_values: (&raw mut opt_bt_values).cast_const(),
     no_script_id: -6, // SID_NONE
-    completion_original: &raw mut set_opt_callback_orig_option,
-    completion_getter: &raw mut set_opt_callback_func,
     expand_pattern: 0, // offsetof(expand_T,xp_pattern)
-    expand_eiw: &raw const expand_eiw,
     io_buffer: &raw mut IObuff,
-    diff_algorithm_values: (&raw mut opt_dip_algorithm_values).cast_const(),
-    diff_inline_values: (&raw mut opt_dip_inline_values).cast_const(),
-    ruler_format: (&raw const p_ruf).cast_mut().cast(),
     window_border: &raw mut p_winborder,
     popup_border: &raw mut p_pumborder,
-    ruler_width: &raw mut ru_wid,
-    local_option_fields: LOCAL_OPTION_FIELDS.as_ptr(),
-    forced_local_option_fields: FORCED_LOCAL_OPTION_FIELDS.as_ptr(),
-    modeline_expression: (&raw mut p_mle).cast_const(),
-    sandbox: (&raw mut sandbox).cast_const(),
     sandbox_error: c"E48: Not allowed in sandbox".as_ptr().cast(),
     foldmethod_index: 109, // kOptFoldmethod
-    insecure_local_fields: INSECURE_LOCAL_FIELDS.as_ptr(),
-    insecure_global_fields: INSECURE_GLOBAL_FIELDS.as_ptr(),
-    providers: (&raw const reovim_decor_provider_host).cast(),
     highlight_groups: &raw const reovim_highlight_group_host,
-    number_rules: OPTION_NUMBER_RULES.as_ptr(),
-    min_height: (&raw mut p_wmh).cast_const(),
-    min_width: (&raw mut p_wmw).cast_const(),
     positive_error: c"E487: Argument must be positive".as_ptr().cast(),
     height_error: c"E591: 'winheight' cannot be smaller than 'winminheight'".as_ptr().cast(),
     width_error: c"E592: 'winwidth' cannot be smaller than 'winminwidth'".as_ptr().cast(),
@@ -2478,28 +2384,12 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     wild_character: &raw mut p_wc,
     wild_character_mapping: &raw mut p_wcm,
     buffer_script_contexts: 7896, // offsetof(buf_T,b_p_script_ctx)
-    mouse_option: (&raw const p_mouse).cast_mut(),
-    formatlist_global: &raw mut p_flp,
     winbar_global: &raw mut p_wbr,
     secure_error: c"E523: Not allowed here".as_ptr().cast(),
     unknown_option_error: c"E518: Unknown option".as_ptr().cast(),
     current_context: (&raw mut current_sctx).cast_const().cast(),
-    syntax_recursion: &raw mut reovim_option_syntax_recursion,
-    set_value_error: (&raw mut SET_VALUE_ERROR).cast(),
-    set_direct_error: (&raw mut SET_DIRECT_ERROR).cast(),
-    set_tty_error: (&raw mut SET_TTY_ERROR).cast(),
-    window_copy_fields: WINDOW_OPTION_COPY_FIELDS.as_ptr(),
-    window_string_fields: WINDOW_OPTION_STRING_FIELDS.as_ptr(),
-    quickfix_history: (&raw const p_chi).cast_mut(),
-    screen_lines: &raw mut p_lines,
-    screen_columns: &raw mut p_columns,
-    scroll_jump: (&raw const p_sj).cast_mut(),
-    undo_file: (&raw mut p_udf).cast_const(),
-    updating_screen: &raw const updating_screen,
-    escape_characters: (&raw mut escape_chars).cast_const(),
     arabic_shape: &raw const p_arshape,
     terminal_bidi: &raw const p_tbidi,
-    short_message: (&raw mut p_shm).cast_const(),
     short_message_abbreviations: c"rmlw".as_ptr().cast(),
     expand_context: 8, // offsetof(expand_T,xp_context)
     wildoption_flags: (&raw mut wop_flags).cast_const(),
@@ -2509,11 +2399,7 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     regex: (&raw const reovim_regex_host).cast(),
     file_ignore_case: &raw const p_fic,
     mbyte: (&raw mut reovim_mbyte_host).cast_const().cast(),
-    terminal_colors: (&raw mut t_colors).cast_const(),
     rightleft_window: 1008, // offsetof(win_T,w_p_rl)
-    delete_combine: (&raw mut p_deco).cast(),
-    binary_global: &raw mut p_bin,
-    paste_globals: PASTE_GLOBALS.0.as_ptr(),
     cmdline_offsets: CMDLINE_OFFSETS.as_ptr(),
     cmdline_stars: &raw const cmdline_star,
     cmdline_silent: (&raw mut cmd_silent).cast_const(),
@@ -2534,9 +2420,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     unicode_width_options: crate::value::mbyte::retired::reovim_width_options,
     unicode_property: crate::value::mbyte::retired::reovim_unicode_property,
     option_completion_variables: COMPLETION_VARIABLES.0.as_ptr(),
-    option_silent: (&raw mut silent_mode).cast(),
-    option_info_message: &raw mut info_message,
-    option_verbose: (&raw mut p_verbose).cast_const(),
     option_trailing_error: c"E488: Trailing characters".as_ptr().cast(),
     ex_force: 76, // offsetof(exarg_T,forceit)
     wildmenu_enabled: (&raw mut p_wmnu).cast_const(),
@@ -2564,7 +2447,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     completion_command_ids: COMPLETION_COMMAND_IDS.as_ptr(),
     completion_ex_command: 40, // offsetof(exarg_T,cmd)
     completion_message_didany: &raw mut msg_didany,
-    cmdline_edit_option: (&raw mut p_cedit).cast_const(),
     search_address_offsets: SEARCH_ADDRESS_OFFSETS.as_ptr(),
     search_incremental: (&raw mut p_is).cast_const(),
     search_match_lines: (&raw mut search_match_lines).cast_const(),
@@ -2574,18 +2456,7 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     search_highlight_disabled: (&raw mut no_hlsearch).cast_const(),
     completion_expression: (&raw const reovim_expression_host).cast(),
     cmdline_trigger_key: CMDLINE_TRIGGER_KEY.as_ptr(),
-    equal_program_global: (&raw mut p_ep).cast_const(),
-    find_function_global: (&raw mut p_ffu).cast_const(),
-    option_guard_indices: OPTION_GUARD_INDICES.as_ptr(),
-    option_fold_fields: OPTION_FOLD_FIELDS.as_ptr(),
     buffer_encoding: 10400, // offsetof(buf_T,b_p_fenc)
-    fileformat_global: (&raw mut p_ff).cast_const(),
-    buffer_swap_flags: (&raw mut cmdmod).cast(), // &cmdmod.cmod_flags
-    buffer_tabstop_global: (&raw mut p_ts).cast_const(),
-    variable_tabstops_global: (&raw mut p_vts).cast_const(),
-    modifiable_global: (&raw mut p_ma).cast_const(),
-    buffer_help_contexts: BUFFER_HELP_CONTEXTS.as_ptr(),
-    buffer_help_indices: BUFFER_HELP_INDICES.as_ptr(),
     command_normal_busy: (&raw mut ex_normal_busy).cast_const(),
     command_typeahead_length: ((&raw const typebuf).cast_mut()).wrapping_add(24).cast(), // &typebuf.tb_len
     command_redirect_off: &raw mut redir_off,

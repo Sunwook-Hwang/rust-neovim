@@ -17,7 +17,6 @@ mod transfer;
 mod update;
 pub(crate) mod windows;
 
-pub(crate) use commands::autocmd_context_host;
 pub(crate) use edit::reovim_diff_mark_adjust;
 pub(crate) use patch::var_runtime_host;
 pub(crate) use retired::diff_tabs;

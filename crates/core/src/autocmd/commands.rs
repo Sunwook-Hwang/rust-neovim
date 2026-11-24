@@ -1,7 +1,7 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
-    field, flag, groups, local_number, local_pattern, normalize, parse, pattern_span,
-    registration::RegistrationHost, registry, snprintf, strncmp, white,
+    field, flag, groups, local_number, local_pattern, normalize, parse, pattern_span, registry,
+    snprintf, strncmp, white,
 };
 use crate::{
     allocation::AllocationHost,
@@ -10,28 +10,9 @@ use crate::{
     garray::string_len,
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct CommandHost {
-    pub registration: *const RegistrationHost,
-    pub interrupted: *const bool,
-    pub column: *const i32,
-    pub verbose: *const i64,
-    pub highlights: [i32; 3],
-    pub contexts: [i32; 3],
-    pub next_command: usize,
-    pub context: usize,
-    pub pattern: usize,
-    pub shellslash: *mut i32,
-    pub allocation: *const AllocationHost,
-    pub parent: *const *mut Queue,
-    pub deferred: *mut *mut Queue,
-}
-unsafe fn show(h: &CommandHost, group: i32, event: i32, mut text: *const u8) {
+unsafe fn show(group: i32, event: i32, mut text: *const u8) {
     unsafe {
-        let g = &*(*h.registration).groups;
-        let r = &*g.registry;
-        let m = &*g.metadata;
-        let commands = r.commands.add(event as usize);
+        let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
         if (*commands).size == 0 {
             return;
         }
@@ -49,11 +30,10 @@ unsafe fn show(h: &CommandHost, group: i32, event: i32, mut text: *const u8) {
             let end = text.add(length as usize);
             if local_pattern(text, length) {
                 normalize(
-                    m,
                     normalized.as_mut_ptr(),
                     text,
                     length,
-                    local_number(m, text, length),
+                    local_number(text, length),
                 );
                 text = normalized.as_ptr();
                 length = string_len(text) as i32;
@@ -74,77 +54,73 @@ unsafe fn show(h: &CommandHost, group: i32, event: i32, mut text: *const u8) {
                 }
                 if (*(*ac).pattern).group != last_group {
                     last_group = (*(*ac).pattern).group;
-                    let name = groups::name(g, last_group);
-                    if *h.interrupted {
+                    let name = groups::name(last_group);
+                    if *INTERRUPTED {
                         return;
                     }
                     super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
-                    if *h.interrupted {
+                    if *INTERRUPTED {
                         return;
                     }
                     if (*(*ac).pattern).group != -1 {
                         if name.is_null() {
                             super::retired::reovim_autocmd_command_message(
                                 6,
-                                groups::deleted(g),
-                                h.highlights[0],
+                                groups::deleted(),
+                                HIGHLIGHTS[0],
                             );
                         } else {
-                            super::retired::reovim_autocmd_command_message(
-                                6,
-                                name,
-                                h.highlights[1],
-                            );
+                            super::retired::reovim_autocmd_command_message(6, name, HIGHLIGHTS[1]);
                         }
                         super::retired::reovim_autocmd_command_message(2, c"  ".as_ptr().cast(), 0);
                     }
                     super::retired::reovim_autocmd_command_message(
                         6,
-                        (*m.names.add(event as usize)).name,
-                        h.highlights[1],
+                        (*super::NAMES.add(event as usize)).name,
+                        HIGHLIGHTS[1],
                     );
                 }
                 if last_pattern != (*ac).pattern {
                     last_pattern = (*ac).pattern;
                     super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
-                    if *h.interrupted {
+                    if *INTERRUPTED {
                         return;
                     }
                     super::retired::reovim_autocmd_command_message(7, ptr::null(), 4);
                     super::retired::reovim_autocmd_command_message(8, (*(*ac).pattern).pattern, 0);
                 }
-                if *h.interrupted {
+                if *INTERRUPTED {
                     return;
                 }
-                if *h.column >= 14 {
+                if *COLUMN >= 14 {
                     super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
                 }
                 super::retired::reovim_autocmd_command_message(7, ptr::null(), 14);
-                if *h.interrupted {
+                if *INTERRUPTED {
                     return;
                 }
-                let handler = registry::reovim_autocmd_handler_string(ac, r);
+                let handler = registry::reovim_autocmd_handler_string(ac, ptr::null());
                 if !(*ac).desc.is_null() {
-                    let msg = ((*r.arrays).alloc)(101).cast::<u8>();
+                    let msg = ((*crate::autocmd::registry::ARRAYS).alloc)(101).cast::<u8>();
                     *msg.add(100) = 0;
                     if !(*ac).command.is_null() {
                         snprintf(msg, 100, c"%s [%s]".as_ptr().cast(), handler, (*ac).desc);
                     } else {
-                        super::retired::reovim_autocmd_command_message(6, handler, h.highlights[2]);
+                        super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
                         snprintf(msg, 100, c" [%s]".as_ptr().cast(), (*ac).desc);
                     }
                     super::retired::reovim_autocmd_command_message(8, msg, 0);
-                    ((*r.arrays).free)(msg.cast());
+                    ((*crate::autocmd::registry::ARRAYS).free)(msg.cast());
                 } else if !(*ac).command.is_null() {
                     super::retired::reovim_autocmd_command_message(8, handler, 0);
                 } else {
-                    super::retired::reovim_autocmd_command_message(6, handler, h.highlights[2]);
+                    super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
                 }
-                ((*r.arrays).free)(handler.cast());
-                if *h.verbose > 0 {
+                ((*crate::autocmd::registry::ARRAYS).free)(handler.cast());
+                if *VERBOSE > 0 {
                     super::retired::last_set_msg((*ac).script);
                 }
-                if *h.interrupted {
+                if *INTERRUPTED {
                     return;
                 }
             }
@@ -155,47 +131,47 @@ unsafe fn show(h: &CommandHost, group: i32, event: i32, mut text: *const u8) {
         }
     }
 }
-unsafe fn show_all(h: &CommandHost, group: i32, text: *const u8) {
+unsafe fn show_all(group: i32, text: *const u8) {
     unsafe {
-        for e in 0..(*(*(*h.registration).groups).registry).count {
-            if (*(*(*(*h.registration).groups).registry)
-                .commands
-                .add(e as usize))
-            .size
-                != 0
-            {
-                show(h, group, e, text);
+        for e in 0..crate::autocmd::registry::COUNT {
+            if (*crate::autocmd::registry::COMMANDS.add(e as usize)).size != 0 {
+                show(group, e, text);
             }
         }
     }
 }
-unsafe fn group(h: &CommandHost, arg: *mut u8, delete: bool) {
+unsafe fn group(arg: *mut u8, delete: bool) {
     unsafe {
-        let g = &*(*h.registration).groups;
-        let r = &*g.registry;
         if delete {
             if *arg == 0 {
                 super::retired::reovim_autocmd_command_message(10, ptr::null(), 0);
             } else {
-                groups::delete(g, arg, true);
+                groups::delete(arg, true);
             }
         } else if super::retired::reovim_autocmd_group_compare(arg, c"end".as_ptr().cast()) == 0 {
-            *g.current = -1;
+            *crate::autocmd::groups::CURRENT = -1;
         } else if *arg != 0 {
-            *g.current = groups::add(g, arg);
+            *crate::autocmd::groups::CURRENT = groups::add(arg);
         } else {
             super::retired::reovim_autocmd_command_message(0, ptr::null(), 0);
             super::retired::reovim_autocmd_command_message(1, ptr::null(), 0);
             let mut i = 0;
-            while i < (*r.names).set.hash.keys {
-                let name = *(*r.names).set.keys.cast::<ApiString>().add(i as usize);
-                let value = *(*r.names).values.cast::<i32>().add(i as usize);
+            while i < (*crate::autocmd::registry::NAMES).set.hash.keys {
+                let name = *(*crate::autocmd::registry::NAMES)
+                    .set
+                    .keys
+                    .cast::<ApiString>()
+                    .add(i as usize);
+                let value = *(*crate::autocmd::registry::NAMES)
+                    .values
+                    .cast::<i32>()
+                    .add(i as usize);
                 super::retired::reovim_autocmd_command_message(
                     2,
                     if value > 0 {
                         name.data
                     } else {
-                        groups::name(g, value)
+                        groups::name(value)
                     },
                     0,
                 );
@@ -207,32 +183,28 @@ unsafe fn group(h: &CommandHost, arg: *mut u8, delete: bool) {
         }
     }
 }
-unsafe fn command(h: &CommandHost, eap: *mut c_void, mut arg: *mut u8, force: i32) {
+unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
     unsafe {
-        let reg = &*h.registration;
-        let g = &*reg.groups;
-        let r = &*g.registry;
-        let m = &*g.metadata;
         let mut environment = ptr::null_mut::<u8>();
         let mut need_free = false;
         let mut once = false;
         let mut nested = false;
         let group;
         if *arg == b'|' {
-            *field::<*mut u8>(eap, h.next_command) = arg.add(1);
+            *field::<*mut u8>(eap, NEXT_COMMAND) = arg.add(1);
             arg = c"".as_ptr().cast_mut().cast();
             group = -3;
         } else {
-            group = groups::argument_group(g, &mut arg);
+            group = groups::argument_group(&mut arg);
         }
-        let mut pattern = groups::event_skip(g, arg, group != -3);
+        let mut pattern = groups::event_skip(arg, group != -3);
         if pattern.is_null() {
             return;
         }
         pattern = crate::text::reovim_text_skipwhite(pattern);
         let mut cmd;
         if *pattern == b'|' {
-            *field::<*mut u8>(eap, h.next_command) = pattern.add(1);
+            *field::<*mut u8>(eap, NEXT_COMMAND) = pattern.add(1);
             pattern = c"".as_ptr().cast_mut().cast();
             cmd = pattern;
         } else {
@@ -247,16 +219,16 @@ unsafe fn command(h: &CommandHost, eap: *mut c_void, mut arg: *mut u8, force: i3
                 cmd = cmd.add(1);
             }
             if expand {
-                let saved = if h.shellslash.is_null() {
+                let saved = if SHELLSLASH.is_null() {
                     0
                 } else {
-                    let old = *h.shellslash;
-                    *h.shellslash = 1;
+                    let old = *SHELLSLASH;
+                    *SHELLSLASH = 1;
                     old
                 };
                 environment = super::retired::expand_env_save(pattern);
-                if !h.shellslash.is_null() {
-                    *h.shellslash = saved;
+                if !SHELLSLASH.is_null() {
+                    *SHELLSLASH = saved;
                 }
                 if !environment.is_null() {
                     pattern = environment;
@@ -287,11 +259,11 @@ unsafe fn command(h: &CommandHost, eap: *mut c_void, mut arg: *mut u8, force: i3
             super::retired::reovim_autocmd_command_message(1, ptr::null(), 0);
             super::retired::reovim_autocmd_command_message(9, ptr::null(), 0);
             if *arg == b'*' || *arg == b'|' || *arg == 0 {
-                show_all(h, group, pattern);
+                show_all(group, pattern);
             } else {
-                let event = parse(m, arg, &mut arg);
-                debug_assert!(event < m.count);
-                show(h, group, event, pattern);
+                let event = parse(arg, &mut arg);
+                debug_assert!(event < super::COUNT);
+                show(group, event, pattern);
             }
         } else if *arg == b'*' || *arg == 0 || *arg == b'|' {
             if *cmd != 0 {
@@ -304,13 +276,13 @@ unsafe fn command(h: &CommandHost, eap: *mut c_void, mut arg: *mut u8, force: i3
                     cmd,
                     force != 0,
                     group,
-                    reg,
+                    ptr::null(),
                 );
             }
         } else {
             while *arg != 0 && *arg != b'|' && !white(*arg) {
-                let event = parse(m, arg, &mut arg);
-                debug_assert!(event < m.count);
+                let event = parse(arg, &mut arg);
+                debug_assert!(event < super::COUNT);
                 if super::registration::reovim_autocmd_event_modify(
                     event,
                     pattern,
@@ -319,7 +291,7 @@ unsafe fn command(h: &CommandHost, eap: *mut c_void, mut arg: *mut u8, force: i3
                     cmd,
                     force != 0,
                     group,
-                    reg,
+                    ptr::null(),
                 ) == 0
                 {
                     break;
@@ -327,17 +299,16 @@ unsafe fn command(h: &CommandHost, eap: *mut c_void, mut arg: *mut u8, force: i3
             }
         }
         if need_free {
-            ((*r.arrays).free)(cmd.cast());
+            ((*crate::autocmd::registry::ARRAYS).free)(cmd.cast());
         }
-        ((*r.arrays).free)(environment.cast());
+        ((*crate::autocmd::registry::ARRAYS).free)(environment.cast());
     }
 }
-unsafe fn context(h: &CommandHost, xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
+unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
     unsafe {
-        let g = &*(*h.registration).groups;
-        *g.include.cast_mut() = false;
+        *crate::autocmd::groups::INCLUDE.cast_mut() = false;
         let mut p = arg;
-        let mut group = groups::argument_group(g, &mut arg);
+        let mut group = groups::argument_group(&mut arg);
         if *arg == 0 && group != -3 && !white(*arg.sub(1)) {
             arg = p;
             group = -3;
@@ -351,10 +322,10 @@ unsafe fn context(h: &CommandHost, xp: *mut c_void, mut arg: *mut u8, doautocmd:
         }
         if *p == 0 {
             if group == -3 {
-                *g.include.cast_mut() = true;
+                *crate::autocmd::groups::INCLUDE.cast_mut() = true;
             }
-            *field::<i32>(xp, h.context) = h.contexts[0];
-            *field::<*mut u8>(xp, h.pattern) = arg;
+            *field::<i32>(xp, CONTEXT) = CONTEXTS[0];
+            *field::<*mut u8>(xp, PATTERN) = arg;
             return ptr::null_mut();
         }
         arg = crate::text::reovim_text_skipwhite(p);
@@ -364,45 +335,61 @@ unsafe fn context(h: &CommandHost, xp: *mut c_void, mut arg: *mut u8, doautocmd:
         if *arg != 0 {
             return arg;
         }
-        *field::<i32>(xp, h.context) = if doautocmd {
-            h.contexts[1]
-        } else {
-            h.contexts[2]
-        };
+        *field::<i32>(xp, CONTEXT) = if doautocmd { CONTEXTS[1] } else { CONTEXTS[2] };
         ptr::null_mut()
     }
 }
 macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
 /// # Safety
 /// Host and mutable Native argument/expand storage follow original command contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const CommandHost)->$ret {unsafe{($body)(&*host)}}
+#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
-export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),|h|show(h,group,event,text));
-export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),|h|show_all(h,group,text));
-export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),|h|group(h,arg,delete));
-export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),|h|command(h,eap,arg,force));
-export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,|h|context(h,xp,arg,doautocmd));
-export!(reovim_autocmd_queue_init,()->(),|h:&CommandHost|{*h.deferred=multiqueue::reovim_multiqueue_new_child(*h.parent,h.allocation);});
+export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,text));
+export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,text));
+export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(arg,delete));
+export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),||command(eap,arg,force));
+export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,||context(xp,arg,doautocmd));
+export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT,ALLOCATION);});
 
 pub(crate) unsafe fn init() {
-    unsafe { reovim_autocmd_queue_init((*crate::diff::autocmd_context_host()).command_host) }
+    unsafe { reovim_autocmd_queue_init(ptr::null()) }
 }
-export!(reovim_autocmd_queue_free,()->(),|h:&CommandHost|{multiqueue::reovim_multiqueue_free(*h.deferred,h.allocation);});
-crate::foundations::layout!(
-    reovim_autocmd_commands_layout,
-    CommandHost {
-        registration,
-        interrupted,
-        column,
-        verbose,
-        highlights,
-        contexts,
-        next_command,
-        context,
-        pattern,
-        shellslash,
-        allocation,
-        parent,
-        deferred
-    }
-);
+export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED,ALLOCATION);});
+
+// Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the
+// C initializer expression of the removed field in the retired `autocmd.c`.
+/// `&got_int`
+pub(crate) const INTERRUPTED: *const bool =
+    (&raw const crate::startup::globals_retired::got_int).cast();
+/// `&msg_col`
+pub(crate) const COLUMN: *const i32 = (&raw const crate::startup::globals_retired::msg_col).cast();
+/// `&p_verbose`
+pub(crate) const VERBOSE: *const i64 =
+    (&raw const crate::startup::globals_retired::p_verbose).cast();
+/// `{HLF_E, HLF_T, HLF_8}`
+pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
+/// `{EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING}`
+pub(crate) const CONTEXTS: [i32; 3] = [10, 2, 0];
+/// `offsetof(exarg_T, nextcmd)`
+pub(crate) const NEXT_COMMAND: usize = 32;
+/// `offsetof(expand_T, xp_context)`
+pub(crate) const CONTEXT: usize = 8;
+/// `offsetof(expand_T, xp_pattern)`
+pub(crate) const PATTERN: usize = 0;
+/// `&reovim_allocation_host`
+pub(crate) const ALLOCATION: *const AllocationHost =
+    &raw const crate::foundations::memory_retired::reovim_allocation_host;
+/// `&main_loop.events`
+pub(crate) const PARENT: *const *mut Queue =
+    (&raw const crate::startup::globals_retired::main_loop)
+        .wrapping_byte_add(crate::autocmd::retired::LOOP_EVENTS)
+        .cast();
+/// `&deferred_events`
+pub(crate) const DEFERRED: *mut *mut Queue =
+    (&raw mut crate::startup::globals_retired::deferred_events).cast();
+/// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
+#[cfg(windows)]
+pub(crate) const SHELLSLASH: *mut i32 = &raw mut crate::autocmd::retired::p_ssl;
+/// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
+#[cfg(not(windows))]
+pub(crate) const SHELLSLASH: *mut i32 = ptr::null_mut();

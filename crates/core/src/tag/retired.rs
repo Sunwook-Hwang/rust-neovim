@@ -33,7 +33,6 @@ use core::{
     ptr,
 };
 
-pub(super) use crate::autocmd::retired::reovim_autocmd_execution_host;
 pub(super) use crate::command::ex_cmds_retired::{reovim_printing_host, reovim_write_host};
 pub(super) use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_ex_setting_host};
 pub(super) use crate::completion::ex_getln_retired::reovim_command_boundary_host;

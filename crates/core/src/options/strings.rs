@@ -70,11 +70,11 @@ string_callback!(reovim_did_set_winbar,(args:*mut OptionSet)->*const u8,s,h,{let
 
 string_callback!(reovim_expand_set_encoding,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{reovim_expand_set_opt_generic(args,s.encoding_getter,count,matches,h)});
 string_callback!(reovim_expand_set_winhighlight,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{reovim_expand_set_opt_generic(args,s.highlight_getter,count,matches,h)});
-string_callback!(reovim_expand_set_eventignore,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{*h.expand_eiw.cast_mut()=(*args).variable.cast::<c_void>()!=s.event_global;reovim_expand_set_opt_generic(args,s.event_getter,count,matches,h)});
+string_callback!(reovim_expand_set_eventignore,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{*super::EXPAND_EIW.cast_mut()=(*args).variable.cast::<c_void>()!=s.event_global;reovim_expand_set_opt_generic(args,s.event_getter,count,matches,h)});
 string_callback!(reovim_expand_set_str_generic,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{let _=s;let mut length=0;let values=option_values(h,(*args).index,&mut length);reovim_expand_set_opt_string(args,values,length,count,matches,h)});
 string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,h);if index>=s.fileformat_count as i32 {ptr::null_mut()} else {(*s.fileformats.offset(index as isize)).cast_mut()}});
-string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*h.fill_char_table.add(index as usize)).name.data}});
-string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*h.list_char_table.add(index as usize)).name.data}});
+string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
+string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});
 crate::foundations::layout!(
     reovim_option_strings_layout,
     StringHost {

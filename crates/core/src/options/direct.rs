@@ -520,7 +520,7 @@ impl OptionHost {
     pub(crate) unsafe fn invalidate_blends(&self) {
         unsafe {
             crate::highlight::core::abi::reovim_hlcore_hl_invalidate_blends(
-                (*self.providers).highlight,
+                (*super::PROVIDERS).highlight,
             )
         }
     }
@@ -533,7 +533,7 @@ impl OptionHost {
                 attrs,
                 link,
                 ptr::null_mut(),
-                (*self.providers).highlight,
+                (*super::PROVIDERS).highlight,
             )
         }
     }
@@ -1905,7 +1905,7 @@ impl OptionHost {
                 xp,
                 index,
                 window,
-                &raw const reovim_autocmd_group_host,
+                core::ptr::null(),
             )
         }
     }

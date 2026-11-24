@@ -113,10 +113,7 @@ impl ReadHost {
                 return 0;
             }
             if **field::<*mut u8>(*w.current_buf, w.buffer_filetype) == 0 {
-                if reovim_autocmd_group_exists(
-                    c"filetypedetect".as_ptr().cast(),
-                    (*self.dispatch).groups,
-                ) {
+                if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
                     // Group parsing can temporarily terminate the input.
                     let mut args = *b"filetypedetect BufRead\0";
                     reovim_autocmd_do(args.as_mut_ptr(), false, ptr::null_mut(), self.dispatch);

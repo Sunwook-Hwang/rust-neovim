@@ -37,7 +37,7 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
         ] {
             *field::<i32>(window, offset) = 0;
         }
-        if load::<u32>(window, h.win_fill_eob) != u32::from(b' ') {
+        if load::<u32>(window, super::WIN_FILL_EOB) != u32::from(b' ') {
             append_float_option(h, field(window, super::WIN_FILLCHARS), b",eob: ");
         }
         append_float_option(h, field(window, super::WIN_HIGHLIGHTS), b",EndOfBuffer:");
@@ -99,7 +99,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                 f64::from(load::<i32>(*h.current_win, h.win_wcol));
             *field::<i32>(config, super::CONFIG_WINDOW) = load(*h.current_win, h.win_handle);
         } else if relative == super::RELATIVE_MOUSE {
-            let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
+            let (mut grid, mut row, mut col) = (*super::MOUSE_GRID, *h.mouse_row, *h.mouse_col);
             let mouse = crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut col, h.mouse);
             if !mouse.is_null() {
                 *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
@@ -183,7 +183,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         *field::<i32>(window, h.win_row) = row;
         *field::<i32>(window, h.win_col) = col;
         if load::<bool>(config, h.config_border) {
-            *field::<bool>(window, h.win_border_redraw) = true;
+            *field::<bool>(window, super::WIN_BORDER_REDRAW) = true;
             (h.redraw_level)(window, super::UPDATE_VALID);
         }
     }

@@ -1,28 +1,14 @@
 //! Terminal/UI/filetype triggers retain their independent reentrancy and saved-state rules.
-use super::{context::ContextHost, dispatch, field};
+use super::{dispatch, field};
 use crate::{
     event::multiqueue::{self, Event},
     value::{self, expression::evaluator::parser::SavedEvent},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-#[repr(C)]
-pub struct TriggerHost {
-    pub context: *const ContextHost,
-    pub pending: *mut i32,
-    pub starting: *const i32,
-    pub secure: *mut i32,
-    pub ui_recursive: *mut bool,
-    pub focus_recursive: *mut bool,
-    pub last_time: *mut u64,
-    pub filetype_recursive: *mut i32,
-    pub events: [i32; 7],
-    pub no_screen: i32,
-    pub filename: usize,
-}
-unsafe fn apply(h: &TriggerHost, event: i32, buf: *mut c_void) {
+unsafe fn apply(event: i32, buf: *mut c_void) {
     unsafe {
         dispatch::apply(
-            &*(*(*h.context).engine).dispatch,
+            &*crate::autocmd::engine::DISPATCH,
             event,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -32,84 +18,91 @@ unsafe fn apply(h: &TriggerHost, event: i32, buf: *mut c_void) {
         );
     }
 }
-unsafe fn current(h: &TriggerHost) -> *mut c_void {
-    unsafe {
-        *(*(*(*(*(*(*h.context).engine).execution).registration).groups).metadata).current_buffer
-    }
+unsafe fn current() -> *mut c_void {
+    unsafe { *super::CURRENT_BUFFER }
 }
 macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+ ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Host and inputs follow the canonical Native state and callback lifetime contracts.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const TriggerHost)->$ret{unsafe{let $h=&*host;$body}}
+ #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
  };
 }
-export!(reovim_autocmd_resume,(_argv:*mut *mut c_void)->(),h,{
-    apply(h,h.events[0],ptr::null_mut());
-    *h.pending=0;
+export!(reovim_autocmd_resume,(_argv:*mut *mut c_void)->(),{
+    apply(EVENTS[0],ptr::null_mut());
+    *PENDING=0;
 });
-export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),h,{
-    if suspend && *h.pending==0 {
-        *h.pending = -1;
-        apply(h,h.events[1],ptr::null_mut());
-        *h.pending=1;
-    } else if !suspend && *h.pending==1 {
-        *h.pending = -1;
-        let context=&*h.context;
-        multiqueue::reovim_multiqueue_put_event(*(*context.command_host).parent,Event{handler:Some(super::retired::vimresume_event),argv:[ptr::null_mut();10]},(*context.engine).allocation);
+export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
+    if suspend && *PENDING==0 {
+        *PENDING = -1;
+        apply(EVENTS[1],ptr::null_mut());
+        *PENDING=1;
+    } else if !suspend && *PENDING==1 {
+        *PENDING = -1;
+        multiqueue::reovim_multiqueue_put_event(*crate::autocmd::commands::PARENT,Event{handler:Some(super::retired::vimresume_event),argv:[ptr::null_mut();10]},crate::autocmd::engine::ALLOCATION);
     }
 });
-export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),h,{
-    if *h.starting==h.no_screen || *h.ui_recursive {return;}
-    *h.ui_recursive=true;
-    let context=&*h.context;
+export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
+    if *STARTING==NO_SCREEN || *UI_RECURSIVE {return;}
+    *UI_RECURSIVE=true;
     let mut saved=MaybeUninit::<SavedEvent>::uninit();
     let dict:*mut crate::value::Dict=super::retired::get_v_event(saved.as_mut_ptr().cast()).cast();
     debug_assert!(chanid<i64::MAX as u64);
-    let registry=&*(*(*(*context.engine).execution).registration).groups;
-    let values=(*(*registry.registry).expression).value;
+    let values=(*crate::autocmd::registry::EXPRESSION).value;
     value::reovim_tv_dict_add_nr(values,dict,c"chan".as_ptr().cast(),4,chanid as i64);
     value::reovim_tv_dict_set_keys_readonly(values,dict);
-    apply(h,h.events[if attached{2}else{3}],current(h));
+    apply(EVENTS[if attached{2}else{3}],current());
     super::retired::restore_v_event(dict.cast(),saved.as_mut_ptr().cast());
-    *h.ui_recursive=false;
+    *UI_RECURSIVE=false;
 });
-export!(reovim_autocmd_focus,(gained:bool)->(),h,{
-    if *h.focus_recursive {return;}
-    *h.focus_recursive=true;
-    apply(h,h.events[if gained{4}else{5}],current(h));
-    if gained && (*h.last_time).wrapping_add(2000)<super::retired::os_now() {
+export!(reovim_autocmd_focus,(gained:bool)->(),{
+    if *FOCUS_RECURSIVE {return;}
+    *FOCUS_RECURSIVE=true;
+    apply(EVENTS[if gained{4}else{5}],current());
+    if gained && (*LAST_TIME).wrapping_add(2000)<super::retired::os_now() {
         super::retired::check_timestamps(1);
-        *h.last_time=super::retired::os_now();
+        *LAST_TIME=super::retired::os_now();
     }
-    *h.focus_recursive=false;
+    *FOCUS_RECURSIVE=false;
 });
-export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,h,{
-    if *h.filetype_recursive>0 && !force {return false;}
-    let saved=*h.secure;
-    *h.secure=0;
-    *h.filetype_recursive+=1;
-    let engine=&*(*h.context).engine;
+export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
+    if *FILETYPE_RECURSIVE>0 && !force {return false;}
+    let saved=*SECURE;
+    *SECURE=0;
+    *FILETYPE_RECURSIVE+=1;
+    let engine=&*crate::autocmd::context::ENGINE;
     *field::<bool>(buf,engine.buffer[1])=true;
-    let ret=dispatch::apply(&*engine.dispatch,h.events[6],*field::<*mut u8>(buf,engine.buffer[8]),*field::<*mut u8>(buf,h.filename),force || *h.filetype_recursive==1,buf,ptr::null_mut());
-    *h.filetype_recursive-=1;
-    *h.secure=saved;
+    let ret=dispatch::apply(&*crate::autocmd::engine::DISPATCH,EVENTS[6],*field::<*mut u8>(buf,engine.buffer[8]),*field::<*mut u8>(buf,FILENAME),force || *FILETYPE_RECURSIVE==1,buf,ptr::null_mut());
+    *FILETYPE_RECURSIVE-=1;
+    *SECURE=saved;
     ret
 });
-crate::foundations::layout!(
-    reovim_autocmd_trigger_layout,
-    TriggerHost {
-        context,
-        pending,
-        starting,
-        secure,
-        ui_recursive,
-        focus_recursive,
-        last_time,
-        filetype_recursive,
-        events,
-        no_screen,
-        filename
-    }
-);
 crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
+
+// Compile-time values that replaced `TriggerHost` fields (batch 21 h2). Each doc comment is the
+// C initializer expression of the removed field in the retired `autocmd.c`.
+/// `&pending_vimresume`
+pub(crate) const PENDING: *mut i32 = &raw mut crate::autocmd::retired::pending_vimresume;
+/// `&starting`
+pub(crate) const STARTING: *const i32 =
+    (&raw const crate::startup::globals_retired::starting).cast();
+/// `&secure`
+pub(crate) const SECURE: *mut i32 = (&raw mut crate::startup::globals_retired::secure).cast();
+/// `&reovim_autocmd_ui_recursive`
+pub(crate) const UI_RECURSIVE: *mut bool =
+    &raw mut crate::autocmd::retired::reovim_autocmd_ui_recursive;
+/// `&reovim_autocmd_focus_recursive`
+pub(crate) const FOCUS_RECURSIVE: *mut bool =
+    &raw mut crate::autocmd::retired::reovim_autocmd_focus_recursive;
+/// `&reovim_autocmd_focus_last_time`
+pub(crate) const LAST_TIME: *mut u64 =
+    &raw mut crate::autocmd::retired::reovim_autocmd_focus_last_time;
+/// `&reovim_autocmd_filetype_recursive`
+pub(crate) const FILETYPE_RECURSIVE: *mut i32 =
+    &raw mut crate::autocmd::retired::reovim_autocmd_filetype_recursive;
+/// `{EVENT_VIMRESUME, EVENT_VIMSUSPEND, EVENT_UIENTER, EVENT_UILEAVE, EVENT_FOCUSGAINED, EVENT_FOCUSLOST, EVENT_FILETYPE}`
+pub(crate) const EVENTS: [i32; 7] = [136, 137, 129, 130, 66, 67, 58];
+/// `NO_SCREEN`
+pub(crate) const NO_SCREEN: i32 = 2;
+/// `offsetof(buf_T, b_fname)`
+pub(crate) const FILENAME: usize = 176;

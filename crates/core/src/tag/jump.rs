@@ -89,7 +89,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     BUFREAD_EVENT,
                     filename,
                     ptr::null_mut(),
-                    &raw const super::retired::reovim_autocmd_execution_host,
+                    core::ptr::null(),
                 )
             {
                 ret = 99;
