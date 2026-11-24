@@ -3,6 +3,7 @@ pub mod buffer;
 pub mod command;
 pub mod converter;
 pub mod dispatch;
+pub mod dispatch_retired;
 pub mod extmark;
 pub mod helpers;
 pub mod options;

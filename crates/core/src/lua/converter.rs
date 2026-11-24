@@ -8,6 +8,8 @@ use crate::value::{self, Payload, Value};
 use core::{ffi::c_void, ptr};
 
 pub type State = c_void;
+#[path = "api_wrappers_retired.rs"]
+mod api_wrappers_retired;
 #[path = "base64.rs"]
 mod base64;
 #[path = "converter_retired.rs"]
