@@ -3,13 +3,7 @@
 use crate::allocation::xstrdup;
 use core::{ffi::c_void, mem, ptr};
 
-unsafe extern "C" {
-    fn uv_dlopen(name: *const u8, lib: *mut c_void) -> i32;
-    fn uv_dlsym(lib: *mut c_void, name: *const u8, out: *mut *mut c_void) -> i32;
-    fn uv_dlerror(lib: *const c_void) -> *const u8;
-    fn uv_dlclose(lib: *mut c_void);
-    fn uv_get_total_memory() -> u64;
-}
+use crate::ffi::libuv::{uv_dlclose, uv_dlerror, uv_dlopen, uv_dlsym, uv_get_total_memory};
 
 /// # Safety
 /// Retains Neovim's `os_get_total_mem_kib` C entry point contract.

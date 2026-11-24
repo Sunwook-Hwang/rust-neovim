@@ -1,5 +1,6 @@
 //! Process enumeration, process-group termination and liveness.
 use crate::allocation::xrealloc;
+#[allow(unused_imports)]
 use core::{ffi::c_void, ptr};
 
 #[cfg(unix)]
@@ -9,30 +10,17 @@ const UV_ESRCH: i32 = -4040;
 #[cfg(not(windows))]
 const SIGTERM: i32 = 15;
 
-unsafe extern "C" {
-    fn uv_kill(pid: i32, signum: i32) -> i32;
-    #[cfg(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    fn sysctl(
-        mib: *const i32,
-        count: u32,
-        old: *mut c_void,
-        len: *mut usize,
-        new: *mut c_void,
-        new_len: usize,
-    ) -> i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn fopen(name: *const u8, mode: *const u8) -> *mut c_void;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn fscanf(file: *mut c_void, format: *const u8, ...) -> i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn fclose(file: *mut c_void) -> i32;
-}
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+use crate::ffi::libc_ext::sysctl;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::ffi::libc_ext::{fclose, fopen, fscanf};
+use crate::ffi::libuv::uv_kill;
 
 unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
     unsafe {

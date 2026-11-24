@@ -67,14 +67,10 @@ static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
 use crate::ffi::libc_ext::snprintf;
 
-unsafe extern "C" {
-    #[cfg(not(windows))]
-    fn sigemptyset(set: *mut c_void) -> i32;
-    #[cfg(not(windows))]
-    fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
-    #[cfg(windows)]
-    fn os_clear_hwnd();
-}
+#[cfg(not(windows))]
+use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
+#[cfg(windows)]
+use crate::os_win_console_retired::os_clear_hwnd;
 
 unsafe fn watcher_ptr(index: usize) -> *mut c_void {
     unsafe { (&raw mut WATCHERS).cast::<WatcherSlot>().add(index).cast() }

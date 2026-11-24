@@ -4,9 +4,7 @@ pub(crate) const SESSION_OFFSETS: [usize; 18] = [
     148, 596, 112, 420, 448, 432, 444, 10417, 8, 0, 48, 32, 56, 12, 176, 12480, 11170, 10152,
 ];
 use crate::ffi::libc_ext::fprintf;
-unsafe extern "C" {
-    fn putc(character: i32, file: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::putc;
 pub(crate) unsafe fn field<T: Copy>(object: *const c_void, index: usize) -> T {
     unsafe {
         object

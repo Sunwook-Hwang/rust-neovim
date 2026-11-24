@@ -302,4 +302,7 @@ unsafe extern "C" {
     pub(crate) fn uv_gettimeofday(tv: *mut c_void) -> i32;
     pub(crate) fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
     pub(crate) fn uv_hrtime() -> u64;
+    pub(crate) fn uv_now(loop_state: *const c_void) -> u64;
+    pub(crate) fn uv_clock_gettime(id: i32, time: *mut c_void) -> i32;
+    pub(crate) fn uv_get_total_memory() -> u64;
 }

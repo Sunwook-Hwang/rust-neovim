@@ -16,10 +16,7 @@ pub(crate) mod retired;
 mod retired_prep;
 mod trace;
 
-unsafe extern "C" {
-    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fclose(stream: *mut c_void) -> c_int;
-}
+use crate::ffi::libc_ext::{fclose, fopen};
 
 struct StackLogWriter {
     buf: [u8; 1024],

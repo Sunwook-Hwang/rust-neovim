@@ -21,11 +21,7 @@ use crate::ffi::libc_ext::close;
 
 use retired::reovim_unix_pty;
 
-unsafe extern "C" {
-    fn ptsname(fd: i32) -> *const u8;
-    fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
-    fn killpg(pid: i32, signal: i32) -> i32;
-}
+use crate::ffi::libc_ext::{ioctl, killpg, ptsname};
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_pty_proc_init(
@@ -77,9 +73,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: *mut c_void) {
             events: i16,
             revents: i16,
         }
-        unsafe extern "C" {
-            fn poll(fds: *mut PollFd, count: c_ulong, timeout: i32) -> i32;
-        }
+
         // poll flushes work pending at the PTY master before each libuv poll.
         let c = &reovim_unix_pty;
         let mut fd = PollFd {
@@ -87,7 +81,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: *mut c_void) {
             events: 1,
             revents: 0,
         };
-        while poll(&mut fd, 1, 0) < 0
+        while crate::ffi::libc_ext::poll((&raw mut fd).cast(), 1, 0) < 0
             && std::io::Error::last_os_error().raw_os_error() == Some(c.interrupted)
         {}
     }

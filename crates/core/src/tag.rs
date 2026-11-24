@@ -51,11 +51,7 @@ unsafe fn cluster_len(p: *const u8) -> i32 {
         )
     }
 }
-unsafe extern "C" {
-    fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
-    fn atoi(text: *const u8) -> i32;
-    fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
-}
+use crate::ffi::libc_ext::{atoi, strpbrk, strstr};
 #[inline]
 unsafe fn find(text: *const u8, byte: u8) -> *mut u8 {
     unsafe { crate::text_unicode::entry_vim_strchr(text, byte as i32) }

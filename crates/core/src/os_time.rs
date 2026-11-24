@@ -30,24 +30,12 @@ pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
-unsafe extern "C" {
-    fn uv_hrtime() -> u64;
-    fn uv_now(loop_state: *const c_void) -> u64;
-    fn uv_clock_gettime(id: i32, time: *mut Timespec) -> i32;
-    fn strftime(out: *mut u8, capacity: usize, format: *const u8, time: *const c_void) -> usize;
-    #[cfg(unix)]
-    fn tzset();
-    #[cfg(unix)]
-    fn time(t: *mut TimeT) -> TimeT;
-    #[cfg(unix)]
-    fn localtime_r(clock: *const TimeT, result: *mut c_void) -> *mut c_void;
-    #[cfg(unix)]
-    fn strptime(input: *const u8, fmt: *const u8, out: *mut c_void) -> *mut u8;
-    #[cfg(windows)]
-    fn _time64(t: *mut TimeT) -> TimeT;
-    #[cfg(windows)]
-    fn _localtime64(clock: *const TimeT) -> *mut c_void;
-}
+use crate::ffi::libc_ext::strftime;
+#[cfg(windows)]
+use crate::ffi::libc_ext::{_localtime64, _time64};
+#[cfg(unix)]
+use crate::ffi::libc_ext::{localtime_r, strptime, time, tzset};
+use crate::ffi::libuv::{uv_clock_gettime, uv_hrtime, uv_now};
 
 unsafe fn calendar_seconds() -> i64 {
     #[cfg(unix)]
@@ -86,7 +74,7 @@ unsafe extern "C" fn reovim_os_realtime() -> i64 {
             seconds: 0,
             nanos: 0,
         };
-        let status = uv_clock_gettime(UV_CLOCK_REALTIME, &mut now);
+        let status = uv_clock_gettime(UV_CLOCK_REALTIME, (&raw mut now).cast());
         if status != 0 {
             crate::logging::log_fmt(
                 LOGLVL_ERR,

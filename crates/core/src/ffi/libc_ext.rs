@@ -262,3 +262,45 @@ unsafe extern "C" {
     #[allow(dead_code)]
     pub(crate) fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
 }
+
+// Consolidated libc declarations moved from os_pty/os_proc/os_signal/os_time/tag/ex_session.
+#[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "C" {
+    pub(crate) fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
+    pub(crate) fn putc(character: i32, file: *mut c_void) -> i32;
+    #[cfg(not(windows))]
+    pub(crate) fn killpg(pid: i32, signal: i32) -> i32;
+    #[cfg(not(windows))]
+    pub(crate) fn poll(fds: *mut c_void, count: c_ulong, timeout: i32) -> i32;
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    pub(crate) fn sysctl(
+        mib: *const i32,
+        count: u32,
+        old: *mut c_void,
+        len: *mut usize,
+        new: *mut c_void,
+        new_len: usize,
+    ) -> i32;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(crate) fn fscanf(file: *mut c_void, format: *const u8, ...) -> i32;
+    #[cfg(not(windows))]
+    pub(crate) fn sigemptyset(set: *mut c_void) -> i32;
+    #[cfg(not(windows))]
+    pub(crate) fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn tzset();
+    #[cfg(unix)]
+    pub(crate) fn localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn strptime(input: *const u8, fmt: *const u8, out: *mut c_void) -> *mut u8;
+    #[cfg(windows)]
+    pub(crate) fn _time64(t: *mut i64) -> i64;
+    #[cfg(windows)]
+    pub(crate) fn _localtime64(clock: *const i64) -> *mut c_void;
+}

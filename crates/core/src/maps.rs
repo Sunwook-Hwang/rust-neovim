@@ -27,9 +27,7 @@ pub struct Map {
     pub values: *mut u8,
 }
 
-unsafe extern "C" {
-    fn abort() -> !;
-}
+use crate::ffi::libc_ext::abort;
 /// Copies one key or value slot. Integer and pointer slots are copied inline instead of
 /// through an out-of-line `memmove`; the full slot is read before it is written.
 #[inline(always)]
