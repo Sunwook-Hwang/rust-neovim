@@ -110,7 +110,7 @@ unsafe extern "C" {
     static mut reovim_profile_input_wait_time: u64;
     static mut reovim_profile_wait_time: u64;
 
-    fn getout(exitval: i32) -> !;
+    pub(super) fn getout(exitval: i32) -> !;
     fn uv_guess_handle(file: i32) -> i32;
     fn rstream_start(
         stream: *mut c_void,
@@ -143,11 +143,11 @@ unsafe extern "C" fn cursorhold_event(argv: *mut *mut c_void) {
     unsafe { reovim_cursorhold_event(argv, &raw const reovim_os_input_host) }
 }
 
-unsafe extern "C" fn reovim_os_stream_start(stream: *mut c_void) {
+pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
     unsafe { rstream_start(stream, input_read_cb, ptr::null_mut()) }
 }
 
-unsafe extern "C" fn reovim_os_queue_hold() {
+pub(super) unsafe fn reovim_os_queue_hold() {
     unsafe {
         let events = *(*reovim_os_input_host.state).events;
         multiqueue_put_event(
@@ -160,18 +160,11 @@ unsafe extern "C" fn reovim_os_queue_hold() {
     }
 }
 
-unsafe extern "C" fn reovim_os_is_terminal(descriptor: i32) -> bool {
+pub(super) unsafe fn reovim_os_is_terminal(descriptor: i32) -> bool {
     unsafe { uv_guess_handle(descriptor) == UV_TTY }
 }
 
-unsafe extern "C" fn reovim_os_log_wait(_events: bool) {}
-
-/// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-unsafe extern "C" fn reovim_os_translate(text: *const u8) -> *const u8 {
-    text
-}
-
-// SAFETY: `OsHost` holds immutable addresses of process-lifetime C/Rust statics and function pointers.
+// SAFETY: `OsHost` holds immutable addresses of process-lifetime C/Rust statics.
 unsafe impl Sync for OsHost {}
 
 #[unsafe(no_mangle)]
@@ -197,10 +190,7 @@ pub static reovim_os_input_host: OsHost = OsHost {
     silent: &raw const silent_mode,
     hold_triggered: &raw mut did_cursorhold,
     hold_events: [EVENT_CURSORHOLD, EVENT_CURSORHOLDI],
-    stream_start: reovim_os_stream_start,
-    queue_hold: reovim_os_queue_hold,
     breakcheck_count: &raw mut reovim_breakcheck_count,
-    is_terminal: reovim_os_is_terminal,
     current_ui: &raw mut current_ui,
     mouse_state: &raw mut MOUSE_CLICKS,
     mouse_time: &raw const p_mouset,
@@ -224,11 +214,8 @@ pub static reovim_os_input_host: OsHost = OsHost {
     rows: &raw const Rows,
     profiling: &raw const do_profiling,
     blocking_events: &raw const ch_before_blocking_events,
-    log_wait: reovim_os_log_wait,
     event_index: &raw mut EVENT_INDEX,
     event_key: [K_SPECIAL, KS_EXTRA, KE_EVENT],
-    quit: getout,
-    translate: reovim_os_translate,
     profile_input_wait: &raw mut reovim_profile_input_wait_time,
     profile_total_wait: &raw mut reovim_profile_wait_time,
 };

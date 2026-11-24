@@ -36,10 +36,7 @@ pub struct OsHost {
     pub silent: *const bool,
     pub hold_triggered: *mut bool,
     pub hold_events: [i32; 2],
-    pub stream_start: unsafe extern "C" fn(*mut c_void),
-    pub queue_hold: unsafe extern "C" fn(),
     pub breakcheck_count: *mut i32,
-    pub is_terminal: unsafe extern "C" fn(i32) -> bool,
     pub current_ui: *mut u64,
     pub mouse_state: *mut MouseClicks,
     pub mouse_time: *const i64,
@@ -53,11 +50,8 @@ pub struct OsHost {
     pub rows: *const i32,
     pub profiling: *const i32,
     pub blocking_events: *const *mut c_void,
-    pub log_wait: unsafe extern "C" fn(bool),
     pub event_index: *mut i32,
     pub event_key: [u8; 3],
-    pub quit: unsafe extern "C" fn(i32) -> !,
-    pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
     pub profile_input_wait: *mut u64,
     pub profile_total_wait: *mut u64,
 }
@@ -238,7 +232,7 @@ macro_rules! export_c {
     }
 }
 export!(reovim_input_start,()->(),h,{
-    if !*h.stream_closed {return;}*h.used_stdin=true;h.stream_initialize(h.loop_state,h.stream,0);(h.stream_start)(h.stream);
+    if !*h.stream_closed {return;}*h.used_stdin=true;h.stream_initialize(h.loop_state,h.stream,0);retired::reovim_os_stream_start(h.stream);
 });
 export!(reovim_input_stop,()->(),h,{if *h.stream_closed {return;}h.stream_stop(h.stream);h.stream_close(h.stream);});
 
@@ -249,7 +243,7 @@ export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),h,{
     let event=h.hold_events[usize::from(*(*h.state).mode & 16!=0)];h.apply_event(event);*h.hold_triggered=true;
 });
 export!(reovim_create_cursorhold_event,(events_enabled:bool)->(),h,{
-    debug_assert!(!events_enabled || (*h.state).queue_empty(*(*h.state).events));(h.queue_hold)();
+    debug_assert!(!events_enabled || (*h.state).queue_empty(*(*h.state).events));retired::reovim_os_queue_hold();
 });
 export!(reovim_reset_cursorhold_wait,(change:i32)->(),h,{*h.hold_time=0;*h.hold_changed=change;});
 export!(reovim_input_available,()->usize,h,{(*h.write).offset_from(*h.read) as usize});
@@ -258,7 +252,7 @@ export!(reovim_pending_events,(events:*mut c_void)->bool,h,{!events.is_null() &&
 export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*(*h.buffers).filled || reovim_input_available(h)!=0 || reovim_pending_events(events,h)});
 export!(reovim_input_blocking,()->bool,h,{*h.blocking});
 export!(reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(),h)==1});
-export!(reovim_os_isatty,(descriptor:i32)->bool,h,{(h.is_terminal)(descriptor)});
+export!(reovim_os_isatty,(descriptor:i32)->bool,_h,{retired::reovim_os_is_terminal(descriptor)});
 export!(reovim_os_breakcheck,()->(),h,{if *(*h.state).interrupted {return;}h.poll(h.loop_state,0);});
 unsafe fn breakcheck(h: &OsHost, threshold: i32) {
     unsafe {
@@ -317,7 +311,7 @@ export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events,h) {return 1;}
     if *h.profiling==1 && milliseconds!=0 {h.profile_start();}
     if (milliseconds== -1 || milliseconds>0) && events!= *(*h.state).events && !*h.eof {*h.blocking=true;h.process_events(*h.blocking_events);}
-    (h.log_wait)(!events.is_null());let mut remaining=milliseconds as i64;let mut before=if remaining>0 {h.clock()} else {0};
+    let mut remaining=milliseconds as i64;let mut before=if remaining>0 {h.clock()} else {0};
     while !reovim_os_input_ready(events,h) && !*h.eof {
         h.poll(h.loop_state,remaining);if remaining==0 {break;}else if remaining>0 {let now=h.clock();remaining-=now.wrapping_sub(before).wrapping_div(1_000_000) as i64;before=now;if remaining<=0 {break;}}
     }
@@ -340,7 +334,9 @@ export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,h,{
     let mut count=0;loop {*bytes.add(count)=h.event_key[*h.event_index as usize];count+=1;*h.event_index=(*h.event_index+1)%3;if *h.event_index==0 || count>=maximum as usize {break;}}count as i32
 });
 export!(reovim_read_error_exit,()->!,h,{
-    if *h.silent {(h.quit)(0);}h.preserve_exit((h.translate)(c"Nvim: Error reading input, exiting...\n".as_ptr().cast()))
+    if *h.silent {retired::getout(0);}
+    // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
+    h.preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
 });
 unsafe fn try_read(h: &OsHost, bytes: *mut u8, maximum: i32, change: i32) -> Option<i32> {
     unsafe {
