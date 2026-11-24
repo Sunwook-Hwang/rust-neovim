@@ -106,7 +106,6 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
     }
 }
 
-#[unsafe(export_name = "os_chdir")]
 pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
     unsafe {
         reovim_os_chdir(

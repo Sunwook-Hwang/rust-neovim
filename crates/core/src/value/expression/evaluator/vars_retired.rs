@@ -758,28 +758,24 @@ pub static reovim_var_runtime_host: VarRuntimeHost = VarRuntimeHost {
 
 /// # Safety
 /// Retains the GC script count bridge of the retired `eval/vars.c`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_gc_script_count() -> i32 {
     unsafe { script_items.len }
 }
 
 /// # Safety
 /// Retains the GC script table bridge of the retired `eval/vars.c`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_gc_script_table(index: i32) -> *mut HashTable {
     unsafe { ptr::addr_of_mut!((**script_item_slot(index)).dict.table) }
 }
 
 /// # Safety
 /// Retains the GC global table bridge of the retired `eval/vars.c`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_gc_global_table() -> *mut HashTable {
     unsafe { &raw mut globvardict.table }
 }
 
 /// # Safety
 /// Retains the GC vim table bridge of the retired `eval/vars.c`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_gc_vim_table() -> *mut HashTable {
     unsafe { &raw mut vimvardict.table }
 }

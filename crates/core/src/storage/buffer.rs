@@ -40,7 +40,6 @@ unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
 }
 /// # Safety
 /// Buffer may be NULL; live Native option fields obey buftype's valid-value contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32, host: *const Host) -> bool {
     unsafe {
         if b.is_null() {
@@ -63,7 +62,6 @@ pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32, host: *co
 }
 /// # Safety
 /// Buffer reference is writable; the optional buffer and Native generation counter are live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_reference(
     r: *mut Reference,
     b: *mut c_void,
@@ -82,7 +80,6 @@ pub unsafe extern "C" fn reovim_buffer_reference(
 }
 /// # Safety
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void, host: *const Host) {
     unsafe {
         let w = &*(*host).window;
@@ -92,7 +89,6 @@ pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void, host: *con
 }
 /// # Safety
 /// b owns its fixed changedtick dictionary item and b: dictionary; initialized number is read before replacement.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -117,7 +113,6 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *
 }
 /// # Safety
 /// Buffer and its memline are live; line access may invalidate an earlier cached line pointer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void, host: *const Host) -> bool {
     unsafe {
         let h = &*host;
@@ -132,7 +127,6 @@ pub(crate) unsafe fn is_empty(b: *mut c_void) -> bool {
 }
 /// # Safety
 /// Window and current buffer are live; their history uses the existing Rust setfpos implementation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_alt_position(win: *mut c_void, host: *const Host) {
     unsafe {
         let w = &*(*host).window;
@@ -142,7 +136,6 @@ pub unsafe extern "C" fn reovim_buffer_alt_position(win: *mut c_void, host: *con
 }
 /// # Safety
 /// Buffer is live and its selected fmark points to initialized Native position storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void, host: *const Host) -> i32 {
     unsafe {
         let w = &*(*host).window;
@@ -152,7 +145,6 @@ pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void, host: *const Ho
 }
 /// # Safety
 /// Arguments follow do_buffer_ext's original action/range contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_dispatch(
     action: i32,
     start: i32,
@@ -175,7 +167,6 @@ pub unsafe extern "C" fn reovim_buffer_dispatch(
 }
 /// # Safety
 /// Native title/icon allocations are owned; original pointers are deliberately retained after free.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_free_titles(host: *const Host) {
     unsafe {
         let h = &*host;
@@ -192,13 +183,11 @@ pub unsafe extern "C" fn reovim_buffer_free_titles(host: *const Host) {
 }
 /// # Safety
 /// Native top file number is initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_highest_number(host: *const Host) -> i32 {
     unsafe { *(*host).top_number - 1 }
 }
 /// # Safety
 /// Buffer/terminal channel is live; the error primitive preserves the original message.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
     b: *mut c_void,
     bang: bool,
@@ -218,7 +207,6 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
 }
 /// # Safety
 /// Current live buffer and filename obey otherfile_buf's original contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8, host: *const Host) -> bool {
     unsafe {
         let w = &*(*host).window;
@@ -227,7 +215,6 @@ pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8, host: *const Hos
 }
 /// # Safety
 /// Native title/icon strings are live; UI calls retain original icon-before-title ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_reset_title(host: *const Host) {
     unsafe {
         let h = &*host;
@@ -238,7 +225,6 @@ pub unsafe extern "C" fn reovim_buffer_reset_title(host: *const Host) {
 }
 /// # Safety
 /// Native current buffer is live and follows no_write_message's error contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write(host: *const Host) {
     unsafe { reovim_buffer_no_write(*(*(*host).window).current_buf, true, host) }
 }

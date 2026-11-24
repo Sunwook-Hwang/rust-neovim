@@ -94,7 +94,6 @@ pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8)
 }
 /// # Safety
 /// Output has two pointer slots; path is terminated. Returned names belong to Native.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_recovery_names(
     names: *mut *mut u8,
     path: *mut u8,
@@ -165,7 +164,6 @@ unsafe fn string(d: *mut Dict, key: &[u8], text: *const u8, length: i32) {
 }
 /// # Safety
 /// Name is terminated; dictionary is live for allocation and insertion services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
     unsafe {
         let fd = native::os_open(name, 0i32, 0);

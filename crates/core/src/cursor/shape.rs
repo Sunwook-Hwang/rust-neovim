@@ -326,7 +326,6 @@ shape!(reovim_cursor_get_mode_idx,()->i32,h,{
 
 /// # Safety
 /// `out` points to `capacity` writable size values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Host>(),

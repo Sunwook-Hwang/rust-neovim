@@ -61,7 +61,6 @@ pub unsafe extern "C" fn reovim_api_msgpack_rpc_get_handler_for(
 }
 /// # Safety
 /// Same name/error ABI as the public Native dispatcher.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_dispatch_native(
     name: *const u8,
     n: usize,

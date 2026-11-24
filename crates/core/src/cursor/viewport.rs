@@ -579,7 +579,6 @@ viewport!(reovim_cursor_valid,(w:*mut c_void)->i32,h,{check_moved(h,w);i32::from
 
 /// # Safety
 /// Output is writable for capacity usize values or null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viewport_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<Host>(),

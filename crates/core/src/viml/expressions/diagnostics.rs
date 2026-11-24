@@ -37,7 +37,6 @@ const TOKEN_NAMES: [&CStr; 27] = [
 ];
 /// # Safety
 /// The caller uses the shared result before the next diagnostic call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_character_string(character: i32) -> *const u8 {
     unsafe {
         let out = ptr::addr_of_mut!(CHARACTER).cast::<u8>();
@@ -60,7 +59,6 @@ pub unsafe extern "C" fn reovim_viml_character_string(character: i32) -> *const 
 /// # Safety
 /// Token payload matches its kind. Optional state and size pointers are valid.
 /// Results use one shared static buffer, overwritten by the next call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_token_string(
     state: *const State,
     token: Token,

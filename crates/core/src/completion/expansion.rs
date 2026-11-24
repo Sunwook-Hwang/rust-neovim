@@ -159,7 +159,6 @@ unsafe fn split<const WRITE: bool>(
 /// # Safety
 /// Native terminated strings and explicit argument bounds are valid (bounds may cut a cluster).
 /// Output length pointer/host are valid and total quoted output fits the original signed-int limit.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_uc_split_args(
     argument: *const u8,
     arguments: *const *const u8,
@@ -214,7 +213,6 @@ fn decimal(number: i64, storage: &mut [u8; 20]) -> &[u8] {
 /// # Safety
 /// Code is a readable Native replacement token including '<' and '>'; output has sufficient space.
 /// State, cache and host are valid. The cache retains Native allocator ownership until the caller frees it.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_uc_check_code(
     code: *const u8,

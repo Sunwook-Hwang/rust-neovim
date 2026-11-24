@@ -281,7 +281,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_ni(index: i32, host: *const Lookup
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_after_range(
     e: *mut c_void,
     host: *const LookupHost,

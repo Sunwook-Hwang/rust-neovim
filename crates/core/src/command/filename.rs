@@ -302,7 +302,6 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
 }
 /// # Safety
 /// Shared message buffer has Native IOSIZE capacity; character helpers preserve grapheme boundaries.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_append_command(cmd: *const u8, host: *const FilenameHost) {
     unsafe {
         let h = &*host;
@@ -331,7 +330,6 @@ pub unsafe extern "C" fn reovim_append_command(cmd: *const u8, host: *const File
 }
 /// # Safety
 /// src and all Exarg pointers refer to cmdline's allocation; replacement may be separately owned or borrowed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_replace_cmdline(
     e: *mut Exarg,
     src: *mut u8,
@@ -724,7 +722,6 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(
 }
 /// # Safety
 /// Exarg's argument is terminated and regex helper returns a pointer into it or NULL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_skip_grep_pattern(
     e: *mut Exarg,
     host: *const FilenameHost,
@@ -916,7 +913,6 @@ unsafe fn list_len(list: *const List) -> i32 {
 }
 /// # Safety
 /// Callback selection borrows current buffer/global option storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_callback(host: *const FilenameHost) -> *mut Callback {
     unsafe {
         let h = &*host;
@@ -929,7 +925,6 @@ pub unsafe extern "C" fn reovim_find_callback(host: *const FilenameHost) -> *mut
 }
 /// # Safety
 /// Callback invocation may reenter; original script context and textlock are restored before result processing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_call_findfunc(
     pattern: *mut u8,
     complete: i32,
@@ -1014,7 +1009,6 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
 }
 /// # Safety
 /// Pattern storage is writable through the temporary terminator and restored after callback/error processing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_findfunc_file(
     arg: *mut u8,
     len: usize,

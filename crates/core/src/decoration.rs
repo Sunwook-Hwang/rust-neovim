@@ -734,7 +734,6 @@ unsafe fn sign(h: &DecorationHost, index: u32) -> *mut SignHighlight {
 }
 /// # Safety
 /// Host points to native decoration storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_put_sh(
     item: SignHighlight,
     host: *const DecorationHost,
@@ -781,7 +780,6 @@ unsafe fn clear_lines(h: &DecorationHost, lines: *mut NativeVec<VirtLine>) {
 }
 /// # Safety
 /// Text points to a native-owned vector of native-owned chunks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_clear_virttext(
     text: *mut NativeVec<VirtChunk>,
     host: *const DecorationHost,
@@ -792,7 +790,6 @@ pub unsafe extern "C" fn reovim_clear_virttext(
 }
 /// # Safety
 /// Lines points to a native-owned vector of native-owned virtual lines.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_clear_virtlines(
     lines: *mut NativeVec<VirtLine>,
     host: *const DecorationHost,
@@ -842,7 +839,6 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
 }
 /// # Safety
 /// Decoration chains are owned by the native editor and safe to destroy now.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_free_inner(
     vt: *mut VirtText,
     first: u32,
@@ -854,7 +850,6 @@ pub unsafe extern "C" fn reovim_decor_free_inner(
 }
 /// # Safety
 /// Decoration and host belong to the active native editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration, host: *const DecorationHost) {
     unsafe {
         if !decor.ext {
@@ -889,7 +884,6 @@ pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration, host: *const
 }
 /// # Safety
 /// No decoration provider is running; host points to the native deletion lists.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_check_to_be_deleted(host: *const DecorationHost) {
     unsafe {
         let h = &*host;
@@ -902,7 +896,6 @@ pub unsafe extern "C" fn reovim_decor_check_to_be_deleted(host: *const Decoratio
 }
 /// # Safety
 /// Text vector and output pointers remain readable/writable during this call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_next_virt_text_chunk(
     text: NativeVec<VirtChunk>,
     position: *mut usize,
@@ -935,7 +928,6 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
 }
 /// # Safety
 /// Host points to live native glyph and sign storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs(host: *const DecorationHost) {
     unsafe {
         let h = &*host;
@@ -964,7 +956,6 @@ pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs(host: *const Decorati
 }
 /// # Safety
 /// Decoration references and host point to live native decoration chains.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_type_flags(
     decor: InlineDecoration,
     host: *const DecorationHost,
@@ -1015,7 +1006,6 @@ fn inline_sign(item: InlineHighlight) -> SignHighlight {
 }
 /// # Safety
 /// Inline item is a non-sign native decoration.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_sh_from_inline(
     item: InlineHighlight,
     _host: *const DecorationHost,
@@ -1052,7 +1042,6 @@ unsafe fn redraw_sign(
 }
 /// # Safety
 /// Buffer and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_sh(
     buffer: *mut c_void,
     row1: i32,
@@ -1106,7 +1095,6 @@ unsafe fn redraw(
 }
 /// # Safety
 /// Buffer, decoration and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw(
     buffer: *mut c_void,
     row1: i32,
@@ -1146,7 +1134,6 @@ unsafe fn recompute_number_width(h: &DecorationHost, buffer: *mut c_void, unplac
 }
 /// # Safety
 /// Buffer and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_may_force_numberwidth_recompute(
     buffer: *mut c_void,
     unplace: bool,
@@ -1176,7 +1163,6 @@ unsafe fn put_sign(
 }
 /// # Safety
 /// Buffer, sign and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buf_put_decor_sh(
     buffer: *mut c_void,
     sh: *mut SignHighlight,
@@ -1190,7 +1176,6 @@ pub unsafe extern "C" fn reovim_buf_put_decor_sh(
 }
 /// # Safety
 /// Buffer, decoration and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buf_put_decor(
     buffer: *mut c_void,
     decor: InlineDecoration,
@@ -1233,7 +1218,6 @@ unsafe fn remove_sign(
 }
 /// # Safety
 /// Buffer, sign and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buf_remove_decor_sh(
     buffer: *mut c_void,
     row1: i32,
@@ -1247,7 +1231,6 @@ pub unsafe extern "C" fn reovim_buf_remove_decor_sh(
 }
 /// # Safety
 /// Buffer, decoration and host belong to the active editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buf_decor_remove(
     buffer: *mut c_void,
     row1: i32,
@@ -1492,7 +1475,6 @@ unsafe fn insert_range(h: &DecorationHost, state: *mut DecorState, range: *mut D
 }
 /// # Safety
 /// State and range reference live native decoration storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_range_insert(
     state: *mut DecorState,
     range: *mut DecorRange,
@@ -1529,7 +1511,6 @@ unsafe fn add_virtual(
 }
 /// # Safety
 /// State and virtual text reference live native decorations.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_range_add_virt(
     state: *mut DecorState,
     start_row: i32,
@@ -1610,7 +1591,6 @@ unsafe fn add_sign(
 }
 /// # Safety
 /// State and sign reference live native decorations.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_range_add_sh(
     state: *mut DecorState,
     start_row: i32,
@@ -1676,7 +1656,6 @@ unsafe fn add_inline(
 }
 /// # Safety
 /// State and decoration reference native storage valid during range insertion.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_range_add_from_inline(
     state: *mut DecorState,
     start_row: i32,
@@ -1710,7 +1689,6 @@ pub unsafe extern "C" fn reovim_decor_range_add_from_inline(
 }
 /// # Safety
 /// State and window reference the native editor and its prior owned ranges.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_reset(
     window: *mut c_void,
     state: *mut DecorState,
@@ -1767,7 +1745,6 @@ unsafe fn pack_state(state: *mut DecorState) {
 }
 /// # Safety
 /// State references a native decoration range index vector.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_state_pack(
     state: *mut DecorState,
     _host: *const DecorationHost,
@@ -1824,7 +1801,6 @@ unsafe fn redraw_start(
 }
 /// # Safety
 /// Window and state reference live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_start(
     window: *mut c_void,
     top: i32,
@@ -1835,7 +1811,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_start(
 }
 /// # Safety
 /// Window and state reference live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_line(
     window: *mut c_void,
     row: i32,
@@ -1864,7 +1839,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_line(
 }
 /// # Safety
 /// State references a live native marktree iterator and range indices.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_has_more_decorations(
     state: *mut DecorState,
     row: i32,
@@ -1901,7 +1875,6 @@ unsafe fn init_draw_col(win_col: i32, hidden: bool, range: *mut DecorRange) {
 }
 /// # Safety
 /// Range references live native decoration data.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_init_draw_col(
     win_col: i32,
     hidden: bool,
@@ -1914,7 +1887,6 @@ pub unsafe extern "C" fn reovim_decor_init_draw_col(
 }
 /// # Safety
 /// State references live native range indices and slots.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_recheck_draw_col(
     win_col: i32,
     hidden: bool,
@@ -1932,7 +1904,6 @@ pub unsafe extern "C" fn reovim_decor_recheck_draw_col(
 }
 /// # Safety
 /// Buffer and host reference live native marktree and decoration data.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_find_virttext(
     buffer: *mut c_void,
     row: i32,
@@ -2158,7 +2129,6 @@ unsafe fn redraw_col(
 }
 /// # Safety
 /// Window and state reference live native editor marktree and decoration ranges.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_col_impl(
     window: *mut c_void,
     col: i32,
@@ -2172,7 +2142,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_col_impl(
 }
 /// # Safety
 /// Window and state reference live native decorations; attr is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_eol(
     window: *mut c_void,
     state: *mut DecorState,
@@ -2272,7 +2241,6 @@ unsafe fn conceal_line(
 }
 /// # Safety
 /// Window and host reference live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_conceal_line(
     window: *mut c_void,
     row: i32,
@@ -2318,7 +2286,6 @@ unsafe fn compare_signs(a: *const SignItem, b: *const SignItem) -> i32 {
 }
 /// # Safety
 /// Inputs reference live native SignItem values and their sign decorations.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_item_cmp(
     first: *const c_void,
     second: *const c_void,
@@ -2344,7 +2311,6 @@ unsafe fn find_sign(h: &DecorationHost, decor: InlineDecoration) -> *mut SignHig
 }
 /// # Safety
 /// Decoration and host reference live native sign chains.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_find_sign(
     decor: InlineDecoration,
     host: *const DecorationHost,
@@ -2353,7 +2319,6 @@ pub unsafe extern "C" fn reovim_decor_find_sign(
 }
 /// # Safety
 /// Inputs and output pointers reference live native editor sign/grid storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_signs(
     window: *mut c_void,
     buffer: *mut c_void,
@@ -2459,7 +2424,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
 }
 /// # Safety
 /// Buffer and host reference native sign counters and marktree storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buf_signcols_count_range(
     buffer: *mut c_void,
     row1: i32,
@@ -2538,7 +2502,6 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
 }
 /// # Safety
 /// Window, line vector and host reference live native decoration and fold storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_virt_lines(
     window: *mut c_void,
     start: i32,
@@ -2669,7 +2632,6 @@ unsafe fn put(
 }
 /// # Safety
 /// Buffer and host reference native extmark storage; positions follow native line/column contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
     buffer: *mut c_void,
     namespace: i32,
@@ -2733,7 +2695,6 @@ pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
 }
 /// # Safety
 /// Caller has provided enough native dictionary capacity; arena and decorations remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
     dict: *mut ApiDict,
     decor: InlineDecoration,
@@ -2931,7 +2892,6 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_providerhost(
     out: *mut usize,
     capacity: usize,
@@ -2968,7 +2928,6 @@ pub unsafe extern "C" fn reovim_render_layout_providerhost(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_decorationhost(
     out: *mut usize,
     capacity: usize,

@@ -237,7 +237,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Saved window is checked for validity before use after autocommands.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_back_window(
     saved: *mut c_void,
     host: *const NavigationHost,
@@ -255,7 +254,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_back_window(
 }
 /// # Safety
 /// Preview state and Native service callback remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_prepare_preview(host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -392,7 +390,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg, host: *const Navig
 }
 /// # Safety
 /// Argument/cmdline pointers follow Native tab command contracts; tab state is live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(
     e: *mut Exarg,
     host: *const NavigationHost,

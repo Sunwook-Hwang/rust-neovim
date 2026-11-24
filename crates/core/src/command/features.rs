@@ -179,7 +179,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg, host: *const F
 }
 /// # Safety
 /// Name is a Native command name with at least two readable bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tag_command(
     e: *mut Exarg,
     name: *const u8,

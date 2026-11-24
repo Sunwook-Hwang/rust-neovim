@@ -1725,7 +1725,6 @@ export!(reovim_api_buffer_legacy_set_line,legacy_set,(id:i32,index:i64,line:Stri
 export!(reovim_api_buffer_legacy_del_line,legacy_del,(id:i32,index:i64,arena:*mut Arena,e:*mut Error)->());
 /// # Safety
 /// Actual Native update service buffers, arrays, Lua state and arena must be live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_api_buffer_collect_native(
     b: *mut c_void,
     n: usize,

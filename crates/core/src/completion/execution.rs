@@ -60,7 +60,6 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command, h: &ExecutionHost) -> Expan
 }
 /// # Safety
 /// Native parser/command storage and services follow do_ucmd's original lifetime contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_ucmd(
     eap: *mut c_void,
     preview: bool,

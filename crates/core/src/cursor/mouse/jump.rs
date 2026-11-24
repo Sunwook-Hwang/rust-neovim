@@ -58,7 +58,6 @@ pub(super) unsafe fn advance(v: &ViewportHost, w: *mut c_void, col: i32) -> i32 
 }
 /// # Safety
 /// Mouse/editor globals are live and Native service callbacks preserve the editor reentry contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_jump_to_mouse(
     mut flags: i32,
     inclusive: *mut bool,
@@ -351,7 +350,6 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
 
 /// # Safety
 /// `out` points to `capacity` writable size values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mouse_jump_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Host>(),

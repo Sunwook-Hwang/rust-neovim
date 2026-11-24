@@ -1816,25 +1816,21 @@ unsafe fn text_width(p: *const u8) -> usize {
 }
 /// # Safety
 /// Name is borrowed and namespaces are exclusively owned by the editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_create_namespace_native(name: String) -> i64 {
     unsafe { create_namespace(name) }
 }
 /// # Safety
 /// Called within the editor's namespace lifecycle.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_create_anonymous_namespace_native() -> i32 {
     unsafe { create_namespace(helpers::empty_string()) as i32 }
 }
 /// # Safety
 /// Namespace metadata and fallback string are borrowed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_describe_ns_native(ns: i32, unknown: *const u8) -> *const u8 {
     unsafe { describe(ns, unknown) }
 }
 /// # Safety
 /// Virtual text and arena obey Native decoration ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_virt_text_to_array_native(
     vt: NativeVec<VirtChunk>,
     hl_name: bool,

@@ -179,7 +179,6 @@ unsafe fn write_once(fd: i32, buf: *const u8, len: usize) -> isize {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_fileio_read_eintr(
     fd: i32,
     buf: *mut u8,
@@ -214,7 +213,6 @@ pub(crate) unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_fileio_write_eintr(
     fd: i32,
     buf: *const u8,
@@ -315,7 +313,6 @@ pub(super) unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mu
     }
 }
 
-#[unsafe(export_name = "os_open_stdin_fd")]
 pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
     unsafe {
         reovim_os_open_stdin_fd(
@@ -372,7 +369,6 @@ pub(crate) unsafe fn reovim_os_set_cloexec(
     }
 }
 
-#[unsafe(export_name = "os_set_cloexec")]
 pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
     unsafe { reovim_os_set_cloexec(fd, 1, 2, 1, errno_ptr()) }
 }
@@ -468,7 +464,6 @@ pub(super) unsafe fn reovim_os_write(
     }
 }
 
-#[unsafe(export_name = "os_write")]
 pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocking: bool) -> isize {
     unsafe { reovim_os_write(fd, buf, len, nonblocking, errno_ptr()) }
 }

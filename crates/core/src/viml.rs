@@ -99,7 +99,6 @@ pub(crate) unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>, h: &H
 }
 /// # Safety
 /// Cookie points to the caller's live cursor into an array of ParserLine records.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_simple_line(cookie: *mut c_void, line: *mut Line) {
     unsafe {
         let cursor = cookie.cast::<*const Line>();
@@ -109,7 +108,6 @@ pub unsafe extern "C" fn reovim_viml_simple_line(cookie: *mut c_void, line: *mut
 }
 /// # Safety
 /// Reader is initialized; getter may update shared state, so fields are read after it returns.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_reader_line(
     reader: *mut Reader,
     output: *mut Line,
@@ -144,7 +142,6 @@ pub unsafe extern "C" fn reovim_viml_reader_line(
 }
 /// # Safety
 /// Position is on the final buffered line, or at its successor before obtaining a new line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_remaining_line(
     state: *mut State,
     output: *mut Line,
@@ -170,7 +167,6 @@ pub unsafe extern "C" fn reovim_viml_remaining_line(
 }
 /// # Safety
 /// Owns buffered allocated lines and the vector allocations established during parsing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -188,7 +184,6 @@ pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State, host: *const Hos
 }
 /// # Safety
 /// Initializes in place because inline vector pointers refer into the output state itself.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_init(
     state: *mut State,
     get_line: unsafe extern "C" fn(*mut c_void, *mut Line),
@@ -207,7 +202,6 @@ pub unsafe extern "C" fn reovim_viml_init(
 }
 /// # Safety
 /// State position and byte increment follow the Native parser advance contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize, host: *const Host) {
     unsafe {
         ((*host).check)((*state).position.line == (*state).reader.lines.size.wrapping_sub(1));
@@ -227,7 +221,6 @@ pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize, h
 }
 /// # Safety
 /// Highlight ranges arrive in the original non-overlapping parser order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_highlight(
     state: *mut State,
     start: Position,

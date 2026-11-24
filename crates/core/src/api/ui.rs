@@ -1556,7 +1556,6 @@ event!(remote_ui_error_exit,c"error_exit",(status:i64=>integer(status)));
 
 /// # Safety
 /// `out` has capacity entries;NULL is allowed only for zero capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_ui_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         mem::size_of::<RemoteUi>(),

@@ -122,7 +122,6 @@ unsafe fn error_line(b: *mut c_void, n: i32, h: &Host) -> *mut u8 {
 }
 /// # Safety
 /// Buffer and host fields are live; cached text may be invalidated by the original flush/read sequence.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
     b: *mut c_void,
     n: i32,
@@ -209,7 +208,6 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
 }
 /// # Safety
 /// b is a live buffer; the returned cached line is checked before reading its length.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_get_length(
     b: *mut c_void,
     n: i32,
@@ -229,7 +227,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_length(
 }
 /// # Safety
 /// b is live; input text is terminated and len follows Native's -1 or nonnegative prefix contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_deleted_len(
     b: *mut c_void,
     text: *mut u8,
@@ -275,7 +272,6 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
 }
 /// # Safety
 /// Counter outputs are writable/disjoint and the buffer owns deleted-length counters.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_flush_deleted(
     b: *mut c_void,
     points: *mut usize,
@@ -295,7 +291,6 @@ pub unsafe extern "C" fn reovim_ml_flush_deleted(
 }
 /// # Safety
 /// Tree stack and Native maps share live ownership; failed insertion/deletion restores original counts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_find(
     b: *mut c_void,
     n: i32,
@@ -440,7 +435,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
 }
 /// # Safety
 /// The stack is owned by the buffer; reallocation preserves the Native growth increment.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_add_stack(b: *mut c_void, host: *const Host) -> i32 {
     unsafe {
         let h = &*host;
@@ -461,7 +455,6 @@ pub unsafe extern "C" fn reovim_ml_add_stack(b: *mut c_void, host: *const Host) 
 }
 /// # Safety
 /// Every active stack entry points to the Native pointer tree and its selected branch.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -488,7 +481,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32, ho
 }
 /// # Safety
 /// Dirty cached text ownership, noalloc and recursion follow Native's original flush contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -575,7 +567,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
 }
 /// # Safety
 /// The page count fits the Native unsigned block size; the allocated block remains locked.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_new_data(
     m: *mut MemFile,
     negative: bool,
@@ -598,7 +589,6 @@ pub unsafe extern "C" fn reovim_ml_new_data(
 }
 /// # Safety
 /// Native page size can hold the pointer header; the new block remains locked.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_new_pointer(m: *mut MemFile, host: *const Host) -> *mut Block {
     unsafe {
         let block = memfile::reovim_mf_new(m, false, 1, (*host).memfile);
@@ -612,7 +602,6 @@ pub unsafe extern "C" fn reovim_ml_new_pointer(m: *mut MemFile, host: *const Hos
 }
 /// # Safety
 /// Replacement ownership/copy/noalloc and change callback ordering match Native.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_replace(
     b: *mut c_void,
     n: i32,
@@ -657,7 +646,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
 }
 /// # Safety
 /// Current buffer marking cannot switch buffers, as in Native global command traversal.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -679,7 +667,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32, host: *const Host) {
 }
 /// # Safety
 /// Current-buffer mark scanning follows the Native lowest-marked and block traversal contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_first_marked(host: *const Host) -> i32 {
     unsafe {
         let h = &*host;
@@ -713,7 +700,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked(host: *const Host) -> i32
 }
 /// # Safety
 /// Mark scanning operates only on the current live buffer and clears original mark bits.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_clear_marked(host: *const Host) {
     unsafe {
         let h = &*host;
@@ -847,7 +833,6 @@ pub struct ZeroBlock {
 }
 /// # Safety
 /// Output has four writable bytes and may be unaligned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_long_to_bytes(n: i64, s: *mut u8) {
     unsafe {
         ptr::copy_nonoverlapping((n as u32).to_le_bytes().as_ptr(), s, 4);
@@ -855,19 +840,16 @@ pub unsafe extern "C" fn reovim_ml_long_to_bytes(n: i64, s: *mut u8) {
 }
 /// # Safety
 /// Input has four readable bytes and may be unaligned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_bytes_to_long(s: *const u8) -> i64 {
     unsafe { i64::from(u32::from_le_bytes(ptr::read_unaligned(s.cast::<[u8; 4]>()))) }
 }
 /// # Safety
 /// ZeroBlock is the exact Native swap-header layout with initialized discriminator bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_check_id(z: *const ZeroBlock) -> bool {
     unsafe { (*z).id == *b"b0" }
 }
 /// # Safety
 /// Only initialized bounded byte arrays of the disk header are inspected.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_check_strings(z: *const ZeroBlock) -> bool {
     unsafe {
         (*z).version.contains(&0)
@@ -878,7 +860,6 @@ pub unsafe extern "C" fn reovim_ml_check_strings(z: *const ZeroBlock) -> bool {
 }
 /// # Safety
 /// Initialized magic fields use the Native ABI; signed short conversion preserves the format.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_magic_wrong(z: *const ZeroBlock) -> i32 {
     unsafe {
         i32::from(
@@ -891,13 +872,11 @@ pub unsafe extern "C" fn reovim_ml_magic_wrong(z: *const ZeroBlock) -> i32 {
 }
 /// # Safety
 /// Native current buffer is live and line numbers follow ml_get's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_get(n: i32, host: *const Host) -> *mut u8 {
     unsafe { reovim_ml_get_impl(*(*host).current, n, false, host) }
 }
 /// # Safety
 /// Buffer and requested line obey ml_get_buf's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_get_buf(
     b: *mut c_void,
     n: i32,
@@ -907,7 +886,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_buf(
 }
 /// # Safety
 /// The mutable line's lifetime ends at the same flush boundary as Native.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_get_mut(
     b: *mut c_void,
     n: i32,
@@ -917,25 +895,21 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_mut(
 }
 /// # Safety
 /// Current buffer is live and line number follows ml_get_len's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_length(n: i32, host: *const Host) -> i32 {
     unsafe { reovim_ml_get_length(*(*host).current, n, host) }
 }
 /// # Safety
 /// Current buffer is live and cached-line flags are initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_allocated(host: *const Host) -> i32 {
     unsafe { (*lines(*(*host).current, &*host)).flags & 2 }
 }
 /// # Safety
 /// Current buffer and deleted text obey the Native length-count contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ml_current_deleted(text: *mut u8, len: isize, host: *const Host) {
     unsafe { reovim_ml_deleted_len(*(*host).current, text, len, host) }
 }
 /// # Safety
 /// Replacement text may be NULL; otherwise it is terminated and follows Native ownership rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_replace_buf(
     b: *mut c_void,
     n: i32,
@@ -955,7 +929,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_buf(
 }
 /// # Safety
 /// Current buffer and text ownership obey ml_replace's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_replace_current(
     n: i32,
     text: *mut u8,
@@ -966,7 +939,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current(
 }
 /// # Safety
 /// Current buffer and text length/ownership obey ml_replace_len's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
     n: i32,
     text: *mut u8,
@@ -996,7 +968,6 @@ crate::foundations::layout!(
 );
 /// # Safety
 /// Buffer tree/cache ownership and append flags obey Native; input text survives block allocation/flush.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
     b: *mut c_void,
     n: i32,
@@ -1325,7 +1296,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
 }
 /// # Safety
 /// Delete follows Native block-tree collapse, cached-count and single-line replacement contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
     b: *mut c_void,
     n: i32,
@@ -1455,7 +1425,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
 }
 /// # Safety
 /// Chunk arrays and four Native cache slots belong to the buffer subsystem; traversal preserves cache invalidation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
     b: *mut c_void,
     line: i32,
@@ -1671,7 +1640,6 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
 }
 /// # Safety
 /// off is writable when searching by byte offset; fileformat and option fields use Native layouts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
     b: *mut c_void,
     n: i32,
@@ -1798,7 +1766,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
 use crate::value::mbyte::retired::reovim_mbyte_host;
 /// # Safety
 /// Position references a live current-buffer line and valid byte column.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_position(
     p: *const crate::value::mbyte::Position,
     h: *const Host,
@@ -1807,7 +1774,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_position(
 }
 /// # Safety
 /// Position references a live current buffer; the column obeys Native length arithmetic.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_position_length(
     p: *const crate::value::mbyte::Position,
     h: *const Host,
@@ -1816,7 +1782,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_length(
 }
 /// # Safety
 /// Position references a live line or the Native MAXCOL sentinel.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_position_char(
     p: *const crate::value::mbyte::Position,
     h: *const Host,
@@ -1831,7 +1796,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_char(
 }
 /// # Safety
 /// Buffer, input text and host callbacks obey the append controller's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_append_flush(
     b: *mut c_void,
     n: i32,
@@ -1854,7 +1818,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_flush(
 }
 /// # Safety
 /// Current-buffer globals remain live through open/flush callbacks; input survives those callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_append_current(
     n: i32,
     text: *mut u8,
@@ -1872,7 +1835,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_current(
 }
 /// # Safety
 /// Buffer and text obey the append controller's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
     b: *mut c_void,
     n: i32,
@@ -1890,7 +1852,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
 }
 /// # Safety
 /// Current buffer and line number obey Native delete flags and cache ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_delete_current(
     n: i32,
     flags: i32,
@@ -1907,7 +1868,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_current(
 }
 /// # Safety
 /// Buffer and flags obey Native delete ownership; flush may update buffer cache fields.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_delete_buffer(
     b: *mut c_void,
     n: i32,
@@ -1921,7 +1881,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_buffer(
 }
 /// # Safety
 /// Writable position and current buffer obey Native byte-column and cluster contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_increment(
     p: *mut crate::value::mbyte::Position,
     host: *const Host,
@@ -1947,7 +1906,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(
 }
 /// # Safety
 /// Writable position and buffer obey increment's cluster ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_increment_skip(
     p: *mut crate::value::mbyte::Position,
     h: *const Host,
@@ -1963,7 +1921,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment_skip(
 }
 /// # Safety
 /// Writable position and current buffer obey Native column/sentinel contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_decrement(
     p: *mut crate::value::mbyte::Position,
     h: *const Host,
@@ -1995,7 +1952,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement(
 }
 /// # Safety
 /// Writable position and current buffer obey decrement's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_decrement_skip(
     p: *mut crate::value::mbyte::Position,
     h: *const Host,

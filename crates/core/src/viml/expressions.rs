@@ -147,7 +147,6 @@ pub(crate) unsafe fn reovim_viml_free_ast(mut ast: Ast) {
 }
 /// # Safety
 /// Position is an initialized Native value; columns use unsigned wrapping arithmetic.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_shift_position(position: Position, shift: usize) -> Position {
     Position {
         line: position.line,
@@ -156,7 +155,6 @@ pub unsafe extern "C" fn reovim_viml_shift_position(position: Position, shift: u
 }
 /// # Safety
 /// Position is an initialized Native value.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_recolumn(position: Position, column: usize) -> Position {
     Position {
         line: position.line,
@@ -165,7 +163,6 @@ pub unsafe extern "C" fn reovim_viml_recolumn(position: Position, column: usize)
 }
 /// # Safety
 /// Start points into a parser reader line; error text retains its original borrowed lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_set_error(
     state: *const State,
     error: *mut Error,
@@ -258,19 +255,16 @@ const NODE_PROPERTIES: [(i32, i32); 39] = [
 
 /// # Safety
 /// Kind is one of the original ExprASTNodeType values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_node_level(kind: i32) -> i32 {
     NODE_PROPERTIES[kind as usize].0
 }
 /// # Safety
 /// Kind is one of the original ExprASTNodeType values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_node_associativity(kind: i32) -> i32 {
     NODE_PROPERTIES[kind as usize].1
 }
 /// # Safety
 /// Parse type is an initialized original enum value.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viml_assignment_parse(kind: i32) -> bool {
     matches!(kind, 2 | 3)
 }

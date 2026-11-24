@@ -182,7 +182,6 @@ fn white(c: u8) -> bool {
 }
 /// # Safety
 /// Subject is writable and terminated; language result remains borrowed inside it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_help_language(arg: *mut u8) -> *mut u8 {
     unsafe {
         let len = string_len(arg);
@@ -200,7 +199,6 @@ pub unsafe extern "C" fn reovim_help_language(arg: *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// offset identifies a position inside the already matched terminated subject.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_help_heuristic(
     subject: *const u8,
     mut offset: i32,
@@ -240,7 +238,6 @@ pub unsafe extern "C" fn reovim_help_heuristic(
 }
 /// # Safety
 /// Each sort item points to a tag followed by a second terminated heuristic string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_help_compare(a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
         unsafe extern "C" {
@@ -254,7 +251,6 @@ pub unsafe extern "C" fn reovim_help_compare(a: *const c_void, b: *const c_void)
 }
 /// # Safety
 /// Returned match array follows Native ownership; Lua errors retain original cleanup order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_help_find_tags(
     arg: *const u8,
     count: *mut i32,
@@ -299,7 +295,6 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
 }
 /// # Safety
 /// Match entries and helplang are terminated; Native sequential trimming order is retained.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_help_cleanup(
     count: i32,
     files: *mut *mut u8,
@@ -355,7 +350,6 @@ pub unsafe extern "C" fn reovim_help_cleanup(
 }
 /// # Safety
 /// Current option/buffer globals are refreshed after each option callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost) {
     unsafe {
         let h = &*host;
@@ -384,7 +378,6 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost
 }
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHost) {
     unsafe {
         let mut error = ApiError {
@@ -401,7 +394,6 @@ pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHo
 }
 /// # Safety
 /// Help windows belong to the current tab and follow Native close reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg, host: *const HelpHost) {
     unsafe {
         let h = &*host;
@@ -417,7 +409,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Borrowed arguments and tag allocations retain Native ownership across window callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpHost) {
     unsafe {
         let h = &*host;
@@ -611,7 +602,6 @@ unsafe fn concatenate(out: *mut u8, parts: &[*const u8]) {
 }
 /// # Safety
 /// Directory paths, wildcard arrays and streams follow Native tag generation ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_helptags_one(
     dir: *mut u8,
     extension: *const u8,
@@ -800,7 +790,6 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
 }
 /// # Safety
 /// Wildcard expansion and language array allocations remain owned until all tags are generated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_helptags_directory(
     dir: *mut u8,
     add: bool,
@@ -889,7 +878,6 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(
 }
 /// # Safety
 /// Cookie points to the add-help-tags boolean; the Native host remains static and live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_helptags_callback(
     count: i32,
     files: *mut *mut u8,
@@ -909,7 +897,6 @@ pub unsafe extern "C-unwind" fn reovim_helptags_callback(
 }
 /// # Safety
 /// Exarg argument storage is mutable and expansion results are Native allocated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg, host: *const HelpHost) {
     unsafe {
         let h = &*host;

@@ -24,7 +24,6 @@ unsafe extern "C" {
 
 /// # Safety
 /// The three pointers refer to the native main loop, its events field and the resize queue slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_init(
     main_loop: *mut c_void,
     events: *const *mut c_void,
@@ -46,7 +45,6 @@ pub unsafe extern "C" fn reovim_event_init(
 
 /// # Safety
 /// The caller owns the main loop and passes its current event queue, possibly null during startup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_teardown(
     main_loop: *mut c_void,
     events: *mut c_void,
@@ -72,7 +70,6 @@ pub unsafe extern "C" fn reovim_event_teardown(
 
 /// # Safety
 /// Called during process exit with valid native event and platform terminal services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_os_exit(
     mut status: i32,
     teardown: unsafe extern "C" fn() -> bool,

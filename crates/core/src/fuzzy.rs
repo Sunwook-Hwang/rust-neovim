@@ -142,7 +142,6 @@ fn maximum(a: f64, b: f64) -> f64 {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_has_match(
     needle: *const u8,
     haystack: *const u8,
@@ -182,7 +181,6 @@ pub unsafe extern "C" fn reovim_has_match(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_compute_bonus_codepoint(
     previous: i32,
     character: i32,
@@ -222,7 +220,6 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_setup_match_struct(
     state: *mut MatchState,
     needle: *const u8,
@@ -299,7 +296,6 @@ fn match_row<const FIRST: bool, I: Iterator<Item = (f64, f64)>>(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_row(
     state: *const MatchState,
     row: i32,
@@ -359,7 +355,6 @@ pub unsafe extern "C" fn reovim_match_row(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_positions(
     needle: *const u8,
     haystack: *const u8,
@@ -454,7 +449,6 @@ unsafe fn match_rows<const POSITIONS: bool>(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match(
     text: *mut u8,
     pattern: *const u8,
@@ -554,7 +548,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_str(
     text: *mut u8,
     pattern: *const u8,
@@ -601,7 +594,6 @@ unsafe fn sort_strings<const FUNCTIONS: bool>(matches: *mut StringMatch, count: 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_str_compare(
     left: *const c_void,
     right: *const c_void,
@@ -615,7 +607,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_compare(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_func_compare(
     left: *const c_void,
     right: *const c_void,
@@ -629,7 +620,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_func_compare(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_str_sort(
     matches: *mut StringMatch,
     count: i32,
@@ -643,7 +633,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_sort(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_func_sort(
     matches: *mut StringMatch,
     count: i32,
@@ -657,7 +646,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_func_sort(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
     fuzzy: *mut StringMatch,
     matches: *mut *mut *mut u8,
@@ -684,7 +672,6 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
     text: *mut u8,
     pattern: *const u8,
@@ -758,7 +745,6 @@ unsafe fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Ordering {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_item_compare(
     left: *const c_void,
     right: *const c_void,
@@ -775,7 +761,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_item_compare(
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzmatch_str_free(
     matches: *mut StringMatch,
     count: i32,
@@ -796,7 +781,6 @@ pub unsafe extern "C" fn reovim_fuzmatch_str_free(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
     text: *mut *mut u8,
     pattern: *mut u8,
@@ -842,7 +826,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
     buffer: *mut c_void,
     position: *mut crate::value::mbyte::Position,
@@ -940,7 +923,6 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
     list: *mut crate::value::List,
     pattern: *mut u8,
@@ -1101,7 +1083,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_fuzzymatch(
     arguments: *const crate::value::Value,
     result: *mut crate::value::Value,
@@ -1207,7 +1188,6 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_matchfuzzy(
     arguments: *mut crate::value::Value,
     result: *mut crate::value::Value,
@@ -1221,7 +1201,6 @@ pub unsafe extern "C" fn reovim_f_matchfuzzy(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_matchfuzzypos(
     arguments: *mut crate::value::Value,
     result: *mut crate::value::Value,

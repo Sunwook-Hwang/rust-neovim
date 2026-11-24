@@ -90,7 +90,6 @@ pub unsafe extern "C" fn reovim_cmd_checkforcmd(
 }
 /// # Safety
 /// Command and output index are valid; host provides Native command IDs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_one_letter(
     p: *const u8,
     index: *mut i32,
@@ -213,7 +212,6 @@ pub unsafe extern "C" fn reovim_cmd_getargcmd(
 }
 /// # Safety
 /// Command fields and host offsets follow the Native Ex argument layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void, host: *const ArgumentHost) {
     unsafe {
         let h = &*host;
@@ -229,7 +227,6 @@ pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void, host: *const Argum
 }
 /// # Safety
 /// Native command IDs and writable argument slot are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_parse_bang(
     e: *const c_void,
     pp: *mut *mut u8,
@@ -248,7 +245,6 @@ pub unsafe extern "C" fn reovim_cmd_parse_bang(
 }
 /// # Safety
 /// Register callbacks preserve ownership of the duplicated expression string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(
     e: *mut c_void,
     host: *const ArgumentHost,

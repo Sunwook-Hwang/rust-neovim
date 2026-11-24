@@ -463,11 +463,9 @@ pub(crate) mod retired {
     pub unsafe extern "C" fn alist_name(aep: *const Entry) -> *mut u8 {
         unsafe { reovim_arglist_name(aep, state_host()) }
     }
-    #[unsafe(export_name = "get_arglist_name")]
     pub unsafe extern "C" fn get_arglist_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
         unsafe { reovim_arglist_get_name(idx, state_host()) }
     }
-    #[unsafe(export_name = "get_arglist_exp")]
     pub unsafe extern "C-unwind" fn get_arglist_exp(
         str_: *mut u8,
         fcountp: *mut i32,
@@ -480,7 +478,6 @@ pub(crate) mod retired {
     pub unsafe extern "C-unwind" fn set_arglist(str_: *mut u8) {
         unsafe { edit::reovim_arglist_replace(str_, state_host()) }
     }
-    #[unsafe(export_name = "editing_arg_idx")]
     pub unsafe extern "C" fn editing_arg_idx(win: *mut c_void) -> bool {
         unsafe { index::reovim_arglist_editing_index(win, state_host()) }
     }
@@ -536,7 +533,6 @@ pub(crate) mod retired {
     pub unsafe extern "C-unwind" fn ex_all(eap: *mut Exarg) {
         unsafe { all::reovim_arglist_ex_all(eap, all_host()) }
     }
-    #[unsafe(export_name = "arg_all")]
     pub unsafe extern "C" fn arg_all() -> *mut u8 {
         unsafe { query::reovim_arglist_all(state_host()) }
     }

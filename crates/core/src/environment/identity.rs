@@ -16,7 +16,6 @@ pub(crate) extern "C" fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
 }
 
-#[unsafe(export_name = "os_hint_priority")]
 pub extern "C" fn os_hint_priority() {
     #[cfg(target_vendor = "apple")]
     unsafe {

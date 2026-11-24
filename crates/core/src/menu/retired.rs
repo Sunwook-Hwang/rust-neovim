@@ -328,7 +328,6 @@ pub unsafe extern "C" fn menu_get(path_name: *mut u8, modes: i32, list: *mut Lis
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_context_in_menu_cmd(
     xp: *mut c_void,
     cmd: *const u8,
@@ -350,7 +349,6 @@ pub unsafe extern "C" fn set_context_in_menu_cmd(
 ///
 /// # Safety
 /// Called from the single editor thread by ExpandGeneric().
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_menu_completion(idx, true, &raw mut name_cursor) }
 }
@@ -358,7 +356,6 @@ pub unsafe extern "C" fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
 ///
 /// # Safety
 /// Called from the single editor thread by ExpandGeneric().
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_menu_completion(idx, false, &raw mut names_cursor) }
 }
@@ -379,7 +376,6 @@ pub unsafe extern "C" fn get_menu_cmd_modes(
 ///
 /// # Safety
 /// `name` is a NUL-terminated menu name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn menu_is_menubar(name: *const u8) -> bool {
     unsafe { super::reovim_menu_is_menubar(name) }
 }
@@ -387,7 +383,6 @@ pub unsafe extern "C" fn menu_is_menubar(name: *const u8) -> bool {
 ///
 /// # Safety
 /// `name` is a NUL-terminated menu name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn menu_is_popup(name: *const u8) -> bool {
     unsafe { super::reovim_menu_is_popup(name) }
 }
@@ -395,7 +390,6 @@ pub unsafe extern "C" fn menu_is_popup(name: *const u8) -> bool {
 ///
 /// # Safety
 /// `name` is a NUL-terminated menu name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn menu_is_toolbar(name: *const u8) -> bool {
     unsafe { super::reovim_menu_is_toolbar(name) }
 }
@@ -403,7 +397,6 @@ pub unsafe extern "C" fn menu_is_toolbar(name: *const u8) -> bool {
 ///
 /// # Safety
 /// `name` is a NUL-terminated menu name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn menu_is_separator(name: *const u8) -> bool {
     unsafe { super::reovim_menu_is_separator(name) }
 }
@@ -411,7 +404,6 @@ pub unsafe extern "C" fn menu_is_separator(name: *const u8) -> bool {
 ///
 /// # Safety
 /// Reads editor globals on the editor thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
     unsafe {
         reovim_get_menu_mode_flag(
@@ -426,7 +418,6 @@ pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn show_popupmenu() {
     unsafe {
         reovim_show_popupmenu(
@@ -441,7 +432,6 @@ pub unsafe extern "C" fn show_popupmenu() {
 ///
 /// # Safety
 /// Arguments follow the C contract (`eap` may be NULL).
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_idx: i32) {
     let mut saved = core::mem::MaybeUninit::<SaveState>::uninit();
     unsafe { reovim_execute_menu(eap, menu, mode_idx, saved.as_mut_ptr().cast()) }
@@ -459,7 +449,6 @@ pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
 ///
 /// # Safety
 /// `path_name` is a NUL-terminated menu path.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn menu_find(path_name: *const u8) -> *mut Menu {
     unsafe { reovim_menu_find(path_name) }
 }

@@ -100,7 +100,6 @@ unsafe fn release_reference(reference: *mut i32, host: &RegistryHost) {
 }
 /// # Safety
 /// Command owns Native strings/Lua references and host services obey Native unwind/reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command, host: *const RegistryHost) {
     unsafe {
         let h = &*host;
@@ -114,7 +113,6 @@ pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command, host: *c
 }
 /// # Safety
 /// Array owns initialized command entries and Native allocator storage; host is valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray, host: *const RegistryHost) {
     unsafe {
         let h = &*host;
@@ -130,7 +128,6 @@ pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray, host: *const
 }
 /// # Safety
 /// Global/current-buffer command arrays and Native services are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_comclear(host: *const RegistryHost) {
     unsafe {
         let h = &*host;
@@ -142,7 +139,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_comclear(host: *const RegistryHost) {
 }
 /// # Safety
 /// Index is in the Native completion range; command arrays and borrowed names remain valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_user_commands(
     mut index: i32,
     host: *const RegistryHost,
@@ -175,7 +171,6 @@ pub unsafe extern "C" fn reovim_get_user_commands(
 }
 /// # Safety
 /// Index follows the Native command enumeration contract; arrays remain valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_expand_user_command_name(
     index: i32,
     host: *const RegistryHost,
@@ -184,7 +179,6 @@ pub unsafe extern "C" fn reovim_expand_user_command_name(
 }
 /// # Safety
 /// Index is nonnegative and Native cmdidx/arrays/borrowed names are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_user_command_name(
     index: i32,
     kind: i32,
@@ -206,7 +200,6 @@ pub unsafe extern "C" fn reovim_get_user_command_name(
 }
 /// # Safety
 /// Index is in the Native address completion range, including its terminating NULL entry.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_user_cmd_addr_type(
     index: i32,
     host: *const RegistryHost,
@@ -219,7 +212,6 @@ pub unsafe extern "C" fn reovim_get_user_cmd_addr_type(
 }
 /// # Safety
 /// Argument is readable Native NUL storage; arrays/ownership/services follow Native command contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_delcommand(
     argument: *const u8,
     host: *const RegistryHost,
@@ -268,7 +260,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(
 /// # Safety
 /// Name has readable bounded bytes; replacement is terminated. Ownership of incoming completion
 /// argument/Lua references is transferred, including failure cleanup. Arrays/context/services are valid.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C-unwind" fn reovim_uc_add_command(
     name: *const u8,

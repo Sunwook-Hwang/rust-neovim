@@ -794,7 +794,6 @@ unsafe fn modifiers(cmod: *const c_void) -> CommandModifiers {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_ucmd(
     eap: *mut c_void,
     p: *mut u8,
@@ -818,7 +817,6 @@ pub unsafe extern "C" fn find_ucmd(
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_context_in_user_cmd(xp: *mut c_void, arg: *const u8) -> *const u8 {
     unsafe { reovim_set_context_in_user_cmd(xp, arg, &raw const reovim_user_context_host) }
 }
@@ -828,7 +826,6 @@ pub unsafe extern "C" fn set_context_in_user_cmd(xp: *mut c_void, arg: *const u8
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_context_in_user_cmdarg(
     cmd: *const u8,
     arg: *const u8,
@@ -854,7 +851,6 @@ pub unsafe extern "C" fn set_context_in_user_cmdarg(
 ///
 /// # Safety
 /// The registry is initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn expand_user_command_name(idx: i32) -> *mut u8 {
     unsafe { reovim_expand_user_command_name(idx, &raw const reovim_registry_host) }
 }
@@ -863,7 +859,6 @@ pub unsafe extern "C" fn expand_user_command_name(idx: i32) -> *mut u8 {
 ///
 /// # Safety
 /// The registry is initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_user_commands(idx, &raw const reovim_registry_host) }
 }
@@ -881,19 +876,16 @@ pub unsafe extern "C" fn get_user_command_name(idx: i32, cmdidx: i32) -> *mut u8
 ///
 /// # Safety
 /// The registry is initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_user_cmd_addr_type(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_user_cmd_addr_type(idx, &raw const reovim_registry_host) }
 }
 
 /// `char *get_user_cmd_flags(expand_T *xp, int idx)`
-#[unsafe(no_mangle)]
 pub extern "C" fn get_user_cmd_flags(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_flags(idx)
 }
 
 /// `char *get_user_cmd_nargs(expand_T *xp, int idx)`
-#[unsafe(no_mangle)]
 pub extern "C" fn get_user_cmd_nargs(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_nargs(idx)
 }
@@ -902,7 +894,6 @@ pub extern "C" fn get_user_cmd_nargs(_xp: *mut c_void, idx: i32) -> *mut u8 {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_user_cmd_complete(idx, &raw const reovim_user_command_host) }
 }
@@ -911,7 +902,6 @@ pub unsafe extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *m
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmdcomplete_type_to_str(expand: i32, compl_arg: *const u8) -> *mut u8 {
     unsafe {
         reovim_cmdcomplete_type_to_str(expand, compl_arg, &raw const reovim_user_command_host)
@@ -922,7 +912,6 @@ pub unsafe extern "C" fn cmdcomplete_type_to_str(expand: i32, compl_arg: *const 
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmdcomplete_str_to_type(complete_str: *const u8) -> i32 {
     unsafe { reovim_cmdcomplete_str_to_type(complete_str, &raw const reovim_user_command_host) }
 }
@@ -1060,7 +1049,6 @@ pub unsafe extern "C-unwind" fn free_ucmd(cmd: *mut Command) {
 ///
 /// # Safety
 /// `gap` is a valid array of `ucmd_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn uc_clear(gap: *mut GArray) {
     unsafe { reovim_uc_clear(gap, &raw const reovim_registry_host) }
 }
@@ -1119,7 +1107,6 @@ pub unsafe extern "C" fn add_win_cmd_modifiers(
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize {
     unsafe {
         let state = modifiers(cmod);

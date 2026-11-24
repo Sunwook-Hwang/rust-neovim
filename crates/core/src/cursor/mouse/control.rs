@@ -101,13 +101,11 @@ unsafe fn restore(m: &super::Host, old: *mut c_void) {
 }
 /// # Safety
 /// Command arguments and live mouse/editor globals obey the Native scroll contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_mousescroll(cap: *mut Command, host: *const Host) {
     unsafe { scroll(&*host, cap) }
 }
 /// # Safety
 /// Current window/buffer are restored in the same order as the Native controller.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_nv_mousescroll(cap: *mut Command, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -123,7 +121,6 @@ pub unsafe extern "C" fn reovim_nv_mousescroll(cap: *mut Command, host: *const H
 }
 /// # Safety
 /// Insert arrow state and command/operator scratch retain the Native invocation lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -167,7 +164,6 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
 }
 /// # Safety
 /// Tab lifetimes may change during Native autocommands and canonical close controllers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -189,7 +185,6 @@ pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32, host: *const Host) 
 }
 /// # Safety
 /// Mouse column indexes the live tab-page click definition array.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_move_tab_to_mouse(host: *const Host) {
     unsafe {
         let h = &*host;
@@ -211,7 +206,6 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse(host: *const Host) {
 
 /// # Safety
 /// `out` points to `capacity` writable size values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mouse_control_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Host>(),

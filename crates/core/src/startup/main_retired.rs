@@ -753,7 +753,6 @@ pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
 // Exported C ABI functions (22/22 from upstream/neovim/src/nvim/main.c)
 // ============================================================================
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn event_init() {
     unsafe {
         let events_ptr = (&raw const globals_retired::main_loop)
@@ -769,7 +768,6 @@ pub unsafe extern "C" fn event_init() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
     unsafe {
         early::early_init(!paramp.is_null() && (*paramp).clean, argv0_storage);

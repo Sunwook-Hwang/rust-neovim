@@ -168,7 +168,6 @@ pub unsafe extern "C" fn reovim_restore_current_state(
 }
 /// # Safety
 /// Debugger state stores each active global; Native variable setters transfer borrowed values as before.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState, host: *const NormalCommandHost) {
     unsafe {
         let h = &*host;
@@ -198,7 +197,6 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState, host: *const 
 }
 /// # Safety
 /// Debugger storage follows the original struct dbg_stuff layout and matching save lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_restore_debug(
     saved: *mut DebugState,
     host: *const NormalCommandHost,
@@ -484,7 +482,6 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
 }
 /// # Safety
 /// Verbose callbacks borrow the original command and preserve scroll/no-wait accounting.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_verbose_command(
     line: i32,
     cmd: *mut u8,
@@ -513,7 +510,6 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(
 }
 /// # Safety
 /// Conditional-stack offsets and getter identities follow Native profiling lifecycle.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_profile_command(
     e: *const Exarg,
     stack: *mut c_void,

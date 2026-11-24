@@ -159,7 +159,6 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers, host: *c
 }
 /// # Safety
 /// Exarg points inside a live command line; current buffer/window fields remain Native-owned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_range_without_command(
     e: *mut Exarg,
     host: *const DispatchHost,
@@ -189,7 +188,6 @@ pub unsafe extern "C-unwind" fn reovim_range_without_command(
 }
 /// # Safety
 /// Builtin table entries have validated callable signatures; Native preview IDs and user-command services remain synchronous.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
     result: *mut i32,
     e: *mut Exarg,

@@ -519,7 +519,6 @@ mouse!(reovim_mouse_check_grid,(col:*mut i32,flags:*mut i32)->(),s,{check_grid(s
 
 /// # Safety
 /// `out` points to `capacity` writable size values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mouse_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Host>(),

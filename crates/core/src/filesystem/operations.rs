@@ -125,7 +125,6 @@ pub(crate) unsafe fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
         status
     }
 }
-#[unsafe(export_name = "os_fsync")]
 pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
     unsafe {
         reovim_os_fsync(
@@ -256,7 +255,6 @@ unsafe fn reovim_os_file_mkdir(
     }
 }
 
-#[unsafe(export_name = "os_file_mkdir")]
 pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
     unsafe {
         reovim_os_file_mkdir(
@@ -312,7 +310,6 @@ pub(super) unsafe fn reovim_os_scandir_next(
         }
     }
 }
-#[unsafe(export_name = "os_scandir_next")]
 pub unsafe extern "C" fn os_scandir_next(dir: *mut c_void) -> *const u8 {
     unsafe {
         let ent = dir.cast::<u8>().add(uv_req_size(UV_FS)).cast::<Dirent>();

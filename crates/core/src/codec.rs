@@ -90,7 +90,6 @@ pub unsafe extern "C" fn reovim_base64_encode(
 /// # Safety
 /// Source is readable for `length` bytes, output length is writable, and native
 /// allocation/index sizes are representable. Returned storage remains native-owned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_base64_decode(
     source: *const u8,
     length: usize,

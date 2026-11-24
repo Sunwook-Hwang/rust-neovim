@@ -123,7 +123,6 @@ unsafe fn is_valid_mess_lang(name: *const u8) -> bool {
 
 /// # Safety
 /// Returns a static/C-library locale string pointer or NULL per Neovim's `get_mess_lang`.
-#[unsafe(export_name = "get_mess_lang")]
 pub unsafe extern "C" fn get_mess_lang() -> *mut u8 {
     unsafe {
         let name = get_locale_val(if LC_MESSAGES >= 0 {
@@ -377,7 +376,6 @@ pub unsafe extern "C" fn free_locales() {
 
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_locales`.
-#[unsafe(export_name = "get_locales")]
 pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         init_locales();
@@ -391,7 +389,6 @@ pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
 
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_lang_arg`.
-#[unsafe(export_name = "get_lang_arg")]
 pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
         name.as_ptr().cast_mut().cast()
@@ -404,7 +401,6 @@ pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
 
 /// # Safety
 /// Initializes `$LANG` from macOS primary language when unset per Neovim's `lang_init`.
-#[unsafe(export_name = "lang_init")]
 pub unsafe extern "C" fn lang_init() {
     #[cfg(target_vendor = "apple")]
     unsafe {

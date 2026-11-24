@@ -290,7 +290,6 @@ fn host() -> *const Host {
 ///
 /// # Safety
 /// Called during editor initialization on the main thread.
-#[unsafe(export_name = "rpc_init")]
 pub unsafe extern "C" fn rpc_init() {
     unsafe { reovim_rpc_channel_rpc_init(host()) }
 }
@@ -341,7 +340,6 @@ pub unsafe extern "C" fn rpc_write_raw(id: u64, buffer: *mut wstream::Buffer) ->
 ///
 /// # Safety
 /// `channel` is a live `Channel` pointer.
-#[unsafe(export_name = "rpc_close")]
 pub unsafe extern "C" fn rpc_close(channel: *mut c_void) {
     unsafe { reovim_rpc_channel_rpc_close(channel, host()) }
 }
@@ -350,7 +348,6 @@ pub unsafe extern "C" fn rpc_close(channel: *mut c_void) {
 ///
 /// # Safety
 /// `channel` is a live `Channel` pointer being torn down.
-#[unsafe(export_name = "rpc_free")]
 pub unsafe extern "C" fn rpc_free(channel: *mut c_void) {
     unsafe { reovim_rpc_channel_rpc_free(channel, host()) }
 }
@@ -359,7 +356,6 @@ pub unsafe extern "C" fn rpc_free(channel: *mut c_void) {
 ///
 /// # Safety
 /// Arguments follow the C `serialize_response` contract.
-#[unsafe(export_name = "serialize_response")]
 pub unsafe extern "C" fn serialize_response(
     channel: *mut c_void,
     handler: unpacker::Handler,
@@ -386,7 +382,6 @@ pub unsafe extern "C" fn rpc_set_client_info(id: u64, info: Dict) {
 ///
 /// # Safety
 /// `chan` is a live `Channel` pointer.
-#[unsafe(export_name = "rpc_client_info")]
 pub unsafe extern "C" fn rpc_client_info(chan: *mut c_void) -> Dict {
     unsafe { reovim_rpc_channel_rpc_client_info(chan, host()) }
 }

@@ -386,7 +386,6 @@ pub unsafe extern "C" fn channel_from_connection(watcher: *mut c_void) {
     unsafe { reovim_channel_channel_from_connection(watcher, host()) }
 }
 
-#[unsafe(export_name = "channel_from_stdio")]
 pub unsafe extern "C" fn channel_from_stdio(
     rpc: bool,
     on_output: Reader,

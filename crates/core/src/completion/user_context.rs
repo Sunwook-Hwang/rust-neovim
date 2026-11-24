@@ -23,7 +23,6 @@ pub struct ContextHost {
 }
 /// # Safety
 /// All pointers and offsets obey the Native find_ucmd parser contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_ucmd(
     eap: *mut c_void,
     p: *mut u8,
@@ -153,7 +152,6 @@ pub unsafe extern "C" fn reovim_find_ucmd(
 }
 /// # Safety
 /// Native expansion storage is writable and argument is NUL terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
     xp: *mut c_void,
     argument: *const u8,
@@ -197,7 +195,6 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
 }
 /// # Safety
 /// Arguments, Native expansion state and dispatch services obey the original contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
     cmd: *const u8,
     argument: *const u8,

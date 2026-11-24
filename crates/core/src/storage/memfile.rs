@@ -116,7 +116,6 @@ unsafe fn remove(m: *mut Map, mut key: i64, h: &Host) {
 }
 /// # Safety
 /// Native supplies live storage, allocator and filesystem services; fname ownership is consumed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_open(
     name: *mut u8,
     flags: i32,
@@ -166,7 +165,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_open(
 }
 /// # Safety
 /// m is live and name is an allocated filename consumed by open.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_open_file(
     m: *mut MemFile,
     name: *mut u8,
@@ -184,7 +182,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_open_file(
 }
 /// # Safety
 /// m owns both maps, block allocations and filenames; no outside block borrow survives closing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool, host: *const Host) {
     unsafe {
         if m.is_null() {
@@ -214,7 +211,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool, h
 }
 /// # Safety
 /// Buffer fields use the Native offsets; get_line may load blocks but leaves the buffer live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_close_file(
     buf: *mut c_void,
     getlines: bool,
@@ -245,7 +241,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_close_file(
 }
 /// # Safety
 /// m is live; size is the validated recovered page size.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_page_size(m: *mut MemFile, size: u32) {
     unsafe {
         (*m).page_size = size;
@@ -253,7 +248,6 @@ pub unsafe extern "C" fn reovim_mf_page_size(m: *mut MemFile, size: u32) {
 }
 /// # Safety
 /// m owns the free list; page multiplication satisfies the Native allocation bounds.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_new(
     m: *mut MemFile,
     negative: bool,
@@ -298,7 +292,6 @@ pub unsafe extern "C" fn reovim_mf_new(
 }
 /// # Safety
 /// nr is a translated block number and the requested page count matches its disk block.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_get(
     m: *mut MemFile,
     nr: i64,
@@ -338,7 +331,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_get(
 }
 /// # Safety
 /// b belongs to m and is normally locked; callbacks preserve Native error behavior.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_put(
     m: *mut MemFile,
     b: *mut Block,
@@ -367,7 +359,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_put(
 }
 /// # Safety
 /// b's data is owned and no longer borrowed; the header becomes a free-list node or is freed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_free(m: *mut MemFile, b: *mut Block, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -383,7 +374,6 @@ pub unsafe extern "C" fn reovim_mf_free(m: *mut MemFile, b: *mut Block, host: *c
 }
 /// # Safety
 /// m is live; input polling follows Native recursion and interrupt contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_sync(
     m: *mut MemFile,
     flags: i32,
@@ -441,7 +431,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(
 }
 /// # Safety
 /// m's active map slots contain live block pointers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_set_dirty(m: *mut MemFile) {
     unsafe {
         let mut i = 0;
@@ -678,7 +667,6 @@ pub unsafe extern "C" fn reovim_mf_translate_add(
 }
 /// # Safety
 /// m owns a translation map; deleting a found entry decrements negative count exactly once.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_translate_delete(
     m: *mut MemFile,
     mut old: i64,
@@ -709,7 +697,6 @@ pub unsafe extern "C" fn reovim_mf_translate_delete(
 }
 /// # Safety
 /// m owns both filename allocations; they may be NULL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_free_names(m: *mut MemFile, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -721,7 +708,6 @@ pub unsafe extern "C" fn reovim_mf_free_names(m: *mut MemFile, host: *const Host
 }
 /// # Safety
 /// name ownership transfers to m; Native full-name allocation follows original ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_set_names(m: *mut MemFile, name: *mut u8, host: *const Host) {
     unsafe {
         (*m).name = name;
@@ -730,7 +716,6 @@ pub unsafe extern "C" fn reovim_mf_set_names(m: *mut MemFile, name: *mut u8, hos
 }
 /// # Safety
 /// m may be NULL; its allocated full filename becomes the simple filename.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_fullname(m: *mut MemFile, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -744,7 +729,6 @@ pub unsafe extern "C" fn reovim_mf_fullname(m: *mut MemFile, host: *const Host) 
 }
 /// # Safety
 /// m is a live memfile.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_need_translation(m: *const MemFile) -> bool {
     unsafe { !(*m).name.is_null() && (*m).negative > 0 }
 }

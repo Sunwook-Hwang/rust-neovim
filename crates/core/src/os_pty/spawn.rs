@@ -84,7 +84,6 @@ unsafe fn set_flags(term: *mut c_void, index: usize, flags: u64) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_init_termios(term: *mut c_void) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
@@ -108,7 +107,6 @@ unsafe extern "C" fn reovim_init_termios(term: *mut c_void) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
     unsafe {
         let h = &reovim_unix_pty_spawn;
@@ -152,7 +150,6 @@ unsafe fn cloexec(fd: i32) -> i32 {
         reovim_os_set_cloexec(fd, h.getfd, h.setfd, h.cloexec, (h.error_number)())
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_void) -> i32 {
     unsafe {
         let h = &reovim_unix_pty_spawn;
@@ -278,7 +275,6 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         0
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;

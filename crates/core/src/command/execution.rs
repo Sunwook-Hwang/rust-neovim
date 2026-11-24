@@ -69,7 +69,6 @@ unsafe fn copy_error(source: *const u8, io: *mut u8, size: usize) {
 }
 /// # Safety
 /// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
     cmdline: *mut *mut u8,
     flags: i32,

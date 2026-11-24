@@ -403,7 +403,6 @@ export!(reovim_char_before_cursor,char_before_cursor,() -> i32);
 
 /// # Safety
 /// Output is writable for capacity usize values, or null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cursor_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<CharSize>(),

@@ -11,7 +11,6 @@ pub struct DefinitionHost {
 }
 /// # Safety
 /// Argument, callbacks and registration storage obey the original ex_command contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_command(
     argument: *mut u8,
     force: bool,

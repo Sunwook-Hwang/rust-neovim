@@ -66,7 +66,6 @@ pub(super) unsafe fn format_single_string(
 }
 /// # Safety
 /// Depth and maximum-depth globals retain Native command nesting contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_cmdline_start(host: *const ServiceHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -81,7 +80,6 @@ pub unsafe extern "C" fn reovim_do_cmdline_start(host: *const ServiceHost) -> i3
 }
 /// # Safety
 /// Matching command start has incremented the depth counter.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_cmdline_end(host: *const ServiceHost) {
     unsafe {
         let h = &*host;

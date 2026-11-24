@@ -13,7 +13,6 @@ pub struct UserHost {
 /// # Safety
 /// `arg` has the original Native readable string storage, including its trailing NUL.
 /// The output buffer can hold `length` bytes; end/output-length pointers are writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_uc_split_args_iter(
     arg: *const u8,
     length: usize,
@@ -54,7 +53,6 @@ pub unsafe extern "C" fn reovim_uc_split_args_iter(
 }
 /// # Safety
 /// `arg` points to `length` readable bytes; a terminator is not needed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usize) -> usize {
     if length == 0 {
         return 0;
@@ -89,7 +87,6 @@ pub extern "C" fn reovim_ends_excmd(byte: i32) -> i32 {
 }
 /// # Safety
 /// `name` points to readable Native NUL-terminated name storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_uc_validate_name(mut name: *mut u8) -> *mut u8 {
     unsafe {
         if (*name).is_ascii_alphabetic() {
@@ -109,7 +106,6 @@ fn choice(names: &[&core::ffi::CStr], index: i32) -> *mut u8 {
         .get(index as usize)
         .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_get_user_cmd_flags(index: i32) -> *mut u8 {
     choice(
         &[
@@ -127,13 +123,11 @@ pub extern "C" fn reovim_get_user_cmd_flags(index: i32) -> *mut u8 {
         index,
     )
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_get_user_cmd_nargs(index: i32) -> *mut u8 {
     choice(&[c"0", c"1", c"*", c"?", c"+"], index)
 }
 /// # Safety
 /// Completion table storage is readable and keeps its Native lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_command_complete(index: i32, host: *const UserHost) -> *mut u8 {
     unsafe {
         let h = &*host;
@@ -146,7 +140,6 @@ pub unsafe extern "C" fn reovim_get_command_complete(index: i32, host: *const Us
 }
 /// # Safety
 /// Completion table storage is readable and keeps its Native lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_user_cmd_complete(
     index: i32,
     host: *const UserHost,
@@ -166,7 +159,6 @@ pub unsafe extern "C" fn reovim_get_user_cmd_complete(
 }
 /// # Safety
 /// Native allocator and table are valid; custom completions have a valid function name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
     index: i32,
     argument: *const u8,
@@ -194,7 +186,6 @@ pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
 }
 /// # Safety
 /// Input and borrowed completion table contain readable Native NUL strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(
     text: *const u8,
     host: *const UserHost,

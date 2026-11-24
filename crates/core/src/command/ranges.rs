@@ -91,7 +91,6 @@ unsafe fn number(p: *mut c_void, h: &RangeHost) -> i32 {
 }
 /// # Safety
 /// Host globals and list links obey Native lifetime and address-domain contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_current_window(
     win: *const c_void,
     host: *const RangeHost,
@@ -112,7 +111,6 @@ pub unsafe extern "C" fn reovim_cmd_current_window(
 }
 /// # Safety
 /// Host globals and list links obey Native lifetime contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void, host: *const RangeHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -130,7 +128,6 @@ pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void, host: *const
 }
 /// # Safety
 /// Buffer chain is nonempty and Native loaded/unloaded links remain valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_buffer_count(
     domain: i32,
     line: i32,
@@ -177,7 +174,6 @@ pub unsafe extern "C" fn reovim_cmd_buffer_count(
 }
 /// # Safety
 /// Argument and exarg are valid; unrecognized commands leave the domain unchanged.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_window_address(arg: *const u8, e: *mut Exarg) {
     unsafe {
         let domain = match *arg {
@@ -323,7 +319,6 @@ pub unsafe extern "C" fn reovim_cmd_set_count(
 }
 /// # Safety
 /// Nonempty argument arrays belong to Native allocation services; strings are borrowed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg, host: *const RangeHost) {
     unsafe {
         let h = &*host;
@@ -360,7 +355,6 @@ pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg, host: *const Range
 }
 /// # Safety
 /// Writable exarg, Native argument arrays and optional error slot follow parser contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
     e: *mut Exarg,
     error: *mut *const u8,
@@ -403,7 +397,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
 }
 /// # Safety
 /// Exarg is writable and has Native range flags.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_correct_range(e: *mut Exarg) {
     unsafe {
         if (*e).argt & 0x1000 == 0 {
@@ -485,7 +478,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
 }
 /// # Safety
 /// Native error strings remain borrowed and valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_addr_error(
     domain: i32,
     host: *const RangeHost,

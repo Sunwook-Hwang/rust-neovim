@@ -663,7 +663,6 @@ export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis+=1
 export!(reovim_ui_comp_should_draw, () -> bool, h, { should_draw(h) });
 /// # Safety
 /// Hosts reference live compositor and group storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_comp_syn_init(
     groups: *const crate::highlight_group::GroupHost,
     host: *const CompositorHost,

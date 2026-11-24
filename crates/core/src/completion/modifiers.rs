@@ -101,7 +101,6 @@ impl Cursor {
 }
 /// # Safety
 /// Output is NULL or a writable NUL string with sufficient capacity; text and flag are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_add_cmd_modifier(
     output: *mut u8,
     text: *const u8,
@@ -111,7 +110,6 @@ pub unsafe extern "C" fn reovim_add_cmd_modifier(
 }
 /// # Safety
 /// Output is NULL or a writable NUL string with sufficient capacity; state, flag and host are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_add_win_cmd_modifiers(
     output: *mut u8,
     state: *const CommandModifiers,
@@ -123,7 +121,6 @@ pub unsafe extern "C" fn reovim_add_win_cmd_modifiers(
 /// # Safety
 /// Output is NULL or has capacity for all modifier bytes plus the original terminator contract.
 /// State and Native masks/services are valid. Quoted output has no trailing NUL, matching C.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_uc_mods(
     mut output: *mut u8,
     state: *const CommandModifiers,

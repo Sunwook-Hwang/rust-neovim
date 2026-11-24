@@ -19,12 +19,10 @@ const EW_EXEC: i32 = 0x40;
 const EW_ALLLINKS: i32 = 0x1000;
 const EW_SHELLCMD: i32 = 0x2000;
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
     unsafe { *p == b'`' && *p.add(1) != 0 && *p.add(length(p) - 1) == b'`' }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_adjust_slashes(
     path: *mut u8,
     normal: c_char,

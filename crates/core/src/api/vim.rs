@@ -3002,7 +3002,6 @@ native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
 
 /// # Safety
 /// `out` must hold `capacity` values; it may be null at zero capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         mem::size_of::<ContextOptions>(),

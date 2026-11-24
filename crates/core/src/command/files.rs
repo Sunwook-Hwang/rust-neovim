@@ -165,7 +165,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
 }
 /// # Safety
 /// Native filename/file-id storage is borrowed without ownership transfer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_other_file(
     number: i32,
     name: *mut u8,

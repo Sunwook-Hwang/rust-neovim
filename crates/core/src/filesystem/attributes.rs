@@ -22,7 +22,6 @@ unsafe extern "C" {
 }
 
 #[cfg(target_os = "linux")]
-#[unsafe(export_name = "os_copy_xattr")]
 pub unsafe extern "C" fn os_copy_xattr(from: *const u8, to: *const u8) {
     const E2BIG: i32 = 7;
     const ENOTSUP: i32 = 95;

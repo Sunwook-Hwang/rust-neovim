@@ -71,7 +71,6 @@ unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle
         write(p, l.height, 24u16);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_pty_proc_terminate_cb(p: Handle, _unused: u8) {
     unsafe {
         // The Windows wait callback runs on a different thread from the editor.
@@ -92,7 +91,6 @@ unsafe extern "system" fn notify(data: Handle, unused: u8) {
         reovim_pty_proc_terminate_cb(data, unused);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
     unsafe {
         let p = *argv;
@@ -113,7 +111,6 @@ unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
         cb(p);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_pty_proc_connect_cb(req: Handle, status: i32) {
     unsafe {
         debug_assert_eq!(status, 0);
@@ -131,7 +128,6 @@ unsafe fn run_once(p: Handle) {
         (uv.run)(loop_.byte_add(uv.loop_uv), reovim_win_pty.uv_once);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_pty_proc_close_console(stream: Handle, _data: Handle) {
     unsafe {
         let l = &reovim_win_pty;

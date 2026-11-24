@@ -48,7 +48,6 @@ unsafe fn id(h: &DirectoryHost, i: usize) -> i32 {
 }
 /// # Safety
 /// Returned directory is borrowed from current scope storage until the next callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_previous_directory(
     scope: i32,
     host: *const DirectoryHost,
@@ -109,7 +108,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const Direc
 }
 /// # Safety
 /// Scope directory allocations and callback mutation follow Native post-chdir contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
     scope: i32,
     trigger: bool,

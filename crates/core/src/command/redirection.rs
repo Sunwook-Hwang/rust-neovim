@@ -62,7 +62,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
 }
 /// # Safety
 /// Redirection stream/variable services retain Native close and callback ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection(host: *const RedirectionHost) {
     unsafe {
         let h = &*host;

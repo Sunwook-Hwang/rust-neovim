@@ -158,7 +158,6 @@ pub unsafe extern "C" fn signal_teardown() {
 
 /// # Safety
 /// Starts Neovim's global signal watchers.
-#[unsafe(export_name = "signal_start")]
 pub unsafe extern "C" fn signal_start() {
     unsafe {
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {

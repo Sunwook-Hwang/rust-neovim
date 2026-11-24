@@ -72,7 +72,6 @@ unsafe fn filename(b: *mut c_void) -> *mut u8 {
 }
 /// # Safety
 /// ZeroBlock is writable and buffer encoding is terminated; the metadata trailer remains intact.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_add_encoding(
     z: *mut ZeroBlock,
     b: *mut c_void,
@@ -94,7 +93,6 @@ pub unsafe extern "C" fn reovim_storage_add_encoding(
 }
 /// # Safety
 /// The buffer owns a memfile and live original-file name; directory comparison retains Native semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_directory_flag(
     z: *mut ZeroBlock,
     b: *mut c_void,
@@ -112,7 +110,6 @@ pub unsafe extern "C" fn reovim_storage_directory_flag(
 }
 /// # Safety
 /// Header and buffer fields are writable; Native path/stat callbacks do not retain borrowed arrays.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_header_name(
     z: *mut ZeroBlock,
     b: *mut c_void,
@@ -160,7 +157,6 @@ pub unsafe extern "C" fn reovim_storage_header_name(
 }
 /// # Safety
 /// Buffer memfile is initialized; updates retain block lock and dirty ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_update_header(
     b: *mut c_void,
     what: i32,
@@ -189,7 +185,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_update_header(
 }
 /// # Safety
 /// Live buffer can receive a new memline; allocated blocks have at least one Native page.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_open(
     b: *mut c_void,
     host: *const LifecycleHost,
@@ -286,7 +281,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
 }
 /// # Safety
 /// The named buffer owns a memfile; directory discovery may call Native UI/autocommands.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_open_file(
     b: *mut c_void,
     host: *const LifecycleHost,
@@ -342,7 +336,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(
 }
 /// # Safety
 /// Named buffer memfile and filename allocations remain live through rename/discovery callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_set_name(
     b: *mut c_void,
     host: *const LifecycleHost,
@@ -400,7 +393,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(
 }
 /// # Safety
 /// Live buffer owns its memline allocations and does not retain borrowed text after closure.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_close(
     b: *mut c_void,
     delete: i32,
@@ -425,7 +417,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(
 }
 /// # Safety
 /// Native buffer chain is live; callbacks preserve its traversal contract and next is read after each call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_all(
     mode: i32,
     delete: bool,
@@ -459,7 +450,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(
 }
 /// # Safety
 /// Current-buffer globals and message-silent state remain live across swap dialog callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_check_swap(
     newfile: bool,
     host: *const LifecycleHost,
@@ -477,7 +467,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_check_swap(
 }
 /// # Safety
 /// Buffer memfile and translation maps obey preservation contracts; interrupt state is restored with OR.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     b: *mut c_void,
     message: bool,
@@ -546,7 +535,6 @@ pub(crate) unsafe fn sync_all(check_file: i32, check_char: i32, fsync: bool) {
 
 /// # Safety
 /// Native buffers, file metadata and polling callbacks remain live throughout the ordered traversal.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
     check_file: i32,
     check_char: i32,
@@ -597,7 +585,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
 }
 /// # Safety
 /// Header's map block is looked up without changing its lock state or hash order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_set_flags(
     b: *mut c_void,
     host: *const LifecycleHost,
@@ -622,7 +609,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_flags(
 }
 /// # Safety
 /// Current window/buffer cursor contracts hold; cursor callbacks may access the current Native state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
@@ -654,7 +640,6 @@ pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *cons
 }
 /// # Safety
 /// Directory end is a writable trailing separator; path callbacks allocate owned terminated names.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_percent_name(
     directory: *mut u8,
     end: *mut u8,
@@ -688,7 +673,6 @@ pub unsafe extern "C" fn reovim_storage_percent_name(
 }
 /// # Safety
 /// Filename and directory are writable terminated strings; temporary tail mutation is restored before callbacks reuse it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_file_in_directory(
     name: *mut u8,
     directory: *mut u8,
@@ -718,7 +702,6 @@ pub unsafe extern "C" fn reovim_storage_file_in_directory(
 }
 /// # Safety
 /// Names are terminated; full-path callback writes at most the Native MAXPATHL buffer capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_compare_inode(
     current: *mut u8,
     swap: *mut u8,
@@ -758,7 +741,6 @@ pub unsafe extern "C" fn reovim_storage_compare_inode(
 }
 /// # Safety
 /// Header PID bytes and swap filename are readable; the stat/time callbacks preserve Native timestamp units.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_process_running(
     z: *const ZeroBlock,
     name: *const u8,
@@ -784,7 +766,6 @@ pub unsafe extern "C" fn reovim_storage_process_running(
 }
 /// # Safety
 /// Path is terminated; file callbacks read exactly the fixed header and close every successful open.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_swap_unchanged(
     name: *mut u8,
     host: *const LifecycleHost,

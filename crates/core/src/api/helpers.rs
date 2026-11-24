@@ -1561,7 +1561,6 @@ pub unsafe extern "C" fn reovim_api_api_free_string(h: *const Host, s: String) {
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_string_to_array_native(
     s: String,
     crlf: bool,
@@ -1579,7 +1578,6 @@ pub unsafe extern "C" fn reovim_api_api_free_object_native(o: Object) {
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_api_free_dict_native(d: Dict) {
     unsafe { free_dict(&reovim_api_helpers_host, d) }
 }
@@ -1600,21 +1598,18 @@ pub unsafe extern "C" fn reovim_api_api_metadata_native() -> Object {
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_copy_array_native(a: Array, arena: *mut Arena) -> Array {
     unsafe { copy_array(&reovim_api_helpers_host, a, arena) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_copy_dict_native(d: Dict, arena: *mut Arena) -> Dict {
     unsafe { copy_dict(&reovim_api_helpers_host, d, arena) }
 }
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_copy_object_native(o: Object, arena: *mut Arena) -> Object {
     unsafe { copy_object(&reovim_api_helpers_host, o, arena) }
 }

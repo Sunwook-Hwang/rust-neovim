@@ -55,7 +55,6 @@ unsafe fn arguments(h: &LifecycleHost) -> i32 {
 }
 /// # Safety
 /// Current argument-list and confirmation state remain live across dialogs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_check_more(
     message: bool,
     force: bool,

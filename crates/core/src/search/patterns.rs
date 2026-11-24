@@ -521,7 +521,6 @@ export!(reovim_find_mps_values,find_mps_values,(init:*mut i32,find:*mut i32,back
 
 /// # Safety
 /// Output is writable for capacity usize values, or is null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<Offset>(),
@@ -1330,7 +1329,6 @@ unsafe fn cmdline_search_stat(
 /// # Safety
 /// Search positions, bounded message buffer and editor services satisfy the pinned C contract.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmdline_search_stat(
     dir: i32,
     pos: *mut crate::value::mbyte::Position,

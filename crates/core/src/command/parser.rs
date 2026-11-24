@@ -108,7 +108,6 @@ fn ends(c: u8) -> bool {
 }
 /// # Safety
 /// The host command identifiers describe the live Native command table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_skip_command(e: *const Exarg, host: *const ParserHost) -> bool {
     unsafe {
         (*e).skip != 0

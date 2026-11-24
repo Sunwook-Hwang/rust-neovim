@@ -123,7 +123,6 @@ unsafe fn remove(name: *mut u8, end: &mut usize, from: usize, to: usize) {
     *end -= to - from;
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_simplify(
     name: *mut u8,
     flags: u32,

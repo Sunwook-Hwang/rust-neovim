@@ -19,7 +19,6 @@ pub struct SaveHost {
 }
 /// # Safety
 /// Buffer and bounds follow the Native undo save contract; callbacks may reload its text.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_undo_save_common(
     b: *mut c_void,
     top: i32,

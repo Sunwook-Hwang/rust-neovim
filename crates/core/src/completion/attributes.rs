@@ -35,7 +35,6 @@ unsafe fn fail(host: &AttributeHost, error: i32, text: *const u8) -> i32 {
 }
 /// # Safety
 /// Value is a writable Native NUL string, outputs and Native tables/services are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_parse_addr_type_arg(
     value: *mut u8,
     length: i32,
@@ -62,7 +61,6 @@ pub unsafe extern "C" fn reovim_parse_addr_type_arg(
 }
 /// # Safety
 /// Value has readable bounded bytes and Native NUL storage; output pointers and host are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_parse_compl_arg(
     value: *const u8,
     length: i32,
@@ -127,7 +125,6 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
 }
 /// # Safety
 /// Attribute is writable Native string storage including byte at length, outputs and host are valid.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_uc_scan_attr(
     attr: *mut u8,

@@ -215,7 +215,6 @@ pub unsafe extern "C-unwind" fn reovim_update_end(
 }
 /// # Safety
 /// Buffer owns update channels; duplicate matches are all removed before detach notification.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_unregister(
     b: *mut c_void,
     channel: u64,
@@ -283,7 +282,6 @@ pub unsafe extern "C-unwind" fn reovim_update_single_tick(
 }
 /// # Safety
 /// Live loaded buffer owns callback/channel membership; event callbacks obey Native buffer lifetime contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_register(
     b: *mut c_void,
     channel: u64,
@@ -349,7 +347,6 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
 }
 /// # Safety
 /// Buffer survives unload callbacks; compacted items are reloaded after Lua, preserving Native reload selection.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_unload(
     b: *mut c_void,
     reload: bool,
@@ -479,7 +476,6 @@ unsafe fn notify<const MODE: u8>(b: *mut c_void, values: &[i64], send_tick: bool
 }
 /// # Safety
 /// Buffer update/deletion counters and channel/arena lifetimes obey Native's ordered event contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_changes(
     b: *mut c_void,
     line: i32,
@@ -560,7 +556,6 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
 }
 /// # Safety
 /// Splice row/column/byte coordinates are Native bcount_t values and buffer survives Lua callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_splice(
     b: *mut c_void,
     row: i32,
@@ -600,7 +595,6 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
 }
 /// # Safety
 /// Callback/channel vectors and changedtick remain live through each event; sizes are reloaded after calls.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void, host: *const UpdateHost) {
     unsafe {
         let h = &*host;
@@ -677,13 +671,11 @@ pub unsafe extern "C-unwind" fn buf_updates_register(
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn buf_updates_active(b: *mut c_void) -> bool {
     unsafe { reovim_updates_active(b, H) }
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_send_end(b: *mut c_void, channel: u64) {
     unsafe { reovim_update_end(b, channel, H) }
 }
@@ -701,13 +693,11 @@ pub unsafe extern "C-unwind" fn buf_free_callbacks(b: *mut c_void) {
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_unload(b: *mut c_void, reload: bool) {
     unsafe { reovim_update_unload(b, reload, H) }
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_send_changes(
     b: *mut c_void,
     line: i32,
@@ -718,7 +708,6 @@ pub unsafe extern "C-unwind" fn buf_updates_send_changes(
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C-unwind" fn buf_updates_send_splice(
     b: *mut c_void,
@@ -740,19 +729,16 @@ pub unsafe extern "C-unwind" fn buf_updates_send_splice(
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_changedtick(b: *mut c_void) {
     unsafe { reovim_update_tick(b, H) }
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_changedtick_single(b: *mut c_void, channel: u64) {
     unsafe { reovim_update_single_tick(b, channel, H) }
 }
 /// # Safety
 /// cb holds Lua references owned by the caller.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buffer_update_callbacks_free(cb: Callbacks) {
     unsafe { reovim_update_free_callback(cb, H) }
 }

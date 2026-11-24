@@ -858,7 +858,6 @@ export!(reovim_win_text_height,(w:*mut c_void,start:i32,start_col:i64,end:*mut i
 
 /// # Safety
 /// Output is writable for capacity usize values or null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_plines_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<Host>(),

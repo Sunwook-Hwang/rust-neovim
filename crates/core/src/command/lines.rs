@@ -75,7 +75,6 @@ pub unsafe extern "C" fn reovim_cmd_getline_equal(
 }
 /// # Safety
 /// Array owns Native allocations; line is borrowed; execution stack remains live after allocation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_store_line(
     array: *mut GArray,
     line: *const u8,

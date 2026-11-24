@@ -14,7 +14,6 @@ pub struct Host {
 }
 /// # Safety
 /// Text payload is transferred into Native-owned allocated decoration storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_put_vt(
     mut text: VirtText,
     next: *mut VirtText,
@@ -30,7 +29,6 @@ pub unsafe extern "C" fn reovim_decor_put_vt(
 }
 /// # Safety
 /// State is exclusively mutable and its window may be cleared.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_redraw_end(state: *mut DecorState) {
     unsafe {
         (*state).window = ptr::null_mut();
@@ -38,7 +36,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_end(state: *mut DecorState) {
 }
 /// # Safety
 /// State vectors exclusively own their Native allocations.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_state_free(state: *mut DecorState, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -54,7 +51,6 @@ pub unsafe extern "C" fn reovim_decor_state_free(state: *mut DecorState, host: *
 }
 /// # Safety
 /// Buffer, global state and window fields satisfy Native editor lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -73,13 +69,11 @@ pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void, host
 }
 /// # Safety
 /// Range points at a live Native-compatible decoration range.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_virt_pos(range: *const DecorRange) -> bool {
     unsafe { (*range).kind == 2 || (*range).kind == 4 }
 }
 /// # Safety
 /// Range payload agrees with its kind; virtual text remains live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_virt_pos_kind(range: *const DecorRange) -> i32 {
     unsafe {
         match (*range).kind {
@@ -91,7 +85,6 @@ pub unsafe extern "C" fn reovim_decor_virt_pos_kind(range: *const DecorRange) ->
 }
 /// # Safety
 /// Highlight-name service returns a borrowed Native NUL-terminated name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hl_group_name(id: i32, name: bool, host: *const Host) -> ApiObject {
     unsafe {
         if name {
@@ -116,7 +109,6 @@ pub unsafe extern "C" fn reovim_hl_group_name(id: i32, name: bool, host: *const 
 }
 /// # Safety
 /// Window and folding service reference live Native window storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_lines_concealed(
     window: *mut c_void,
     host: *const Host,

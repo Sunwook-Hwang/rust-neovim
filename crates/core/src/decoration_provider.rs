@@ -119,7 +119,6 @@ const H: *const ProviderHost = &raw const REOVIM_DECOR_PROVIDER_HOST.0;
 
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_spell(
     wp: *mut c_void,
     start_row: i32,
@@ -135,31 +134,26 @@ pub unsafe extern "C" fn decor_providers_invoke_spell(
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_conceal_line(wp: *mut c_void, row: i32) -> bool {
     unsafe { decoration::reovim_decor_providers_invoke_conceal_line(wp, row, H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_start() {
     unsafe { decoration::reovim_decor_providers_start(H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_win(wp: *mut c_void) {
     unsafe { decoration::reovim_decor_providers_invoke_win(wp, H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_line(wp: *mut c_void, row: i32) {
     unsafe { decoration::reovim_decor_providers_invoke_line(wp, row, H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_range(
     wp: *mut c_void,
     start_row: i32,
@@ -175,19 +169,16 @@ pub unsafe extern "C" fn decor_providers_invoke_range(
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_buf(buf: *mut c_void) {
     unsafe { decoration::reovim_decor_providers_invoke_buf(buf, H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_providers_invoke_end() {
     unsafe { decoration::reovim_decor_providers_invoke_end(H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_provider_invalidate_hl() {
     unsafe { decoration::reovim_decor_provider_invalidate_hl(H) }
 }

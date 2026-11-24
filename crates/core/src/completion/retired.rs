@@ -259,7 +259,6 @@ static GENERICS: [GenericCompletion; 33] = [
 
 // Accessors `reovim_option_host` names.
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_completion_selector(selector: i32) -> *mut i32 {
     if selector == 0 {
         &raw mut filetype_expand_what
@@ -267,26 +266,21 @@ pub unsafe extern "C" fn reovim_completion_selector(selector: i32) -> *mut i32 {
         &raw mut breakpt_expand_what
     }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_completion_runtime() -> *const CompletionRuntime {
     &raw const RUNTIME.0
 }
 /// # Safety
 /// `count` must be writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_completion_generics(count: *mut usize) -> *const GenericCompletion {
     unsafe { *count = GENERICS.len() };
     GENERICS.as_ptr()
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_completion_search_origin() -> *const Position {
     &raw const pre_incsearch_pos
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_completion_original_line() -> *mut u8 {
     unsafe { cmdline_orig }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_completion_original_slot() -> *mut *mut u8 {
     &raw mut cmdline_orig
 }

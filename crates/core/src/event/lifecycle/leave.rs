@@ -121,7 +121,6 @@ unsafe fn vim_leave(pre: bool) {
 
 /// # Safety
 /// The editor owns the process, option strings and all native callbacks throughout exit.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
     unsafe {
         super::exiting = true;
@@ -164,7 +163,6 @@ static PRESERVING: AtomicBool = AtomicBool::new(false);
 
 /// # Safety
 /// The optional message is NUL-terminated. This is the editor's fatal-exit path.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
     unsafe {
         if PRESERVING.swap(true, Ordering::Relaxed) {

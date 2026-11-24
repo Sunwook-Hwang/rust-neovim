@@ -382,7 +382,6 @@ pub unsafe extern "C" fn cleanup_help_tags(num_file: i32, file: *mut *mut u8) {
 ///
 /// # Safety
 /// Runs on the editor thread with a current buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn prepare_help_buffer() {
     unsafe { reovim_help_prepare_buffer(&raw const reovim_help_host) }
 }

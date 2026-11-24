@@ -1118,7 +1118,6 @@ entry! {
 /// # Safety
 /// Retains the C `resolve_symlink` contract (HAVE_READLINK only): `buf` has MAXPATHL bytes.
 #[cfg(unix)]
-#[unsafe(export_name = "resolve_symlink")]
 pub unsafe extern "C-unwind" fn resolve_symlink(fname: *const u8, buf: *mut u8) -> i32 {
     unsafe { super::discovery::reovim_storage_resolve_symlink(fname, buf) }
 }

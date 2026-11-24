@@ -1954,7 +1954,6 @@ scroll!(reovim_curs_columns,(w:*mut c_void,may_scroll:i32)->(),s,{columns(s,w,ma
 
 /// # Safety
 /// Output is writable for capacity usize values or null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_scroll_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<ScrollHost>(),

@@ -16,7 +16,6 @@ unsafe fn load<T: Copy>(object: *const c_void, offset: usize) -> T {
 unsafe fn store<T>(object: *mut c_void, offset: usize, value: T) {
     unsafe { object.cast::<u8>().add(offset).cast::<T>().write(value) }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_get_menu_mode(
     state: i32,
     active: bool,
@@ -41,7 +40,6 @@ pub extern "C" fn reovim_get_menu_mode(
         -1
     }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_get_menu_mode_flag(
     state: i32,
     active: bool,

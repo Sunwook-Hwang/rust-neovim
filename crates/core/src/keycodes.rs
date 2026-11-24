@@ -652,7 +652,6 @@ export!(reovim_replace_termcodes, replace_termcodes, (src: *const u8, len: usize
 
 /// # Safety
 /// out has capacity writable size_t entries when capacity covers the returned count.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_keycodes_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<Modifier>(),

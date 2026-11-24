@@ -182,7 +182,6 @@ unsafe fn word_character(m: &super::Host, c: i32) -> bool {
 }
 /// # Safety
 /// The live editor mouse event, operator and reentrant services satisfy the Native click contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_mouse(
     oap: *mut OperatorArguments,
     c: i32,
@@ -738,7 +737,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
 }
 /// # Safety
 /// Click definitions and callback names are live until synchronous dispatch starts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_call_click_def_func(
     defs: *mut crate::statusline::ClickDefinition,
     col: i32,
@@ -749,7 +747,6 @@ pub unsafe extern "C" fn reovim_call_click_def_func(
 }
 /// # Safety
 /// Position and menu/editor state obey the original synchronous popup contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_popup(
     button: i32,
     area: i32,
@@ -760,7 +757,6 @@ pub unsafe extern "C" fn reovim_do_popup(
 }
 /// # Safety
 /// Command/operator arguments retain their Native invocation lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command, h: *const Host) {
     unsafe {
         reovim_do_mouse(
@@ -775,7 +771,6 @@ pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command, h: *const H
 }
 /// # Safety
 /// Insert mode observes window validity and reacquires current state after click/arrow callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -821,7 +816,6 @@ pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
 
 /// # Safety
 /// `out` points to `capacity` writable size values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mouse_click_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Host>(),
