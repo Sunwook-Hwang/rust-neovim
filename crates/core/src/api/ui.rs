@@ -282,7 +282,6 @@ unsafe fn alloc(h: &Host, ui: *mut RemoteUi) {
 // Deferred stream callback has no context argument; use the canonical Native allocation owner.
 /// # Safety
 /// Block is transferred by the canonical stream and belongs to the Native allocation owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_ui_release_block(block: *mut c_void) {
     unsafe { allocation::reovim_free_block(block, helpers::reovim_api_helpers_host.allocation) }
 }

@@ -283,7 +283,6 @@ const _: () = assert!(size_of::<SaveState>() == SAVE_STATE_SIZE);
 /// `HLF_D`, `HLF_8`, `EVENT_MENUPOPUP`, the `exarg_T` offsets of `cmd`, `arg`, `forceit`,
 /// `addr_count`, `line2`, the `expand_T` offsets of `xp_pattern`, `xp_context`, and the
 /// size and alignment of `save_state_T`.
-#[unsafe(no_mangle)]
 pub static reovim_menu_native_constants: [usize; 12] = [
     HLF_D as usize,
     HLF_8 as usize,
@@ -305,7 +304,6 @@ pub static reovim_menu_native_constants: [usize; 12] = [
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ex_menu(eap: *const c_void) {
     unsafe {
         reovim_ex_menu(
@@ -441,7 +439,6 @@ pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
     let mut saved = core::mem::MaybeUninit::<SaveState>::uninit();
     unsafe { reovim_ex_emenu(eap, saved.as_mut_ptr().cast()) }
@@ -476,7 +473,5 @@ pub unsafe extern "C" fn f_menu_info(argvars: *mut Value, rettv: *mut Value, _fp
     unsafe { reovim_f_menu_info(argvars, rettv) }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_menu_execution_host: u8 = 0;
-#[unsafe(no_mangle)]
 pub static reovim_menu_popup_host: u8 = 0;

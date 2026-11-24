@@ -43,7 +43,6 @@ unsafe extern "C" fn reovim_viml_check(_condition: bool) {}
 pub struct ReaderWrap(pub(crate) Host);
 unsafe impl Sync for ReaderWrap {}
 
-#[unsafe(no_mangle)]
 pub static reovim_viml_reader_host: ReaderWrap = ReaderWrap(Host {
     mbyte: &raw const reovim_mbyte_host,
     malloc: xmalloc,
@@ -52,30 +51,14 @@ pub static reovim_viml_reader_host: ReaderWrap = ReaderWrap(Host {
     check: reovim_viml_check,
 });
 
-/// The `static` C callbacks the table named, for the layout test.
-#[unsafe(no_mangle)]
-pub static reovim_viml_reader_native_callbacks: [unsafe extern "C" fn(bool); 1] =
-    [reovim_viml_check];
-
 fn host() -> *const Host {
     &raw const reovim_viml_reader_host.0
 }
 
 /// # Safety
 /// Cookie points to the caller's live cursor into an array of ParserLine records.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn parser_simple_get_line(cookie: *mut c_void, ret_pline: *mut Line) {
     unsafe { super::reovim_viml_simple_line(cookie, ret_pline) }
-}
-
-/// # Safety
-/// Parser state is initialized and its position is on the final buffered line.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn viml_parser_get_remaining_line(
-    pstate: *mut State,
-    ret_pline: *mut Line,
-) -> bool {
-    unsafe { super::reovim_viml_remaining_line(pstate, ret_pline, host()) }
 }
 
 /// # Safety

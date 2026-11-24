@@ -90,7 +90,6 @@ pub unsafe extern "C" fn reovim_cmd_store_line(
 }
 /// # Safety
 /// Cookie and borrowed array stay valid across getline callbacks; returned strings are Native-owned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
     c: i32,
     cookie: *mut c_void,

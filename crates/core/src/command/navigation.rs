@@ -524,7 +524,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Tab pointers may be invalidated by close callbacks; validity is checked before reuse.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(
     tab: *mut c_void,
     force: i32,
@@ -560,7 +559,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(
 }
 /// # Safety
 /// Live tab/window state is reacquired after autocommands; Native close ordering is retained.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
@@ -663,7 +661,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg, host: *const Na
 }
 /// # Safety
 /// Fresh exarg and split-view callback retain Native tab-new initialization.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_new_tab(host: *const NavigationHost) {
     unsafe {
         let h = &*host;

@@ -88,7 +88,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_more(
 }
 /// # Safety
 /// Quit callbacks may close windows or lock buffers; current identities are revalidated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
     w: *mut c_void,
     all: bool,
@@ -124,7 +123,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
 }
 /// # Safety
 /// Exarg and command-window/text-lock globals follow Native quit-all preconditions.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(
     e: *mut Exarg,
     host: *const LifecycleHost,
@@ -154,7 +152,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(
 }
 /// # Safety
 /// Current buffer flags use Native BF_DUMMY and expression mapping lock state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_expression_locked(host: *const LifecycleHost) -> bool {
     unsafe {
         let h = &*host;
@@ -177,7 +174,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg, host: *const Lifec
 }
 /// # Safety
 /// Timeout and event queue services preserve LOOP_PROCESS_EVENTS_UNTIL ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
     msec: i64,
     hide: bool,

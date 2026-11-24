@@ -151,7 +151,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
 }
 /// # Safety
 /// Filetype state is mutable across runtime sourcing; writes retain original ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable(host: *const SettingHost) {
     unsafe {
         let h = &*host;
@@ -163,7 +162,6 @@ pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable(host: *const Settin
 }
 /// # Safety
 /// Plugin/indent state is reread after each runtime callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_filetype_plugin_enable(host: *const SettingHost) {
     unsafe {
         let h = &*host;
@@ -237,7 +235,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg, host: *cons
 }
 /// # Safety
 /// Native highlighting globals and Vim variable callback remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const SettingHost) {
     unsafe {
         let h = &*host;

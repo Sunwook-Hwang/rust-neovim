@@ -21,7 +21,6 @@ pub struct RedirectionHost {
 }
 /// # Safety
 /// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
     name: *mut u8,
     force: i32,
@@ -157,7 +156,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
 }
 /// # Safety
 /// Name is terminated; Native mkdir status and strerror are preserved verbatim.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(
     name: *const u8,
     mode: i32,

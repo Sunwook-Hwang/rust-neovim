@@ -87,14 +87,6 @@ pub(crate) unsafe extern "C" fn ugrid_clear_chunk(
     unsafe { clear_region(grid, row..row + 1, col, endcol, attr) };
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_goto(grid: *mut Grid, row: i32, col: i32) {
-    unsafe {
-        (*grid).row = row;
-        (*grid).col = col;
-    }
-}
-
 pub(crate) unsafe extern "C" fn ugrid_scroll(
     grid: *mut Grid,
     top: i32,

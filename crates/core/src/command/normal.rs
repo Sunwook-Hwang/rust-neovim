@@ -236,7 +236,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg, host: *const NormalC
 }
 /// # Safety
 /// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_execute_normal(
     typed: bool,
     peek: bool,
@@ -264,7 +263,6 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(
 }
 /// # Safety
 /// Command is terminated and Native typeahead owns its inserted copy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
     cmd: *mut u8,
     remap: i32,
@@ -412,7 +410,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg, host: *const Nor
 }
 /// # Safety
 /// Scrollbind iteration follows live Native window lists and refreshes current-window options across callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
     unsafe {
         let h = &*host;
@@ -539,7 +536,6 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
 
 /// # Safety
 /// Exception/message ownership transfers exactly once; diagnostics can reenter and change the live exception stack.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalCommandHost) {
     unsafe {
         let h = &*host;

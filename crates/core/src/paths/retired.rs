@@ -151,7 +151,6 @@ pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
 // SAFETY: this host table holds only immutable platform metadata.
 unsafe impl Sync for NativePathHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_native_path_host: NativePathHost = NativePathHost::new();
 
 macro_rules! entry {

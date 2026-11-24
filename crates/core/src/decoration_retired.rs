@@ -21,15 +21,12 @@ use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFoldin
 
 // Globals of the retired file.
 /// `uint32_t decor_freelist = UINT32_MAX;`
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static mut decor_freelist: u32 = u32::MAX;
 /// `DecorVirtText *to_free_virt = NULL;`
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static mut to_free_virt: *mut VirtText = ptr::null_mut();
 /// `uint32_t to_free_sh = UINT32_MAX;`
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static mut to_free_sh: u32 = u32::MAX;
 /// `static int sign_add_id = 0;`
@@ -179,7 +176,6 @@ unsafe impl Sync for DecorationHost {}
 unsafe impl Sync for LifecycleHost {}
 
 /// `reovim_decoration_lifecycle_host` of the retired `decoration.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
     allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),

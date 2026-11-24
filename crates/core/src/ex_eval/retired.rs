@@ -409,7 +409,6 @@ unsafe impl Sync for CleanupHost {}
 unsafe impl Sync for CommandHost {}
 unsafe impl Sync for TryHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost {
     current: (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>(),
     thrown: (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>(),
@@ -422,7 +421,6 @@ pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost {
     messages: (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut Message>(),
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost {
     primitive: &raw const reovim_ex_exception_host,
     caught: (&raw mut crate::startup::globals_retired::caught_stack).cast::<*mut Exception>(),
@@ -434,7 +432,6 @@ pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost {
     do_throw: reovim_exception_do_throw,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_pending_host: PendingHost = PendingHost {
     lifecycle: &raw const reovim_ex_lifecycle_host,
 };
@@ -444,10 +441,8 @@ pub static reovim_ex_cleanup_host: CleanupHost = CleanupHost {
     pending: &raw const reovim_ex_pending_host,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_command_host: CommandHost = CommandHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_try_host: TryHost = TryHost(0);
 
 impl ExceptionHost {

@@ -808,7 +808,6 @@ pub unsafe extern "C" fn preserve_exit(errmsg: *const c_char) -> ! {
     unsafe { reovim_preserve_exit(errmsg) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_set_status(status: c_int) {
     unsafe {
         crate::value::expression::evaluator::vars::retired::entry_set_vim_var_type(
@@ -818,7 +817,6 @@ pub unsafe extern "C" fn reovim_exit_set_status(status: c_int) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_reason_empty() -> bool {
     unsafe {
         *crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_EXITREASON)
@@ -826,19 +824,16 @@ pub unsafe extern "C" fn reovim_exit_reason_empty() -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_set_quit_reason() {
     unsafe {
         set_vim_var_string(VV_EXITREASON, c"quit".as_ptr(), 4);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_next_tab(handle: *mut c_void) -> *mut c_void {
     unsafe { *handle.cast::<u8>().add(TAB_TP_NEXT).cast::<*mut c_void>() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_first_window(handle: *mut c_void) -> *mut c_void {
     unsafe {
         if handle == *(&raw const globals_retired::curtab).cast::<*mut c_void>() {
@@ -852,27 +847,22 @@ pub unsafe extern "C" fn reovim_exit_first_window(handle: *mut c_void) -> *mut c
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_next_window(window: *mut c_void) -> *mut c_void {
     unsafe { *window.cast::<u8>().add(WIN_W_NEXT).cast::<*mut c_void>() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_window_buffer(window: *mut c_void) -> *mut c_void {
     unsafe { *window.cast::<u8>().add(WIN_W_BUFFER).cast::<*mut c_void>() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_next_buffer(buffer: *mut c_void) -> *mut c_void {
     unsafe { *buffer.cast::<u8>().add(BUF_B_NEXT).cast::<*mut c_void>() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_buffer_loaded(buffer: *mut c_void) -> bool {
     unsafe { !(*buffer.cast::<u8>().add(BUF_ML_MFP).cast::<*mut c_void>()).is_null() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_buffer_has_swap(buffer: *mut c_void) -> bool {
     unsafe {
         let mfp = *buffer.cast::<u8>().add(BUF_ML_MFP).cast::<*mut u8>();
@@ -880,12 +870,10 @@ pub unsafe extern "C" fn reovim_exit_buffer_has_swap(buffer: *mut c_void) -> boo
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_changedtick(buffer: *mut c_void) -> i64 {
     unsafe { *buffer.cast::<u8>().add(BUF_CHANGEDTICK).cast::<i64>() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: bool) -> bool {
     unsafe {
         let mut bufref = [0u64; 2];
@@ -906,7 +894,6 @@ pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: b
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
     unsafe {
         let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
@@ -924,7 +911,6 @@ pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
     unsafe {
         let p_shada = *(&raw const globals_retired::p_shada).cast::<*const c_char>();
@@ -932,7 +918,6 @@ pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_restore_title() {
     unsafe {
         let p_titleold = *(&raw const globals_retired::p_titleold).cast::<*const c_char>();
@@ -941,7 +926,6 @@ pub unsafe extern "C" fn reovim_exit_restore_title() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_stderr(message: *const c_char) {
     unsafe {
         fputs(message, c_stderr());

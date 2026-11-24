@@ -7,19 +7,6 @@ pub unsafe extern "C" fn reovim_grid_schar_from_char(c: i32, host: *const Host) 
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_linecopy(
-    grid: *mut Grid,
-    to: i32,
-    from: i32,
-    col: i32,
-    width: i32,
-    _host: *const Host,
-) {
-    unsafe { linecopy(grid, to, from, col, width) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_grid_del_lines(
     grid: *mut Grid,
     row: i32,
@@ -91,18 +78,6 @@ pub unsafe extern "C" fn reovim_grid_grid_put_linebuf(
             &*host,
         )
     }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_grid_char_needs_redraw(
-    grid: *mut Grid,
-    col: i32,
-    off_to: usize,
-    cols: i32,
-    host: *const Host,
-) -> i32 {
-    unsafe { grid_char_needs_redraw(grid, col, off_to, cols, &*host) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -217,16 +192,6 @@ pub unsafe extern "C" fn reovim_grid_grid_getchar(
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_grid_invalid_row(
-    grid: *mut Grid,
-    row: i32,
-    _host: *const Host,
-) -> bool {
-    unsafe { grid_invalid_row(grid, row) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_grid_invalidate(grid: *mut Grid, _host: *const Host) {
     unsafe { grid_invalidate(grid) }
 }
@@ -243,23 +208,6 @@ pub unsafe extern "C" fn reovim_grid_grid_clear_line(
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_schar_get_first_two_codepoints(
-    sc: u32,
-    c0: *mut i32,
-    c1: *mut i32,
-    host: *const Host,
-) {
-    unsafe { schar_get_first_two_codepoints(sc, c0, c1, &*host) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_schar_in_arabic_block(sc: u32, host: *const Host) -> bool {
-    unsafe { schar_in_arabic_block(sc, &*host) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_schar_get_ascii(sc: u32, _host: *const Host) -> i8 {
     schar_get_ascii(sc)
 }
@@ -267,12 +215,6 @@ pub unsafe extern "C" fn reovim_grid_schar_get_ascii(sc: u32, _host: *const Host
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_schar_get_first_codepoint(sc: u32, host: *const Host) -> i32 {
     unsafe { schar_get_first_codepoint(sc, &*host) }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_schar_get_first_byte(sc: u32, host: *const Host) -> i8 {
-    unsafe { schar_get_first_byte(sc, &*host) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -391,33 +333,6 @@ pub unsafe extern "C" fn reovim_grid_grid_draw_border(
     host: *const Host,
 ) {
     unsafe { grid_draw_border(grid, config, adj, winbl, hl_attr, &*host) }
-}
-
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_get_bordertext_col(
-    total_col: i32,
-    text_width: i32,
-    align: i32,
-    host: *const Host,
-) -> i32 {
-    unsafe { get_bordertext_col(total_col, text_width, align, &*host) }
-}
-
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_grid_grid_draw_bordertext(
-    vt: crate::decoration::NativeVec<crate::decoration::VirtChunk>,
-    col: i32,
-    winbl: i32,
-    hl_attr: *const i32,
-    bt: i32,
-    overflow: i32,
-    host: *const Host,
-) {
-    unsafe { grid_draw_bordertext(vt, col, winbl, hl_attr, bt, overflow, &*host) }
 }
 
 /// # Safety

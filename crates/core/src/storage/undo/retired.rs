@@ -524,7 +524,6 @@ pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
 /// The ported static callbacks, in this order, for `tests/storage_retired_undo_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_undo_native_callbacks: [Callback; 21] = [
     Callback(reovim_undo_native_error as *const ()),
     Callback(reovim_undo_native_corruption as *const ()),
@@ -575,7 +574,6 @@ pub static reovim_storage_undo_host: UndoHost = UndoHost {
     save: &raw const reovim_storage_undo_save_host,
     beep: beep_flush,
 };
-#[unsafe(no_mangle)]
 pub static reovim_storage_undo_save_host: SaveHost = SaveHost {
     undo: &raw const reovim_storage_undo_host,
     undo_undoes: &raw mut undo_undoes,

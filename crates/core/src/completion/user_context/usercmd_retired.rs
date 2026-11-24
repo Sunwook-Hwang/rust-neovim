@@ -536,7 +536,6 @@ unsafe extern "C" fn reovim_usercmd_native_listing_text(
 }
 
 /// The ported `static` callbacks, in the order the test names them.
-#[unsafe(no_mangle)]
 pub static reovim_usercmd_native_callbacks: [Address; 13] = [
     Address(reovim_usercmd_native_attribute_error as *const ()),
     Address(reovim_usercmd_native_expansion_arabic as *const ()),
@@ -554,13 +553,11 @@ pub static reovim_usercmd_native_callbacks: [Address; 13] = [
 ];
 /// The file-scope tables the host tables point to: `command_complete`,
 /// `addr_type_complete`.
-#[unsafe(no_mangle)]
 pub static reovim_usercmd_native_state: [Address; 2] = [
     Address((&raw const command_complete).cast()),
     Address((&raw const addr_type_complete).cast()),
 ];
 /// Constants the ported callbacks and entry points use, in the order the test names them.
-#[unsafe(no_mangle)]
 pub static reovim_usercmd_native_constants: [usize; 12] = [
     EA_ARG,
     EA_FORCEIT,
@@ -589,7 +586,6 @@ unsafe impl Sync for ContextHost {}
 unsafe impl Sync for DefinitionHost {}
 unsafe impl Sync for ExecutionHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_user_command_host: UserHost = UserHost {
     windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     completions: (&raw const command_complete).cast(),
@@ -600,7 +596,6 @@ pub static reovim_user_command_host: UserHost = UserHost {
     nothing: EXPAND_NOTHING,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_modifier_host: ModifierHost = ModifierHost {
     window_owner: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     flags: [
@@ -622,7 +617,6 @@ pub static reovim_modifier_host: ModifierHost = ModifierHost {
     splits: [WSP_ABOVE, WSP_BELOW, WSP_BOT, WSP_TOP, WSP_VERT, WSP_HOR],
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_attribute_host: AttributeHost = AttributeHost {
     user: &raw const reovim_user_command_host,
     text: &raw const crate::value::expression::text::retired::reovim_text_host,
@@ -657,7 +651,6 @@ pub static reovim_attribute_host: AttributeHost = AttributeHost {
     error: reovim_usercmd_native_attribute_error,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_expansion_host: ExpansionHost = ExpansionHost {
     user: &raw const reovim_user_command_host,
     attributes: &raw const reovim_attribute_host,
@@ -666,7 +659,6 @@ pub static reovim_expansion_host: ExpansionHost = ExpansionHost {
     arabic: reovim_usercmd_native_expansion_arabic,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_registry_host: RegistryHost = RegistryHost {
     window_control: &raw const crate::value::window::retired::reovim_window_control_host,
     global: &raw mut ucmds,
@@ -689,7 +681,6 @@ pub static reovim_registry_host: RegistryHost = RegistryHost {
     error: reovim_usercmd_native_registry_error,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_user_context_host: ContextHost = ContextHost {
     registry: &raw const reovim_registry_host,
     command: EA_CMD,
@@ -723,14 +714,12 @@ pub static reovim_user_context_host: ContextHost = ContextHost {
     cluster_length: utfc_ptr2len,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_definition_host: DefinitionHost = DefinitionHost {
     registry: &raw const reovim_registry_host,
     list: reovim_usercmd_native_list,
     error: reovim_usercmd_native_definition_error,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_execution_host: ExecutionHost = ExecutionHost {
     registry: &raw const reovim_registry_host,
     expansion: &raw const reovim_expansion_host,
@@ -756,10 +745,8 @@ pub static reovim_execution_host: ExecutionHost = ExecutionHost {
     execute: reovim_usercmd_native_execution_command,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_metadata_host: u8 = 0;
 
-#[unsafe(no_mangle)]
 pub static reovim_listing_host: u8 = 0;
 
 // C entry points of the retired file. Each forwards to its Rust implementation with the

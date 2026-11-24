@@ -85,7 +85,6 @@ unsafe fn allocation(h: &DispatchHost) -> *const crate::allocation::AllocationHo
 }
 /// # Safety
 /// Modifiers refer to live Native state; only the initialized regprog slot is read from the capture structure.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_apply_cmdmod(
     mods: *mut NativeModifiers,
     host: *const DispatchHost,
@@ -124,7 +123,6 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(
 }
 /// # Safety
 /// Modifier-owned pattern/regexp/eventignore values are released once after execution, preserving message counters.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers, host: *const DispatchHost) {
     unsafe {
         let h = &*host;
@@ -268,7 +266,6 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
 }
 /// # Safety
 /// CmdParseInfo begins with Native cmdmod_T; raw copies preserve potentially inactive regex capture bytes without reading them.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_execute_cmd(
     e: *mut Exarg,
     info: *mut c_void,

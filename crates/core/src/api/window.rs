@@ -973,5 +973,5 @@ pub unsafe extern "C-unwind" fn entry_nvim_win_call(id: i32, fun: i32, e: *mut E
     unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
 }
 
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static reovim_api_window_host: u8 = 0;

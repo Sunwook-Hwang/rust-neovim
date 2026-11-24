@@ -2015,5 +2015,5 @@ const KEY_BITS: [u64; 24] = [
     1 << 22,
     1 << 24,
 ];
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static reovim_api_win_config_host: u8 = 0;

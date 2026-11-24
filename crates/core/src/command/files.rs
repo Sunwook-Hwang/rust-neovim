@@ -220,13 +220,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const 
 }
 /// # Safety
 /// Host exposes the Native pressed-return flag.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_pressedreturn(host: *const FileHost) -> bool {
     unsafe { *(*host).pressed_return }
 }
 /// # Safety
 /// Host exposes the writable Native pressed-return flag.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_pressedreturn(value: bool, host: *const FileHost) {
     unsafe {
         *(*host).pressed_return = value;

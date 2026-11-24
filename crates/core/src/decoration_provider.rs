@@ -184,19 +184,16 @@ pub unsafe extern "C" fn decor_provider_invalidate_hl() {
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_decor_provider(ns_id: i32, force: bool) -> *mut Provider {
     unsafe { decoration::reovim_get_decor_provider(ns_id, force, H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_provider_clear(p: *mut Provider) {
     unsafe { decoration::reovim_decor_provider_clear(p, H) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn decor_free_all_mem() {
     unsafe { decoration::reovim_decor_free_all_mem(H) }
 }

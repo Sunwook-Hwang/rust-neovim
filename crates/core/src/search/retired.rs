@@ -369,7 +369,6 @@ unsafe impl Sync for SearchHost {}
 unsafe impl Sync for StateHost {}
 unsafe impl Sync for PathHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_search_state_host: StateHost = StateHost {
     search: &raw const reovim_search_host,
     saved_endcol: &raw mut saved_search_match_endcol,

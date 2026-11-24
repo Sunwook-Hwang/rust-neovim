@@ -1588,7 +1588,6 @@ pub unsafe extern "C" fn reovim_api_api_clear_error_native(err: *mut Error) {
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_api_metadata_native() -> Object {
     unsafe { metadata(&reovim_api_helpers_host) }
 }

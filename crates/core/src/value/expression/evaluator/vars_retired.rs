@@ -268,7 +268,6 @@ static msgpack_type_names: [SyncConstU8; 8] = [
     SyncConstU8(c"ext".as_ptr().cast()),
 ];
 
-#[unsafe(no_mangle)]
 pub static mut eval_msgpack_type_lists: [*const List; 8] = [ptr::null(); 8];
 
 static reovim_variable_indices: [i32; 6] = [32, 30, 31, 2, 0, 1];

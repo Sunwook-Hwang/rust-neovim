@@ -275,7 +275,6 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
 };
 
 /// `reovim_storage_view_host` of the retired `change.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_view_host: ViewHost = ViewHost {
     redraw: redraw_later,
@@ -319,7 +318,6 @@ pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
 };
 
 /// `reovim_storage_open_host` of the retired `change.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_open_host: u8 = 0;
 

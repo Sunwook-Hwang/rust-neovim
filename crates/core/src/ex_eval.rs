@@ -134,7 +134,6 @@ const MODIFIERS: &[(&[u8], usize, bool)] = &[
 
 /// # Safety
 /// Source is a valid Native NUL-terminated command string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_modifier_len(source: *const u8) -> i32 {
     unsafe {
         let mut text = source;

@@ -342,7 +342,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg, host: *const O
 }
 /// # Safety
 /// Magic override and preview callbacks retain Native lifetime contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_submagic_preview(
     e: *mut Exarg,
     namespace: i32,

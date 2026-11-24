@@ -124,28 +124,11 @@ unsafe extern "C" fn hl_remote_define(
 ) {
     unsafe { incoming::reovim_api_indirect_reovim_hl_remote_define(ui, id, rgb, cterm, info) }
 }
-/// The ported callbacks, in `CALLBACKS` order of `tests/render_retired_highlight_verify.py`.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: immutable code address.
-unsafe impl Sync for Callback {}
-#[unsafe(no_mangle)]
-pub static reovim_highlight_native_callbacks: [Callback; 7] = [
-    Callback(reovim_hl_cterm_definition as *const ()),
-    Callback(reovim_hl_define as *const ()),
-    Callback(reovim_hl_remote_group as *const ()),
-    Callback(reovim_hl_convert_definition as *const ()),
-    Callback(hl_dictionary_error as *const ()),
-    Callback(hl_invalid_attribute as *const ()),
-    Callback(hl_remote_define as *const ()),
-];
-
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
 unsafe impl Sync for dictionary::Host {}
 unsafe impl Sync for Host {}
 /// The file-static `reovim_highlight_dictionary_host`; exported (under its C name) only so
 /// the verify test can read it.
-#[unsafe(no_mangle)]
 pub static reovim_highlight_dictionary_host: dictionary::Host = dictionary::Host {
     masks: masks(),
     convert_cterm: reovim_hl_cterm_definition,

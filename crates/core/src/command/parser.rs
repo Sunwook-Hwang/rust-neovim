@@ -87,7 +87,6 @@ pub unsafe extern "C" fn reovim_skip_command(e: *const Exarg, host: *const Parse
 }
 /// # Safety
 /// Command storage permits the original visual-range rewrite; modifiers are writable and search callbacks may reenter Native.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
     e: *mut Exarg,
     error: *mut *const u8,
@@ -324,7 +323,6 @@ const MODIFIERS: &[(&[u8], i32, bool, usize)] = &[
 ];
 /// # Safety
 /// Address callbacks preserve Native search/mark state; buffer/window chains and Exarg remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_parse_address(
     e: *mut Exarg,
     error: *mut *const u8,
@@ -628,7 +626,6 @@ unsafe fn current_address(e: *mut Exarg, domain: i32, h: &ParserHost) -> i32 {
 }
 /// # Safety
 /// Search and mark callbacks may switch the current window/buffer; cursor restoration reads live host state after each callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_get_address(
     e: *mut Exarg,
     output: *mut *mut u8,

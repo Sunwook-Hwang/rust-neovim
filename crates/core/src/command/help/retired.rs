@@ -84,8 +84,6 @@ unsafe extern "C-unwind" {
 /// `IOSIZE` and `MAXPATHL`.
 const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
-/// `HLF_E` (highlight_defs.h).
-const HLF_E: i32 = 6;
 /// `kOptValTypeString` (option_defs.h).
 const OPT_VAL_STRING: i32 = 2;
 /// `kObjectTypeString` (api/private/defs.h).
@@ -235,50 +233,9 @@ pub(super) unsafe fn help_expand_directory(
     }
 }
 
-/// A callback or data address; immutable and process-lifetime.
-#[repr(transparent)]
-pub struct Address(*const ());
-// SAFETY: the addresses are immutable.
-unsafe impl Sync for Address {}
-/// The retained static callback for the test: `set_option`.
-#[unsafe(no_mangle)]
-pub static reovim_help_native_callbacks: [Address; 1] =
-    [Address(reovim_help_native_set_option as *const ())];
-/// The file-scope arrays, in this order, for the test: `reovim_help_offsets`,
-/// `reovim_help_ids`.
-#[unsafe(no_mangle)]
-pub static reovim_help_native_state: [Address; 2] = [
-    Address((&raw const reovim_help_offsets).cast()),
-    Address((&raw const reovim_help_ids).cast()),
-];
-/// The constants the ported callbacks use, in this order, for the test: `IOSIZE`,
-/// `MAXPATHL`, `HLF_E`, `kOptValTypeString`, `kObjectTypeString`, `kRetObject`,
-/// `kRetNilBool`, the `cmdmod_T` offsets of `cmod_flags`, `cmod_split`, `cmod_tab`,
-/// `offsetof(expand_T, xp_context)`, size and alignment of `expand_T`, size and data
-/// offset of `OptVal`.
-#[unsafe(no_mangle)]
-pub static reovim_help_native_constants: [usize; 15] = [
-    IOSIZE,
-    MAXPATHL,
-    HLF_E as usize,
-    OPT_VAL_STRING as usize,
-    OBJECT_STRING as usize,
-    RET_OBJECT as usize,
-    RET_NIL_BOOL as usize,
-    CMOD_FLAGS,
-    CMOD_SPLIT,
-    CMOD_TAB,
-    XP_CONTEXT,
-    size_of::<Expand>(),
-    align_of::<Expand>(),
-    size_of::<OptVal>(),
-    core::mem::offset_of!(OptVal, data),
-];
-
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for HelpHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_help_host: HelpHost = HelpHost {
     range: &raw const reovim_ex_range_host,
     navigation: &raw const reovim_ex_navigation_host,
@@ -316,7 +273,6 @@ pub static reovim_help_host: HelpHost = HelpHost {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_help(eap: *mut Exarg) {
     unsafe { reovim_ex_help(eap, &raw const reovim_help_host) }
 }
@@ -324,25 +280,9 @@ pub unsafe extern "C-unwind" fn ex_help(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_helpclose(eap: *mut Exarg) {
     unsafe { reovim_ex_helpclose(eap, &raw const reovim_help_host) }
-}
-/// `char *check_help_lang(char *arg)`
-///
-/// # Safety
-/// `arg` is a writable NUL-terminated subject.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn check_help_lang(arg: *mut u8) -> *mut u8 {
-    unsafe { reovim_help_language(arg) }
-}
-/// `int help_heuristic(char *matched_string, int offset, bool wrong_case)`
-///
-/// # Safety
-/// `matched_string` is NUL-terminated and `offset` lies inside it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn help_heuristic(matched_string: *mut u8, offset: i32, wrong: bool) -> i32 {
-    unsafe { reovim_help_heuristic(matched_string, offset, wrong) }
 }
 /// `int find_help_tags(const char *arg, int *num_matches, char ***matches, bool keep_lang)`
 ///
@@ -392,7 +332,7 @@ pub unsafe extern "C-unwind" fn get_local_additions() {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
     unsafe {
         reovim_do_cmdline_cmd(s(c"help ex-cmd-index"), &raw const reovim_ex_service_host);
@@ -402,7 +342,7 @@ pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
     unsafe {
         reovim_do_cmdline_cmd(s(c"help normal-index"), &raw const reovim_ex_service_host);
@@ -412,7 +352,7 @@ pub unsafe extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn ex_helptags(eap: *mut Exarg) {
     unsafe { reovim_ex_helptags(eap, &raw const reovim_help_host) }
 }

@@ -60,7 +60,6 @@ pub unsafe extern "C" fn reovim_cmd_previous_directory(
 }
 /// # Safety
 /// Global directory allocations belong to the Native allocator.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_free_directories(host: *const DirectoryHost) {
     unsafe {
         let h = &*host;
@@ -170,7 +169,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
 }
 /// # Safety
 /// new_dir is terminated; previous/current directories are owned by Native allocation services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
     mut new_dir: *mut u8,
     scope: i32,

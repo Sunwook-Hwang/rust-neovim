@@ -186,7 +186,6 @@ pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
 /// The ported static callbacks, in this order, for `tests/deco_retired_fold_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_fold_native_callbacks: [Callback; 12] = [
     Callback(reovim_fold_native_text_number as *const ()),
     Callback(reovim_fold_native_text_string as *const ()),
@@ -209,7 +208,6 @@ unsafe impl Sync for QueryHost {}
 unsafe impl Sync for ControlHost {}
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_fold_finish_host: u8 = 0;
 #[unsafe(no_mangle)]
 pub static reovim_fold_mutation_host: MutationHost = MutationHost {
@@ -236,7 +234,6 @@ pub static reovim_fold_query_host: QueryHost = QueryHost {
     diff_line: unwind!(diff_lnum_win, fn(i32, *mut c_void) -> i32),
     redraw: unwind!(redraw_curbuf_later, fn(i32)),
 };
-#[unsafe(no_mangle)]
 pub static reovim_fold_control_host: ControlHost = ControlHost {
     tree: &raw const reovim_fold_host,
     current: (&raw const globals_retired::curwin).cast(),

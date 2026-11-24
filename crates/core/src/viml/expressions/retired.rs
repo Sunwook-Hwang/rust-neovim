@@ -4,8 +4,7 @@
 //! every pointer names the same object or function (checked by
 //! `tests/evalrpc_retired_viml_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{Ast, Node, Token, reovim_viml_free_ast, reovim_viml_next_token};
-use super::{reovim_viml_parse, reovim_viml_token_string};
+use super::{Ast, Node, reovim_viml_free_ast, reovim_viml_parse};
 use crate::viml::State;
 use core::ptr;
 
@@ -88,7 +87,6 @@ pub static ccs_tab: Names<{ b'?' as usize + 1 }> = {
 };
 
 /// `node_maxchildren`, indexed by `ExprASTNodeType`.
-#[unsafe(no_mangle)]
 pub static node_maxchildren: [u8; 39] = [
     0, // Missing
     2, // OpMissing
@@ -130,24 +128,6 @@ pub static node_maxchildren: [u8; 39] = [
     0, // Environment
     2, // Assignment
 ];
-
-/// # Safety
-/// Parser state is initialized; see `reovim_viml_next_token`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn viml_pexpr_next_token(pstate: *mut State, flags: i32) -> Token {
-    unsafe { reovim_viml_next_token(pstate, flags) }
-}
-
-/// # Safety
-/// See `reovim_viml_token_string`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn viml_pexpr_repr_token(
-    pstate: *const State,
-    token: Token,
-    ret_size: *mut usize,
-) -> *const u8 {
-    unsafe { reovim_viml_token_string(pstate, token, ret_size) }
-}
 
 /// # Safety
 /// The AST was returned by `viml_pexpr_parse` and is not used afterwards.

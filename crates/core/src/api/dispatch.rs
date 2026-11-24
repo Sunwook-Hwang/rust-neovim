@@ -50,7 +50,6 @@ unsafe fn lookup(h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handle
 }
 /// # Safety
 /// Host metadata and name/error pointers follow Native dispatch contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_msgpack_rpc_get_handler_for(
     h: *const Host,
     name: *const u8,

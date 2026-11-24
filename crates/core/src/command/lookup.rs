@@ -210,7 +210,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_exists(
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(
     cmd: *const u8,
     length: usize,
@@ -235,7 +234,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_get_argt(index: i32, host: *const LookupHost) -> u32 {
     unsafe {
         let h = &*host;
@@ -244,7 +242,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_argt(index: i32, host: *const Loo
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_is_loclist(index: i32, host: *const LookupHost) -> bool {
     unsafe {
         let h = &*host;
@@ -257,7 +254,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_loclist(index: i32, host: *const L
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_is_map(index: i32, host: *const LookupHost) -> bool {
     unsafe {
         let h = &*host;
@@ -270,7 +266,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_map(index: i32, host: *const Looku
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_is_ni(index: i32, host: *const LookupHost) -> bool {
     unsafe {
         let h = &*host;
@@ -341,7 +336,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_get_name(
     _context: *mut c_void,
     index: i32,

@@ -118,21 +118,6 @@ pub(super) unsafe extern "C" fn reovim_grid_glyph_clear() {
     }
 }
 
-#[repr(transparent)]
-pub struct NativeCallback(*const ());
-// SAFETY: immutable list of function addresses.
-unsafe impl Sync for NativeCallback {}
-/// The ported static callbacks, in this order, for the verify test: insert, at, count,
-/// clear, destroy.
-#[unsafe(no_mangle)]
-pub static reovim_grid_native_callbacks: [NativeCallback; 5] = [
-    NativeCallback(reovim_grid_glyph_insert as *const ()),
-    NativeCallback(reovim_grid_glyph_at as *const ()),
-    NativeCallback(reovim_grid_glyph_count as *const ()),
-    NativeCallback(reovim_grid_glyph_clear as *const ()),
-    NativeCallback(reovim_grid_glyph_destroy as *const ()),
-];
-
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for Host {}
 

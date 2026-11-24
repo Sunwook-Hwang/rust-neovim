@@ -44,7 +44,6 @@ unsafe extern "C" fn reovim_plines_native_fold(
 pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
-#[unsafe(no_mangle)]
 pub static reovim_plines_native_callbacks: [Callback; 1] =
     [Callback(reovim_plines_native_fold as *const ())];
 

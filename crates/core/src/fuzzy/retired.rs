@@ -111,7 +111,6 @@ pub struct NativeCallback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for `tests/misc_retired_fuzzy_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_fuzzy_native_callbacks: [NativeCallback; 3] = [
     NativeCallback(reovim_fuzzy_native_error as *const ()),
     NativeCallback(reovim_fuzzy_native_sort_items as *const ()),
@@ -121,7 +120,6 @@ pub static reovim_fuzzy_native_callbacks: [NativeCallback; 3] = [
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for FuzzyHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_fuzzy_host: FuzzyHost = FuzzyHost {
     dictionary_string: tv_dict_get_string,
     values: (&raw const crate::value::typval_retired::reovim_value_host).cast(),

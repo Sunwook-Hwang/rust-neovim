@@ -1593,7 +1593,6 @@ native_export!(reovim_channel_info_native,info,(id:u64,arena:*mut Arena)->ApiDic
 native_export!(reovim_channel_all_info_native,all_info,(arena:*mut Arena)->Array);
 /// # Safety
 /// By-value callback readers move their owned callback/buffer references into the new channel.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_channel_job_start_native(
     argv: *mut *mut u8,
@@ -1635,7 +1634,6 @@ pub unsafe extern "C" fn reovim_channel_job_start_native(
 }
 /// # Safety
 /// The by-value callback reader transfers its owned references only on successful creation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_channel_from_stdio_native(
     rpc_mode: bool,
     out: Reader,

@@ -235,7 +235,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg, host: *const UiCo
 }
 /// # Safety
 /// Tab/window traversal re-reads live Native next pointers and message globals across callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
     unsafe {
         let h = &*host;

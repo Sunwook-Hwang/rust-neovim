@@ -1407,7 +1407,6 @@ unsafe impl Sync for RestartHost {}
 unsafe impl Sync for ExecutionHost {}
 unsafe impl Sync for CommandlineHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_argument_host: ArgumentHost = ArgumentHost {
     offsets: reovim_ex_argument_offsets.as_ptr(),
     ids: reovim_ex_argument_ids.as_ptr(),
@@ -1436,7 +1435,6 @@ pub static reovim_ex_lookup_host: LookupHost = LookupHost {
     expand_nothing: EXPAND_NOTHING,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_range_host: RangeHost = RangeHost {
     lookup: &raw const reovim_ex_lookup_host,
     text: &raw const reovim_text_host,
@@ -1466,7 +1464,6 @@ pub static reovim_ex_line_host: LineHost = LineHost {
     loop_getter: get_loop_line as *const c_void,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_operation_host: OperationHost = OperationHost {
     range: &raw const reovim_ex_range_host,
     offsets: reovim_ex_operation_offsets.as_ptr(),
@@ -1529,7 +1526,6 @@ pub static reovim_ex_navigation_host: NavigationHost = NavigationHost {
     split_view: ex_splitview,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_setting_host: SettingHost = SettingHost {
     evaluate: eval_to_string,
     range: &raw const reovim_ex_range_host,
@@ -1578,7 +1574,6 @@ pub static reovim_ex_display_host: DisplayHost = DisplayHost {
     check_cursor,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_feature_host: FeatureHost = FeatureHost {
     settings: &raw const reovim_ex_setting_host,
     navigation: &raw const reovim_ex_navigation_host,
@@ -1596,7 +1591,6 @@ pub static reovim_ex_feature_host: FeatureHost = FeatureHost {
     find: find_pattern_in_path,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_file_host: FileHost = FileHost {
     range: &raw const reovim_ex_range_host,
     operations: &raw const reovim_ex_operation_host,
@@ -1633,7 +1627,6 @@ pub static reovim_ex_service_host: ServiceHost = ServiceHost {
     error_capacity: MSG_BUF_LEN,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_directory_host: DirectoryHost = DirectoryHost {
     dirname: os_dirname,
     range: &raw const reovim_ex_range_host,
@@ -1654,7 +1647,6 @@ pub static reovim_directory_host: DirectoryHost = DirectoryHost {
     shorten: unsafe { core::mem::transmute(shorten_fnames as *const ()) },
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_redirection_host: RedirectionHost = RedirectionHost {
     range: &raw const reovim_ex_range_host,
     file: (&raw mut crate::startup::globals_retired::redir_fd).cast::<*mut c_void>(),
@@ -1664,7 +1656,6 @@ pub static reovim_redirection_host: RedirectionHost = RedirectionHost {
     unix: cfg!(unix),
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_quit_host: LifecycleHost = LifecycleHost {
     range: &raw const reovim_ex_range_host,
     navigation: &raw const reovim_ex_navigation_host,
@@ -1685,7 +1676,6 @@ pub static reovim_quit_host: LifecycleHost = LifecycleHost {
     empty: multiqueue_empty,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_filename_host: FilenameHost = FilenameHost {
     range: &raw const reovim_ex_range_host,
     substitution: &raw const reovim_substitution_host,
@@ -1726,7 +1716,6 @@ pub static reovim_filename_host: FilenameHost = FilenameHost {
     reference: unsafe { core::mem::transmute(set_ref_in_callback as *const ()) },
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_normal_command_host: NormalCommandHost = NormalCommandHost {
     range: &raw const reovim_ex_range_host,
     operations: &raw const reovim_ex_operation_host,
@@ -1776,7 +1765,6 @@ pub static reovim_normal_command_host: NormalCommandHost = NormalCommandHost {
     source_getter: getsourceline as *const c_void,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ui_command_host: UiCommandHost = UiCommandHost {
     range: &raw const reovim_ex_range_host,
     navigation: &raw const reovim_ex_navigation_host,
@@ -1809,7 +1797,6 @@ pub static reovim_ui_command_host: UiCommandHost = UiCommandHost {
     home_replace: unsafe { core::mem::transmute(home_replace as *const ()) },
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_dispatch_host: DispatchHost = DispatchHost {
     range: &raw const reovim_ex_range_host,
     operations: &raw const reovim_ex_operation_host,
@@ -1892,7 +1879,6 @@ pub static reovim_editing_host: EditingHost = EditingHost {
     split: win_split,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_command_restart_host: RestartHost = RestartHost {
     ui: &raw const reovim_ui_command_host,
     offsets: reovim_command_restart_offsets.as_ptr(),
@@ -1904,7 +1890,6 @@ pub static reovim_command_restart_host: RestartHost = RestartHost {
     server_start,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_command_execution_host: ExecutionHost = ExecutionHost {
     parser: &raw const reovim_command_parser_host,
     ids: reovim_command_execution_ids.as_ptr(),
@@ -2078,7 +2063,6 @@ unsafe extern "C" fn get_argopt_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_cmd_get_argopt_name(xp, idx) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_submagic_preview(eap: *mut Exarg, ns: i32, bufnr: i32) -> i32 {
     unsafe { reovim_ex_submagic_preview(eap, ns, bufnr, &raw const reovim_ex_operation_host) }
 }
@@ -2124,30 +2108,24 @@ pub unsafe extern "C-unwind" fn getline_cookie(
 ) -> *mut c_void {
     unsafe { reovim_cmd_getline_cookie(fgetline, cookie, &raw const reovim_ex_line_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn set_cmd_addr_type(eap: *mut Exarg, p: *mut u8) {
     unsafe { reovim_cmd_set_address(eap, p, &raw const reovim_ex_range_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_cmd_default_range(eap: *mut Exarg) -> i32 {
     unsafe { reovim_cmd_default_range(eap, &raw const reovim_ex_range_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn set_cmd_dflall_range(eap: *mut Exarg) {
     unsafe { reovim_cmd_all_range(eap, &raw const reovim_ex_range_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn set_cmd_count(eap: *mut Exarg, count: i32, validate: bool) {
     unsafe { reovim_cmd_set_count(eap, count, validate, &raw const reovim_ex_range_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn is_cmd_ni(cmdidx: i32) -> bool {
     unsafe { reovim_cmd_is_ni(cmdidx, &raw const reovim_ex_lookup_host) }
 }
 pub unsafe extern "C-unwind" fn cmd_has_expr_args(cmdidx: i32) -> bool {
     unsafe { reovim_cmd_has_expr_args(cmdidx, &raw const reovim_ex_argument_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn parse_cmdline(
     cmdline: *mut *mut u8,
     eap: *mut Exarg,
@@ -2172,7 +2150,6 @@ pub unsafe extern "C-unwind" fn execute_cmd(
 ) -> i32 {
     unsafe { reovim_execute_cmd(eap, cmdinfo, preview, &raw const reovim_dispatch_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_errmsg(msg: *const u8, arg: *const u8) -> *mut u8 {
     unsafe { reovim_ex_errmsg(msg, arg, &raw const reovim_ex_service_host) }
 }
@@ -2192,7 +2169,6 @@ pub unsafe extern "C-unwind" fn parse_command_modifiers(
         )
     }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn apply_cmdmod(cmod: *mut NativeModifiers) {
     unsafe { reovim_apply_cmdmod(cmod, &raw const reovim_dispatch_host) }
 }
@@ -2210,7 +2186,6 @@ pub unsafe extern "C-unwind" fn parse_cmd_address(
 pub unsafe extern "C-unwind" fn checkforcmd(pp: *mut *mut u8, cmd: *const u8, len: i32) -> bool {
     unsafe { reovim_cmd_checkforcmd(pp, cmd, len) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn find_ex_command(eap: *mut Exarg, full: *mut i32) -> *mut u8 {
     unsafe { reovim_cmd_find_ex_command(eap, full, &raw const reovim_ex_lookup_host) }
 }
@@ -2275,11 +2250,9 @@ pub unsafe extern "C-unwind" fn get_address(
         )
     }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn invalid_range(eap: *mut Exarg) -> *mut u8 {
     unsafe { reovim_cmd_invalid_range(eap, &raw const reovim_ex_range_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn replace_makeprg(
     eap: *mut Exarg,
     arg: *mut u8,
@@ -2287,7 +2260,6 @@ pub unsafe extern "C-unwind" fn replace_makeprg(
 ) -> *mut u8 {
     unsafe { reovim_replace_makeprg(eap, arg, cmdlinep, &raw const reovim_filename_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn expand_filename(
     eap: *mut Exarg,
     cmdlinep: *mut *mut u8,
@@ -2298,7 +2270,6 @@ pub unsafe extern "C-unwind" fn expand_filename(
 pub unsafe extern "C-unwind" fn separate_nextcmd(eap: *mut Exarg) {
     unsafe { reovim_separate_nextcmd(eap, &raw const reovim_filename_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn getargcmd(argp: *mut *mut u8) -> *mut u8 {
     unsafe { reovim_cmd_getargcmd(argp, &raw const reovim_ex_argument_host) }
 }
@@ -2309,7 +2280,6 @@ pub unsafe extern "C-unwind" fn skip_cmd_arg(p: *mut u8, rembs: bool) -> *mut u8
 pub unsafe extern "C-unwind" fn get_bad_opt(p: *const u8, eap: *mut Exarg) -> i32 {
     unsafe { reovim_cmd_get_bad_opt(p, eap, &raw const reovim_ex_argument_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn getargopt(eap: *mut Exarg) -> i32 {
     unsafe { reovim_cmd_getargopt(eap, &raw const reovim_ex_argument_host) }
 }
@@ -2342,7 +2312,6 @@ pub unsafe extern "C-unwind" fn find_nextcmd(p: *const u8) -> *mut u8 {
 pub unsafe extern "C-unwind" fn check_nextcmd(p: *mut u8) -> *mut u8 {
     unsafe { reovim_cmd_check_nextcmd(p) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_command_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_cmd_get_name(xp, idx, &raw const reovim_ex_lookup_host) }
 }
@@ -2359,7 +2328,6 @@ pub unsafe extern "C-unwind" fn before_quit_autocmds(
 pub unsafe extern "C-unwind" fn before_quit_all(eap: *mut Exarg) -> i32 {
     unsafe { reovim_cmd_before_quit_all(eap, &raw const reovim_quit_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_win_close(forceit: i32, win: *mut c_void, tp: *mut c_void) {
     unsafe { reovim_ex_window_close(forceit, win, tp, &raw const reovim_editing_host) }
 }
@@ -2394,7 +2362,6 @@ pub unsafe extern "C-unwind" fn tabpage_new() {
 pub unsafe extern "C-unwind" fn do_exedit(eap: *mut Exarg, old_curwin: *mut c_void) {
     unsafe { reovim_do_exedit(eap, old_curwin, &raw const reovim_editing_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn free_cd_dir() {
     unsafe { reovim_cmd_free_directories(&raw const reovim_directory_host) }
 }
@@ -2419,25 +2386,20 @@ pub unsafe extern "C-unwind" fn open_exfile(
 pub unsafe extern "C-unwind" fn update_topline_cursor() {
     unsafe { reovim_update_topline_cursor(&raw const reovim_ex_display_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn save_current_state(sst: *mut c_void) -> bool {
     unsafe { reovim_save_current_state(sst, &raw const reovim_normal_command_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
     unsafe { reovim_restore_current_state(sst, &raw const reovim_normal_command_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn expr_map_locked() -> bool {
     unsafe { reovim_cmd_expression_locked(&raw const reovim_quit_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn exec_normal_cmd(cmd: *mut u8, remap: i32, silent: bool) {
     unsafe {
         reovim_execute_normal_command(cmd, remap, silent, &raw const reovim_normal_command_host)
     }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn exec_normal(was_typed: bool, use_vpeekc: bool) {
     unsafe { reovim_execute_normal(was_typed, use_vpeekc, &raw const reovim_normal_command_host) }
 }
@@ -2445,7 +2407,6 @@ pub unsafe extern "C-unwind" fn exec_normal(was_typed: bool, use_vpeekc: bool) {
 pub unsafe extern "C-unwind" fn find_cmdline_var(src: *const u8, usedlen: *mut usize) -> isize {
     unsafe { reovim_cmdline_variable(src, usedlen) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn eval_vars(
     src: *mut u8,
     srcstart: *const u8,
@@ -2498,7 +2459,6 @@ pub unsafe extern "C-unwind" fn set_pressedreturn(val: bool) {
 pub unsafe extern "C-unwind" fn verify_command(cmd: *mut u8) {
     unsafe { reovim_verify_command(cmd, &raw const reovim_command_parser_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn is_map_cmd(cmdidx: i32) -> bool {
     unsafe { reovim_cmd_is_map(cmdidx, &raw const reovim_ex_lookup_host) }
 }
@@ -2612,11 +2572,9 @@ ex_cmd!(ex_terminal, reovim_ex_terminal, reovim_shell_controller_host: ShellCont
 ex_cmd!(ex_lsp, reovim_ex_lsp, reovim_ui_command_host: UiCommandHost);
 ex_cmd!(ex_fclose, reovim_ex_fclose, reovim_ex_service_host: ServiceHost);
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_tabs(_eap: *mut Exarg) {
     unsafe { reovim_ex_tabs(&raw const reovim_ui_command_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_syncbind(_eap: *mut Exarg) {
     unsafe { reovim_ex_syncbind(&raw const reovim_normal_command_host) }
 }

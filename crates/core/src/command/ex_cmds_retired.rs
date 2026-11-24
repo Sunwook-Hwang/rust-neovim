@@ -459,7 +459,6 @@ unsafe impl Sync for ShellControllerHost {}
 unsafe impl Sync for FileEditHost {}
 unsafe impl Sync for BufferCommandHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_substitution_host: SubstitutionHost = SubstitutionHost {
     range: &raw const reovim_ex_range_host,
     replacement: &raw mut old_sub,
@@ -476,7 +475,6 @@ pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
     unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_printing_host: PrintingHost = PrintingHost {
     range: &raw const reovim_ex_range_host,
     operations: &raw const reovim_ex_operation_host,
@@ -529,7 +527,6 @@ pub static reovim_write_host: WriteHost = WriteHost {
     other_file: otherfile,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_write_controller_host: WriteControllerHost = WriteControllerHost {
     write: &raw const reovim_write_host,
     normal: &raw const reovim_normal_command_host,
@@ -544,7 +541,6 @@ pub static reovim_write_controller_host: WriteControllerHost = WriteControllerHo
     path_size: MAXPATHL,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_shell_controller_host: ShellControllerHost = ShellControllerHost {
     write: &raw const reovim_write_controller_host,
     printing: &raw const reovim_printing_host,
@@ -564,7 +560,6 @@ pub static reovim_shell_controller_host: ShellControllerHost = ShellControllerHo
     temp_files: (&raw const crate::startup::globals_retired::p_stmp).cast::<i32>(),
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_file_edit_host: FileEditHost = FileEditHost {
     editing: &raw const reovim_editing_host,
     write: &raw const reovim_write_controller_host,

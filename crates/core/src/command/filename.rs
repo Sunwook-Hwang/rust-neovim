@@ -184,7 +184,6 @@ unsafe fn contains(p: *const u8, byte: u8) -> bool {
 }
 /// # Safety
 /// Source is terminated; used points to writable storage and remains unchanged on no match.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usize) -> isize {
     unsafe {
         const SUBJECTS: [&[u8]; 15] = [
@@ -215,7 +214,6 @@ pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usiz
 }
 /// # Safety
 /// Completion and option buffers follow Native expand_T contracts; returned matches transfer allocator ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_expand_argopt(
     pat: *mut u8,
     xp: *mut c_void,
@@ -349,7 +347,6 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
 }
 /// # Safety
 /// Program options are read before message callbacks; new cmdline owns its terminated command.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
     e: *mut Exarg,
     mut arg: *mut u8,
@@ -392,7 +389,6 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
 }
 /// # Safety
 /// Current filename/autocommand/script state and returned allocations follow Native modifier contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_eval_filename(
     src: *mut u8,
     start: *const u8,
@@ -639,7 +635,6 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
 }
 /// # Safety
 /// Input is terminated; each replacement transfers Native allocation ownership and repositions scan pointers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_expand_sfile(
     arg: *mut u8,
     host: *const FilenameHost,
@@ -715,7 +710,6 @@ pub unsafe extern "C" fn reovim_skip_grep_pattern(
 }
 /// # Safety
 /// Argument is writable; expression and character callbacks borrow live Native state synchronously.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg, host: *const FilenameHost) {
     unsafe {
         let h = &*host;
@@ -764,7 +758,6 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg, host: *co
 }
 /// # Safety
 /// Wildcard and evaluation callbacks retain original option and command-line mutation order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_expand_filename(
     e: *mut Exarg,
     cmdline: *mut *mut u8,
@@ -950,7 +943,6 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(
 }
 /// # Safety
 /// Output matches own duplicated strings; callback result list is consumed once.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
     pattern: *mut u8,
     files: *mut *mut *mut u8,
@@ -1025,7 +1017,6 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
 }
 /// # Safety
 /// Native optset field offsets identify live option storage; callback cleanup preserves scope semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_findfunc(
     args: *mut c_void,
     host: *const FilenameHost,
@@ -1057,7 +1048,6 @@ pub unsafe extern "C" fn reovim_set_findfunc(
 }
 /// # Safety
 /// Global callback storage is live and cleanup is delegated to Native callback ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_free_findfunc(host: *const FilenameHost) {
     unsafe {
         let h = &*host;
@@ -1066,7 +1056,6 @@ pub unsafe extern "C" fn reovim_free_findfunc(host: *const FilenameHost) {
 }
 /// # Safety
 /// Callback tracing follows Native GC's copy identifier and null auxiliary stack contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ref_findfunc(copy: i32, host: *const FilenameHost) -> bool {
     unsafe {
         let h = &*host;

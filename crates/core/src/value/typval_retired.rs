@@ -29,11 +29,7 @@ unsafe impl Sync for SyncPtr {}
 const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
-#[unsafe(no_mangle)]
 pub static mut tv_in_free_unref_items: bool = false;
-
-#[unsafe(no_mangle)]
-pub static tv_empty_string: SyncPtr = SyncPtr(c"".as_ptr().cast());
 
 #[unsafe(no_mangle)]
 pub static mut reovim_dictionary_number_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];

@@ -383,20 +383,6 @@ unsafe fn grid_line_mirror(width: i32, h: &Host) {
         *h.flags |= h.rightleft;
     }
 }
-unsafe fn grid_char_needs_redraw(g: *mut Grid, col: i32, off: usize, cols: i32, h: &Host) -> i32 {
-    unsafe {
-        i32::from(
-            cols > 0
-                && (*(*h.chars).offset(col as isize) != *(*g).chars.add(off)
-                    || *(*h.attrs).offset(col as isize) != *(*g).attrs.add(off)
-                    || (cols > 1
-                        && *(*h.chars).offset((col + 1) as isize) == 0
-                        && *(*h.chars).offset((col + 1) as isize) != *(*g).chars.add(off + 1))
-                    || *h.exmode
-                    || *h.debug & h.nodelta != 0),
-        )
-    }
-}
 unsafe fn grid_free(g: *mut Grid, h: &Host) {
     unsafe {
         free(h, (*g).chars.cast());

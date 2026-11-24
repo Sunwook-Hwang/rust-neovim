@@ -602,7 +602,6 @@ pub unsafe extern "C" fn reovim_api_object_to_vim(
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_vim_to_object_native(
     tv: *mut Value,
     arena: *mut Arena,
@@ -613,7 +612,6 @@ pub unsafe extern "C" fn reovim_api_vim_to_object_native(
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_object_to_vim_take_luaref_native(
     o: *mut Object,
     tv: *mut Value,
@@ -625,7 +623,6 @@ pub unsafe extern "C" fn reovim_api_object_to_vim_take_luaref_native(
 
 /// # Safety
 /// Input is borrowed and tv/error obey Native converter ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_object_to_vim_native(
     mut o: Object,
     tv: *mut Value,

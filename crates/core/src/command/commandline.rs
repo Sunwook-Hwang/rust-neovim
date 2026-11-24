@@ -74,7 +74,6 @@ unsafe fn clear_lines(lines: *mut GArray, h: &super::lines::LineHost) {
 }
 /// # Safety
 /// Native command/error globals and callback cookies remain live; every stack/cookie passed to a recursive callback has function scope lifetime.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_cmdline(
     cmdline: *mut u8,
     getter: Option<Getter>,

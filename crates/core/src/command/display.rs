@@ -177,7 +177,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg, host: *const Displ
 }
 /// # Safety
 /// Current window is reacquired after cursor/topline callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_update_topline_cursor(host: *const DisplayHost) {
     unsafe {
         let h = &*host;
@@ -191,7 +190,6 @@ pub unsafe extern "C" fn reovim_update_topline_cursor(host: *const DisplayHost) 
 }
 /// # Safety
 /// Exiting state and Native Vim variable string callback follow original contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_not_exiting(saved: bool, host: *const DisplayHost) {
     unsafe {
         let h = &*host;

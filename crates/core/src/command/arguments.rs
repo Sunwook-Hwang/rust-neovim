@@ -37,7 +37,6 @@ fn space(b: u8) -> bool {
 }
 /// # Safety
 /// Input is readable through NUL; output points within the same allocation or is null.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_find_nextcmd(mut p: *const u8) -> *mut u8 {
     unsafe {
         while !matches!(*p, b'|' | b'\n') {
@@ -51,7 +50,6 @@ pub unsafe extern "C" fn reovim_cmd_find_nextcmd(mut p: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Input is readable through NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
     unsafe {
         let s = reovim_text_skipwhite(p);
@@ -64,7 +62,6 @@ pub unsafe extern "C" fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// Pointer slot and both strings follow checkforcmd's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_checkforcmd(
     pp: *mut *mut u8,
     cmd: *const u8,
@@ -117,7 +114,6 @@ pub unsafe extern "C" fn reovim_cmd_one_letter(
 }
 /// # Safety
 /// Host IDs are the five Native expression command IDs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_has_expr_args(id: i32, host: *const ArgumentHost) -> bool {
     unsafe {
         let ids = (*host).ids;
@@ -130,7 +126,6 @@ pub unsafe extern "C" fn reovim_cmd_has_expr_args(id: i32, host: *const Argument
 }
 /// # Safety
 /// Input is writable through NUL; compose implements the existing Native Unicode policy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_skip_arg(
     mut p: *mut u8,
     remove: bool,
@@ -181,7 +176,6 @@ pub unsafe extern "C" fn reovim_cmd_skip_arg(
 }
 /// # Safety
 /// Writable argument and pointer slot follow getargcmd's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_getargcmd(
     pp: *mut *mut u8,
     host: *const ArgumentHost,
@@ -297,7 +291,6 @@ pub unsafe extern "C" fn reovim_cmd_get_bad_opt(
 }
 /// # Safety
 /// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_get_bad_name(_context: *mut c_void, index: i32) -> *mut u8 {
     match index {
         0 => c"?".as_ptr(),
@@ -310,7 +303,6 @@ pub unsafe extern "C" fn reovim_cmd_get_bad_name(_context: *mut c_void, index: i
 }
 /// # Safety
 /// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index: i32) -> *mut u8 {
     match index {
         0 => c"fileformat=".as_ptr(),

@@ -58,7 +58,6 @@ unsafe extern "C" fn reovim_scroll_native_screen_move(
 pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
-#[unsafe(no_mangle)]
 pub static reovim_move_native_callbacks: [Callback; 1] =
     [Callback(reovim_scroll_native_screen_move as *const ())];
 
@@ -72,7 +71,6 @@ struct CommandScratch {
     rest: [u8; 80],
 }
 /// Sizes, alignments and the `oap` offset of the scratch objects, for the test.
-#[unsafe(no_mangle)]
 pub static reovim_move_scratch_layout: [usize; 5] = [
     size_of::<OperatorScratch>(),
     align_of::<OperatorScratch>(),
@@ -84,7 +82,6 @@ pub static reovim_move_scratch_layout: [usize; 5] = [
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
 unsafe impl Sync for Host {}
 unsafe impl Sync for ScrollHost {}
-#[unsafe(no_mangle)]
 pub static reovim_viewport_host: Host = Host {
     win_valid: 540,
     win_cline_folded: 588,
@@ -99,7 +96,6 @@ pub static reovim_viewport_host: Host = Host {
     scrolljump: (&raw const globals_retired::p_sj).cast(),
     scroll: &raw const reovim_scroll_host,
 };
-#[unsafe(no_mangle)]
 pub static reovim_scroll_host: ScrollHost = ScrollHost {
     viewport: &raw const reovim_viewport_host,
     motion: (&raw const crate::input::edit::retired::reovim_insert_motion_host).cast(),

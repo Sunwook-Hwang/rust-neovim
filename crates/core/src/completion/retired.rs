@@ -147,19 +147,6 @@ unsafe extern "C" fn get_lsp_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_lsp_arg(xp, idx, option_host()) }
 }
 
-/// The `static` getters above, in this order, for `tests/cmdline_retired_cmdexpand_verify.py`.
-#[unsafe(no_mangle)]
-pub static reovim_cmdexpand_native_getters: [OptionGetter; 8] = [
-    get_filetypecmd_arg,
-    get_breakadd_arg,
-    get_scriptnames_arg,
-    get_retab_arg,
-    get_messages_arg,
-    get_mapclear_arg,
-    get_healthcheck_names,
-    get_lsp_arg,
-];
-
 /// `EXPAND_*` (cmdexpand_defs.h) of the generic-completion table.
 const EXPAND_COMMANDS: i32 = 1;
 const EXPAND_EVENTS: i32 = 10;

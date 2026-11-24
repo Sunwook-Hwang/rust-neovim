@@ -107,7 +107,6 @@ unsafe extern "C" fn reovim_status_translate_message(text: *const u8) -> *mut u8
 unsafe impl Sync for StatusHost {}
 
 /// `reovim_status_host` of the retired `statusline.c`.
-#[unsafe(no_mangle)]
 pub static reovim_status_host: StatusHost = StatusHost {
     windows: (&raw const crate::value::window::reovim_window_host).cast(),
     screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),

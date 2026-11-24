@@ -119,25 +119,9 @@ unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
     }
 }
 
-#[repr(transparent)]
-pub struct NativeCallback(*const ());
-// SAFETY: immutable list of function addresses.
-unsafe impl Sync for NativeCallback {}
-/// The ported static callbacks, in this order, for the verify test: reserve, separator
-/// highlight, invalid position, check size, resized.
-#[unsafe(no_mangle)]
-pub static reovim_compositor_native_callbacks: [NativeCallback; 5] = [
-    NativeCallback(reovim_compositor_reserve as *const ()),
-    NativeCallback(reovim_compositor_separator_highlight as *const ()),
-    NativeCallback(reovim_compositor_invalid_position as *const ()),
-    NativeCallback(reovim_compositor_check_size as *const ()),
-    NativeCallback(reovim_compositor_resized as *const ()),
-];
-
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for CompositorHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_compositor_host: CompositorHost = CompositorHost {
     windows: &raw const crate::value::window::reovim_window_host,
     layers: &raw mut layers,

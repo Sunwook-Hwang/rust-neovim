@@ -77,7 +77,6 @@ pub struct NativeCallback(*const ());
 // SAFETY: immutable list of function addresses.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for `tests/display_retired_mouse_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_mouse_native_callbacks: [NativeCallback; 2] = [
     NativeCallback(reovim_mouse_invalid_direction as *const ()),
     NativeCallback(reovim_mouse_fold as *const ()),
@@ -105,7 +104,6 @@ pub static reovim_mouse_host: Host = Host {
     col: (&raw const globals_retired::mouse_col).cast(),
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_mouse_jump_host: jump::Host = jump::Host {
     mouse: &raw const reovim_mouse_host,
     state: &raw mut reovim_mouse_jump_state,
@@ -118,7 +116,6 @@ pub static reovim_mouse_jump_host: jump::Host = jump::Host {
     start_select: may_start_select,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_mouse_control_host: control::Host = control::Host {
     mouse: &raw const reovim_mouse_host,
     modifiers: (&raw const globals_retired::mod_mask).cast(),
@@ -132,7 +129,6 @@ pub static reovim_mouse_control_host: control::Host = control::Host {
     tab_clicks: (&raw const globals_retired::tab_page_click_defs).cast(),
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_mouse_click_host: click::Host = click::Host {
     control: &raw const reovim_mouse_control_host,
     jump: &raw const reovim_mouse_jump_host,

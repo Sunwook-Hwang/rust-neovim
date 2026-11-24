@@ -89,7 +89,6 @@ pub unsafe extern "C" fn reovim_do_cmdline_end(host: *const ServiceHost) {
 }
 /// # Safety
 /// Command is borrowed and the Native command-line service owns any returned parser state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(
     command: *const u8,
     host: *const ServiceHost,
@@ -101,7 +100,6 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(
 }
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_errmsg(
     message: *const u8,
     arg: *const u8,

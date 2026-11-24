@@ -190,7 +190,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg, host: *const Ed
 }
 /// # Safety
 /// Window and optional tab remain live; changed-buffer dialogs may invalidate the buffer reference.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_window_close(
     force: i32,
     win: *mut c_void,
@@ -238,7 +237,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
 }
 /// # Safety
 /// Ex-mode command callbacks may replace buffers/windows; each cursor/tick query reads current Native state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_exmode(host: *const EditingHost) {
     unsafe {
         let h = &*host;
@@ -392,7 +390,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg, host: *con
 
 /// # Safety
 /// Editing/autocommand callbacks may replace current state; cleanup state is initialized by the matching Native callback before use.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_exedit(
     e: *mut Exarg,
     old: *mut c_void,
