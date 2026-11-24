@@ -232,14 +232,14 @@ unsafe extern "C-unwind" fn nlua_exec(
     error: *mut ApiError,
 ) -> ApiObject {
     unsafe {
-        core::mem::transmute(crate::lua::converter::executor::retired::nlua_exec(
-            core::mem::transmute(text),
+        crate::lua::converter::executor::retired::nlua_exec(
+            text,
             chunkname,
-            core::mem::transmute(args),
+            args,
             mode,
             arena.cast(),
             error.cast(),
-        ))
+        )
     }
 }
 pub(crate) unsafe extern "C" fn pum_display(

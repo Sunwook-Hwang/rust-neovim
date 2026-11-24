@@ -68,6 +68,7 @@ initial!(reovim_set_helplang_default,(language:*const u8)->(),h,{
     *text.add(2)=0;
 });
 initial!(reovim_set_init_default_shell,()->(),h,{
+    let _=h;
     let shell=crate::environment::access::reovim_os_getenv(c"SHELL".as_ptr().cast());
     if !shell.is_null() {
         let source=bytes(shell);
@@ -80,6 +81,7 @@ initial!(reovim_set_init_default_shell,()->(),h,{
     }
 });
 initial!(reovim_set_init_default_cdpath,()->(),h,{
+    let _=h;
     let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
     if value.is_null() {return;}
     let source=bytes(value);let text=crate::allocation::xmalloc(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;

@@ -4,7 +4,7 @@ use crate::cursor::{mouse::control::Command, plines, viewport as vp};
 use crate::input::{buffer::OperatorArguments, edit::motion};
 
 pub(super) unsafe fn viewport(_h: &NormalHost) -> &vp::Host {
-    unsafe { &*(&raw const crate::cursor::viewport::retired::reovim_viewport_host) }
+    &crate::cursor::viewport::retired::reovim_viewport_host
 }
 
 // Column just after the last displayed row, allowing for different margins on continuations.

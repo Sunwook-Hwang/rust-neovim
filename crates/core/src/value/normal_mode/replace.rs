@@ -45,7 +45,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
         let insert = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
             .cast::<crate::input::edit::text::InsertTextHost>();
         let edit = (&raw const crate::input::edit::retired::reovim_edit_host);
-        let _view = &*(&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        let _view = &crate::cursor::viewport::retired::reovim_viewport_host;
         if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
             if !crate::value::normal_mode::retired::callbacks::save_cursor() {
                 return;

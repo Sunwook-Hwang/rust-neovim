@@ -44,8 +44,6 @@ unsafe impl Sync for DependentOptionField {}
 unsafe impl Sync for OptionCompletionState {}
 
 pub(super) use crate::input::mapping::retired::langmap_init;
-use crate::options::retired::REOVIM_OPTION_HOST;
-use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::fenc_default;
 use crate::startup::globals_retired::p_ai;
@@ -98,7 +96,6 @@ use crate::startup::globals_retired::p_udf;
 use crate::startup::globals_retired::p_vsts;
 use crate::startup::globals_retired::p_wm;
 use crate::startup::globals_retired::spo_flags;
-use crate::startup::globals_retired::ve_flags;
 #[cfg(feature = "exitfree")]
 pub(super) unsafe extern "C" fn free_operatorfunc_option() {
     unsafe {

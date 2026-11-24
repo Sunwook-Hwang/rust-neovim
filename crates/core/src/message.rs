@@ -4699,12 +4699,6 @@ mod tests {
     }
     unsafe extern "C" fn test_exit(_msg: *const u8) {}
     unsafe extern "C" fn test_report(_size: usize) {}
-    unsafe extern "C" fn test_compose(_a: *const u8, _b: *const u8, _out: *mut i32) -> bool {
-        false
-    }
-    unsafe extern "C" fn test_iscomposing(_c: i32) -> bool {
-        false
-    }
 
     unsafe fn test_alloc_host() -> AllocationHost {
         let mut uninit = core::mem::MaybeUninit::<AllocationHost>::zeroed();
