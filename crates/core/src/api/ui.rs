@@ -1008,17 +1008,22 @@ unsafe fn free_all(h: &Host) {
 }
 unsafe fn wait(h: &Host) {
     unsafe {
-        let runtime = (*crate::event::rpc_channel::retired::reovim_rpc_channel_host.wstream).stream;
-        let r = (*runtime).runtime;
+        let r = crate::event::runtime::native_host();
         while crate::ui::reovim_ui_active(&raw const crate::ui::retired::reovim_ui_host) == 0 {
             let q: *mut crate::event::multiqueue::Queue = crate::event::loop_state::read(
                 (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>(),
-                (*r).loop_events,
+                crate::event::runtime::LOOP_EVENTS,
             );
             if !q.is_null()
-                && !crate::event::multiqueue::reovim_multiqueue_empty(q, (*r).allocation)
+                && !crate::event::multiqueue::reovim_multiqueue_empty(
+                    q,
+                    crate::event::runtime::runtime_hf::allocation(),
+                )
             {
-                crate::event::multiqueue::reovim_multiqueue_process_events(q, (*r).allocation);
+                crate::event::multiqueue::reovim_multiqueue_process_events(
+                    q,
+                    crate::event::runtime::runtime_hf::allocation(),
+                );
             } else {
                 crate::event::loop_state::reovim_event_loop_loop_poll_events(
                     (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>(),

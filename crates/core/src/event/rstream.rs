@@ -2,7 +2,8 @@
 use super::{
     loop_state::{read, write},
     multiqueue as q,
-    rstream_host::{self, Host, native_host},
+    rstream_host::{self, Host, native_host, rstream_hf},
+    runtime::{self, runtime_hf},
     stream, stream_host,
 };
 use crate::allocation::{reovim_alloc_block, reovim_free_block};
@@ -15,16 +16,22 @@ unsafe fn space(s: *mut c_void, _h: &Host) -> usize {
             .offset_from(read(s, rstream_host::WRITE_POS)) as usize
     }
 }
-unsafe fn available(s: *mut c_void, h: &Host) -> usize {
-    unsafe { read::<*mut u8>(s, rstream_host::WRITE_POS).offset_from(read(s, h.read_pos)) as usize }
-}
-unsafe fn init(s: *mut c_void, h: &Host) {
+unsafe fn available(s: *mut c_void, _h: &Host) -> usize {
     unsafe {
-        let sh = &*h.stream;
+        read::<*mut u8>(s, rstream_host::WRITE_POS).offset_from(read(s, rstream_host::READ_POS))
+            as usize
+    }
+}
+unsafe fn init(s: *mut c_void, _h: &Host) {
+    unsafe {
         write(s, rstream_host::READ_CB, None::<ReadCallback>);
-        write(s, h.num_bytes, 0usize);
-        let p = reovim_alloc_block((*sh.runtime).allocation).cast::<u8>();
-        for offset in [rstream_host::BUFFER, h.read_pos, rstream_host::WRITE_POS] {
+        write(s, rstream_host::NUM_BYTES, 0usize);
+        let p = reovim_alloc_block(runtime_hf::allocation()).cast::<u8>();
+        for offset in [
+            rstream_host::BUFFER,
+            rstream_host::READ_POS,
+            rstream_host::WRITE_POS,
+        ] {
             write(s, offset, p);
         }
         write(
@@ -37,33 +44,31 @@ unsafe fn init(s: *mut c_void, h: &Host) {
 }
 unsafe fn init_fd(loop_: *mut c_void, s: *mut c_void, fd: i32, h: &Host) {
     unsafe {
-        stream::init(loop_, s, fd, ptr::null_mut(), &*h.stream);
+        stream::init(loop_, s, fd, ptr::null_mut(), &*rstream_hf::stream());
         init(s, h);
     }
 }
 unsafe fn init_stream(s: *mut c_void, uv: *mut c_void, h: &Host) {
     unsafe {
-        stream::init(ptr::null_mut(), s, -1, uv, &*h.stream);
+        stream::init(ptr::null_mut(), s, -1, uv, &*rstream_hf::stream());
         init(s, h);
     }
 }
-unsafe fn start_inner(s: *mut c_void, h: &Host) {
+unsafe fn start_inner(s: *mut c_void, _h: &Host) {
     unsafe {
-        let sh = &*h.stream;
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
-            rstream_host::uv_idle_start(s.byte_add(sh.uv), idle_native);
+            rstream_host::uv_idle_start(s.byte_add(stream_host::UV), idle_native);
         } else {
             rstream_host::uv_read_start(uv, alloc_native, read_native);
         }
     }
 }
-unsafe fn stop_inner(s: *mut c_void, h: &Host) {
+unsafe fn stop_inner(s: *mut c_void, _h: &Host) {
     unsafe {
-        let sh = &*h.stream;
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
-            rstream_host::uv_idle_stop(s.byte_add(sh.uv));
+            rstream_host::uv_idle_stop(s.byte_add(stream_host::UV));
         } else {
             rstream_host::uv_read_stop(uv);
         }
@@ -87,7 +92,7 @@ unsafe fn stop(s: *mut c_void, h: &Host) {
 }
 unsafe fn alloc(handle: *mut c_void, _suggested: usize, buf: *mut c_void, h: &Host) {
     unsafe {
-        let s = read::<*mut c_void>(handle, (*(*h.stream).runtime).handle_data);
+        let s = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         super::libuv_proc::retired::reovim_rstream_fill_buf(
             buf,
             read(s, rstream_host::WRITE_POS),
@@ -97,8 +102,11 @@ unsafe fn alloc(handle: *mut c_void, _suggested: usize, buf: *mut c_void, h: &Ho
 }
 unsafe fn invoke(s: *mut c_void, eof: bool, h: &Host) {
     unsafe {
-        let sh = &*h.stream;
-        write(s, h.did_eof, read::<bool>(s, h.did_eof) | eof);
+        write(
+            s,
+            rstream_host::DID_EOF,
+            read::<bool>(s, rstream_host::DID_EOF) | eof,
+        );
         if space(s, h) == 0 {
             stop_inner(s, h);
             write(s, rstream_host::PAUSED_FULL, true);
@@ -124,15 +132,14 @@ unsafe fn invoke(s: *mut c_void, eof: bool, h: &Host) {
                     handler: Some(event_native),
                     argv,
                 },
-                (*sh.runtime).allocation,
+                runtime_hf::allocation(),
             );
         }
     }
 }
 unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &Host) {
     unsafe {
-        let sh = &*h.stream;
-        let s = read::<*mut c_void>(uv, (*sh.runtime).handle_data);
+        let s = read::<*mut c_void>(uv, runtime::HANDLE_DATA);
         if count <= 0 {
             if count == rstream_host::NO_BUFFERS as isize || count == 0 {
                 return;
@@ -149,8 +156,8 @@ unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &
         }
         write(
             s,
-            h.num_bytes,
-            read::<usize>(s, h.num_bytes).wrapping_add(count as usize),
+            rstream_host::NUM_BYTES,
+            read::<usize>(s, rstream_host::NUM_BYTES).wrapping_add(count as usize),
         );
         write(
             s,
@@ -162,9 +169,7 @@ unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &
 }
 unsafe fn idle(handle: *mut c_void, h: &Host) {
     unsafe {
-        let sh = &*h.stream;
-        let r = &*sh.runtime;
-        let s = read::<*mut c_void>(handle, r.handle_data);
+        let s = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         let buf = s.byte_add(rstream_host::UVBUF);
         super::libuv_proc::retired::reovim_rstream_fill_buf(
             buf,
@@ -172,13 +177,13 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
             space(s, h),
         );
         let result = super::libuv_proc::retired::reovim_rstream_file_read(
-            read(handle, crate::event::runtime::HANDLE_LOOP),
-            read(s, sh.fd),
+            read(handle, runtime::HANDLE_LOOP),
+            read(s, stream_host::FD),
             buf,
             read(s, stream_host::FPOS),
         );
         if result <= 0 {
-            rstream_host::uv_idle_stop(s.byte_add(sh.uv));
+            rstream_host::uv_idle_stop(s.byte_add(stream_host::UV));
             invoke(s, true, h);
             return;
         }
@@ -197,18 +202,18 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
 }
 unsafe fn consume(s: *mut c_void, consumed: usize, h: &Host) {
     unsafe {
-        let mut p = read::<*mut u8>(s, h.read_pos).add(consumed);
-        write(s, h.read_pos, p);
+        let mut p = read::<*mut u8>(s, rstream_host::READ_POS).add(consumed);
+        write(s, rstream_host::READ_POS, p);
         let end = read::<*mut u8>(s, rstream_host::WRITE_POS);
         let remaining = end.offset_from(p) as usize;
         let buffer = read::<*mut u8>(s, rstream_host::BUFFER);
         if remaining > 0 && p > buffer {
             ptr::copy(p, buffer, remaining);
             p = buffer;
-            write(s, h.read_pos, p);
+            write(s, rstream_host::READ_POS, p);
             write(s, rstream_host::WRITE_POS, p.add(remaining));
         } else if remaining == 0 {
-            write(s, h.read_pos, buffer);
+            write(s, rstream_host::READ_POS, buffer);
             write(s, rstream_host::WRITE_POS, buffer);
         }
         if read::<bool>(s, rstream_host::WANT_READ)
@@ -224,16 +229,16 @@ unsafe fn consume(s: *mut c_void, consumed: usize, h: &Host) {
 unsafe fn event(argv: *mut *mut c_void, h: &Host) {
     unsafe {
         let s = *argv;
-        let sh = &*h.stream;
+        let sh = &*rstream_hf::stream();
         write(s, rstream_host::PENDING_READ, false);
         if let Some(cb) = read::<Option<ReadCallback>>(s, rstream_host::READ_CB) {
             let n = available(s, h);
             let consumed = cb(
                 s,
-                read(s, h.read_pos),
+                read(s, rstream_host::READ_POS),
                 n,
                 read(s, stream_host::CB_DATA),
-                read(s, h.did_eof),
+                read(s, rstream_host::DID_EOF),
             );
             assert!(consumed <= n);
             consume(s, consumed, h);
@@ -243,23 +248,24 @@ unsafe fn event(argv: *mut *mut c_void, h: &Host) {
             stream_host::PENDING_REQS,
             read::<usize>(s, stream_host::PENDING_REQS).wrapping_sub(1),
         );
-        if read::<bool>(s, sh.closed) && read::<usize>(s, stream_host::PENDING_REQS) == 0 {
+        if read::<bool>(s, stream_host::CLOSED) && read::<usize>(s, stream_host::PENDING_REQS) == 0
+        {
             stream::close_handle(s, sh);
         }
     }
 }
-unsafe fn close(s: *mut c_void, data: *mut c_void, h: &Host) {
+unsafe fn close(s: *mut c_void, data: *mut c_void, _h: &Host) {
     unsafe {
         assert!(!data.is_null() && s == data);
         let buffer = read::<*mut c_void>(data, rstream_host::BUFFER);
         if !buffer.is_null() {
-            reovim_free_block(buffer, (*(*h.stream).runtime).allocation);
+            reovim_free_block(buffer, runtime_hf::allocation());
         }
     }
 }
-unsafe fn may_close(s: *mut c_void, h: &Host) {
+unsafe fn may_close(s: *mut c_void, _h: &Host) {
     unsafe {
-        stream::may_close(s, &*h.stream);
+        stream::may_close(s, &*rstream_hf::stream());
     }
 }
 unsafe extern "C" fn alloc_native(handle: *mut c_void, suggested: usize, buf: *mut c_void) {

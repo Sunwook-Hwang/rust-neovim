@@ -634,7 +634,7 @@ pub(super) fn life_host() -> &'static Life {
         input_loop: offset_of!(TuiData, input) + offset_of!(TermInput, loop_),
         did_eof: offset_of!(TuiData, input)
             + offset_of!(TermInput, read_stream)
-            + unsafe { rstream_host::native_host().did_eof },
+            + rstream_host::DID_EOF,
         in_fd: offset_of!(TuiData, input) + offset_of!(TermInput, in_fd),
         grid: offset_of!(TuiData, grid),
         term: offset_of!(TuiData, term),

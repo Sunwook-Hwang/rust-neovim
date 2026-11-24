@@ -109,7 +109,7 @@ unsafe extern "C" fn reovim_os_now() -> u64 {
     unsafe {
         let uv_loop = (&raw mut crate::startup::globals_retired::main_loop)
             .cast::<c_void>()
-            .byte_add(runtime::native_host().loop_uv);
+            .byte_add(runtime::LOOP_UV);
         uv_now(uv_loop)
     }
 }

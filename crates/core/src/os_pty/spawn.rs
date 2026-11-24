@@ -178,8 +178,6 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
 unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
     unsafe {
         let h = &reovim_unix_pty_spawn;
-        let ph = proc_host::native_host();
-        let stream = &*(*ph.read).stream;
         let flags = fcntl(fd, h.getfl);
         let operation = if flags < 0 {
             Some("Failed to get master descriptor status flags")
@@ -207,8 +205,11 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
         }
         for offset in [crate::event::proc_host::INPUT, crate::event::proc_host::OUT] {
             let s = p.byte_add(offset);
-            if !read::<bool>(s, stream.closed) {
-                let code = reovim_set_duplicating_descriptor(fd, s.byte_add(stream.uv));
+            if !read::<bool>(s, crate::event::stream_host::CLOSED) {
+                let code = reovim_set_duplicating_descriptor(
+                    fd,
+                    s.byte_add(crate::event::stream_host::UV),
+                );
                 if code != 0 {
                     return Err(code);
                 }
@@ -227,7 +228,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         runtime::uv_signal_start(
-            loop_.byte_add(crate::event::runtime::CHILDREN_WATCHER),
+            loop_.byte_add(runtime::CHILDREN_WATCHER),
             reovim_chld_handler,
             h.reset_signals[0],
         );
@@ -266,12 +267,12 @@ unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
         let ph = proc_host::native_host();
-        let uv_loop = read::<*mut c_void>(handle, crate::event::runtime::HANDLE_LOOP);
-        let loop_ = read::<*mut c_void>(uv_loop, crate::event::runtime::UV_DATA);
+        let uv_loop = read::<*mut c_void>(handle, runtime::HANDLE_LOOP);
+        let loop_ = read::<*mut c_void>(uv_loop, runtime::UV_DATA);
         let mut i = 0;
         let mut status = 0;
-        while i < read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE) {
-            let children = read::<*mut *mut c_void>(loop_, crate::event::runtime::CHILDREN_ITEMS);
+        while i < read::<usize>(loop_, runtime::CHILDREN_SIZE) {
+            let children = read::<*mut *mut c_void>(loop_, runtime::CHILDREN_ITEMS);
             let p = *children.add(i);
             i += 1;
             let child = read(p, crate::event::proc_host::PID);

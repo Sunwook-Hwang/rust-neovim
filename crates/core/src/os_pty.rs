@@ -118,7 +118,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
     unsafe {
-        runtime::uv_signal_stop(loop_.byte_add(crate::event::runtime::CHILDREN_WATCHER));
+        runtime::uv_signal_stop(loop_.byte_add(runtime::CHILDREN_WATCHER));
     }
 }
 

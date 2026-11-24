@@ -195,7 +195,11 @@ unsafe extern "C" fn reovim_tui_print_cell_at_pos(
         }
         reovim_tui_cursor_goto(tui, row, col);
         let mut buf = [0u8; 32];
-        reovim_grid_schar_get(buf.as_mut_ptr(), (*cell).data, unpacker::native_host().grid);
+        reovim_grid_schar_get(
+            buf.as_mut_ptr(),
+            (*cell).data,
+            unpacker::unpacker_hf::grid(),
+        );
         let c = reovim_utf_ptr2char(buf.as_ptr());
         let mut ambiguous = reovim_utf_ambiguous(buf.as_ptr(), reovim_input_unicode_property);
         if double && (ambiguous || utf_char2cells(c) == 1) {

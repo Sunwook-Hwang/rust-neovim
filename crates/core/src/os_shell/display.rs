@@ -183,10 +183,7 @@ pub(super) unsafe extern "C" fn reovim_out_data_cb(
             if reovim_out_data_decide_throttle(count) {
                 reovim_out_data_ring(data, count);
             } else {
-                let fd = stream
-                    .byte_add(stream_host::native_host().fd)
-                    .cast::<i32>()
-                    .read();
+                let fd = stream.byte_add(stream_host::FD).cast::<i32>().read();
                 reovim_out_data_append_to_screen(data, &mut count, fd, eof);
             }
         }

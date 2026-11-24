@@ -1,5 +1,4 @@
 //! Native Stream metadata; libuv primitives remain external services.
-use super::runtime;
 pub(super) const UVSTREAM: usize = 288;
 pub(super) const FPOS: usize = 304;
 pub(super) const CB_DATA: usize = 312;
@@ -13,16 +12,21 @@ pub(super) const MAXMEM: usize = 392;
 pub(super) const FILE_TYPE: i32 = 17;
 pub(super) const PIPE_TYPE: i32 = 7;
 pub(super) const TTY_TYPE: i32 = 14;
-#[repr(C)]
-pub struct Host {
-    pub runtime: *const runtime::Host,
-    pub uv: usize,
-    pub fd: usize,
-    pub before_close_cb: usize,
-    pub internal_close_cb: usize,
-    pub internal_data: usize,
-    pub closed: usize,
-    pub windows: bool,
+pub(crate) const UV: usize = 8;
+pub(crate) const FD: usize = 296;
+pub(crate) const BEFORE_CLOSE_CB: usize = 320;
+pub(crate) const INTERNAL_CLOSE_CB: usize = 336;
+pub(crate) const INTERNAL_DATA: usize = 352;
+pub(crate) const CLOSED: usize = 0;
+pub(crate) const WINDOWS: bool = cfg!(windows);
+pub type Host = u8;
+pub(crate) mod stream_hf {
+    use super::super::runtime;
+
+    #[inline(always)]
+    pub(crate) fn runtime() -> *const runtime::Host {
+        &raw const super::super::libuv_proc::retired::reovim_event_runtime_host
+    }
 }
 pub(super) use crate::ffi::libuv::{
     uv_guess_handle, uv_handle_size, uv_idle_init, uv_loop_size, uv_stream_get_write_queue_size,

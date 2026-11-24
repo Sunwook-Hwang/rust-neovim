@@ -163,9 +163,9 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
         );
         let queue = *h
             .main_loop
-            .byte_add(runtime.loop_events)
+            .byte_add(runtime::LOOP_EVENTS)
             .cast::<*mut q::Queue>();
-        let events = q::reovim_multiqueue_new_child(queue, runtime.allocation);
+        let events = q::reovim_multiqueue_new_child(queue, runtime::runtime_hf::allocation());
         proc.byte_add(crate::event::proc_host::EVENTS)
             .cast::<*mut q::Queue>()
             .write(events);
@@ -191,10 +191,13 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
             -1
         } else {
             let code = wait(proc, r, &mut buf);
-            debug_assert!(q::reovim_multiqueue_empty(events, runtime.allocation));
+            debug_assert!(q::reovim_multiqueue_empty(
+                events,
+                runtime::runtime_hf::allocation()
+            ));
             code
         };
-        q::reovim_multiqueue_free(events, runtime.allocation);
+        q::reovim_multiqueue_free(events, runtime::runtime_hf::allocation());
         code
     }
 }

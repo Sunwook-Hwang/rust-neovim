@@ -41,7 +41,7 @@ unsafe fn host_end(address: *mut u8, _h: &Host) -> *mut u8 {
 }
 unsafe fn until(ms: i64, h: &Host, mut done: impl FnMut() -> bool) {
     unsafe {
-        let r = &*(*h.base).runtime;
+        let r = stream_host::stream_hf::runtime();
         let mut remaining = ms;
         let mut before = if ms > 0 { reovim_os_hrtime() } else { 0 };
         while !done() {
@@ -62,8 +62,6 @@ unsafe fn until(ms: i64, h: &Host, mut done: impl FnMut() -> bool) {
 }
 unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host) -> i32 {
     unsafe {
-        let sh = &*h.base;
-        let r = &*sh.runtime;
         let addr = w.byte_add(socket_host::ADDRESS).cast::<u8>();
         let n = length(endpoint).min(socket_host::ADDRESS_SIZE - 1);
         ptr::copy(endpoint, addr, n);
@@ -88,7 +86,7 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host
             }
             let mut ai = ptr::null_mut();
             let status = super::libuv_proc::retired::reovim_socket_lookup(
-                loop_.byte_add(r.loop_uv),
+                loop_.byte_add(runtime::LOOP_UV),
                 addr,
                 port,
                 false,
@@ -99,13 +97,13 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host
                 return status;
             }
             write(w, socket_host::ADDRINFO, ai);
-            socket_host::uv_tcp_init(loop_.byte_add(r.loop_uv), uv);
+            socket_host::uv_tcp_init(loop_.byte_add(runtime::LOOP_UV), uv);
             socket_host::uv_tcp_nodelay(uv, 1);
         } else {
-            stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), uv, 0);
+            stream_host::uv_pipe_init(loop_.byte_add(runtime::LOOP_UV), uv, 0);
         }
         write(w, socket_host::STREAM, uv);
-        write(uv, r.handle_data, w);
+        write(uv, runtime::HANDLE_DATA, w);
         write(w, socket_host::CALLBACK, None::<Connection>);
         write(w, socket_host::CLOSE_CALLBACK, None::<Close>);
         write(w, socket_host::EVENTS, ptr::null_mut::<q::Queue>());
@@ -148,8 +146,6 @@ unsafe fn append_port(w: *mut c_void, port: u16, _h: &Host) {
 }
 unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
     unsafe {
-        let sh = &*h.base;
-        let r = &*sh.runtime;
         write(w, socket_host::CALLBACK, Some(cb));
         let mut result = socket_host::INVALID;
         let uv = w.byte_add(socket_host::UV);
@@ -173,25 +169,23 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
             result =
                 socket_host::uv_pipe_bind2(uv, addr, length(addr), socket_host::NO_TRUNCATE as u32);
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
-                let loop_ = read::<*mut c_void>(
-                    read(handle, crate::event::runtime::HANDLE_LOOP),
-                    crate::event::runtime::UV_DATA,
-                );
+                let loop_ =
+                    read::<*mut c_void>(read(handle, runtime::HANDLE_LOOP), runtime::UV_DATA);
                 if !super::libuv_proc::retired::reovim_socket_alive_scratch(loop_, addr) {
                     super::libuv_proc::retired::reovim_socket_log(2, addr, 0);
                     let removed = os_remove(addr);
                     if removed != 0 {
                         super::libuv_proc::retired::reovim_socket_log(3, addr, removed);
                     } else {
-                        let uv_loop = read::<*mut c_void>(uv, crate::event::runtime::HANDLE_LOOP);
+                        let uv_loop = read::<*mut c_void>(uv, runtime::HANDLE_LOOP);
                         let mut closed = false;
                         let closed_ptr = ptr::addr_of_mut!(closed);
-                        write(uv, r.handle_data, closed_ptr);
+                        write(uv, runtime::HANDLE_DATA, closed_ptr);
                         runtime::uv_close(uv, Some(early_native));
                         until(-1, h, || closed_ptr.read());
                         stream_host::uv_pipe_init(uv_loop, uv, 0);
                         write(w, socket_host::STREAM, uv);
-                        write(uv, r.handle_data, w);
+                        write(uv, runtime::HANDLE_DATA, w);
                         result = socket_host::uv_pipe_bind2(
                             uv,
                             addr,
@@ -225,11 +219,8 @@ unsafe fn accept(w: *mut c_void, s: *mut c_void, h: &Host) -> i32 {
     unsafe {
         let sh = &*h.base;
         let parent = read::<*mut c_void>(w, socket_host::STREAM);
-        let client = s.byte_add(sh.uv);
-        let loop_ = read::<*mut c_void>(
-            w.byte_add(socket_host::UV),
-            crate::event::runtime::HANDLE_LOOP,
-        );
+        let client = s.byte_add(stream_host::UV);
+        let loop_ = read::<*mut c_void>(w.byte_add(socket_host::UV), runtime::HANDLE_LOOP);
         if read::<i32>(parent, socket_host::HANDLE_TYPE) == socket_host::TCP_TYPE {
             socket_host::uv_tcp_init(loop_, client);
             socket_host::uv_tcp_nodelay(client, 1);
@@ -260,8 +251,7 @@ unsafe fn connection_event(argv: *mut *mut c_void, _h: &Host) {
 }
 unsafe fn connection(handle: *mut c_void, status: i32, h: &Host) {
     unsafe {
-        let r = &*(*h.base).runtime;
-        let w = read::<*mut c_void>(handle, r.handle_data);
+        let w = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         let queue = read::<*mut q::Queue>(w, socket_host::EVENTS);
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = w;
@@ -275,14 +265,14 @@ unsafe fn connection(handle: *mut c_void, status: i32, h: &Host) {
                     handler: Some(event_native),
                     argv,
                 },
-                r.allocation,
+                runtime::runtime_hf::allocation(),
             );
         }
     }
 }
-unsafe fn close_callback(handle: *mut c_void, h: &Host) {
+unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
     unsafe {
-        let w = read::<*mut c_void>(handle, (*(*h.base).runtime).handle_data);
+        let w = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         if let Some(cb) = read::<Option<Close>>(w, socket_host::CLOSE_CALLBACK) {
             cb(w, read(w, socket_host::DATA));
         }
@@ -294,7 +284,7 @@ unsafe fn connect_callback(req: *mut c_void, status: i32, h: &Host) {
         *ret = status;
         if status != 0 {
             let handle = read::<*mut c_void>(req, socket_host::REQUEST_HANDLE);
-            stream::may_close(read(handle, (*(*h.base).runtime).handle_data), &*h.base);
+            stream::may_close(read(handle, runtime::HANDLE_DATA), &*h.base);
         }
     }
 }
@@ -303,9 +293,9 @@ unsafe fn closed(_s: *mut c_void, data: *mut c_void, _h: &Host) {
         *data.cast::<bool>() = true;
     }
 }
-unsafe fn early(handle: *mut c_void, h: &Host) {
+unsafe fn early(handle: *mut c_void, _h: &Host) {
     unsafe {
-        *read::<*mut bool>(handle, (*(*h.base).runtime).handle_data) = true;
+        *read::<*mut bool>(handle, runtime::HANDLE_DATA) = true;
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -321,7 +311,6 @@ unsafe fn connect(
 ) -> bool {
     unsafe {
         let sh = &*h.base;
-        let r = &*sh.runtime;
         let mut status = 1i32;
         let status_ptr = ptr::addr_of_mut!(status);
         write(req, socket_host::REQUEST_DATA, status_ptr);
@@ -329,14 +318,14 @@ unsafe fn connect(
         let mut addr = ptr::null_mut();
         let mut success = false;
         if tcp {
-            addr = reovim_xstrdup(address, r.allocation);
+            addr = reovim_xstrdup(address, runtime::runtime_hf::allocation());
             let bytes = CStr::from_ptr(addr.cast()).to_bytes();
             let end = bytes.iter().rposition(|&b| b == b':');
             if let Some(index) = end {
                 let end = addr.add(index);
                 *end = 0;
                 if super::libuv_proc::retired::reovim_socket_lookup(
-                    loop_.byte_add(r.loop_uv),
+                    loop_.byte_add(runtime::LOOP_UV),
                     addr,
                     end.add(1),
                     true,
@@ -352,9 +341,9 @@ unsafe fn connect(
         if !tcp || !info.is_null() {
             let mut ai = info;
             loop {
-                let uv = s.byte_add(sh.uv);
+                let uv = s.byte_add(stream_host::UV);
                 if tcp {
-                    socket_host::uv_tcp_init(loop_.byte_add(r.loop_uv), uv);
+                    socket_host::uv_tcp_init(loop_.byte_add(runtime::LOOP_UV), uv);
                     socket_host::uv_tcp_nodelay(uv, 1);
                     socket_host::uv_tcp_connect(
                         req,
@@ -363,14 +352,18 @@ unsafe fn connect(
                         connect_native,
                     );
                 } else {
-                    stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), uv, 0);
+                    stream_host::uv_pipe_init(loop_.byte_add(runtime::LOOP_UV), uv, 0);
                     socket_host::uv_pipe_connect(req, uv, address, connect_native);
                 }
                 stream::init(ptr::null_mut(), s, -1, uv, sh);
                 let mut is_closed = false;
                 let closed_ptr = ptr::addr_of_mut!(is_closed);
-                write(s, sh.internal_close_cb, Some(closed_native as Close));
-                write(s, sh.internal_data, closed_ptr);
+                write(
+                    s,
+                    stream_host::INTERNAL_CLOSE_CB,
+                    Some(closed_native as Close),
+                );
+                write(s, stream_host::INTERNAL_DATA, closed_ptr);
                 *status_ptr = 1;
                 until(timeout as i64, h, || status_ptr.read() != 1);
                 if status_ptr.read() == 0 {
@@ -389,9 +382,9 @@ unsafe fn connect(
                 break;
             }
         }
-        write(s, sh.internal_close_cb, None::<Close>);
-        write(s, sh.internal_data, ptr::null_mut::<c_void>());
-        reovim_xfree(addr.cast(), r.allocation);
+        write(s, stream_host::INTERNAL_CLOSE_CB, None::<Close>);
+        write(s, stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
+        reovim_xfree(addr.cast(), runtime::runtime_hf::allocation());
         socket_host::uv_freeaddrinfo(info);
         success
     }
@@ -412,8 +405,12 @@ unsafe fn alive(
         let sh = &*h.base;
         let mut is_closed = false;
         let closed_ptr = ptr::addr_of_mut!(is_closed);
-        write(s, sh.internal_close_cb, Some(closed_native as Close));
-        write(s, sh.internal_data, closed_ptr);
+        write(
+            s,
+            stream_host::INTERNAL_CLOSE_CB,
+            Some(closed_native as Close),
+        );
+        write(s, stream_host::INTERNAL_DATA, closed_ptr);
         stream::may_close(s, sh);
         until(-1, h, || closed_ptr.read());
         true

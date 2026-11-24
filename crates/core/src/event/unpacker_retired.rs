@@ -131,15 +131,10 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
     unsafe { crate::format::output::arena_push_bytes(core::ptr::null_mut(), &out).data }
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for Host {}
-
 /// `reovim_unpacker_host` of the retired `unpacker.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_unpacker_host: Host = Host {
-    grid: &raw const reovim_grid_host,
-};
+pub static reovim_unpacker_host: Host = 0;
 
 fn host() -> *const Host {
     &raw const reovim_unpacker_host

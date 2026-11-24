@@ -593,7 +593,7 @@ pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, da
 pub(crate) unsafe extern "C" fn reovim_timer_new_queue() -> *mut c_void {
     // `multiqueue_new_child(main_loop.events)`
     unsafe {
-        let events = crate::event::runtime::native_host().loop_events;
+        let events = crate::event::runtime::LOOP_EVENTS;
         crate::event::multiqueue::entry_multiqueue_new_child(read(
             (&raw const globals::main_loop).cast(),
             events,

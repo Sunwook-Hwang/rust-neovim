@@ -31,7 +31,6 @@ unsafe extern "C" {
 pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     unsafe {
         let h = tinput_layout();
-        let uv = runtime::native_host();
         let stdin_fd = 0;
         let timeout = *h.ttimeout_opt != 0;
         let timeoutlen = *h.ttm_opt;
@@ -54,8 +53,8 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
         termkey_set_canonflags(tk, termkey_get_canonflags(tk) | 2); // DELBS
         for offset in [h.timer, h.bg_timer] {
             let timer = input.byte_add(offset);
-            runtime::uv_timer_init(loop_.byte_add(uv.loop_uv), timer);
-            write(timer, uv.handle_data, input);
+            runtime::uv_timer_init(loop_.byte_add(runtime::LOOP_UV), timer);
+            write(timer, runtime::HANDLE_DATA, input);
         }
     }
 }
@@ -180,12 +179,12 @@ pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
 
 unsafe extern "C" fn timer_cb(timer: Input) {
     unsafe {
-        let input: Input = read(timer, runtime::native_host().handle_data);
+        let input: Input = read(timer, runtime::HANDLE_DATA);
         let stream = input.byte_add(tinput_layout().stream);
         let host = rstream_host::native_host();
         let size = rs::reovim_event_rstream_rstream_available(stream, host);
         if size != 0 {
-            let used = reovim_tinput_raw(input, true, read(stream, host.read_pos), size);
+            let used = reovim_tinput_raw(input, true, read(stream, rstream_host::READ_POS), size);
             rs::reovim_event_rstream_rstream_consume(stream, used, host);
         }
         getkeys(input, true);

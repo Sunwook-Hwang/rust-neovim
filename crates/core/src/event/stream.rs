@@ -11,7 +11,7 @@ pub(crate) unsafe fn init(
     s: *mut c_void,
     fd: i32,
     uvstream: *mut c_void,
-    h: &Host,
+    _h: &Host,
 ) {
     unsafe {
         assert!(if uvstream.is_null() {
@@ -19,30 +19,29 @@ pub(crate) unsafe fn init(
         } else {
             fd < 0 && loop_.is_null()
         });
-        let r = &*h.runtime;
         write(s, stream_host::UVSTREAM, uvstream);
         if fd >= 0 {
             let kind = stream_host::uv_guess_handle(fd);
-            write(s, h.fd, fd);
-            let uv = s.byte_add(h.uv);
+            write(s, stream_host::FD, fd);
+            let uv = s.byte_add(stream_host::UV);
             if kind == stream_host::FILE_TYPE {
-                stream_host::uv_idle_init(loop_.byte_add(r.loop_uv), uv);
-                write(uv, r.handle_data, s);
-            } else if h.windows && kind == stream_host::TTY_TYPE {
+                stream_host::uv_idle_init(loop_.byte_add(runtime::LOOP_UV), uv);
+                write(uv, runtime::HANDLE_DATA, s);
+            } else if stream_host::WINDOWS && kind == stream_host::TTY_TYPE {
                 write(s, stream_host::UVSTREAM, uv);
             } else {
                 assert!(kind == stream_host::PIPE_TYPE || kind == stream_host::TTY_TYPE);
-                stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), uv, 0);
+                stream_host::uv_pipe_init(loop_.byte_add(runtime::LOOP_UV), uv, 0);
                 stream_host::uv_pipe_open(uv, fd);
                 write(s, stream_host::UVSTREAM, uv);
             }
         }
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if !uv.is_null() {
-            write(uv, r.handle_data, s);
+            write(uv, runtime::HANDLE_DATA, s);
         }
         write(s, stream_host::FPOS, 0i64);
-        write(s, h.internal_data, ptr::null_mut::<c_void>());
+        write(s, stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
         for offset in [
             stream_host::CURMEM,
             stream_host::MAXMEM,
@@ -57,27 +56,27 @@ pub(crate) unsafe fn init(
             None::<unsafe extern "C" fn(*mut c_void, *mut c_void, i32)>,
         );
         write(s, stream_host::CLOSE_CB, None::<Callback>);
-        write(s, h.internal_close_cb, None::<Callback>);
-        write(s, h.closed, false);
+        write(s, stream_host::INTERNAL_CLOSE_CB, None::<Callback>);
+        write(s, stream_host::CLOSED, false);
         write(s, stream_host::EVENTS, ptr::null_mut::<c_void>());
     }
 }
 pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
     unsafe {
-        if read::<bool>(s, h.closed) {
+        if read::<bool>(s, stream_host::CLOSED) {
             return;
         }
-        write(s, h.closed, true);
+        write(s, stream_host::CLOSED, true);
         if read::<usize>(s, stream_host::PENDING_REQS) == 0 {
             close_handle(s, h);
         }
     }
 }
-pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
+pub(crate) unsafe fn close_handle(s: *mut c_void, _h: &Host) {
     unsafe {
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         let handle = if uv.is_null() {
-            s.byte_add(h.uv)
+            s.byte_add(stream_host::UV)
         } else {
             let size = stream_host::uv_stream_get_write_queue_size(uv);
             if size > 0 {
@@ -88,7 +87,7 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
             }
             uv
         };
-        if let Some(callback) = read::<Option<Callback>>(s, h.before_close_cb) {
+        if let Some(callback) = read::<Option<Callback>>(s, stream_host::BEFORE_CLOSE_CB) {
             write(
                 s,
                 stream_host::PENDING_REQS,
@@ -106,16 +105,16 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
         }
     }
 }
-unsafe fn close_callback(handle: *mut c_void, h: &Host) {
+unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
     unsafe {
-        let s = read::<*mut c_void>(handle, (*h.runtime).handle_data);
+        let s = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         if !s.is_null() {
             if let Some(callback) = read::<Option<Callback>>(s, stream_host::CLOSE_CB) {
                 callback(s, read(s, stream_host::CLOSE_CB_DATA));
             }
             // Re-read after the public callback: it may change the internal callback/data.
-            if let Some(callback) = read::<Option<Callback>>(s, h.internal_close_cb) {
-                callback(s, read(s, h.internal_data));
+            if let Some(callback) = read::<Option<Callback>>(s, stream_host::INTERNAL_CLOSE_CB) {
+                callback(s, read(s, stream_host::INTERNAL_DATA));
             }
         }
     }
@@ -138,7 +137,7 @@ pub(crate) unsafe fn reovim_event_stream_set_blocking(
         stream_host::uv_pipe_open(pipe, fd);
         let result = stream_host::uv_stream_set_blocking(pipe, i32::from(blocking));
         runtime::uv_close(pipe, None);
-        runtime::uv_run(loop_, crate::event::runtime::RUN_NOWAIT);
+        runtime::uv_run(loop_, runtime::RUN_NOWAIT);
         runtime::uv_loop_close(loop_);
         result
     }

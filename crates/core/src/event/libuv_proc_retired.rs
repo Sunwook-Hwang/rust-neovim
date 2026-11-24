@@ -499,10 +499,6 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
 
 // SAFETY: host descriptor tables are immutable and point to process-lifetime statics/functions.
 unsafe impl Sync for libuv_proc_host::Host {}
-unsafe impl Sync for runtime::Host {}
-unsafe impl Sync for stream_host::Host {}
-unsafe impl Sync for rstream_host::Host {}
-unsafe impl Sync for wstream::Host {}
 unsafe impl Sync for proc_host::Host {}
 unsafe impl Sync for socket_host::Host {}
 unsafe impl Sync for server::Host {}
@@ -520,40 +516,16 @@ pub static reovim_libuv_proc_host: libuv_proc_host::Host = libuv_proc_host::Host
 };
 
 #[unsafe(export_name = "reovim_event_runtime_host")]
-pub static reovim_event_runtime_host: runtime::Host = runtime::Host {
-    allocation: &raw const reovim_allocation_host,
-    loop_uv: 0,
-    loop_events: 1072,
-    handle_data: 0,
-    time_events: 176,
-    run_default: 0,
-    exitfree: cfg!(feature = "exitfree"),
-};
+pub static reovim_event_runtime_host: runtime::Host = 0;
 
 #[unsafe(export_name = "reovim_stream_host")]
-pub static reovim_stream_host: stream_host::Host = stream_host::Host {
-    runtime: &raw const reovim_event_runtime_host,
-    uv: 8,
-    fd: 296,
-    before_close_cb: 320,
-    internal_close_cb: 336,
-    internal_data: 352,
-    closed: 0,
-    windows: cfg!(windows),
-};
+pub static reovim_stream_host: stream_host::Host = 0;
 
 #[unsafe(export_name = "reovim_rstream_host")]
-pub static reovim_rstream_host: rstream_host::Host = rstream_host::Host {
-    stream: &raw const reovim_stream_host,
-    did_eof: 400,
-    read_pos: 416,
-    num_bytes: 456,
-};
+pub static reovim_rstream_host: rstream_host::Host = 0;
 
 #[unsafe(export_name = "reovim_wstream_host")]
-pub static reovim_wstream_host: wstream::Host = wstream::Host {
-    stream: &raw const reovim_stream_host,
-};
+pub static reovim_wstream_host: wstream::Host = 0;
 
 #[unsafe(export_name = "reovim_proc_host")]
 pub static reovim_proc_host: proc_host::Host = proc_host::Host {

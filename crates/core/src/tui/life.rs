@@ -115,8 +115,8 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         ugrid_init(tui.byte_add(h.grid).cast());
         reovim_tui_terminal_start(tui);
         let timer = tui.byte_add(h.startup_delay_timer);
-        runtime::uv_timer_init(loop_.byte_add(uv.loop_uv), timer);
-        write(timer, uv.handle_data, tui);
+        runtime::uv_timer_init(loop_.byte_add(runtime::LOOP_UV), timer);
+        write(timer, runtime::HANDLE_DATA, tui);
         runtime::uv_timer_start(timer, reovim_tui_after_startup_cb, 100, 0);
         *tui_p = tui;
         lp::reovim_event_loop_loop_poll_events(loop_, 1, uv);
@@ -146,7 +146,7 @@ unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
 }
 unsafe extern "C" fn reovim_tui_after_startup_cb(timer: Tui) {
     unsafe {
-        reovim_tui_terminal_after_startup(read(timer, runtime::native_host().handle_data));
+        reovim_tui_terminal_after_startup(read(timer, runtime::HANDLE_DATA));
     }
 }
 unsafe extern "C" fn reovim_tui_terminal_after_startup(tui: Tui) {
@@ -201,7 +201,6 @@ unsafe extern "C" fn reovim_tui_terminfo_disable(tui: Tui) {
 unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
-        let uv = runtime::native_host();
         let a = allocation::host();
         let exit_status =
             &mut *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>();
@@ -218,7 +217,7 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
         uv_tty_reset_mode();
         runtime::uv_close(tui.byte_add(h.output_handle), None);
         let loop_ = tui.byte_add(h.write_loop);
-        runtime::uv_run(loop_, uv.run_default);
+        runtime::uv_run(loop_, runtime::RUN_DEFAULT);
         if runtime::uv_loop_close(loop_) != 0 {
             std::process::abort();
         }
@@ -267,9 +266,11 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         let mut remaining = 1000i64;
         let mut before = crate::os_time::reovim_os_hrtime();
         while !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.did_eof) {
-            let events = read::<*mut q::Queue>(loop_, uv.loop_events);
-            if !events.is_null() && !q::reovim_multiqueue_empty(events, uv.allocation) {
-                q::reovim_multiqueue_process_events(events, uv.allocation);
+            let events = read::<*mut q::Queue>(loop_, runtime::LOOP_EVENTS);
+            if !events.is_null()
+                && !q::reovim_multiqueue_empty(events, runtime::runtime_hf::allocation())
+            {
+                q::reovim_multiqueue_process_events(events, runtime::runtime_hf::allocation());
             } else {
                 lp::reovim_event_loop_loop_poll_events(loop_, remaining, uv);
             }

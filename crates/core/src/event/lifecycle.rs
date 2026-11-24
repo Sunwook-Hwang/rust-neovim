@@ -44,8 +44,11 @@ pub unsafe extern "C" fn reovim_event_init(
         let host = runtime::native_host();
         loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut(), host);
         reovim_env_init();
-        *resize_events =
-            multiqueue::reovim_multiqueue_new_child((*events).cast(), host.allocation).cast();
+        *resize_events = multiqueue::reovim_multiqueue_new_child(
+            (*events).cast(),
+            runtime::runtime_hf::allocation(),
+        )
+        .cast();
         autocmd_commands::init();
         reovim_signal_init();
         channel::reovim_channel_channel_init(channel::native_host());
@@ -66,7 +69,10 @@ pub unsafe extern "C" fn reovim_event_teardown(
             return true;
         }
         let host = runtime::native_host();
-        multiqueue::reovim_multiqueue_process_events(events.cast(), host.allocation);
+        multiqueue::reovim_multiqueue_process_events(
+            events.cast(),
+            runtime::runtime_hf::allocation(),
+        );
         loop_state::reovim_event_loop_loop_poll_events(main_loop, 0, host);
         os_input::stop();
         server::teardown_native();

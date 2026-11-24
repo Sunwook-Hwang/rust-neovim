@@ -378,7 +378,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
             return false;
         }
         let _ph = &*h.proc;
-        let sh = &*(*h.rstream).stream;
+        let sh = &*super::rstream_host::rstream_hf::stream();
         match read::<i32>(ch, KIND) {
             1 => {
                 if !main {
@@ -573,7 +573,7 @@ unsafe fn send(
                 }
                 _ => {
                     let input = instream(ch, h);
-                    if read::<bool>(input, (*(*h.rstream).stream).closed) {
+                    if read::<bool>(input, super::stream_host::CLOSED) {
                         *error = retired::reovim_channel_translate(h.errors[3]);
                     } else if read::<bool>(ch, IS_RPC) {
                         *error = retired::reovim_channel_translate(h.errors[4]);
@@ -840,7 +840,7 @@ unsafe fn terminal_alloc(buf: *mut c_void, ch: Channel, h: &Host) {
 unsafe fn term_pause(pause: bool, ch: Channel, h: &Host) {
     unsafe {
         let output = ch.byte_add(PROCESS + crate::event::proc_host::OUT);
-        if read::<bool>(output, (*(*h.rstream).stream).closed) {
+        if read::<bool>(output, super::stream_host::CLOSED) {
             return;
         }
         if pause {
@@ -853,7 +853,7 @@ unsafe fn term_pause(pause: bool, ch: Channel, h: &Host) {
 unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, h: &Host) {
     unsafe {
         let input = ch.byte_add(PROCESS + crate::event::proc_host::INPUT);
-        if read::<bool>(input, (*(*h.rstream).stream).closed) {
+        if read::<bool>(input, super::stream_host::CLOSED) {
             retired::reovim_channel_log(1, 0);
             return;
         }
@@ -1309,13 +1309,12 @@ unsafe fn connect(
                 decref(ch, h);
                 return 0;
             }
-            let sh = &*(*h.rstream).stream;
             write(
                 socket,
-                sh.internal_close_cb,
+                super::stream_host::INTERNAL_CLOSE_CB,
                 Some(close_native as unsafe extern "C" fn(*mut c_void, Channel)),
             );
-            write(socket, sh.internal_data, ch);
+            write(socket, super::stream_host::INTERNAL_DATA, ch);
             wstream::reovim_event_wstream_wstream_init(socket, 0, h.wstream);
             rstream::reovim_event_rstream_rstream_init(socket, h.rstream);
             if rpc_mode {
@@ -1345,13 +1344,12 @@ unsafe fn from_connection(watcher: *mut c_void, h: &Host) {
             destroy_early(ch, h);
             return;
         }
-        let sh = &*(*h.rstream).stream;
         write(
             socket,
-            sh.internal_close_cb,
+            super::stream_host::INTERNAL_CLOSE_CB,
             Some(close_native as unsafe extern "C" fn(*mut c_void, Channel)),
         );
-        write(socket, sh.internal_data, ch);
+        write(socket, super::stream_host::INTERNAL_DATA, ch);
         wstream::reovim_event_wstream_wstream_init(socket, 0, h.wstream);
         rstream::reovim_event_rstream_rstream_init(socket, h.rstream);
         rpc::reovim_rpc_channel_rpc_start(ch, h.rpc);

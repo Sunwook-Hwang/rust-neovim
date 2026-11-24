@@ -74,8 +74,6 @@ unsafe fn stdio(
 pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
     unsafe {
         let ph = &*h.proc;
-        let sh = &*(*ph.read).stream;
-        let r = &*sh.runtime;
         let options = p.byte_add(libuv_proc_host::OPTIONS);
         let exepath = read::<*mut c_void>(p, h.proc_exepath);
         let argv = read::<*mut *mut c_void>(p, crate::event::proc_host::ARGV);
@@ -131,7 +129,7 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
             );
         }
         let handle = p.byte_add(proc_host::UV_PROCESS);
-        write(handle, r.handle_data, p);
+        write(handle, runtime::HANDLE_DATA, p);
         let env = read::<*mut c_void>(p, h.proc_env);
         write(
             options,
@@ -151,11 +149,11 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
             (2, crate::event::proc_host::ERR, false, noinherit),
         ] {
             let s = p.byte_add(offset);
-            if !read::<bool>(s, sh.closed) {
+            if !read::<bool>(s, stream_host::CLOSED) {
                 stdio(
                     p,
                     index,
-                    s.byte_add(sh.uv),
+                    s.byte_add(stream_host::UV),
                     readable,
                     overlapped,
                     create,
@@ -173,7 +171,7 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
             }
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
-        let status = libuv_proc_host::uv_spawn(loop_.byte_add(r.loop_uv), handle, options);
+        let status = libuv_proc_host::uv_spawn(loop_.byte_add(runtime::LOOP_UV), handle, options);
         if status != 0 {
             let env = read::<*mut c_void>(options, libuv_proc_host::OPTION_ENV);
             if !env.is_null() {
@@ -199,10 +197,9 @@ pub(crate) unsafe fn close(p: *mut c_void, _h: &Host) {
         runtime::uv_close(p.byte_add(proc_host::UV_PROCESS), Some(close_native));
     }
 }
-unsafe fn close_callback(handle: *mut c_void, h: &Host) {
+unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
     unsafe {
-        let ph = &*h.proc;
-        let p = read::<*mut c_void>(handle, (*(*(*ph.read).stream).runtime).handle_data);
+        let p = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         if let Some(callback) = read::<Option<unsafe extern "C" fn(*mut c_void)>>(
             p,
             crate::event::proc_host::INTERNAL_CLOSE_CB,
@@ -221,7 +218,7 @@ unsafe fn close_callback(handle: *mut c_void, h: &Host) {
 unsafe fn exit_callback(handle: *mut c_void, status: i64, mut signal: i32, h: &Host) {
     unsafe {
         let ph = &*h.proc;
-        let p = read::<*mut c_void>(handle, (*(*(*ph.read).stream).runtime).handle_data);
+        let p = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
         if ph.windows {
             signal = read::<u8>(p, crate::event::proc_host::EXIT_SIGNAL) as i32;
         }
@@ -248,14 +245,21 @@ pub(crate) unsafe fn init_proc_object(
     ph: &super::proc_host::Host,
 ) {
     unsafe {
-        let sh = &*(*ph.read).stream;
         ptr::write_bytes(out.cast::<u8>(), 0, size);
         write(out, proc_host::KIND, kind);
         write(out, crate::event::proc_host::DATA, data);
         write(out, crate::event::proc_host::LOOP, loop_);
         write(out, ph.status, -1i32);
-        write(out.byte_add(crate::event::proc_host::OUT), sh.fd, 1i32);
-        write(out.byte_add(crate::event::proc_host::ERR), sh.fd, 2i32);
+        write(
+            out.byte_add(crate::event::proc_host::OUT),
+            stream_host::FD,
+            1i32,
+        );
+        write(
+            out.byte_add(crate::event::proc_host::ERR),
+            stream_host::FD,
+            2i32,
+        );
     }
 }
 unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {

@@ -452,7 +452,6 @@ static MODE: OnceLock<ModeLayout> = OnceLock::new();
 
 pub(super) fn transport() -> &'static Transport {
     TRANSPORT.get_or_init(|| unsafe {
-        let ev = event_runtime::native_host();
         Transport {
             vt: offset_of!(TermData, vt),
             vts: offset_of!(TermData, vts),
@@ -469,7 +468,7 @@ pub(super) fn transport() -> &'static Transport {
             write_cb: offset_of!(TermData, opts) + offset_of!(TerminalOptions, write_cb),
             data: offset_of!(TermData, opts) + offset_of!(TerminalOptions, data),
             buf_term: crate::value::window::BUF_TERMINAL,
-            events: MAIN_LOOP.byte_add(ev.loop_events).cast(),
+            events: MAIN_LOOP.byte_add(event_runtime::LOOP_EVENTS).cast(),
             refresh: refresh::reovim_terminal_refresh_terminal,
             bell: K_OPT_BO_FLAG_TERM,
         }
@@ -553,7 +552,6 @@ pub(super) fn properties() -> &'static Properties {
 
 pub(super) fn refresh_host() -> &'static Refresh {
     REFRESH.get_or_init(|| unsafe {
-        let ev = event_runtime::native_host();
         let timer_ptr: Terminal = (&raw mut REFRESH_TIMER).cast();
         Refresh {
             row: offset_of!(TermData, cursor) + offset_of!(TermCursor, row),
@@ -582,7 +580,7 @@ pub(super) fn refresh_host() -> &'static Refresh {
             cursor: reovim_window_host.win_cursor,
             win_rl: crate::options::RIGHTLEFT_WINDOW,
             timer: timer_ptr,
-            timer_events: timer_ptr.byte_add(ev.time_events).cast(),
+            timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
             main_loop: MAIN_LOOP.cast(),
             waiting: &raw mut REFRESH_PENDING,
             dirty: (&raw mut INVALIDATED_TERMINALS).cast(),

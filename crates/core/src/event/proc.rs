@@ -11,14 +11,16 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 type Internal = unsafe extern "C" fn(*mut c_void);
 type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
-unsafe fn runtime(h: &Host) -> &super::runtime::Host {
-    unsafe { &*(*(*h.read).stream).runtime }
+unsafe fn runtime(_h: &Host) -> &'static super::runtime::Host {
+    unsafe { event_runtime::native_host() }
 }
 unsafe fn process(loop_: *mut c_void, queue: *mut q::Queue, ms: i64, h: &Host) {
     unsafe {
         let r = runtime(h);
-        if !queue.is_null() && !q::reovim_multiqueue_empty(queue, r.allocation) {
-            q::reovim_multiqueue_process_events(queue, r.allocation);
+        if !queue.is_null()
+            && !q::reovim_multiqueue_empty(queue, event_runtime::runtime_hf::allocation())
+        {
+            q::reovim_multiqueue_process_events(queue, event_runtime::runtime_hf::allocation());
         } else {
             loop_state::reovim_event_loop_loop_poll_events(loop_, ms, r);
         }
@@ -54,7 +56,7 @@ unsafe fn dispatch(
     queue: *mut q::Queue,
     handler: unsafe extern "C" fn(*mut *mut c_void),
     value: *mut c_void,
-    h: &Host,
+    _h: &Host,
 ) {
     unsafe {
         let mut argv = [ptr::null_mut(); 10];
@@ -68,14 +70,14 @@ unsafe fn dispatch(
                     handler: Some(handler),
                     argv,
                 },
-                runtime(h).allocation,
+                event_runtime::runtime_hf::allocation(),
             );
         }
     }
 }
-unsafe fn close_streams(p: *mut c_void, h: &Host) {
+unsafe fn close_streams(p: *mut c_void, _h: &Host) {
     unsafe {
-        let sh = &*(*h.read).stream;
+        let sh = &*rstream_host::rstream_hf::stream();
         for offset in [
             crate::event::proc_host::INPUT,
             crate::event::proc_host::OUT,
@@ -112,8 +114,8 @@ unsafe fn decref(p: *mut c_void, h: &Host) {
             return;
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
-        let size = read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE);
-        let items = read::<*mut *mut c_void>(loop_, crate::event::runtime::CHILDREN_ITEMS);
+        let size = read::<usize>(loop_, event_runtime::CHILDREN_SIZE);
+        let items = read::<*mut *mut c_void>(loop_, event_runtime::CHILDREN_ITEMS);
         let mut i = 0;
         while i < size && *items.add(i) != p {
             i += 1;
@@ -122,7 +124,7 @@ unsafe fn decref(p: *mut c_void, h: &Host) {
         if i < size - 1 {
             ptr::copy(items.add(i + 1), items.add(i), size - (i + 1));
         }
-        write(loop_, crate::event::runtime::CHILDREN_SIZE, size - 1);
+        write(loop_, event_runtime::CHILDREN_SIZE, size - 1);
         dispatch(
             read(p, crate::event::proc_host::EVENTS),
             close_event_native,
@@ -180,7 +182,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         event_runtime::uv_timer_start(
-            loop_.byte_add(crate::event::runtime::CHILDREN_KILL_TIMER),
+            loop_.byte_add(event_runtime::CHILDREN_KILL_TIMER),
             kill_native,
             2000,
             0,
@@ -190,12 +192,12 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
 unsafe fn kill(handle: *mut c_void, h: &Host) {
     unsafe {
         let loop_ = read::<*mut c_void>(
-            read(handle, crate::event::runtime::HANDLE_LOOP),
-            crate::event::runtime::UV_DATA,
+            read(handle, event_runtime::HANDLE_LOOP),
+            event_runtime::UV_DATA,
         );
         let mut i = 0;
-        while i < read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE) {
-            let p = *read::<*mut *mut c_void>(loop_, crate::event::runtime::CHILDREN_ITEMS).add(i);
+        while i < read::<usize>(loop_, event_runtime::CHILDREN_SIZE) {
+            let p = *read::<*mut *mut c_void>(loop_, event_runtime::CHILDREN_ITEMS).add(i);
             i += 1;
             let time = read::<u64>(p, h.stopped_time);
             if read::<i32>(p, h.status) >= 0 || time == 0 {
@@ -225,7 +227,7 @@ unsafe fn kill(handle: *mut c_void, h: &Host) {
                 );
                 write(p, h.stopped_time, u64::MAX);
                 event_runtime::uv_timer_start(
-                    loop_.byte_add(crate::event::runtime::CHILDREN_KILL_TIMER),
+                    loop_.byte_add(event_runtime::CHILDREN_KILL_TIMER),
                     kill_native,
                     2000,
                     0,
@@ -237,8 +239,7 @@ unsafe fn kill(handle: *mut c_void, h: &Host) {
 unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> i32 {
     unsafe {
         assert!(!(err && read::<bool>(p, proc_host::FWD_ERR)));
-        let sh = &*(*h.read).stream;
-        let r = runtime(h);
+        let sh = &*rstream_host::rstream_hf::stream();
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         for (offset, enabled) in [
             (crate::event::proc_host::INPUT, input),
@@ -247,9 +248,13 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
         ] {
             let s = p.byte_add(offset);
             if enabled {
-                stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), s.byte_add(sh.uv), 0);
+                stream_host::uv_pipe_init(
+                    loop_.byte_add(event_runtime::LOOP_UV),
+                    s.byte_add(stream_host::UV),
+                    0,
+                );
             } else {
-                write(s, sh.closed, true);
+                write(s, stream_host::CLOSED, true);
             }
         }
         let kind = read::<i32>(p, proc_host::KIND);
@@ -266,7 +271,7 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
                 (crate::event::proc_host::ERR, err),
             ] {
                 if enabled {
-                    event_runtime::uv_close(p.byte_add(offset).byte_add(sh.uv), None);
+                    event_runtime::uv_close(p.byte_add(offset).byte_add(stream_host::UV), None);
                 }
             }
             if kind == proc_host::UV_KIND {
@@ -285,11 +290,11 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
         ] {
             if enabled {
                 let s = p.byte_add(offset);
-                stream::init(ptr::null_mut(), s, -1, s.byte_add(sh.uv), sh);
-                write(s, sh.internal_data, p);
+                stream::init(ptr::null_mut(), s, -1, s.byte_add(stream_host::UV), sh);
+                write(s, stream_host::INTERNAL_DATA, p);
                 write(
                     s,
-                    sh.internal_close_cb,
+                    stream_host::INTERNAL_CLOSE_CB,
                     Some(stream_close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
                 );
                 write(
@@ -314,8 +319,8 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
             proc_host::REFCOUNT,
             read::<i32>(p, proc_host::REFCOUNT).wrapping_add(1),
         );
-        let size = read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE);
-        let capacity = read::<usize>(loop_, crate::event::runtime::CHILDREN_CAPACITY);
+        let size = read::<usize>(loop_, event_runtime::CHILDREN_SIZE);
+        let capacity = read::<usize>(loop_, event_runtime::CHILDREN_CAPACITY);
         if size == capacity {
             let next = if capacity == 0 {
                 2
@@ -323,38 +328,42 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
                 capacity.wrapping_mul(2)
             };
             let items = reovim_xrealloc(
-                read(loop_, crate::event::runtime::CHILDREN_ITEMS),
+                read(loop_, event_runtime::CHILDREN_ITEMS),
                 next.wrapping_mul(mem::size_of::<*mut c_void>()),
-                r.allocation,
+                event_runtime::runtime_hf::allocation(),
             );
-            write(loop_, crate::event::runtime::CHILDREN_ITEMS, items);
-            write(loop_, crate::event::runtime::CHILDREN_CAPACITY, next);
+            write(loop_, event_runtime::CHILDREN_ITEMS, items);
+            write(loop_, event_runtime::CHILDREN_CAPACITY, next);
         }
-        *read::<*mut *mut c_void>(loop_, crate::event::runtime::CHILDREN_ITEMS).add(size) = p;
-        write(loop_, crate::event::runtime::CHILDREN_SIZE, size + 1);
+        *read::<*mut *mut c_void>(loop_, event_runtime::CHILDREN_ITEMS).add(size) = p;
+        write(loop_, event_runtime::CHILDREN_SIZE, size + 1);
         0
     }
 }
 unsafe fn teardown(loop_: *mut c_void, h: &Host) {
     unsafe {
-        let r = runtime(h);
         *h.tearing_down = true;
         let mut i = 0;
-        while i < read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE) {
-            let p = *read::<*mut *mut c_void>(loop_, crate::event::runtime::CHILDREN_ITEMS).add(i);
+        while i < read::<usize>(loop_, event_runtime::CHILDREN_SIZE) {
+            let p = *read::<*mut *mut c_void>(loop_, event_runtime::CHILDREN_ITEMS).add(i);
             i += 1;
             if read::<bool>(p, proc_host::DETACH)
                 || read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND
             {
-                dispatch(read(loop_, r.loop_events), close_handles_native, p, h);
+                dispatch(
+                    read(loop_, event_runtime::LOOP_EVENTS),
+                    close_handles_native,
+                    p,
+                    h,
+                );
             } else {
                 stop(p, h);
             }
         }
-        let events = read::<*mut q::Queue>(loop_, r.loop_events);
+        let events = read::<*mut q::Queue>(loop_, event_runtime::LOOP_EVENTS);
         until(loop_, events, -1, h, || {
-            read::<usize>(loop_, crate::event::runtime::CHILDREN_SIZE) == 0
-                && q::reovim_multiqueue_empty(events, r.allocation)
+            read::<usize>(loop_, event_runtime::CHILDREN_SIZE) == 0
+                && q::reovim_multiqueue_empty(events, event_runtime::runtime_hf::allocation())
         });
         super::libuv_proc::retired::pty_proc_teardown(loop_);
     }
@@ -394,7 +403,10 @@ unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> 
             decref(p, h);
             let events = read::<*mut q::Queue>(p, crate::event::proc_host::EVENTS);
             if !events.is_null() {
-                q::reovim_multiqueue_process_events(events, runtime(h).allocation);
+                q::reovim_multiqueue_process_events(
+                    events,
+                    event_runtime::runtime_hf::allocation(),
+                );
             }
         } else {
             write(
@@ -408,23 +420,24 @@ unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> 
 }
 unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
     unsafe {
-        let rh = &*h.read;
-        let sh = &*rh.stream;
-        if s.is_null() || read::<bool>(s, sh.closed) {
+        if s.is_null() || read::<bool>(s, stream_host::CLOSED) {
             return;
         }
         let kind = read::<i32>(p, proc_host::KIND);
         let mut maximum = usize::MAX;
         if h.windows || kind != crate::event::proc_host::PTY_KIND || *h.tearing_down {
             let mut size = 0i32;
-            if proc_host::uv_recv_buffer_size(s.byte_add(sh.uv), &mut size) != 0 {
+            if proc_host::uv_recv_buffer_size(s.byte_add(stream_host::UV), &mut size) != 0 {
                 size = rstream_host::BLOCK_SIZE as i32;
             }
-            maximum = read::<usize>(s, rh.num_bytes).wrapping_add(size as usize);
+            maximum = read::<usize>(s, rstream_host::NUM_BYTES).wrapping_add(size as usize);
         }
-        while !read::<bool>(s, sh.closed) && read::<usize>(s, rh.num_bytes) < maximum {
-            let before = read::<usize>(s, rh.num_bytes);
-            if kind == crate::event::proc_host::PTY_KIND && !read::<bool>(s, rh.did_eof) {
+        while !read::<bool>(s, stream_host::CLOSED)
+            && read::<usize>(s, rstream_host::NUM_BYTES) < maximum
+        {
+            let before = read::<usize>(s, rstream_host::NUM_BYTES);
+            if kind == crate::event::proc_host::PTY_KIND && !read::<bool>(s, rstream_host::DID_EOF)
+            {
                 super::libuv_proc::retired::pty_proc_flush_master(p);
             }
             loop_state::reovim_event_loop_loop_poll_events(
@@ -434,13 +447,16 @@ unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
             );
             let events = read::<*mut q::Queue>(s, stream_host::EVENTS);
             if !events.is_null() {
-                q::reovim_multiqueue_process_events(events, runtime(h).allocation);
+                q::reovim_multiqueue_process_events(
+                    events,
+                    event_runtime::runtime_hf::allocation(),
+                );
             }
-            if before == read::<usize>(s, rh.num_bytes) {
+            if before == read::<usize>(s, rstream_host::NUM_BYTES) {
                 type Read =
                     unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
                 if let Some(cb) = read::<Option<Read>>(s, rstream_host::READ_CB)
-                    && !read::<bool>(s, rh.did_eof)
+                    && !read::<bool>(s, rstream_host::DID_EOF)
                 {
                     cb(
                         s,
@@ -469,12 +485,9 @@ unsafe fn close_handles(argv: *mut *mut c_void, h: &Host) {
 unsafe fn exit_event(argv: *mut *mut c_void, h: &Host) {
     unsafe {
         let status = *argv as isize as i32;
-        let r = runtime(h);
-        let timer = h
-            .main_loop
-            .byte_add(crate::event::runtime::EXIT_DELAY_TIMER);
+        let timer = h.main_loop.byte_add(event_runtime::EXIT_DELAY_TIMER);
         if *h.exit_delay != 0 {
-            write(timer, r.handle_data, *argv);
+            write(timer, event_runtime::HANDLE_DATA, *argv);
             event_runtime::uv_timer_start(timer, exit_delay_native, 0, 0);
             return;
         }
@@ -491,15 +504,12 @@ unsafe fn exit_event(argv: *mut *mut c_void, h: &Host) {
 }
 unsafe fn exit_delay(_handle: *mut c_void, h: &Host) {
     unsafe {
-        let r = runtime(h);
-        let timer = h
-            .main_loop
-            .byte_add(crate::event::runtime::EXIT_DELAY_TIMER);
+        let timer = h.main_loop.byte_add(event_runtime::EXIT_DELAY_TIMER);
         event_runtime::uv_timer_stop(timer);
         dispatch(
-            read(h.main_loop, crate::event::runtime::LOOP_FAST_EVENTS),
+            read(h.main_loop, event_runtime::LOOP_FAST_EVENTS),
             exit_native,
-            read(timer, r.handle_data),
+            read(timer, event_runtime::HANDLE_DATA),
             h,
         );
     }
@@ -512,7 +522,7 @@ pub(crate) unsafe fn exit_on_closed_native(status: i32) {
 unsafe fn exit_on_closed(status: i32, h: &Host) {
     unsafe {
         dispatch(
-            read(h.main_loop, crate::event::runtime::LOOP_FAST_EVENTS),
+            read(h.main_loop, event_runtime::LOOP_FAST_EVENTS),
             exit_native,
             status as isize as *mut c_void,
             h,
@@ -526,7 +536,7 @@ unsafe fn on_exit(p: *mut c_void, h: &Host) {
             if queue.is_null() {
                 read(
                     read(p, crate::event::proc_host::LOOP),
-                    runtime(h).loop_events,
+                    event_runtime::LOOP_EVENTS,
                 )
             } else {
                 queue

@@ -18,7 +18,7 @@ use crate::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair, ApiString as String,
     },
-    grid::controller::{Host as GridHost, schar_from_buf},
+    grid::controller::schar_from_buf,
 };
 use core::{
     ffi::c_void,
@@ -159,9 +159,14 @@ pub struct Field {
     pub highlight: bool,
 }
 pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
-#[repr(C)]
-pub struct Host {
-    pub grid: *const GridHost,
+pub type Host = u8;
+pub(crate) mod unpacker_hf {
+    use crate::grid::controller::Host as GridHost;
+
+    #[inline(always)]
+    pub(crate) fn grid() -> *const GridHost {
+        &raw const super::reovim_grid_host
+    }
 }
 pub(crate) unsafe fn native_host() -> &'static Host {
     &super::unpacker_retired::reovim_unpacker_host
