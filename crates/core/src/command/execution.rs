@@ -31,10 +31,6 @@ pub struct ExecutionHost {
     pub terminal_offset: usize,
     pub autocmd_getter: *const c_void,
     pub breakpoint: unsafe extern "C-unwind" fn(*mut Exarg),
-    pub ask: unsafe extern "C-unwind" fn() -> i32,
-    pub function_returned: unsafe extern "C" fn() -> i32,
-    pub finish: unsafe extern "C-unwind" fn(*mut Exarg, bool),
-    pub return_value: unsafe extern "C-unwind" fn(*mut Exarg, bool, bool, *mut c_void) -> bool,
 }
 fn error_text(kind: i32) -> *const u8 {
     match kind {
@@ -261,7 +257,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                             error = error_text(7);
                             break 'command;
                         }
-                        if (h.ask)() != b'y' as i32 {
+                        if super::ex_docmd_retired::reovim_command_execution_ask() != b'y' as i32 {
                             break 'command;
                         }
                     }
@@ -390,11 +386,11 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 (life.do_throw)(stack.cast());
             } else if *n.check_stack {
                 if crate::runtime::lines::reovim_source_finished(getter, cookie) {
-                    (h.finish)(&mut e, true);
+                    super::ex_docmd_retired::do_finish(&mut e, true);
                 } else if reovim_cmd_getline_equal(raw_getter, cookie, n.function_getter, n.lines)
-                    && (h.function_returned)() != 0
+                    && super::ex_docmd_retired::current_func_returned() != 0
                 {
-                    (h.return_value)(&mut e, true, false, ptr::null_mut());
+                    super::ex_docmd_retired::do_return(&mut e, true, false, ptr::null_mut());
                 }
             }
             *ex.rethrow = false;
@@ -446,10 +442,6 @@ crate::foundations::layout!(
         exiting,
         terminal_offset,
         autocmd_getter,
-        breakpoint,
-        ask,
-        function_returned,
-        finish,
-        return_value
+        breakpoint
     }
 );

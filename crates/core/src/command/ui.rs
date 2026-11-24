@@ -30,20 +30,8 @@ pub struct UiCommandHost {
     pub message_col: *const i32,
     pub windows: bool,
     pub active: unsafe extern "C" fn() -> usize,
-    pub connect: unsafe extern "C-unwind" fn(u64, *mut u8, *mut ApiError),
-    pub find_channel: unsafe extern "C" fn(u64) -> *mut c_void,
     pub detach: unsafe extern "C" fn(u64, bool, *mut ApiError),
-    pub disconnect: unsafe extern "C-unwind" fn(u64, *mut ApiError, bool),
-    pub close: unsafe extern "C-unwind" fn(u64, i32, *mut *const u8) -> bool,
-    pub hidden_console: unsafe extern "C" fn(),
-    pub log_detach: unsafe extern "C" fn(u64),
-    pub error_exit: unsafe extern "C" fn(i64),
-    pub lua: unsafe extern "C-unwind" fn(i32, *const u8, usize, *const u8, *mut ApiError),
-    pub add_modifiers: unsafe extern "C" fn(*mut u8, *mut c_void, *mut bool) -> usize,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub start: unsafe extern "C" fn(),
     pub kind: unsafe extern "C" fn(*const u8),
-    pub outtrans: unsafe extern "C" fn(*const u8, i32, bool) -> i32,
     pub home_replace: unsafe extern "C" fn(*const c_void, *const u8, *mut u8, usize, bool) -> usize,
 }
 unsafe fn write_tab_title(out: *mut u8, size: usize, count: i32) {
@@ -98,38 +86,49 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg, host: *const UiC
     unsafe {
         let h = &*host;
         if !e.is_null() && (*e).forceit != 0 {
-            (h.error)(0, c"bang (!) not supported yet".as_ptr().cast());
+            super::ex_docmd_retired::reovim_ui_command_error(
+                0,
+                c"bang (!) not supported yet".as_ptr().cast(),
+            );
             return;
         }
         if *h.current_ui == 0 {
-            (h.error)(0, c"UI not attached".as_ptr().cast());
+            super::ex_docmd_retired::reovim_ui_command_error(0, c"UI not attached".as_ptr().cast());
             return;
         }
-        let channel = (h.find_channel)(*h.current_ui);
+        let channel = super::ex_docmd_retired::reovim_channel_find_native(*h.current_ui);
         if channel.is_null() {
-            (h.error)(1, ptr::null());
+            super::ex_docmd_retired::reovim_ui_command_error(1, ptr::null());
             return;
         }
         let mut error = empty_error();
         (h.detach)(*slot::<u64>(channel, 0, h), true, &mut error);
         api_clear_error((&mut error as *mut ApiError).cast());
         let mut error = empty_error();
-        (h.disconnect)(*slot::<u64>(channel, 0, h), &mut error, true);
+        super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
+            *slot::<u64>(channel, 0, h),
+            &mut error,
+            true,
+        );
         if error.kind != -1 {
-            (h.error)(0, error.message);
+            super::ex_docmd_retired::reovim_ui_command_error(0, error.message);
             api_clear_error((&mut error as *mut ApiError).cast());
             return;
         }
         let mut message = ptr::null();
-        let closed = (h.close)(*slot::<u64>(channel, 0, h), id(h, 0), &mut message);
+        let closed = super::ex_docmd_retired::reovim_channel_close_native(
+            *slot::<u64>(channel, 0, h),
+            id(h, 0),
+            &mut message,
+        );
         if !closed && !message.is_null() {
-            (h.error)(0, message);
+            super::ex_docmd_retired::reovim_ui_command_error(0, message);
             return;
         }
         if h.windows {
-            (h.hidden_console)();
+            super::ex_docmd_retired::reovim_ui_command_console();
         }
-        (h.log_detach)(*slot::<u64>(channel, 0, h));
+        super::ex_docmd_retired::reovim_ui_command_log(*slot::<u64>(channel, 0, h));
     }
 }
 /// # Safety
@@ -140,9 +139,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg, host: *const Ui
         let h = &*host;
         let stop = (*e).forceit != 0 && (h.active)() == 1;
         let mut error = empty_error();
-        (h.connect)(*h.current_ui, (*e).arg, &mut error);
+        super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
+            *h.current_ui,
+            (*e).arg,
+            &mut error,
+        );
         if error.kind != -1 {
-            (h.error)(0, error.message);
+            super::ex_docmd_retired::reovim_ui_command_error(0, error.message);
             api_clear_error((&mut error as *mut ApiError).cast());
             return;
         }
@@ -164,19 +167,23 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg, host: *cons
         let mut len = 0;
         if *h.modifier_tab > 0 || *h.modifier_split != 0 {
             let mut multi = false;
-            len = (h.add_modifiers)(mods.as_mut_ptr(), h.modifiers, &mut multi);
+            len = super::ex_docmd_retired::add_win_cmd_modifiers(
+                mods.as_mut_ptr(),
+                h.modifiers,
+                &mut multi,
+            );
             assert!(len < mods.len());
         }
-        (h.lua)(0, mods.as_ptr(), len, (*e).arg, &mut error);
+        super::ex_docmd_retired::reovim_ui_command_lua(0, mods.as_ptr(), len, (*e).arg, &mut error);
         if error.kind == -1 {
             return;
         }
         let runtime = os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
         if runtime.is_null() {
-            (h.error)(2, ptr::null());
+            super::ex_docmd_retired::reovim_ui_command_error(2, ptr::null());
         } else {
             use crate::ffi::libc_ext::strstr;
-            (h.error)(
+            super::ex_docmd_retired::reovim_ui_command_error(
                 if !strstr(*h.runtimepath, runtime).is_null() {
                     3
                 } else {
@@ -185,7 +192,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg, host: *cons
                 runtime,
             );
         }
-        (h.error)(5, error.message);
+        super::ex_docmd_retired::reovim_ui_command_error(5, error.message);
         api_clear_error((&mut error as *mut ApiError).cast());
     }
 }
@@ -194,11 +201,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg, host: *cons
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg, host: *const UiCommandHost) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         let mut error = empty_error();
-        (h.lua)(1, ptr::null(), 0, (*e).arg, &mut error);
+        super::ex_docmd_retired::reovim_ui_command_lua(1, ptr::null(), 0, (*e).arg, &mut error);
         if error.kind != -1 {
-            (h.error)(6, error.message);
+            super::ex_docmd_retired::reovim_ui_command_error(6, error.message);
         }
         api_clear_error((&mut error as *mut ApiError).cast());
     }
@@ -222,7 +229,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg, host: *const UiCo
         } else {
             id(h, 1)
         };
-        (h.error_exit)(i64::from(status));
+        super::ex_docmd_retired::ui_call_error_exit(i64::from(status));
         getout(status)
     }
 }
@@ -235,7 +242,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
         let file = &*h.filename;
         let mut count = 1;
         (h.kind)(c"list_cmd".as_ptr().cast());
-        (h.start)();
+        super::ex_docmd_retired::msg_start();
         *h.scroll = 1;
         let last = if ((*h.navigation).valid_tab)(*h.last_tab) {
             *slot::<*mut c_void>(*h.last_tab, 1, h)
@@ -252,7 +259,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
             }
             write_tab_title(file.io, file.io_size, count);
             count += 1;
-            (h.outtrans)(file.io, id(h, 2), false);
+            super::ex_docmd_retired::msg_outtrans(file.io, id(h, 2), false);
             os_breakcheck();
             let mut w = if tab == *(*h.range).tab {
                 *(*h.range).first_window
@@ -290,7 +297,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                 } else {
                     (h.home_replace)(b, *slot::<*mut u8>(b, 6, h), file.io, file.io_size, true);
                 }
-                (h.outtrans)(file.io, 0, false);
+                super::ex_docmd_retired::msg_outtrans(file.io, 0, false);
                 os_breakcheck();
                 w = read(w, 5, &*h.range);
             }
@@ -320,20 +327,8 @@ crate::foundations::layout!(
         message_col,
         windows,
         active,
-        connect,
-        find_channel,
         detach,
-        disconnect,
-        close,
-        hidden_console,
-        log_detach,
-        error_exit,
-        lua,
-        add_modifiers,
-        error,
-        start,
         kind,
-        outtrans,
         home_replace
     }
 );

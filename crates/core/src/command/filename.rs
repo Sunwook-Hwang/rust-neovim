@@ -48,30 +48,11 @@ pub struct FilenameHost {
     pub autocmd_full: *mut bool,
     pub autocmd_buffer: *const i32,
     pub autocmd_match: *const *mut u8,
-    pub complete: unsafe extern "C-unwind" fn(
-        *const u8,
-        *mut c_void,
-        *mut c_void,
-        *mut *mut *mut u8,
-        *mut i32,
-        Option<CompleteGetter>,
-        bool,
-    ),
     pub complete_getters: *const Option<CompleteGetter>,
-    pub head_offset: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub copy_character: unsafe extern "C" fn(*mut *const u8, *mut *mut u8),
     pub grep_internal: unsafe extern "C" fn(i32) -> i32,
-    pub make_message: unsafe extern "C" fn(*const u8),
     pub error: unsafe extern "C-unwind" fn(*const u8) -> bool,
-    pub identifier: unsafe extern "C" fn(*mut *mut u8, i32, *mut i32) -> usize,
     pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
-    pub all_arguments: unsafe extern "C" fn() -> *mut u8,
-    pub oldfiles: unsafe extern "C" fn() -> *mut List,
-    pub find_buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub shorten: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub stack_file: unsafe extern "C" fn(i32) -> *mut u8,
     pub sourcing_name: unsafe extern "C" fn() -> *const u8,
-    pub sourcing_line: unsafe extern "C" fn() -> i32,
     pub modify: unsafe extern "C" fn(
         *mut u8,
         bool,
@@ -80,23 +61,10 @@ pub struct FilenameHost {
         *mut *mut u8,
         *mut usize,
     ) -> i32,
-    pub wildcard: unsafe extern "C" fn(*const u8) -> bool,
-    pub skip_expression: unsafe extern "C-unwind" fn(*mut *mut u8, *mut c_void) -> i32,
-    pub expand_environment: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub expand_environment_escape:
-        unsafe extern "C" fn(*const u8, *mut u8, i32, bool, bool, *mut u8) -> usize,
-    pub escaped: unsafe extern "C" fn(*const u8, *const u8) -> *mut u8,
-    pub halve_backslashes: unsafe extern "C" fn(*mut u8),
-    pub expand_one: unsafe extern "C-unwind" fn(*mut u8, i32, i32, i32) -> *mut u8,
-    pub trailing_spaces: unsafe extern "C" fn(*mut u8),
-    pub option_context: unsafe extern "C" fn(i32) -> *mut ScriptContext,
     pub callback_call:
         unsafe extern "C-unwind" fn(*mut Callback, i32, *mut Value, *mut Value) -> bool,
-    pub clear_value: unsafe extern "C" fn(*mut Value),
-    pub copy_id: unsafe extern "C" fn() -> i32,
     pub set_callback: unsafe extern "C" fn(*mut u8, *mut Callback) -> i32,
     pub free_callback: unsafe extern "C" fn(*mut Callback),
-    pub local_function_name: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub reference: unsafe extern "C" fn(*mut Callback, i32, *mut c_void, *mut c_void) -> bool,
 }
 pub(super) fn filename_error_text(kind: i32) -> *const u8 {
@@ -279,7 +247,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
             if getter.is_none() {
                 return 0;
             }
-            (h.complete)(pat, xp, regex, matches, count, getter, false);
+            super::ex_docmd_retired::ExpandGeneric(pat, xp, regex, matches, count, getter, false);
             return 1;
         }
         if *slot::<usize>(xp, 2, h) == 2 && prefix(pattern, b"ff") {
@@ -288,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
             **matches = duplicate(c"fileformat=".as_ptr().cast(), h);
             return 1;
         }
-        (h.complete)(
+        super::ex_docmd_retired::ExpandGeneric(
             pat,
             xp,
             regex,
@@ -309,7 +277,7 @@ pub unsafe extern "C" fn reovim_append_command(cmd: *const u8, host: *const File
         let mut src = cmd;
         if len > h.io_size - 100 {
             let mut dst = h.io.add(h.io_size - 100);
-            dst = dst.sub((h.head_offset)(h.io, dst) as usize);
+            dst = dst.sub(super::ex_docmd_retired::utf_head_off(h.io, dst) as usize);
             ptr::copy_nonoverlapping(c"...".as_ptr().cast::<u8>(), dst, 4);
         }
         crate::text::reovim_text_strlcat(h.io, c": ".as_ptr().cast(), h.io_size);
@@ -322,7 +290,7 @@ pub unsafe extern "C" fn reovim_append_command(cmd: *const u8, host: *const File
             } else if dst.offset_from(h.io) as usize + utfc_ptr2len(src) as usize + 1 >= h.io_size {
                 break;
             } else {
-                (h.copy_character)(&mut src, &mut dst);
+                super::ex_docmd_retired::mb_copy_char(&mut src, &mut dst);
             }
         }
         *dst = 0;
@@ -414,7 +382,7 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
                 *new.add(n) = b' ';
                 ptr::copy_nonoverlapping(arg, new.add(n + 1), m + 1);
             }
-            (h.make_message)(arg);
+            super::ex_docmd_retired::msg_make(arg);
             free(*cmdline, h);
             *cmdline = new;
             arg = new;
@@ -460,7 +428,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let mut number = [0u8; 30];
         let mut length;
         if matches!(spec, 2..=4) {
-            length = (h.identifier)(
+            length = super::ex_docmd_retired::find_ident_under_cursor(
                 &mut result,
                 match spec {
                     2 => id(h, 7),
@@ -486,7 +454,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 }
                 1 => {
                     if *src.add(1) == b'#' {
-                        result = (h.all_arguments)();
+                        result = super::ex_docmd_retired::arg_all();
                         owned = result;
                         *used = 2;
                         if !escaped.is_null() {
@@ -508,8 +476,12 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                                 *used = 1;
                                 return ptr::null_mut();
                             }
-                            result =
-                                reovim_tv_list_find_str(h.values, (h.oldfiles)(), n - 1).cast_mut();
+                            result = reovim_tv_list_find_str(
+                                h.values,
+                                super::ex_docmd_retired::reovim_filename_oldfiles(),
+                                n - 1,
+                            )
+                            .cast_mut();
                             if result.is_null() {
                                 *error = c"".as_ptr().cast();
                                 return ptr::null_mut();
@@ -518,7 +490,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                             if n == 0 && *src.add(1) == b'<' && *used > 1 {
                                 *used = 1;
                             }
-                            let b = (h.find_buffer)(n);
+                            let b = super::ex_docmd_retired::buflist_findnr(n);
                             if b.is_null() {
                                 *error = filename_error_text(0);
                                 return ptr::null_mut();
@@ -556,7 +528,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(1);
                         return ptr::null_mut();
                     }
-                    result = (h.shorten)(result);
+                    result = super::ex_docmd_retired::path_try_shorten_fname(result);
                 }
                 11 => {
                     if *h.autocmd_buffer <= 0 {
@@ -574,7 +546,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     }
                 }
                 6 | 8 | 9 => {
-                    result = (h.stack_file)(id(
+                    result = super::ex_docmd_retired::reovim_filename_stack(id(
                         h,
                         match spec {
                             6 => 12,
@@ -593,7 +565,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     owned = result;
                 }
                 7 => {
-                    let l = (h.sourcing_line)();
+                    let l = super::ex_docmd_retired::reovim_filename_source_line();
                     if (h.sourcing_name)().is_null() || l == 0 {
                         *error = filename_error_text(7);
                         return ptr::null_mut();
@@ -601,13 +573,14 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     format_number(
                         number.as_mut_ptr(),
                         number.len(),
-                        (h.sourcing_line)(),
+                        super::ex_docmd_retired::reovim_filename_source_line(),
                         false,
                     );
                     result = number.as_mut_ptr();
                 }
                 13 => {
-                    let l = (*h.context).line + (h.sourcing_line)();
+                    let l =
+                        (*h.context).line + super::ex_docmd_retired::reovim_filename_source_line();
                     if l == 0 {
                         *error = filename_error_text(8);
                         return ptr::null_mut();
@@ -615,7 +588,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     format_number(
                         number.as_mut_ptr(),
                         number.len(),
-                        (*h.context).line + (h.sourcing_line)(),
+                        (*h.context).line + super::ex_docmd_retired::reovim_filename_source_line(),
                         false,
                     );
                     result = number.as_mut_ptr();
@@ -759,7 +732,7 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg, host: *co
                 }
             } else if *p == b'`' && *p.add(1) == b'=' && (*e).argt & id(h, 20) as u32 != 0 {
                 p = p.add(2);
-                (h.skip_expression)(&mut p, ptr::null_mut());
+                super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
                 if *p == 0 {
                     break;
                 }
@@ -785,7 +758,7 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg, host: *co
             p = p.add(utfc_ptr2len(p) as usize);
         }
         if (*e).argt & id(h, 21) as u32 == 0 {
-            (h.trailing_spaces)((*e).arg);
+            super::ex_docmd_retired::del_trailing_spaces((*e).arg);
         }
     }
 }
@@ -801,11 +774,11 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
     unsafe {
         let h = &*host;
         let mut p = reovim_skip_grep_pattern(e, host);
-        let mut wild = (h.wildcard)(p);
+        let mut wild = super::ex_docmd_retired::path_has_wildcard(p);
         while *p != 0 {
             if *p == b'`' && *p.add(1) == b'=' {
                 p = p.add(2);
-                (h.skip_expression)(&mut p, ptr::null_mut());
+                super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
                 if *p == b'`' {
                     p = p.add(1);
                 }
@@ -836,7 +809,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
             }
             if contains(repl, b'$') || contains(repl, b'~') {
                 let old = repl;
-                repl = (h.expand_environment)(repl);
+                repl = super::ex_docmd_retired::expand_env_save(repl);
                 free(old, h);
             }
             if (*e).usefilter == 0
@@ -850,7 +823,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 while *scan != 0 {
                     if contains(*h.escape_chars, *scan) {
                         let old = repl;
-                        repl = (h.escaped)(repl, *h.escape_chars);
+                        repl = super::ex_docmd_retired::vim_strsave_escaped(repl, *h.escape_chars);
                         free(old, h);
                         break;
                     }
@@ -861,7 +834,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 && contains(repl, b'!')
             {
                 let old = repl;
-                repl = (h.escaped)(repl, c"!".as_ptr().cast());
+                repl = super::ex_docmd_retired::vim_strsave_escaped(repl, c"!".as_ptr().cast());
                 free(old, h);
             }
             p = reovim_replace_cmdline(e, p, used, repl, cmdline, host);
@@ -870,7 +843,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
         if (*e).argt & id(h, 30) as u32 != 0 && (*e).usefilter == 0 {
             if wild {
                 if contains((*e).arg, b'$') || contains((*e).arg, b'~') {
-                    (h.expand_environment_escape)(
+                    super::ex_docmd_retired::expand_env_esc(
                         (*e).arg,
                         h.name,
                         h.path_size as i32,
@@ -878,7 +851,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                         true,
                         ptr::null_mut(),
                     );
-                    wild = (h.wildcard)(h.name);
+                    wild = super::ex_docmd_retired::path_has_wildcard(h.name);
                     p = h.name;
                 } else {
                     p = ptr::null_mut();
@@ -888,7 +861,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 }
             }
             if !h.unix || !wild {
-                (h.halve_backslashes)((*e).arg);
+                super::ex_docmd_retired::backslash_halve((*e).arg);
             }
             if wild {
                 let flags = id(h, 31)
@@ -897,7 +870,12 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     } else {
                         0
                     };
-                p = (h.expand_one)((*e).arg, id(h, 33), flags, id(h, 34));
+                p = super::ex_docmd_retired::reovim_filename_expand_one(
+                    (*e).arg,
+                    id(h, 33),
+                    flags,
+                    id(h, 34),
+                );
                 if p.is_null() {
                     return 0;
                 }
@@ -942,7 +920,7 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(
         ptr::addr_of_mut!((*a.add(1)).data.small).write(complete);
         ptr::addr_of_mut!((*a.add(2)).kind).write(0);
         *h.textlock += 1;
-        let context = (h.option_context)(id(h, 35));
+        let context = super::ex_docmd_retired::get_option_sctx(id(h, 35));
         if !context.is_null() {
             *h.context = *context;
         }
@@ -960,12 +938,12 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(
                     ptr::null(),
                     (*result).data.list,
                     false,
-                    (h.copy_id)(),
+                    super::ex_docmd_retired::get_copyID(),
                 );
             } else {
                 emsg(filename_error_text(12));
             }
-            (h.clear_value)(result);
+            super::ex_docmd_retired::tv_clear(result);
         }
         list
     }
@@ -1069,7 +1047,7 @@ pub unsafe extern "C" fn reovim_set_findfunc(
             return filename_error_text(13);
         }
         let var = (*slot::<*mut c_void>(args, 10, h)).cast::<*mut u8>();
-        let name = (h.local_function_name)(*var);
+        let name = super::ex_docmd_retired::get_scriptlocal_funcname(*var);
         if !name.is_null() {
             free_string_option(*var);
             *var = name;
@@ -1123,38 +1101,15 @@ crate::foundations::layout!(
         autocmd_full,
         autocmd_buffer,
         autocmd_match,
-        complete,
         complete_getters,
-        head_offset,
-        copy_character,
         grep_internal,
-        make_message,
         error,
-        identifier,
         cursor_filename,
-        all_arguments,
-        oldfiles,
-        find_buffer,
-        shorten,
-        stack_file,
         sourcing_name,
-        sourcing_line,
         modify,
-        wildcard,
-        skip_expression,
-        expand_environment,
-        expand_environment_escape,
-        escaped,
-        halve_backslashes,
-        expand_one,
-        trailing_spaces,
-        option_context,
         callback_call,
-        clear_value,
-        copy_id,
         set_callback,
         free_callback,
-        local_function_name,
         reference
     }
 );

@@ -14,7 +14,6 @@ pub struct ServiceHost {
     pub redo: unsafe extern "C-unwind" fn(i32),
     pub float_remove: unsafe extern "C-unwind" fn(bool, i32),
     pub popup: unsafe extern "C-unwind" fn(*const u8, i32),
-    pub preserve: unsafe extern "C-unwind" fn(*mut c_void, bool, bool),
     pub error_buffer: *mut u8,
     pub error_capacity: usize,
 }
@@ -160,7 +159,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg, host: *const Serv
 pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg, host: *const ServiceHost) {
     unsafe {
         let h = &*host;
-        (h.preserve)(*(*(*h.files).range).buffer, true, true);
+        super::ex_docmd_retired::ml_preserve(*(*(*h.files).range).buffer, true, true);
     }
 }
 
@@ -178,7 +177,6 @@ crate::foundations::layout!(
         redo,
         float_remove,
         popup,
-        preserve,
         error_buffer,
         error_capacity
     }

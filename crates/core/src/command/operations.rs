@@ -42,37 +42,12 @@ pub struct OperationHost {
     pub mark: unsafe extern "C" fn(),
     pub begin: unsafe extern "C" fn(i32),
     pub breakcheck: unsafe extern "C" fn(),
-    pub end_visual: unsafe extern "C" fn(),
     pub delete: unsafe extern "C-unwind" fn(*mut Operator) -> i32,
-    pub yank: unsafe extern "C-unwind" fn(*mut Operator, bool) -> bool,
-    pub shift: unsafe extern "C-unwind" fn(*mut Operator, bool, i32),
-    pub print: unsafe extern "C-unwind" fn(i32, bool, bool, bool),
-    pub put: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, i32, i32),
     pub join: unsafe extern "C-unwind" fn(usize, bool, bool, bool, bool) -> i32,
     pub beep: unsafe extern "C" fn(),
-    pub address: unsafe extern "C-unwind" fn(
-        *mut Exarg,
-        *mut *mut u8,
-        i32,
-        bool,
-        bool,
-        i32,
-        i32,
-        *mut *const u8,
-    ) -> i32,
-    pub move_lines: unsafe extern "C-unwind" fn(i32, i32, i32) -> i32,
-    pub copy: unsafe extern "C-unwind" fn(i32, i32, i32),
-    pub clear_line: unsafe extern "C" fn(*mut c_void),
-    pub substitute: unsafe extern "C-unwind" fn(*mut Exarg),
     pub preview: unsafe extern "C-unwind" fn(*mut Exarg, i32, i32) -> i32,
-    pub set_mark: unsafe extern "C-unwind" fn(i32) -> i32,
     pub undo: unsafe extern "C-unwind" fn(i32),
-    pub forget: unsafe extern "C-unwind" fn(i32, bool) -> bool,
-    pub time: unsafe extern "C-unwind" fn(i32, bool, bool, bool),
-    pub hash: unsafe extern "C" fn(*mut c_void, *mut u8),
     pub write: unsafe extern "C-unwind" fn(*const u8, bool, *mut c_void, *mut u8),
-    pub read_undo: unsafe extern "C-unwind" fn(*mut u8, *const u8, *const u8),
-    pub lua: unsafe extern "C-unwind" fn(*mut Exarg),
 }
 unsafe fn operation_error(kind: i32, arg: *const u8) {
     unsafe {
@@ -151,9 +126,9 @@ unsafe fn id(h: &OperationHost, i: usize) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg, host: *const OperationHost) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if *(*e).arg != 0 && *(*e).arg != b'|' {
-            (h.lua)(e);
+            super::ex_docmd_retired::ex_lua(e);
         } else {
             (*e).nextcmd = reovim_cmd_find_nextcmd((*e).arg);
             let mut buf = [0u8; 24];
@@ -168,7 +143,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg, host: *const 
     unsafe {
         let h = &*host;
         if (*e).flags != 0 {
-            (h.print)(
+            super::ex_docmd_retired::print_line(
                 (*cursor(h)).line,
                 (*e).flags & 2 != 0,
                 (*e).flags & 1 != 0,
@@ -199,14 +174,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg, host: *const 
             (h.begin)(id(h, 9));
         }
         if *h.visual_active {
-            (h.end_visual)();
+            super::ex_docmd_retired::end_visual_mode();
         }
         if (*e).cmdidx == id(h, 1) {
             (*oa).op_type = id(h, 11);
             (h.delete)(oa);
         } else if (*e).cmdidx == id(h, 0) {
             (*oa).op_type = id(h, 12);
-            (h.yank)(oa, true);
+            super::ex_docmd_retired::op_yank(oa, true);
         } else {
             (*oa).op_type =
                 if ((*e).cmdidx == id(h, 2)) ^ (state::<i32>(*(*h.range).window, 1, h) != 0) {
@@ -214,7 +189,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg, host: *const 
                 } else {
                     id(h, 14)
                 };
-            (h.shift)(oa, false, (*e).amount);
+            super::ex_docmd_retired::op_shift(oa, false, (*e).amount);
         }
         *h.virtual_op = -1;
         reovim_ex_may_print(e, host);
@@ -231,7 +206,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg, host: *const Oper
         } else {
             let mut line = (*e).line1;
             while line <= (*e).line2 && !*h.interrupted {
-                (h.print)(
+                super::ex_docmd_retired::print_line(
                     line,
                     (*e).cmdidx == id(h, 3) || (*e).cmdidx == id(h, 4) || (*e).flags & 2 != 0,
                     (*e).cmdidx == id(h, 5) || (*e).flags & 1 != 0,
@@ -255,7 +230,7 @@ unsafe fn put(e: *mut Exarg, h: &OperationHost, indent: bool) {
         }
         (*cursor(h)).line = (*e).line2;
         (*crate::host_tables::window()).check_cursor_col(*(*h.range).window);
-        (h.put)(
+        super::ex_docmd_retired::do_put(
             (*e).regname,
             ptr::null_mut(),
             if (*e).forceit != 0 { -1 } else { 1 },
@@ -315,7 +290,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg, host: *const O
     unsafe {
         let h = &*host;
         let mut error = ptr::null();
-        let n = (h.address)(
+        let n = super::ex_docmd_retired::get_address(
             e,
             &raw mut (*e).arg,
             (*e).addr_type,
@@ -338,13 +313,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg, host: *const O
             return;
         }
         if (*e).cmdidx == id(h, 6) {
-            if (h.move_lines)((*e).line1, (*e).line2, n) == 0 {
+            if super::ex_docmd_retired::do_move((*e).line1, (*e).line2, n) == 0 {
                 return;
             }
         } else {
-            (h.copy)((*e).line1, (*e).line2, n);
+            super::ex_docmd_retired::ex_copy((*e).line1, (*e).line2, n);
         }
-        (h.clear_line)(*(*h.range).buffer);
+        super::ex_docmd_retired::u_clearline(*(*h.range).buffer);
         (h.begin)(id(h, 9));
         reovim_ex_may_print(e, host);
     }
@@ -361,7 +336,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg, host: *const O
         } else {
             id(h, 16)
         };
-        (h.substitute)(e);
+        super::ex_docmd_retired::ex_substitute(e);
         *h.magic = saved;
     }
 }
@@ -404,7 +379,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg, host: *const Opera
         let saved = *cursor(h);
         (*cursor(h)).line = (*e).line2;
         (h.begin)(id(h, 10));
-        if (h.set_mark)(i32::from(*(*e).arg as i8)) == 0 {
+        if super::ex_docmd_retired::setmark(i32::from(*(*e).arg as i8)) == 0 {
             operation_error(5, ptr::null());
         }
         *cursor(h) = saved;
@@ -418,7 +393,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const Opera
         let h = &*host;
         if (*e).addr_count != 1 {
             if (*e).forceit != 0 {
-                (h.forget)(1, true);
+                super::ex_docmd_retired::u_undo_and_forget(1, true);
             } else {
                 (h.undo)(1);
             }
@@ -446,9 +421,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const Opera
                 operation_error(6, ptr::null());
                 return;
             }
-            (h.forget)(count, true);
+            super::ex_docmd_retired::u_undo_and_forget(count, true);
         } else {
-            (h.time)(step, false, false, true);
+            super::ex_docmd_retired::undo_time(step, false, false, true);
         }
     }
 }
@@ -493,7 +468,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_later(e: *mut Exarg, host: *const Oper
         if *p != 0 {
             operation_error(4, (*e).arg);
         } else {
-            (h.time)(
+            super::ex_docmd_retired::undo_time(
                 if (*e).cmdidx == id(h, 8) {
                     count.wrapping_neg()
                 } else {
@@ -513,7 +488,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg, host: *const Oper
     unsafe {
         let h = &*host;
         let mut hash = [0u8; 32];
-        (h.hash)(*(*h.range).buffer, hash.as_mut_ptr());
+        super::ex_docmd_retired::u_compute_hash(*(*h.range).buffer, hash.as_mut_ptr());
         (h.write)(
             (*e).arg,
             (*e).forceit != 0,
@@ -529,8 +504,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_rundo(e: *mut Exarg, host: *const Oper
     unsafe {
         let h = &*host;
         let mut hash = [0u8; 32];
-        (h.hash)(*(*h.range).buffer, hash.as_mut_ptr());
-        (h.read_undo)((*e).arg, hash.as_ptr(), ptr::null());
+        super::ex_docmd_retired::u_compute_hash(*(*h.range).buffer, hash.as_mut_ptr());
+        super::ex_docmd_retired::u_read_undo((*e).arg, hash.as_ptr(), ptr::null());
     }
 }
 
@@ -572,27 +547,11 @@ crate::foundations::layout!(
         mark,
         begin,
         breakcheck,
-        end_visual,
         delete,
-        yank,
-        shift,
-        print,
-        put,
         join,
         beep,
-        address,
-        move_lines,
-        copy,
-        clear_line,
-        substitute,
         preview,
-        set_mark,
         undo,
-        forget,
-        time,
-        hash,
-        write,
-        read_undo,
-        lua
+        write
     }
 );

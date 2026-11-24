@@ -20,13 +20,7 @@ pub struct WriteHost {
     pub new_buffer: *mut BufferReference,
     pub redraw_tabline: *mut bool,
     pub mkdir: unsafe extern "C" fn(*mut u8, i32) -> i32,
-    pub short_message: unsafe extern "C" fn(i32) -> bool,
-    pub file_info: unsafe extern "C" fn(i32, i32, bool),
-    pub can_set: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub buffer_locked: unsafe extern "C-unwind" fn() -> bool,
-    pub expand: unsafe extern "C" fn(*mut c_void, *mut *mut u8, *mut *mut u8),
     pub other_file: unsafe extern "C" fn(*mut u8) -> bool,
-    pub check_cursor: unsafe extern "C" fn(*mut c_void),
 }
 unsafe fn write_error(kind: i32, name: *const u8) {
     unsafe {
@@ -275,8 +269,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *cons
             }
             *h.redraw_tabline = true;
         }
-        if *(*e).arg == 0 || !(h.short_message)(id(h, 6)) {
-            (h.file_info)(0, 0, (*e).forceit != 0);
+        if *(*e).arg == 0 || !super::ex_cmds_retired::shortmess(id(h, 6)) {
+            super::ex_cmds_retired::fileinfo(0, 0, (*e).forceit != 0);
         }
     }
 }
@@ -293,15 +287,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        if !(h.can_set)(i32::from(force))
+        if !super::ex_cmds_retired::check_can_set_curbuf_forceit(i32::from(force))
             || (*crate::host_tables::window()).text_locked()
-            || (h.buffer_locked)()
+            || super::ex_cmds_retired::curbuf_locked()
         {
             return id(h, 7);
         }
         let mut owned = ptr::null_mut();
         let other = if number == 0 {
-            (h.expand)(buf(h), &mut full, &mut short);
+            super::ex_cmds_retired::fname_expand(buf(h), &mut full, &mut short);
             owned = full;
             (h.other_file)(full)
         } else {
@@ -338,7 +332,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             if line != 0 {
                 (*cursor(&*h.operations)).line = line;
             }
-            (h.check_cursor)(win(h));
+            super::ex_cmds_retired::check_cursor_lnum(win(h));
             ((*h.operations).begin)(id(h, 11));
             id(h, 9)
         } else {
@@ -373,12 +367,6 @@ crate::foundations::layout!(
         new_buffer,
         redraw_tabline,
         mkdir,
-        short_message,
-        file_info,
-        can_set,
-        buffer_locked,
-        expand,
-        other_file,
-        check_cursor
+        other_file
     }
 );

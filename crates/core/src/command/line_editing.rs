@@ -370,7 +370,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             }
         }
         *n.state = IDS[11];
-        (n.shape)();
+        super::ex_docmd_retired::ui_cursor_shape();
         if (*e).forceit != 0 {
             let ai = field::<i32>(*r.buffer, 6);
             *ai = i32::from(*ai == 0);

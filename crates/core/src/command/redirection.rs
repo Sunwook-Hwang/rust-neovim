@@ -18,12 +18,6 @@ pub struct RedirectionHost {
     pub variable: *mut bool,
     pub off: *mut bool,
     pub unix: bool,
-    pub close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub variable_start: unsafe extern "C-unwind" fn(*mut u8, bool) -> i32,
-    pub variable_stop: unsafe extern "C-unwind" fn(),
-    pub write_register: unsafe extern "C-unwind" fn(i32, *const u8, isize, i32),
-    pub mkdir: unsafe extern "C" fn(*const u8, i32) -> i32,
-    pub strerror: unsafe extern "C" fn(i32) -> *const u8,
 }
 /// # Safety
 /// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
@@ -66,12 +60,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection(host: *const Redire
     unsafe {
         let h = &*host;
         if !(*h.file).is_null() {
-            (h.close)(*h.file);
+            super::ex_docmd_retired::fclose(*h.file);
             *h.file = ptr::null_mut();
         }
         *h.register = 0;
         if *h.variable {
-            (h.variable_stop)();
+            super::ex_docmd_retired::var_redir_stop();
             *h.variable = false;
         }
     }
@@ -106,7 +100,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
             } else if *arg == b'@' {
                 reovim_cmd_close_redirection(host);
                 arg = arg.add(1);
-                if (args.valid_register)(i32::from(*arg as i8), true) && *arg != b'_' {
+                if super::ex_docmd_retired::valid_yank_reg(i32::from(*arg as i8), true)
+                    && *arg != b'_'
+                {
                     *h.register = i32::from(*arg);
                     arg = arg.add(1);
                     if *arg == b'>' && *arg.add(1) == b'>' {
@@ -117,7 +113,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                         }
                         use crate::ffi::libc_ext::isupper;
                         if *arg == 0 && isupper(*h.register) == 0 {
-                            (h.write_register)(*h.register, c"".as_ptr().cast(), 0, 0);
+                            super::ex_docmd_retired::write_reg_contents(
+                                *h.register,
+                                c"".as_ptr().cast(),
+                                0,
+                                0,
+                            );
                         }
                     }
                 }
@@ -135,7 +136,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                 if append {
                     arg = arg.add(1);
                 }
-                if (h.variable_start)(crate::text::reovim_text_skipwhite(arg), append) == 1 {
+                if super::ex_docmd_retired::var_redir_start(
+                    crate::text::reovim_text_skipwhite(arg),
+                    append,
+                ) == 1
+                {
                     *h.variable = true;
                 }
             } else {
@@ -159,12 +164,15 @@ pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(
     host: *const RedirectionHost,
 ) -> i32 {
     unsafe {
-        let h = &*host;
-        let result = (h.mkdir)(name, mode);
+        let _h = &*host;
+        let result = super::ex_docmd_retired::os_mkdir(name, mode);
         if result != 0 {
             semsg_fmt(
                 c"E739: Cannot create directory %s: %s".as_ptr().cast(),
-                &[FormatArg::Str(name), FormatArg::Str((h.strerror)(result))],
+                &[
+                    FormatArg::Str(name),
+                    FormatArg::Str(super::ex_docmd_retired::uv_strerror(result)),
+                ],
             );
             0
         } else {
@@ -203,12 +211,6 @@ crate::foundations::layout!(
         register,
         variable,
         off,
-        unix,
-        close,
-        variable_start,
-        variable_stop,
-        write_register,
-        mkdir,
-        strerror
+        unix
     }
 );

@@ -83,9 +83,9 @@ pub(super) use crate::input::buffer::retired::AppendToRedobuff;
 pub(super) use crate::input::buffer::retired::AppendToRedobuffLit;
 pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::storage::buffer_retired::buflist_findname;
-use crate::storage::buffer_retired::fileinfo;
-use crate::storage::buffer_retired::fname_expand;
-use crate::storage::buffer_retired::otherfile;
+pub(super) use crate::storage::buffer_retired::fileinfo;
+pub(super) use crate::storage::buffer_retired::fname_expand;
+pub(super) use crate::storage::buffer_retired::otherfile;
 pub(super) use crate::ui::retired::ui_cursor_goto;
 pub(super) use crate::value::indent_options::get_indent;
 pub(super) use crate::value::indent_options::get_indent_lnum;
@@ -243,8 +243,8 @@ unsafe extern "C" {
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn check_can_set_curbuf_forceit(forceit: i32) -> bool;
-    fn curbuf_locked() -> bool;
+    pub(super) fn check_can_set_curbuf_forceit(forceit: i32) -> bool;
+    pub(super) fn curbuf_locked() -> bool;
     pub(super) fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, set_op: i32);
     pub(super) fn search_regcomp(
         pat: *mut u8,
@@ -531,13 +531,7 @@ pub static reovim_write_host: WriteHost = WriteHost {
     new_buffer: (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>(),
     redraw_tabline: (&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>(),
     mkdir: os_file_mkdir,
-    short_message: shortmess,
-    file_info: fileinfo,
-    can_set: check_can_set_curbuf_forceit,
-    buffer_locked: curbuf_locked,
-    expand: fname_expand,
     other_file: otherfile,
-    check_cursor: check_cursor_lnum,
 };
 
 #[unsafe(no_mangle)]

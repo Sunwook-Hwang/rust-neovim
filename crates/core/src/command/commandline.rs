@@ -44,23 +44,8 @@ pub struct CommandlineHost {
     pub func_level: unsafe extern "C" fn(*mut c_void) -> i32,
     pub func_name: unsafe extern "C" fn(*mut c_void) -> *mut u8,
     pub func_breakpoint: unsafe extern "C" fn(*mut c_void) -> *mut i32,
-    pub func_tick: unsafe extern "C" fn(*mut c_void) -> *mut i32,
-    pub source_name: unsafe extern "C" fn() -> *mut u8,
-    pub source_line: unsafe extern "C" fn() -> *mut i32,
-    pub func_abort: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub func_ended: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub func_end: unsafe extern "C" fn(*mut c_void),
-    pub func_start: unsafe extern "C" fn(*mut c_void),
-    pub script_end: unsafe extern "C" fn(),
-    pub script_start: unsafe extern "C" fn(),
     pub find_breakpoint: unsafe extern "C" fn(bool, *const u8, i32) -> i32,
     pub breakpoint: unsafe extern "C" fn(*const u8, i32),
-    pub has_ui: unsafe extern "C" fn() -> bool,
-    pub block_append: unsafe extern "C" fn(usize, *const u8),
-    pub block_leave: unsafe extern "C" fn(),
-    pub message_start: unsafe extern "C" fn(),
-    pub breakcheck: unsafe extern "C" fn(),
-    pub debug: unsafe extern "C-unwind" fn(*const u8),
     pub wait_return: unsafe extern "C-unwind" fn(i32),
 }
 fn commandline_error_text(kind: i32) -> *const u8 {
@@ -146,9 +131,9 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         if is_function {
             name = (h.func_name)(real_cookie);
             breakpoint = (h.func_breakpoint)(real_cookie);
-            debug_tick = (h.func_tick)(real_cookie);
+            debug_tick = super::ex_docmd_retired::func_dbg_tick(real_cookie);
         } else if equal(h.source_getter) {
-            name = (h.source_name)();
+            name = super::ex_docmd_retired::reovim_commandline_source_name();
             breakpoint = crate::runtime::lines::reovim_source_breakpoint(real_cookie);
             debug_tick = crate::runtime::lines::reovim_source_dbg_tick(real_cookie);
         }
@@ -172,7 +157,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if next.is_null()
                 && !*ex.force_abort
                 && stack.index < 0
-                && !(is_function && (h.func_abort)(real_cookie) != 0)
+                && !(is_function && super::ex_docmd_retired::func_has_abort(real_cookie) != 0)
             {
                 *ex.errors = 0;
             }
@@ -181,38 +166,50 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 copy = ptr::null_mut();
                 if is_function {
                     if *n.profiling == *n.ids.add(9) {
-                        (h.func_end)(real_cookie);
+                        super::ex_docmd_retired::func_line_end(real_cookie);
                     }
-                    if (h.func_ended)(real_cookie) != 0 {
+                    if super::ex_docmd_retired::func_has_ended(real_cookie) != 0 {
                         result = 0;
                         break;
                     }
                 } else if *n.profiling == *n.ids.add(9) && equal(h.source_getter) {
-                    (h.script_end)();
+                    super::ex_docmd_retired::script_line_end();
                 }
                 if crate::runtime::lines::reovim_source_finished(getter, cookie) {
                     result = 0;
                     break;
                 }
                 if !breakpoint.is_null() && !debug_tick.is_null() && *debug_tick != *h.debug_tick {
-                    *breakpoint =
-                        (h.find_breakpoint)(equal(h.source_getter), name, *(h.source_line)());
+                    *breakpoint = (h.find_breakpoint)(
+                        equal(h.source_getter),
+                        name,
+                        *super::ex_docmd_retired::reovim_commandline_source_line(),
+                    );
                     *debug_tick = *h.debug_tick;
                 }
                 let stored = &*lines.data.cast::<StoredLine>().add(current_line as usize);
                 next = stored.line;
-                *(h.source_line)() = stored.number;
-                if !breakpoint.is_null() && *breakpoint != 0 && *breakpoint <= *(h.source_line)() {
-                    (h.breakpoint)(name, *(h.source_line)());
-                    *breakpoint =
-                        (h.find_breakpoint)(equal(h.source_getter), name, *(h.source_line)());
+                *super::ex_docmd_retired::reovim_commandline_source_line() = stored.number;
+                if !breakpoint.is_null()
+                    && *breakpoint != 0
+                    && *breakpoint <= *super::ex_docmd_retired::reovim_commandline_source_line()
+                {
+                    (h.breakpoint)(
+                        name,
+                        *super::ex_docmd_retired::reovim_commandline_source_line(),
+                    );
+                    *breakpoint = (h.find_breakpoint)(
+                        equal(h.source_getter),
+                        name,
+                        *super::ex_docmd_retired::reovim_commandline_source_line(),
+                    );
                     *debug_tick = *h.debug_tick;
                 }
                 if *n.profiling == *n.ids.add(9) {
                     if is_function {
-                        (h.func_start)(real_cookie);
+                        super::ex_docmd_retired::func_line_start(real_cookie);
                     } else if equal(h.source_getter) {
-                        (h.script_start)();
+                        super::ex_docmd_retired::script_line_start();
                     }
                 }
             }
@@ -223,8 +220,8 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     (stack.index + 1) * 2
                 };
                 if count == 1 && equal(ex_getter) {
-                    if (h.has_ui)() {
-                        (h.block_append)(0, *h.last);
+                    if super::ex_docmd_retired::reovim_commandline_has_ui() {
+                        super::ex_docmd_retired::ui_ext_cmdline_block_append(0, *h.last);
                         did_block = true;
                     }
                     *n.did_out = true;
@@ -242,8 +239,11 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     break;
                 }
                 used_getter = true;
-                if (h.has_ui)() && count > 0 && equal(ex_getter) {
-                    (h.block_append)(indent as usize, next);
+                if super::ex_docmd_retired::reovim_commandline_has_ui()
+                    && count > 0
+                    && equal(ex_getter)
+                {
+                    super::ex_docmd_retired::ui_ext_cmdline_block_append(indent as usize, next);
                 }
                 if flags & 0x20 != 0 {
                     reovim_xfree((*h.repeat).cast(), lh.allocation);
@@ -279,14 +279,21 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if previous_count == 0 && flags & 2 == 0 && *h.recursive == 0 {
                 output_before = *n.did_out;
                 *h.did_any = false;
-                (h.message_start)();
+                super::ex_docmd_retired::msg_start();
                 *n.scroll = 1;
                 *h.no_wait += 1;
                 *h.redraw_disabled += 1;
                 did_inc = true;
             }
-            if (*life.verbose >= 15 && !(h.source_name)().is_null()) || *life.verbose >= 16 {
-                reovim_verbose_command(*(h.source_line)(), copy, parser.normal);
+            if (*life.verbose >= 15
+                && !super::ex_docmd_retired::reovim_commandline_source_name().is_null())
+                || *life.verbose >= 16
+            {
+                reovim_verbose_command(
+                    *super::ex_docmd_retired::reovim_commandline_source_line(),
+                    copy,
+                    parser.normal,
+                );
             }
             *h.recursive += 1;
             next = reovim_do_one_cmd(
@@ -316,7 +323,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if *ex.errors != 0
                 && !*ex.force_abort
                 && equal(n.function_getter)
-                && (h.func_abort)(real_cookie) == 0
+                && super::ex_docmd_retired::func_has_abort(real_cookie) == 0
             {
                 *ex.errors = 0;
             }
@@ -334,7 +341,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     {
                         current_line = stack.lines[stack.index as usize];
                         stack.loop_flags |= 1;
-                        (h.breakcheck)();
+                        super::ex_docmd_retired::line_breakcheck();
                         if !breakpoint.is_null() && lines.len > current_line {
                             *breakpoint = (h.find_breakpoint)(
                                 equal(h.source_getter),
@@ -361,7 +368,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             }
             if stack.loop_level == 0 {
                 if lines.len != 0 {
-                    *(h.source_line)() = (*lines
+                    *super::ex_docmd_retired::reovim_commandline_source_line() = (*lines
                         .data
                         .cast::<StoredLine>()
                         .add((lines.len - 1) as usize))
@@ -411,7 +418,8 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 && !reovim_aborting(life.primitive)
                 && ((equal(h.source_getter)
                     && !crate::runtime::lines::reovim_source_finished(getter, cookie))
-                    || (equal(n.function_getter) && (h.func_ended)(real_cookie) == 0))
+                    || (equal(n.function_getter)
+                        && super::ex_docmd_retired::func_has_ended(real_cookie) == 0))
             {
                 let active = stack.flags[stack.index as usize];
                 (life.error)(commandline_error_text(if active & 256 != 0 {
@@ -475,11 +483,9 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if (equal(h.source_getter) || equal(n.function_getter))
                 && *exec.nesting < *h.debug_level
             {
-                (h.debug)(commandline_error_text(if equal(h.source_getter) {
-                    5
-                } else {
-                    6
-                }));
+                super::ex_docmd_retired::reovim_commandline_debug(commandline_error_text(
+                    if equal(h.source_getter) { 5 } else { 6 },
+                ));
             }
         }
         if flags & 0x10 != 0 {
@@ -505,7 +511,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             }
         }
         if did_block {
-            (h.block_leave)();
+            super::ex_docmd_retired::ui_ext_cmdline_block_leave();
         }
         *h.did_endif = false;
         reovim_do_cmdline_end(n.services);
@@ -534,23 +540,8 @@ crate::foundations::layout!(
         func_level,
         func_name,
         func_breakpoint,
-        func_tick,
-        source_name,
-        source_line,
-        func_abort,
-        func_ended,
-        func_end,
-        func_start,
-        script_end,
-        script_start,
         find_breakpoint,
         breakpoint,
-        has_ui,
-        block_append,
-        block_leave,
-        message_start,
-        breakcheck,
-        debug,
         wait_return
     }
 );

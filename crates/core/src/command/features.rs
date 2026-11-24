@@ -23,19 +23,6 @@ pub struct FeatureHost {
     pub postponed_flags: *mut i32,
     pub postponed_tab: *mut i32,
     pub autocmd: unsafe extern "C-unwind" fn(*mut Exarg, *mut u8, i32),
-    pub group: unsafe extern "C-unwind" fn(*mut u8, bool),
-    pub no_modeline: unsafe extern "C" fn(*mut *mut u8) -> bool,
-    pub fold_allowed: unsafe extern "C" fn(bool) -> i32,
-    pub fold_create: unsafe extern "C-unwind" fn(*mut c_void, Position, Position),
-    pub fold_range: unsafe extern "C-unwind" fn(Position, Position, i32, i32, bool),
-    pub folding: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub mark_line: unsafe extern "C" fn(i32),
-    pub global: unsafe extern "C-unwind" fn(*mut u8),
-    pub clear_marked: unsafe extern "C" fn(),
-    pub put_digraph: unsafe extern "C-unwind" fn(*mut u8),
-    pub list_digraphs: unsafe extern "C-unwind" fn(bool),
-    pub tag: unsafe extern "C-unwind" fn(*mut u8, i32, i32, i32, bool),
-    pub skip_pattern: unsafe extern "C" fn(*mut u8, i32, i32) -> *mut u8,
     pub find: unsafe extern "C-unwind" fn(
         *mut u8,
         i32,
@@ -80,7 +67,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg, host: *const Fe
         } else if (*e).cmdidx == id(h, 0) {
             (h.autocmd)(e, (*e).arg, (*e).forceit);
         } else {
-            (h.group)((*e).arg, (*e).forceit != 0);
+            super::ex_docmd_retired::do_augroup((*e).arg, (*e).forceit != 0);
         }
     }
 }
@@ -91,7 +78,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg, host: *const 
     unsafe {
         let h = &*host;
         let mut arg = (*e).arg;
-        let modeline = (h.no_modeline)(&raw mut arg);
+        let modeline = super::ex_docmd_retired::check_nomodeline(&raw mut arg);
         let mut did = false;
         ((*h.settings).autocmd)(arg, false, &raw mut did);
         if modeline && did {
@@ -105,7 +92,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg, host: *const 
 pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg, host: *const FeatureHost) {
     unsafe {
         let h = &*host;
-        if (h.fold_allowed)(true) != 0 {
+        if super::ex_docmd_retired::foldManualAllowed(true) != 0 {
             let first = Position {
                 line: (*e).line1,
                 col: 1,
@@ -116,7 +103,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg, host: *const Featu
                 col: 1,
                 extra: 0,
             };
-            (h.fold_create)(window(h), first, last);
+            super::ex_docmd_retired::foldCreate(window(h), first, last);
         }
     }
 }
@@ -136,7 +123,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg, host: *const F
             col: 1,
             extra: 0,
         };
-        (h.fold_range)(
+        super::ex_docmd_retired::opFoldRange(
             first,
             last,
             i32::from((*e).cmdidx == id(h, 1)),
@@ -153,15 +140,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg, host: *const Fea
         let h = &*host;
         let mut line = (*e).line1;
         while line <= (*e).line2 {
-            if (h.folding)(window(h), line, ptr::null_mut(), ptr::null_mut())
-                == ((*e).cmdidx == id(h, 2))
+            if super::ex_docmd_retired::hasFolding(
+                window(h),
+                line,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            ) == ((*e).cmdidx == id(h, 2))
             {
-                (h.mark_line)(line);
+                super::ex_docmd_retired::ml_setmarked(line);
             }
             line += 1;
         }
-        (h.global)((*e).arg);
-        (h.clear_marked)();
+        super::ex_docmd_retired::global_exe((*e).arg);
+        super::ex_docmd_retired::ml_clearmarked();
     }
 }
 /// # Safety
@@ -169,11 +160,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg, host: *const Fea
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg, host: *const FeatureHost) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if *(*e).arg != 0 {
-            (h.put_digraph)((*e).arg);
+            super::ex_docmd_retired::putdigraph((*e).arg);
         } else {
-            (h.list_digraphs)((*e).forceit != 0);
+            super::ex_docmd_retired::listdigraphs((*e).forceit != 0);
         }
     }
 }
@@ -185,7 +176,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag_command(
     host: *const FeatureHost,
 ) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         let mut command = match *name.add(1) {
             b'j' => 9,
             b's' => 7,
@@ -199,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag_command(
         if *name == b'l' {
             command = 11;
         }
-        (h.tag)(
+        super::ex_docmd_retired::do_tag(
             (*e).arg,
             command,
             if (*e).addr_count > 0 { (*e).line2 } else { 1 },
@@ -268,7 +259,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
         if *(*e).arg == b'/' {
             whole = false;
             (*e).arg = (*e).arg.add(1);
-            let mut p = (h.skip_pattern)(
+            let mut p = super::ex_docmd_retired::skip_regexp(
                 (*e).arg,
                 i32::from(b'/'),
                 i32::from(crate::options::magic_isset()),
@@ -350,19 +341,6 @@ crate::foundations::layout!(
         postponed_flags,
         postponed_tab,
         autocmd,
-        group,
-        no_modeline,
-        fold_allowed,
-        fold_create,
-        fold_range,
-        folding,
-        mark_line,
-        global,
-        clear_marked,
-        put_digraph,
-        list_digraphs,
-        tag,
-        skip_pattern,
         find
     }
 );

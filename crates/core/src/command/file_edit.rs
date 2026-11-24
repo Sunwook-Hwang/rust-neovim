@@ -139,7 +139,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                     if !free_name.is_null() {
                         full = free_name;
                     }
-                    ((*(*n.services).files).other_file)(full)
+                    super::ex_docmd_retired::otherfile(full)
                 }
             };
             if !other && !(*field::<*mut c_void>(*r.buffer, 24, h)).is_null() {
@@ -577,14 +577,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                 if topline == 0 && command.is_null() {
                     *so = 999;
                 }
-                (display.topline)(*r.window);
+                super::ex_docmd_retired::update_topline(*r.window);
                 *field::<i32>(*r.window, 20, h) = super::ex_cmds_retired::plines_m_win_fill(
                     *r.window,
                     1,
                     *field::<i32>(*r.window, 14, h),
                 );
                 *so = saved;
-                (display.redraw_buffer)(id(h, 19));
+                super::ex_docmd_retired::redraw_curbuf_later(id(h, 19));
             }
             crate::value::window::frame::direct::do_autochdir();
         }

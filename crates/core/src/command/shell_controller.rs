@@ -149,7 +149,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
         let wc = &*h.write;
         let w = &*wc.write;
         let n = &*wc.normal;
-        let f = &*n.filename;
+        let _f = &*n.filename;
         let p = &*h.printing;
         let r = &*p.range;
         let s = &*h.substitution;
@@ -226,7 +226,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
                 if reovim_filter_has_previous(s) == 0 {
                     break 'bang;
                 }
-                let escaped = (f.escaped)(*s.previous, c"%#".as_ptr().cast());
+                let escaped = super::ex_docmd_retired::vim_strsave_escaped(
+                    *s.previous,
+                    c"%#".as_ptr().cast(),
+                );
                 super::ex_cmds_retired::AppendToRedobuffLit(escaped, -1);
                 reovim_xfree(escaped.cast(), alloc);
                 super::ex_cmds_retired::AppendToRedobuff(c"\n".as_ptr().cast());
@@ -534,7 +537,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(
     unsafe {
         let h = &*host;
         let n = &*(*h.write).normal;
-        let f = &*n.filename;
+        let _f = &*n.filename;
         let p = &*h.printing;
         let alloc = allocation(h);
         let mut command = [0u8; 1024];
@@ -563,7 +566,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(
         };
         assert!(len < command.len());
         if *(*e).arg != 0 {
-            let escaped = (f.escaped)((*e).arg, c"\"\\".as_ptr().cast());
+            let escaped =
+                super::ex_docmd_retired::vim_strsave_escaped((*e).arg, c"\"\\".as_ptr().cast());
             bounded_write(
                 command.as_mut_ptr().add(len),
                 command.len() - len,
@@ -583,7 +587,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(
             let mut arg = argv;
             let mut shell = [0u8; 512];
             while !(*arg).is_null() {
-                let escaped = (f.escaped)(*arg, c"\"\\".as_ptr().cast());
+                let escaped =
+                    super::ex_docmd_retired::vim_strsave_escaped(*arg, c"\"\\".as_ptr().cast());
                 let mut temporary = [0u8; 512];
                 bounded_write(
                     temporary.as_mut_ptr(),

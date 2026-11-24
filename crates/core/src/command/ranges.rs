@@ -56,9 +56,7 @@ pub struct RangeHost {
     pub tab: *mut *mut c_void,
     pub first_tab: *mut *mut c_void,
     pub quickfix_index: unsafe extern "C" fn(*mut Exarg) -> usize,
-    pub quickfix_valid_index: unsafe extern "C" fn(*mut Exarg) -> i32,
     pub quickfix_size: unsafe extern "C" fn(*mut Exarg) -> usize,
-    pub highest_buffer: unsafe extern "C" fn() -> i32,
     pub error: unsafe extern "C-unwind" fn(i32) -> *mut u8,
     pub ids: *const i32,
 }
@@ -232,7 +230,7 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg, host: *const Ra
             TABS => reovim_cmd_current_tab(*h.tab, host),
             RELATIVE | UNSIGNED => 1,
             QUICKFIX => (h.quickfix_index)(e) as i32,
-            VALID => (h.quickfix_valid_index)(e),
+            VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
             _ => 0,
         }
     }
@@ -432,7 +430,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
                     let count = arguments(h);
                     (*e).line2 > count + i32::from(count == 0)
                 }
-                BUFFERS => (*e).line1 < 1 || (*e).line2 > (h.highest_buffer)(),
+                BUFFERS => {
+                    (*e).line1 < 1 || (*e).line2 > super::ex_docmd_retired::get_highest_fnum()
+                }
                 LOADED => {
                     let mut b = *h.first_buffer;
                     while !loaded(b, h) {
@@ -539,9 +539,7 @@ crate::foundations::layout!(
         tab,
         first_tab,
         quickfix_index,
-        quickfix_valid_index,
         quickfix_size,
-        highest_buffer,
         error,
         ids
     }

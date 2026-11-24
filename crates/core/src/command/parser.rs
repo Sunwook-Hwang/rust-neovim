@@ -17,9 +17,7 @@ use super::{
     },
     substitution::reovim_vimgrep_pattern,
 };
-use crate::{
-    allocation::reovim_xstrdup, garray::string_len, regex::Prog, text::reovim_text_skipwhite,
-};
+use crate::{allocation::reovim_xstrdup, garray::string_len, text::reovim_text_skipwhite};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct ParseInfo {
@@ -37,45 +35,16 @@ pub struct ParserHost {
     pub pressed_return: *mut bool,
     pub message_skip: *mut i32,
     pub ex_getter: *const c_void,
-    pub compile: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut Prog,
-    pub visual_mark: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void,
     pub mark_check: unsafe extern "C" fn(*mut c_void, *mut *const u8) -> bool,
     pub mark_line_offset: usize,
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
-    pub save_search: unsafe extern "C" fn(),
-    pub restore_search: unsafe extern "C" fn(),
     pub mark_get:
         unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void, i32, i32) -> *mut c_void,
-    pub mark_move: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
     pub mark_number_offset: usize,
     pub buffer_handle_offset: usize,
     pub skip_regexp: unsafe extern "C" fn(*mut u8, i32, i32) -> *mut u8,
     pub search_length: *mut i32,
-    pub search: unsafe extern "C-unwind" fn(
-        *mut c_void,
-        i32,
-        i32,
-        *mut u8,
-        usize,
-        i32,
-        i32,
-        *mut c_void,
-    ) -> i32,
-    pub search_at: unsafe extern "C-unwind" fn(
-        *mut c_void,
-        *mut c_void,
-        *mut crate::value::mbyte::Position,
-        *mut crate::value::mbyte::Position,
-        i32,
-        *mut u8,
-        usize,
-        i32,
-        i32,
-        i32,
-        *mut c_void,
-    ) -> i32,
     pub message: unsafe extern "C-unwind" fn(*const u8, i32) -> bool,
-    pub quickfix_size: unsafe extern "C" fn(*mut Exarg) -> usize,
 }
 fn parser_error_text(kind: i32) -> *const u8 {
     match kind {
@@ -229,7 +198,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                     if !skip_only {
                         (*mods).filter_pattern =
                             reovim_xstrdup(pattern, (*(*r.lookup).arguments).allocation);
-                        let prog = (h.compile)(pattern, id(h, 20));
+                        let prog = super::ex_docmd_retired::vim_regcomp(pattern, id(h, 20));
                         ptr::addr_of_mut!((*(*mods).filter_match.as_mut_ptr()).prog).write(prog);
                         if prog.is_null() {
                             break;
@@ -441,7 +410,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 7 => {
                                     (*e).line1 = 1;
-                                    let size = (r.quickfix_size)(e) as i32;
+                                    let size = super::ex_docmd_retired::qf_get_size(e) as i32;
                                     (*e).line2 = if size == 0 { 1 } else { size };
                                 }
                                 _ => {}
@@ -455,14 +424,20 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                             }
                             (*e).cmd = (*e).cmd.add(1);
                             if (*e).skip == 0 {
-                                let mark = (h.visual_mark)(*r.buffer, i32::from(b'<'));
+                                let mark = super::ex_docmd_retired::mark_get_visual(
+                                    *r.buffer,
+                                    i32::from(b'<'),
+                                );
                                 if !(h.mark_check)(mark, error) {
                                     break 'parse 0;
                                 }
                                 assert!(!mark.is_null());
                                 (*e).line1 =
                                     *mark.cast::<u8>().add(h.mark_line_offset).cast::<i32>();
-                                let mark = (h.visual_mark)(*r.buffer, i32::from(b'>'));
+                                let mark = super::ex_docmd_retired::mark_get_visual(
+                                    *r.buffer,
+                                    i32::from(b'>'),
+                                );
                                 if !(h.mark_check)(mark, error) {
                                     break 'parse 0;
                                 }
@@ -525,7 +500,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
         let a = (*r.lookup).arguments;
         let saved_return = *h.pressed_return;
         let saved_cursor = *cursor(&*d.operations);
-        (h.save_search)();
+        super::ex_docmd_retired::save_last_search_pattern();
         ptr::write_bytes(info, 0, 1);
         ptr::write_bytes(e, 0, 1);
         (*e).line1 = 1;
@@ -591,7 +566,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 while !matches!(*p, 0 | b'|' | b'\n') {
                     let before = p;
                     *h.message_skip += 1;
-                    (f.skip_expression)(&mut p, ptr::null_mut());
+                    super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
                     *h.message_skip -= 1;
                     if p == before {
                         p = p.add(1);
@@ -629,7 +604,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
         }
         *h.pressed_return = saved_return;
         *cursor(&*d.operations) = saved_cursor;
-        (h.restore_search)();
+        super::ex_docmd_retired::restore_last_search_pattern();
         result
     }
 }
@@ -653,7 +628,7 @@ unsafe fn current_address(e: *mut Exarg, domain: i32, h: &ParserHost) -> i32 {
             3 | 4 => read(*r.buffer, 3, r),
             5 => reovim_cmd_current_tab(*r.tab, r),
             8 => (r.quickfix_index)(e) as i32,
-            7 => (r.quickfix_valid_index)(e),
+            7 => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
             6 => 1,
             _ => 0,
         }
@@ -716,11 +691,11 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                             5 => reovim_cmd_current_tab(ptr::null(), r),
                             8 => {
                                 // every entry counts here; the range host only has the valid size
-                                let size = (h.quickfix_size)(e) as i32;
+                                let size = super::ex_docmd_retired::qf_get_size(e) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             7 => {
-                                let size = (r.quickfix_size)(e) as i32;
+                                let size = super::ex_docmd_retired::qf_get_size(e) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             _ => line,
@@ -761,7 +736,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                                     .add(h.buffer_handle_offset)
                                     .cast::<i32>()
                         {
-                            (h.mark_move)(mark, 0);
+                            super::ex_docmd_retired::mark_move_to(mark, 0);
                             line = (*cursor(&*d.operations)).line;
                         } else {
                             if !(h.mark_check)(mark, error) {
@@ -807,7 +782,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         } else {
                             id(h, 33) | id(h, 34)
                         };
-                        if (h.search)(
+                        if super::ex_docmd_retired::do_search(
                             ptr::null_mut(),
                             direction,
                             direction,
@@ -854,7 +829,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                             extra: 0,
                         };
                         let direction = if *cmd == b'?' { id(h, 37) } else { id(h, 38) };
-                        if (h.search_at)(
+                        if super::ex_docmd_retired::searchit(
                             *r.window,
                             *r.buffer,
                             &mut pos,
@@ -956,23 +931,15 @@ crate::foundations::layout!(
         pressed_return,
         message_skip,
         ex_getter,
-        compile,
-        visual_mark,
         mark_check,
         mark_line_offset,
         check_cursor,
-        save_search,
-        restore_search,
         mark_get,
-        mark_move,
         mark_number_offset,
         buffer_handle_offset,
         skip_regexp,
         search_length,
-        search,
-        search_at,
-        message,
-        quickfix_size
+        message
     }
 );
 

@@ -9,6 +9,7 @@ use crate::{
 use core::{ffi::CStr, ptr};
 #[repr(C)]
 pub struct DirectoryHost {
+    pub dirname: unsafe extern "C" fn(*mut u8, usize) -> i32,
     pub range: *const RangeHost,
     pub offsets: *const usize,
     pub ids: *const i32,
@@ -23,10 +24,6 @@ pub struct DirectoryHost {
     pub cpoptions: *const *mut u8,
     pub no_symlinks: u8,
     pub backslash: bool,
-    pub locked: unsafe extern "C" fn() -> bool,
-    pub dirname: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8, i32) -> i32,
-    pub autocmd: unsafe extern "C-unwind" fn(*mut u8, i32, i32, bool),
     pub chdir: unsafe extern "C" fn(*mut u8) -> i32,
     pub shorten: unsafe extern "C-unwind" fn(i32),
 }
@@ -79,7 +76,7 @@ pub unsafe extern "C" fn reovim_cmd_free_directories(host: *const DirectoryHost)
 pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const DirectoryHost) {
     unsafe {
         let h = &*host;
-        if (h.dirname)(h.name, h.capacity) == 1 {
+        if super::ex_docmd_retired::os_dirname(h.name, h.capacity) == 1 {
             if h.backslash {
                 native_paths().adjust_slashes(h.name);
             }
@@ -129,7 +126,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
         }
         let mut cwd = [0u8; 4096];
         assert!(h.capacity <= cwd.len());
-        if (h.dirname)(cwd.as_mut_ptr(), h.capacity) != 1 {
+        if super::ex_docmd_retired::os_dirname(cwd.as_mut_ptr(), h.capacity) != 1 {
             return;
         }
         match scope {
@@ -162,7 +159,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
         }
         (h.shorten)(i32::from(symlink));
         if trigger {
-            (h.autocmd)(cwd.as_mut_ptr(), scope, id(h, 4), false);
+            super::ex_docmd_retired::do_autocmd_dirchanged(
+                cwd.as_mut_ptr(),
+                scope,
+                id(h, 4),
+                false,
+            );
         }
     }
 }
@@ -176,7 +178,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
 ) -> bool {
     unsafe {
         let h = &*host;
-        if new_dir.is_null() || (h.locked)() {
+        if new_dir.is_null() || super::ex_docmd_retired::allbuf_locked() {
             return false;
         }
         if *new_dir == b'-' && *new_dir.add(1) == 0 {
@@ -186,7 +188,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
                 return false;
             }
         }
-        let previous = if (h.dirname)(h.name, h.capacity) == 1 {
+        let previous = if super::ex_docmd_retired::os_dirname(h.name, h.capacity) == 1 {
             reovim_xstrdup(h.name, allocation(h))
         } else {
             ptr::null_mut()
@@ -195,9 +197,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
             expand_env(c"$HOME".as_ptr().cast(), h.name, h.capacity as i32);
             new_dir = h.name;
         }
-        let differs = previous.is_null() || (h.compare)(previous, new_dir, -1) != 0;
+        let differs =
+            previous.is_null() || super::ex_docmd_retired::pathcmp(previous, new_dir, -1) != 0;
         if differs {
-            (h.autocmd)(new_dir, scope, id(h, 4), true);
+            super::ex_docmd_retired::do_autocmd_dirchanged(new_dir, scope, id(h, 4), true);
             if (h.chdir)(new_dir) != 0 {
                 emsg(c"E472: Command failed".as_ptr().cast());
                 reovim_xfree(previous.cast(), allocation(h));
@@ -256,10 +259,6 @@ crate::foundations::layout!(
         cpoptions,
         no_symlinks,
         backslash,
-        locked,
-        dirname,
-        compare,
-        autocmd,
         chdir,
         shorten
     }

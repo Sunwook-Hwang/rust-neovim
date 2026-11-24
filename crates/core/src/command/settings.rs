@@ -10,6 +10,7 @@ use crate::{
 use core::ptr;
 #[repr(C)]
 pub struct SettingHost {
+    pub evaluate: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
     pub range: *const RangeHost,
     pub options: *const OptionHost,
     pub did_filetype_offset: usize,
@@ -21,12 +22,10 @@ pub struct SettingHost {
     pub source: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32,
     pub autocmd: unsafe extern "C-unwind" fn(*mut u8, bool, *mut bool) -> i32,
     pub errors_off: *mut i32,
-    pub evaluate: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
     pub kind: unsafe extern "C" fn(*const u8),
     pub message: unsafe extern "C-unwind" fn(*const u8, i32) -> bool,
     pub load_colors: unsafe extern "C-unwind" fn(*mut u8) -> i32,
     pub highlight: unsafe extern "C-unwind" fn(*const u8, bool, bool),
-    pub set_filetype: unsafe extern "C-unwind" fn(*const u8),
     pub no_search: *mut bool,
     pub search_highlight: *const i32,
     pub ids: *const i32,
@@ -187,7 +186,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
         if *(*e).arg == 0 {
             let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast(), allocation(h));
             *h.errors_off += 1;
-            let p = (h.evaluate)(expr, false, false);
+            let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
             *h.errors_off -= 1;
             reovim_xfree(expr.cast(), allocation(h));
             (h.kind)(c"list_cmd".as_ptr().cast());
@@ -230,7 +229,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg, host: *cons
         if prefix(arg, b"FALLBACK ") {
             arg = arg.add(9);
         }
-        (h.set_filetype)(arg);
+        super::ex_docmd_retired::reovim_ex_setting_filetype(arg);
         if arg != (*e).arg {
             *did_filetype(h) = false;
         }
@@ -311,12 +310,10 @@ crate::foundations::layout!(
         source,
         autocmd,
         errors_off,
-        evaluate,
         kind,
         message,
         load_colors,
         highlight,
-        set_filetype,
         no_search,
         search_highlight,
         ids

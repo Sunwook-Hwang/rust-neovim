@@ -24,15 +24,8 @@ pub struct DisplayHost {
     pub wait_return: *mut bool,
     pub exiting: *mut bool,
     pub append: unsafe extern "C" fn(),
-    pub clear_mode: unsafe extern "C" fn(),
-    pub validate: unsafe extern "C" fn(*mut c_void),
-    pub topline: unsafe extern "C" fn(*mut c_void),
-    pub redraw_buffer: unsafe extern "C" fn(i32),
     pub title: unsafe extern "C-unwind" fn(),
-    pub status_buffer: unsafe extern "C" fn(),
-    pub tabline: unsafe extern "C-unwind" fn(),
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
-    pub cursor_want: unsafe extern "C" fn(),
 }
 unsafe fn field<T>(p: *mut c_void, i: usize, h: &DisplayHost) -> *mut T {
     unsafe { p.cast::<u8>().add(*h.offsets.add(i)).cast() }
@@ -85,7 +78,7 @@ pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg, host: *const Displ
         let h = &*host;
         *h.restart = 0;
         *h.stop_insert = true;
-        (h.clear_mode)();
+        super::ex_docmd_retired::clearmode();
     }
 }
 /// # Safety
@@ -101,13 +94,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
         let lazy = *h.lazy;
         *h.disabled = 0;
         *h.lazy = 0;
-        (h.validate)(window(h));
-        (h.topline)(window(h));
+        super::ex_docmd_retired::validate_cursor(window(h));
+        super::ex_docmd_retired::update_topline(window(h));
         if (*e).forceit != 0 {
             crate::screen::reovim_redraw_all_later(id(h, 3), crate::host_tables::screen());
             *h.redraw_command = true;
         } else if *h.visual {
-            (h.redraw_buffer)(id(h, 4));
+            super::ex_docmd_retired::redraw_curbuf_later(id(h, 4));
         }
         crate::screen::update_screen();
         if *h.need_title {
@@ -135,7 +128,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
         if (*e).forceit != 0 {
             crate::screen::reovim_status_redraw_all(crate::host_tables::screen());
         } else {
-            (h.status_buffer)();
+            super::ex_docmd_retired::status_redraw_curbuf();
         }
         *h.disabled = 0;
         *h.lazy = 0;
@@ -143,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
             crate::screen::redraw_statuslines();
         } else {
             if *h.visual {
-                (h.redraw_buffer)(id(h, 4));
+                super::ex_docmd_retired::redraw_curbuf_later(id(h, 4));
             }
             crate::screen::update_screen();
         }
@@ -162,7 +155,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg, host: *c
         let lazy = *h.lazy;
         *h.disabled = 0;
         *h.lazy = 0;
-        (h.tabline)();
+        super::ex_docmd_retired::draw_tabline();
         *h.disabled = disabled;
         *h.lazy = lazy;
         crate::ui::ui_flush();
@@ -189,11 +182,11 @@ pub unsafe extern "C" fn reovim_update_topline_cursor(host: *const DisplayHost) 
     unsafe {
         let h = &*host;
         (h.check_cursor)(window(h));
-        (h.topline)(window(h));
+        super::ex_docmd_retired::update_topline(window(h));
         if *field::<i32>(window(h), 2, h) == 0 {
-            (h.validate)(window(h));
+            super::ex_docmd_retired::validate_cursor(window(h));
         }
-        (h.cursor_want)();
+        super::ex_docmd_retired::update_curswant();
     }
 }
 /// # Safety
@@ -230,14 +223,7 @@ crate::foundations::layout!(
         wait_return,
         exiting,
         append,
-        clear_mode,
-        validate,
-        topline,
-        redraw_buffer,
         title,
-        status_buffer,
-        tabline,
-        check_cursor,
-        cursor_want
+        check_cursor
     }
 );

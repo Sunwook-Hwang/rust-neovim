@@ -23,20 +23,12 @@ pub struct LifecycleHost {
     pub quit_more: *mut i32,
     pub mapping_lock: *const i32,
     pub interrupted: *const bool,
-    pub get_string: unsafe extern "C" fn(i32) -> *mut u8,
-    pub current_locked: unsafe extern "C" fn() -> bool,
-    pub locked_message: unsafe extern "C-unwind" fn(),
-    pub confirm_more: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub suspend: unsafe extern "C" fn(),
     pub cursor_valid: unsafe extern "C" fn(*mut c_void) -> i32,
     pub cursor: unsafe extern "C" fn(*mut c_void, bool),
     pub peek: unsafe extern "C-unwind" fn() -> i32,
     pub loop_: *mut c_void,
     pub events: *const *mut c_void,
     pub empty: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub process: unsafe extern "C-unwind" fn(*mut c_void),
-    pub poll: unsafe extern "C-unwind" fn(*mut c_void, i64) -> bool,
-    pub clock: unsafe extern "C" fn() -> u64,
 }
 unsafe fn id(h: &LifecycleHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -75,7 +67,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_more(
                 if (*b.confirm != 0 || *b.modifier_flags & id(h, 0) != 0)
                     && !field::<*mut u8>(buffer(h), 3, h).is_null()
                 {
-                    return i32::from((h.confirm_more)(n) == 2);
+                    return i32::from(
+                        super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2,
+                    );
                 }
                 semsg_fmt(
                     if n == 1 {
@@ -104,11 +98,11 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
     unsafe {
         let h = &*host;
         let nav = &*h.navigation;
-        if *(h.get_string)(id(h, 1)) == 0 {
+        if *super::ex_docmd_retired::get_vim_var_str(id(h, 1)) == 0 {
             set_vim_var_string(id(h, 1), c"quit".as_ptr().cast(), 4);
         }
         apply_autocmds(id(h, 2), ptr::null(), ptr::null(), false, field(w, 4, h));
-        if !(nav.valid_window)(w) || (h.current_locked)() || {
+        if !(nav.valid_window)(w) || super::ex_docmd_retired::curbuf_locked() || {
             let b = field::<*mut c_void>(w, 4, h);
             field::<i32>(b, 5, h) == 1 && field::<i32>(b, 6, h) > 0
         } {
@@ -118,7 +112,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
         if all || (reovim_cmd_check_more(false, force, host) == 1 && only_one_window()) {
             apply_autocmds(id(h, 3), ptr::null(), ptr::null(), false, buffer(h));
             if !(nav.valid_window)(w)
-                || (h.current_locked)()
+                || super::ex_docmd_retired::curbuf_locked()
                 || (field::<i32>(buffer(h), 5, h) == 1 && field::<i32>(buffer(h), 6, h) > 0)
             {
                 set_vim_var_string(id(h, 1), ptr::null(), -1);
@@ -147,7 +141,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(
             return 0;
         }
         if (nav.text_locked)() {
-            (h.locked_message)();
+            super::ex_docmd_retired::text_locked_msg();
             return 0;
         }
         i32::from(!reovim_cmd_before_quit(
@@ -177,7 +171,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg, host: *const Lifec
             reovim_cmd_autowrite_all(h.buffers);
         }
         may_trigger_vim_suspend_resume(true);
-        (h.suspend)();
+        super::ex_docmd_retired::ui_call_suspend();
         ui_flush();
     }
 }
@@ -196,7 +190,11 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
         }
         ui_flush();
         let mut remaining = msec;
-        let mut before = if remaining > 0 { (h.clock)() } else { 0 };
+        let mut before = if remaining > 0 {
+            super::ex_docmd_retired::os_hrtime()
+        } else {
+            0
+        };
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
             if *h.interrupted {
@@ -204,14 +202,14 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
             }
             let queue = *h.events;
             if !queue.is_null() && !(h.empty)(queue) {
-                (h.process)(queue);
+                super::ex_docmd_retired::multiqueue_process_events(queue);
             } else {
-                (h.poll)(h.loop_, remaining);
+                super::ex_docmd_retired::loop_poll_events(h.loop_, remaining);
             }
             if remaining == 0 {
                 break;
             } else if remaining > 0 {
-                let now = (h.clock)();
+                let now = super::ex_docmd_retired::os_hrtime();
                 remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
                 before = now;
                 if remaining <= 0 {
@@ -264,19 +262,11 @@ crate::foundations::layout!(
         quit_more,
         mapping_lock,
         interrupted,
-        get_string,
-        current_locked,
-        locked_message,
-        confirm_more,
-        suspend,
         cursor_valid,
         cursor,
         peek,
         loop_,
         events,
-        empty,
-        process,
-        poll,
-        clock
+        empty
     }
 );

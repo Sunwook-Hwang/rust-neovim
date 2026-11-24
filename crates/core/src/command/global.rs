@@ -186,7 +186,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
         let file = &reovim_filename_host;
         let dispatch = &reovim_dispatch_host;
         let msg_host = (*crate::host_tables::ui()).messages;
-        let list = (file.oldfiles)();
+        let list = super::ex_docmd_retired::reovim_filename_oldfiles();
         let mut number = 0;
         if list.is_null() {
             global_message(3, ptr::null());
@@ -232,7 +232,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
                 if p.is_null() {
                     return;
                 }
-                let s = (file.expand_environment)(p.cast_mut());
+                let s = super::ex_docmd_retired::expand_env_save(p.cast_mut());
                 (*e).arg = s;
                 (*e).cmdidx = IDS[6];
                 (*dispatch.modifiers).flags &= !IDS[5];

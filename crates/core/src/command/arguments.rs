@@ -13,8 +13,6 @@ pub struct ArgumentHost {
     pub offsets: *const usize,
     pub ids: *const i32,
     pub allocation: *const AllocationHost,
-    pub valid_register: unsafe extern "C" fn(i32, bool) -> bool,
-    pub set_expression: unsafe extern "C-unwind" fn(*mut u8),
     pub dollar: *mut u8,
     pub byte_lengths: *const u8,
 }
@@ -256,7 +254,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(
             && *arg(e, h) != 0
             && (id >= 0 || *arg(e, h) != b'=')
             && !(*field::<u32>(e, 2, h) & 0x400 != 0 && (*arg(e, h)).is_ascii_digit())
-            && (h.valid_register)(
+            && super::ex_docmd_retired::valid_yank_reg(
                 i32::from(*arg(e, h) as i8),
                 id >= 0 && id != *h.ids.add(4) && id != *h.ids.add(5),
             )
@@ -265,7 +263,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(
             *field::<*mut u8>(e, 0, h) = arg(e, h).add(1);
             if *arg(e, h).sub(1) == b'=' && *arg(e, h) != 0 {
                 if *field::<i32>(e, 3, h) == 0 {
-                    (h.set_expression)(reovim_xstrdup(arg(e, h), h.allocation));
+                    super::ex_docmd_retired::set_expr_line(reovim_xstrdup(arg(e, h), h.allocation));
                 }
                 *field::<*mut u8>(e, 0, h) =
                     arg(e, h).add(CStr::from_ptr(arg(e, h).cast()).count_bytes());
@@ -413,8 +411,6 @@ crate::foundations::layout!(
         offsets,
         ids,
         allocation,
-        valid_register,
-        set_expression,
         dollar,
         byte_lengths
     }
