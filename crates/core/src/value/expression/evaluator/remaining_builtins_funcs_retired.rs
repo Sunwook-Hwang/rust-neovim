@@ -18,33 +18,7 @@ pub static reovim_remaining_expand_fields: [usize; 3] = [8, 80, 104];
 /// WILD_ALL, WILD_ALL_KEEP`.
 pub static reovim_remaining_expand_constants: [i32; 7] = [69, 32, 256, 0, 2, 6, 8];
 
-// SAFETY: the hosts only name immutable tables, C globals and C services.
-unsafe impl Sync for Host {}
-
-pub static reovim_remaining_builtin_host: Host = Host {
-    evaluator: &raw const reovim_evaluator_host,
-    user: &raw const reovim_user_function_host,
-    definitions: funcs_retired::BUILTIN_FUNCTIONS,
-    name_index: &raw mut reovim_remaining_name_index,
-    io: (&raw mut IObuff).cast(),
-    // MAXPATHL
-    // MENU_ALL_MODES
-    emsg_off: (&raw mut emsg_off).cast(),
-    verbose: (&raw const p_verbose).cast(),
-    wild_ignore_case: (&raw const p_wic).cast(),
-    // BACKSLASH_IN_FILENAME: &p_csl, empty_string_option
-    #[cfg(windows)]
-    completeslash: &raw mut p_csl,
-    #[cfg(windows)]
-    empty_option: &raw mut empty_string_option,
-    #[cfg(not(windows))]
-    completeslash: ptr::null_mut(),
-    #[cfg(not(windows))]
-    empty_option: ptr::null_mut(),
-    expand_fields: (&raw const reovim_remaining_expand_fields).cast(),
-    expand_constants: (&raw const reovim_remaining_expand_constants).cast(),
-    // CMD_USER, EX_NOSPC
-};
+pub static reovim_remaining_builtin_host: Host = Host(0);
 
 /// The `'wrapscan'` option cell the search-flag parser toggles.
 pub(super) fn search_wrapscan() -> *mut i32 {

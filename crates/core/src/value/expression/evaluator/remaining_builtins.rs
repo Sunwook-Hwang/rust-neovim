@@ -17,19 +17,70 @@ const EXPAND_USER_COMMAND: i32 = -1;
 /// `WILD_NOSPACE`-style flag (formerly `Host::nospace`).
 const WILD_NOSPACE: u32 = 16;
 #[repr(C)]
-pub struct Host {
-    evaluator: *const EvaluatorHost,
-    user: *const userfunc::UserFunctionHost,
-    definitions: *const Builtin,
-    name_index: *mut i32,
-    io: *mut u8,
-    emsg_off: *mut i32,
-    verbose: *const i64,
-    wild_ignore_case: *const i32,
-    completeslash: *mut *mut u8,
-    empty_option: *mut u8,
-    expand_fields: *const usize,
-    expand_constants: *const i32,
+pub struct Host(pub u8);
+impl Host {
+    #[inline(always)]
+    fn evaluator(&self) -> *const EvaluatorHost {
+        &raw const funcs_retired::native::reovim_evaluator_host
+    }
+    #[inline(always)]
+    fn user(&self) -> *const userfunc::UserFunctionHost {
+        &raw const funcs_retired::native::reovim_user_function_host
+    }
+    #[inline(always)]
+    fn definitions(&self) -> *const Builtin {
+        funcs_retired::BUILTIN_FUNCTIONS
+    }
+    #[inline(always)]
+    fn name_index(&self) -> *mut i32 {
+        &raw mut remaining_builtins_funcs_retired::reovim_remaining_name_index
+    }
+    #[inline(always)]
+    fn io(&self) -> *mut u8 {
+        (&raw mut funcs_retired::native::IObuff).cast()
+    }
+    #[inline(always)]
+    fn emsg_off(&self) -> *mut i32 {
+        (&raw mut funcs_retired::native::emsg_off).cast()
+    }
+    #[inline(always)]
+    fn verbose(&self) -> *const i64 {
+        (&raw const funcs_retired::native::p_verbose).cast()
+    }
+    #[inline(always)]
+    fn wild_ignore_case(&self) -> *const i32 {
+        (&raw const funcs_retired::native::p_wic).cast()
+    }
+    #[inline(always)]
+    fn completeslash(&self) -> *mut *mut u8 {
+        #[cfg(windows)]
+        {
+            &raw mut funcs_retired::native::p_csl
+        }
+        #[cfg(not(windows))]
+        {
+            ptr::null_mut()
+        }
+    }
+    #[inline(always)]
+    fn empty_option(&self) -> *mut u8 {
+        #[cfg(windows)]
+        {
+            &raw mut funcs_retired::native::empty_string_option
+        }
+        #[cfg(not(windows))]
+        {
+            ptr::null_mut()
+        }
+    }
+    #[inline(always)]
+    fn expand_fields(&self) -> *const usize {
+        (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_fields).cast()
+    }
+    #[inline(always)]
+    fn expand_constants(&self) -> *const i32 {
+        (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_constants).cast()
+    }
 }
 unsafe fn value_host(_h: &Host) -> *const ValueHost {
     &raw const crate::value::typval_retired::reovim_value_host
@@ -51,34 +102,34 @@ pub unsafe extern "C" fn reovim_remaining_function_name(
     unsafe {
         let h = &*host;
         if index == 0 {
-            *h.name_index = -1;
+            *h.name_index() = -1;
         }
-        if *h.name_index < 0 {
-            let name = userfunc::reovim_user_get_user_func_name(h.user, context, index);
+        if *h.name_index() < 0 {
+            let name = userfunc::reovim_user_get_user_func_name(h.user(), context, index);
             if !name.is_null() {
                 let pattern = *context.cast::<*const u8>();
                 if *name != 0 && *name != b'<' && *pattern == b'g' && *pattern.add(1) == b':' {
-                    return parser::reovim_cat_prefix_varname(h.evaluator, i32::from(b'g'), name);
+                    return parser::reovim_cat_prefix_varname(h.evaluator(), i32::from(b'g'), name);
                 }
                 return name;
             }
         }
-        *h.name_index = (*h.name_index).wrapping_add(1);
-        let definition = &*h.definitions.add(*h.name_index as usize);
+        *h.name_index() = (*h.name_index()).wrapping_add(1);
+        let definition = &*h.definitions().add(*h.name_index() as usize);
         let key = definition.name;
         if key.is_null() {
             return ptr::null_mut();
         }
         let length = garray::string_len(key);
-        ptr::copy_nonoverlapping(key, h.io, length);
-        *h.io.add(length) = b'(';
+        ptr::copy_nonoverlapping(key, h.io(), length);
+        *h.io().add(length) = b'(';
         if definition.max == 0 {
-            *h.io.add(length + 1) = b')';
-            *h.io.add(length + 2) = 0;
+            *h.io().add(length + 1) = b')';
+            *h.io().add(length + 2) = 0;
         } else {
-            *h.io.add(length + 1) = 0;
+            *h.io().add(length + 1) = 0;
         }
-        h.io
+        h.io()
     }
 }
 /// # Safety
@@ -154,7 +205,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(
         ex.argument_flags |= WILD_NOSPACE;
         let mut error = ptr::null();
         if silent {
-            *h.emsg_off = (*h.emsg_off).wrapping_add(1);
+            *h.emsg_off() = (*h.emsg_off()).wrapping_add(1);
         }
         if funcs_retired::native::expand_filename(&mut ex, &mut command, &mut error) == 0
             && !silent
@@ -164,7 +215,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(
             (crate::value::typval_retired::reovim_value_message)(error);
         }
         if silent {
-            *h.emsg_off = (*h.emsg_off).wrapping_sub(1);
+            *h.emsg_off() = (*h.emsg_off()).wrapping_sub(1);
         }
         (*result).data.string = command;
     }
@@ -180,14 +231,14 @@ pub unsafe extern "C" fn reovim_remaining_expand(
     unsafe {
         let h = &*host;
         let v = value_host(h);
-        let flags = core::slice::from_raw_parts(h.expand_constants, 7);
+        let flags = core::slice::from_raw_parts(h.expand_constants(), 7);
         let mut options = flags[0];
         let mut error = false;
-        let saved = if h.completeslash.is_null() {
+        let saved = if h.completeslash().is_null() {
             ptr::null_mut()
         } else {
-            let old = *h.completeslash;
-            *h.completeslash = h.empty_option;
+            let old = *h.completeslash();
+            *h.completeslash() = h.empty_option();
             old
         };
         (*result).kind = STRING;
@@ -202,8 +253,8 @@ pub unsafe extern "C" fn reovim_remaining_expand(
         let mut buffer = [0u8; 65];
         let text = string(h, args, buffer.as_mut_ptr());
         if matches!(*text, b'%' | b'#' | b'<') {
-            if *h.verbose == 0 {
-                *h.emsg_off = (*h.emsg_off).wrapping_add(1);
+            if *h.verbose() == 0 {
+                *h.emsg_off() = (*h.emsg_off()).wrapping_add(1);
             }
             let mut length = 0;
             let mut message = ptr::null();
@@ -216,8 +267,8 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                 ptr::null_mut(),
                 false,
             );
-            if *h.verbose == 0 {
-                *h.emsg_off = (*h.emsg_off).wrapping_sub(1);
+            if *h.verbose() == 0 {
+                *h.emsg_off() = (*h.emsg_off()).wrapping_sub(1);
             } else if !message.is_null() {
                 (crate::value::typval_retired::reovim_value_message)(message);
             }
@@ -238,8 +289,8 @@ pub unsafe extern "C" fn reovim_remaining_expand(
             }
             if !error {
                 funcs_retired::native::ExpandInit(context);
-                *context.byte_add(*h.expand_fields).cast::<i32>() = flags[4];
-                if *h.wild_ignore_case != 0 {
+                *context.byte_add(*h.expand_fields()).cast::<i32>() = flags[4];
+                if *h.wild_ignore_case() != 0 {
                     options = options.wrapping_add(flags[2]);
                 }
                 if (*result).kind == STRING {
@@ -258,12 +309,12 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                         options,
                         flags[6],
                     );
-                    let count = *context.byte_add(*h.expand_fields.add(1)).cast::<i32>();
+                    let count = *context.byte_add(*h.expand_fields().add(1)).cast::<i32>();
                     crate::value::reovim_tv_list_alloc_ret(v, result, count as isize);
                     let mut i = 0;
-                    while i < *context.byte_add(*h.expand_fields.add(1)).cast::<i32>() {
+                    while i < *context.byte_add(*h.expand_fields().add(1)).cast::<i32>() {
                         let files = *context
-                            .byte_add(*h.expand_fields.add(2))
+                            .byte_add(*h.expand_fields().add(2))
                             .cast::<*mut *mut u8>();
                         crate::value::reovim_tv_list_append_string(
                             v,
@@ -279,8 +330,8 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                 (*result).data.string = ptr::null_mut();
             }
         }
-        if !h.completeslash.is_null() {
-            *h.completeslash = saved;
+        if !h.completeslash().is_null() {
+            *h.completeslash() = saved;
         }
     }
 }
@@ -379,24 +430,6 @@ pub unsafe extern "C" fn reovim_remaining_search_flags(
         direction
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_15,
-    Host {
-        evaluator,
-        user,
-        definitions,
-        name_index,
-        io,
-        emsg_off,
-        verbose,
-        wild_ignore_case,
-        completeslash,
-        empty_option,
-        expand_fields,
-        expand_constants
-    }
-);
 
 #[path = "remaining_builtins_funcs_retired.rs"]
 pub(crate) mod remaining_builtins_funcs_retired;

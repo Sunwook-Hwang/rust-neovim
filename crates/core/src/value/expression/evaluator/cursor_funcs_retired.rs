@@ -14,24 +14,7 @@ pub unsafe extern "C" fn reovim_cursor_set_mark(
     unsafe { setmark_pos(name, position, number, ptr::null_mut()) }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for CursorHost {}
-
-pub static reovim_cursor_builtin_host: CursorHost = CursorHost {
-    viewport: &raw const reovim_viewport_host,
-    evaluator: &raw const reovim_evaluator_host,
-    position: &raw const reovim_position_host,
-    current: (&raw const curwin).cast(),
-    // offsetof(win_T, w_cursor / w_curswant / w_set_curswant / w_virtcol / w_valid)
-    offsets: [136, 148, 152, 596, 540],
-    current_buffer: (&raw const curbuf).cast(),
-    split_keep: (&raw const p_spk).cast(),
-    skip_top: (&raw mut skip_update_topline).cast(),
-    current_tab: (&raw const curtab).cast(),
-    first_window: (&raw const firstwin).cast(),
-    // offsetof(tabpage_T, tp_firstwin), offsetof(win_T, w_next)
-    list_offsets: [40, 112],
-};
+pub static reovim_cursor_builtin_host: CursorHost = CursorHost(0);
 
 funcs_retired::builtin_wrappers!(&raw const reovim_cursor_builtin_host;
     f_byte2line => super::reovim_f_byte2line,
