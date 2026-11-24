@@ -82,4 +82,15 @@ unsafe extern "C-unwind" {
     pub(crate) fn lua_rawseti(state: *mut State, index: i32, key: i32);
     pub(crate) fn lua_pushvalue(state: *mut State, index: i32);
     pub(crate) fn lua_settable(state: *mut State, index: i32);
+    pub(crate) fn luaopen_mpack(state: *mut State) -> i32;
+    pub(crate) fn luaopen_lpeg(state: *mut State) -> i32;
+    pub(crate) fn lua_cjson_new(state: *mut State) -> i32;
+    pub(crate) fn lua_pushvfstring(
+        state: *mut State,
+        format: *const u8,
+        args: core::ffi::VaList<'_>,
+    ) -> *const u8;
+    pub(crate) fn luaL_buffinit(state: *mut State, buffer: *mut c_void);
+    pub(crate) fn luaL_prepbuffer(buffer: *mut c_void) -> *mut u8;
+    pub(crate) fn luaL_pushresult(buffer: *mut c_void);
 }

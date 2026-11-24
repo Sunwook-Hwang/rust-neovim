@@ -3028,9 +3028,9 @@ export_c!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*m
 
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
-use crate::message::retired::reovim_message_core_host;
 use crate::fold::retired::entry_fold_info as fold_info;
 use crate::foundations::memory_retired::xmalloc;
+use crate::message::retired::reovim_message_core_host;
 use crate::os_proc::os_proc_children;
 #[cfg(windows)]
 use crate::os_proc::os_proc_info;

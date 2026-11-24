@@ -397,10 +397,7 @@ pub(super) unsafe fn set_option_direct(
     unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn strtod(p: *const u8, end: *mut *mut u8) -> f64;
-}
+pub(super) use crate::ffi::libc_ext::strtod;
 
 pub(super) use crate::arglist::retired::do_argfile;
 pub(super) use crate::arglist::retired::ex_all;

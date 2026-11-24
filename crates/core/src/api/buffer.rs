@@ -50,10 +50,14 @@ pub struct DeleteOptions {
     pub force: bool,
     pub unload: bool,
 }
-unsafe extern "C-unwind" {
-    fn lua_createtable(state: *mut c_void, array: i32, record: i32);
-    fn lua_pushlstring(state: *mut c_void, text: *const u8, len: usize);
-    fn lua_rawseti(state: *mut c_void, index: i32, key: i32);
+unsafe fn lua_createtable(state: *mut c_void, array: i32, record: i32) {
+    unsafe { crate::ffi::luajit::lua_createtable(state.cast(), array, record) }
+}
+unsafe fn lua_pushlstring(state: *mut c_void, text: *const u8, len: usize) {
+    unsafe { crate::ffi::luajit::lua_pushlstring(state.cast(), text, len) }
+}
+unsafe fn lua_rawseti(state: *mut c_void, index: i32, key: i32) {
+    unsafe { crate::ffi::luajit::lua_rawseti(state.cast(), index, key) }
 }
 unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { p.byte_add(o).cast::<T>().read() }

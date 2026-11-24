@@ -38,16 +38,23 @@ use crate::startup::globals_retired::e_not_allowed_to_change_window_layout_in_th
 use crate::startup::globals_retired::tabpage_handles;
 use crate::startup::globals_retired::window_handles;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-
-    fn map_put_ref_int_ptr_t(
-        map: *mut Map,
-        key: i32,
-        key_alloc: *mut *mut i32,
-        new_item: *mut bool,
-    ) -> *mut *mut c_void;
-    fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void;
+unsafe fn map_put_ref_int_ptr_t(
+    map: *mut Map,
+    key: i32,
+    key_alloc: *mut *mut i32,
+    new_item: *mut bool,
+) -> *mut *mut c_void {
+    unsafe {
+        crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
+            map.cast(),
+            key,
+            key_alloc,
+            new_item,
+        )
+    }
+}
+unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
+    unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
 }
 
 // File-scope state of retired `window.c`.

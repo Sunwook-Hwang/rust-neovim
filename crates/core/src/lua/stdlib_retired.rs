@@ -100,18 +100,10 @@ pub(super) unsafe extern "C-unwind" fn aucmd_restbuf(saved: *mut c_void) {
 }
 
 // External C / LuaJIT / vendored library functions.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    pub(super) fn luaopen_mpack(state: *mut State) -> i32;
-    pub(super) fn luaopen_lpeg(state: *mut State) -> i32;
-    pub(super) fn lua_cjson_new(state: *mut State) -> i32;
-    pub(super) fn lua_pushvfstring(
-        state: *mut State,
-        format: *const u8,
-        args: VaList<'_>,
-    ) -> *const u8;
+pub(super) unsafe extern "C-unwind" fn strcasecmp(left: *const u8, right: *const u8) -> i32 {
+    unsafe { crate::ffi::libc_ext::strcasecmp(left, right) }
 }
+pub(super) use crate::ffi::luajit::{lua_cjson_new, lua_pushvfstring, luaopen_lpeg, luaopen_mpack};
 
 /// `CMOD_SANDBOX`, `CMOD_SILENT`, `CMOD_ERRSILENT`, `CMOD_UNSILENT`, `CMOD_NOAUTOCMD`,
 /// `CMOD_HIDE`, `CMOD_KEEPALT`, `CMOD_KEEPMARKS`, `CMOD_KEEPJUMPS`, `CMOD_LOCKMARKS`,

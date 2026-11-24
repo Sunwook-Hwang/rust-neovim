@@ -44,11 +44,17 @@ struct Write {
     buffer: *mut Buffer,
     chunk: usize,
 }
-unsafe extern "C-unwind" {
-
-    fn luaL_buffinit(state: *mut State, buffer: *mut Buffer);
-    fn luaL_prepbuffer(buffer: *mut Buffer) -> *mut u8;
-    fn luaL_pushresult(buffer: *mut Buffer);
+#[allow(non_snake_case)]
+unsafe fn luaL_buffinit(state: *mut State, buffer: *mut Buffer) {
+    unsafe { crate::ffi::luajit::luaL_buffinit(state.cast(), buffer.cast()) }
+}
+#[allow(non_snake_case)]
+unsafe fn luaL_prepbuffer(buffer: *mut Buffer) -> *mut u8 {
+    unsafe { crate::ffi::luajit::luaL_prepbuffer(buffer.cast()) }
+}
+#[allow(non_snake_case)]
+unsafe fn luaL_pushresult(buffer: *mut Buffer) {
+    unsafe { crate::ffi::luajit::luaL_pushresult(buffer.cast()) }
 }
 /// # Safety
 /// Lua stack contains the output array; coordinates follow the Native diff contract.
@@ -532,8 +538,12 @@ struct LuaLBufferStorage {
     buffer: [u8; 8192],
 }
 
-unsafe extern "C-unwind" {
-    fn KeyDict_xdl_diff_get_field(str_: *const u8, len: usize) -> *mut KeyField;
+#[allow(non_snake_case)]
+unsafe extern "C-unwind" fn KeyDict_xdl_diff_get_field(
+    str_: *const u8,
+    len: usize,
+) -> *mut KeyField {
+    unsafe { crate::api::dispatch_retired::KeyDict_xdl_diff_get_field(str_, len).cast() }
 }
 
 /// # Safety

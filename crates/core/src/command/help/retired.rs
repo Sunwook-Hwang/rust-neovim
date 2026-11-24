@@ -79,10 +79,7 @@ pub(crate) use crate::input::os::retired::line_breakcheck;
 pub(crate) use crate::ffi::libc_ext::fclose;
 pub(crate) use crate::ffi::libc_ext::strcmp;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
-}
+pub(crate) use crate::ffi::libc_ext::strcasecmp;
 
 #[inline]
 unsafe fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32) {

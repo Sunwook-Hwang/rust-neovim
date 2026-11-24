@@ -620,9 +620,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        unsafe extern "C" {
-            fn strcoll(a: *const u8, b: *const u8) -> i32;
-        }
+        use crate::ffi::libc_ext::strcoll;
         if *h.locale_sort {
             strcoll(a.cast(), b.cast())
         } else if *h.ignore_case_sort {

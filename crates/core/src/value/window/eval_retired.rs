@@ -998,9 +998,8 @@ use crate::storage::buffer_retired::bt_help;
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::marks::retired::reovim_mark_host;
 use crate::value::typval_retired::reovim_value_host;
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void;
+unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
+    unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
 }
 unsafe fn msg_grid_validate() {
     unsafe {
