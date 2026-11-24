@@ -33,7 +33,8 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
         }
         #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
         {
-            let fmt = ((*(*m).prompt_input()).translate)(c"Before byte %ld".as_ptr().cast());
+            let fmt =
+                (crate::input::prompt::prompt_hf::translate)(c"Before byte %ld".as_ptr().cast());
             snprintf(
                 (*m).error_buffer(),
                 (*m).io_capacity(),
