@@ -50,7 +50,6 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and stack character-size context satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const CursorHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }

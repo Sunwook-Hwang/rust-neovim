@@ -300,7 +300,6 @@ macro_rules! export {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Host and pointers obey the native status-line lifetime and allocation contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty,)* host: *const StatusHost) -> $ret {
             unsafe { let $h = &*host; $body }
         }

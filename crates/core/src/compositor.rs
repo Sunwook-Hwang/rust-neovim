@@ -351,7 +351,16 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
+macro_rules! internal {
+    ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
+        /// # Safety
+        /// Host references live native compositor state; arguments obey the native UI contract.
+        pub unsafe extern "C" fn $name($($arg: $ty,)* host: *const CompositorHost) -> $ret {
+            unsafe { let $h = &*host; $body }
+        }
+    };
+}
+internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
     *h.composed_uis -= 1;
     if *h.composed_uis == 0 {
         crate::allocation::reovim_xfree((*h.chars).cast(), (*(*h.ui).messages).allocation); *h.chars = ptr::null_mut();
@@ -360,7 +369,7 @@ export!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
     }
     (*ui).composed = false;
 });
-export!(reovim_ui_comp_layers_adjust, (index: usize, raise: bool) -> (), h, {
+internal!(reovim_ui_comp_layers_adjust, (index: usize, raise: bool) -> (), h, {
     let mut index = index;
     let size = (*h.layers).size;
     let grid = layer(h, index);
@@ -377,7 +386,7 @@ export!(reovim_ui_comp_layers_adjust, (index: usize, raise: bool) -> (), h, {
     }
     *(*h.layers).items.add(index) = grid; (*grid).comp_index = index; (*grid).pending_comp_index_update = true;
 });
-export!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height: i32, width: i32, valid: bool, on_top: bool) -> bool, h, {
+internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height: i32, width: i32, valid: bool, on_top: bool) -> bool, h, {
     (*grid).pending_comp_index_update = true;
     let moved;
     if (*grid).comp_index != 0 {
@@ -412,7 +421,7 @@ export!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height: i
     if moved && valid && should_draw(h) { compose_area(h, (*grid).comp_row as i64, ((*grid).comp_row + (*grid).rows) as i64, (*grid).comp_col as i64, ((*grid).comp_col + (*grid).cols) as i64); }
     moved
 });
-export!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
+internal!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
     debug_assert!(grid != h.default_grid);
     if (*grid).comp_index == 0 { return; }
     if *h.current == grid { *h.current = h.default_grid; }
@@ -423,9 +432,9 @@ export!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
     (*h.layers).size -= 1; (*grid).comp_index = 0; (*grid).pending_comp_index_update = true;
     compose_grid(h, grid);
 });
-export!(reovim_ui_comp_set_grid, (handle: i32) -> bool, h, { set_grid(h, handle) });
-export!(reovim_ui_comp_raise_grid, (grid: *mut Grid, index: usize) -> (), h, { raise_grid(h, grid, index); });
-export!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> (), h, {
+internal!(reovim_ui_comp_set_grid, (handle: i32) -> bool, h, { set_grid(h, handle) });
+internal!(reovim_ui_comp_raise_grid, (grid: *mut Grid, index: usize) -> (), h, { raise_grid(h, grid, index); });
+internal!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> (), h, {
     if !set_grid(h, handle as i32) { return; }
     let grid = *h.current;
     let row = (*grid).comp_row + row as i32;
@@ -441,7 +450,7 @@ export!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> ()
 unsafe fn contains(grid: *mut Grid, row: i32, col: i32, top: i32, left: i32) -> bool {
     unsafe { row >= top && row < top + (*grid).rows && col >= left && col < left + (*grid).cols }
 }
-export!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
+internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
     for i in (1..(*h.layers).size).rev() {
         let grid = layer(h, i);
         if (*grid).mouse_enabled && contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
@@ -457,7 +466,7 @@ export!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
     }
     ptr::null_mut()
 });
-export!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h, {
+internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h, {
     for i in (1..(*h.layers).size).rev() {
         let grid = layer(h, i);
         if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
@@ -473,8 +482,8 @@ export!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h, 
 });
 export!(reovim_compose_line, (row: i64, start: i64, end: i64, flags: i32) -> (), h, { compose_line(h, row, start, end, flags); });
 export!(reovim_compose_debug, (start_row: i64, end_row: i64, start: i64, end: i64, syntax: i32, delay: bool) -> (), h, { compose_debug(h, start_row, end_row, start, end, syntax, delay); });
-export!(reovim_compose_area, (start_row: i64, end_row: i64, start: i64, end: i64) -> (), h, { compose_area(h, start_row, end_row, start, end); });
-export!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64, clear: i64, attr: i64, flags: i32, chars: *const u32, attrs: *const i32) -> (), h, {
+internal!(reovim_compose_area, (start_row: i64, end_row: i64, start: i64, end: i64) -> (), h, { compose_area(h, start_row, end_row, start, end); });
+internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64, clear: i64, attr: i64, flags: i32, chars: *const u32, attrs: *const i32) -> (), h, {
     if !should_draw(h) || !set_grid(h, handle as i32) { return; }
     let (mut row, mut start, mut end, mut clear, mut flags) = (row, start, end, clear, flags);
     row += (**h.current).comp_row as i64; start += (**h.current).comp_col as i64;
@@ -497,12 +506,12 @@ export!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64, c
         (h.raw_event)(1, row, start, end, clear, attr, flags, chars, attrs);
     }
 });
-export!(reovim_ui_comp_set_screen_valid, (valid: bool) -> bool, h, {
+internal!(reovim_ui_comp_set_screen_valid, (valid: bool) -> bool, h, {
     let previous = *h.screen_valid; *h.screen_valid = valid;
     if !valid { *h.separator_row = -1; }
     previous
 });
-export!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, separator: ApiString, _zindex: i64, _compindex: i64) -> (), h, {
+internal!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, separator: ApiString, _zindex: i64, _compindex: i64) -> (), h, {
     (*h.message_grid).pending_comp_index_update = true; (*h.message_grid).comp_row = row as i32;
     if scrolled && row > 0 {
         *h.separator_row = row as i32 - 1;
@@ -521,7 +530,7 @@ export!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, separ
     }
     *h.message_row = row as i32; *h.message_scrolled = scrolled;
 });
-export!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left: i64, right: i64, rows: i64, cols: i64) -> (), h, {
+internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left: i64, right: i64, rows: i64, cols: i64) -> (), h, {
     if !should_draw(h) || !set_grid(h, handle as i32) { return; }
     let (mut top, mut bottom, mut left, mut right) = (top, bottom, left, right);
     top += (**h.current).comp_row as i64; bottom += (**h.current).comp_row as i64;
@@ -540,7 +549,7 @@ export!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left: i
         if (*h.debug_flags & h.debug_compositor) != 0 { debug_delay(h, 2); }
     }
 });
-export!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), h, {
+internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), h, {
     if handle == 1 {
         (h.resize_event)(1, width, height); (h.resized)(width as i32, height as i32);
         let size = width as usize;
@@ -553,9 +562,9 @@ export!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> ()
     }
 });
 // Support bodies share the same kernels without adding to the original-function count.
-export!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_grid(h, grid); });
-export!(reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h, row) });
-export!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); });
+internal!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_grid(h, grid); });
+internal!(reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h, row) });
+internal!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); });
 
 /// Native C layout comparison for borrowed render storage.
 /// # Safety
