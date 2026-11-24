@@ -15,11 +15,11 @@ unsafe fn id(i: usize) -> i32 {
     unsafe { *native::ids().add(i) }
 }
 unsafe fn window() -> *mut c_void {
-    unsafe { *(*(*native::settings()).range).window() }
+    unsafe { *(*(*native::settings()).range()).window() }
 }
 unsafe fn name(e: *mut Exarg) -> *mut u8 {
     unsafe {
-        (*(*(*(*native::settings()).range).lookup())
+        (*(*(*(*native::settings()).range()).lookup())
             .commands()
             .add((*e).cmdidx as usize))
         .name
@@ -209,7 +209,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
         let mut count = 1;
         if (*(*e).arg).is_ascii_digit() {
             count = reovim_getdigits_int(
-                (*(*native::settings()).range).text(),
+                (*(*native::settings()).range()).text(),
                 &raw mut (*e).arg,
                 false,
                 0,

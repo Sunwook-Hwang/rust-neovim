@@ -720,7 +720,7 @@ unsafe fn map(p: *mut Slang, input: *const u8) {
                     hash,
                     hash_host() as *const _,
                 );
-                if (*item).key.is_null() || (*item).key == hash_host().removed {
+                if (*item).key.is_null() || (*item).key == hash_host().removed() {
                     hashtab::reovim_hash_add_item_full(
                         table,
                         item,

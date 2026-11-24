@@ -1,32 +1,20 @@
 //! Ex filetype, colors, highlighting and unavailable-command controllers.
-use super::ranges::{Exarg, RangeHost};
+use super::ranges::Exarg;
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     completion::reovim_script_get,
     message::{FormatArg, semsg_fmt, smsg_fmt},
-    options::OptionHost,
     text::reovim_text_skipwhite,
 };
 use core::ptr;
 #[repr(C)]
-pub struct SettingHost {
-    pub range: *const RangeHost,
-    pub options: *const OptionHost,
-    pub detect: *mut i32,
-    pub plugin: *mut i32,
-    pub indent: *mut i32,
-    pub files: *const *mut u8,
-    pub errors_off: *mut i32,
-    pub no_search: *mut bool,
-    pub search_highlight: *const i32,
-    pub ids: *const i32,
-}
+pub struct SettingHost(pub u8);
 unsafe fn allocation(h: &SettingHost) -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
+    unsafe { (*(*(*h.range()).lookup()).arguments()).allocation() }
 }
 unsafe fn did_filetype(h: &SettingHost) -> *mut bool {
     unsafe {
-        (*(*h.range).buffer())
+        (*(*h.range()).buffer())
             .cast::<u8>()
             .add(super::ex_docmd_retired::setting_native::DID_FILETYPE_OFFSET)
             .cast()
@@ -48,7 +36,7 @@ unsafe fn equals(p: *const u8, bytes: &[u8]) -> bool {
 unsafe fn source(h: &SettingHost, i: usize) {
     unsafe {
         super::ex_docmd_retired::source_runtime_vim_lua(
-            *h.files.add(i),
+            *h.files().add(i),
             super::ex_docmd_retired::setting_native::RUNTIME_FLAGS,
         );
     }
@@ -69,14 +57,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
                     .as_ptr()
                     .cast(),
                 &[
-                    FormatArg::Str(if *h.detect == 1 { on } else { off }),
-                    FormatArg::Str(if *h.plugin == 1 {
-                        if *h.detect == 1 { on } else { dormant }
+                    FormatArg::Str(if *h.detect() == 1 { on } else { off }),
+                    FormatArg::Str(if *h.plugin() == 1 {
+                        if *h.detect() == 1 { on } else { dormant }
                     } else {
                         off
                     }),
-                    FormatArg::Str(if *h.indent == 1 {
-                        if *h.detect == 1 { on } else { dormant }
+                    FormatArg::Str(if *h.indent() == 1 {
+                        if *h.detect() == 1 { on } else { dormant }
                     } else {
                         off
                     }),
@@ -101,16 +89,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
             break;
         }
         if equals(arg, b"on") || equals(arg, b"detect") {
-            if *arg == b'o' || *h.detect != 1 {
+            if *arg == b'o' || *h.detect() != 1 {
                 source(h, 0);
-                *h.detect = 1;
+                *h.detect() = 1;
                 if plugin {
                     source(h, 1);
-                    *h.plugin = 1;
+                    *h.plugin() = 1;
                 }
                 if indent {
                     source(h, 2);
-                    *h.indent = 1;
+                    *h.indent() = 1;
                 }
             }
             if *arg == b'd' {
@@ -125,15 +113,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
             if plugin || indent {
                 if plugin {
                     source(h, 3);
-                    *h.plugin = 0;
+                    *h.plugin() = 0;
                 }
                 if indent {
                     source(h, 4);
-                    *h.indent = 0;
+                    *h.indent() = 0;
                 }
             } else {
                 source(h, 5);
-                *h.detect = 0;
+                *h.detect() = 0;
             }
         } else {
             semsg_fmt(
@@ -148,9 +136,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
 pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable(host: *const SettingHost) {
     unsafe {
         let h = &*host;
-        if *h.detect == -1 {
+        if *h.detect() == -1 {
             source(h, 0);
-            *h.detect = 1;
+            *h.detect() = 1;
         }
     }
 }
@@ -159,13 +147,13 @@ pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable(host: *const Settin
 pub unsafe extern "C-unwind" fn reovim_filetype_plugin_enable(host: *const SettingHost) {
     unsafe {
         let h = &*host;
-        if *h.plugin == -1 {
+        if *h.plugin() == -1 {
             source(h, 1);
-            *h.plugin = 1;
+            *h.plugin() = 1;
         }
-        if *h.indent == -1 {
+        if *h.indent() == -1 {
             source(h, 2);
-            *h.indent = 1;
+            *h.indent() = 1;
         }
     }
 }
@@ -177,9 +165,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
         let h = &*host;
         if *(*e).arg == 0 {
             let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast(), allocation(h));
-            *h.errors_off += 1;
+            *h.errors_off() += 1;
             let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
-            *h.errors_off -= 1;
+            *h.errors_off() -= 1;
             reovim_xfree(expr.cast(), allocation(h));
             super::ex_docmd_retired::setting_native::kind(c"list_cmd".as_ptr().cast());
             if !p.is_null() {
@@ -232,10 +220,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg, host: *cons
 pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const SettingHost) {
     unsafe {
         let h = &*host;
-        *h.no_search = flag;
+        *h.no_search() = flag;
         crate::value::expression::evaluator::vars::set_vim_var_nr(
-            *h.ids,
-            i64::from(!*h.no_search && *h.search_highlight != 0),
+            *h.ids(),
+            i64::from(!*h.no_search() && *h.search_highlight() != 0),
         );
     }
 }
@@ -245,7 +233,7 @@ pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const Setting
 pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         reovim_set_no_hlsearch(true, host);
-        crate::screen::reovim_redraw_all_later(*(*host).ids.add(1), crate::host_tables::screen());
+        crate::screen::reovim_redraw_all_later(*(*host).ids().add(1), crate::host_tables::screen());
     }
 }
 /// # Safety
@@ -272,7 +260,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg, host: *const 
             let mut len = 0;
             let h = &*host;
             reovim_xfree(
-                reovim_script_get(e.cast(), &raw mut len, h.options).cast(),
+                reovim_script_get(e.cast(), &raw mut len, h.options()).cast(),
                 allocation(h),
             );
         }

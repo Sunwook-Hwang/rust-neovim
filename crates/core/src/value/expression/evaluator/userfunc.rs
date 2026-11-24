@@ -198,7 +198,7 @@ unsafe fn find_item(h: &UserFunctionHost, key: *const u8) -> *mut HashItem {
             (*h.table()).array,
             (*h.table()).mask,
             key,
-            (*h.hash()).removed,
+            (*h.hash()).removed(),
         )
     }
 }
@@ -225,7 +225,7 @@ function!(func_tbl_get,reovim_user_func_tbl_get,(h)->*mut HashTable,{h.table()})
 function!(find_func,reovim_user_find_func,(h, key:*const u8)->*mut Function,{
     unsafe {
         let item=find_item(h,key);
-        if (*item).key.is_null() || (*item).key==(*h.hash()).removed {ptr::null_mut()}
+        if (*item).key.is_null() || (*item).key==(*h.hash()).removed() {ptr::null_mut()}
         else {(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast()}
     }
 });
@@ -244,7 +244,7 @@ function!(check_user_func_argcount,reovim_user_check_user_func_argcount,(h, fp:*
 function!(func_remove,reovim_user_func_remove,(h, fp:*mut Function)->bool,{
     unsafe {
         let item=find_item(h,name(fp));
-        if (*item).key.is_null() || (*item).key==(*h.hash()).removed {return false;}
+        if (*item).key.is_null() || (*item).key==(*h.hash()).removed() {return false;}
         crate::hashtab::reovim_hash_remove_full(h.table(),item,h.hash());true
     }
 });
@@ -334,7 +334,7 @@ function!(cleanup_function_call,reovim_user_cleanup_function_call,(h, fc:*mut Ca
         else {
             free=false;let mut remaining=(*fc).args.table.used;let mut item=(*fc).args.table.array;
             while remaining>0 {
-                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed {
+                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed() {
                     let value=(*item).key.byte_sub(offset_of!(DictItem,key)).cast_mut().cast::<Value>();
                     crate::value::reovim_tv_copy(h.values(),value,value);remaining-=1;
                 }
@@ -631,7 +631,7 @@ function!(find_hi_in_scoped_ht,reovim_user_find_hi_in_scoped_ht,(h,key:*const u8
                 let count=length-suffix.offset_from(key) as usize;
                 let hash=crate::reovim_hash_hash_len(suffix,count);
                 item=crate::hashtab::reovim_hash_lookup_host((*table).array,(*table).mask,suffix,count,hash,h.hash());
-                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed {*out=table;break;}
+                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed() {*out=table;break;}
             }
             let parent=(*(**h.current()).function).scoped;
             if *h.current()==parent {break;}*h.current()=parent;
@@ -699,7 +699,7 @@ function!(set_ref_in_functions,reovim_user_set_ref_in_functions,(h,id:i32)->bool
     unsafe {
         let mut remaining=(*h.table()).used as i32;let mut item=(*h.table()).array;
         while remaining>0 && !*(*h.values()).got_int() {
-            if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed {
+            if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed() {
                 remaining-=1;
                 let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
                 if !func_name_refcount(h,name(fp)) && set_ref_in_func(h,ptr::null_mut(),fp,id){return true;}
@@ -1166,7 +1166,7 @@ function!(free_all_functions,reovim_user_free_all_functions,(h)->(),{
         while remaining>0{
             remaining=(*h.table()).used;let mut item=(*h.table()).array;
             while remaining>0{
-                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed {
+                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed() {
                     let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
                     if !func_name_refcount(h,name(fp)){
                         let changed=(*h.table()).changed;func_clear(h,fp,true);
@@ -1181,7 +1181,7 @@ function!(free_all_functions,reovim_user_free_all_functions,(h)->(),{
         while (*h.table()).used>skipped{
             let mut remaining=(*h.table()).used;let mut item=(*h.table()).array;
             while remaining>0{
-                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed {
+                if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed() {
                     remaining-=1;let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
                     if func_name_refcount(h,name(fp)){skipped+=1;}
                     else{func_free(h,fp);skipped=0;break;}
@@ -1508,7 +1508,7 @@ function!(list_functions,reovim_user_list_functions,(h,regexp:*mut RegMatch)->()
     unsafe {
         let changed=(*h.table()).changed;let mut todo=(*h.table()).used;let mut item=(*h.table()).array;crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), lifecycle::message_host());
         while todo>0 && !*(*h.values()).got_int(){
-            if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed {
+            if !(*item).key.is_null() && (*item).key!=(*h.hash()).removed() {
                 let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();todo-=1;
                 let show=if regexp.is_null(){!crate::message::reovim_message_filtered(name(fp), lifecycle::message_host()) && !func_name_refcount(h,name(fp))}else{!(*name(fp)).is_ascii_digit() && crate::regex::boundaries::reovim_regex_exec(regexp.cast(), name(fp), 0, lifecycle::regex_boundary_host())};
                 if show && (list_func_head(h,fp,false,false)==0 || function_list_modified(h,changed)!=0){return;}
@@ -1957,7 +1957,7 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(h,context:*mut core
         if index==0{(*cursor).done=0;(*cursor).item=(*h.table()).array;(*cursor).changed=(*h.table()).changed;}
         if (*cursor).changed!=(*h.table()).changed || (*cursor).done>=(*h.table()).used{return ptr::null_mut();}
         if (*cursor).done>0{(*cursor).item=(*cursor).item.add(1);}(*cursor).done+=1;
-        while (*(*cursor).item).key.is_null() || (*(*cursor).item).key==(*h.hash()).removed{(*cursor).item=(*cursor).item.add(1);}
+        while (*(*cursor).item).key.is_null() || (*(*cursor).item).key==(*h.hash()).removed(){(*cursor).item=(*cursor).item.add(1);}
         let fp=(*(*cursor).item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
         if (*fp).flags&4!=0 || prefix(name(fp),b"<lambda>"){return c"".as_ptr().cast_mut().cast();}
         if (*fp).name_len+4>=crate::value::expression::evaluator::userfunc::retired::IOSIZE{return name(fp);}

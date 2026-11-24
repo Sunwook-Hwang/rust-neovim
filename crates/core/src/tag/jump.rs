@@ -279,7 +279,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         &raw const super::retired::reovim_cursor_host,
                     );
                 } else {
-                    let secure = super::retired::reovim_write_host.secure;
+                    let secure = super::retired::reovim_write_host.secure();
                     let old_secure = *secure;
                     *secure = 1;
                     *super::retired::sandbox_ptr() += 1;

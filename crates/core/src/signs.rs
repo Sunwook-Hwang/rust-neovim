@@ -351,7 +351,7 @@ unsafe fn init_sign_text(
                 &mut length,
                 &mut code,
                 |c| !(h.first_break())(32, c),
-                |a, b, state| crate::grapheme::composes(a, b, state, r.grapheme_break, arabic),
+                |a, b, state| crate::grapheme::composes(a, b, state, r.grapheme_break(), arabic),
                 |p, len| {
                     crate::grid::controller::abi::reovim_grid_schar_from_buf(
                         p,

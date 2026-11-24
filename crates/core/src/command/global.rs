@@ -62,7 +62,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
     unsafe {
         let range = &reovim_ex_range_host;
         let print = &reovim_printing_host;
-        if *print.busy != 0 && ((*e).line1 != 1 || (*e).line2 != lines(range)) {
+        if *print.busy() != 0 && ((*e).line1 != 1 || (*e).line2 != lines(range)) {
             global_error(0);
             return;
         }
@@ -121,8 +121,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             return;
         }
         let rx = crate::host_tables::regex();
-        if *print.busy != 0 {
-            let line = (*cursor(&*print.operations)).line;
+        if *print.busy() != 0 {
+            let line = (*cursor(&*print.operations())).line;
             let matched = crate::regex::reovim_vim_regexec_multi(
                 regex.as_mut_ptr(),
                 *range.window(),
@@ -140,7 +140,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             let ml = crate::host_tables::memline();
             let mut count = 0;
             let mut line = (*e).line1;
-            while line <= (*e).line2 && !*print.interrupted {
+            while line <= (*e).line2 && !*print.interrupted() {
                 let matched = crate::regex::reovim_vim_regexec_multi(
                     regex.as_mut_ptr(),
                     *range.window(),
@@ -161,7 +161,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
                 crate::input::os::line_breakcheck();
                 line += 1;
             }
-            if *print.interrupted {
+            if *print.interrupted() {
                 global_message(0, ptr::null());
             } else if count == 0 {
                 global_message(if kind == b'v' { 1 } else { 2 }, used);
@@ -191,7 +191,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
         *(&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>() = 1;
         let mut item = (*list).first;
         while !item.is_null() {
-            if *print.interrupted {
+            if *print.interrupted() {
                 break;
             }
             number += 1;
@@ -211,7 +211,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
             }
             item = (*item).next;
         }
-        *print.interrupted.cast_mut() = false;
+        *print.interrupted().cast_mut() = false;
         if (*dispatch_native::modifiers()).flags & IDS[5] != 0 {
             *(&raw mut crate::startup::globals_retired::quit_more).cast::<bool>() = false;
             number = crate::input::prompt::reovim_prompt_for_input(

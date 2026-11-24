@@ -167,7 +167,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             if super::retired::reovim_path_equal(new_name, file.name) {
                                 if kind != 3 && action == 4 && file.matched {
                                     s.message_char(10);
-                                    if !*r.got_int {
+                                    if !*r.got_int() {
                                         super::retired::reovim_path_ui(4, new_name);
                                         super::retired::reovim_path_ui(5, ptr::null_mut());
                                         previous_name = ptr::null_mut();
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             super::retired::reovim_path_ui(3, ptr::null_mut());
                         }
                         shown = true;
-                        while displayed_depth < (active.len() as i32 - 1) && !*r.got_int {
+                        while displayed_depth < (active.len() as i32 - 1) && !*r.got_int() {
                             displayed_depth += 1;
                             for _ in 0..displayed_depth {
                                 super::retired::reovim_path_ui(1, ptr::null_mut());
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             );
                             super::retired::reovim_path_ui(6, ptr::null_mut());
                         }
-                        if !*r.got_int {
+                        if !*r.got_int() {
                             for _ in 0..=displayed_depth {
                                 super::retired::reovim_path_ui(1, ptr::null_mut());
                             }
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             current_name = new_name;
                             if action == 5 && !s.short_message(b'C') && !silent {
                                 super::retired::reovim_path_ui(10, new_name);
-                            } else if *r.verbose >= 5 {
+                            } else if *r.verbose() >= 5 {
                                 super::retired::reovim_path_ui(11, new_name);
                             }
                         }
@@ -444,13 +444,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if shown {
                                     s.message_char(10);
                                 }
-                                if !*r.got_int {
+                                if !*r.got_int() {
                                     super::retired::reovim_path_ui(4, current_name);
                                 }
                                 previous_name = current_name;
                             }
                             shown = true;
-                            if !*r.got_int {
+                            if !*r.got_int() {
                                 let (file, lnum) = if let Some(last) = active.last_mut() {
                                     (last.file, &mut last.line as *mut i32)
                                 } else {
@@ -573,7 +573,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 if action == 5 {
                     super::retired::reovim_path_keys();
                 }
-                if *r.got_int || crate::input::complete::retired::ins_compl_interrupted() {
+                if *r.got_int() || crate::input::complete::retired::ins_compl_interrupted() {
                     break;
                 }
                 while !active.is_empty() && already.is_null() {
@@ -624,7 +624,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     );
                 }
             } else if !found && action != 5 && !silent {
-                if *r.got_int || crate::input::complete::retired::ins_compl_interrupted() {
+                if *r.got_int() || crate::input::complete::retired::ins_compl_interrupted() {
                     s.search_error(1, ptr::null());
                 } else {
                     super::retired::reovim_path_ui(

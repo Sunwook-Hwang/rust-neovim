@@ -638,54 +638,170 @@ pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
     unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
 }
 
-pub static reovim_printing_host: PrintingHost = PrintingHost {
-    range: &raw const reovim_ex_range_host,
-    operations: &raw const reovim_ex_operation_host,
-    navigation: &raw const reovim_ex_navigation_host,
-    help: &raw const reovim_help_host,
-    services: &raw const reovim_ex_service_host,
-    offsets: (&raw const reovim_printing_offsets).cast(),
-    ids: (&raw const reovim_printing_ids).cast(),
-    silent: (&raw mut crate::startup::globals_retired::silent_mode).cast::<bool>(),
-    info: (&raw mut crate::startup::globals_retired::info_message).cast::<bool>(),
-    busy: (&raw mut crate::startup::globals_retired::global_busy).cast::<i32>(),
-    need_kind: &raw mut global_need_msg_kind,
-    need_begin: &raw mut global_need_beginline,
-    did_out: (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>(),
-    message_col: (&raw const crate::startup::globals_retired::msg_col).cast::<i32>(),
-    scrolled: (&raw const crate::startup::globals_retired::msg_scrolled).cast::<i32>(),
-    report: (&raw const crate::startup::globals_retired::p_report).cast::<i64>(),
-    key_typed: (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>(),
-    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
-    substitutions: (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>(),
-    sub_lines: (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>(),
-    message_buffer: (&raw mut crate::startup::globals_retired::msg_buf).cast::<u8>(),
-    rows: (&raw const crate::startup::globals_retired::Rows).cast::<i32>(),
-    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
-    window_height: (&raw mut crate::startup::globals_retired::p_window).cast::<i64>(),
-    modifier_flags: ((&raw const crate::startup::globals_retired::cmdmod)
-        .cast::<NativeModifiers>())
-    .wrapping_byte_add(CMOD_FLAGS)
-    .cast(),
-    visual_active: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
-    visual: (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>(),
-    locale_sort: &raw const sort_lc,
-    ignore_case_sort: &raw const sort_ic,
-    append_indent: &raw mut append_indent,
-};
+pub static reovim_printing_host: PrintingHost = PrintingHost(0);
+
+impl PrintingHost {
+    #[inline(always)]
+    pub(crate) fn range(&self) -> *const RangeHost {
+        &raw const reovim_ex_range_host
+    }
+    #[inline(always)]
+    pub(crate) fn operations(&self) -> *const OperationHost {
+        &raw const reovim_ex_operation_host
+    }
+    #[inline(always)]
+    pub(crate) fn navigation(&self) -> *const NavigationHost {
+        &raw const reovim_ex_navigation_host
+    }
+    #[inline(always)]
+    pub(crate) fn services(&self) -> *const ServiceHost {
+        &raw const reovim_ex_service_host
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        (&raw const reovim_printing_offsets).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        (&raw const reovim_printing_ids).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn silent(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::silent_mode).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn info(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::info_message).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn busy(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::global_busy).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn need_kind(&self) -> *mut bool {
+        &raw mut global_need_msg_kind
+    }
+    #[inline(always)]
+    pub(crate) fn need_begin(&self) -> *mut i32 {
+        &raw mut global_need_beginline
+    }
+    #[inline(always)]
+    pub(crate) fn did_out(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn message_col(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::msg_col).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn scrolled(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::msg_scrolled).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn report(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_report).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn key_typed(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn substitutions(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn sub_lines(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn message_buffer(&self) -> *mut u8 {
+        (&raw mut crate::startup::globals_retired::msg_buf).cast::<u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn rows(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::Rows).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn columns(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn window_height(&self) -> *mut i64 {
+        (&raw mut crate::startup::globals_retired::p_window).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn modifier_flags(&self) -> *const i32 {
+        ((&raw const crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>())
+            .wrapping_byte_add(CMOD_FLAGS)
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_active(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn visual(&self) -> *mut Position {
+        (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>()
+    }
+    #[inline(always)]
+    pub(crate) fn locale_sort(&self) -> *const bool {
+        &raw const sort_lc
+    }
+    #[inline(always)]
+    pub(crate) fn ignore_case_sort(&self) -> *const bool {
+        &raw const sort_ic
+    }
+    #[inline(always)]
+    pub(crate) fn append_indent(&self) -> *mut i32 {
+        &raw mut append_indent
+    }
+}
 
 #[unsafe(no_mangle)]
-pub static reovim_write_host: WriteHost = WriteHost {
-    range: &raw const reovim_ex_range_host,
-    buffers: &raw const reovim_buffer_command_host,
-    operations: &raw const reovim_ex_operation_host,
-    offsets: (&raw const reovim_write_offsets).cast(),
-    ids: (&raw const reovim_write_ids).cast(),
-    secure: (&raw mut crate::startup::globals_retired::secure).cast::<i32>(),
-    sandbox: (&raw const crate::startup::globals_retired::sandbox).cast::<i32>(),
-    new_buffer: (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>(),
-    redraw_tabline: (&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>(),
-};
+pub static reovim_write_host: WriteHost = WriteHost(0);
+
+impl WriteHost {
+    #[inline(always)]
+    pub(crate) fn range(&self) -> *const RangeHost {
+        &raw const reovim_ex_range_host
+    }
+    #[inline(always)]
+    pub(crate) fn buffers(&self) -> *const BufferCommandHost {
+        &raw const reovim_buffer_command_host
+    }
+    #[inline(always)]
+    pub(crate) fn operations(&self) -> *const OperationHost {
+        &raw const reovim_ex_operation_host
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        (&raw const reovim_write_offsets).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        (&raw const reovim_write_ids).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn secure(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::secure).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn sandbox(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::sandbox).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn new_buffer(&self) -> *mut BufferReference {
+        (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_tabline(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>()
+    }
+}
 
 /// Former `WriteControllerHost` fields, read directly from the Native globals they named.
 pub(crate) mod write_controller_native {

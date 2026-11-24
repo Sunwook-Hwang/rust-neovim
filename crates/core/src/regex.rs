@@ -482,19 +482,13 @@ pub(crate) const WINDOW_CURSOR: usize = 136;
 /// `offsetof(win_T, w_buffer)`.
 pub(crate) const WINDOW_BUFFER: usize = 8;
 #[repr(C)]
-pub struct RegexHost {
-    pub rc_did_emsg: *mut bool,
-    pub got_int: *const bool,
-    pub grapheme_break: crate::grapheme::Break,
-    pub cursor_host: *const crate::cursor::CursorHost,
-    pub visual_pos: *const crate::value::mbyte::Position,
-    pub visual_active: *const bool,
-    pub visual_mode: *const i32,
-    pub selection: *const *mut u8,
-    pub called_emsg: *const i32,
-    pub verbose: *const i64,
-}
+#[derive(Copy, Clone)]
+pub struct RegexHost(pub u8);
 impl RegexHost {
+    #[inline(always)]
+    pub(crate) fn grapheme_break(&self) -> crate::grapheme::Break {
+        utf8proc_grapheme_break_stateful
+    }
     #[inline(always)]
     pub(crate) fn prevchr_len(&self) -> *mut i32 {
         &raw mut PREVCHR_LEN
@@ -2368,9 +2362,8 @@ kernel!(nfa_regfree,(h,p:*mut Prog)->(), {
     }
 });
 #[repr(C)]
-pub struct ArabicHost {
-    pub enabled: unsafe extern "C" fn() -> bool,
-}
+#[derive(Copy, Clone)]
+pub struct ArabicHost(pub u8);
 #[inline]
 unsafe fn achar(_h: &ArabicHost, c: i32) -> *mut AChar {
     unsafe {
@@ -2442,7 +2435,7 @@ unsafe fn shape(
         if !arabic_ok(h, c) {
             return c;
         }
-        let enabled = (h.enabled)();
+        let enabled = reovim_arabic_enabled();
         let current_lam = enabled && c == 0x644 && lam_isolated(*compose) != 0;
         let prev_lam = enabled && prev == 0x644 && lam_isolated(prev_compose) != 0;
         let shaped = if current_lam {
@@ -2473,12 +2466,24 @@ unsafe fn shape(
     }
 }
 #[repr(C)]
-pub struct IndentHost {
-    pub message: unsafe extern "C" fn(*const u8),
-    pub message_arg: unsafe extern "C" fn(*const u8, *const u8),
-    pub tabstop: unsafe extern "C" fn() -> i32,
+#[derive(Copy, Clone)]
+pub struct IndentHost(pub u8);
+unsafe fn tabstop_set(_h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> bool {
+    unsafe {
+        tabstop_set_with(
+            var,
+            array,
+            crate::value::indent::retired::native_message,
+            crate::value::indent::retired::native_message_arg,
+        )
+    }
 }
-unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> bool {
+unsafe fn tabstop_set_with(
+    var: *mut u8,
+    array: *mut *mut i32,
+    message: unsafe extern "C" fn(*const u8),
+    message_arg: unsafe extern "C" fn(*const u8, *const u8),
+) -> bool {
     unsafe {
         if *var == 0 || (*var == b'0' && *var.add(1) == 0) {
             *array = ptr::null_mut();
@@ -2491,9 +2496,9 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
                 let mut end = ptr::null_mut();
                 if strtol(p, &mut end, 10) <= 0 {
                     if end != p {
-                        (h.message)(c"E487: Argument must be positive".as_ptr().cast())
+                        message(c"E487: Argument must be positive".as_ptr().cast())
                     } else {
-                        (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), p)
+                        message_arg(c"E475: Invalid argument: %s".as_ptr().cast(), p)
                     }
                     return false;
                 }
@@ -2502,7 +2507,7 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
                 if *p == b',' && p > var && *p.sub(1) != b',' && *p.add(1) != 0 {
                     count += 1
                 } else {
-                    (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), var);
+                    message_arg(c"E475: Invalid argument: %s".as_ptr().cast(), var);
                     return false;
                 }
             }
@@ -2515,7 +2520,7 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
         while *p != 0 {
             let n = atoi(p);
             if n <= 0 || n > 9999 {
-                (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), p);
+                message_arg(c"E475: Invalid argument: %s".as_ptr().cast(), p);
                 crate::ffi::libc_ext::free((*array).cast());
                 *array = ptr::null_mut();
                 return false;
@@ -2576,7 +2581,7 @@ unsafe fn tabstop_start(_h: &IndentHost, col: i32, ts: i32, vts: *mut i32) -> i3
     }
 }
 unsafe fn tabstop_fromto(
-    h: &IndentHost,
+    _h: &IndentHost,
     start: i32,
     end: i32,
     ts: i32,
@@ -2586,7 +2591,11 @@ unsafe fn tabstop_fromto(
 ) {
     unsafe {
         let mut left = end - start;
-        let ts = if ts == 0 { (h.tabstop)() } else { ts };
+        let ts = if ts == 0 {
+            crate::value::indent::retired::native_tabstop()
+        } else {
+            ts
+        };
         debug_assert!(ts != 0);
         if vts.is_null() || *vts == 0 {
             let first = ts - start % ts;
@@ -2703,27 +2712,21 @@ mod indent_host_tests {
     unsafe extern "C" fn test_msg_arg(msg: *const u8, arg: *const u8) {
         let m = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }.to_string_lossy();
         let a = unsafe { std::ffi::CStr::from_ptr(arg.cast()) }.to_string_lossy();
-        ERRORS.lock().unwrap().push(format!("{m}:{a}"));
-    }
-    unsafe extern "C" fn test_tabstop() -> i32 {
-        8
-    }
-
-    fn host() -> IndentHost {
-        IndentHost {
-            message: test_msg,
-            message_arg: test_msg_arg,
-            tabstop: test_tabstop,
-        }
+        ERRORS.lock().unwrap().push(m.replace("%s", &a));
     }
 
     #[test]
     fn tabstop_set_uses_direct_strtol_and_atoi_without_host_callbacks() {
-        let h = host();
+        let h = IndentHost(0);
         unsafe {
             let mut arr: *mut i32 = ptr::null_mut();
             let mut spec = *b"4,8,12\0";
-            assert!(tabstop_set(&h, spec.as_mut_ptr(), &mut arr));
+            assert!(tabstop_set_with(
+                spec.as_mut_ptr(),
+                &mut arr,
+                test_msg,
+                test_msg_arg,
+            ));
             assert!(!arr.is_null());
             assert_eq!(core::slice::from_raw_parts(arr, 4), &[3, 4, 8, 12]);
             assert_eq!(tabstop_count(&h, arr), 3);
@@ -2736,14 +2739,63 @@ mod indent_host_tests {
             crate::ffi::libc_ext::free(copy.cast());
             crate::ffi::libc_ext::free(arr.cast());
 
-            let mut zero = *b"0\0";
-            assert!(tabstop_set(&h, zero.as_mut_ptr(), &mut arr));
-            assert!(arr.is_null());
-
-            let mut neg = *b"-1\0";
-            assert!(!tabstop_set(&h, neg.as_mut_ptr(), &mut arr));
-            let mut big = *b"10000\0";
-            assert!(!tabstop_set(&h, big.as_mut_ptr(), &mut arr));
+            let cases: &[(&str, bool, &str, &[i32])] = &[
+                ("", true, "", &[]),
+                ("0", true, "", &[]),
+                ("1", true, "", &[1, 1]),
+                ("8", true, "", &[1, 8]),
+                ("1,2,3", true, "", &[3, 1, 2, 3]),
+                ("9999", true, "", &[1, 9999]),
+                ("10000", false, "E475: Invalid argument: 10000", &[]),
+                ("-1", false, "E487: Argument must be positive", &[]),
+                ("+1", false, "E475: Invalid argument: +1", &[]),
+                (" 1", false, "E475: Invalid argument:  1", &[]),
+                ("a", false, "E475: Invalid argument: a", &[]),
+                ("1,", false, "E475: Invalid argument: 1,", &[]),
+                ("1,,2", false, "E475: Invalid argument: ,2", &[]),
+                ("1,0", false, "E487: Argument must be positive", &[]),
+                ("0,1", false, "E487: Argument must be positive", &[]),
+                ("1,-1", false, "E487: Argument must be positive", &[]),
+                (
+                    "2147483648",
+                    false,
+                    "E475: Invalid argument: 2147483648",
+                    &[],
+                ),
+                ("4294967297", true, "", &[1, 1]),
+                (
+                    "999999999999999999999",
+                    false,
+                    "E475: Invalid argument: 999999999999999999999",
+                    &[],
+                ),
+                ("1,2x", false, "E475: Invalid argument: 1,2x", &[]),
+            ];
+            for &(input, expected_ok, expected_err, expected_arr) in cases {
+                ERRORS.lock().unwrap().clear();
+                let mut buf = input.as_bytes().to_vec();
+                buf.push(0);
+                let mut out: *mut i32 = ptr::null_mut();
+                let ok = tabstop_set_with(buf.as_mut_ptr(), &mut out, test_msg, test_msg_arg);
+                assert_eq!(ok, expected_ok, "input={input:?}");
+                let errs = ERRORS.lock().unwrap().clone();
+                if expected_err.is_empty() {
+                    assert!(errs.is_empty(), "input={input:?} errs={errs:?}");
+                } else {
+                    assert_eq!(errs, vec![expected_err.to_string()], "input={input:?}");
+                }
+                if expected_arr.is_empty() {
+                    assert!(out.is_null(), "input={input:?}");
+                } else {
+                    assert!(!out.is_null(), "input={input:?}");
+                    assert_eq!(
+                        core::slice::from_raw_parts(out, expected_arr.len()),
+                        expected_arr,
+                        "input={input:?}"
+                    );
+                    crate::ffi::libc_ext::free(out.cast());
+                }
+            }
         }
     }
 }
@@ -3956,9 +4008,7 @@ pub struct SyncArabicHost(pub ArabicHost);
 unsafe impl Sync for SyncArabicHost {}
 
 #[unsafe(export_name = "reovim_arabic_host")]
-pub static REOVIM_ARABIC_HOST: SyncArabicHost = SyncArabicHost(ArabicHost {
-    enabled: reovim_arabic_enabled,
-});
+pub static REOVIM_ARABIC_HOST: SyncArabicHost = SyncArabicHost(ArabicHost(0));
 
 /// # Safety
 /// Retains Neovim's `arabic_maycombine` C entry point contract.
@@ -4114,8 +4164,8 @@ mod layout_tests {
         assert_eq!(offset_of!(NfaProg, in_use), offset_of!(Prog, in_use));
 
         assert_eq!(offset_of!(AChar, c), 0);
-        assert_eq!(offset_of!(ArabicHost, enabled), 0);
-        assert_eq!(offset_of!(IndentHost, message), 0);
+        assert_eq!(size_of::<ArabicHost>(), 1);
+        assert_eq!(size_of::<IndentHost>(), 1);
     }
 }
 kernel!(skip_to_start,(h,c:i32,col:*mut i32)->i32, {
@@ -5757,18 +5807,7 @@ unsafe impl Sync for boundaries::BoundaryHost {}
 /// Retired `regexp.c` host table (`reovim_regex_host`).
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_regex_host: RegexHost = RegexHost {
-    rc_did_emsg: &raw mut RC_DID_EMSG,
-    got_int: (&raw const globals_retired::got_int).cast(),
-    grapheme_break: utf8proc_grapheme_break_stateful,
-    cursor_host: &raw const reovim_cursor_host,
-    visual_pos: (&raw const globals_retired::VIsual).cast(),
-    visual_active: (&raw const globals_retired::VIsual_active).cast(),
-    visual_mode: (&raw const globals_retired::VIsual_mode).cast(),
-    selection: (&raw const globals_retired::p_sel).cast(),
-    called_emsg: (&raw const globals_retired::called_emsg).cast(),
-    verbose: (&raw const globals_retired::p_verbose).cast(),
-};
+pub static reovim_regex_host: RegexHost = RegexHost(0);
 
 /// Retired `regexp.c` boundary host table (`reovim_regex_boundary_host`).
 #[unsafe(no_mangle)]

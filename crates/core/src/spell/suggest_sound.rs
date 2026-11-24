@@ -90,7 +90,7 @@ pub(super) unsafe fn finish() {
                 let mut todo = (*table).used as i32;
                 let mut hi = (*table).array;
                 while todo > 0 {
-                    if !(*hi).key.is_null() && (*hi).key != hash_host().removed {
+                    if !(*hi).key.is_null() && (*hi).key != hash_host().removed() {
                         allocation::xfree((*hi).key.cast_mut().sub(SFT_WORD).cast());
                         todo -= 1;
                     }
@@ -292,7 +292,7 @@ pub(super) unsafe fn add_sound_suggest(
             hash,
             hashes,
         );
-        if (*hi).key.is_null() || (*hi).key == hash_host().removed {
+        if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
             let sft = allocation::xmalloc(SFT_WORD + goodword_len + 1).cast::<u8>();
             sft.cast::<i16>().write(score as i16);
             ptr::copy_nonoverlapping(goodword, sft.add(SFT_WORD), goodword_len + 1);

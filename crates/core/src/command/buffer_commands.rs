@@ -846,7 +846,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_script_host_execute(
         let h = &*host;
         let mut len = 0;
         let script =
-            crate::completion::reovim_script_get(e.cast(), &mut len, (*h.settings()).options);
+            crate::completion::reovim_script_get(e.cast(), &mut len, (*h.settings()).options());
         if !script.is_null() {
             let args = crate::value::tv_list_alloc(3);
             crate::value::tv_list_append_allocated_string(args, script);

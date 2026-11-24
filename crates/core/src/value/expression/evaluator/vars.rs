@@ -1045,7 +1045,7 @@ variable!(reovim_vars_list_table,(h,table:*mut HashTable,prefix:*const u8,empty:
     while remaining > 0 && !*v.got_int() {
         let key = (*slot).key;
         slot = slot.add(1);
-        if key.is_null() || key == (*h.hash()).removed {
+        if key.is_null() || key == (*h.hash()).removed() {
             continue;
         }
         remaining -= 1;
@@ -1681,7 +1681,7 @@ variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
             } else {
                 (*state).item.add(1)
             };
-            while (*(*state).item).key.is_null() || (*(*state).item).key == (*h.hash()).removed {
+            while (*(*state).item).key.is_null() || (*(*state).item).key == (*h.hash()).removed() {
                 (*state).item = (*state).item.add(1);
             }
             let key = (*(*state).item).key;
@@ -1719,7 +1719,7 @@ variable!(reovim_vars_delete_menutrans,(h)->(),{
     let mut item = (*table).array;
     while remaining > 0 {
         let key = (*item).key;
-        if !key.is_null() && key != (*h.hash()).removed {
+        if !key.is_null() && key != (*h.hash()).removed() {
             remaining -= 1;
             if starts_with(key, b"menutrans_") {
                 reovim_vars_delete(table, item, h);

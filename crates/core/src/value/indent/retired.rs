@@ -156,17 +156,17 @@ unsafe fn buffer_field<T>(offset: usize) -> *mut T {
 // `NGETTEXT()` do not translate in this build (`ENABLE_LIBINTL=OFF`).
 
 // reovim_indent_host
-unsafe extern "C" fn native_message(msg: *const u8) {
+pub(crate) unsafe extern "C" fn native_message(msg: *const u8) {
     unsafe {
         emsg(msg);
     }
 }
-unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
+pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
     unsafe {
         crate::message::semsg_fmt(msg, &[crate::message::FormatArg::Str(arg)]);
     }
 }
-unsafe extern "C" fn native_tabstop() -> i32 {
+pub(crate) unsafe extern "C" fn native_tabstop() -> i32 {
     unsafe { *buffer_field::<i64>(B_P_TS) as i32 }
 }
 
@@ -413,11 +413,7 @@ pub static reovim_indent_native_callbacks: [Callback; 32] = [
 unsafe impl Sync for IndentHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_indent_host: IndentHost = IndentHost {
-    message: native_message,
-    message_arg: native_message_arg,
-    tabstop: native_tabstop,
-};
+pub static reovim_indent_host: IndentHost = IndentHost(0);
 
 #[unsafe(no_mangle)]
 pub static reovim_indent_edit_host: IndentEditHost = 0;

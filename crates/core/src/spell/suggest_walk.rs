@@ -270,7 +270,7 @@ unsafe fn trie_walk(
                 crate::reovim_hash_hash(word),
                 hashes,
             );
-            !(*hi).key.is_null() && (*hi).key != hash_host().removed
+            !(*hi).key.is_null() && (*hi).key != hash_host().removed()
         };
 
         let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far

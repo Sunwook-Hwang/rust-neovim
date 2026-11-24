@@ -54,7 +54,7 @@ static mut SORT_ABORT: bool = false;
 
 use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
 unsafe fn allocation() -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*reovim_printing_host.range).lookup()).arguments()).allocation() }
+    unsafe { (*(*(*reovim_printing_host.range()).lookup()).arguments()).allocation() }
 }
 
 unsafe fn reset() {
@@ -142,7 +142,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
             return 0;
         }
         fast_breakcheck();
-        if *p.interrupted {
+        if *p.interrupted() {
             SORT_ABORT = true;
         }
         let result = if SORT_NR {
@@ -200,7 +200,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
     unsafe {
         let p = &reovim_printing_host;
-        let r = &*p.range;
+        let r = &*p.range();
         let alloc = allocation();
         let mut count = ((*e).line2 - (*e).line1) as usize + 1;
         if count <= 1
@@ -371,7 +371,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 if !pattern(regexp).is_null() {
                     fast_breakcheck();
                 }
-                if *p.interrupted {
+                if *p.interrupted() {
                     break 'sort;
                 }
                 line += 1;
@@ -407,7 +407,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                     new_bytes = new_bytes.wrapping_add(bytes);
                 }
                 fast_breakcheck();
-                if *p.interrupted {
+                if *p.interrupted() {
                     break 'sort;
                 }
                 i += 1;
@@ -448,14 +448,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                     true,
                 );
             }
-            (*cursor(&*p.operations)).line = (*e).line1;
+            (*cursor(&*p.operations())).line = (*e).line1;
             crate::command::ex_docmd_retired::beginline(IDS[7]);
         }
         reovim_xfree(records.cast(), alloc);
         reovim_xfree(SORTBUF1.cast(), alloc);
         reovim_xfree(SORTBUF2.cast(), alloc);
         vim_regfree(pattern(regexp));
-        if *p.interrupted {
+        if *p.interrupted() {
             sort_error(3, ptr::null());
         }
     }
@@ -466,7 +466,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
     unsafe {
         let p = &reovim_printing_host;
-        let r = &*p.range;
+        let r = &*p.range();
         let alloc = allocation();
         let mut count = (*e).line2 - (*e).line1 + 1;
         let mut maximum = 0;
@@ -552,7 +552,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             let ml = crate::host_tables::memline();
             for line in (*e).line1..=(*e).line2 {
                 maximum = maximum.max(crate::storage::memline::reovim_ml_length(line, ml));
-                if *p.interrupted {
+                if *p.interrupted() {
                     break 'uniq;
                 }
             }
@@ -633,7 +633,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     changed = true;
                 }
                 fast_breakcheck();
-                if *p.interrupted {
+                if *p.interrupted() {
                     break 'uniq;
                 }
                 i += 1;
@@ -656,12 +656,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     true,
                 );
             }
-            (*cursor(&*p.operations)).line = (*e).line1;
+            (*cursor(&*p.operations())).line = (*e).line1;
             crate::command::ex_docmd_retired::beginline(IDS[7]);
         }
         reovim_xfree(SORTBUF1.cast(), alloc);
         vim_regfree(pattern(regexp));
-        if *p.interrupted {
+        if *p.interrupted() {
             sort_error(3, ptr::null());
         }
     }

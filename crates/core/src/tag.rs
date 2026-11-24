@@ -44,7 +44,7 @@ unsafe fn cluster_len(p: *const u8) -> i32 {
                     first,
                     second,
                     state,
-                    r.grapheme_break,
+                    r.grapheme_break(),
                     arabic,
                 )
             },

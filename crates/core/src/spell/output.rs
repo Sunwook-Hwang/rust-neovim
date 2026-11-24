@@ -149,10 +149,10 @@ unsafe fn word(
                     table.array,
                     table.mask,
                     untagged,
-                    hash_host().removed,
+                    hash_host().removed(),
                 );
                 let key = (*item).key;
-                if !key.is_null() && key != hash_host().removed {
+                if !key.is_null() && key != hash_host().removed() {
                     let count = *key.sub(2).cast::<u16>();
                     let mut digits = [0u8; 6];
                     let mut at = 5;
@@ -552,8 +552,8 @@ unsafe fn replace(_e: *mut Exarg) {
         );
         let length = text::length(pattern);
         *p_ws_ptr() = 0;
-        *reovim_printing_host.substitutions = 0;
-        *reovim_printing_host.sub_lines = 0;
+        *reovim_printing_host.substitutions() = 0;
+        *reovim_printing_host.sub_lines() = 0;
         (*cursor()).line = 0;
         loop {
             if *got_int_ptr()
@@ -611,17 +611,17 @@ unsafe fn replace(_e: *mut Exarg) {
                     &raw const reovim_storage_change_host,
                 );
                 if (*cursor()).line != previous {
-                    *reovim_printing_host.sub_lines += 1;
+                    *reovim_printing_host.sub_lines() += 1;
                     previous = (*cursor()).line;
                 }
-                *reovim_printing_host.substitutions += 1;
+                *reovim_printing_host.substitutions() += 1;
             }
             (*cursor()).col += tolen as i32;
         }
         *p_ws_ptr() = i32::from(wrap);
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast(), &raw const reovim_allocation_host);
-        if *reovim_printing_host.substitutions == 0 {
+        if *reovim_printing_host.substitutions() == 0 {
             crate::message::semsg_fmt(
                 c"E753: Not found: %s".as_ptr().cast(),
                 &[crate::message::FormatArg::Str(repl_from)],

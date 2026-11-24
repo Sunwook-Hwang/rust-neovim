@@ -485,14 +485,14 @@ unsafe fn search_regcomp(
     matched: *mut crate::regex::MultiMatch,
 ) -> i32 {
     unsafe {
-        *(*h.regex()).rc_did_emsg = false;
+        *(*h.regex()).rc_did_emsg() = false;
         let mut magic = i32::from(h.magic_set());
         if pat.is_null() || *pat == 0 {
             let index = if which == 2 { *h.last_index() } else { which };
             let p = h.patterns().add(index as usize);
             if (*p).pattern.is_null() {
                 h.missing_pattern(which == 1);
-                *(*h.regex()).rc_did_emsg = true;
+                *(*h.regex()).rc_did_emsg() = true;
                 return 0;
             }
             pat = (*p).pattern;
@@ -772,7 +772,7 @@ unsafe fn is_zero_width(
 ) -> i32 {
     unsafe {
         let mut result = -1;
-        let errors = *(*h.regex()).called_emsg;
+        let errors = *(*h.regex()).called_emsg();
         if pattern.is_null() {
             let p = h.patterns().add(*h.last_index() as usize);
             pattern = (*p).pattern;
@@ -832,7 +832,7 @@ unsafe fn is_zero_width(
                     break;
                 }
             }
-            if *(*h.regex()).called_emsg == errors {
+            if *(*h.regex()).called_emsg() == errors {
                 result = i32::from(
                     nmatched != 0
                         && matched.start[0].line == matched.end[0].line
@@ -966,9 +966,9 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
     unsafe {
         use crate::value::mbyte::Position;
         let regex = &*h.regex();
-        let visual = regex.visual_pos.cast_mut();
-        let active = regex.visual_active.cast_mut();
-        let mode = regex.visual_mode.cast_mut();
+        let visual = regex.visual_pos().cast_mut();
+        let active = regex.visual_active().cast_mut();
+        let mode = regex.visual_mode().cast_mut();
         let wrapscan = h.wrapscan().cast_mut();
         let saved_wrap = *wrapscan != 0;
         let saved_visual = *visual;
@@ -979,7 +979,7 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
                 .cast::<Position>()
         };
         let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
-        if *active && **regex.selection == b'e' && less(*visual, *cursor()) {
+        if *active && **regex.selection() == b'e' && less(*visual, *cursor()) {
             h.move_position(cursor(), false, false);
         }
         let skip = forward && *active && less(*cursor(), *visual);
@@ -1068,7 +1068,7 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
         }
         *active = true;
         *mode = 118;
-        if **regex.selection == b'e' {
+        if **regex.selection() == b'e' {
             if forward && !less(*cursor(), *visual) {
                 h.move_position(cursor(), true, false);
             } else if !forward && !less(*visual, *cursor()) {
@@ -1383,7 +1383,7 @@ unsafe fn update_search_stat(
                 0
             };
             let mut reusable = core::mem::zeroed::<crate::regex::MultiMatch>();
-            while !*(*h.regex()).got_int
+            while !*(*h.regex()).got_int()
                 && searchit_impl::<true>(
                     h,
                     *h.current_win(),
@@ -1419,7 +1419,7 @@ unsafe fn update_search_stat(
                 }
             }
             crate::regex::entry_vim_regfree(reusable.prog);
-            if *(*h.regex()).got_int {
+            if *(*h.regex()).got_int() {
                 (*cache).stat.current = -1;
             }
             if done {
@@ -1455,7 +1455,7 @@ unsafe fn show_pat_in_path(
         } else if *h.message_silent() == 0 {
             h.goto_cmdline(true);
         }
-        if *(*h.regex()).got_int {
+        if *(*h.regex()).got_int() {
             return;
         }
         let mut len = crate::garray::string_len(text);
@@ -1473,7 +1473,7 @@ unsafe fn show_pat_in_path(
                 h.path_numbers(count, *line_number);
             }
             h.print_line(text);
-            if *(*h.regex()).got_int || kind != 2 || len == 0 || *text.add(len - 1) != 92 {
+            if *(*h.regex()).got_int() || kind != 2 || len == 0 || *text.add(len - 1) != 92 {
                 break;
             }
             if !file.is_null() {
@@ -1556,7 +1556,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     unsafe {
         let lines = || ptr::read(buf.cast::<u8>().add(BUF_LINES).cast::<i32>());
         let regex = &*h.regex();
-        let errors = *regex.called_emsg;
+        let errors = *regex.called_emsg();
         let mut local = core::mem::MaybeUninit::<MultiMatch>::uninit();
         let matched = if COUNT_ONLY && !reusable.is_null() {
             // The internal count loop owns this private stack slot;no caller snapshot is needed.
@@ -1591,7 +1591,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 matched,
             ) == 0
         {
-            if options & 0x0c != 0 && !*regex.rc_did_emsg {
+            if options & 0x0c != 0 && !*regex.rc_did_emsg() {
                 h.search_error(0, *h.pattern());
             }
             if !COUNT_ONLY && !reusable.is_null() {
@@ -1605,8 +1605,8 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         }
         let from_end = *cpo == b'c';
         let aborted = || {
-            *regex.got_int
-                || *regex.called_emsg > errors
+            *regex.got_int()
+                || *regex.called_emsg() > errors
                 || (!timed_out.is_null() && *timed_out != 0)
         };
         let mut submatch = 0;
@@ -1685,7 +1685,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                         h.regex(),
                     );
                     if matched.prog.is_null()
-                        || *regex.called_emsg > errors
+                        || *regex.called_emsg() > errors
                         || (!timed_out.is_null() && *timed_out != 0)
                     {
                         break;
@@ -1899,7 +1899,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                         break;
                     }
                     h.line_breakcheck();
-                    if *regex.got_int {
+                    if *regex.got_int() {
                         break;
                     }
                     if options & 0x800 != 0
@@ -1948,7 +1948,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
         }
         if !found {
-            if *regex.got_int {
+            if *regex.got_int() {
                 h.search_error(1, *h.pattern());
             } else if options & 0x0c == 0x0c {
                 h.search_error(
@@ -2524,7 +2524,7 @@ unsafe fn findmatchlimit(
                         }
                     }
                     pos.col = 0;
-                    while !*(*h.regex()).got_int {
+                    while !*(*h.regex()).got_int() {
                         if (hash_dir > 0 && pos.line == lines()) || (hash_dir <= 0 && pos.line == 1)
                         {
                             break;
@@ -2590,7 +2590,7 @@ unsafe fn findmatchlimit(
             if lisp && comment_col != i32::MAX && pos.col > comment_col {
                 lisp_comment = true;
             }
-            while !*(*h.regex()).got_int {
+            while !*(*h.regex()).got_int() {
                 if backward {
                     if lisp_comment && pos.col < comment_col {
                         break;

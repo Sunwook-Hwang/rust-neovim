@@ -22,9 +22,7 @@ unsafe impl Sync for SyncHashHost {}
 
 /// `reovim_hash_host` (built without `HT_DEBUG`).
 #[unsafe(export_name = "reovim_hash_host")]
-pub static REOVIM_HASH_HOST: SyncHashHost = SyncHashHost(HashHost {
-    removed: &raw const HASH_REMOVED,
-});
+pub static REOVIM_HASH_HOST: SyncHashHost = SyncHashHost(HashHost(0));
 
 #[inline(always)]
 fn host() -> *const HashHost {

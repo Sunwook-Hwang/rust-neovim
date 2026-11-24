@@ -228,7 +228,7 @@ unsafe fn deadly_signal(signum: i32) -> ! {
             && signum != SIGNAL_NUMBERS[INT]
             && signum != SIGNAL_NUMBERS[TERM]
         {
-            reovim_cmd_autowrite_all(crate::command::ex_cmds_retired::reovim_write_host.buffers);
+            reovim_cmd_autowrite_all(crate::command::ex_cmds_retired::reovim_write_host.buffers());
         }
         reovim_preserve_exit(io_buf.cast())
     }
@@ -246,7 +246,7 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
             Some(TSTP) => {
                 if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0 {
                     reovim_cmd_autowrite_all(
-                        crate::command::ex_cmds_retired::reovim_write_host.buffers,
+                        crate::command::ex_cmds_retired::reovim_write_host.buffers(),
                     );
                 }
             }

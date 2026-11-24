@@ -5950,9 +5950,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn hash_host(&self) -> crate::hashtab::HashHost {
-        crate::hashtab::HashHost {
-            removed: self.hash_removed(),
-        }
+        crate::hashtab::HashHost(0)
     }
     #[inline]
     unsafe fn line(&self, buf: *mut c_void, lnum: i32) -> *mut u8 {

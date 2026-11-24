@@ -198,7 +198,7 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
             hash,
             hash_host() as *const _,
         );
-        if (*item).key.is_null() || (*item).key == hash_host().removed {
+        if (*item).key.is_null() || (*item).key == hash_host().removed() {
             let record =
                 allocation::reovim_xmalloc(2 + size + 1, &raw const reovim_allocation_host)
                     .cast::<u8>();

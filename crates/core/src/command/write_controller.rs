@@ -90,11 +90,11 @@ unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
 unsafe fn allocation() -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*(*native::write()).range).lookup()).arguments()).allocation() }
+    unsafe { (*(*(*(*native::write()).range()).lookup()).arguments()).allocation() }
 }
 unsafe fn confirmed() -> bool {
     unsafe {
-        let b = &*(*native::write()).buffers;
+        let b = &*(*native::write()).buffers();
         *b.confirm() != 0 || *b.modifier_flags() & id(0) != 0
     }
 }
@@ -160,7 +160,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
 ) -> i32 {
     unsafe {
         let w = &*native::write();
-        let r = &*w.range;
+        let r = &*w.range();
         let alloc = allocation();
         let flags = *field::<i32>(buffer, 3);
         if (other
@@ -229,8 +229,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
 pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
     unsafe {
         let w = &*native::write();
-        let b = &*w.buffers;
-        let r = &*w.range;
+        let b = &*w.buffers();
+        let r = &*w.range();
         let mut name = ptr::null_mut();
         let mut full = (*e).arg;
         let mut allocated = ptr::null_mut();
@@ -376,7 +376,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 );
                 if (*e).cmdidx == id(6) && result == 1 {
                     *field::<i32>(*r.buffer(), 0) = 0;
-                    *w.redraw_tabline = true;
+                    *w.redraw_tabline() = true;
                 }
                 if (*e).cmdidx == id(6) || missing {
                     crate::value::window::frame::direct::do_autochdir();
@@ -392,8 +392,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
 pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
     unsafe {
         let w = &*native::write();
-        let b = &*w.buffers;
-        let r = &*w.range;
+        let b = &*w.buffers();
+        let r = &*w.range();
         let mut errors = 0;
         let force = (*e).forceit;
         let exiting = *b.exiting();

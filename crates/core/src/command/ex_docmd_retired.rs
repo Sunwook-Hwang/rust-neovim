@@ -1555,18 +1555,50 @@ pub(crate) mod setting_native {
     }
 }
 
-pub static reovim_ex_setting_host: SettingHost = SettingHost {
-    range: &raw const reovim_ex_range_host,
-    options: (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
-    detect: &raw mut filetype_detect,
-    plugin: &raw mut filetype_plugin,
-    indent: &raw mut filetype_indent,
-    files: reovim_ex_setting_files.0.as_ptr(),
-    errors_off: (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>(),
-    no_search: (&raw mut crate::startup::globals_retired::no_hlsearch).cast::<bool>(),
-    search_highlight: (&raw const crate::startup::globals_retired::p_hls).cast::<i32>(),
-    ids: reovim_ex_setting_ids.as_ptr(),
-};
+pub static reovim_ex_setting_host: SettingHost = SettingHost(0);
+
+impl SettingHost {
+    #[inline(always)]
+    pub(crate) fn range(&self) -> *const RangeHost {
+        &raw const reovim_ex_range_host
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
+        (&raw const reovim_option_host).cast::<crate::options::OptionHost>()
+    }
+    #[inline(always)]
+    pub(crate) fn detect(&self) -> *mut i32 {
+        &raw mut filetype_detect
+    }
+    #[inline(always)]
+    pub(crate) fn plugin(&self) -> *mut i32 {
+        &raw mut filetype_plugin
+    }
+    #[inline(always)]
+    pub(crate) fn indent(&self) -> *mut i32 {
+        &raw mut filetype_indent
+    }
+    #[inline(always)]
+    pub(crate) fn files(&self) -> *const *mut u8 {
+        reovim_ex_setting_files.0.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn errors_off(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn no_search(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::no_hlsearch).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn search_highlight(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_hls).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        reovim_ex_setting_ids.as_ptr()
+    }
+}
 
 #[unsafe(no_mangle)]
 pub static reovim_ex_display_host: DisplayHost = DisplayHost(0);

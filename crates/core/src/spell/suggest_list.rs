@@ -435,7 +435,7 @@ pub(super) unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
             hash,
             hashes,
         );
-        if !(*hi).key.is_null() && (*hi).key != hash_host().removed {
+        if !(*hi).key.is_null() && (*hi).key != hash_host().removed() {
             // already present
             return;
         }

@@ -124,7 +124,7 @@ pub(super) unsafe fn wordcount_adj(
         let hash = crate::reovim_hash_hash(word);
         let hi =
             hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash, hashes);
-        if (*hi).key.is_null() || (*hi).key == hash_host().removed {
+        if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
             return score;
         }
         let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
@@ -231,7 +231,7 @@ pub(super) unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool 
                     hash,
                     hashes,
                 );
-                if (*hi).key.is_null() || (*hi).key == hash_host().removed {
+                if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
                     0
                 } else {
                     let klen = CStr::from_ptr((*hi).key.cast()).count_bytes();

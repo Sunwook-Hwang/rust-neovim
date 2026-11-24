@@ -232,8 +232,14 @@ pub unsafe extern "C" fn reovim_hash_find_len(
 /// Tombstone of the native dictionary table. Allocation goes straight to
 /// `crate::allocation`; the build has no `HT_DEBUG` counters.
 #[repr(C)]
-pub struct HashHost {
-    pub removed: *const u8,
+#[derive(Copy, Clone)]
+pub struct HashHost(pub u8);
+
+impl HashHost {
+    #[inline(always)]
+    pub(crate) fn removed(&self) -> *const u8 {
+        &raw const crate::foundations::hashtab_retired::HASH_REMOVED
+    }
 }
 
 /// `hash_add()` duplicate-key internal error (`_()` is the identity in this build).
@@ -268,7 +274,7 @@ pub unsafe extern "C" fn reovim_hash_clear_all(
         let mut item = (*table).array;
         while remaining != 0 {
             let key = (*item).key;
-            if !key.is_null() && key != h.removed {
+            if !key.is_null() && key != h.removed() {
                 crate::allocation::xfree(key.sub(offset as usize).cast_mut().cast());
                 remaining -= 1;
             }
@@ -336,7 +342,7 @@ pub unsafe extern "C" fn reovim_hash_may_resize(
         let mut remaining = (*table).used;
         let mut item = old;
         while remaining != 0 {
-            if !(*item).key.is_null() && (*item).key != h.removed {
+            if !(*item).key.is_null() && (*item).key != h.removed() {
                 let mut index = (*item).hash & mask;
                 let mut destination = new.add(index);
                 if !(*destination).key.is_null() {
@@ -388,7 +394,7 @@ pub unsafe extern "C" fn reovim_hash_remove_full(
 ) {
     unsafe {
         let h = &*host;
-        reovim_hash_remove(table, item, h.removed);
+        reovim_hash_remove(table, item, h.removed());
         reovim_hash_may_resize(table, 0, h);
     }
 }
@@ -412,7 +418,7 @@ pub unsafe extern "C" fn reovim_hash_add(
         let h = &*host;
         let (hash, length) = key_hash_len(key);
         let item = reovim_hash_lookup_host((*table).array, (*table).mask, key, length, hash, h);
-        if !(*item).key.is_null() && (*item).key != h.removed {
+        if !(*item).key.is_null() && (*item).key != h.removed() {
             duplicate(key);
             return 0;
         }
@@ -433,7 +439,7 @@ pub unsafe extern "C" fn reovim_hash_lookup_host(
 ) -> *mut HashItem {
     unsafe {
         let h = &*host;
-        lookup(array, mask, key, len, hash, h.removed)
+        lookup(array, mask, key, len, hash, h.removed())
     }
 }
 /// # Safety
@@ -446,5 +452,5 @@ pub(crate) unsafe fn debug_results() {
 /// # Safety
 /// Host is the native hash host with its stable tombstone address.
 pub unsafe extern "C" fn reovim_hash_key_removed(host: *const HashHost) -> *const u8 {
-    unsafe { (*host).removed }
+    unsafe { (*host).removed() }
 }
