@@ -1,9 +1,7 @@
 //! User-command lookup and completion context, borrowing Native parser storage.
-use super::registry::Command;
+use super::registry::{Command, local_commands};
 use super::*;
 pub mod usercmd_retired;
-#[repr(C)]
-pub struct ContextHost(pub u8);
 /// # Safety
 /// All pointers and offsets obey the Native find_ucmd parser contract.
 pub unsafe extern "C" fn reovim_find_ucmd(
@@ -12,10 +10,8 @@ pub unsafe extern "C" fn reovim_find_ucmd(
     full: *mut i32,
     xp: *mut c_void,
     completion: *mut i32,
-    _host: *const ContextHost,
 ) -> *mut u8 {
     unsafe {
-        let registry = &usercmd_retired::reovim_registry_host;
         let command = load::<*mut u8>(eap, usercmd_retired::EA_CMD);
         let length = p.offset_from(command) as i32;
         let plain = length >= 8
@@ -26,9 +22,10 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let mut found = false;
         let mut possible = false;
         let mut ambiguous_local = false;
-        let mut array = registry.local();
+        let global_arr = &raw mut usercmd_retired::ucmds;
+        let mut array = local_commands();
         loop {
-            let global = array == registry.global;
+            let global = array == global_arr;
             use crate::ffi::libc_ext::strncmp;
             let mut j = 0;
             if plain && (*array).len >= 16 {
@@ -77,9 +74,9 @@ pub unsafe extern "C" fn reovim_find_ucmd(
                             possible = true;
                         }
                         *field::<i32>(eap, usercmd_retired::EA_CMDIDX) = if global {
-                            registry.user
+                            usercmd_retired::CMD_USER
                         } else {
-                            registry.user_buffer
+                            usercmd_retired::CMD_USER_BUF
                         };
                         *field::<u32>(eap, usercmd_retired::EA_ARGT) = (*uc).flags;
                         *field::<i32>(eap, usercmd_retired::EA_USERIDX) = j;
@@ -117,7 +114,7 @@ pub unsafe extern "C" fn reovim_find_ucmd(
             if j < (*array).len || global {
                 break;
             }
-            array = registry.global;
+            array = global_arr;
         }
         if ambiguous_local {
             if !xp.is_null() {
@@ -138,7 +135,6 @@ pub unsafe extern "C" fn reovim_find_ucmd(
 pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
     xp: *mut c_void,
     argument: *const u8,
-    _host: *const ContextHost,
 ) -> *const u8 {
     unsafe {
         let mut arg = argument;
@@ -189,7 +185,6 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
     context: i32,
     xp: *mut c_void,
     force: bool,
-    _host: *const ContextHost,
 ) -> *const u8 {
     unsafe {
         if context == usercmd_retired::EXPAND_NOTHING || flags & usercmd_retired::EX_XFILE != 0 {

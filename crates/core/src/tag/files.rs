@@ -60,7 +60,7 @@ pub(super) unsafe fn expand(
         {
             let command = &raw const super::retired::reovim_command_boundary_host;
             crate::completion::boundary::reovim_ExpandInit(frame, command);
-            let options = (*command).base;
+            let options = crate::host_tables::option();
             *frame
                 .cast::<u8>()
                 .add(crate::options::EXPAND_CONTEXT)

@@ -107,7 +107,7 @@ export!(reovim_normal_cmd,normal_cmd,(oap:*mut OperatorArguments,toplevel:bool) 
 
 pub(super) unsafe fn check_text_locked(h: &NormalHost, oa: *mut c_void) -> bool {
     unsafe {
-        if !crate::completion::reovim_text_locked((*h.command_line).base) {
+        if !crate::completion::reovim_text_locked(crate::host_tables::option()) {
             return false;
         }
         if !oa.is_null() {
@@ -124,7 +124,7 @@ pub(super) unsafe fn check_text_or_curbuf_locked(h: &NormalHost, oa: *mut c_void
         if check_text_locked(h, oa) {
             return true;
         }
-        if !crate::completion::reovim_curbuf_locked((*h.command_line).base) {
+        if !crate::completion::reovim_curbuf_locked(crate::host_tables::option()) {
             return false;
         }
         if !oa.is_null() {

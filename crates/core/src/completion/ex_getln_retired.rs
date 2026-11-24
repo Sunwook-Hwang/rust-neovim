@@ -115,14 +115,8 @@ unsafe extern "C" fn command_line_execute(state: *mut c_void, key: i32) -> i32 {
     unsafe { reovim_command_line_execute(state, key, option()) }
 }
 
-// SAFETY: the host table is a zero-field marker.
-unsafe impl Sync for BoundaryHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_command_boundary_host: BoundaryHost = BoundaryHost {
-    base: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
-    line: (&raw mut CCLINE).cast(),
-};
+pub static reovim_command_boundary_host: BoundaryHost = 0;
 
 // Public C entry points of retired `ex_getln.c`.
 

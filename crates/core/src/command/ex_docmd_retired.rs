@@ -44,7 +44,7 @@ pub(super) use crate::{
         substitution::SubstitutionHost,
         ui::UiCommandHost,
     },
-    completion::{boundary::BoundaryHost, registry::RegistryHost, user_context::ContextHost},
+    completion::boundary::BoundaryHost,
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     ex_eval::{cleanup::CleanupHost, lifecycle::LifecycleHost as ExceptionLifecycle},
     garray::{ArrayHost, GArray, string_len},
@@ -297,8 +297,6 @@ use crate::command::ex_cmds_retired::reovim_buffer_command_host;
 use crate::command::ex_cmds_retired::reovim_shell_controller_host;
 use crate::command::ex_cmds_retired::reovim_substitution_host;
 use crate::completion::ex_getln_retired::reovim_command_boundary_host;
-use crate::completion::user_context::usercmd_retired::reovim_registry_host;
-use crate::completion::user_context::usercmd_retired::reovim_user_context_host;
 use crate::ex_eval::retired::reovim_ex_cleanup_host;
 use crate::ex_eval::retired::reovim_ex_lifecycle_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
@@ -1328,8 +1326,6 @@ pub static reovim_ex_lookup_host: LookupHost = LookupHost {
     modifier_count: 24,
     ids: reovim_ex_lookup_ids.as_ptr(),
     functions: reovim_ex_lookup_functions.0.as_ptr(),
-    users: &raw const reovim_user_context_host,
-    registry: &raw const reovim_registry_host,
     get_string: unsafe { core::mem::transmute(tv_get_string as *const ()) },
     user_index: 156,
     expand_nothing: EXPAND_NOTHING,

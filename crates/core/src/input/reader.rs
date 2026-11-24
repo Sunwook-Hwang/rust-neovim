@@ -493,11 +493,12 @@ impl ReaderHost {
         unsafe {
             let m = (*(*(*self.mapping).buffers).input).messages;
             {
-                let b = &*(*(*(*m).screen).popup).command;
-                !(*(b
-                    .line
+                let line = crate::completion::boundary::reovim_get_cmdline_info(
+                    (*(*(*m).screen).popup).command,
+                );
+                !(*(line
                     .cast::<u8>()
-                    .add(*(*b.base).cmdline_offsets)
+                    .add(*(*crate::host_tables::option()).cmdline_offsets)
                     .cast::<*mut u8>()))
                 .is_null()
             }

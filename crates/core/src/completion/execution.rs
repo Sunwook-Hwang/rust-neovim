@@ -24,7 +24,6 @@ unsafe fn find(mut p: *mut u8, target: u8) -> *mut u8 {
 
 unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
     unsafe {
-        let registry = &retired::reovim_registry_host;
         let modifiers: *mut c_void = (&raw mut globals_retired::cmdmod).cast();
         ExpansionState {
             argument: load(eap, retired::EA_ARG),
@@ -37,8 +36,7 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
             address_count: load(eap, retired::EA_ADDR_COUNT),
             register: load(eap, retired::EA_REGNAME),
             force: load::<i32>(eap, retired::EA_FORCEIT) != 0,
-            single_argument: load::<u32>(eap, retired::EA_ARGT) & (*registry.attributes).masks[5]
-                != 0,
+            single_argument: load::<u32>(eap, retired::EA_ARGT) & retired::ATTRIBUTE_MASKS[5] != 0,
             modifiers: CommandModifiers {
                 flags: load(modifiers, retired::CMOD_FLAGS_AT),
                 split: load(modifiers, retired::CMOD_SPLIT_AT),
@@ -52,11 +50,10 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
 /// Native parser/command storage and services follow do_ucmd's original lifetime contract.
 pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
     unsafe {
-        let registry = &retired::reovim_registry_host;
-        let array = if load::<i32>(eap, retired::EA_CMDIDX) == registry.user {
-            registry.global
+        let array = if load::<i32>(eap, retired::EA_CMDIDX) == retired::CMD_USER {
+            &raw mut retired::ucmds
         } else {
-            registry.local()
+            super::registry::local_commands()
         };
         let cmd = (*array)
             .data
@@ -148,20 +145,24 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
                 break;
             }
             total += bytes(p).len();
-            buffer = ((*registry.allocation).malloc)(total + 1).cast::<u8>();
+            buffer = (crate::foundations::memory_retired::reovim_allocation_host.malloc)(total + 1)
+                .cast::<u8>();
         }
-        let restore = (*cmd).flags & (*registry.attributes).masks[2] == 0;
-        let saved = ptr::read(registry.context);
+        let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
+        let context = (&raw mut globals_retired::current_sctx)
+            .cast::<crate::value::expression::evaluator::parser::ScriptContext>();
+        let saved = ptr::read(context);
         if restore {
-            (*registry.context).id = (*cmd).context.id;
+            (*context).id = (*cmd).context.id;
         }
         retired::reovim_usercmd_native_execution_command(buffer, eap, retired::DOCMD_FLAGS);
         // execute can redefine commands and invalidate cmd; do not dereference it again.
         if restore {
-            ptr::write(registry.context, saved);
+            ptr::write(context, saved);
         }
-        ((*registry.allocation).free)(buffer.cast());
-        ((*registry.allocation).free)(split_buffer.cast());
+        let free = crate::foundations::memory_retired::reovim_allocation_host.free;
+        free(buffer.cast());
+        free(split_buffer.cast());
         0
     }
 }

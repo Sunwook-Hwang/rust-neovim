@@ -53,12 +53,11 @@ unsafe fn padding(buffer: *mut u8, length: &mut usize, target: i64) {
 /// Prefix, ordered arrays and message storage/services obey the original uc_list contract.
 pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
     unsafe {
-        let registry = &retired::reovim_registry_host;
-        let attributes = &*registry.attributes;
         let buffer = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
         let mut found = false;
         retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        let mut array = registry.local();
+        let global = &raw mut retired::ucmds;
+        let mut array = super::registry::local_commands();
         loop {
             let mut i = 0;
             while i < (*array).len {
@@ -79,17 +78,20 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     break;
                 }
                 let mut spaces = 4;
-                for (mask, byte) in [(attributes.masks[0], b'!'), (attributes.masks[1], b'"')] {
+                for (mask, byte) in [
+                    (retired::ATTRIBUTE_MASKS[0], b'!'),
+                    (retired::ATTRIBUTE_MASKS[1], b'"'),
+                ] {
                     if flags & mask != 0 {
                         retired::msg_putchar(byte as i32);
                         spaces -= 1;
                     }
                 }
-                if array != registry.global {
+                if array != global {
                     retired::msg_putchar(b'b' as i32);
                     spaces -= 1;
                 }
-                if flags & attributes.masks[3] != 0 {
+                if flags & retired::ATTRIBUTE_MASKS[3] != 0 {
                     retired::msg_putchar(b'|' as i32);
                     spaces -= 1;
                 }
@@ -106,9 +108,9 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 length += 1;
                 let over = length as i64 - 22;
                 length = 0;
-                let extra = attributes.masks[4];
-                let single = attributes.masks[5];
-                let required = attributes.masks[6];
+                let extra = retired::ATTRIBUTE_MASKS[4];
+                let single = retired::ATTRIBUTE_MASKS[5];
+                let required = retired::ATTRIBUTE_MASKS[6];
                 let arguments = flags & (extra | single | required);
                 let nargs = if arguments == 0 {
                     Some(b'0')
@@ -128,15 +130,15 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     length += 1;
                 }
                 padding(buffer, &mut length, 5 - over);
-                if flags & (attributes.masks[7] | attributes.masks[10]) != 0 {
-                    if flags & attributes.masks[10] != 0 {
+                if flags & (retired::ATTRIBUTE_MASKS[7] | retired::ATTRIBUTE_MASKS[10]) != 0 {
+                    if flags & retired::ATTRIBUTE_MASKS[10] != 0 {
                         length += write_number(
                             buffer.add(length),
                             retired::IOSIZE - length,
                             (*cmd).default,
                             true,
                         );
-                    } else if flags & attributes.masks[8] != 0 {
+                    } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
                         *buffer.add(length) = b'%';
                         length += 1;
                     } else if (*cmd).default >= 0 {
@@ -153,8 +155,9 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 }
                 padding(buffer, &mut length, 8 - over);
                 for j in 0..super::attributes::ADDRESS_COUNT {
-                    let candidate = &*attributes.addresses.add(j);
-                    if candidate.kind != attributes.contexts[1] && candidate.kind == (*cmd).address
+                    let candidate = &retired::addr_type_complete.0[j];
+                    if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
+                        && candidate.kind == (*cmd).address
                     {
                         length += write_text(
                             buffer.add(length),
@@ -165,18 +168,20 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     }
                 }
                 padding(buffer, &mut length, 13 - over);
-                let completion = reovim_get_command_complete((*cmd).completion, attributes.user);
+                let completion = reovim_get_command_complete((*cmd).completion);
                 if !completion.is_null() {
                     length += write_text(buffer.add(length), retired::IOSIZE - length, completion);
                 }
                 padding(buffer, &mut length, 25 - over);
                 *buffer.add(length) = 0;
                 retired::msg_outtrans(buffer, 0, false);
-                if (*cmd).lua_reference != registry.no_reference {
+                if (*cmd).lua_reference != retired::LUA_NOREF {
                     let reference =
                         retired::nlua_funcref_str((*cmd).lua_reference, ptr::null_mut());
                     retired::msg_puts_hl(reference, retired::HLF_8, false);
-                    ((*registry.allocation).free)(reference.cast());
+                    (crate::foundations::memory_retired::reovim_allocation_host.free)(
+                        reference.cast(),
+                    );
                     if *(*cmd).replacement != 0 {
                         retired::msg_puts(
                             c"\n                                               "
@@ -206,10 +211,10 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 }
                 i += 1;
             }
-            if array == registry.global || i < (*array).len {
+            if array == global || i < (*array).len {
                 break;
             }
-            array = registry.global;
+            array = global;
         }
         if !found {
             retired::reovim_usercmd_native_listing_none();

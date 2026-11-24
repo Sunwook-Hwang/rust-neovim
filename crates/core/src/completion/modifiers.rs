@@ -1,4 +1,5 @@
 //! User-command modifier serialization with Native masks and borrowed state.
+use super::user_context::usercmd_retired as retired;
 use super::*;
 #[repr(C)]
 pub struct CommandModifiers {
@@ -7,11 +8,18 @@ pub struct CommandModifiers {
     pub tab: i32,
     pub verbose: i32,
 }
-#[repr(C)]
-pub struct ModifierHost {
-    pub window_owner: *const crate::value::window::WindowHost,
-    pub flags: [i32; 14],
-    pub splits: [i32; 6],
+#[inline]
+unsafe fn current_tab_index() -> i32 {
+    unsafe {
+        let window_owner =
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast();
+        crate::value::window::reovim_tabpage_index(
+            *crate::value::window::eval_retired::REOVIM_WINDOW_HOST
+                .0
+                .current_tab,
+            window_owner,
+        )
+    }
 }
 struct Cursor {
     output: *mut u8,
@@ -61,18 +69,13 @@ impl Cursor {
         text[count..count + suffix.len()].copy_from_slice(suffix);
         unsafe { self.append(&text[..count + suffix.len()], multiple) }
     }
-    unsafe fn window(
-        &mut self,
-        state: &CommandModifiers,
-        multiple: &mut bool,
-        host: &ModifierHost,
-    ) -> usize {
+    unsafe fn window(&mut self, state: &CommandModifiers, multiple: &mut bool) -> usize {
         let mut length = 0;
-        for (mask, text) in
-            host.splits[..3]
-                .iter()
-                .zip([b"aboveleft".as_slice(), b"belowright", b"botright"])
-        {
+        for (mask, text) in retired::MODIFIER_SPLITS[..3].iter().zip([
+            b"aboveleft".as_slice(),
+            b"belowright",
+            b"botright",
+        ]) {
             if state.split & mask != 0 {
                 length += unsafe { self.append(text, multiple) };
             }
@@ -80,18 +83,18 @@ impl Cursor {
         if state.tab > 0 {
             let number = state.tab - 1;
             length += unsafe {
-                if number == host.current_tab_index() {
+                if number == current_tab_index() {
                     self.append(b"tab", multiple)
                 } else {
                     self.numbered(number, b"tab", multiple)
                 }
             };
         }
-        for (mask, text) in
-            host.splits[3..]
-                .iter()
-                .zip([b"topleft".as_slice(), b"vertical", b"horizontal"])
-        {
+        for (mask, text) in retired::MODIFIER_SPLITS[3..].iter().zip([
+            b"topleft".as_slice(),
+            b"vertical",
+            b"horizontal",
+        ]) {
             if state.split & mask != 0 {
                 length += unsafe { self.append(text, multiple) };
             }
@@ -109,14 +112,13 @@ pub unsafe extern "C" fn reovim_add_cmd_modifier(
     unsafe { Cursor::new(output).append(bytes(text), &mut *multiple) }
 }
 /// # Safety
-/// Output is NULL or a writable NUL string with sufficient capacity; state, flag and host are valid.
+/// Output is NULL or a writable NUL string with sufficient capacity; state and flag are valid.
 pub unsafe extern "C" fn reovim_add_win_cmd_modifiers(
     output: *mut u8,
     state: *const CommandModifiers,
     multiple: *mut bool,
-    host: *const ModifierHost,
 ) -> usize {
-    unsafe { Cursor::new(output).window(&*state, &mut *multiple, &*host) }
+    unsafe { Cursor::new(output).window(&*state, &mut *multiple) }
 }
 /// # Safety
 /// Output is NULL or has capacity for all modifier bytes plus the original terminator contract.
@@ -125,11 +127,9 @@ pub unsafe extern "C" fn reovim_uc_mods(
     mut output: *mut u8,
     state: *const CommandModifiers,
     quote: bool,
-    host: *const ModifierHost,
 ) -> usize {
     unsafe {
         let state = &*state;
-        let host = &*host;
         if !output.is_null() {
             if quote {
                 *output = b'"';
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn reovim_uc_mods(
         };
         let mut multiple = false;
         let mut length = if quote { 2 } else { 0 };
-        for (mask, name) in host.flags[..12].iter().zip([
+        for (mask, name) in retired::MODIFIER_FLAGS[..12].iter().zip([
             b"browse".as_slice(),
             b"confirm",
             b"hide",
@@ -167,9 +167,9 @@ pub unsafe extern "C" fn reovim_uc_mods(
                 length += cursor.append(name, &mut multiple);
             }
         }
-        if state.flags & host.flags[12] != 0 {
+        if state.flags & retired::MODIFIER_FLAGS[12] != 0 {
             length += cursor.append(
-                if state.flags & host.flags[13] != 0 {
+                if state.flags & retired::MODIFIER_FLAGS[13] != 0 {
                     b"silent!"
                 } else {
                     b"silent"
@@ -185,22 +185,10 @@ pub unsafe extern "C" fn reovim_uc_mods(
                 cursor.numbered(number, b"verbose", &mut multiple)
             };
         }
-        length += cursor.window(state, &mut multiple, host);
+        length += cursor.window(state, &mut multiple);
         if quote && !output.is_null() {
             *output.add(length - 2) = b'"';
         }
         length
-    }
-}
-
-impl ModifierHost {
-    #[inline]
-    pub(crate) unsafe fn current_tab_index(&self) -> i32 {
-        unsafe {
-            crate::value::window::reovim_tabpage_index(
-                *(*self.window_owner).current_tab,
-                self.window_owner,
-            )
-        }
     }
 }

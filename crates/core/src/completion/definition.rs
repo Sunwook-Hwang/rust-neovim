@@ -8,14 +8,13 @@ use super::*;
 /// Argument, callbacks and registration storage obey the original ex_command contract.
 pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool) {
     unsafe {
-        let registry = &retired::reovim_registry_host;
-        let attributes = &*registry.attributes;
+        let alloc = &crate::foundations::memory_retired::reovim_allocation_host;
         let mut flags = 0;
         let mut default = -1;
         let mut local = 0;
-        let mut completion = (*attributes.user).nothing;
+        let mut completion = retired::EXPAND_NOTHING;
         let mut completion_argument = ptr::null_mut();
-        let mut address = attributes.contexts[0];
+        let mut address = retired::ATTRIBUTE_CONTEXTS[0];
         let has_attributes = *argument == b'-';
         let mut p = argument;
         while *p == b'-' {
@@ -30,10 +29,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
                 &mut completion,
                 &mut completion_argument,
                 &mut address,
-                attributes,
             ) == 0
             {
-                ((*registry.allocation).free)(completion_argument.cast());
+                (alloc.free)(completion_argument.cast());
                 return;
             }
             p = skipwhite(end).cast_mut();
@@ -42,7 +40,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
         let end = reovim_uc_validate_name(name);
         if end.is_null() {
             retired::reovim_usercmd_native_definition_error(0);
-            ((*registry.allocation).free)(completion_argument.cast());
+            (alloc.free)(completion_argument.cast());
             return;
         }
         let length = end.offset_from(name) as usize;
@@ -53,7 +51,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
             retired::reovim_usercmd_native_definition_error(1);
         } else if length <= 4 && core::slice::from_raw_parts(name, length) == &b"Next"[..length] {
             retired::reovim_usercmd_native_definition_error(2);
-        } else if completion > 0 && flags & attributes.masks[4] == 0 {
+        } else if completion > 0 && flags & retired::ATTRIBUTE_MASKS[4] == 0 {
             retired::reovim_usercmd_native_definition_error(3);
         } else {
             reovim_uc_add_command(
@@ -65,15 +63,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
                 local,
                 completion,
                 completion_argument,
-                registry.no_reference,
-                registry.no_reference,
+                retired::LUA_NOREF,
+                retired::LUA_NOREF,
                 address,
-                registry.no_reference,
+                retired::LUA_NOREF,
                 force,
-                registry,
             );
             return;
         }
-        ((*registry.allocation).free)(completion_argument.cast());
+        (alloc.free)(completion_argument.cast());
     }
 }

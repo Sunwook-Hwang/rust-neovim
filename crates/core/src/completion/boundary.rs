@@ -5,11 +5,7 @@ use crate::autocmd::retired::apply_autocmds;
 use crate::startup::globals_retired;
 use crate::ui::retired::{ui_call_cmdline_block_hide, ui_call_cmdline_hide};
 use crate::value::{Value, mbyte::Position};
-#[repr(C)]
-pub struct BoundaryHost {
-    pub base: *const OptionHost,
-    pub line: *mut c_void,
-}
+pub type BoundaryHost = u8;
 #[inline]
 fn ccline() -> *mut c_void {
     (&raw mut ex_getln_retired::CCLINE).cast()
@@ -18,9 +14,10 @@ macro_rules! internal_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$s:ident,$h:ident,$body:block)=>{
         /// # Safety
         /// Native borrowed line/view/value storage and callbacks retain their contracts.
+        #[allow(unused_variables)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*$s:*const BoundaryHost)->$ret {
             #[allow(unused_unsafe)]
-            unsafe {#[allow(unused_variables)] let $h=&*(*$s).base;$body}
+            unsafe {let $h=&*crate::host_tables::option();$body}
         }
     };
 }
@@ -29,9 +26,10 @@ macro_rules! boundary {
         /// # Safety
         /// Native borrowed line/view/value storage and callbacks retain their contracts.
         #[unsafe(no_mangle)]
+        #[allow(unused_variables)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*$s:*const BoundaryHost)->$ret {
             #[allow(unused_unsafe)]
-            unsafe {#[allow(unused_variables)] let $h=&*(*$s).base;$body}
+            unsafe {let $h=&*crate::host_tables::option();$body}
         }
     };
 }

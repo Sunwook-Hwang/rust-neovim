@@ -66,12 +66,10 @@ unsafe fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
 /// Buffer/command storage, arena and Lua-ref services obey commands_array's Native contract.
 pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
     unsafe {
-        let registry = &retired::reovim_registry_host;
-        let attributes = &*registry.attributes;
-        let array = if buffer.is_null() {
-            registry.global
+        let array: *mut crate::garray::GArray = if buffer.is_null() {
+            &raw mut retired::ucmds
         } else {
-            field(buffer, registry.buffer_commands)
+            field(buffer, retired::BUF_UCMDS)
         };
         let mut result =
             retired::reovim_api_indirect_reovim_metadata_dictionary(arena, (*array).len as usize);
@@ -110,12 +108,12 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                     ApiObject {
                         kind: retired::OBJECT_KINDS[1],
                         data: ApiData {
-                            boolean: (*cmd).flags & attributes.masks[mask] != 0,
+                            boolean: (*cmd).flags & retired::ATTRIBUTE_MASKS[mask] != 0,
                         },
                     },
                 );
             }
-            if (*cmd).preview_reference != registry.no_reference {
+            if (*cmd).preview_reference != retired::LUA_NOREF {
                 let reference = retired::api_new_luaref((*cmd).preview_reference);
                 put(
                     &mut item,
@@ -126,7 +124,7 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                     },
                 );
             }
-            if (*cmd).lua_reference != registry.no_reference {
+            if (*cmd).lua_reference != retired::LUA_NOREF {
                 let reference = retired::api_new_luaref((*cmd).lua_reference);
                 put(
                     &mut item,
@@ -138,9 +136,9 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                 );
             }
             let flags = (*cmd).flags;
-            let extra = attributes.masks[4];
-            let single = attributes.masks[5];
-            let required = attributes.masks[6];
+            let extra = retired::ATTRIBUTE_MASKS[4];
+            let single = retired::ATTRIBUTE_MASKS[5];
+            let required = retired::ATTRIBUTE_MASKS[6];
             let arguments = flags & (extra | single | required);
             let nargs = if arguments == 0 {
                 b'0'
@@ -164,7 +162,7 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                 },
             );
             put(&mut item, c"nargs".as_ptr().cast(), string(copied));
-            let completion = if (*cmd).completion_reference != registry.no_reference {
+            let completion = if (*cmd).completion_reference != retired::LUA_NOREF {
                 ApiObject {
                     kind: retired::OBJECT_KINDS[5],
                     data: ApiData {
@@ -172,7 +170,7 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                     },
                 }
             } else {
-                let name = reovim_get_command_complete((*cmd).completion, attributes.user);
+                let name = reovim_get_command_complete((*cmd).completion);
                 if name.is_null() {
                     nil()
                 } else {
@@ -190,7 +188,7 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                     borrowed_object(completion_argument)
                 },
             );
-            let count = if flags & attributes.masks[10] == 0 {
+            let count = if flags & retired::ATTRIBUTE_MASKS[10] == 0 {
                 nil()
             } else if (*cmd).default >= 0 {
                 string(copy_number(arena, (*cmd).default))
@@ -198,9 +196,9 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                 borrowed_object(c"0".as_ptr().cast())
             };
             put(&mut item, c"count".as_ptr().cast(), count);
-            let range = if flags & attributes.masks[7] == 0 {
+            let range = if flags & retired::ATTRIBUTE_MASKS[7] == 0 {
                 nil()
-            } else if flags & attributes.masks[8] != 0 {
+            } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
                 borrowed_object(c"%".as_ptr().cast())
             } else if (*cmd).default >= 0 {
                 string(copy_number(arena, (*cmd).default))
@@ -210,8 +208,10 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
             put(&mut item, c"range".as_ptr().cast(), range);
             let mut address = nil();
             for j in 0..super::attributes::ADDRESS_COUNT {
-                let candidate = &*attributes.addresses.add(j);
-                if candidate.kind != attributes.contexts[1] && candidate.kind == (*cmd).address {
+                let candidate = &retired::addr_type_complete.0[j];
+                if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
+                    && candidate.kind == (*cmd).address
+                {
                     address = borrowed_object(candidate.name);
                     break;
                 }

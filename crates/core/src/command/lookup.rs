@@ -3,8 +3,8 @@ use super::arguments::{ArgumentHost, field, reovim_cmd_one_letter};
 use crate::{
     allocation::reovim_xstrdup,
     completion::{
-        registry::{RegistryHost, reovim_expand_user_command_name, reovim_get_user_command_name},
-        user_context::{ContextHost, reovim_find_ucmd},
+        registry::{reovim_expand_user_command_name, reovim_get_user_command_name},
+        user_context::reovim_find_ucmd,
     },
     text::reovim_text_skipwhite,
     value::Value,
@@ -36,8 +36,6 @@ pub struct LookupHost {
     pub modifier_count: usize,
     pub ids: *const i32,
     pub functions: *const *const c_void,
-    pub users: *const ContextHost,
-    pub registry: *const RegistryHost,
     pub get_string: unsafe extern "C-unwind" fn(*const Value) -> *const u8,
     pub user_index: usize,
     pub expand_nothing: i32,
@@ -146,7 +144,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 while (*p).is_ascii_alphanumeric() {
                     p = p.add(1);
                 }
-                p = reovim_find_ucmd(e, p, full, ptr::null_mut(), ptr::null_mut(), h.users);
+                p = reovim_find_ucmd(e, p, full, ptr::null_mut(), ptr::null_mut());
             }
             if p == command(e, h) {
                 *field::<i32>(e, 1, a) = h.count;
@@ -319,11 +317,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
             return;
         }
         let name = if index < 0 {
-            reovim_get_user_command_name(
-                *e.cast::<u8>().add(h.user_index).cast::<i32>(),
-                index,
-                h.registry,
-            )
+            reovim_get_user_command_name(*e.cast::<u8>().add(h.user_index).cast::<i32>(), index)
         } else {
             (*h.commands.add(index as usize)).name
         };
@@ -340,7 +334,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_name(
     unsafe {
         let h = &*host;
         if index >= h.count {
-            reovim_expand_user_command_name(index, h.registry)
+            reovim_expand_user_command_name(index)
         } else {
             (*h.commands.add(index as usize)).name
         }

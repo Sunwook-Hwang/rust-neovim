@@ -3094,16 +3094,23 @@ unsafe fn check_size(minimum: i32, min_columns: i32, h: &ScreenHost) {
 
 unsafe fn command_one_key(h: &ScreenHost) -> bool {
     unsafe {
-        let owner = &*(*h.popup).command;
+        let owner = (*h.popup).command;
         let line = crate::completion::boundary::reovim_get_cmdline_info(owner);
-        *field::<bool>(line, *(*owner.base).cmdline_offsets.add(23))
+        *field::<bool>(
+            line,
+            *(*crate::host_tables::option()).cmdline_offsets.add(23),
+        )
     }
 }
 unsafe fn command_mouse_used(h: &ScreenHost) -> bool {
     unsafe {
-        let owner = &*(*h.popup).command;
+        let owner = (*h.popup).command;
         let line = crate::completion::boundary::reovim_get_cmdline_info(owner);
-        !(*field::<*mut bool>(line, *(*owner.base).cmdline_offsets.add(24))).is_null()
+        !(*field::<*mut bool>(
+            line,
+            *(*crate::host_tables::option()).cmdline_offsets.add(24),
+        ))
+        .is_null()
     }
 }
 

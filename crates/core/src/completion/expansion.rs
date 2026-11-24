@@ -347,12 +347,7 @@ pub unsafe extern "C" fn reovim_uc_check_code(
                 }
             }
             Some(9) => {
-                return super::modifiers::reovim_uc_mods(
-                    output,
-                    &state.modifiers,
-                    quote != 0,
-                    &raw const retired::reovim_modifier_host,
-                );
+                return super::modifiers::reovim_uc_mods(output, &state.modifiers, quote != 0);
             }
             _ => {
                 if !output.is_null() {

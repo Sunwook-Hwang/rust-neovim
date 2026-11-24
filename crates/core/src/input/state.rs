@@ -150,10 +150,12 @@ impl StateHost {
         unsafe {
             let m = (*(*self.buffers).input).messages;
             {
-                let b = &*(*(*(*m).screen).popup).command;
-                *(b.line
+                let line = crate::completion::boundary::reovim_get_cmdline_info(
+                    (*(*(*m).screen).popup).command,
+                );
+                *(line
                     .cast::<u8>()
-                    .add(*(*b.base).cmdline_offsets.add(23))
+                    .add(*(*crate::host_tables::option()).cmdline_offsets.add(23))
                     .cast::<bool>())
             }
         }

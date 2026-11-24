@@ -1,11 +1,8 @@
 //! User-command registration and ownership, on Native ordered arrays.
-use super::attributes::AttributeHost;
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::{
-    allocation::AllocationHost,
-    garray::{ArrayHost, GArray},
-    value::expression::evaluator::parser::ScriptContext,
+    garray::GArray, startup::globals_retired, value::expression::evaluator::parser::ScriptContext,
 };
 #[repr(C)]
 pub struct Command {
@@ -20,24 +17,6 @@ pub struct Command {
     pub completion_reference: i32,
     pub preview_reference: i32,
     pub lua_reference: i32,
-}
-#[repr(C)]
-pub struct RegistryHost {
-    pub window_control: *const crate::value::window::control::ControlHost,
-    pub global: *mut GArray,
-    pub current_buffer: *mut *mut c_void,
-    pub buffer_commands: usize,
-
-    pub array: *const ArrayHost,
-    pub allocation: *const AllocationHost,
-    pub attributes: *const AttributeHost,
-    pub context: *mut ScriptContext,
-    pub no_reference: i32,
-    pub buffer_flag: i32,
-    pub user: i32,
-    pub user_buffer: i32,
-    pub command_size: i32,
-    pub cpo: *const *const u8,
 }
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
@@ -73,71 +52,84 @@ unsafe fn insertion_index(name: *const u8, length: usize, array: *mut GArray) ->
 unsafe fn entry(array: *mut GArray, index: i32) -> *mut Command {
     unsafe { (*array).data.cast::<Command>().offset(index as isize) }
 }
-unsafe fn current(host: &RegistryHost) -> *mut GArray {
-    unsafe { field(*host.current_buffer, host.buffer_commands) }
-}
-unsafe fn release_reference(reference: *mut i32, host: &RegistryHost) {
+#[inline]
+pub(crate) unsafe fn local_commands() -> *mut GArray {
     unsafe {
-        if *reference != host.no_reference {
+        let window = crate::value::window::control::reovim_prevwin_curwin(
+            &raw const crate::value::window::retired::reovim_window_control_host,
+        );
+        let buffer = *window
+            .cast::<u8>()
+            .add(crate::value::window::WIN_BUFFER)
+            .cast::<*mut u8>();
+        buffer.add(retired::BUF_UCMDS).cast()
+    }
+}
+unsafe fn current() -> *mut GArray {
+    unsafe {
+        field(
+            *(&raw mut globals_retired::curbuf).cast(),
+            retired::BUF_UCMDS,
+        )
+    }
+}
+unsafe fn release_reference(reference: *mut i32) {
+    unsafe {
+        if *reference != retired::LUA_NOREF {
             retired::api_free_luaref(*reference);
-            *reference = host.no_reference;
+            *reference = retired::LUA_NOREF;
         }
     }
 }
 /// # Safety
 /// Command owns Native strings/Lua references and host services obey Native unwind/reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command, host: *const RegistryHost) {
+pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
     unsafe {
-        let h = &*host;
-        ((*h.allocation).free)((*command).name.cast());
-        ((*h.allocation).free)((*command).replacement.cast());
-        ((*h.allocation).free)((*command).completion_argument.cast());
-        release_reference(ptr::addr_of_mut!((*command).completion_reference), h);
-        release_reference(ptr::addr_of_mut!((*command).lua_reference), h);
-        release_reference(ptr::addr_of_mut!((*command).preview_reference), h);
+        let alloc = &crate::foundations::memory_retired::reovim_allocation_host;
+        (alloc.free)((*command).name.cast());
+        (alloc.free)((*command).replacement.cast());
+        (alloc.free)((*command).completion_argument.cast());
+        release_reference(ptr::addr_of_mut!((*command).completion_reference));
+        release_reference(ptr::addr_of_mut!((*command).lua_reference));
+        release_reference(ptr::addr_of_mut!((*command).preview_reference));
     }
 }
 /// # Safety
-/// Array owns initialized command entries and Native allocator storage; host is valid.
-pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray, host: *const RegistryHost) {
+/// Array owns initialized command entries and Native allocator storage.
+pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
     unsafe {
-        let h = &*host;
         if !(*array).data.is_null() {
             let mut index = 0;
             while index < (*array).len {
-                reovim_free_ucmd(entry(array, index), host);
+                reovim_free_ucmd(entry(array, index));
                 index += 1;
             }
         }
-        crate::garray::clear(h.array, array);
+        crate::garray::clear(&raw const retired::reovim_array_host, array);
     }
 }
 /// # Safety
 /// Global/current-buffer command arrays and Native services are valid.
-pub unsafe extern "C-unwind" fn reovim_ex_comclear(host: *const RegistryHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_comclear() {
     unsafe {
-        let h = &*host;
-        reovim_uc_clear(h.global, host);
-        if !(*h.current_buffer).is_null() {
-            reovim_uc_clear(current(h), host);
+        reovim_uc_clear(&raw mut retired::ucmds);
+        if !(*(&raw mut globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
+            reovim_uc_clear(current());
         }
     }
 }
 /// # Safety
 /// Index is in the Native completion range; command arrays and borrowed names remain valid.
-pub unsafe extern "C" fn reovim_get_user_commands(
-    mut index: i32,
-    host: *const RegistryHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let local = h.local();
+        let local = local_commands();
         if index < (*local).len {
             return (*entry(local, index)).name;
         }
         index -= (*local).len;
-        if index < (*h.global).len {
-            let name = (*entry(h.global, index)).name;
+        let global = &raw mut retired::ucmds;
+        if index < (*global).len {
+            let name = (*entry(global, index)).name;
             if (*local).len > 0 {
                 let commands = core::slice::from_raw_parts(
                     (*local).data.cast::<Command>(),
@@ -157,26 +149,19 @@ pub unsafe extern "C" fn reovim_get_user_commands(
 }
 /// # Safety
 /// Index follows the Native command enumeration contract; arrays remain valid.
-pub unsafe extern "C" fn reovim_expand_user_command_name(
-    index: i32,
-    host: *const RegistryHost,
-) -> *mut u8 {
-    unsafe { reovim_get_user_commands(index - (*host).command_size, host) }
+pub unsafe extern "C" fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
+    unsafe { reovim_get_user_commands(index - retired::CMD_SIZE) }
 }
 /// # Safety
 /// Index is nonnegative and Native cmdidx/arrays/borrowed names are valid.
-pub unsafe extern "C" fn reovim_get_user_command_name(
-    index: i32,
-    kind: i32,
-    host: *const RegistryHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        if kind == h.user && index < (*h.global).len {
-            return (*entry(h.global, index)).name;
+        let global = &raw mut retired::ucmds;
+        if kind == retired::CMD_USER && index < (*global).len {
+            return (*entry(global, index)).name;
         }
-        if kind == h.user_buffer {
-            let local = h.local();
+        if kind == retired::CMD_USER_BUF {
+            let local = local_commands();
             if index < (*local).len {
                 return (*entry(local, index)).name;
             }
@@ -186,24 +171,20 @@ pub unsafe extern "C" fn reovim_get_user_command_name(
 }
 /// # Safety
 /// Index is in the Native address completion range, including its terminating NULL entry.
-pub unsafe extern "C" fn reovim_get_user_cmd_addr_type(
-    index: i32,
-    host: *const RegistryHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
     unsafe {
-        (*(*(*host).attributes).addresses.offset(index as isize))
-            .name
-            .cast_mut()
+        (*retired::addr_type_complete
+            .0
+            .as_ptr()
+            .offset(index as isize))
+        .name
+        .cast_mut()
     }
 }
 /// # Safety
 /// Argument is readable Native NUL storage; arrays/ownership/services follow Native command contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_delcommand(
-    argument: *const u8,
-    host: *const RegistryHost,
-) {
+pub unsafe extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
     unsafe {
-        let h = &*host;
         let mut arg = argument;
         let mut buffer_only = false;
         if has_prefix(arg, b"-buffer") && matches!(*arg.add(7), b' ' | b'\t') {
@@ -213,7 +194,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(
                 arg = arg.add(1);
             }
         }
-        let mut array = current(h);
+        let global = &raw mut retired::ucmds;
+        let mut array = current();
         let mut command = ptr::null_mut();
         let mut result = -1;
         let mut index;
@@ -227,16 +209,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(
                 }
                 index += 1;
             }
-            if array == h.global || result == 0 || buffer_only {
+            if array == global || result == 0 || buffer_only {
                 break;
             }
-            array = h.global;
+            array = global;
         }
         if result != 0 {
             retired::reovim_usercmd_native_registry_error(if buffer_only { 2 } else { 1 }, arg);
             return;
         }
-        reovim_free_ucmd(command, host);
+        reovim_free_ucmd(command);
         (*array).len -= 1;
         if index < (*array).len {
             ptr::copy(command.add(1), command, ((*array).len - index) as usize);
@@ -261,10 +243,12 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
     address: i32,
     lua_reference: i32,
     force: bool,
-    host: *const RegistryHost,
 ) -> i32 {
     unsafe {
-        let h = &*host;
+        let alloc_ptr = &raw const crate::foundations::memory_retired::reovim_allocation_host;
+        let alloc = &*alloc_ptr;
+        let array_host = &raw const retired::reovim_array_host;
+        let context = (&raw mut globals_retired::current_sctx).cast::<ScriptContext>();
         let mut converted = ptr::null_mut();
         retired::replace_termcodes(
             replacement,
@@ -273,16 +257,16 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             0,
             0,
             ptr::null_mut(),
-            *h.cpo,
+            *(&raw const globals_retired::p_cpo).cast::<*const u8>(),
         );
         if converted.is_null() {
-            converted = crate::allocation::reovim_xstrdup(replacement, h.allocation);
+            converted = crate::allocation::reovim_xstrdup(replacement, alloc_ptr);
         }
-        let array = if local_flags & h.buffer_flag != 0 {
-            let array = current(h);
+        let array = if local_flags & retired::UC_BUFFER != 0 {
+            let array = current();
             if (*array).itemsize == 0 {
                 crate::garray::reovim_ga_init(
-                    h.array,
+                    array_host,
                     array,
                     core::mem::size_of::<Command>() as i32,
                     4,
@@ -290,7 +274,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             }
             array
         } else {
-            h.global
+            &raw mut retired::ucmds
         };
         let mut command = ptr::null_mut();
         let mut comparison = 1;
@@ -310,31 +294,31 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         }
         if comparison == 0 {
             if !force
-                && ((*command).context.id != (*h.context).id
-                    || (*command).context.sequence == (*h.context).sequence)
+                && ((*command).context.id != (*context).id
+                    || (*command).context.sequence == (*context).sequence)
             {
                 retired::reovim_usercmd_native_registry_error(0, name);
-                ((*h.allocation).free)(converted.cast());
-                ((*h.allocation).free)(completion_argument.cast());
+                (alloc.free)(converted.cast());
+                (alloc.free)(completion_argument.cast());
                 let mut lua = lua_reference;
                 let mut complete = completion_reference;
                 let mut preview = preview_reference;
-                release_reference(&mut lua, h);
-                release_reference(&mut complete, h);
-                release_reference(&mut preview, h);
+                release_reference(&mut lua);
+                release_reference(&mut complete);
+                release_reference(&mut preview);
                 return 0;
             }
-            ((*h.allocation).free)((*command).replacement.cast());
+            (alloc.free)((*command).replacement.cast());
             (*command).replacement = ptr::null_mut();
-            ((*h.allocation).free)((*command).completion_argument.cast());
+            (alloc.free)((*command).completion_argument.cast());
             (*command).completion_argument = ptr::null_mut();
-            release_reference(ptr::addr_of_mut!((*command).lua_reference), h);
-            release_reference(ptr::addr_of_mut!((*command).completion_reference), h);
-            release_reference(ptr::addr_of_mut!((*command).preview_reference), h);
+            release_reference(ptr::addr_of_mut!((*command).lua_reference));
+            release_reference(ptr::addr_of_mut!((*command).completion_reference));
+            release_reference(ptr::addr_of_mut!((*command).preview_reference));
         }
         if comparison != 0 {
-            crate::garray::grow(h.array, array, 1);
-            let stored = crate::allocation::reovim_xstrnsave(name, name_length, h.allocation);
+            crate::garray::grow(array_host, array, 1);
+            let stored = crate::allocation::reovim_xstrnsave(name, name_length, alloc_ptr);
             command = entry(array, index);
             ptr::copy(command, command.add(1), ((*array).len - index) as usize);
             (*array).len += 1;
@@ -344,7 +328,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         (*command).flags = flags;
         (*command).default = default;
         (*command).completion = completion;
-        (*command).context = ptr::read(h.context);
+        (*command).context = ptr::read(context);
         (*command).context.line += retired::reovim_usercmd_native_registry_sourcing();
         retired::nlua_set_sctx(ptr::addr_of_mut!((*command).context));
         (*command).completion_argument = completion_argument;
@@ -353,19 +337,5 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         (*command).address = address;
         (*command).lua_reference = lua_reference;
         1
-    }
-}
-
-impl RegistryHost {
-    #[inline]
-    pub(crate) unsafe fn local(&self) -> *mut GArray {
-        unsafe {
-            let window = crate::value::window::control::reovim_prevwin_curwin(self.window_control);
-            let buffer = *window
-                .cast::<u8>()
-                .add(crate::value::window::WIN_BUFFER)
-                .cast::<*mut u8>();
-            buffer.add(self.buffer_commands).cast()
-        }
     }
 }

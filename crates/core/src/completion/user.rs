@@ -1,13 +1,6 @@
 //! User-command names, bounded argument iteration and completion metadata.
 use super::user_context::usercmd_retired as retired;
 use super::*;
-#[repr(C)]
-pub struct UserHost {
-    pub windows: *const crate::value::window::WindowHost,
-    pub completions: *const *const u8,
-    pub lua: i32,
-    pub nothing: i32,
-}
 /// # Safety
 /// `arg` has the original Native readable string storage, including its trailing NUL.
 /// The output buffer can hold `length` bytes; end/output-length pointers are writable.
@@ -125,29 +118,22 @@ pub extern "C" fn reovim_get_user_cmd_nargs(index: i32) -> *mut u8 {
 }
 /// # Safety
 /// Completion table storage is readable and keeps its Native lifetime.
-pub unsafe extern "C" fn reovim_get_command_complete(index: i32, host: *const UserHost) -> *mut u8 {
-    unsafe {
-        let h = &*host;
-        if index < 0 || index as usize >= retired::COMPLETION_COUNT {
-            ptr::null_mut()
-        } else {
-            (*h.completions.add(index as usize)).cast_mut()
-        }
+pub unsafe extern "C" fn reovim_get_command_complete(index: i32) -> *mut u8 {
+    if index < 0 || index as usize >= retired::COMPLETION_COUNT {
+        ptr::null_mut()
+    } else {
+        retired::command_complete.0[index as usize].cast_mut()
     }
 }
 /// # Safety
 /// Completion table storage is readable and keeps its Native lifetime.
-pub unsafe extern "C" fn reovim_get_user_cmd_complete(
-    index: i32,
-    host: *const UserHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
     unsafe {
-        let h = &*host;
         if index >= retired::COMPLETION_COUNT as i32 {
             return ptr::null_mut();
         }
-        let name = reovim_get_command_complete(index, host);
-        if name.is_null() || index == h.lua {
+        let name = reovim_get_command_complete(index);
+        if name.is_null() || index == retired::EXPAND_USER_LUA {
             c"".as_ptr().cast_mut().cast()
         } else {
             name
@@ -159,19 +145,17 @@ pub unsafe extern "C" fn reovim_get_user_cmd_complete(
 pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
     index: i32,
     argument: *const u8,
-    host: *const UserHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let name = reovim_get_command_complete(index, host);
-        if name.is_null() || index == h.lua {
+        let name = reovim_get_command_complete(index);
+        if name.is_null() || index == retired::EXPAND_USER_LUA {
             return ptr::null_mut();
         }
         let name = bytes(name);
         let custom = index == retired::EXPAND_USER_DEFINED || index == retired::EXPAND_USER_LIST;
         let extra = if custom { bytes(argument) } else { &[] };
         let length = name.len() + if custom { extra.len() + 1 } else { 0 };
-        let output = ((*(*h.windows).values).malloc)(length + 1).cast::<u8>();
+        let output = crate::options::retired::xmalloc(length + 1);
         ptr::copy_nonoverlapping(name.as_ptr(), output, name.len());
         if custom {
             *output.add(name.len()) = b',';
@@ -183,12 +167,8 @@ pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
 }
 /// # Safety
 /// Input and borrowed completion table contain readable Native NUL strings.
-pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(
-    text: *const u8,
-    host: *const UserHost,
-) -> i32 {
+pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(text: *const u8) -> i32 {
     unsafe {
-        let h = &*host;
         if has_prefix(text, b"custom,") {
             return retired::EXPAND_USER_DEFINED;
         }
@@ -198,11 +178,11 @@ pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(
         let text = bytes(text);
         let first = text.first().copied().unwrap_or(0);
         for index in 0..retired::COMPLETION_COUNT {
-            let candidate = *h.completions.add(index);
+            let candidate = retired::command_complete.0[index];
             if !candidate.is_null() && *candidate == first && text == bytes(candidate) {
                 return index as i32;
             }
         }
-        h.nothing
+        retired::EXPAND_NOTHING
     }
 }
