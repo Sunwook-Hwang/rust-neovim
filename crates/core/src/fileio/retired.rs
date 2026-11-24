@@ -199,7 +199,6 @@ unsafe extern "C" {
     static mut allbuf_lock: i32;
     fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     fn uv_strerror(err: i32) -> *const u8;
-    fn msg_schedule_semsg(fmt: *const u8, ...);
     fn os_scandir(dir: *mut c_void, path: *const u8) -> bool;
     fn os_closedir(dir: *mut c_void);
     fn os_rename(from: *const u8, to: *const u8) -> i32;
@@ -526,10 +525,12 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
                 );
             }
             7 => {
-                msg_schedule_semsg(
-                    c"E5431: tempdir disappeared (%d times)".as_ptr().cast(),
-                    number,
+                let mut buf = [0u8; 96];
+                let n = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("E5431: tempdir disappeared ({number} times)"),
                 );
+                crate::message::msg_schedule_semsg_bytes(&buf[..n]);
             }
             _ => {}
         }

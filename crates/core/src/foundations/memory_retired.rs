@@ -27,7 +27,6 @@ unsafe extern "C" {
     fn clear_sb_text(all: bool);
     fn mf_release_all() -> bool;
     fn preserve_exit(errmsg: *const u8);
-    fn semsg(format: *const u8, ...) -> bool;
     static e_outofmem: u8;
     static mut did_outofmem_msg: bool;
     static mut emsg_silent: i32;
@@ -72,11 +71,12 @@ unsafe extern "C" fn reovim_allocation_free(p: *mut c_void) {
 /// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
 /// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
 unsafe extern "C" fn reovim_allocation_report(size: usize) {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    let format = c"E342: Out of memory!  (allocating %lu bytes)";
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-    let format = c"E342: Out of memory!  (allocating %llu bytes)";
-    unsafe { semsg(format.as_ptr().cast(), size as u64) };
+    let mut buf = [0u8; 96];
+    let len = crate::message::format_into_stack_buf(
+        &mut buf,
+        format_args!("E342: Out of memory!  (allocating {} bytes)", size as u64),
+    );
+    unsafe { crate::message::semsg_bytes(&buf[..len]) };
 }
 
 // SAFETY: the table is never mutated; its pointers name process-global C/Rust state that the

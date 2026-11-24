@@ -6,12 +6,11 @@
 //! `eval/userfunc.c` still pass to Rust. They are defined here with the exact C
 //! symbol names and ABI.
 use crate::hashtab::{self, HashHost, HashItem, HashTable};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
 unsafe extern "C" {
     fn xcalloc(count: usize, size: usize) -> *mut c_void;
     fn xfree(ptr: *mut c_void);
-    fn siemsg(format: *const c_char, ...);
 }
 
 /// `char hash_removed;`: its address (`HI_KEY_REMOVED`) marks removed hashtable items.
@@ -25,12 +24,12 @@ fn removed() -> *const u8 {
 
 /// `reovim_hash_duplicate` of hashtab.c (`_()` is the identity in this build).
 unsafe extern "C" fn duplicate(key: *const u8) {
-    unsafe {
-        siemsg(
-            c"E685: Internal error: hash_add(): duplicate key \"%s\"".as_ptr(),
-            key,
-        );
+    let mut msg = b"E685: Internal error: hash_add(): duplicate key \"".to_vec();
+    if !key.is_null() {
+        msg.extend_from_slice(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() });
     }
+    msg.push(b'"');
+    unsafe { crate::message::siemsg_bytes(&msg) };
 }
 
 #[repr(transparent)]

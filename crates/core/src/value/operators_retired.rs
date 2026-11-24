@@ -121,7 +121,6 @@ unsafe extern "C-unwind" {
     fn preprocs_left() -> bool;
     fn beginline(flags: i32);
     fn foldOpenCursor();
-    fn vim_snprintf(str_: *mut u8, str_m: usize, fmt: *const u8, ...) -> i32;
     fn msg_keep(s: *const u8, hl_id: i32, keep_tabs: bool, multiline: bool) -> bool;
     fn ml_get_len(lnum: i32) -> i32;
     fn changed_lines(
@@ -175,7 +174,6 @@ unsafe extern "C-unwind" {
     fn ml_get_pos_len(pos: *mut Position) -> i32;
     fn ml_get_pos(pos: *mut Position) -> *mut u8;
     fn redraw_curbuf_later(type_: i32);
-    fn smsg(hl_id: i32, s: *const u8, ...);
     fn gchar_pos(pos: *mut Position) -> i32;
     fn mb_islower(c: i32) -> bool;
     fn mb_isupper(c: i32) -> bool;
@@ -600,31 +598,19 @@ unsafe extern "C-unwind" fn reovim_ops_beginline_sol_fix() {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32) {
+    let op = if right { ">" } else { "<" };
+    let lines_word = if line_count == 1 { "line" } else { "lines" };
+    let times_word = if amount == 1 { "time" } else { "times" };
+    let mut buf = [0u8; 96];
+    let n = crate::message::format_into_stack_buf(
+        &mut buf,
+        format_args!(
+            "{} {lines_word} {op}ed {amount} {times_word}",
+            i64::from(line_count)
+        ),
+    );
     unsafe {
-        let op = if right { s(c">") } else { s(c"<") };
-        let msg_line_single = if amount == 1 {
-            s(c"%lld line %sed %d time")
-        } else {
-            s(c"%lld line %sed %d times")
-        };
-        let msg_line_plural = if amount == 1 {
-            s(c"%lld lines %sed %d time")
-        } else {
-            s(c"%lld lines %sed %d times")
-        };
-        let fmt = if line_count == 1 {
-            msg_line_single
-        } else {
-            msg_line_plural
-        };
-        vim_snprintf(
-            &raw mut IObuff,
-            IOSIZE,
-            fmt,
-            i64::from(line_count),
-            op,
-            amount,
-        );
+        crate::message::copy_bytes_to_buf(&raw mut IObuff, IOSIZE, &buf[..n]);
         msg_keep(&raw const IObuff, 0, true, false);
     }
 }
@@ -763,13 +749,14 @@ unsafe extern "C-unwind" fn reovim_ops_redraw_inverted() {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_changed_message(line_count: i32) {
+    let mut buf = [0u8; 64];
+    let word = if line_count == 1 { "line" } else { "lines" };
+    let n = crate::message::format_into_stack_buf(
+        &mut buf,
+        format_args!("{} {word} changed", i64::from(line_count)),
+    );
     unsafe {
-        let fmt = if line_count == 1 {
-            s(c"%lld line changed")
-        } else {
-            s(c"%lld lines changed")
-        };
-        smsg(0, fmt, i64::from(line_count));
+        crate::message::smsg_bytes(0, &buf[..n]);
     }
 }
 
@@ -1204,39 +1191,30 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
                 let start_vcol = *field::<i32>(oap, OP_START_VCOL);
                 let end_vcol = *field::<i32>(oap, OP_END_VCOL);
                 let cols = i64::from(end_vcol) + 1 - i64::from(start_vcol);
-                vim_snprintf(buf1.as_mut_ptr(), buf1.len(), s(c"%lld Cols; "), cols);
+                let mut col_buf = [0u8; 64];
+                let n = crate::message::format_into_stack_buf(
+                    &mut col_buf,
+                    format_args!("{cols} Cols; "),
+                );
+                crate::message::copy_bytes_to_buf(buf1.as_mut_ptr(), buf1.len(), &col_buf[..n]);
             } else {
                 buf1[0] = 0;
             }
-            if char_count_cursor == byte_count_cursor && char_count == byte_count {
-                vim_snprintf(
-                    &raw mut IObuff,
-                    IOSIZE,
-                    s(c"Selected %s%lld of %lld Lines; %lld of %lld Words; %lld of %lld Bytes"),
-                    buf1.as_ptr(),
+            let b1 = CStr::from_ptr(buf1.as_ptr().cast()).to_string_lossy();
+            let msg = if char_count_cursor == byte_count_cursor && char_count == byte_count {
+                format!(
+                    "Selected {b1}{} of {} Lines; {word_count_cursor} of {word_count} Words; {byte_count_cursor} of {byte_count} Bytes",
                     i64::from(line_count_selected),
                     i64::from(ml_line_count),
-                    word_count_cursor,
-                    word_count,
-                    byte_count_cursor,
-                    byte_count,
-                );
+                )
             } else {
-                vim_snprintf(
-                    &raw mut IObuff,
-                    IOSIZE,
-                    s(c"Selected %s%lld of %lld Lines; %lld of %lld Words; %lld of %lld Chars; %lld of %lld Bytes"),
-                    buf1.as_ptr(),
+                format!(
+                    "Selected {b1}{} of {} Lines; {word_count_cursor} of {word_count} Words; {char_count_cursor} of {char_count} Chars; {byte_count_cursor} of {byte_count} Bytes",
                     i64::from(line_count_selected),
                     i64::from(ml_line_count),
-                    word_count_cursor,
-                    word_count,
-                    char_count_cursor,
-                    char_count,
-                    byte_count_cursor,
-                    byte_count,
-                );
-            }
+                )
+            };
+            crate::message::copy_bytes_to_buf(&raw mut IObuff, IOSIZE, msg.as_bytes());
         } else {
             let p = get_cursor_line_ptr();
             validate_virtcol(curwin);
@@ -1249,46 +1227,30 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
                 get_cursor_line_len(),
                 linetabsize_col(0, p),
             );
-            if char_count_cursor == byte_count_cursor && char_count == byte_count {
-                vim_snprintf(
-                    &raw mut IObuff,
-                    IOSIZE,
-                    s(c"Col %s of %s; Line %lld of %lld; Word %lld of %lld; Byte %lld of %lld"),
-                    buf1.as_ptr(),
-                    buf2.as_ptr(),
+            let b1 = CStr::from_ptr(buf1.as_ptr().cast()).to_string_lossy();
+            let b2 = CStr::from_ptr(buf2.as_ptr().cast()).to_string_lossy();
+            let msg = if char_count_cursor == byte_count_cursor && char_count == byte_count {
+                format!(
+                    "Col {b1} of {b2}; Line {} of {}; Word {word_count_cursor} of {word_count}; Byte {byte_count_cursor} of {byte_count}",
                     i64::from(cur.line),
                     i64::from(ml_line_count),
-                    word_count_cursor,
-                    word_count,
-                    byte_count_cursor,
-                    byte_count,
-                );
+                )
             } else {
-                vim_snprintf(
-                    &raw mut IObuff,
-                    IOSIZE,
-                    s(c"Col %s of %s; Line %lld of %lld; Word %lld of %lld; Char %lld of %lld; Byte %lld of %lld"),
-                    buf1.as_ptr(),
-                    buf2.as_ptr(),
+                format!(
+                    "Col {b1} of {b2}; Line {} of {}; Word {word_count_cursor} of {word_count}; Char {char_count_cursor} of {char_count}; Byte {byte_count_cursor} of {byte_count}",
                     i64::from(cur.line),
                     i64::from(ml_line_count),
-                    word_count_cursor,
-                    word_count,
-                    char_count_cursor,
-                    char_count,
-                    byte_count_cursor,
-                    byte_count,
-                );
-            }
+                )
+            };
+            crate::message::copy_bytes_to_buf(&raw mut IObuff, IOSIZE, msg.as_bytes());
         }
         if bom_count > 0 {
-            let len = CStr::from_ptr((&raw const IObuff).cast()).to_bytes().len();
-            vim_snprintf(
-                (&raw mut IObuff).add(len),
-                IOSIZE - len,
-                s(c"(+%lld for BOM)"),
-                bom_count,
+            let mut bom_buf = [0u8; 64];
+            let n = crate::message::format_into_stack_buf(
+                &mut bom_buf,
+                format_args!("(+{bom_count} for BOM)"),
             );
+            crate::message::append_bytes_to_buf(&raw mut IObuff, IOSIZE, &bom_buf[..n]);
         }
         let p = p_shm;
         p_shm = s(c"").cast_mut();
@@ -1501,8 +1463,11 @@ unsafe extern "C-unwind" fn reovim_ops_auto_format() {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_addsub_message(change_cnt: i64) {
+    let mut buf = [0u8; 64];
+    let n =
+        crate::message::format_into_stack_buf(&mut buf, format_args!("{change_cnt} lines changed"));
     unsafe {
-        smsg(0, s(c"%lld lines changed"), change_cnt);
+        crate::message::smsg_bytes(0, &buf[..n]);
     }
 }
 

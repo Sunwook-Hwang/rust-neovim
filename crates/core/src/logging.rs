@@ -12,6 +12,7 @@ use crate::{
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 mod records;
+mod retired_prep;
 mod trace;
 
 unsafe extern "C" {

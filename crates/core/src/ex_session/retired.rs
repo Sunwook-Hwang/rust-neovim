@@ -54,7 +54,6 @@ unsafe extern "C" {
     fn add_pathsep(p: *mut u8) -> bool;
     fn do_source(fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32;
     fn emsg(s: *const u8) -> bool;
-    fn semsg(fmt: *const u8, ...) -> bool;
     fn get_globvar_dict() -> *const Dict;
     fn buflist_findnr(nr: i32) -> *const c_void;
     fn makemap(fd: *mut c_void, buf: *mut c_void) -> i32;
@@ -164,7 +163,10 @@ unsafe extern "C-unwind" fn reovim_session_path_error(kind: i32, name: *const u8
         if kind == 0 {
             let _ = emsg(c"E32: No file name".as_ptr().cast());
         } else {
-            let _ = semsg(c"E484: Can't open file %s".as_ptr().cast(), name);
+            let _ = crate::message::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(name)],
+            );
         }
     }
 }

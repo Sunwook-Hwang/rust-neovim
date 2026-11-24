@@ -16,15 +16,6 @@ use crate::garray::{
 unsafe extern "C" {
     fn sort_strings(files: *mut *mut u8, count: i32);
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 /// `LOGLVL_WRN` of `log.h`.
@@ -34,41 +25,33 @@ const LOGLVL_WRN: i32 = 3;
 /// `logmsg(LOGLVL_WRN, NULL, __func__, __LINE__, true, ...)`; `__func__` and `__LINE__` are
 /// those of the retired file so log lines stay byte-identical.
 unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
-    let function = c"reovim_array_warn".as_ptr().cast();
     unsafe {
         if kind == 0 {
-            let format = c"trying to set an invalid ga_growsize: %d".as_ptr().cast();
-            logmsg(
+            crate::logging::log_fmt(
                 LOGLVL_WRN,
                 core::ptr::null(),
-                function,
+                c"reovim_array_warn",
                 22,
                 true,
-                format,
-                a as i32,
+                format_args!("trying to set an invalid ga_growsize: {}", a as i32),
             );
         } else if kind == 1 {
-            let format = c"ga_growsize(%d) is less than 1".as_ptr().cast();
-            logmsg(
+            crate::logging::log_fmt(
                 LOGLVL_WRN,
                 core::ptr::null(),
-                function,
+                c"reovim_array_warn",
                 24,
                 true,
-                format,
-                a as i32,
+                format_args!("ga_growsize({}) is less than 1", a as i32),
             );
         } else {
-            let format = c"wrong item size (%zu), should be %d".as_ptr().cast();
-            logmsg(
+            crate::logging::log_fmt(
                 LOGLVL_WRN,
                 core::ptr::null(),
-                function,
+                c"reovim_array_warn",
                 26,
                 true,
-                format,
-                a,
-                b as i32,
+                format_args!("wrong item size ({a}), should be {}", b as i32),
             );
         }
     }

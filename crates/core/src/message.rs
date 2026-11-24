@@ -4555,6 +4555,94 @@ pub(crate) unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatA
     }
 }
 
+#[allow(dead_code)]
+pub(crate) unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        let dst = core::slice::from_raw_parts_mut(h.multiline_buffer, h.multiline_capacity);
+        copy_fixed_message(dst, text);
+        error(h.multiline_buffer, kind, h.error_highlight, true, h)
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) unsafe fn swmsg_bytes(highlight: bool, text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        warning(h.io_buffer, highlight, true, h);
+    }
+}
+
+pub(crate) unsafe fn msg_schedule_semsg_bytes(text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        schedule_error(false, h);
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) unsafe fn msg_schedule_semsg_multiline_bytes(text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        schedule_error(true, h);
+    }
+}
+
+/// Zero-allocation stack formatter for OOM and small fixed-buffer messages.
+/// Truncates cleanly at `N - 1` bytes, stops at any embedded NUL, and always NUL-terminates.
+pub(crate) fn format_into_stack_buf<const N: usize>(
+    buf: &mut [u8; N],
+    args: core::fmt::Arguments<'_>,
+) -> usize {
+    struct Writer<'a> {
+        buf: &'a mut [u8],
+        len: usize,
+    }
+    impl core::fmt::Write for Writer<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let max = self.buf.len().saturating_sub(1);
+            let avail = max.saturating_sub(self.len);
+            if avail == 0 {
+                return Ok(());
+            }
+            let bytes = s.as_bytes();
+            let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+            let take = nul.min(avail);
+            self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+            self.len += take;
+            Ok(())
+        }
+    }
+    if N == 0 {
+        return 0;
+    }
+    let mut w = Writer { buf, len: 0 };
+    let _ = core::fmt::Write::write_fmt(&mut w, args);
+    let written = w.len;
+    buf[written] = 0;
+    written
+}
+
+// Phase 5 Final-3 Retirement Readiness (`src/nvim/message.c`, 107 exported symbols):
+// - 95 non-variadic functions: 100% implemented above as `reovim_*` exports.
+// - 8 variadic functions (`smsg`, `smsg_keep`, `swmsg`, `semsg`, `semsg_multiline`,
+//   `siemsg`, `msg_schedule_semsg`, `msg_schedule_semsg_multiline`): all 8 now have
+//   non-variadic Rust equivalents (`smsg_bytes`/`smsg_fmt`, `smsg_keep_bytes`,
+//   `swmsg_bytes`, `semsg_bytes`/`semsg_fmt`, `semsg_multiline_bytes`, `siemsg_bytes`,
+//   `msg_schedule_semsg_bytes`, `msg_schedule_semsg_multiline_bytes`).
+// - 1 exported data symbol: `msg_hist_last` (move to `message/retired.rs` on C removal).
+// - 1 host table: `reovim_message_core_host` (move to `message/retired.rs` on C removal).
+// - 2 internal helpers (`reovim_semsgv`, `reovim_message_format`): drop with `message.c`.
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4591,5 +4679,21 @@ mod tests {
         let clipped = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"12345") };
         assert_eq!(clipped, 3);
         assert_eq!(&buf[..16], b"hello world!123\0");
+    }
+
+    #[test]
+    fn test_format_into_stack_buf() {
+        let mut buf = [0xAAu8; 64];
+        let n = format_into_stack_buf(
+            &mut buf,
+            format_args!("E342: Out of memory!  (allocating {} bytes)", 4096u64),
+        );
+        assert_eq!(&buf[..n], b"E342: Out of memory!  (allocating 4096 bytes)");
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0xAAu8; 8];
+        let n = format_into_stack_buf(&mut small, format_args!("0123456789"));
+        assert_eq!(n, 7);
+        assert_eq!(&small, b"0123456\0");
     }
 }

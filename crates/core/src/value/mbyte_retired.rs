@@ -59,7 +59,6 @@ unsafe extern "C" {
     fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     fn msg(s: *const u8, attr: i32) -> i32;
     fn emsg(s: *const u8) -> bool;
-    fn semsg(fmt: *const u8, ...) -> bool;
     fn beep_flush();
     fn redraw_all_later(type_: i32);
     fn check_chars_options() -> *const u8;
@@ -519,30 +518,51 @@ unsafe extern "C" fn reovim_mbyte_redraw() {
 unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
     unsafe {
         let gt = |s: &'static CStr| crate::os_shell::reovim_text_gettext(s.as_ptr().cast());
+        let mut buf = [0u8; 96];
         match kind {
             0 => {
                 emsg(gt(c"E714: List required"));
             }
             1 => {
-                semsg(gt(c"E1109: List item %d is not a List"), value as i32);
+                let n = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("E1109: List item {} is not a List", value as i32),
+                );
+                crate::message::semsg_bytes(&buf[..n]);
             }
             2 => {
-                semsg(
-                    gt(c"E1110: List item %d does not contain 3 numbers"),
-                    value as i32,
+                let n = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!(
+                        "E1110: List item {} does not contain 3 numbers",
+                        value as i32
+                    ),
                 );
+                crate::message::semsg_bytes(&buf[..n]);
             }
             3 => {
-                semsg(gt(c"E1111: List item %d range invalid"), value as i32);
+                let n = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("E1111: List item {} range invalid", value as i32),
+                );
+                crate::message::semsg_bytes(&buf[..n]);
             }
             4 => {
-                semsg(gt(c"E1112: List item %d cell width invalid"), value as i32);
+                let n = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("E1112: List item {} cell width invalid", value as i32),
+                );
+                crate::message::semsg_bytes(&buf[..n]);
             }
             5 => {
                 emsg(gt(c"E1114: Only values of 0x80 and higher supported"));
             }
             6 => {
-                semsg(gt(c"E1113: Overlapping ranges for 0x%lx"), value as usize);
+                let n = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("E1113: Overlapping ranges for 0x{:x}", value as usize),
+                );
+                crate::message::semsg_bytes(&buf[..n]);
             }
             _ => {}
         }

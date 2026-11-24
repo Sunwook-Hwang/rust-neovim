@@ -46,7 +46,6 @@ unsafe extern "C" {
     static mut got_int: bool;
     static mut msg_col: i32;
     static hash_removed: u8;
-    fn vim_snprintf(out: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
@@ -74,7 +73,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
             let filename = scripts::name(id);
             if !filename.is_null() {
                 crate::environment::reovim_home_replace(false, filename, h.file, h.file_size, true);
-                vim_snprintf(h.io, h.io_size, c"%3d: %s".as_ptr().cast(), id, h.file);
+                message::format_to_buf(
+                    h.io,
+                    h.io_size,
+                    c"%3d: %s".as_ptr().cast(),
+                    &[
+                        message::FormatArg::Signed(id as i64),
+                        message::FormatArg::Str(h.file),
+                    ],
+                );
                 if !message::reovim_message_filtered(h.io, messages) {
                     if msg_col > 0 {
                         message::reovim_msg_putchar(10, messages);

@@ -52,7 +52,6 @@ unsafe extern "C" {
     static mut curwin: Native;
     static hash_removed: u8;
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    fn siemsg(fmt: *const c_char, ...);
 }
 const PTR: usize = size_of::<Native>();
 const POINTER_KEY: u32 = (PTR == 8) as u32;
@@ -354,12 +353,17 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
             let pos = fm.mark.position;
             if pos.line == 0 {
                 let h = retired::snapshots();
-                siemsg(
-                    c"ShaDa: mark lnum zero (ji:%p, js:%p, len:%i)".as_ptr(),
-                    iter,
-                    curwin.cast::<u8>().add(h.jumplist),
-                    read::<i32>(curwin, h.jump_count),
+                let mut buf = [0u8; 128];
+                let len = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!(
+                        "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
+                        iter,
+                        curwin.cast::<u8>().add(h.jumplist),
+                        read::<i32>(curwin, h.jump_count),
+                    ),
                 );
+                crate::message::siemsg_bytes(&buf[..len]);
             } else {
                 let name = if fm.mark.number == 0 {
                     fm.name

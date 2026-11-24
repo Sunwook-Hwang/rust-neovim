@@ -120,9 +120,6 @@ unsafe extern "C" {
     fn msg_clr_eos();
     fn msg_outtrans_long(text: *const u8, attr: i32);
     fn emsg(text: *const u8) -> bool;
-    fn semsg(format: *const u8, ...) -> bool;
-    fn smsg(highlight: i32, format: *const u8, ...) -> i32;
-    fn vim_snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn strerror(errnum: c_int) -> *const c_char;
     fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *const u8;
     fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
@@ -265,7 +262,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, 
     };
     unsafe {
         verbose_enter();
-        smsg(0, s(fmt), name);
+        crate::message::smsg_fmt(0, s(fmt), &[crate::message::FormatArg::Str(name)]);
         verbose_leave();
     }
 }
@@ -290,15 +287,17 @@ pub(super) unsafe extern "C" fn reovim_spell_wordtree_compressed(
 ) {
     unsafe {
         let io = &raw mut IObuff;
-        vim_snprintf(
+        crate::message::format_to_buf(
             io,
             IOSIZE,
             s(c"Compressed %s: %d of %d nodes; %d (%ld%%) remaining"),
-            name,
-            n,
-            tot,
-            tot - n,
-            perc,
+            &[
+                crate::message::FormatArg::Str(name),
+                crate::message::FormatArg::Signed(n as i64),
+                crate::message::FormatArg::Signed(tot as i64),
+                crate::message::FormatArg::Signed((tot - n) as i64),
+                crate::message::FormatArg::Signed(perc),
+            ],
         );
         sugfile::reovim_spell_sugfile_say(spin, io);
     }
@@ -310,7 +309,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
 ) {
     unsafe {
         let io = &raw mut IObuff;
-        vim_snprintf(io, IOSIZE, s(c"Reading affix file %s..."), fname);
+        crate::message::format_to_buf(
+            io,
+            IOSIZE,
+            s(c"Reading affix file %s..."),
+            &[crate::message::FormatArg::Str(fname)],
+        );
         sugfile::reovim_spell_sugfile_say(spin, io);
     }
 }
@@ -351,7 +355,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
 ) {
     unsafe {
         let io = &raw mut IObuff;
-        vim_snprintf(io, IOSIZE, s(c"Reading dictionary file %s..."), fname);
+        crate::message::format_to_buf(
+            io,
+            IOSIZE,
+            s(c"Reading dictionary file %s..."),
+            &[crate::message::FormatArg::Str(fname)],
+        );
         sugfile::reovim_spell_sugfile_say(spin, io);
     }
 }
@@ -362,7 +371,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
 ) {
     unsafe {
         let io = &raw mut IObuff;
-        vim_snprintf(io, IOSIZE, s(c"Reading word file %s..."), fname);
+        crate::message::format_to_buf(
+            io,
+            IOSIZE,
+            s(c"Reading word file %s..."),
+            &[crate::message::FormatArg::Str(fname)],
+        );
         sugfile::reovim_spell_sugfile_say(spin, io);
     }
 }
@@ -374,13 +388,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
 ) {
     let mut message = [0u8; 500 + 254];
     unsafe {
-        vim_snprintf(
+        crate::message::format_to_buf(
             message.as_mut_ptr(),
             message.len(),
             s(c"line %6d, word %6d - %s"),
-            lnum,
-            count,
-            w,
+            &[
+                crate::message::FormatArg::Signed(lnum as i64),
+                crate::message::FormatArg::Signed(count as i64),
+                crate::message::FormatArg::Str(w),
+            ],
         );
         msg_start();
         msg_outtrans_long(message.as_ptr(), 0);
@@ -397,12 +413,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
 ) {
     unsafe {
         let io = &raw mut IObuff;
-        vim_snprintf(
-            io,
-            IOSIZE,
-            s(c"Ignored %d words with non-ASCII characters"),
-            count,
+        let mut buf = [0u8; 64];
+        let n = crate::message::format_into_stack_buf(
+            &mut buf,
+            format_args!("Ignored {count} words with non-ASCII characters"),
         );
+        crate::message::copy_bytes_to_buf(io, IOSIZE, &buf[..n]);
         sugfile::reovim_spell_sugfile_say(spin, io);
     }
 }
@@ -495,15 +511,31 @@ unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     n: i32,
 ) {
     unsafe {
+        let cstr_prefix = |p: *const u8, max_len: i32| -> &[u8] {
+            if p.is_null() || max_len <= 0 {
+                return &[];
+            }
+            let cap = max_len as usize;
+            let mut n = 0;
+            while n < cap && *p.add(n) != 0 {
+                n += 1;
+            }
+            core::slice::from_raw_parts(p, n)
+        };
         match kind {
             1 => {
                 emsg(s(c"E1280: Illegal character in word"));
             }
             2 => {
-                semsg(s(c"E764: Option '%s' is not set"), s(c"spellfile"));
+                crate::message::semsg_bytes(b"E764: Option 'spellfile' is not set");
             }
             3 => {
-                semsg(s(c"E765: 'spellfile' does not have %d entries"), n);
+                let mut buf = [0u8; 64];
+                let written = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("E765: 'spellfile' does not have {n} entries"),
+                );
+                crate::message::semsg_bytes(&buf[..written]);
             }
             4 => {
                 emsg(s(c"E139: File is loaded in another buffer"));
@@ -511,23 +543,36 @@ unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
             5 => {
                 let nb = &raw mut NameBuff;
                 home_replace(ptr::null_mut(), fname, nb, MAXPATHL, true);
-                smsg(0, s(c"Word '%.*s' removed from %s"), len, word, nb);
+                let mut out = b"Word '".to_vec();
+                out.extend_from_slice(cstr_prefix(word, len));
+                out.extend_from_slice(b"' removed from ");
+                out.extend_from_slice(CStr::from_ptr(nb.cast()).to_bytes());
+                crate::message::smsg_bytes(0, &out);
             }
             6 => {
                 let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-                semsg(
+                crate::message::semsg_fmt(
                     s(c"%s: %s"),
-                    s(c"Seek error in spellfile"),
-                    strerror(err).cast::<u8>(),
+                    &[
+                        crate::message::FormatArg::Str(s(c"Seek error in spellfile")),
+                        crate::message::FormatArg::Str(strerror(err).cast::<u8>()),
+                    ],
                 );
             }
             7 => {
-                semsg(s(c"E484: Can't open file %s"), fname);
+                crate::message::semsg_fmt(
+                    s(c"E484: Can't open file %s"),
+                    &[crate::message::FormatArg::Str(fname)],
+                );
             }
             8 => {
                 let nb = &raw mut NameBuff;
                 home_replace(ptr::null_mut(), fname, nb, MAXPATHL, true);
-                smsg(0, s(c"Word '%.*s' added to %s"), len, word, nb);
+                let mut out = b"Word '".to_vec();
+                out.extend_from_slice(cstr_prefix(word, len));
+                out.extend_from_slice(b"' added to ");
+                out.extend_from_slice(CStr::from_ptr(nb.cast()).to_bytes());
+                crate::message::smsg_bytes(0, &out);
             }
             _ => {}
         }
@@ -596,7 +641,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
 
 pub(super) unsafe extern "C-unwind" fn reovim_spell_sugdrive_notopen(fname: *const u8) {
     unsafe {
-        semsg(s(c"E484: Can't open file %s"), fname);
+        crate::message::semsg_fmt(
+            s(c"E484: Can't open file %s"),
+            &[crate::message::FormatArg::Str(fname)],
+        );
     }
 }
 
@@ -606,6 +654,17 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
     text: *const u8,
 ) {
     unsafe {
+        let cstr_prefix = |p: *const u8, max_len: i32| -> &[u8] {
+            if p.is_null() || max_len <= 0 {
+                return &[];
+            }
+            let cap = max_len as usize;
+            let mut len = 0;
+            while len < cap && *p.add(len) != 0 {
+                len += 1;
+            }
+            core::slice::from_raw_parts(p, len)
+        };
         match kind {
             1 => {
                 emsg(s(c"E756: Spell checking is not possible"));
@@ -614,21 +673,34 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
                 msg(s(c"No suggestions"), 0);
             }
             3 => {
-                smsg(0, s(c"Only %lld suggestions"), n as i64);
+                let mut buf = [0u8; 64];
+                let written = crate::message::format_into_stack_buf(
+                    &mut buf,
+                    format_args!("Only {} suggestions", n as i64),
+                );
+                crate::message::smsg_bytes(0, &buf[..written]);
             }
             4 => {
-                let fmt = if cmdmsg_rl {
-                    s(c":ot \"%.*s\" egnahC")
-                } else {
-                    s(c"Change \"%.*s\" to:")
-                };
                 let io = &raw mut IObuff;
-                vim_snprintf(io, IOSIZE, fmt, n, text);
+                let mut out = Vec::new();
+                if cmdmsg_rl {
+                    out.extend_from_slice(b":ot \"");
+                    out.extend_from_slice(cstr_prefix(text, n));
+                    out.extend_from_slice(b"\" egnahC");
+                } else {
+                    out.extend_from_slice(b"Change \"");
+                    out.extend_from_slice(cstr_prefix(text, n));
+                    out.extend_from_slice(b"\" to:");
+                }
+                crate::message::copy_bytes_to_buf(io, IOSIZE, &out);
                 msg_puts(io);
             }
             5 => {
                 let io = &raw mut IObuff;
-                vim_snprintf(io, IOSIZE, s(c" < \"%.*s\""), n, text);
+                let mut out = b" < \"".to_vec();
+                out.extend_from_slice(cstr_prefix(text, n));
+                out.push(b'"');
+                crate::message::copy_bytes_to_buf(io, IOSIZE, &out);
                 msg_puts(io);
             }
             _ => {}

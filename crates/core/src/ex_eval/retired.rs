@@ -78,15 +78,11 @@ unsafe extern "C" {
     fn tv_list_unref(l: *mut c_void);
     fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
     fn set_vim_var_list(idx: i32, val: *mut c_void);
-    fn vim_snprintf_safelen(str_: *mut u8, str_m: usize, fmt: *const u8, ...) -> usize;
-    fn vim_snprintf(str_: *mut u8, str_m: usize, fmt: *const u8, ...) -> i32;
-    fn smsg(hl_id: i32, s: *const u8, ...);
     fn msg_puts(s: *const u8);
     fn verbose_enter();
     fn verbose_leave();
     fn internal_error(where_: *const u8);
     fn emsg(s: *const u8) -> bool;
-    fn semsg(fmt: *const u8, ...) -> bool;
     fn get_return_cmd(rettv: *mut c_void) -> *mut u8;
     fn dbg_check_skipped(eap: *mut c_void) -> bool;
     fn skip_regexp_err(startp: *mut u8, delim: i32, magic: i32) -> *mut u8;
@@ -218,7 +214,17 @@ unsafe extern "C" fn reovim_exception_format_point(
     name: *const u8,
     line: i64,
 ) -> usize {
-    unsafe { vim_snprintf_safelen(dest, size, format, name, line) }
+    unsafe {
+        crate::message::format_to_buf_safelen(
+            dest,
+            size,
+            format,
+            &[
+                crate::message::FormatArg::Str(name),
+                crate::message::FormatArg::Signed(line),
+            ],
+        )
+    }
 }
 
 unsafe extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
@@ -246,7 +252,9 @@ unsafe extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
 }
 
 unsafe extern "C-unwind" fn reovim_exception_emit(format: *const u8, value: *const u8) {
-    unsafe { smsg(0, format, value) }
+    unsafe {
+        let _ = crate::message::smsg_fmt(0, format, &[crate::message::FormatArg::Str(value)]);
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_exception_puts(s: *const u8) {
@@ -298,7 +306,12 @@ unsafe extern "C" fn reovim_pending_format(
     value: *const u8,
 ) {
     unsafe {
-        let _ = vim_snprintf(dest, size, format, value);
+        let _ = crate::message::format_to_buf(
+            dest,
+            size,
+            format,
+            &[crate::message::FormatArg::Str(value)],
+        );
     }
 }
 
@@ -337,16 +350,16 @@ unsafe extern "C" fn reovim_ex_command_text(kind: i32) -> *const u8 {
 
 unsafe extern "C-unwind" fn reovim_ex_command_expression_error(arg: *const u8) {
     unsafe {
-        let _ = semsg(c"E15: Invalid expression: \"%s\"".as_ptr().cast(), arg);
+        let _ = crate::message::semsg_fmt(
+            c"E15: Invalid expression: \"%s\"".as_ptr().cast(),
+            &[crate::message::FormatArg::Str(arg)],
+        );
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ex_command_endfunction() {
     unsafe {
-        let _ = semsg(
-            c"E193: %s not inside a function".as_ptr().cast(),
-            c":endfunction".as_ptr(),
-        );
+        let _ = crate::message::semsg_bytes(b"E193: :endfunction not inside a function");
     }
 }
 
@@ -390,7 +403,8 @@ unsafe extern "C-unwind" fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
         } else {
             c"E475: Invalid argument: %s"
         };
-        let _ = semsg(fmt.as_ptr().cast(), arg);
+        let _ =
+            crate::message::semsg_fmt(fmt.as_ptr().cast(), &[crate::message::FormatArg::Str(arg)]);
     }
 }
 
