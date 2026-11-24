@@ -421,37 +421,14 @@ unsafe impl Sync for CleanupHost {}
 unsafe impl Sync for CommandHost {}
 unsafe impl Sync for TryHost {}
 
-pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost {
-    current: (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>(),
-    thrown: (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>(),
-    rethrow: (&raw mut crate::startup::globals_retired::need_rethrow).cast::<bool>(),
-    try_level: (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>(),
-    errors: (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>(),
-    force_abort: (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>(),
-    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
-    silent: (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>(),
-    messages: (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut Message>(),
-};
+pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost(0);
 
-pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost {
-    primitive: &raw const reovim_ex_exception_host,
-    caught: (&raw mut crate::startup::globals_retired::caught_stack).cast::<*mut Exception>(),
-    verbose: (&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
-    silent: (&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>(),
-    no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>(),
-    suppress: (&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>(),
-    error: reovim_exception_error,
-    do_throw: reovim_exception_do_throw,
-};
+pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost(0);
 
-pub static reovim_ex_pending_host: PendingHost = PendingHost {
-    lifecycle: &raw const reovim_ex_lifecycle_host,
-};
+pub static reovim_ex_pending_host: PendingHost = PendingHost(0);
 
 #[unsafe(no_mangle)]
-pub static reovim_ex_cleanup_host: CleanupHost = CleanupHost {
-    pending: &raw const reovim_ex_pending_host,
-};
+pub static reovim_ex_cleanup_host: CleanupHost = CleanupHost(0);
 
 pub static reovim_ex_command_host: CommandHost = CommandHost(0);
 

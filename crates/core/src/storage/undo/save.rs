@@ -9,9 +9,17 @@ pub(super) const B_U_SEQ_CUR: usize = 7792;
 pub(super) const B_U_TIME_CUR: usize = 7800;
 
 #[repr(C)]
-pub struct SaveHost {
-    pub undo: *const UndoHost,
-    pub undo_undoes: *mut bool,
+pub struct SaveHost(pub u8);
+
+impl SaveHost {
+    #[inline(always)]
+    pub(crate) fn undo(&self) -> *const UndoHost {
+        &raw const super::retired::reovim_storage_undo_host
+    }
+    #[inline(always)]
+    pub(crate) fn undo_undoes(&self) -> *mut bool {
+        super::retired::undo_undoes_ptr()
+    }
 }
 /// # Safety
 /// Buffer and bounds follow the Native undo save contract; callbacks may reload its text.
@@ -25,7 +33,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let u = &*h.undo;
+        let u = &*h.undo();
         if !reload {
             if !reovim_undo_allowed(b, u) {
                 return 0;
@@ -43,8 +51,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         if *field::<bool>(b, B_U_SYNCED) {
             *field::<bool>(b, B_NEW_CHANGE) = true;
             let header = if reovim_undo_level(b, u) >= 0 {
-                let p =
-                    allocation::reovim_xmalloc(size_of::<Header>(), u.allocation).cast::<Header>();
+                let p = allocation::reovim_xmalloc(size_of::<Header>(), u.allocation())
+                    .cast::<Header>();
                 ptr::write(
                     &raw mut (*p).extmarks,
                     Vector {
@@ -116,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).cursor = *cursor(u);
             (*header).cursor_column =
                 if crate::value::window::eval_retired::reovim_window_virtual_active(
-                    *(*u.window).current_win,
+                    *(*u.window()).current_win,
                 ) && (*cursor(u)).extra > 0
                 {
                     crate::cursor::retired::entry_getviscol()
@@ -180,18 +188,18 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             }
             reovim_undo_bottom(b, u);
         }
-        let e = allocation::reovim_xcalloc(1, size_of::<Entry>(), u.allocation).cast::<Entry>();
+        let e = allocation::reovim_xcalloc(1, size_of::<Entry>(), u.allocation()).cast::<Entry>();
         (*e).size = size;
         (*e).top = top;
         set_bottom(b, e, bottom, new_bottom, u);
         if size > 0 {
             (*e).lines =
-                allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize, u.allocation)
+                allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize, u.allocation())
                     .cast();
             for i in 0..size {
-                let m = &*(*u.memline).memfile;
+                let m = &*(*u.memline()).memfile();
                 super::retired::fast_breakcheck();
-                if *m.interrupt {
+                if *m.interrupt() {
                     reovim_undo_free_entry(e, i, u);
                     return 0;
                 }
@@ -205,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*newest).flags |= 4;
         }
         *field::<bool>(b, B_U_SYNCED) = false;
-        *h.undo_undoes = false;
+        *h.undo_undoes() = false;
         super::retired::reovim_undo_native_check(false);
         1
     }

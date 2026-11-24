@@ -282,7 +282,7 @@ impl BufferHost {
     }
     #[inline]
     pub(crate) unsafe fn undo_sync(&self, force: bool) {
-        unsafe { crate::storage::undo::reovim_undo_sync(force, (*self.storage_lifecycle).undo) }
+        unsafe { crate::storage::undo::reovim_undo_sync(force, (*self.storage_lifecycle).undo()) }
     }
     #[inline]
     pub(crate) unsafe fn file_sync(&self, check_file: i32, check_char: i32, fsync: bool) {

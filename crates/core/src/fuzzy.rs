@@ -54,14 +54,37 @@ pub struct StringMatch {
 pub(crate) const BUFFER_CHARTAB: usize = 5592;
 
 #[repr(C)]
-pub struct FuzzyHost {
-    pub values: *const crate::value::ValueHost,
-    pub completion: *const crate::input::complete::CompleteHost,
-    pub codecs: *const CodecHost,
-    pub arrays: *const ArrayHost,
-    pub mbyte: *const MbyteHost,
-    pub property: crate::unicode::Property,
-    pub breaks: crate::grapheme::Break,
+pub struct FuzzyHost(pub u8);
+
+impl FuzzyHost {
+    #[inline(always)]
+    fn values(&self) -> *const crate::value::ValueHost {
+        (&raw const crate::value::typval_retired::reovim_value_host).cast()
+    }
+    #[inline(always)]
+    fn completion(&self) -> *const crate::input::complete::CompleteHost {
+        (&raw const crate::input::complete::retired::reovim_complete_host).cast()
+    }
+    #[inline(always)]
+    fn codecs(&self) -> *const CodecHost {
+        &crate::codec::REOVIM_BINARY_CODEC_HOST
+    }
+    #[inline(always)]
+    pub(crate) fn arrays(&self) -> *const ArrayHost {
+        &raw const crate::foundations::garray_retired::reovim_array_host
+    }
+    #[inline(always)]
+    fn mbyte(&self) -> *const MbyteHost {
+        (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast()
+    }
+    #[inline(always)]
+    fn property(&self) -> crate::unicode::Property {
+        crate::value::mbyte::retired::reovim_unicode_property
+    }
+    #[inline(always)]
+    fn breaks(&self) -> crate::grapheme::Break {
+        crate::ffi::utf8proc::utf8proc_grapheme_break_stateful
+    }
 }
 
 #[inline]
@@ -78,14 +101,14 @@ unsafe fn character_at(p: *const u8) -> i32 {
 #[inline]
 unsafe fn lowercase_character(h: &FuzzyHost, character: i32) -> i32 {
     unsafe {
-        if character < 128 && *(*h.mbyte).cmp_flags & 2 != 0 {
+        if character < 128 && *(*h.mbyte()).cmp_flags & 2 != 0 {
             if (65..=90).contains(&character) {
                 character + 32
             } else {
                 character
             }
         } else {
-            crate::value::mbyte::reovim_mb_tolower(character, h.mbyte)
+            crate::value::mbyte::reovim_mb_tolower(character, h.mbyte())
         }
     }
 }
@@ -100,8 +123,8 @@ unsafe fn advance(h: &FuzzyHost, p: *const u8) -> *const u8 {
             p,
             0,
             false,
-            h.breaks,
-            *(*h.mbyte).arabic != 0 && *(*h.mbyte).bidi == 0,
+            h.breaks(),
+            *(*h.mbyte()).arabic != 0 && *(*h.mbyte()).bidi == 0,
         ) as usize)
     }
 }
@@ -116,8 +139,8 @@ unsafe fn advance_decoded(h: &FuzzyHost, p: *const u8, character: i32) -> *const
             p,
             usize::MAX,
             (length, character),
-            h.breaks,
-            *(*h.mbyte).arabic != 0 && *(*h.mbyte).bidi == 0,
+            h.breaks(),
+            *(*h.mbyte()).arabic != 0 && *(*h.mbyte()).bidi == 0,
         ))
     }
 }
@@ -147,7 +170,7 @@ pub unsafe extern "C" fn reovim_has_match(
                 let current = character_at(p);
                 if character == current
                     || *uppercase.get_or_insert_with(|| {
-                        crate::value::mbyte::reovim_mb_toupper(character, h.mbyte)
+                        crate::value::mbyte::reovim_mb_toupper(character, h.mbyte())
                     }) == current
                 {
                     found = true;
@@ -176,8 +199,8 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(
         if matches!(character,48..=57|65..=90|97..=122)
             || crate::unicode::reovim_isword(
                 character,
-                (*(*h.mbyte).current_buf).byte_add(BUFFER_CHARTAB).cast(),
-                h.property,
+                (*(*h.mbyte()).current_buf).byte_add(BUFFER_CHARTAB).cast(),
+                h.property(),
             )
         {
             if previous == 47 {
@@ -189,13 +212,13 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(
             if previous == 46 {
                 return 0.6;
             }
-            let camel_case = if character < 128 && previous < 128 && *(*h.mbyte).cmp_flags & 2 != 0
-            {
-                (65..=90).contains(&character) && (97..=122).contains(&previous)
-            } else {
-                crate::value::mbyte::reovim_mb_isupper(character, h.mbyte)
-                    && crate::value::mbyte::reovim_mb_islower(previous, h.mbyte)
-            };
+            let camel_case =
+                if character < 128 && previous < 128 && *(*h.mbyte()).cmp_flags & 2 != 0 {
+                    (65..=90).contains(&character) && (97..=122).contains(&previous)
+                } else {
+                    crate::value::mbyte::reovim_mb_isupper(character, h.mbyte())
+                        && crate::value::mbyte::reovim_mb_islower(previous, h.mbyte())
+                };
             if camel_case {
                 return 0.7;
             }
@@ -390,7 +413,7 @@ unsafe fn match_rows<const POSITIONS: bool>(
     unsafe {
         let rows = if POSITIONS { n } else { n.min(2) };
         let block =
-            ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
+            ((*h.codecs()).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
         let d = block;
         let scores = block.add(m * rows);
         reovim_match_row(state, 0, d, scores, d, scores, h);
@@ -428,7 +451,7 @@ unsafe fn match_rows<const POSITIONS: bool>(
         }
         let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
         let result = *scores.add(last * m + m - 1);
-        ((*h.codecs).free)(block.cast());
+        ((*h.codecs()).free)(block.cast());
         result
     }
 }
@@ -526,7 +549,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
             p = p.add(1);
         }
         if !sequence {
-            ((*h.codecs).free)(saved.cast());
+            ((*h.codecs()).free)(saved.cast());
         }
         matched != 0
     }
@@ -642,7 +665,7 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
         let h = &*host;
         if count > 0 {
             *matches =
-                ((*h.codecs).allocate)(count as usize * core::mem::size_of::<*mut u8>()).cast();
+                ((*h.codecs()).allocate)(count as usize * core::mem::size_of::<*mut u8>()).cast();
             if functions {
                 reovim_fuzzy_match_func_sort(fuzzy, count, h);
             } else {
@@ -652,7 +675,7 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
                 *(*matches).add(i) = (*fuzzy.add(i)).string;
             }
         }
-        ((*h.codecs).free)(fuzzy.cast());
+        ((*h.codecs()).free)(fuzzy.cast());
     }
 }
 /// # Safety
@@ -681,13 +704,13 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         {
             return ptr::null_mut();
         }
-        let output = ((*h.codecs).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
-        crate::garray::reovim_ga_init(h.arrays, output, core::mem::size_of::<u32>() as i32, 10);
+        let output = ((*h.codecs()).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
+        crate::garray::reovim_ga_init(h.arrays(), output, core::mem::size_of::<u32>() as i32, 10);
         let mut p = pattern;
         let mut j = 0;
         while *p != 0 && j < MAX {
             if !matches!(character_at(p), 32 | 9) {
-                crate::garray::reovim_ga_grow(h.arrays, output, 1);
+                crate::garray::reovim_ga_grow(h.arrays(), output, 1);
                 *(*output).data.cast::<u32>().add((*output).len as usize) = matches[j];
                 (*output).len += 1;
                 j += 1;
@@ -759,9 +782,9 @@ pub unsafe extern "C" fn reovim_fuzmatch_str_free(
         // The C source accidentally indexes count on every iteration. Each owned
         // string must be released exactly once, within the allocation.
         for i in 0..count.max(0) as usize {
-            ((*h.codecs).free)((*matches.add(i)).string.cast());
+            ((*h.codecs()).free)((*matches.add(i)).string.cast());
         }
-        ((*h.codecs).free)(matches.cast());
+        ((*h.codecs()).free)(matches.cast());
     }
 }
 /// # Safety
@@ -780,14 +803,14 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
         if begin.is_null() || pattern.is_null() {
             return false;
         }
-        let end = crate::input::complete::reovim_find_line_end(begin, h.completion);
+        let end = crate::input::complete::reovim_find_line_end(begin, h.completion());
         let mut cursor = begin;
         while cursor < end {
-            let start = crate::input::complete::reovim_find_word_start(cursor, h.completion);
+            let start = crate::input::complete::reovim_find_word_start(cursor, h.completion());
             if *start == 0 {
                 break;
             }
-            let stop = crate::input::complete::reovim_find_word_end(start, h.completion);
+            let stop = crate::input::complete::reovim_find_word_end(start, h.completion());
             let saved = *stop;
             *stop = 0;
             *score = reovim_fuzzy_match_str(start, pattern, h);
@@ -828,7 +851,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let c = &*h.completion;
+        let c = &*h.completion();
         let mut current = *position;
         let mut looped = false;
         let whole = *c.mode == 3;
@@ -935,13 +958,13 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
         if list.is_null() || (*list).len == 0 {
             return;
         }
-        let v = h.values;
+        let v = h.values();
         let mut capacity = (*list).len as usize;
         if maximum_matches > 0 {
             capacity = capacity.min(maximum_matches as usize);
         }
         let mut items =
-            ((*h.codecs).allocate)(capacity * core::mem::size_of::<Item>()).cast::<Item>();
+            ((*h.codecs()).allocate)(capacity * core::mem::size_of::<Item>()).cast::<Item>();
         let mut count = 0usize;
         let mut item = (*list).first;
         let mut matches = [0u32; MAX];
@@ -1030,10 +1053,10 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                 if count == capacity {
                     let new_capacity = capacity.saturating_mul(2).max(1);
                     let new_items =
-                        ((*h.codecs).allocate)(new_capacity * core::mem::size_of::<Item>())
+                        ((*h.codecs()).allocate)(new_capacity * core::mem::size_of::<Item>())
                             .cast::<Item>();
                     ptr::copy_nonoverlapping(items, new_items, count);
-                    ((*h.codecs).free)(items.cast());
+                    ((*h.codecs()).free)(items.cast());
                     items = new_items;
                     capacity = new_capacity;
                 }
@@ -1078,11 +1101,11 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
         }
         for i in 0..count {
             if (*items.add(i)).allocated {
-                ((*h.codecs).free)((*items.add(i)).text.cast());
+                ((*h.codecs()).free)((*items.add(i)).text.cast());
             }
             debug_assert!((*items.add(i)).positions.is_null());
         }
-        ((*h.codecs).free)(items.cast());
+        ((*h.codecs()).free)(items.cast());
     }
 }
 /// # Safety
@@ -1096,7 +1119,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
     unsafe {
         let h = &*host;
         use crate::value::*;
-        let v = h.values;
+        let v = h.values();
         if (*arguments).kind != 4 || (*arguments).data.list.is_null() {
             retired::reovim_fuzzy_native_error(
                 0,
@@ -1220,15 +1243,6 @@ pub unsafe extern "C" fn reovim_f_matchfuzzypos(
 
 crate::foundations::layout!(
     reovim_foundations_fuzzy_layout,
-    FuzzyHost {
-        values,
-        completion,
-        codecs,
-        arrays,
-        mbyte,
-        property,
-        breaks
-    },
     StringMatch {
         index,
         string,

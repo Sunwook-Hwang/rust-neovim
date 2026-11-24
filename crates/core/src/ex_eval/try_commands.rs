@@ -19,7 +19,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
         let c = &*h.commands();
         let s = stack(e, c);
         let life = &*(*(*c.cleanup()).pending()).lifecycle();
-        let p = &*life.primitive;
+        let p = &*life.primitive();
         let mut index = 0;
         let mut give_up = false;
         let mut skipped = false;
@@ -65,7 +65,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
         }
         if !give_up {
             let mut caught = false;
-            if !*p.thrown || (*s).flags[index as usize] & 1 == 0 {
+            if !*p.thrown() || (*s).flags[index as usize] & 1 == 0 {
                 skipped = true;
             }
             if !skipped
@@ -100,22 +100,24 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
                     if program.is_null() {
                         (h.diagnostic())(1, pattern);
                     } else {
-                        let interrupted = *p.interrupted;
-                        *p.interrupted.cast_mut() = false;
-                        caught =
-                            (h.matches())(&mut program, (*(*p.current).cast::<Exception>()).value);
-                        *p.interrupted.cast_mut() |= interrupted;
+                        let interrupted = *p.interrupted();
+                        *p.interrupted().cast_mut() = false;
+                        caught = (h.matches())(
+                            &mut program,
+                            (*(*p.current()).cast::<Exception>()).value,
+                        );
+                        *p.interrupted().cast_mut() |= interrupted;
                         (h.free_pattern())(program);
                     }
                 }
             }
             if caught {
                 (*s).flags[index as usize] |= 2 | 4096;
-                *p.errors = 0;
-                *p.interrupted.cast_mut() = false;
-                *p.thrown = false;
+                *p.errors() = 0;
+                *p.interrupted().cast_mut() = false;
+                *p.thrown() = false;
                 reovim_catch_exception((*s).values[index as usize].cast(), life);
-                if (*s).values[(*s).index as usize] != *p.current {
+                if (*s).values[(*s).index as usize] != *p.current() {
                     (life.internal_error())(c"ex_catch()".as_ptr().cast());
                 }
             } else {
@@ -135,8 +137,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
         let c = &*h.commands();
         let s = stack(e, c);
         let pending_host = &*(*c.cleanup()).pending();
-        let life = &*pending_host.lifecycle;
-        let p = &*life.primitive;
+        let life = &*pending_host.lifecycle();
+        let p = &*life.primitive();
         let mut index = (*s).index;
         let mut pending = 0;
         while index >= 0 && (*s).flags[index as usize] & 256 == 0 {
@@ -160,7 +162,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
                 reovim_do_intthrow(s.cast(), life);
             }
             reovim_cleanup_conditionals(s, 256, 0, c.cleanup());
-            if pending == 1 || *p.errors != 0 || *p.interrupted || *p.thrown {
+            if pending == 1 || *p.errors() != 0 || *p.interrupted() || *p.thrown() {
                 if (*s).pending[(*s).index as usize] == 24 {
                     reovim_report_discard_pending(
                         24,
@@ -169,19 +171,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
                     );
                     reovim_discard_pending_return((*s).values[(*s).index as usize].cast(), p);
                 }
-                if pending == 1 && *p.errors == 0 {
+                if pending == 1 && *p.errors() == 0 {
                     pending |= if (pending_host.errors_throw())() {
                         4
                     } else {
                         0
                     };
                 } else {
-                    pending |= if *p.thrown { 4 } else { 0 };
+                    pending |= if *p.thrown() { 4 } else { 0 };
                 }
-                pending |= if *p.errors != 0 { 1 } else { 0 };
-                pending |= if *p.interrupted { 2 } else { 0 };
+                pending |= if *p.errors() != 0 { 1 } else { 0 };
+                pending |= if *p.interrupted() { 2 } else { 0 };
                 (*s).pending[(*s).index as usize] = pending;
-                if *p.thrown && (*s).values[(*s).index as usize] != *p.current {
+                if *p.thrown() && (*s).values[(*s).index as usize] != *p.current() {
                     (life.internal_error())(c"ex_finally()".as_ptr().cast());
                 }
             }
@@ -197,8 +199,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
         let c = &*h.commands();
         let s = stack(e, c);
         let pending_host = &*(*c.cleanup()).pending();
-        let life = &*pending_host.lifecycle;
-        let p = &*life.primitive;
+        let life = &*pending_host.lifecycle();
+        let p = &*life.primitive();
         let mut index = (*s).index;
         let mut rethrow = false;
         let mut pending = 0;
@@ -210,21 +212,21 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
             error(e, 21, c);
             return;
         }
-        let mut skipped = *p.errors != 0
-            || *p.interrupted
-            || *p.thrown
+        let mut skipped = *p.errors() != 0
+            || *p.interrupted()
+            || *p.thrown()
             || (*s).flags[(*s).index as usize] & 1 == 0;
         if (*s).flags[(*s).index as usize] & 256 == 0 {
             *field::<*const u8>(e, 3, c) = reovim_get_end_emsg(s.cast(), p);
             reovim_rewind_conditionals(s.cast(), index, 24, ptr::addr_of_mut!((*s).loop_level), p);
             skipped = true;
-            if *p.thrown {
+            if *p.thrown() {
                 reovim_discard_current_exception(life);
             }
-            *p.errors = 0;
+            *p.errors() = 0;
         } else {
             index = (*s).index;
-            if *p.thrown
+            if *p.thrown()
                 && (*s).flags[index as usize] & 1 != 0
                 && (*s).flags[index as usize] & 512 == 0
             {
@@ -236,11 +238,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
                 && (*s).flags[index as usize] & 512 == 0
                 && (*s).pending[index as usize] == 0))
             && (c.debug())(e)
-            && *p.interrupted
+            && *p.interrupted()
         {
             skipped = true;
             reovim_do_intthrow(s.cast(), life);
-            rethrow = *p.thrown && (*s).flags[index as usize] & 512 == 0;
+            rethrow = *p.thrown() && (*s).flags[index as usize] & 512 == 0;
         }
         if !skipped {
             pending = (*s).pending[index as usize];
@@ -248,7 +250,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
             if pending == 24 {
                 value = (*s).values[index as usize];
             } else if pending & 4 != 0 {
-                *p.current = (*s).values[index as usize];
+                *p.current() = (*s).values[index as usize];
             }
         }
         reovim_cleanup_conditionals(s, 256 | 16384, 1, c.cleanup());
@@ -262,7 +264,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
                 if pending == 24 {
                     value
                 } else if pending & 4 != 0 {
-                    *p.current
+                    *p.current()
                 } else {
                     ptr::null_mut()
                 },
@@ -276,10 +278,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const Tr
                 32 => (h.finish())(e),
                 _ => {
                     if pending & 1 != 0 {
-                        *p.errors = 1;
+                        *p.errors() = 1;
                     }
                     if pending & 2 != 0 {
-                        *p.interrupted.cast_mut() = true;
+                        *p.interrupted().cast_mut() = true;
                     }
                     if pending & 4 != 0 {
                         rethrow = true;

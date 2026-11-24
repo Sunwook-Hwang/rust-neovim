@@ -13,9 +13,7 @@ pub(crate) const XP_BUF: usize = 120;
 pub(crate) const XP_BUF_LEN: usize = 256;
 
 #[repr(C)]
-pub struct SyntaxHost {
-    _reserved: u8,
-}
+pub struct SyntaxHost(pub u8);
 impl SyntaxHost {
     #[inline(always)]
     pub(crate) fn array(&self) -> *const crate::garray::ArrayHost {
@@ -2740,7 +2738,7 @@ unsafe impl Sync for SyntaxHost {}
 /// Retired `syntax.c` host table (`reovim_syntax_host`).
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_syntax_host: SyntaxHost = SyntaxHost { _reserved: 0 };
+pub static reovim_syntax_host: SyntaxHost = SyntaxHost(0);
 unsafe fn syn_combine_list(
     h: &SyntaxHost,
     first: *mut *mut i16,

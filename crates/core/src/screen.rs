@@ -949,7 +949,7 @@ screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (),
         let mut col = load::<i32>(win, crate::value::window::WIN_WCOL);
         if load::<i32>(win, h.win_rightleft) != 0 {
             let position = field::<i32>(win, w.win_cursor);
-            let cursor = crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), *position, (*(*h.status).storage_buffer).memline).add(*position.add(1) as usize);
+            let cursor = crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), *position, (*(*h.status).storage_buffer).memline()).add(*position.add(1) as usize);
             let width = if crate::statusline::cluster_cells(cursor, &*h.status) == 2 && crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(cursor), (*(*h.messages).text).chartab) { 2 } else { 1 };
             col = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - load::<i32>(win, crate::value::window::WIN_WCOL) - width;
         }
@@ -1272,7 +1272,7 @@ screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
     let state = crate::input::state::reovim_get_real_state(crate::input::digraph::retired::reovim_input_buffer_host.state);
     let win = *w.current_win;
     let position = load::<CursorPosition>(win, w.win_cursor);
-    let empty = (*h.state & 0x10) == 0 && *crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), position.line, (*(*h.status).storage_buffer).memline) == 0;
+    let empty = (*h.state & 0x10) == 0 && *crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), position.line, (*(*h.status).storage_buffer).memline()) == 0;
     w.validate_virtual_column(*w.current_win);
     let win = *w.current_win;
     let position = load::<CursorPosition>(win, w.win_cursor);

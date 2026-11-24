@@ -308,7 +308,7 @@ impl RegisterHost {
     pub(crate) unsafe fn save_cursor(&self) -> i32 {
         unsafe {
             crate::storage::undo::reovim_undo_save_cursor(
-                crate::storage::change::retired::reovim_storage_change_host.undo,
+                crate::storage::change::retired::reovim_storage_change_host.undo(),
             )
         }
     }

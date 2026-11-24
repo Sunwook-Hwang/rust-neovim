@@ -37,7 +37,7 @@ impl EditHost {
     #[inline]
     pub(crate) unsafe fn decrement(&self) -> i32 {
         unsafe {
-            crate::storage::memline::reovim_ml_decrement(cursor(self), (*self.changes).memline)
+            crate::storage::memline::reovim_ml_decrement(cursor(self), (*self.changes).memline())
         }
     }
 }

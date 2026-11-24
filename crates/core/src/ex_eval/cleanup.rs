@@ -2,8 +2,7 @@
 use super::{
     lifecycle::{Exception, reovim_discard_exception, reovim_finish_exception},
     pending::{
-        PendingHost, reovim_report_discard_pending, reovim_report_make_pending,
-        reovim_report_resume_pending,
+        reovim_report_discard_pending, reovim_report_make_pending, reovim_report_resume_pending,
     },
     reovim_aborting, reovim_discard_pending_return, reovim_free_global_msglist,
 };
@@ -32,9 +31,7 @@ pub struct Cleanup {
     pub exception: *mut Exception,
 }
 #[repr(C)]
-pub struct CleanupHost {
-    pub pending: *const PendingHost,
-}
+pub struct CleanupHost(pub u8);
 /// # Safety
 /// Native stack, pending ownership and callbacks follow cleanup_conditionals's contract.
 pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
@@ -47,13 +44,13 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
         let h = &*host;
         let pending = &*h.pending();
         let life = &*pending.lifecycle();
-        let p = &*life.primitive;
+        let p = &*life.primitive();
         let mut index = (*stack).index;
         let mut stop = false;
         while index >= 0 {
             let slot = index as usize;
             if (*stack).flags[slot] & 256 != 0 {
-                if *p.errors != 0 || *p.interrupted || (*stack).flags[slot] & 512 != 0 {
+                if *p.errors() != 0 || *p.interrupted() || (*stack).flags[slot] & 512 != 0 {
                     match (*stack).pending[slot] as i32 {
                         0 => {}
                         16 | 8 | 32 => {
@@ -118,7 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
             if (*stack).flags[slot] & 256 != 0 && (*stack).flags[slot] & 16384 != 0 {
                 let element = (*stack).silent_states;
                 (*stack).silent_states = (*element).next;
-                *p.silent.cast_mut() = (*element).saved;
+                *p.silent().cast_mut() = (*element).saved;
                 ((*p.allocation()).free)(element.cast());
                 (*stack).flags[slot] &= !16384;
             }
@@ -140,25 +137,25 @@ pub unsafe extern "C-unwind" fn reovim_enter_cleanup(
         let h = &*host;
         let pending = &*h.pending();
         let life = &*pending.lifecycle();
-        let p = &*life.primitive;
-        if *p.errors != 0 || *p.interrupted || *p.thrown || *p.rethrow {
-            (*cleanup).pending = i32::from(*p.errors != 0)
-                | (i32::from(*p.interrupted) << 1)
-                | (i32::from(*p.thrown | *p.rethrow) << 2);
-            if *p.thrown || *p.rethrow {
-                (*cleanup).exception = (*p.current).cast();
-                *p.current = ptr::null_mut();
+        let p = &*life.primitive();
+        if *p.errors() != 0 || *p.interrupted() || *p.thrown() || *p.rethrow() {
+            (*cleanup).pending = i32::from(*p.errors() != 0)
+                | (i32::from(*p.interrupted()) << 1)
+                | (i32::from(*p.thrown() | *p.rethrow()) << 2);
+            if *p.thrown() || *p.rethrow() {
+                (*cleanup).exception = (*p.current()).cast();
+                *p.current() = ptr::null_mut();
             } else {
                 (*cleanup).exception = ptr::null_mut();
-                if *p.errors != 0 {
-                    *p.force_abort |= *p.cause_abort();
+                if *p.errors() != 0 {
+                    *p.force_abort() |= *p.cause_abort();
                     *p.cause_abort() = false;
                 }
             }
-            *p.rethrow = false;
-            *p.thrown = false;
-            *p.interrupted.cast_mut() = false;
-            *p.errors = 0;
+            *p.rethrow() = false;
+            *p.thrown() = false;
+            *p.interrupted().cast_mut() = false;
+            *p.errors() = 0;
             // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
             reovim_report_make_pending(0, (*cleanup).exception.cast(), pending);
         } else {
@@ -176,41 +173,41 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(
     unsafe {
         let h = &*host;
         let report = &*h.pending();
-        let life = &*report.lifecycle;
-        let p = &*life.primitive;
+        let life = &*report.lifecycle();
+        let p = &*life.primitive();
         let pending = (*cleanup).pending;
         if pending == 0 {
             return;
         }
-        if reovim_aborting(p) || *p.rethrow {
+        if reovim_aborting(p) || *p.rethrow() {
             if pending & 4 != 0 {
                 reovim_discard_exception((*cleanup).exception, false, life);
             } else {
                 reovim_report_discard_pending(pending, ptr::null_mut(), report);
             }
-            if !(*p.messages).is_null() {
+            if !(*p.messages()).is_null() {
                 reovim_free_global_msglist(p);
             }
         } else {
             if pending & 4 != 0 {
-                *p.current = (*cleanup).exception.cast();
+                *p.current() = (*cleanup).exception.cast();
             } else if pending & 1 != 0 {
-                *p.cause_abort() = *p.force_abort;
-                *p.force_abort = false;
+                *p.cause_abort() = *p.force_abort();
+                *p.force_abort() = false;
             }
             if pending & 1 != 0 {
-                *p.errors = 1;
+                *p.errors() = 1;
             }
             if pending & 2 != 0 {
-                *p.interrupted.cast_mut() = true;
+                *p.interrupted().cast_mut() = true;
             }
             if pending & 4 != 0 {
-                *p.rethrow = true;
+                *p.rethrow() = true;
             }
             reovim_report_resume_pending(
                 pending,
                 if pending & 4 != 0 {
-                    *p.current
+                    *p.current()
                 } else {
                     ptr::null_mut()
                 },
@@ -229,15 +226,15 @@ pub unsafe extern "C-unwind" fn reovim_do_throw(
         let h = &*host;
         let pending = &*h.pending();
         let life = &*pending.lifecycle();
-        let p = &*life.primitive;
+        let p = &*life.primitive();
         let mut inactivate = false;
-        if h.policy_checks() & 1 != 0 && *p.errors != 0 && !(pending.errors_throw())() {
+        if h.policy_checks() & 1 != 0 && *p.errors() != 0 && !(pending.errors_throw())() {
             inactivate = true;
-            *p.errors = 0;
+            *p.errors() = 0;
         }
-        if h.policy_checks() & 2 != 0 && *p.interrupted && !(life.interrupt_throws())() {
+        if h.policy_checks() & 2 != 0 && *p.interrupted() && !(life.interrupt_throws())() {
             inactivate = true;
-            *p.interrupted.cast_mut() = false;
+            *p.interrupted().cast_mut() = false;
         }
         let index = reovim_cleanup_conditionals(stack, 0, i32::from(inactivate), h);
         if index >= 0 {
@@ -250,8 +247,8 @@ pub unsafe extern "C-unwind" fn reovim_do_throw(
                 }
             }
             (*stack).flags[slot] &= !2;
-            (*stack).values[slot] = *p.current;
+            (*stack).values[slot] = *p.current();
         }
-        *p.thrown = true;
+        *p.thrown() = true;
     }
 }

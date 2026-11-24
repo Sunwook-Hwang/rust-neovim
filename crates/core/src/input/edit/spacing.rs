@@ -189,7 +189,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     (*cursor(e)).line,
                     (*((&raw const crate::storage::change::retired::reovim_storage_change_host)
                         .cast::<crate::storage::change::ChangeHost>()))
-                    .memline,
+                    .memline(),
                 );
                 saved_line =
                     crate::allocation::reovim_xstrnsave(line, length as usize, e.allocation);

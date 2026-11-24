@@ -159,7 +159,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
-        let undo = (*crate::host_tables::storage_change()).undo;
+        let undo = (*crate::host_tables::storage_change()).undo();
         if crate::storage::undo::reovim_undo_current_changed(undo)
             || (!crate::value::window::bt_nofilename(&*crate::host_tables::window(), buf(h))
                 && !(*slot::<*mut u8>(buf(h), 0, h)).is_null()
@@ -304,7 +304,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
         if other {
             *(*h.buffers).no_wait += 1;
         }
-        let undo = (*crate::host_tables::storage_change()).undo;
+        let undo = (*crate::host_tables::storage_change()).undo();
         if other
             && !force
             && *slot::<i32>(buf(h), 7, h) == 1

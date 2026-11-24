@@ -41,26 +41,14 @@ pub(super) unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool)
 }
 
 pub(super) use crate::cursor::retired::entry_coladvance_force as coladvance_force;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 pub(super) use crate::startup::globals_retired::{
-    Insstart, Rows, State, ai_col, autocmd_busy, can_si, can_si_back, cmdmod, curbuf,
-    curbuf_splice_pending, did_ai, did_si, emsg_silent, end_comment_pending, highlight_match,
-    in_assert_fails, inhibit_delete_count, last_cursormoved, last_cursormoved_win, msg_col,
-    msg_row, msg_scroll, msg_silent, need_maketitle, orig_line_count, p_cpo, p_deco, p_paste, p_ri,
-    p_sm, p_sr, redraw_cmdline, redraw_not_allowed, redraw_tabline, restart_edit,
-    search_hl_has_cursor_lnum, silent_mode, vr_lines_changed,
+    Insstart, State, ai_col, can_si, can_si_back, cmdmod, curbuf, curbuf_splice_pending, did_ai,
+    did_si, end_comment_pending, inhibit_delete_count, last_cursormoved, last_cursormoved_win,
+    orig_line_count, p_paste, p_sr, redraw_not_allowed, search_hl_has_cursor_lnum,
+    vr_lines_changed,
 };
-pub(super) use crate::storage::buffer_retired::reovim_storage_buffer_host;
-pub(super) use crate::storage::memline::native::{
-    REOVIM_MEMLINE_HOST as reovim_memline_host,
-    REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host,
-};
-pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
 pub(super) use crate::storage::updates::reovim_storage_update_host;
 pub(super) use crate::value::indent::retired::reovim_indent_edit_host;
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 
 pub(super) use crate::cursor::plines::retired::{
     entry_getvcol as getvcol, entry_linetabsize_eol as linetabsize_eol,
@@ -233,52 +221,17 @@ unsafe impl Sync for NotifyHost {}
 /// `reovim_storage_change_host` of the retired `change.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_storage_change_host: ChangeHost = ChangeHost {
-    views: &raw const reovim_storage_view_host,
-    options: (&raw const reovim_option_host).cast(),
-    memline: (&raw const reovim_memline_host).cast(),
-    lifecycle: (&raw const reovim_storage_lifecycle_host).cast(),
-    buffer: (&raw const reovim_storage_buffer_host).cast(),
-    window: (&raw const reovim_window_host).cast(),
-    mbyte: (&raw const reovim_mbyte_host).cast(),
-    allocation: (&raw const reovim_allocation_host).cast(),
-    redraw_tab: (&raw mut redraw_tabline).cast(),
-    title: (&raw mut need_maketitle).cast(),
-    splice_pending: (&raw const curbuf_splice_pending).cast(),
-    delcombine: (&raw const p_deco).cast(),
-    restart: (&raw const restart_edit).cast(),
-    undo: (&raw const reovim_storage_undo_host).cast(),
-    state: (&raw const State).cast(),
-    showmatch: (&raw const p_sm).cast(),
-    rightleft: (&raw const p_ri).cast(),
-    silent: (&raw const msg_silent).cast(),
-    cpo: (&raw const p_cpo).cast(),
-};
+pub static reovim_storage_change_host: ChangeHost = ChangeHost(0);
 
 /// `reovim_storage_view_host` of the retired `change.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_storage_view_host: ViewHost = ViewHost {
-    change: &raw const reovim_storage_change_host,
-    updates: (&raw const reovim_storage_update_host).cast(),
-};
+pub static reovim_storage_view_host: ViewHost = ViewHost(0);
 
 /// `reovim_storage_notify_host` of the retired `change.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
-    change: &raw const reovim_storage_change_host,
-    autocmd_busy: (&raw const autocmd_busy).cast(),
-    rows: (&raw const Rows).cast(),
-    message_row: (&raw mut msg_row).cast(),
-    message_column: (&raw mut msg_col).cast(),
-    redraw_command: (&raw mut redraw_cmdline).cast(),
-    message_scroll: (&raw mut msg_scroll).cast(),
-    silent_mode: (&raw const silent_mode).cast(),
-    error_silent: (&raw const emsg_silent).cast(),
-    assertion: (&raw const in_assert_fails).cast(),
-    highlight_match: (&raw mut highlight_match).cast(),
-};
+pub static reovim_storage_notify_host: NotifyHost = NotifyHost(0);
 
 /// `reovim_storage_open_host` of the retired `change.c`.
 #[allow(non_upper_case_globals)]

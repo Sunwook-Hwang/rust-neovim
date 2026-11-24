@@ -33,13 +33,33 @@ const B_HANDLE: usize = 0;
 const B_UPDATE_NEED_POINTS: usize = 12704;
 
 #[repr(C)]
-pub struct UpdateHost {
-    pub memline: *const MemlineHost,
-    pub window: *const WindowHost,
-    pub allocation: *const AllocationHost,
-    pub lua: *const RuntimeHost,
-    pub preview: *const bool,
-    pub textlock: *mut i32,
+pub struct UpdateHost(pub u8);
+
+impl UpdateHost {
+    #[inline(always)]
+    pub(crate) fn memline(&self) -> *const MemlineHost {
+        &raw const super::memline::native::REOVIM_MEMLINE_HOST.0
+    }
+    #[inline(always)]
+    pub(crate) fn window(&self) -> *const WindowHost {
+        (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn lua(&self) -> *const RuntimeHost {
+        &raw const reovim_lua_runtime_host
+    }
+    #[inline(always)]
+    pub(crate) fn preview(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn textlock(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::textlock).cast::<i32>()
+    }
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -61,7 +81,7 @@ unsafe fn push<T: Copy>(v: *mut Vector<T>, value: T, h: &UpdateHost) {
             (*v).items = allocation::reovim_xrealloc(
                 (*v).items.cast(),
                 mem::size_of::<T>() * (*v).capacity,
-                h.allocation,
+                h.allocation(),
             )
             .cast();
         }
@@ -71,7 +91,7 @@ unsafe fn push<T: Copy>(v: *mut Vector<T>, value: T, h: &UpdateHost) {
 }
 unsafe fn destroy<T>(v: *mut Vector<T>, h: &UpdateHost) {
     unsafe {
-        allocation::reovim_xfree((*v).items.cast(), h.allocation);
+        allocation::reovim_xfree((*v).items.cast(), h.allocation());
         v.write(Vector {
             size: 0,
             capacity: 0,
@@ -116,9 +136,9 @@ unsafe fn lua_call(
     h: &UpdateHost,
 ) -> ApiObject {
     unsafe {
-        let w = &*h.window;
+        let w = &*h.window();
         let saved = *field::<Position>(*w.current_win, w.win_cursor);
-        *h.textlock += 1;
+        *h.textlock() += 1;
         let result = executor::reovim_lua_call_ref(
             reference,
             name,
@@ -126,9 +146,9 @@ unsafe fn lua_call(
             mode,
             ptr::null_mut(),
             ptr::null_mut(),
-            h.lua,
+            h.lua(),
         );
-        *h.textlock -= 1;
+        *h.textlock() -= 1;
         field::<Position>(*w.current_win, w.win_cursor).write(saved);
         result
     }
@@ -152,7 +172,7 @@ unsafe fn collect(
                 arena,
                 n * mem::size_of::<ApiObject>(),
                 true,
-                h.allocation,
+                h.allocation(),
             )
             .cast();
             crate::api::buffer::reovim_api_buffer_collect_native(
@@ -171,8 +191,8 @@ unsafe fn collect(
 }
 unsafe fn free_arena(arena: *mut Arena, h: &UpdateHost) {
     unsafe {
-        let memory = allocation::reovim_arena_finish(arena, h.allocation);
-        allocation::reovim_arena_mem_free(memory, h.allocation);
+        let memory = allocation::reovim_arena_finish(arena, h.allocation());
+        allocation::reovim_arena_mem_free(memory, h.allocation());
     }
 }
 /// # Safety
@@ -184,7 +204,7 @@ pub unsafe extern "C-unwind" fn reovim_update_free_callback(
     unsafe {
         let h = &*host;
         for reference in [cb.lines, cb.bytes, cb.tick, cb.reload, cb.detach] {
-            executor::reovim_lua_free_ref(reference, h.lua);
+            executor::reovim_lua_free_ref(reference, h.lua());
         }
     }
 }
@@ -417,7 +437,7 @@ unsafe fn notify<const MODE: u8>(b: *mut c_void, values: &[i64], send_tick: bool
                 _ => cb.tick,
             };
             let mut keep = true;
-            if reference != -2 && (MODE == 2 || cb.preview || !*h.preview) {
+            if reference != -2 && (MODE == 2 || cb.preview || !*h.preview()) {
                 let mut items = [nil(); 11];
                 items[0] = handle(b, h);
                 items[1] = if MODE == 0 && !send_tick {
@@ -487,11 +507,11 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
         let h = &*host;
         let mut points = 0usize;
         let mut units = 0usize;
-        let bytes = reovim_ml_flush_deleted(b, &mut points, &mut units, h.memline);
+        let bytes = reovim_ml_flush_deleted(b, &mut points, &mut units, h.memline());
         if !reovim_updates_active(b, h) {
             return;
         }
-        let send_tick = !(*h.preview && b == *(*h.memline).current);
+        let send_tick = !(*h.preview() && b == *(*h.memline()).current());
         let mut bad = 0u64;
         let mut arena = Arena {
             block: ptr::null_mut(),
@@ -627,14 +647,7 @@ unsafe impl Sync for UpdateHost {}
 /// `tests/storage_retired_memfile_updates_verify.py`).
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_storage_update_host: UpdateHost = UpdateHost {
-    memline: &raw const super::memline::native::REOVIM_MEMLINE_HOST.0,
-    window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
-    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    lua: &raw const reovim_lua_runtime_host,
-    preview: (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>(),
-    textlock: (&raw mut crate::startup::globals_retired::textlock).cast::<i32>(),
-};
+pub static reovim_storage_update_host: UpdateHost = UpdateHost(0);
 const H: *const UpdateHost = &raw const reovim_storage_update_host;
 /// # Safety
 /// Same contract as the retired buffer_updates.c entry points below.

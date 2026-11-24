@@ -86,20 +86,61 @@ pub(crate) const DELETED_BYTES: usize = 12712;
 pub(crate) const DELETED_BYTES2: usize = 12720;
 
 #[repr(C)]
-pub struct Host {
-    pub memfile: *const MemfileHost,
-    pub allocation: *const AllocationHost,
-    pub current: *mut *mut c_void,
-    pub inhibit: *const i32,
-    pub recursive: *mut i32,
-    pub questions: *mut u8,
-    pub flushing: *mut bool,
-    pub lowest: *mut i32,
-    pub last_buffer: *mut *mut c_void,
-    pub last_line: *mut i32,
-    pub last_chunk_line: *mut i32,
-    pub last_chunk: *mut i32,
-    pub allocate_lines: bool,
+pub struct Host(pub u8);
+
+impl Host {
+    #[inline(always)]
+    pub(crate) fn memfile(&self) -> *const MemfileHost {
+        &raw const crate::storage::memfile::reovim_memfile_host
+    }
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn current(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn inhibit(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::inhibit_delete_count).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn recursive(&self) -> *mut i32 {
+        native::recursive_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn questions(&self) -> *mut u8 {
+        native::questions_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn flushing(&self) -> *mut bool {
+        native::flushing_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn lowest(&self) -> *mut i32 {
+        native::lowest_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn last_buffer(&self) -> *mut *mut c_void {
+        native::last_buffer_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn last_line(&self) -> *mut i32 {
+        native::last_line_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn last_chunk_line(&self) -> *mut i32 {
+        native::last_chunk_line_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn last_chunk(&self) -> *mut i32 {
+        native::last_chunk_ptr()
+    }
+    #[inline(always)]
+    pub(crate) const fn allocate_lines(&self) -> bool {
+        false
+    }
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -115,11 +156,11 @@ unsafe fn entries(p: *mut PointerBlock) -> *mut Entry {
 }
 unsafe fn error_line(b: *mut c_void, n: i32, h: &Host) -> *mut u8 {
     unsafe {
-        ptr::copy_nonoverlapping(c"???".as_ptr().cast::<u8>(), h.questions, 4);
+        ptr::copy_nonoverlapping(c"???".as_ptr().cast::<u8>(), h.questions(), 4);
         let l = lines(b, h);
         (*l).text_length = 4;
         (*l).number = n;
-        h.questions
+        h.questions()
     }
 }
 /// # Safety
@@ -139,7 +180,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
             && !(*l).file.is_null()
             && n <= (*l).count
             && (*l).number == n.max(1)
-            && (!h.allocate_lines || (*l).flags & (2 | 16) != 0)
+            && (!h.allocate_lines() || (*l).flags & (2 | 16) != 0)
         {
             return (*l).text;
         }
@@ -157,10 +198,10 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
             return c"".as_ptr().cast_mut().cast();
         }
         if n > (*l).count {
-            if *h.recursive == 0 {
-                *h.recursive += 1;
+            if *h.recursive() == 0 {
+                *h.recursive() += 1;
                 native::ml_error(0, b, i64::from(n));
-                *h.recursive -= 1;
+                *h.recursive() -= 1;
             }
             reovim_ml_flush(b, false, h);
             return error_line(b, n, h);
@@ -170,10 +211,10 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
             reovim_ml_flush(b, false, h);
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
-                if *h.recursive == 0 {
-                    *h.recursive += 1;
+                if *h.recursive() == 0 {
+                    *h.recursive() += 1;
                     native::ml_error(1, b, i64::from(n));
-                    *h.recursive -= 1;
+                    *h.recursive() -= 1;
                 }
                 return error_line(b, n, h);
             }
@@ -192,14 +233,14 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
         }
         if change {
             (*l).flags |= 4 | 8;
-            if h.allocate_lines && (*l).flags & 16 != 0 {
+            if h.allocate_lines() && (*l).flags & 16 != 0 {
                 (*l).flags |= 2;
             }
             reovim_ml_deleted_len(b, (*l).text, -1, h);
         }
-        if h.allocate_lines && (*l).flags & (2 | 16) == 0 {
+        if h.allocate_lines() && (*l).flags & (2 | 16) == 0 {
             (*l).text =
-                reovim_xmemdup((*l).text.cast(), (*l).text_length as usize, h.allocation).cast();
+                reovim_xmemdup((*l).text.cast(), (*l).text_length as usize, h.allocation()).cast();
             (*l).flags |= 16;
             if change {
                 (*l).flags |= 2;
@@ -237,7 +278,7 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
 ) {
     unsafe {
         let h = &*host;
-        if *h.inhibit != 0 {
+        if *h.inhibit() != 0 {
             return;
         }
         if (0..=16).contains(&len) {
@@ -316,7 +357,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
                 (*l).locked,
                 (*l).flags & 4 != 0,
                 (*l).flags & 8 != 0,
-                h.memfile,
+                h.memfile(),
             );
             (*l).locked = ptr::null_mut();
             if (*l).added != 0 {
@@ -350,7 +391,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
             (*l).top = 0;
         }
         loop {
-            let block = memfile::reovim_mf_get(m, number, pages as u32, h.memfile);
+            let block = memfile::reovim_mf_get(m, number, pages as u32, h.memfile());
             if block.is_null() {
                 break;
             }
@@ -371,7 +412,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
             let p = d.cast::<PointerBlock>();
             if (*p).id != POINTER {
                 native::ml_error(2, b, 0);
-                memfile::reovim_mf_put(m, block, false, false, h.memfile);
+                memfile::reovim_mf_put(m, block, false, false, h.memfile());
                 break;
             }
             let top = reovim_ml_add_stack(b, h);
@@ -393,7 +434,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
                     high = low - 1;
                     low -= count;
                     if number < 0 {
-                        let translated = memfile::reovim_mf_translate_delete(m, number, h.memfile);
+                        let translated =
+                            memfile::reovim_mf_translate_delete(m, number, h.memfile());
                         if number != translated {
                             number = translated;
                             (*entry).number = number;
@@ -410,7 +452,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
                 } else {
                     native::ml_error(4, b, number);
                 }
-                memfile::reovim_mf_put(m, block, false, false, h.memfile);
+                memfile::reovim_mf_put(m, block, false, false, h.memfile());
                 break;
             }
             let entry = entries(p).add(index as usize);
@@ -421,7 +463,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
                 (*entry).count += 1;
                 dirty = true;
             }
-            memfile::reovim_mf_put(m, block, dirty, false, h.memfile);
+            memfile::reovim_mf_put(m, block, dirty, false, h.memfile());
         }
         if action == 0x11 {
             reovim_ml_lineadd(b, 1, h);
@@ -444,7 +486,7 @@ pub unsafe extern "C" fn reovim_ml_add_stack(b: *mut c_void, host: *const Host) 
             (*l).stack = reovim_xrealloc(
                 (*l).stack.cast(),
                 mem::size_of::<Stack>() * (*l).capacity as usize,
-                h.allocation,
+                h.allocation(),
             )
             .cast();
         }
@@ -461,19 +503,19 @@ pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32, ho
         let mut index = (*l).top - 1;
         while index >= 0 {
             let ip = (*l).stack.add(index as usize);
-            let block = memfile::reovim_mf_get((*l).file, (*ip).number, 1, h.memfile);
+            let block = memfile::reovim_mf_get((*l).file, (*ip).number, 1, h.memfile());
             if block.is_null() {
                 break;
             }
             let p = (*block).data.cast::<PointerBlock>();
             if (*p).id != POINTER {
-                memfile::reovim_mf_put((*l).file, block, false, false, h.memfile);
+                memfile::reovim_mf_put((*l).file, block, false, false, h.memfile());
                 native::ml_error(5, b, 0);
                 break;
             }
             (*entries(p).add((*ip).index as usize)).count += count;
             (*ip).high += count;
-            memfile::reovim_mf_put((*l).file, block, true, false, h.memfile);
+            memfile::reovim_mf_put((*l).file, block, true, false, h.memfile());
             index -= 1;
         }
     }
@@ -488,10 +530,10 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
             return;
         }
         if (*l).flags & 2 != 0 {
-            if *h.flushing {
+            if *h.flushing() {
                 return;
             }
-            *h.flushing = true;
+            *h.flushing() = true;
             *field::<i32>(b, B_FLUSH_COUNT) += 1;
             let n = (*l).number;
             let text = (*l).text;
@@ -552,12 +594,12 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
                 }
             }
             if !noalloc {
-                reovim_xfree(text.cast(), h.allocation);
+                reovim_xfree(text.cast(), h.allocation());
             }
-            *h.flushing = false;
+            *h.flushing() = false;
         } else if (*l).flags & 16 != 0 {
             assert!(!noalloc);
-            reovim_xfree((*l).text.cast(), h.allocation);
+            reovim_xfree((*l).text.cast(), h.allocation());
         }
         (*l).flags &= !(2 | 16);
         (*l).number = 0;
@@ -574,7 +616,7 @@ pub unsafe extern "C" fn reovim_ml_new_data(
 ) -> *mut Block {
     unsafe {
         assert!(pages >= 0);
-        let block = memfile::reovim_mf_new(m, negative, pages as u32, (*host).memfile);
+        let block = memfile::reovim_mf_new(m, negative, pages as u32, (*host).memfile());
         let d = (*block).data.cast::<DataBlock>();
         (*d).id = DATA;
         (*d).start = (pages as u32).wrapping_mul((*m).page_size);
@@ -590,7 +632,7 @@ pub unsafe extern "C" fn reovim_ml_new_data(
 /// Native page size can hold the pointer header; the new block remains locked.
 pub unsafe extern "C" fn reovim_ml_new_pointer(m: *mut MemFile, host: *const Host) -> *mut Block {
     unsafe {
-        let block = memfile::reovim_mf_new(m, false, 1, (*host).memfile);
+        let block = memfile::reovim_mf_new(m, false, 1, (*host).memfile());
         let p = (*block).data.cast::<PointerBlock>();
         (*p).id = POINTER;
         (*p).count = 0;
@@ -621,7 +663,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         }
         if copy {
             assert!(!noalloc);
-            text = reovim_xmemdupz(text.cast(), length, h.allocation).cast();
+            text = reovim_xmemdupz(text.cast(), length, h.allocation()).cast();
         }
         if (*l).number != n {
             reovim_ml_flush(b, false, h);
@@ -631,7 +673,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
             reovim_ml_deleted_len(b, old, -1, h);
         }
         if (*l).flags & (2 | 16) != 0 {
-            reovim_xfree((*l).text.cast(), h.allocation);
+            reovim_xfree((*l).text.cast(), h.allocation());
         }
         (*l).text = text;
         (*l).text_length = (length as i32).wrapping_add(1);
@@ -648,13 +690,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
 pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32, host: *const Host) {
     unsafe {
         let h = &*host;
-        let b = *h.current;
+        let b = *h.current();
         let l = lines(b, h);
         if n < 1 || n > (*l).count || (*l).file.is_null() {
             return;
         }
-        if *h.lowest == 0 || *h.lowest > n {
-            *h.lowest = n;
+        if *h.lowest() == 0 || *h.lowest() > n {
+            *h.lowest() = n;
         }
         let block = reovim_ml_find(b, n, 0x13, h);
         if block.is_null() {
@@ -669,12 +711,12 @@ pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32, host: *const Host) {
 pub unsafe extern "C-unwind" fn reovim_ml_first_marked(host: *const Host) -> i32 {
     unsafe {
         let h = &*host;
-        let b = *h.current;
+        let b = *h.current();
         let l = lines(b, h);
         if (*l).file.is_null() {
             return 0;
         }
-        let mut n = *h.lowest;
+        let mut n = *h.lowest();
         while n <= (*l).count {
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
@@ -687,7 +729,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked(host: *const Host) -> i32
                 if *value & MARK != 0 {
                     *value &= MASK;
                     (*l).flags |= 4;
-                    *h.lowest = n + 1;
+                    *h.lowest() = n + 1;
                     return n;
                 }
                 index += 1;
@@ -702,12 +744,12 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked(host: *const Host) -> i32
 pub unsafe extern "C-unwind" fn reovim_ml_clear_marked(host: *const Host) {
     unsafe {
         let h = &*host;
-        let b = *h.current;
+        let b = *h.current();
         let l = lines(b, h);
         if (*l).file.is_null() {
             return;
         }
-        let mut n = *h.lowest;
+        let mut n = *h.lowest();
         while n <= (*l).count {
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
@@ -725,7 +767,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked(host: *const Host) {
                 n += 1;
             }
         }
-        *h.lowest = 0;
+        *h.lowest() = 0;
     }
 }
 #[repr(C)]
@@ -786,7 +828,7 @@ pub unsafe extern "C" fn reovim_ml_magic_wrong(z: *const ZeroBlock) -> i32 {
 /// # Safety
 /// Native current buffer is live and line numbers follow ml_get's contract.
 pub unsafe extern "C-unwind" fn reovim_ml_get(n: i32, host: *const Host) -> *mut u8 {
-    unsafe { reovim_ml_get_impl(*(*host).current, n, false, host) }
+    unsafe { reovim_ml_get_impl(*(*host).current(), n, false, host) }
 }
 /// # Safety
 /// Buffer and requested line obey ml_get_buf's Native contract.
@@ -809,17 +851,17 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_mut(
 /// # Safety
 /// Current buffer is live and line number follows ml_get_len's Native contract.
 pub unsafe extern "C-unwind" fn reovim_ml_length(n: i32, host: *const Host) -> i32 {
-    unsafe { reovim_ml_get_length(*(*host).current, n, host) }
+    unsafe { reovim_ml_get_length(*(*host).current(), n, host) }
 }
 /// # Safety
 /// Current buffer is live and cached-line flags are initialized.
 pub unsafe extern "C" fn reovim_ml_allocated(host: *const Host) -> i32 {
-    unsafe { (*lines(*(*host).current, &*host)).flags & 2 }
+    unsafe { (*lines(*(*host).current(), &*host)).flags & 2 }
 }
 /// # Safety
 /// Current buffer and deleted text obey the Native length-count contract.
 pub unsafe extern "C" fn reovim_ml_current_deleted(text: *mut u8, len: isize, host: *const Host) {
-    unsafe { reovim_ml_deleted_len(*(*host).current, text, len, host) }
+    unsafe { reovim_ml_deleted_len(*(*host).current(), text, len, host) }
 }
 /// # Safety
 /// Replacement text may be NULL; otherwise it is terminated and follows Native ownership rules.
@@ -848,7 +890,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current(
     copy: bool,
     host: *const Host,
 ) -> i32 {
-    unsafe { reovim_ml_replace_buf(*(*host).current, n, text, copy, false, host) }
+    unsafe { reovim_ml_replace_buf(*(*host).current(), n, text, copy, false, host) }
 }
 /// # Safety
 /// Current buffer and text length/ownership obey ml_replace_len's Native contract.
@@ -859,7 +901,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
     copy: bool,
     host: *const Host,
 ) -> i32 {
-    unsafe { reovim_ml_replace(*(*host).current, n, text, len, copy, false, host) }
+    unsafe { reovim_ml_replace(*(*host).current(), n, text, len, copy, false, host) }
 }
 /// # Safety
 /// Buffer tree/cache ownership and append flags obey Native; input text survives block allocation/flush.
@@ -877,8 +919,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
         if n > (*l).count || (*l).file.is_null() {
             return 0;
         }
-        if *h.lowest != 0 && *h.lowest > n {
-            *h.lowest = n + 1;
+        if *h.lowest() != 0 && *h.lowest() > n {
+            *h.lowest() = n + 1;
         }
         if len == 0 {
             len = (string_len(text) as i32).wrapping_add(1);
@@ -1058,7 +1100,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
             if flags & 1 == 0 && index >= 0 && in_left {
                 (*l).flags |= 8;
             }
-            memfile::reovim_mf_put(m, new, true, false, h.memfile);
+            memfile::reovim_mf_put(m, new, true, false, h.memfile());
             let lineadd = (*l).added;
             (*l).added = 0;
             reovim_ml_find(b, 0, 2, h);
@@ -1066,14 +1108,14 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
             while stack_index >= 0 {
                 let ip = (*l).stack.add(stack_index as usize);
                 let branch = (*ip).index;
-                block = memfile::reovim_mf_get(m, (*ip).number, 1, h.memfile);
+                block = memfile::reovim_mf_get(m, (*ip).number, 1, h.memfile());
                 if block.is_null() {
                     return 0;
                 }
                 let mut p = (*block).data.cast::<PointerBlock>();
                 if (*p).id != POINTER {
                     native::ml_error(7, b, 0);
-                    memfile::reovim_mf_put(m, block, false, false, h.memfile);
+                    memfile::reovim_mf_put(m, block, false, false, h.memfile());
                     return 0;
                 }
                 if (*p).count < (*p).maximum {
@@ -1099,7 +1141,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
                     if old_right != 0 {
                         (*e2).old_line = old_right;
                     }
-                    memfile::reovim_mf_put(m, block, true, false, h.memfile);
+                    memfile::reovim_mf_put(m, block, true, false, h.memfile());
                     (*l).top = stack_index + 1;
                     if lineadd != 0 {
                         (*l).top -= 1;
@@ -1125,7 +1167,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
                     (*e).count = (*l).count;
                     (*e).old_line = 1;
                     (*e).pages = 1;
-                    memfile::reovim_mf_put(m, block, true, false, h.memfile);
+                    memfile::reovim_mf_put(m, block, true, false, h.memfile());
                     block = new_pointer;
                     p = np;
                     (*ip).index = 0;
@@ -1176,8 +1218,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
                 right_nr = (*new_pointer).number;
                 left_pages = 1;
                 right_pages = 1;
-                memfile::reovim_mf_put(m, block, true, false, h.memfile);
-                memfile::reovim_mf_put(m, new_pointer, true, false, h.memfile);
+                memfile::reovim_mf_put(m, block, true, false, h.memfile());
+                memfile::reovim_mf_put(m, new_pointer, true, false, h.memfile());
                 stack_index -= 1;
             }
             if stack_index < 0 {
@@ -1200,8 +1242,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
     unsafe {
         let h = &*host;
         let l = lines(b, h);
-        if *h.lowest != 0 && *h.lowest > n {
-            *h.lowest -= 1;
+        if *h.lowest() != 0 && *h.lowest() > n {
+            *h.lowest() -= 1;
         }
         if (*l).count == 1 {
             if flags & 1 != 0 {
@@ -1240,27 +1282,27 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
             h,
         );
         if count == 1 {
-            memfile::reovim_mf_free(m, block, h.memfile);
+            memfile::reovim_mf_free(m, block, h.memfile());
             (*l).locked = ptr::null_mut();
             let mut stack_index = (*l).top - 1;
             while stack_index >= 0 {
                 (*l).top = 0;
                 let ip = (*l).stack.add(stack_index as usize);
                 index = (*ip).index;
-                block = memfile::reovim_mf_get(m, (*ip).number, 1, h.memfile);
+                block = memfile::reovim_mf_get(m, (*ip).number, 1, h.memfile());
                 if block.is_null() {
                     return 0;
                 }
                 let p = (*block).data.cast::<PointerBlock>();
                 if (*p).id != POINTER {
                     native::ml_error(10, b, 0);
-                    memfile::reovim_mf_put(m, block, false, false, h.memfile);
+                    memfile::reovim_mf_put(m, block, false, false, h.memfile());
                     return 0;
                 }
                 (*p).count -= 1;
                 count = i32::from((*p).count);
                 if count == 0 {
-                    memfile::reovim_mf_free(m, block, h.memfile);
+                    memfile::reovim_mf_free(m, block, h.memfile());
                 } else {
                     if count != index {
                         ptr::copy(
@@ -1269,7 +1311,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
                             (count - index) as usize,
                         );
                     }
-                    memfile::reovim_mf_put(m, block, true, false, h.memfile);
+                    memfile::reovim_mf_put(m, block, true, false, h.memfile());
                     (*l).top = stack_index;
                     if (*l).added != 0 {
                         reovim_ml_lineadd(b, (*l).added, h);
@@ -1344,14 +1386,14 @@ unsafe fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32, h: &Ho
             || len == 0
             || (*l).chunk_count == -1
             || (*l).chunks.is_null()
-            || b != *h.last_buffer
-            || line != *h.last_line + 1
+            || b != *h.last_buffer()
+            || line != *h.last_line() + 1
             || (*l).chunk_count + 1 >= (*l).chunk_capacity
         {
             return false;
         }
-        let mut current_line = *h.last_chunk_line;
-        let mut current_index = *h.last_chunk;
+        let mut current_line = *h.last_chunk_line();
+        let mut current_index = *h.last_chunk();
         if current_index < (*l).chunk_count - 1
             && line >= current_line + (*(*l).chunks.add(current_index as usize)).lines
         {
@@ -1367,9 +1409,9 @@ unsafe fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32, h: &Ho
         }
         (*chunk).bytes += len;
         (*chunk).lines = added;
-        *h.last_line = line;
-        *h.last_chunk_line = current_line;
-        *h.last_chunk = current_index;
+        *h.last_line() = line;
+        *h.last_chunk_line() = current_line;
+        *h.last_chunk() = current_index;
         true
     }
 }
@@ -1378,14 +1420,14 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
     unsafe {
         let h = &*host;
         let l = lines(b, h);
-        let mut current_line = *h.last_chunk_line;
-        let mut current_index = *h.last_chunk;
+        let mut current_line = *h.last_chunk_line();
+        let mut current_index = *h.last_chunk();
         if (*l).chunk_count == -1 || len == 0 {
             return;
         }
         if (*l).chunks.is_null() {
             (*l).chunks =
-                crate::allocation::reovim_xmalloc(mem::size_of::<Chunk>() * 100, h.allocation)
+                crate::allocation::reovim_xmalloc(mem::size_of::<Chunk>() * 100, h.allocation())
                     .cast();
             (*l).chunk_capacity = 100;
             (*l).chunk_count = 1;
@@ -1398,7 +1440,7 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
             (*(*l).chunks).bytes = (*l).text_length;
             return;
         }
-        if b != *h.last_buffer || line != *h.last_line + 1 || kind != 1 {
+        if b != *h.last_buffer() || line != *h.last_line() + 1 || kind != 1 {
             current_line = 1;
             current_index = 0;
             while current_index < (*l).chunk_count - 1
@@ -1425,7 +1467,7 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
                 (*l).chunks = reovim_xrealloc(
                     (*l).chunks.cast(),
                     mem::size_of::<Chunk>() * (*l).chunk_capacity as usize,
-                    h.allocation,
+                    h.allocation(),
                 )
                 .cast();
             }
@@ -1469,7 +1511,7 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
                 (*chunk).bytes = size;
                 (*chunk.add(1)).bytes -= size;
                 (*l).chunk_count += 1;
-                *h.last_buffer = ptr::null_mut();
+                *h.last_buffer() = ptr::null_mut();
                 return;
             } else if (*(*l).chunks.add(current_index as usize)).lines >= 400
                 && current_index == (*l).chunk_count - 1
@@ -1501,7 +1543,7 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
             }
         } else if kind == 2 {
             (*chunk).lines -= 1;
-            *h.last_buffer = ptr::null_mut();
+            *h.last_buffer() = ptr::null_mut();
             if current_index < (*l).chunk_count - 1 && (*chunk).lines + (*chunk.add(1)).lines <= 400
             {
                 current_index += 1;
@@ -1527,10 +1569,10 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host:
             }
             return;
         }
-        *h.last_buffer = b;
-        *h.last_line = line;
-        *h.last_chunk_line = current_line;
-        *h.last_chunk = current_index;
+        *h.last_buffer() = b;
+        *h.last_line() = line;
+        *h.last_chunk_line() = current_line;
+        *h.last_chunk() = current_index;
     }
 }
 /// # Safety
@@ -1549,7 +1591,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
         let mut extra = 0;
         let cache = n != 0 && dos == 0 && (*l).number == n;
         if n == 0 || (*l).number < n || !no_ff {
-            reovim_ml_flush(*h.current, false, h);
+            reovim_ml_flush(*h.current(), false, h);
         } else if cache && (*l).byte_offset > 0 {
             return (*l).byte_offset as i32;
         }
@@ -1665,7 +1707,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_position(
     p: *const crate::value::mbyte::Position,
     h: *const Host,
 ) -> *mut u8 {
-    unsafe { reovim_ml_get_impl(*(*h).current, (*p).line, false, h).add((*p).col as usize) }
+    unsafe { reovim_ml_get_impl(*(*h).current(), (*p).line, false, h).add((*p).col as usize) }
 }
 /// # Safety
 /// Position references a live current buffer; the column obeys Native length arithmetic.
@@ -1673,7 +1715,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_length(
     p: *const crate::value::mbyte::Position,
     h: *const Host,
 ) -> i32 {
-    unsafe { reovim_ml_get_length(*(*h).current, (*p).line, h) - (*p).col }
+    unsafe { reovim_ml_get_length(*(*h).current(), (*p).line, h) - (*p).col }
 }
 /// # Safety
 /// Position references a live line or the Native MAXCOL sentinel.
@@ -1682,7 +1724,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_char(
     h: *const Host,
 ) -> i32 {
     unsafe {
-        if (*p).col == i32::MAX || (*p).col > reovim_ml_get_length(*(*h).current, (*p).line, h) {
+        if (*p).col == i32::MAX || (*p).col > reovim_ml_get_length(*(*h).current(), (*p).line, h) {
             0
         } else {
             crate::utf8::reovim_utf_ptr2char(reovim_ml_position(p, h))
@@ -1722,10 +1764,10 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_current(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        if (*lines(*h.current, h)).file.is_null() && native::ml_open_buffer() == 0 {
+        if (*lines(*h.current(), h)).file.is_null() && native::ml_open_buffer() == 0 {
             return 0;
         }
-        reovim_ml_append_flush(*h.current, n, text, len, flags, h)
+        reovim_ml_append_flush(*h.current(), n, text, len, flags, h)
     }
 }
 /// # Safety
@@ -1754,11 +1796,11 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_current(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        reovim_ml_flush(*h.current, false, h);
-        if n < 1 || n > (*lines(*h.current, h)).count {
+        reovim_ml_flush(*h.current(), false, h);
+        if n < 1 || n > (*lines(*h.current(), h)).count {
             return 0;
         }
-        reovim_ml_delete_impl(*h.current, n, flags, h)
+        reovim_ml_delete_impl(*h.current(), n, flags, h)
     }
 }
 /// # Safety
@@ -1789,7 +1831,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(
                 return if *text.add(len as usize) != 0 { 0 } else { 2 };
             }
         }
-        if (*p).line != (*lines(*(*host).current, &*host)).count {
+        if (*p).line != (*lines(*(*host).current(), &*host)).count {
             (*p).col = 0;
             (*p).line += 1;
             (*p).extra = 0;
@@ -1833,9 +1875,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement(
         } else {
             return -1;
         };
-        let text = reovim_ml_get_impl(*(*h).current, (*p).line, false, h);
+        let text = reovim_ml_get_impl(*(*h).current(), (*p).line, false, h);
         if (*p).col == i32::MAX || result == 1 {
-            (*p).col = reovim_ml_get_length(*(*h).current, (*p).line, h);
+            (*p).col = reovim_ml_get_length(*(*h).current(), (*p).line, h);
         }
         (*p).col -= crate::value::mbyte::reovim_utf_head_off(
             text,

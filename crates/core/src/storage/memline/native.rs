@@ -364,22 +364,32 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
 }
 
 #[unsafe(export_name = "reovim_memline_host")]
-pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
-    memfile: &raw const crate::storage::memfile::reovim_memfile_host,
-    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    current: (&raw mut crate::startup::globals_retired::curbuf).cast(),
-    inhibit: (&raw const crate::startup::globals_retired::inhibit_delete_count).cast(),
-    recursive: &raw mut RECURSIVE,
-    questions: (&raw mut QUESTIONS).cast(),
-    flushing: &raw mut FLUSHING,
-    lowest: &raw mut LOWEST_MARKED,
-    last_buffer: &raw mut LAST_BUFFER,
-    last_line: &raw mut LAST_LINE,
-    last_chunk_line: &raw mut LAST_CHUNK_LINE,
-    last_chunk: &raw mut LAST_CHUNK,
-    // ML_GET_ALLOC_LINES is only defined for address-sanitizer builds.
-    allocate_lines: false,
-});
+pub(super) fn recursive_ptr() -> *mut i32 {
+    &raw mut RECURSIVE
+}
+pub(super) fn questions_ptr() -> *mut u8 {
+    (&raw mut QUESTIONS).cast()
+}
+pub(super) fn flushing_ptr() -> *mut bool {
+    &raw mut FLUSHING
+}
+pub(super) fn lowest_ptr() -> *mut i32 {
+    &raw mut LOWEST_MARKED
+}
+pub(super) fn last_buffer_ptr() -> *mut *mut c_void {
+    &raw mut LAST_BUFFER
+}
+pub(super) fn last_line_ptr() -> *mut i32 {
+    &raw mut LAST_LINE
+}
+pub(super) fn last_chunk_line_ptr() -> *mut i32 {
+    &raw mut LAST_CHUNK_LINE
+}
+pub(super) fn last_chunk_ptr() -> *mut i32 {
+    &raw mut LAST_CHUNK
+}
+
+pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host(0));
 
 pub(crate) unsafe extern "C-unwind" fn find_swap_name(
     buf: *mut c_void,
@@ -448,23 +458,7 @@ pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) 
 }
 
 #[unsafe(export_name = "reovim_storage_lifecycle_host")]
-pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost {
-    lines: &raw const REOVIM_MEMLINE_HOST.0,
-    window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
-    undo: &raw const crate::storage::undo::retired::reovim_storage_undo_host,
-    // &cmdmod.cmod_flags (offsetof(cmdmod_T, cmod_flags) == 0)
-    command_flags: (&raw const crate::startup::globals_retired::cmdmod).cast(),
-    update_count: (&raw const crate::startup::globals_retired::p_uc).cast(),
-    directory: (&raw mut crate::startup::globals_retired::p_dir).cast(),
-    silent: (&raw mut crate::startup::globals_retired::msg_silent).cast(),
-    no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast(),
-    need_wait: (&raw mut crate::startup::globals_retired::need_wait_return).cast(),
-    did_check: (&raw mut crate::startup::globals_retired::did_check_timestamps).cast(),
-    need_check: (&raw mut crate::startup::globals_retired::need_check_timestamps).cast(),
-    // &Versions[0]
-    version: (&raw const crate::version::retired::Versions).cast(),
-    // STRICMP(a, b) is strcasecmp with HAVE_STRCASECMP.
-});
+pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost(0));
 
 pub(super) unsafe extern "C" fn read_link(
     name: *const u8,

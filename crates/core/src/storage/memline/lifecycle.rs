@@ -35,25 +35,63 @@ const READONLY_FLAG: i32 = 0;
 pub(crate) const PATH_CAPACITY: usize = 4096;
 
 #[repr(C)]
-pub struct LifecycleHost {
-    pub lines: *const Host,
-    pub window: *const WindowHost,
-    pub undo: *const crate::storage::undo::UndoHost,
-    pub command_flags: *const i32,
-    pub update_count: *const i64,
-    pub directory: *mut *mut u8,
-    pub silent: *mut i32,
-    pub no_wait: *mut i32,
-    pub need_wait: *mut bool,
-    pub did_check: *mut bool,
-    pub need_check: *mut bool,
-    pub version: *const *mut u8,
+pub struct LifecycleHost(pub u8);
+
+impl LifecycleHost {
+    #[inline(always)]
+    pub(crate) fn lines(&self) -> *const Host {
+        &raw const super::native::REOVIM_MEMLINE_HOST.0
+    }
+    #[inline(always)]
+    pub(crate) fn window(&self) -> *const WindowHost {
+        (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn undo(&self) -> *const crate::storage::undo::UndoHost {
+        &raw const crate::storage::undo::retired::reovim_storage_undo_host
+    }
+    #[inline(always)]
+    pub(crate) fn command_flags(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::cmdmod).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn update_count(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_uc).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn directory(&self) -> *mut *mut u8 {
+        (&raw mut crate::startup::globals_retired::p_dir).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn silent(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_wait(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::no_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn need_wait(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_check(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::did_check_timestamps).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn need_check(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_check_timestamps).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn version(&self) -> *const *mut u8 {
+        (&raw const crate::version::retired::Versions).cast()
+    }
 }
 unsafe fn mf(h: &LifecycleHost) -> &MemfileHost {
-    unsafe { &*(*h.lines).memfile }
+    unsafe { &*(*h.lines()).memfile() }
 }
 unsafe fn line_state(b: *mut c_void, h: &LifecycleHost) -> *mut Lines {
-    unsafe { lines(b, &*h.lines) }
+    unsafe { lines(b, &*h.lines()) }
 }
 unsafe fn boolean(b: *mut c_void, o: usize) -> bool {
     unsafe { *field::<bool>(b, o) }
@@ -146,7 +184,7 @@ pub unsafe extern "C" fn reovim_storage_header_name(
             *field::<i32>(b, B_ORIG_MODE) = st.mode;
         }
         // Native deliberately uses curbuf here, even when updating another buffer.
-        reovim_storage_add_encoding(z, *(*h.lines).current, h);
+        reovim_storage_add_encoding(z, *(*h.lines()).current(), h);
     }
 }
 /// # Safety
@@ -194,12 +232,12 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
         (*l).byte_offset = 0;
         (*l).chunks = ptr::null_mut();
         (*l).chunk_count = 0;
-        if *h.command_flags & 0x2000 != 0 {
+        if *h.command_flags() & 0x2000 != 0 {
             *field::<i32>(b, B_P_SWF) = 0;
         }
         *field::<bool>(b, B_MAY_SWAP) =
             (*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
-                && *h.update_count != 0
+                && *h.update_count() != 0
                 && integer(b, B_P_SWF) != 0;
         let m = memfile::reovim_mf_open(ptr::null_mut(), 0, mf(h));
         if m.is_null() {
@@ -220,7 +258,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
             (*z).magic_short = 0x1213;
             (*z).magic_char = 0x55;
             ptr::copy_nonoverlapping(b"VIM ".as_ptr(), (*z).version.as_mut_ptr(), 4);
-            reovim_text_strlcpy((*z).version.as_mut_ptr().add(4), *h.version, 6);
+            reovim_text_strlcpy((*z).version.as_mut_ptr().add(4), *h.version(), 6);
             reovim_ml_long_to_bytes(i64::from((*m).page_size), (*z).page_size.as_mut_ptr());
             if !boolean(b, B_SPELL) {
                 (*z).filename[899] = if integer(b, B_CHANGED) != 0 { 0x55 } else { 0 };
@@ -237,7 +275,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
                 memfile::reovim_mf_sync(m, 0, mf(h));
             }
             error = 11;
-            block = reovim_ml_new_pointer(m, h.lines);
+            block = reovim_ml_new_pointer(m, h.lines());
             assert!(!block.is_null());
             failed = (*block).number != 1;
             if !failed {
@@ -251,7 +289,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
                 });
                 memfile::reovim_mf_put(m, block, true, false, mf(h));
                 error = 12;
-                block = reovim_ml_new_data(m, false, 1, h.lines);
+                block = reovim_ml_new_data(m, false, 1, h.lines());
                 failed = (*block).number != 2;
                 if !failed {
                     let d = (*block).data.cast::<DataBlock>();
@@ -285,7 +323,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(
         if m.is_null()
             || (*m).fd >= 0
             || integer(b, B_P_SWF) == 0
-            || *h.command_flags & 0x2000 != 0
+            || *h.command_flags() & 0x2000 != 0
             || !(*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
         {
             return;
@@ -298,7 +336,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(
             *field::<bool>(b, B_MAY_SWAP) = false;
             return;
         }
-        let mut directory = *h.directory;
+        let mut directory = *h.directory();
         let mut found = false;
         while *directory != 0 {
             let name =
@@ -319,11 +357,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(
                 memfile::reovim_mf_close_file(b, false, mf(h));
             }
         }
-        if **h.directory != 0 && (*m).name.is_null() {
-            *h.need_wait = true;
-            *h.no_wait += 1;
+        if **h.directory() != 0 && (*m).name.is_null() {
+            *h.need_wait() = true;
+            *h.no_wait() += 1;
             super::native::storage_error(4, b);
-            *h.no_wait -= 1;
+            *h.no_wait() -= 1;
         }
         *field::<bool>(b, B_MAY_SWAP) = false;
     }
@@ -338,13 +376,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(
         let h = &*host;
         let m = (*line_state(b, h)).file;
         if (*m).fd < 0 {
-            if *h.update_count != 0 && *h.command_flags & 0x2000 == 0 {
+            if *h.update_count() != 0 && *h.command_flags() & 0x2000 == 0 {
                 reovim_storage_open_file(b, h);
             }
             return;
         }
         let mut success = false;
-        let mut directory = *h.directory;
+        let mut directory = *h.directory();
         let mut found = false;
         while *directory != 0 {
             let name = super::native::find_swap_name(b, &mut directory, (*m).name, &mut found);
@@ -355,7 +393,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(
                 continue;
             }
             if super::native::path_fnamecmp(name, (*m).name) == 0 {
-                reovim_xfree(name.cast(), (*h.lines).allocation);
+                reovim_xfree(name.cast(), (*h.lines()).allocation());
                 success = true;
                 break;
             }
@@ -370,10 +408,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(
                 reovim_storage_update_header(b, 1, h);
                 break;
             }
-            reovim_xfree(name.cast(), (*h.lines).allocation);
+            reovim_xfree(name.cast(), (*h.lines()).allocation());
         }
         if (*m).fd == -1 {
-            (*m).fd = crate::filesystem::descriptors::reovim_os_open((*m).name, mf(h).flags[2], 0);
+            (*m).fd =
+                crate::filesystem::descriptors::reovim_os_open((*m).name, mf(h).flags()[2], 0);
             if (*m).fd < 0 {
                 super::native::storage_error(1, b);
                 return;
@@ -400,10 +439,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(
         }
         memfile::reovim_mf_close((*l).file, delete != 0, mf(h));
         if (*l).number != 0 && (*l).flags & (2 | 16) != 0 {
-            reovim_xfree((*l).text.cast(), (*h.lines).allocation);
+            reovim_xfree((*l).text.cast(), (*h.lines()).allocation());
         }
-        reovim_xfree((*l).stack.cast(), (*h.lines).allocation);
-        reovim_xfree((*l).chunks.cast(), (*h.lines).allocation);
+        reovim_xfree((*l).stack.cast(), (*h.lines()).allocation());
+        reovim_xfree((*l).chunks.cast(), (*h.lines()).allocation());
         (*l).chunks = ptr::null_mut();
         (*l).file = ptr::null_mut();
         *field::<i32>(b, B_FLAGS) &= !1;
@@ -418,7 +457,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(
 ) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
+        let w = &*h.window();
         let mut b = *w.first_buffer;
         while !b.is_null() {
             match mode {
@@ -429,7 +468,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(
                 }
                 1 => reovim_storage_close(b, i32::from(delete), h),
                 _ => {
-                    if !crate::storage::undo::reovim_undo_buffer_changed(b, h.undo) {
+                    if !crate::storage::undo::reovim_undo_buffer_changed(b, h.undo()) {
                         reovim_storage_close(b, 1, h);
                     }
                 }
@@ -450,13 +489,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_check_swap(
 ) {
     unsafe {
         let h = &*host;
-        let saved = *h.silent;
-        *h.silent = 0;
-        let b = *(*h.lines).current;
+        let saved = *h.silent();
+        *h.silent() = 0;
+        let b = *(*h.lines()).current();
         if boolean(b, B_MAY_SWAP) && (integer(b, B_P_RO) == 0 || !newfile) {
             reovim_storage_open_file(b, h);
         }
-        *h.silent = saved;
+        *h.silent() = saved;
     }
 }
 /// # Safety
@@ -470,24 +509,24 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     unsafe {
         let h = &*host;
         let m = (*line_state(b, h)).file;
-        let saved = *mf(h).interrupt;
+        let saved = *mf(h).interrupt();
         if m.is_null() || (*m).name.is_null() {
             if message {
                 super::native::storage_error(5, b);
             }
             return;
         }
-        *mf(h).interrupt = false;
-        reovim_ml_flush(b, false, h.lines);
-        reovim_ml_find(b, 0, 2, h.lines);
+        *mf(h).interrupt() = false;
+        reovim_ml_flush(b, false, h.lines());
+        reovim_ml_find(b, 0, 2, h.lines());
         let sync_flags = 1 | if fsync { 4 } else { 0 };
         let mut status = memfile::reovim_mf_sync(m, sync_flags, mf(h));
         (*line_state(b, h)).top = 0;
-        if memfile::reovim_mf_need_translation(m) && !*mf(h).interrupt {
+        if memfile::reovim_mf_need_translation(m) && !*mf(h).interrupt() {
             let mut n = 1;
             let mut failed = false;
             while memfile::reovim_mf_need_translation(m) && n <= (*line_state(b, h)).count {
-                if reovim_ml_find(b, n, 0x13, h.lines).is_null() {
+                if reovim_ml_find(b, n, 0x13, h.lines()).is_null() {
                     status = 0;
                     failed = true;
                     break;
@@ -495,14 +534,14 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
                 n = (*line_state(b, h)).high + 1;
             }
             if !failed {
-                reovim_ml_find(b, 0, 2, h.lines);
+                reovim_ml_find(b, 0, 2, h.lines());
                 if memfile::reovim_mf_sync(m, sync_flags, mf(h)) == 0 {
                     status = 0;
                 }
                 (*line_state(b, h)).top = 0;
             }
         }
-        *mf(h).interrupt |= saved;
+        *mf(h).interrupt() |= saved;
         if message {
             super::native::storage_error(if status == 1 { 6 } else { 7 }, b);
         }
@@ -537,14 +576,14 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
 ) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
+        let w = &*h.window();
         let mut b = *w.first_buffer;
         while !b.is_null() {
             let m = (*line_state(b, h)).file;
             if !m.is_null() && !(*m).name.is_null() {
-                reovim_ml_flush(b, false, h.lines);
-                reovim_ml_find(b, 0, 2, h.lines);
-                if crate::storage::undo::reovim_undo_buffer_changed(b, h.undo)
+                reovim_ml_flush(b, false, h.lines());
+                reovim_ml_find(b, 0, 2, h.lines());
+                if crate::storage::undo::reovim_undo_buffer_changed(b, h.undo())
                     && check_file != 0
                     && memfile::reovim_mf_need_translation((*line_state(b, h)).file)
                     && !filename(b).is_null()
@@ -556,13 +595,14 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                         || st.size != *field::<u64>(b, B_ORIG_SIZE)
                     {
                         reovim_storage_preserve(b, false, fsync, h);
-                        *h.did_check = false;
-                        *h.need_check = true;
+                        *h.did_check() = false;
+                        *h.need_check() = true;
                     }
                 }
                 if (*(*line_state(b, h)).file).dirty == 1 {
                     let flags = if check_char != 0 { 2 } else { 0 }
-                        | if fsync && crate::storage::undo::reovim_undo_buffer_changed(b, h.undo) {
+                        | if fsync && crate::storage::undo::reovim_undo_buffer_changed(b, h.undo())
+                        {
                             4
                         } else {
                             0
@@ -607,18 +647,18 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_flags(
 pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
+        let w = &*h.window();
         let mut offset = count;
-        reovim_ml_flush(*(*h.lines).current, false, h.lines);
+        reovim_ml_flush(*(*h.lines()).current(), false, h.lines());
         super::native::setpcmark();
         if offset != 0 {
             offset -= 1;
         }
-        let n = reovim_ml_find_offset(*(*h.lines).current, 0, &mut offset, false, h.lines);
+        let n = reovim_ml_find_offset(*(*h.lines()).current(), 0, &mut offset, false, h.lines());
         let win = *w.current_win;
         if n < 1 {
             (*field::<Position>(win, w.win_cursor)).line =
-                (*line_state(*(*h.lines).current, h)).count;
+                (*line_state(*(*h.lines()).current(), h)).count;
             *field::<i32>(win, crate::value::window::WIN_CURSWANT) = i32::MAX;
             super::native::coladvance(win, i32::MAX);
         } else {
@@ -651,7 +691,7 @@ pub unsafe extern "C" fn reovim_storage_percent_name(
         if full.is_null() {
             return ptr::null_mut();
         }
-        let copy = reovim_xstrdup(full, (*h.lines).allocation);
+        let copy = reovim_xstrdup(full, (*h.lines()).allocation());
         let mut p = copy;
         while *p != 0 {
             if super::native::vim_ispathsep(i32::from(*p)) {
@@ -661,8 +701,8 @@ pub unsafe extern "C" fn reovim_storage_percent_name(
         }
         *end.sub(1) = 0;
         let result = super::native::concat_fnames(directory, copy, true);
-        reovim_xfree(copy.cast(), (*h.lines).allocation);
-        reovim_xfree(full.cast(), (*h.lines).allocation);
+        reovim_xfree(copy.cast(), (*h.lines()).allocation());
+        reovim_xfree(full.cast(), (*h.lines()).allocation());
         result
     }
 }
@@ -677,7 +717,7 @@ pub unsafe extern "C" fn reovim_storage_file_in_directory(
         let h = &*host;
         let tail = super::native::path_tail(name);
         if *directory == b'.' && *directory.add(1) == 0 {
-            return reovim_xstrdup(name, (*h.lines).allocation);
+            return reovim_xstrdup(name, (*h.lines()).allocation());
         }
         if *directory == b'.' && super::native::vim_ispathsep(i32::from(*directory.add(1))) {
             if tail == name {
@@ -688,7 +728,7 @@ pub unsafe extern "C" fn reovim_storage_file_in_directory(
             let temporary = super::native::concat_fnames(name, directory.add(2), true);
             *tail = saved;
             let result = super::native::concat_fnames(temporary, tail, true);
-            reovim_xfree(temporary.cast(), (*h.lines).allocation);
+            reovim_xfree(temporary.cast(), (*h.lines()).allocation());
             result
         } else {
             super::native::concat_fnames(directory, tail, true)

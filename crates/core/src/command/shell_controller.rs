@@ -381,7 +381,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             super::ex_cmds_retired::ui_cursor_goto(*p.rows - 1, 0);
             let change = crate::host_tables::storage_change();
             if output {
-                if crate::storage::undo::reovim_undo_save_current(last, last + 1, (*change).undo)
+                if crate::storage::undo::reovim_undo_save_current(last, last + 1, (*change).undo())
                     == 0
                 {
                     reovim_xfree(command.cast(), alloc);

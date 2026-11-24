@@ -83,7 +83,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         let a = &*l.arguments;
         let f = &*d.filename;
         let life = &*n.exceptions;
-        let ex = &*life.primitive;
+        let ex = &*life.primitive();
         let saved_register = *n.register;
         let saved_pending = *n.pending_register;
         let mut e: Exarg = core::mem::zeroed();
@@ -114,9 +114,9 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             reovim_apply_cmdmod(d.modifiers, p.dispatch);
             let after_modifier = e.cmd;
-            e.skip = (*ex.errors != 0
-                || *ex.interrupted
-                || *ex.thrown
+            e.skip = (*ex.errors() != 0
+                || *ex.interrupted()
+                || *ex.thrown()
                 || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
                 as i32;
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast(), r.lookup);
@@ -124,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if !*h.exiting {
                 (h.breakpoint)(&mut e);
             }
-            if e.skip == 0 && *ex.interrupted {
+            if e.skip == 0 && *ex.interrupted() {
                 e.skip = 1;
                 reovim_do_intthrow(stack.cast(), n.exceptions);
             }
@@ -167,7 +167,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     ptr::null_mut(),
                 ));
                 reovim_xfree(name.cast(), a.allocation);
-                tail = if result != 0 && !reovim_aborting(life.primitive) {
+                tail = if result != 0 && !reovim_aborting(life.primitive()) {
                     reovim_cmd_find_ex_command(
                         (&mut e as *mut Exarg).cast(),
                         ptr::null_mut(),
@@ -392,8 +392,8 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if reovim_execute_cmd_body(&mut result, &mut e, &mut error, false, p.dispatch) == 0 {
                 break 'command;
             }
-            if *ex.rethrow {
-                (life.do_throw)(stack.cast());
+            if *ex.rethrow() {
+                (life.do_throw())(stack.cast());
             } else if *n.check_stack {
                 if crate::runtime::lines::reovim_source_finished(getter, cookie) {
                     super::ex_docmd_retired::do_finish(&mut e, true);
@@ -403,7 +403,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     super::ex_docmd_retired::do_return(&mut e, true, false, ptr::null_mut());
                 }
             }
-            *ex.rethrow = false;
+            *ex.rethrow() = false;
             *n.check_stack = false;
         }
         let position = cursor(&*d.operations);
@@ -411,7 +411,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             (*position).line = 1;
             (*position).col = 0;
         }
-        if !error.is_null() && *error != 0 && *ex.errors == 0 {
+        if !error.is_null() && *error != 0 && *ex.errors() == 0 {
             if flags & id(h, 0) != 0 {
                 if error != f.io {
                     copy_error(error, f.io, f.io_size);

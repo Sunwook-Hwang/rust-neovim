@@ -323,7 +323,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             4,
             (*((&raw const crate::storage::change::retired::reovim_storage_change_host)
                 .cast::<crate::storage::change::ChangeHost>()))
-            .buffer,
+            .buffer(),
         ) {
             super::text::reovim_init_prompt((*s).pending_command, t);
             (*s).pending_command = 0;
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                     *b.current_window,
                     (*((&raw const crate::storage::change::retired::reovim_storage_change_host)
                         .cast::<crate::storage::change::ChangeHost>()))
-                    .options,
+                    .options(),
                 )
                 && ((*super::cursor(e)).line
                     != *(*b.current_window)

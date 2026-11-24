@@ -30,7 +30,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
     unsafe {
         let u = &retired::reovim_storage_undo_host;
         let _l: &LifecycleHost = &*(&raw const retired::reovim_storage_lifecycle_host).cast();
-        let a = u.allocation;
+        let a = u.allocation();
         let filename = if name.is_null() {
             metadata::file_name(*field::<*mut u8>(b, retired::B_FFNAME), false)
         } else {
@@ -183,7 +183,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
 pub(crate) unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let a = u.allocation;
+        let a = u.allocation();
         let filename = if name.is_null() {
             metadata::file_name(*field::<*mut u8>(current(u), retired::B_FFNAME), true)
         } else {

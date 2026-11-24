@@ -1817,7 +1817,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     *cursor,
                     ptr::null_mut(),
                     false,
-                    (*h.storage_buffer).memline,
+                    (*h.storage_buffer).memline(),
                 );
                 v.number = if load::<i32>(buffer, h.buffer_memline_flags) & 1 != 0 || offset < 0 {
                     0

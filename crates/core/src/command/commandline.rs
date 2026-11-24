@@ -84,7 +84,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let parser = &*exec.parser;
         let n = &*parser.normal;
         let life = &*n.exceptions;
-        let ex = &*life.primitive;
+        let ex = &*life.primitive();
         let lh = &*n.lines;
         let mut copy: *mut u8 = ptr::null_mut();
         let mut used_getter = false;
@@ -109,12 +109,12 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let mut saved_debug: DebugState = mem::zeroed();
         let mut private_messages: *mut Message = ptr::null_mut();
         let mut loop_cookie: Cookie = mem::zeroed();
-        let saved_messages = *ex.messages;
-        *ex.messages = &mut private_messages;
+        let saved_messages = *ex.messages();
+        *ex.messages() = &mut private_messages;
         if reovim_do_cmdline_start(n.services) == 0 {
-            (life.error)(commandline_error_text(0));
+            (life.error())(commandline_error_text(0));
             reovim_do_errthrow(ptr::null_mut(), ptr::null(), n.exceptions);
-            *ex.messages = saved_messages;
+            *ex.messages() = saved_messages;
             return 0;
         }
         let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
@@ -134,15 +134,15 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             debug_tick = crate::runtime::lines::reovim_source_dbg_tick(real_cookie);
         }
         if *h.recursive == 0 {
-            *ex.force_abort = false;
-            *life.suppress = false;
+            *ex.force_abort() = false;
+            *life.suppress() = false;
         }
         if flags & 0x10 != 0 {
             reovim_save_debug(&mut saved_debug, parser.normal);
         }
-        let initial_try = *ex.try_level;
-        *ex.thrown = false;
-        *ex.errors = 0;
+        let initial_try = *ex.try_level();
+        *ex.thrown() = false;
+        *ex.errors() = 0;
         let ex_getter = n.ex_getter.map_or(ptr::null(), |g| g as *const c_void);
         if flags & 8 == 0 && !equal(ex_getter) {
             *lh.key_typed = false;
@@ -151,11 +151,11 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         loop {
             is_function = equal(n.function_getter);
             if next.is_null()
-                && !*ex.force_abort
+                && !*ex.force_abort()
                 && stack.index < 0
                 && !(is_function && super::ex_docmd_retired::func_has_abort(real_cookie) != 0)
             {
-                *ex.errors = 0;
+                *ex.errors() = 0;
             }
             if stack.loop_level > 0 && current_line < lines.len {
                 reovim_xfree(copy.cast(), lh.allocation);
@@ -255,7 +255,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             copy = next;
             let mut before = 0;
             let (command_getter, command_cookie) =
-                if stack.loop_level > 0 || reovim_has_loop_cmd(next, life.primitive) {
+                if stack.loop_level > 0 || reovim_has_loop_cmd(next, life.primitive()) {
                     loop_cookie.lines = &mut lines;
                     loop_cookie.current = current_line;
                     loop_cookie.getter = getter;
@@ -281,9 +281,9 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 *h.redraw_disabled += 1;
                 did_inc = true;
             }
-            if (*life.verbose >= 15
+            if (*life.verbose() >= 15
                 && !super::ex_docmd_retired::reovim_commandline_source_name().is_null())
-                || *life.verbose >= 16
+                || *life.verbose() >= 16
             {
                 reovim_verbose_command(
                     *super::ex_docmd_retired::reovim_commandline_source_line(),
@@ -316,20 +316,20 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 ptr::copy(next, copy, string_len(next) + 1);
                 next = copy;
             }
-            if *ex.errors != 0
-                && !*ex.force_abort
+            if *ex.errors() != 0
+                && !*ex.force_abort()
                 && equal(n.function_getter)
                 && super::ex_docmd_retired::func_has_abort(real_cookie) == 0
             {
-                *ex.errors = 0;
+                *ex.errors() = 0;
             }
             if stack.loop_level > 0 {
                 current_line += 1;
                 if stack.loop_flags & 6 != 0 {
                     stack.loop_flags &= !6;
-                    if *ex.errors == 0
-                        && !*ex.interrupted
-                        && !*ex.thrown
+                    if *ex.errors() == 0
+                        && !*ex.interrupted()
+                        && !*ex.thrown()
                         && stack.index >= 0
                         && stack.flags[stack.index as usize] & 24 != 0
                         && stack.lines[stack.index as usize] >= 0
@@ -354,7 +354,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                             stack.index - 1,
                             24,
                             &mut stack.loop_level,
-                            life.primitive,
+                            life.primitive(),
                         );
                     }
                 } else if stack.loop_flags & 1 != 0 {
@@ -377,26 +377,26 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 stack.loop_flags &= !8;
                 reovim_report_make_pending(
                     stack.pending[stack.index as usize] as i32 & 7,
-                    if *ex.thrown {
-                        *ex.current
+                    if *ex.thrown() {
+                        *ex.current()
                     } else {
                         ptr::null_mut()
                     },
-                    (*h.cleanup).pending,
+                    (*h.cleanup).pending(),
                 );
-                *ex.errors = 0;
+                *ex.errors() = 0;
                 *h.interrupted = false;
-                *ex.thrown = false;
+                *ex.thrown() = false;
                 stack.flags[stack.index as usize] |= 514;
             }
-            *ex.try_level = initial_try + stack.try_level;
-            if *ex.try_level == 0 && *ex.errors == 0 && !*ex.interrupted && !*ex.thrown {
-                *ex.force_abort = false;
+            *ex.try_level() = initial_try + stack.try_level;
+            if *ex.try_level() == 0 && *ex.errors() == 0 && !*ex.interrupted() && !*ex.thrown() {
+                *ex.force_abort() = false;
             }
             reovim_do_intthrow((&mut stack as *mut ConditionalStack).cast(), n.exceptions);
-            if ((*ex.interrupted || (*ex.errors != 0 && *ex.force_abort) || *ex.thrown)
+            if ((*ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown())
                 && stack.try_level == 0)
-                || (*ex.errors != 0
+                || (*ex.errors() != 0
                     && (stack.try_level == 0 || *exec.syntax_error)
                     && used_getter
                     && equal(ex_getter))
@@ -409,16 +409,16 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         *exec.syntax_error = false;
         clear_lines(&mut lines, lh);
         if stack.index >= 0 {
-            if !*ex.interrupted
-                && !*ex.thrown
-                && !reovim_aborting(life.primitive)
+            if !*ex.interrupted()
+                && !*ex.thrown()
+                && !reovim_aborting(life.primitive())
                 && ((equal(h.source_getter)
                     && !crate::runtime::lines::reovim_source_finished(getter, cookie))
                     || (equal(n.function_getter)
                         && super::ex_docmd_retired::func_has_ended(real_cookie) == 0))
             {
                 let active = stack.flags[stack.index as usize];
-                (life.error)(commandline_error_text(if active & 256 != 0 {
+                (life.error())(commandline_error_text(if active & 256 != 0 {
                     1
                 } else if active & 8 != 0 {
                     2
@@ -438,13 +438,13 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     index,
                     24,
                     &mut stack.loop_level,
-                    life.primitive,
+                    life.primitive(),
                 );
                 if stack.index < 0 {
                     break;
                 }
             }
-            *ex.try_level = initial_try;
+            *ex.try_level() = initial_try;
         }
         reovim_do_errthrow(
             (&mut stack as *mut ConditionalStack).cast(),
@@ -455,22 +455,22 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             },
             n.exceptions,
         );
-        if *ex.try_level == 0 {
-            if *ex.thrown {
+        if *ex.try_level() == 0 {
+            if *ex.thrown() {
                 reovim_handle_did_throw(parser.normal);
-            } else if *ex.interrupted || (*ex.errors != 0 && *ex.force_abort) {
-                *life.suppress = true;
+            } else if *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) {
+                *life.suppress() = true;
             }
         }
-        if *ex.thrown {
-            *ex.rethrow = true;
+        if *ex.thrown() {
+            *ex.rethrow() = true;
         }
         if (equal(h.source_getter)
             && *exec.nesting > crate::runtime::lines::reovim_source_level(real_cookie))
             || (equal(n.function_getter)
                 && *exec.nesting > super::ex_docmd_retired::func_level(real_cookie) + 1)
         {
-            if !*ex.thrown {
+            if !*ex.thrown() {
                 *n.check_stack = true;
             }
         } else {
@@ -488,7 +488,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         if flags & 0x10 != 0 {
             reovim_restore_debug(&mut saved_debug, parser.normal);
         }
-        *ex.messages = saved_messages;
+        *ex.messages() = saved_messages;
         let mut silent = stack.silent_states;
         while !silent.is_null() {
             let next = (*silent).next;
@@ -499,7 +499,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             *h.redraw_disabled -= 1;
             *h.no_wait -= 1;
             *n.scroll = 0;
-            if result == 0 || (*h.did_endif && *lh.key_typed && *ex.errors == 0) {
+            if result == 0 || (*h.did_endif && *lh.key_typed && *ex.errors() == 0) {
                 *h.need_wait = false;
                 *h.did_any = false;
             } else if *h.need_wait {

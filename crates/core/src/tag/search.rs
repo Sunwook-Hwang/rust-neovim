@@ -61,8 +61,8 @@ pub(crate) unsafe fn reovim_tag_find(
             let search = &super::retired::reovim_search_host;
             *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
                 pat,
-                *search.ignorecase,
-                *search.smartcase,
+                *search.ignorecase(),
+                *search.smartcase(),
                 &raw const super::retired::reovim_search_host,
             );
         } else if case == 16 {

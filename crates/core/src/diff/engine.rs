@@ -104,7 +104,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
             };
             size = next;
         }
-        let data = reovim_xmalloc(size as usize, host.allocation).cast::<u8>();
+        let data = reovim_xmalloc(size as usize, host.allocation()).cast::<u8>();
         let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
         for n in start..=end {
             let src = CStr::from_ptr(reovim_ml_get_buf(buffer, n, host).cast()).to_bytes();

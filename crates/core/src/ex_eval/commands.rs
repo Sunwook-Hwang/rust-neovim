@@ -31,10 +31,10 @@ pub(super) unsafe fn error(command: *mut c_void, kind: i32, h: &CommandHost) {
 }
 unsafe fn skip(stack: *const ConditionalStack, h: &CommandHost) -> bool {
     unsafe {
-        let p = &*(*(*(*h.cleanup()).pending()).lifecycle()).primitive;
-        *p.errors != 0
-            || *p.interrupted
-            || *p.thrown
+        let p = &*(*(*(*h.cleanup()).pending()).lifecycle()).primitive();
+        *p.errors() != 0
+            || *p.interrupted()
+            || *p.thrown()
             || ((*stack).index > 0 && (*stack).flags[(*stack).index as usize - 1] & 2 == 0)
     }
 }
@@ -129,8 +129,8 @@ command!(reovim_ex_else, e, h, {
         (*s).flags[(*s).index as usize] = 2;
     }
     let life = &*(*(*h.cleanup()).pending()).lifecycle();
-    let p = &*life.primitive;
-    if !skipped && (h.debug())(e) && *p.interrupted {
+    let p = &*life.primitive();
+    if !skipped && (h.debug())(e) && *p.interrupted() {
         reovim_do_intthrow(s.cast(), life);
         skipped = true;
     }
@@ -218,7 +218,7 @@ command!(reovim_ex_continue, e, h, {
                 index,
                 256,
                 ptr::addr_of_mut!((*s).try_level),
-                (*(*(*h.cleanup()).pending()).lifecycle()).primitive,
+                (*(*(*h.cleanup()).pending()).lifecycle()).primitive(),
             );
             (*s).loop_flags |= 4;
         } else {
@@ -281,7 +281,7 @@ command!(reovim_ex_endwhile, e, h, {
                 index,
                 256,
                 ptr::addr_of_mut!((*s).try_level),
-                (*(*(*h.cleanup()).pending()).lifecycle()).primitive,
+                (*(*(*h.cleanup()).pending()).lifecycle()).primitive(),
             );
         } else if (*s).flags[(*s).index as usize] & 1 != 0
             && (*s).flags[(*s).index as usize] & 2 == 0
@@ -295,11 +295,11 @@ command!(reovim_ex_endwhile, e, h, {
 command!(reovim_ex_throw, e, h, {
     let source = arg(e, h);
     let life = &*(*(*h.cleanup()).pending()).lifecycle();
-    let p = &*life.primitive;
+    let p = &*life.primitive();
     let value = if !matches!(*source, 0 | b'|' | b'\n') {
         (h.string())(h.evaluator(), source, e, *field::<i32>(e, 2, h) != 0)
     } else {
-        (life.error)((h.text())(15));
+        (life.error())((h.text())(15));
         ptr::null_mut()
     };
     if *field::<i32>(e, 2, h) == 0 && !value.is_null() {
@@ -321,15 +321,15 @@ command!(reovim_ex_try, e, h, {
         (*s).pending[(*s).index as usize] = 0;
         if !skip(s, h) {
             (*s).flags[(*s).index as usize] |= 3;
-            let p = &*(*(*(*h.cleanup()).pending()).lifecycle()).primitive;
-            if *p.silent != 0 {
+            let p = &*(*(*(*h.cleanup()).pending()).lifecycle()).primitive();
+            if *p.silent() != 0 {
                 let element =
                     reovim_xmalloc(size_of::<SilentState>(), p.allocation()).cast::<SilentState>();
-                (*element).saved = *p.silent;
+                (*element).saved = *p.silent();
                 (*element).next = (*s).silent_states;
                 (*s).silent_states = element;
                 (*s).flags[(*s).index as usize] |= 16384;
-                *p.silent.cast_mut() = 0;
+                *p.silent().cast_mut() = 0;
             }
         }
     }

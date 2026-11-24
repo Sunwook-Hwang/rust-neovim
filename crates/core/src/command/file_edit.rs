@@ -82,7 +82,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
         let n = &*edit.normal;
         let r = &*n.range;
         let b = &*(*n.lifecycle).buffers;
-        let ex = (*n.exceptions).primitive;
+        let ex = (*n.exceptions).primitive();
         let alloc = (*(*r.lookup).arguments).allocation;
         let display = &*edit.display;
         let mut auto_buffer = false;
@@ -294,7 +294,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                         }
                         crate::storage::undo::reovim_undo_sync(
                             false,
-                            (*crate::host_tables::storage_change()).undo,
+                            (*crate::host_tables::storage_change()).undo(),
                         );
                         let terminal = *field::<*mut c_void>(*r.buffer, 24, h);
                         let action = if flags & 1 != 0
@@ -394,7 +394,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                 if *field::<i32>(*r.buffer, 11, h) & 4 == 0
                     && (*h.undo_reload < 0 || lines(r) as i64 <= *h.undo_reload)
                 {
-                    let undo = (*crate::host_tables::storage_change()).undo;
+                    let undo = (*crate::host_tables::storage_change()).undo();
                     crate::storage::undo::reovim_undo_sync(false, undo);
                     if crate::storage::undo::save::reovim_undo_save_common(
                         *r.buffer,
@@ -402,7 +402,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                         lines(r) + 1,
                         0,
                         true,
-                        (*undo).save,
+                        (*undo).save(),
                     ) == 0
                     {
                         reovim_xfree(name.cast(), alloc);
@@ -548,7 +548,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                 if super::ex_cmds_retired::shortmess(id(h, 17))
                     && *b.overwrite == 0
                     && !*b.exiting
-                    && *(*n.exceptions).verbose == 0
+                    && *(*n.exceptions).verbose() == 0
                 {
                     *n.scroll = 0;
                 }

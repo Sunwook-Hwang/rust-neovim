@@ -27,7 +27,7 @@ pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
 pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let w = &*u.window;
+        let w = &*u.window();
         if *(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>()
             & retired::FDO_FLAG_UNDO
             != 0
@@ -145,7 +145,7 @@ pub unsafe fn undo_list() {
                 }
                 garray::reovim_ga_grow(array, &raw mut storage, 1);
                 *storage.data.cast::<*mut u8>().add(storage.len as usize) =
-                    allocation::reovim_xstrdup(io_buffer, u.allocation);
+                    allocation::reovim_xstrdup(io_buffer, u.allocation());
                 storage.len += 1;
             }
             (*header).walk = mark;
@@ -178,9 +178,9 @@ pub unsafe fn undo_list() {
             retired::msg_start();
             retired::reovim_undo_native_list_message(true);
             let mut i = 0;
-            while i < storage.len && !*(*(*u.memline).memfile).interrupt {
+            while i < storage.len && !*(*(*u.memline()).memfile()).interrupt() {
                 retired::msg_putchar(10);
-                if *(*(*u.memline).memfile).interrupt {
+                if *(*(*u.memline()).memfile()).interrupt() {
                     break;
                 }
                 retired::msg_puts(*storage.data.cast::<*mut u8>().add(i as usize));

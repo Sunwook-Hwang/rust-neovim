@@ -58,7 +58,7 @@ unsafe fn find_ident_at_pos(
         let line = crate::storage::memline::reovim_ml_get_buf(
             buffer,
             lnum,
-            (*(*screen.status).storage_buffer).memline,
+            (*(*screen.status).storage_buffer).memline(),
         );
         // 'iskeyword' always comes from the current buffer, even for another window.
         let chartab = field::<u64>(*h.current_buf, 5592_usize);
@@ -259,7 +259,7 @@ unsafe fn find_decl(
         pattern.push(0);
         let origin = *cursor(h);
         let wrap = (&raw mut (*crate::value::textobject_retired::p_ws())).replace(0);
-        let smart = search.smartcase.cast_mut().replace(0);
+        let smart = search.smartcase().cast_mut().replace(0);
         let mut inclusive = false;
         let paragraph_line;
         if !local
@@ -356,7 +356,7 @@ unsafe fn find_decl(
             *cursor(h) = origin;
         }
         (*crate::value::textobject_retired::p_ws()) = wrap;
-        *search.smartcase.cast_mut() = smart;
+        *search.smartcase().cast_mut() = smart;
         found
     }
 }
@@ -539,7 +539,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
                 command.extend_from_slice(br"\<");
             }
-            *search.no_smartcase = true;
+            *search.no_smartcase() = true;
         } else if keyword {
             let Some(offset) = keyword_prefix(h, (*cap).count, &kp, help, ex, &bytes, &mut command)
             else {

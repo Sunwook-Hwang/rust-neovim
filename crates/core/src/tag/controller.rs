@@ -251,7 +251,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         break 'done;
                     }
                     if kind == 2 {
-                        let typed = *super::retired::reovim_search_host.key_typed;
+                        let typed = *super::retired::reovim_search_host.key_typed();
                         index = index.wrapping_sub(count);
                         if index < 0 {
                             error(2);
@@ -301,7 +301,7 @@ pub(crate) unsafe fn reovim_tag_control(
                             *w.current_win,
                             &raw const super::retired::reovim_cursor_host,
                         );
-                        if *super::retired::reovim_search_host.fold_flags & super::jump::FOLD_TAG
+                        if *super::retired::reovim_search_host.fold_flags() & super::jump::FOLD_TAG
                             != 0
                             && typed
                         {

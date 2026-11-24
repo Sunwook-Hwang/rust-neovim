@@ -1032,7 +1032,7 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
                 h.exceptions,
             );
             set_error(h, err, 0, bytes(p));
-            crate::ex_eval::reovim_free_global_msglist((*h.exceptions).primitive);
+            crate::ex_eval::reovim_free_global_msglist((*h.exceptions).primitive());
             if release {
                 allocation::reovim_xfree(p.cast(), h.allocation);
             }

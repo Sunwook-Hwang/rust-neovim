@@ -10,7 +10,7 @@ unsafe fn part(list: *mut *mut u8, buffer: *mut u8, h: &ChangeHost) {
             buffer,
             50,
             c",".as_ptr().cast_mut().cast(),
-            h.options,
+            h.options(),
         );
     }
 }

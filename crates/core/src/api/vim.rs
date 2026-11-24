@@ -276,7 +276,7 @@ unsafe fn get_var(h: &Host, name: String, arena: *mut Arena, err: *mut Error) ->
         );
         if item.is_null() {
             let found = script_autoload(name.data, name.size, false)
-                && !crate::ex_eval::reovim_aborting((*(*h.helpers).exceptions).primitive);
+                && !crate::ex_eval::reovim_aborting((*(*h.helpers).exceptions).primitive());
             if !found {
                 return missing_var(h, name, err);
             }

@@ -192,7 +192,7 @@ impl CompleteHost {
                 completion_previous,
                 completion_set_previous,
                 compare,
-                (*self.memline_owner()).allocation,
+                (*self.memline_owner()).allocation(),
             )
             .cast()
         }
@@ -537,7 +537,7 @@ impl CompleteHost {
         unsafe {
             crate::storage::undo::reovim_undo_allowed(
                 buffer,
-                (*crate::input::edit::retired::reovim_edit_host.changes).undo,
+                (*crate::input::edit::retired::reovim_edit_host.changes).undo(),
             )
         }
     }

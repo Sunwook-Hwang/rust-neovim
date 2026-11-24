@@ -121,8 +121,8 @@ unsafe extern "C" fn reovim_file_open(
     unsafe {
         let io = &reovim_fs_io;
         let mf = &crate::storage::memfile::reovim_memfile_host;
-        let o_excl = mf.flags[1];
-        let o_nofollow = mf.flags[4];
+        let o_excl = mf.flags()[1];
+        let o_nofollow = mf.flags()[4];
         let has_nofollow = o_nofollow != 0;
         let modes = [
             io.read_only,

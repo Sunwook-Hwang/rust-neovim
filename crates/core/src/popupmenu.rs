@@ -440,7 +440,7 @@ unsafe fn text_attrs(h: &Host, text: *mut u8, kind: i32, user: i32) -> *mut i32 
             character_position = character_position.wrapping_add(1);
         }
         if !matches.is_null() {
-            crate::garray::reovim_ga_clear((*h.fuzzy).arrays, matches);
+            crate::garray::reovim_ga_clear((*h.fuzzy).arrays(), matches);
             crate::allocation::reovim_xfree(matches.cast(), (*h.grids).allocation);
         }
         attrs

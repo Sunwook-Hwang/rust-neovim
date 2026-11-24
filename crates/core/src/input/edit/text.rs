@@ -198,10 +198,10 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
   let length=crate::storage::change::leader::reovim_change_leader_length(line,&mut option,false,true,(&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>());
   if length>0&&!CStr::from_ptr(option.cast()).to_bytes().iter().all(|byte|*byte!=b'm'){
    while *option!=0&&*option.sub(1)!=b':'{option=option.add(1);}
-   let mut middle=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options)as i32;
+   let mut middle=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options())as i32;
    while middle>0&&white(leader[(middle-1)as usize]as i32){middle-=1;}
    while *option!=0&&*option.sub(1)!=b':'{option=option.add(1);}
-   let end=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options)as i32;
+   let end=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options())as i32;
    let mut index=(*super::cursor(e)).col;loop{index-=1;if index<0||!white(*line.add(index as usize)as i32){break;}}index+=1;index-=middle;
    if index>=0&&end>0&&leader[(end-1)as usize]as i32== *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>(){
     super::lifecycle::reovim_backspace_until_column(index,l);
@@ -260,17 +260,17 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
   *super::buffer(e).add(PROMPT_APPEND_OFFSET).cast::<bool>()=true;
  }
  (*super::cursor(e)).line=(*super::cursor(e)).line.max((*prompt_start()).line);
- let text=crate::storage::memline::reovim_ml_get((*prompt_start()).line,changes.memline);
- let length=crate::storage::memline::reovim_ml_length((*prompt_start()).line,changes.memline);
+ let text=crate::storage::memline::reovim_ml_get((*prompt_start()).line,changes.memline());
+ let length=crate::storage::memline::reovim_ml_length((*prompt_start()).line,changes.memline());
  let mut missing=(*prompt_start()).col<prompt_length||(*prompt_start()).col>length;
  if !missing{let start=(*prompt_start()).col-prompt_length;for index in 0..prompt_length{if *text.add((start+index)as usize)!= *prompt.add(index as usize){missing=true;break;}}}
  if (*prompt_start()).line==(*super::cursor(e)).line&&missing{
   if *text==0{
-   crate::storage::memline::reovim_ml_replace_current((*prompt_start()).line,prompt,true,changes.memline);
+   crate::storage::memline::reovim_ml_replace_current((*prompt_start()).line,prompt,true,changes.memline());
    crate::storage::change::reovim_change_inserted((*prompt_start()).line,0,0,prompt_length,changes);
   }else{
    let line= *super::buffer(e).add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();
-   crate::storage::memline::reovim_ml_append_current(line,prompt,0,0,changes.memline);
+   crate::storage::memline::reovim_ml_append_current(line,prompt,0,0,changes.memline());
    crate::storage::change::reovim_change_line_marks(line,1,false,changes);
    (*prompt_start()).line= *super::buffer(e).add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();
    *super::buffer(e).add(PROMPT_APPEND_OFFSET).cast::<bool>()=true;
@@ -303,7 +303,7 @@ text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{
  let e=&crate::input::edit::retired::reovim_edit_host;let b=&*e.buffers;
  if line_number<1||line_number>*super::buffer(e).add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>(){crate::input::edit::movement::beep(COPY_BEEP);return 0;}
  crate::input::edit::ui::validate_virtual(*b.current_window);let target= *(*b.current_window).cast::<u8>().add(crate::input::edit::ui::VIRTUAL_COLUMN).cast::<i32>();
- let line=crate::storage::memline::reovim_ml_get(line_number,(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).memline);
+ let line=crate::storage::memline::reovim_ml_get(line_number,(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).memline());
  let mut ci=crate::render::char_info(line);
  // Character-size state is local and is unused when no column traversal occurs.
  if target>0&&*ci.ptr!=0{

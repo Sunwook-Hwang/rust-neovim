@@ -47,7 +47,7 @@ pub(crate) unsafe fn character_at(position: *mut Position) -> i32 {
     unsafe {
         crate::storage::memline::reovim_ml_position_char(
             position,
-            crate::storage::change::retired::reovim_storage_change_host.memline,
+            crate::storage::change::retired::reovim_storage_change_host.memline(),
         )
     }
 }
@@ -56,7 +56,7 @@ pub(crate) unsafe fn increment() -> i32 {
     unsafe {
         crate::storage::memline::reovim_ml_increment(
             cursor(&crate::input::edit::retired::reovim_edit_host),
-            crate::storage::change::retired::reovim_storage_change_host.memline,
+            crate::storage::change::retired::reovim_storage_change_host.memline(),
         )
     }
 }
@@ -145,7 +145,7 @@ pub(super) unsafe fn text_length() -> i32 {
         let e = &crate::input::edit::retired::reovim_edit_host;
         crate::storage::memline::reovim_ml_length(
             (*cursor(e)).line,
-            crate::storage::change::retired::reovim_storage_change_host.memline,
+            crate::storage::change::retired::reovim_storage_change_host.memline(),
         ) - (*cursor(e)).col
     }
 }

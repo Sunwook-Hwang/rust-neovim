@@ -142,29 +142,29 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState, host: *const 
     unsafe {
         let h = &*host;
         let life = &*h.exceptions;
-        let e = &*life.primitive;
-        ptr::addr_of_mut!((*saved).try_level).write(*e.try_level);
-        *e.try_level = 0;
-        ptr::addr_of_mut!((*saved).force_abort).write(i32::from(*e.force_abort));
-        *e.force_abort = false;
-        ptr::addr_of_mut!((*saved).caught).write((*life.caught).cast());
-        *life.caught = ptr::null_mut();
+        let e = &*life.primitive();
+        ptr::addr_of_mut!((*saved).try_level).write(*e.try_level());
+        *e.try_level() = 0;
+        ptr::addr_of_mut!((*saved).force_abort).write(i32::from(*e.force_abort()));
+        *e.force_abort() = false;
+        ptr::addr_of_mut!((*saved).caught).write((*life.caught()).cast());
+        *life.caught() = ptr::null_mut();
         ptr::addr_of_mut!((*saved).exception)
             .write(super::ex_docmd_retired::v_exception(ptr::null_mut()));
         ptr::addr_of_mut!((*saved).throwpoint)
             .write(super::ex_docmd_retired::v_throwpoint(ptr::null_mut()));
-        ptr::addr_of_mut!((*saved).errors).write(*e.errors);
-        *e.errors = 0;
-        ptr::addr_of_mut!((*saved).interrupted).write(i32::from(*e.interrupted));
-        *e.interrupted.cast_mut() = false;
-        ptr::addr_of_mut!((*saved).thrown).write(*e.thrown);
-        *e.thrown = false;
-        ptr::addr_of_mut!((*saved).rethrow).write(i32::from(*e.rethrow));
-        *e.rethrow = false;
+        ptr::addr_of_mut!((*saved).errors).write(*e.errors());
+        *e.errors() = 0;
+        ptr::addr_of_mut!((*saved).interrupted).write(i32::from(*e.interrupted()));
+        *e.interrupted().cast_mut() = false;
+        ptr::addr_of_mut!((*saved).thrown).write(*e.thrown());
+        *e.thrown() = false;
+        ptr::addr_of_mut!((*saved).rethrow).write(i32::from(*e.rethrow()));
+        *e.rethrow() = false;
         ptr::addr_of_mut!((*saved).check_stack).write(i32::from(*h.check_stack));
         *h.check_stack = false;
-        ptr::addr_of_mut!((*saved).current).write(*e.current);
-        *e.current = ptr::null_mut();
+        ptr::addr_of_mut!((*saved).current).write(*e.current());
+        *e.current() = ptr::null_mut();
     }
 }
 /// # Safety
@@ -176,19 +176,19 @@ pub unsafe extern "C" fn reovim_restore_debug(
     unsafe {
         let h = &*host;
         let life = &*h.exceptions;
-        let e = &*life.primitive;
-        *life.suppress = false;
-        *e.try_level = (*saved).try_level;
-        *e.force_abort = (*saved).force_abort != 0;
-        *life.caught = (*saved).caught.cast();
+        let e = &*life.primitive();
+        *life.suppress() = false;
+        *e.try_level() = (*saved).try_level;
+        *e.force_abort() = (*saved).force_abort != 0;
+        *life.caught() = (*saved).caught.cast();
         super::ex_docmd_retired::v_exception((*saved).exception);
         super::ex_docmd_retired::v_throwpoint((*saved).throwpoint);
-        *e.errors = (*saved).errors;
-        *e.interrupted.cast_mut() = (*saved).interrupted != 0;
-        *e.thrown = (*saved).thrown;
-        *e.rethrow = (*saved).rethrow != 0;
+        *e.errors() = (*saved).errors;
+        *e.interrupted().cast_mut() = (*saved).interrupted != 0;
+        *e.thrown() = (*saved).thrown;
+        *e.rethrow() = (*saved).rethrow != 0;
         *h.check_stack = (*saved).check_stack != 0;
-        *e.current = (*saved).current;
+        *e.current() = (*saved).current;
     }
 }
 /// # Safety
@@ -248,7 +248,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(
                     let c = super::ex_docmd_retired::vpeekc();
                     c != 0 && c != 3
                 });
-            if !available || *(*(*h.exceptions).primitive).interrupted {
+            if !available || *(*(*h.exceptions).primitive()).interrupted() {
                 break;
             }
             super::ex_docmd_retired::update_topline_cursor();
@@ -355,7 +355,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const Nor
                 );
                 if (*e).addr_count <= 0
                     || (*e).line1 > (*e).line2
-                    || *(*(*h.exceptions).primitive).interrupted
+                    || *(*(*h.exceptions).primitive()).interrupted()
                 {
                     break;
                 }
@@ -466,7 +466,7 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(
     unsafe {
         let h = &*host;
         let life = &*h.exceptions;
-        *life.no_wait += 1;
+        *life.no_wait() += 1;
         super::ex_docmd_retired::verbose_enter_scroll();
         if line == 0 {
             smsg_fmt(0, c"Executing: %s".as_ptr().cast(), &[FormatArg::Str(cmd)]);
@@ -477,11 +477,11 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(
                 &[FormatArg::Unsigned(line as u64), FormatArg::Str(cmd)],
             );
         }
-        if *life.silent == 0 {
+        if *life.silent() == 0 {
             super::ex_docmd_retired::msg_puts(c"\n".as_ptr().cast());
         }
         super::ex_docmd_retired::verbose_leave_scroll();
-        *life.no_wait -= 1;
+        *life.no_wait() -= 1;
     }
 }
 /// # Safety
@@ -501,8 +501,8 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
         if *h.profiling == id(h, 9)
             && ((*e).skip == 0 || index == 0 || (index > 0 && active(index - 1) & id(h, 10) != 0))
         {
-            let ex = &*(*h.exceptions).primitive;
-            let mut skip = *ex.errors != 0 || *ex.interrupted || *ex.thrown;
+            let ex = &*(*h.exceptions).primitive();
+            let mut skip = *ex.errors() != 0 || *ex.interrupted() || *ex.thrown();
             if (*e).cmdidx == id(h, 11) {
                 skip = !skip
                     && !(index >= 0
@@ -535,11 +535,11 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
     unsafe {
         let h = &*host;
         let life = &*h.exceptions;
-        let primitive = &*life.primitive;
-        assert!(!(*primitive.current).is_null());
+        let primitive = &*life.primitive();
+        assert!(!(*primitive.current()).is_null());
         let mut text = ptr::null_mut();
         let mut messages = ptr::null_mut();
-        let exception = (*primitive.current).cast::<crate::ex_eval::lifecycle::Exception>();
+        let exception = (*primitive.current()).cast::<crate::ex_eval::lifecycle::Exception>();
         let file = &*h.filename;
         let allocation = (*(*(*h.range).lookup).arguments).allocation;
         match (*exception).kind {
@@ -564,12 +564,12 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
             (*exception).throw_line,
         );
         let stack_len = (*(*h.lines).stack).len;
-        (*(*primitive.current).cast::<crate::ex_eval::lifecycle::Exception>()).throw_name =
+        (*(*primitive.current()).cast::<crate::ex_eval::lifecycle::Exception>()).throw_name =
             ptr::null_mut();
         crate::ex_eval::lifecycle::reovim_discard_current_exception(h.exceptions);
-        if *primitive.silent == 0 {
-            *life.suppress = true;
-            *primitive.force_abort = true;
+        if *primitive.silent() == 0 {
+            *life.suppress() = true;
+            *primitive.force_abort() = true;
         }
         if !messages.is_null() {
             loop {

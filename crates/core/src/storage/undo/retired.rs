@@ -135,7 +135,6 @@ pub(super) static mut undo_undoes: bool = false;
 pub(super) static mut lastmark: i32 = 0;
 
 /// `NO_LOCAL_UNDOLEVEL` (option_vars.h).
-const NO_LOCAL_UNDOLEVEL: i64 = -123456;
 /// `HLF_T` (highlight_defs.h).
 const HLF_T: i32 = 23;
 /// `kOptFdoFlagUndo` (generated option enum).
@@ -572,23 +571,12 @@ unsafe impl Sync for UndoHost {}
 unsafe impl Sync for SaveHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_storage_undo_host: UndoHost = UndoHost {
-    memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
-    buffer: (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
-    change: (&raw const crate::storage::change::retired::reovim_storage_change_host).cast(),
-    window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
-    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
-    global_level: (&raw const crate::startup::globals_retired::p_ul).cast(),
-    no_local: NO_LOCAL_UNDOLEVEL,
-    no_sync: (&raw const crate::startup::globals_retired::no_u_sync).cast(),
-    sandbox: (&raw const crate::startup::globals_retired::sandbox).cast(),
-    textlock: (&raw const crate::startup::globals_retired::textlock).cast(),
-    save: &raw const reovim_storage_undo_save_host,
-};
-pub static reovim_storage_undo_save_host: SaveHost = SaveHost {
-    undo: &raw const reovim_storage_undo_host,
-    undo_undoes: &raw mut undo_undoes,
-};
+pub static reovim_storage_undo_host: UndoHost = UndoHost(0);
+pub(super) fn undo_undoes_ptr() -> *mut bool {
+    &raw mut undo_undoes
+}
+
+pub static reovim_storage_undo_save_host: SaveHost = SaveHost(0);
 
 // C entry points of the retired file.
 const UNDO: *const UndoHost = &raw const reovim_storage_undo_host;

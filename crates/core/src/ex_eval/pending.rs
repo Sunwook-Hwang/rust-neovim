@@ -1,7 +1,7 @@
 //! Deferred error collection and finally-clause diagnostics.
 use super::{
     Message,
-    lifecycle::{Exception, LifecycleHost, reovim_discard_current_exception},
+    lifecycle::{Exception, reovim_discard_current_exception},
 };
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc, reovim_xstrdup};
 use core::{
@@ -9,9 +9,7 @@ use core::{
     ptr,
 };
 #[repr(C)]
-pub struct PendingHost {
-    pub lifecycle: *const LifecycleHost,
-}
+pub struct PendingHost(pub u8);
 unsafe fn length(s: *const u8) -> usize {
     unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
 }
@@ -32,11 +30,11 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
         if *life.suppress() {
             return false;
         }
-        if *p.errors == 0 {
-            *p.cause_abort() = *p.force_abort;
-            *p.force_abort = false;
+        if *p.errors() == 0 {
+            *p.cause_abort() = *p.force_abort();
+            *p.force_abort() = false;
         }
-        if ((*p.try_level == 0 && !*p.cause_abort()) || *p.silent != 0) && !*p.thrown {
+        if ((*p.try_level() == 0 && !*p.cause_abort()) || *p.silent() != 0) && !*p.thrown() {
             return false;
         }
         if message == (h.interrupt_message())() {
@@ -44,17 +42,17 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
             return true;
         }
         *p.cause_abort() = true;
-        if *p.thrown {
-            if (*(*p.current).cast::<Exception>()).kind == 2 {
-                *p.interrupted.cast_mut() = false;
+        if *p.thrown() {
+            if (*(*p.current()).cast::<Exception>()).kind == 2 {
+                *p.interrupted().cast_mut() = false;
             }
             reovim_discard_current_exception(life);
         }
         if !(h.errors_throw())() {
             return false;
         }
-        if !(*p.messages).is_null() {
-            let mut list = *p.messages;
+        if !(*p.messages()).is_null() {
+            let mut list = *p.messages();
             while !(*list).is_null() {
                 if (**list).next.is_null() && concat {
                     let old_length = length((**list).message);
@@ -77,14 +75,14 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
             (*entry).next = ptr::null_mut();
             (*entry).throw_message = ptr::null_mut();
             *list = entry;
-            if list == *p.messages || severe {
+            if list == *p.messages() || severe {
                 let text = (*entry).message;
                 let vim_prefix = *text == b'V'
                     && *text.add(1) == b'i'
                     && *text.add(2) == b'm'
                     && *text.add(3) == b' '
                     && *text.add(4) == b'E';
-                (***p.messages).throw_message = if vim_prefix
+                (***p.messages()).throw_message = if vim_prefix
                     && (*text.add(5)).is_ascii_digit()
                     && (*text.add(6)).is_ascii_digit()
                     && (*text.add(7)).is_ascii_digit()

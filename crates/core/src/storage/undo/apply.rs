@@ -9,9 +9,9 @@ unsafe fn operator(b: *mut c_void, offset: usize) -> *mut Position {
 pub unsafe fn undo_apply(undo: bool, event: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let _s = &*u.save;
-        let c = &*u.change;
-        let v = &*c.views;
+        let _s = &*u.save();
+        let c = &*u.change();
+        let v = &*c.views();
         let mut new_line = i32::MAX;
         let mut new_cursor = *cursor(u);
         let mut new_list: *mut Entry = ptr::null_mut();
@@ -65,7 +65,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 let mut i = 0;
                 while i < new_size && i < old_size {
                     let old =
-                        memline::reovim_ml_get_impl(current(u), top + 1 + i, false, u.memline);
+                        memline::reovim_ml_get_impl(current(u), top + 1 + i, false, u.memline());
                     if CStr::from_ptr((*(*entry).lines.add(i as usize)).cast())
                         != CStr::from_ptr(old.cast())
                     {
@@ -85,7 +85,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             let new_array = if old_size > 0 {
                 let array = allocation::reovim_xmalloc(
                     size_of::<*mut u8>() * old_size as usize,
-                    u.allocation,
+                    u.allocation(),
                 )
                 .cast::<*mut u8>();
                 for i in (0..old_size).rev() {
@@ -94,25 +94,25 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     if (*state(current(u), u)).count == 1 {
                         empty = true;
                     }
-                    memline::reovim_ml_delete_current(line, 0, u.memline);
+                    memline::reovim_ml_delete_current(line, 0, u.memline());
                 }
                 array
             } else {
                 ptr::null_mut()
             };
-            retired::check_cursor_lnum(*(*u.window).current_win);
+            retired::check_cursor_lnum(*(*u.window()).current_win);
             if new_size != 0 {
                 for i in 0..new_size {
                     let text = *(*entry).lines.add(i as usize);
                     let line = top + i;
                     if empty && line == 0 {
-                        memline::reovim_ml_replace_current(1, text, true, u.memline);
+                        memline::reovim_ml_replace_current(1, text, true, u.memline());
                     } else {
-                        memline::reovim_ml_append_current(line, text, 0, 0, u.memline);
+                        memline::reovim_ml_append_current(line, text, 0, 0, u.memline());
                     }
-                    allocation::reovim_xfree(text.cast(), u.allocation);
+                    allocation::reovim_xfree(text.cast(), u.allocation());
                 }
-                allocation::reovim_xfree((*entry).lines.cast(), u.allocation);
+                allocation::reovim_xfree((*entry).lines.cast(), u.allocation());
             }
             if old_size != new_size {
                 crate::value::marks::retired::entry_mark_adjust(
@@ -137,12 +137,12 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     bottom,
                     new_size - old_size,
                     event,
-                    c.views,
+                    c.views(),
                 );
-                if crate::spell::retired::entry_spell_check_window(*(*u.window).current_win)
+                if crate::spell::retired::entry_spell_check_window(*(*u.window()).current_win)
                     && bottom <= (*state(current(u), u)).count
                 {
-                    retired::redrawWinline(*(*u.window).current_win, bottom);
+                    retired::redrawWinline(*(*u.window()).current_win, bottom);
                 }
             }
             (*operator(current(u), retired::B_OP_START)).line =
@@ -184,27 +184,27 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             }
         }
         if (*header).flags & 4 != 0 {
-            updates::reovim_update_unload(current(u), true, v.updates);
+            updates::reovim_update_unload(current(u), true, v.updates());
         }
         *cursor(u) = new_cursor;
-        retired::check_cursor_lnum(*(*u.window).current_win);
+        retired::check_cursor_lnum(*(*u.window()).current_win);
         (*header).entry = new_list;
         (*header).flags = new_flags;
-        if old_flags & 2 != 0 && buffer::reovim_buffer_empty(current(u), u.buffer) {
+        if old_flags & 2 != 0 && buffer::reovim_buffer_empty(current(u), u.buffer()) {
             (*state(current(u), u)).flags |= 1;
         }
         if old_flags & 1 != 0 {
             retired::changed(current(u));
         } else {
-            change::reovim_change_unchanged(current(u), false, true, u.change);
+            change::reovim_change_unchanged(current(u), false, true, u.change());
         }
         if event {
-            updates::reovim_update_tick(current(u), v.updates);
+            updates::reovim_update_tick(current(u), v.updates());
         }
         for (i, saved) in saved_marks.into_iter().enumerate() {
             if (*header).marks[i].position.line != 0 {
                 let dest = field::<Mark>(current(u), save::B_NAMEDM).add(i);
-                allocation::reovim_xfree((*dest).additional.cast(), u.allocation);
+                allocation::reovim_xfree((*dest).additional.cast(), u.allocation());
                 *dest = (*header).marks[i];
             }
             if saved.position.line != 0 {
@@ -224,11 +224,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             if (*header).cursor.line == (*cursor(u)).line {
                 (*cursor(u)).col = (*header).cursor.col;
                 if crate::value::window::eval_retired::reovim_window_virtual_active(
-                    *(*u.window).current_win,
+                    *(*u.window()).current_win,
                 ) && (*header).cursor_column >= 0
                 {
                     crate::storage::memline::native::coladvance(
-                        *(*u.window).current_win,
+                        *(*u.window()).current_win,
                         (*header).cursor_column,
                     );
                 } else {
@@ -242,8 +242,8 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             (*cursor(u)).extra = 0;
         }
         crate::cursor::reovim_check_cursor(
-            *(*u.window).current_win,
-            (*(*(*u.window).mouse).viewport).cursor,
+            *(*u.window()).current_win,
+            (*(*(*u.window()).mouse).viewport).cursor,
         );
         *field::<i32>(current(u), save::B_U_SEQ_CUR) = (*header).sequence;
         if undo {

@@ -4,9 +4,7 @@
 //! object or function (checked by `tests/misc_retired_fuzzy_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{FuzzyHost, Item, StringMatch};
-use crate::foundations::garray_retired::reovim_array_host;
 use crate::{
-    codec::REOVIM_BINARY_CODEC_HOST,
     garray::GArray,
     startup::globals_retired,
     value::{Value, mbyte::Position},
@@ -16,8 +14,6 @@ use core::ffi::c_void;
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
 use crate::ffi::libc_ext::qsort;
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
-use crate::value::mbyte::retired::reovim_unicode_property;
 
 // `static` comparators of the retired file: thin wrappers around the Rust kernels, handed
 // to `qsort` by the sort callbacks below exactly as the C callbacks did.
@@ -104,15 +100,7 @@ pub static reovim_fuzzy_native_callbacks: [NativeCallback; 3] = [
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for FuzzyHost {}
 
-pub static reovim_fuzzy_host: FuzzyHost = FuzzyHost {
-    values: (&raw const crate::value::typval_retired::reovim_value_host).cast(),
-    completion: (&raw const crate::input::complete::retired::reovim_complete_host).cast(),
-    codecs: &REOVIM_BINARY_CODEC_HOST,
-    arrays: &raw const reovim_array_host,
-    mbyte: (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast(),
-    property: reovim_unicode_property,
-    breaks: utf8proc_grapheme_break_stateful,
-};
+pub static reovim_fuzzy_host: FuzzyHost = FuzzyHost(0);
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {

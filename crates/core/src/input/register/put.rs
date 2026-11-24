@@ -42,7 +42,7 @@ pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
     unsafe {
         crate::options::lifecycle::reovim_get_ve_flags(
             window,
-            (*crate::storage::change::retired::reovim_storage_change_host.options).table,
+            (*crate::storage::change::retired::reovim_storage_change_host.options()).table,
         )
     }
 }
@@ -218,7 +218,7 @@ unsafe fn cluster(_h: &PutHost, p: *const u8) -> i32 {
     unsafe {
         crate::grapheme::reovim_utfc_ptr2len(
             p,
-            (*crate::storage::change::retired::reovim_storage_change_host.mbyte).compose,
+            (*crate::storage::change::retired::reovim_storage_change_host.mbyte()).compose,
         )
     }
 }
@@ -227,7 +227,7 @@ unsafe fn head(_h: &PutHost, base: *const u8, p: *const u8) -> i32 {
         crate::value::mbyte::reovim_utf_head_off(
             base,
             p,
-            crate::storage::change::retired::reovim_storage_change_host.mbyte,
+            crate::storage::change::retired::reovim_storage_change_host.mbyte(),
         )
     }
 }
@@ -262,14 +262,14 @@ unsafe fn save(_h: &PutHost, a: i32, b: i32) -> bool {
         undo::reovim_undo_save_current(
             a,
             b,
-            crate::storage::change::retired::reovim_storage_change_host.undo,
+            crate::storage::change::retired::reovim_storage_change_host.undo(),
         ) != 0
     }
 }
 unsafe fn save_cursor(_h: &PutHost) -> bool {
     unsafe {
         undo::reovim_undo_save_cursor(
-            crate::storage::change::retired::reovim_storage_change_host.undo,
+            crate::storage::change::retired::reovim_storage_change_host.undo(),
         ) != 0
     }
 }
@@ -307,7 +307,7 @@ unsafe fn changed_lines(_h: &PutHost, first: i32, col: i32, last: i32, extra: i3
             last,
             extra,
             true,
-            crate::storage::change::retired::reovim_storage_change_host.views,
+            crate::storage::change::retired::reovim_storage_change_host.views(),
         )
     }
 }
@@ -498,7 +498,7 @@ pub unsafe extern "C" fn reovim_do_put(
                         (*cursor()).line,
                         1,
                         1,
-                        (*changes.views).updates,
+                        (*changes.views()).updates(),
                     );
                 }
                 if flags & 32 != 0 {
@@ -530,7 +530,7 @@ pub unsafe extern "C" fn reovim_do_put(
                 if direction == 1 {
                     number += 1;
                 }
-                if !if crate::storage::buffer::reovim_buffer_empty(buffer(), changes.buffer) {
+                if !if crate::storage::buffer::reovim_buffer_empty(buffer(), changes.buffer()) {
                     save(h, 0, 2)
                 } else {
                     save(h, number - 1, number)
@@ -826,7 +826,7 @@ pub unsafe extern "C" fn reovim_do_put(
                                 invalidate_bottom(window());
                                 (*cursor()).col += total as i32 - 1;
                             }
-                            change::views::reovim_change_bytes(number, col, changes.views);
+                            change::views::reovim_change_bytes(number, col, changes.views());
                             splice_columns(h, number - 1, col, 0, total as i32);
                             if *b.visual_active {
                                 number += 1;

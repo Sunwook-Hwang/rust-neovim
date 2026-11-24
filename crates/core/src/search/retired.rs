@@ -386,80 +386,278 @@ unsafe impl Sync for SearchHost {}
 unsafe impl Sync for StateHost {}
 unsafe impl Sync for PathHost {}
 
-pub static reovim_search_state_host: StateHost = StateHost {
-    search: &raw const reovim_search_host,
-    saved_endcol: &raw mut saved_search_match_endcol,
-    saved_lines: &raw mut saved_search_match_lines,
-};
+pub static reovim_search_state_host: StateHost = StateHost(0);
 
 #[unsafe(no_mangle)]
-pub static reovim_search_host: SearchHost = SearchHost {
-    values: &raw const crate::value::typval_retired::reovim_value_host,
-    patterns: (&raw mut spats).cast(),
-    saved_patterns: (&raw mut saved_spats).cast(),
-    saved_last: &raw mut saved_last_search_spat,
-    last_index: &raw mut last_idx,
-    saved_index: &raw mut saved_spats_last_idx,
-    save_level: &raw mut save_level,
-    last_save_level: &raw mut did_save_last_search_spat,
-    saved_last_index: &raw mut saved_last_idx,
-    no_smartcase: (&raw mut globals::no_smartcase).cast(),
-    no_highlight: (&raw mut globals::no_hlsearch).cast(),
-    saved_highlight: &raw mut saved_spats_no_hlsearch,
-    saved_last_highlight: &raw mut saved_no_hlsearch,
-    highlight_option: (&raw const globals::p_hls).cast(),
-    pattern: &raw mut mr_pattern,
-    saved_pattern: &raw mut saved_mr_pattern,
-    pattern_len: &raw mut mr_patternlen,
-    saved_pattern_len: &raw mut saved_mr_patternlen,
-    last_char: (&raw mut lastc).cast(),
-    char_bytes: (&raw mut lastc_bytes).cast(),
-    char_len: &raw mut lastc_bytelen,
-    mbyte: &raw const crate::value::mbyte::retired::reovim_mbyte_host,
-    current_buf: (&raw const globals::curbuf).cast(),
-    regex: &raw const crate::regex::reovim_regex_host,
-    current_win: (&raw const globals::curwin).cast(),
-    cmd_flags: (&raw const globals::cmdmod).cast(),
-    ignorecase: (&raw const globals::p_ic).cast(),
-    smartcase: (&raw const globals::p_scs).cast(),
-    emsg_off: (&raw mut globals::emsg_off).cast(),
-    wrapscan: (&raw const globals::p_ws).cast(),
-    key_stuffed: (&raw const globals::KeyStuffed).cast(),
-    last_direction: &raw mut lastcdir,
-    last_until: &raw mut last_t_cmd,
-    cpo: (&raw const globals::p_cpo).cast(),
-    reverse_insert: (&raw const globals::p_ri).cast(),
-    scrolloff: (&raw mut globals::p_so).cast(),
-    sidescrolloff: (&raw mut globals::p_siso).cast(),
-    matchtime: (&raw const globals::p_mat).cast(),
-    dollar_col: (&raw mut globals::dollar_vcol).cast(),
-    state: (&raw mut globals::State).cast(),
-    fold_flags: (&raw const globals::fdo_flags).cast(),
-    key_typed: (&raw const globals::KeyTyped).cast(),
-    max_search_count: (&raw const globals::p_msc).cast(),
-    stat_cache: &raw mut reovim_search_stat_cache,
-    message_silent: (&raw const globals::msg_silent).cast(),
-    match_lines: (&raw mut globals::search_match_lines).cast(),
-    match_endcol: (&raw mut globals::search_match_endcol).cast(),
-    command_len: (&raw mut globals::searchcmdlen).cast(),
-    command_silent: (&raw const globals::cmd_silent).cast(),
-    rows: (&raw const globals::Rows).cast(),
-    columns: (&raw const globals::Columns).cast(),
-    message_row: (&raw const globals::msg_row).cast(),
-    message_scrolled: (&raw const globals::msg_scrolled).cast(),
-    showcmd_col: (&raw const globals::sc_col).cast(),
-    match_position: &raw mut reovim_search_match_position,
-};
+pub static reovim_search_host: SearchHost = SearchHost(0);
 
 #[unsafe(no_mangle)]
-pub static reovim_search_path_host: PathHost = PathHost {
-    search: &raw const reovim_search_host,
-    include_option: (&raw const globals::p_inc).cast(),
-    define_option: (&raw const globals::p_def).cast(),
-    joinspaces: (&raw const globals::p_js).cast(),
-    tag_preview: (&raw const globals::g_do_tagpreview).cast(),
-    io_buffer: (&raw mut globals::IObuff).cast(),
-};
+pub static reovim_search_path_host: PathHost = PathHost(0);
+
+impl StateHost {
+    #[inline(always)]
+    pub(crate) fn search(&self) -> *const SearchHost {
+        &raw const reovim_search_host
+    }
+    #[inline(always)]
+    pub(crate) fn saved_endcol(&self) -> *mut i32 {
+        &raw mut saved_search_match_endcol
+    }
+    #[inline(always)]
+    pub(crate) fn saved_lines(&self) -> *mut i32 {
+        &raw mut saved_search_match_lines
+    }
+}
+
+impl PathHost {
+    #[inline(always)]
+    pub(crate) fn search(&self) -> *const SearchHost {
+        &raw const reovim_search_host
+    }
+    #[inline(always)]
+    pub(crate) fn include_option(&self) -> *const *mut u8 {
+        (&raw const globals::p_inc).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn define_option(&self) -> *const *mut u8 {
+        (&raw const globals::p_def).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn joinspaces(&self) -> *const i32 {
+        (&raw const globals::p_js).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tag_preview(&self) -> *const i32 {
+        (&raw const globals::g_do_tagpreview).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn io_buffer(&self) -> *mut u8 {
+        (&raw mut globals::IObuff).cast()
+    }
+}
+
+impl SearchHost {
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const crate::value::ValueHost {
+        &raw const crate::value::typval_retired::reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn patterns(&self) -> *mut Pattern {
+        (&raw mut spats).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn saved_patterns(&self) -> *mut Pattern {
+        (&raw mut saved_spats).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn saved_last(&self) -> *mut Pattern {
+        &raw mut saved_last_search_spat
+    }
+    #[inline(always)]
+    pub(crate) fn last_index(&self) -> *mut i32 {
+        &raw mut last_idx
+    }
+    #[inline(always)]
+    pub(crate) fn saved_index(&self) -> *mut i32 {
+        &raw mut saved_spats_last_idx
+    }
+    #[inline(always)]
+    pub(crate) fn save_level(&self) -> *mut i32 {
+        &raw mut save_level
+    }
+    #[inline(always)]
+    pub(crate) fn last_save_level(&self) -> *mut i32 {
+        &raw mut did_save_last_search_spat
+    }
+    #[inline(always)]
+    pub(crate) fn saved_last_index(&self) -> *mut i32 {
+        &raw mut saved_last_idx
+    }
+    #[inline(always)]
+    pub(crate) fn no_smartcase(&self) -> *mut bool {
+        (&raw mut globals::no_smartcase).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_highlight(&self) -> *mut bool {
+        (&raw mut globals::no_hlsearch).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn saved_highlight(&self) -> *mut bool {
+        &raw mut saved_spats_no_hlsearch
+    }
+    #[inline(always)]
+    pub(crate) fn saved_last_highlight(&self) -> *mut bool {
+        &raw mut saved_no_hlsearch
+    }
+    #[inline(always)]
+    pub(crate) fn highlight_option(&self) -> *const i32 {
+        (&raw const globals::p_hls).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn pattern(&self) -> *mut *mut u8 {
+        &raw mut mr_pattern
+    }
+    #[inline(always)]
+    pub(crate) fn saved_pattern(&self) -> *mut *mut u8 {
+        &raw mut saved_mr_pattern
+    }
+    #[inline(always)]
+    pub(crate) fn pattern_len(&self) -> *mut usize {
+        &raw mut mr_patternlen
+    }
+    #[inline(always)]
+    pub(crate) fn saved_pattern_len(&self) -> *mut usize {
+        &raw mut saved_mr_patternlen
+    }
+    #[inline(always)]
+    pub(crate) fn last_char(&self) -> *mut u8 {
+        (&raw mut lastc).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn char_bytes(&self) -> *mut u8 {
+        (&raw mut lastc_bytes).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn char_len(&self) -> *mut i32 {
+        &raw mut lastc_bytelen
+    }
+    #[inline(always)]
+    pub(crate) fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
+        &raw const crate::value::mbyte::retired::reovim_mbyte_host
+    }
+    #[inline(always)]
+    pub(crate) fn current_buf(&self) -> *const *mut c_void {
+        (&raw const globals::curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn regex(&self) -> *const crate::regex::RegexHost {
+        &raw const crate::regex::reovim_regex_host
+    }
+    #[inline(always)]
+    pub(crate) fn current_win(&self) -> *const *mut c_void {
+        (&raw const globals::curwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmd_flags(&self) -> *const i32 {
+        (&raw const globals::cmdmod).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ignorecase(&self) -> *const i32 {
+        (&raw const globals::p_ic).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn smartcase(&self) -> *const i32 {
+        (&raw const globals::p_scs).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn emsg_off(&self) -> *mut i32 {
+        (&raw mut globals::emsg_off).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wrapscan(&self) -> *const i32 {
+        (&raw const globals::p_ws).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn key_stuffed(&self) -> *const i32 {
+        (&raw const globals::KeyStuffed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn last_direction(&self) -> *mut i32 {
+        &raw mut lastcdir
+    }
+    #[inline(always)]
+    pub(crate) fn last_until(&self) -> *mut bool {
+        &raw mut last_t_cmd
+    }
+    #[inline(always)]
+    pub(crate) fn cpo(&self) -> *const *mut u8 {
+        (&raw const globals::p_cpo).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn reverse_insert(&self) -> *const i32 {
+        (&raw const globals::p_ri).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn scrolloff(&self) -> *mut i64 {
+        (&raw mut globals::p_so).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn sidescrolloff(&self) -> *mut i64 {
+        (&raw mut globals::p_siso).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn matchtime(&self) -> *const i64 {
+        (&raw const globals::p_mat).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn dollar_col(&self) -> *mut i32 {
+        (&raw mut globals::dollar_vcol).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn state(&self) -> *mut i32 {
+        (&raw mut globals::State).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn fold_flags(&self) -> *const u32 {
+        (&raw const globals::fdo_flags).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn key_typed(&self) -> *const bool {
+        (&raw const globals::KeyTyped).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn max_search_count(&self) -> *const i64 {
+        (&raw const globals::p_msc).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn stat_cache(&self) -> *mut SearchStatCache {
+        &raw mut reovim_search_stat_cache
+    }
+    #[inline(always)]
+    pub(crate) fn message_silent(&self) -> *const i32 {
+        (&raw const globals::msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn match_lines(&self) -> *mut i32 {
+        (&raw mut globals::search_match_lines).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn match_endcol(&self) -> *mut i32 {
+        (&raw mut globals::search_match_endcol).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_len(&self) -> *mut i32 {
+        (&raw mut globals::searchcmdlen).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_silent(&self) -> *const bool {
+        (&raw const globals::cmd_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn rows(&self) -> *const i32 {
+        (&raw const globals::Rows).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn columns(&self) -> *const i32 {
+        (&raw const globals::Columns).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_row(&self) -> *const i32 {
+        (&raw const globals::msg_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_scrolled(&self) -> *const i32 {
+        (&raw const globals::msg_scrolled).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_col(&self) -> *const i32 {
+        (&raw const globals::sc_col).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn match_position(&self) -> *mut crate::value::mbyte::Position {
+        &raw mut reovim_search_match_position
+    }
+}
 
 macro_rules! search_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

@@ -47,7 +47,7 @@ pub(crate) unsafe fn reovim_tag_jump(
         }
         let r = &super::retired::reovim_regex_host;
         let s = &super::retired::reovim_search_host;
-        let old_typed = *s.key_typed;
+        let old_typed = *s.key_typed();
         let preview = *w.tag_preview;
         let len = super::packed_len(source) + 1;
         let line = r.alloc(len).cast::<u8>();
@@ -176,9 +176,9 @@ pub(crate) unsafe fn reovim_tag_jump(
                 *w.postponed_split = 0;
                 let old_magic = *super::retired::magic_overruled_ptr();
                 *super::retired::magic_overruled_ptr() = MAGIC_OFF;
-                let old_highlight = *s.no_highlight;
+                let old_highlight = *s.no_highlight();
                 let flags =
-                    if crate::text_unicode::entry_vim_strchr(*s.cpo, i32::from(b't')).is_null() {
+                    if crate::text_unicode::entry_vim_strchr(*s.cpo(), i32::from(b't')).is_null() {
                         KEEP_SEARCH
                     } else {
                         0
@@ -195,12 +195,12 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
                 if text > end.wrapping_sub(1) {
                     let mut len = end.offset_from(pattern) as usize;
-                    let old_wrap = *s.wrapscan != 0;
-                    let old_ic = *s.ignorecase;
-                    let old_scs = *s.smartcase;
-                    *s.wrapscan.cast_mut() = 1;
-                    *s.ignorecase.cast_mut() = 0;
-                    *s.smartcase.cast_mut() = 0;
+                    let old_wrap = *s.wrapscan() != 0;
+                    let old_ic = *s.ignorecase();
+                    let old_scs = *s.smartcase();
+                    *s.wrapscan().cast_mut() = 1;
+                    *s.ignorecase().cast_mut() = 0;
+                    *s.smartcase().cast_mut() = 0;
                     let old_line =
                         (*slot::<Position>(*w.current_win, super::function::WINDOW_CURSOR)).line;
                     (*slot::<Position>(*w.current_win, super::function::WINDOW_CURSOR)).line =
@@ -215,7 +215,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         ret = 1;
                     } else {
                         let mut found = 1;
-                        *s.ignorecase.cast_mut() = 1;
+                        *s.ignorecase().cast_mut() = 1;
                         if search(
                             i32::from(*pattern),
                             pattern.add(1),
@@ -271,9 +271,9 @@ pub(crate) unsafe fn reovim_tag_jump(
                             ret = 1;
                         }
                     }
-                    *s.wrapscan.cast_mut() = i32::from(old_wrap);
-                    *s.ignorecase.cast_mut() = old_ic;
-                    *s.smartcase.cast_mut() = old_scs;
+                    *s.wrapscan().cast_mut() = i32::from(old_wrap);
+                    *s.ignorecase().cast_mut() = old_ic;
+                    *s.smartcase().cast_mut() = old_scs;
                     crate::cursor::reovim_check_cursor(
                         *w.current_win,
                         &raw const super::retired::reovim_cursor_host,
@@ -319,7 +319,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                             (*w.mouse).viewport,
                         );
                     }
-                    if *s.fold_flags & FOLD_TAG != 0 && old_typed {
+                    if *s.fold_flags() & FOLD_TAG != 0 && old_typed {
                         crate::fold::reovim_fold_open_cursor(
                             &raw const crate::fold::retired::reovim_fold_query_host,
                         );

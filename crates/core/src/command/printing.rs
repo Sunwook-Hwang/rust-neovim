@@ -234,7 +234,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *con
         if crate::storage::undo::reovim_undo_save_current(
             (*e).line1 - 1,
             (*e).line2 + 1,
-            (*crate::host_tables::storage_change()).undo,
+            (*crate::host_tables::storage_change()).undo(),
         ) == 0
         {
             return;
@@ -317,7 +317,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_copy(
         if crate::storage::undo::reovim_undo_save_current(
             destination,
             destination + 1,
-            (*change).undo,
+            (*change).undo(),
         ) == 0
         {
             return;
@@ -641,7 +641,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *co
             && crate::storage::undo::reovim_undo_save_current(
                 (*e).line1 - 1,
                 (*e).line2 + 1,
-                (*change).undo,
+                (*change).undo(),
             ) == 0
         {
             return;

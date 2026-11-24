@@ -19,17 +19,7 @@ pub struct ExceptionState {
     pub errors: i32,
 }
 #[repr(C)]
-pub struct ExceptionHost {
-    pub current: *mut *mut c_void,
-    pub thrown: *mut bool,
-    pub rethrow: *mut bool,
-    pub try_level: *mut i32,
-    pub errors: *mut i32,
-    pub force_abort: *mut bool,
-    pub interrupted: *const bool,
-    pub silent: *const i32,
-    pub messages: *mut *mut *mut Message,
-}
+pub struct ExceptionHost(pub u8);
 macro_rules! export {
     ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=> {
         /// # Safety

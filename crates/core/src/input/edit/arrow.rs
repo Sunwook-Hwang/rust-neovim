@@ -23,7 +23,7 @@ pub(crate) unsafe fn current_line(_h: &ArrowHost) -> *mut u8 {
         let change = &crate::storage::change::retired::reovim_storage_change_host;
         crate::storage::memline::reovim_ml_get(
             (*cursor(&crate::input::edit::retired::reovim_edit_host)).line,
-            change.memline,
+            change.memline(),
         )
     }
 }

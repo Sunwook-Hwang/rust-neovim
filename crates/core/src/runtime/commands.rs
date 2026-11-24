@@ -251,7 +251,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate
         let index = reovim_cleanup_conditionals(stack, 0, 1, host);
         if index >= 0 {
             (*stack).pending[index as usize] = 32;
-            reovim_report_make_pending(32, ptr::null_mut(), host.pending);
+            reovim_report_make_pending(32, ptr::null_mut(), host.pending());
         } else {
             lines::set_finished(lines::cookie(e), true);
         }

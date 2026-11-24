@@ -32,12 +32,29 @@ pub(crate) const CHANNEL: usize = 10176;
 pub(crate) const FORCE: i32 = 1;
 
 #[repr(C)]
-pub struct Host {
-    pub window: *const WindowHost,
-    pub memline: *const MemlineHost,
-    pub allocation: *const AllocationHost,
-    pub top_number: *const i32,
-    pub free_count: *const i32,
+pub struct Host(pub u8);
+
+impl Host {
+    #[inline(always)]
+    pub(crate) fn window(&self) -> *const WindowHost {
+        &raw const crate::value::window::reovim_window_host
+    }
+    #[inline(always)]
+    pub(crate) fn memline(&self) -> *const MemlineHost {
+        &raw const super::memline::native::REOVIM_MEMLINE_HOST.0
+    }
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn top_number(&self) -> *const i32 {
+        super::buffer_retired::top_number_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn free_count(&self) -> *const i32 {
+        super::buffer_retired::free_count_ptr()
+    }
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -78,14 +95,14 @@ pub unsafe extern "C" fn reovim_buffer_reference(
         } else {
             *field::<i32>(b, crate::value::window::BUF_NUMBER)
         };
-        (*r).free_count = *h.free_count;
+        (*r).free_count = *h.free_count();
     }
 }
 /// # Safety
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void, host: *const Host) {
     unsafe {
-        let w = &*(*host).window;
+        let w = &*(*host).window();
         let tick = (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
             .data
             .number;
@@ -97,7 +114,7 @@ pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void, host: *con
 pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *const Host) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
+        let w = &*h.window();
         let tick = (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
             .data
             .number;
@@ -123,7 +140,7 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *
 pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void, host: *const Host) -> bool {
     unsafe {
         let h = &*host;
-        let m = &*h.memline;
+        let m = &*h.memline();
         let lines = field::<super::memline::Lines>(b, super::memline::LINES_OFFSET);
         (*lines).count == 1 && *reovim_ml_get_impl(b, 1, false, m) == 0
     }
@@ -136,7 +153,7 @@ pub(crate) unsafe fn is_empty(b: *mut c_void) -> bool {
 /// Window and current buffer are live; their history uses the existing Rust setfpos implementation.
 pub unsafe extern "C" fn reovim_buffer_alt_position(win: *mut c_void, host: *const Host) {
     unsafe {
-        let w = &*(*host).window;
+        let w = &*(*host).window();
         let p = field::<Position>(win, w.win_cursor);
         reovim_buflist_setfpos(*w.current_buf, win, (*p).line, (*p).col, true, w);
     }
@@ -145,7 +162,7 @@ pub unsafe extern "C" fn reovim_buffer_alt_position(win: *mut c_void, host: *con
 /// Buffer is live and its selected fmark points to initialized Native position storage.
 pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void, host: *const Host) -> i32 {
     unsafe {
-        let w = &*(*host).window;
+        let w = &*(*host).window();
         let mark = reovim_buflist_findfmark(b, w);
         (*field::<Position>(mark, crate::value::window::FMARK_POSITION)).line
     }
@@ -168,7 +185,7 @@ pub unsafe extern "C" fn reovim_buffer_dispatch(
             direction,
             count,
             if force != 0 { FORCE } else { 0 },
-            h.window,
+            h.window(),
         )
     }
 }
@@ -180,19 +197,19 @@ pub unsafe extern "C" fn reovim_buffer_free_titles(host: *const Host) {
         reovim_xfree(
             *crate::storage::buffer_retired::reovim_buffer_last_title_value(false)
                 .cast::<*mut c_void>(),
-            h.allocation,
+            h.allocation(),
         );
         reovim_xfree(
             *crate::storage::buffer_retired::reovim_buffer_last_title_value(true)
                 .cast::<*mut c_void>(),
-            h.allocation,
+            h.allocation(),
         );
     }
 }
 /// # Safety
 /// Native top file number is initialized.
 pub unsafe extern "C" fn reovim_buffer_highest_number(host: *const Host) -> i32 {
-    unsafe { *(*host).top_number - 1 }
+    unsafe { *(*host).top_number() - 1 }
 }
 /// # Safety
 /// Buffer/terminal channel is live; the error primitive preserves the original message.
@@ -215,7 +232,7 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
 /// Current live buffer and filename obey otherfile_buf's original contract.
 pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8, host: *const Host) -> bool {
     unsafe {
-        let w = &*(*host).window;
+        let w = &*(*host).window();
         reovim_otherfile_buf(*w.current_buf, name, ptr::null_mut(), false, w)
     }
 }
@@ -234,7 +251,7 @@ pub unsafe extern "C" fn reovim_buffer_reset_title(_host: *const Host) {
 /// # Safety
 /// Native current buffer is live and follows no_write_message's error contract.
 pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write(host: *const Host) {
-    unsafe { reovim_buffer_no_write(*(*(*host).window).current_buf, true, host) }
+    unsafe { reovim_buffer_no_write(*(*(*host).window()).current_buf, true, host) }
 }
 
 pub(crate) unsafe fn bt_quickfix(b: *mut c_void) -> bool {

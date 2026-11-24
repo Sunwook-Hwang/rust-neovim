@@ -166,7 +166,7 @@ pub(crate) unsafe fn decode() -> *const crate::value::decode::DecodeHost {
 }
 
 pub(crate) unsafe fn ex_exception() -> *const crate::ex_eval::ExceptionHost {
-    unsafe { (*(*api_helpers()).exceptions).primitive }
+    &raw const crate::ex_eval::retired::reovim_ex_exception_host
 }
 
 pub(crate) unsafe fn ex_setting() -> *const crate::command::settings::SettingHost {

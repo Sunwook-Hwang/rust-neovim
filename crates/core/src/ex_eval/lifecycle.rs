@@ -1,5 +1,5 @@
 //! Exception allocation, caught stack and diagnostics on Native-owned storage.
-use super::{ExceptionHost, Message, reovim_free_msglist};
+use super::{Message, reovim_free_msglist};
 use crate::allocation::{reovim_xmalloc, reovim_xstrdup, reovim_xstrnsave};
 use core::{
     ffi::{CStr, c_void},
@@ -16,16 +16,7 @@ pub struct Exception {
     pub caught: *mut Exception,
 }
 #[repr(C)]
-pub struct LifecycleHost {
-    pub primitive: *const ExceptionHost,
-    pub caught: *mut *mut Exception,
-    pub verbose: *const i64,
-    pub silent: *mut i32,
-    pub no_wait: *mut i32,
-    pub suppress: *mut bool,
-    pub error: unsafe extern "C-unwind" fn(*const u8),
-    pub do_throw: unsafe extern "C-unwind" fn(*mut c_void),
-}
+pub struct LifecycleHost(pub u8);
 unsafe fn length(s: *const u8) -> usize {
     unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
 }

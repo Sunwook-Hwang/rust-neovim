@@ -332,7 +332,7 @@ unsafe fn suggest(count: i32) {
                     (*cursor()).lnum,
                     p,
                     false,
-                    reovim_storage_change_host.memline,
+                    reovim_storage_change_host.memline(),
                 );
                 (*cursor()).col = col as i32;
                 change::reovim_change_inserted(

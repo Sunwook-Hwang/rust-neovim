@@ -100,7 +100,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             ml,
         ) as isize;
         let count = last - first + 1;
-        if crate::storage::undo::reovim_undo_save_current(dest, dest + 1, (*change).undo) == 0 {
+        if crate::storage::undo::reovim_undo_save_current(dest, dest + 1, (*change).undo()) == 0 {
             return 0;
         }
         let mut extra = 0;
@@ -176,7 +176,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         if crate::storage::undo::reovim_undo_save_current(
             first + extra - 1,
             last + extra + 1,
-            (*change).undo,
+            (*change).undo(),
         ) == 0
         {
             return 0;
@@ -346,7 +346,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                     && crate::storage::undo::reovim_undo_save_current(
                         line,
                         line + 1 + i32::from(empty),
-                        (*change).undo,
+                        (*change).undo(),
                     ) == 0)
             {
                 reovim_xfree(text.cast(), alloc);

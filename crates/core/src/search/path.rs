@@ -15,14 +15,7 @@ pub(crate) const IO_SIZE: usize = 1025;
 pub(crate) const LINE_SIZE: usize = 512;
 
 #[repr(C)]
-pub struct PathHost {
-    pub search: *const SearchHost,
-    pub include_option: *const *mut u8,
-    pub define_option: *const *mut u8,
-    pub joinspaces: *const i32,
-    pub tag_preview: *const i32,
-    pub io_buffer: *mut u8,
-}
+pub struct PathHost(pub u8);
 struct PathFile {
     file: *mut c_void,
     name: *mut u8,
@@ -33,7 +26,7 @@ use crate::ffi::libc_ext::fclose;
 unsafe fn buffer_string(h: &PathHost, offset: usize) -> *mut u8 {
     unsafe {
         ptr::read(
-            (*(*h.search).current_buf)
+            (*(*h.search()).current_buf())
                 .cast::<u8>()
                 .add(offset)
                 .cast::<*mut u8>(),
@@ -42,14 +35,14 @@ unsafe fn buffer_string(h: &PathHost, offset: usize) -> *mut u8 {
 }
 unsafe fn path_match(h: &PathHost, m: &mut Match, line: *mut u8, col: i32) -> bool {
     unsafe {
-        !m.prog.is_null() && reovim_vim_regexec_string(m, line, col, false, (*h.search).regex)
+        !m.prog.is_null() && reovim_vim_regexec_string(m, line, col, false, (*h.search()).regex())
     }
 }
 unsafe fn cursor(h: &PathHost) -> *mut crate::value::mbyte::Position {
     unsafe {
-        (*(*h.search).current_win)
+        (*(*h.search()).current_win())
             .cast::<u8>()
-            .add((*(*h.search).regex).window_cursor)
+            .add((*(*h.search()).regex()).window_cursor)
             .cast()
     }
 }
@@ -73,9 +66,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 ) {
     unsafe {
         let h = &*host;
-        let s = &*h.search;
-        let r = &*s.regex;
-        let values = &*s.values;
+        let s = &*h.search();
+        let r = &*s.regex();
+        let values = &*s.values();
         let file_line = (values.malloc)(LINE_SIZE).cast::<u8>();
         let mut matched: Match = core::mem::zeroed();
         let mut include: Match = core::mem::zeroed();
@@ -101,8 +94,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     n += 2;
                 }
                 *pat.add(n) = 0;
-                matched.ic = ignorecase_opt(s, pat, *s.ignorecase, *s.smartcase) != 0;
-                matched.prog = reovim_vim_regcomp(pat, i32::from(s.magic_set()), s.regex);
+                matched.ic = ignorecase_opt(s, pat, *s.ignorecase(), *s.smartcase()) != 0;
+                matched.prog = reovim_vim_regcomp(pat, i32::from(s.magic_set()), s.regex());
                 (values.free)(pat.cast());
                 if matched.prog.is_null() {
                     break 'compile;
@@ -110,20 +103,20 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             }
             let mut inc = buffer_string(h, PATHHOST_BUF_INCLUDE);
             if *inc == 0 {
-                inc = *h.include_option;
+                inc = *h.include_option();
             }
             if *inc != 0 {
-                include.prog = reovim_vim_regcomp(inc, i32::from(s.magic_set()), s.regex);
+                include.prog = reovim_vim_regcomp(inc, i32::from(s.magic_set()), s.regex());
                 if include.prog.is_null() {
                     break 'compile;
                 }
             }
             let mut def = buffer_string(h, PATHHOST_BUF_DEFINE);
             if *def == 0 {
-                def = *h.define_option;
+                def = *h.define_option();
             }
             if kind == 2 && *def != 0 {
-                define.prog = reovim_vim_regcomp(def, i32::from(s.magic_set()), s.regex);
+                define.prog = reovim_vim_regcomp(def, i32::from(s.magic_set()), s.regex());
                 if define.prog.is_null() {
                     break 'compile;
                 }
@@ -140,10 +133,10 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             let mut shown = false;
             let mut found = false;
             let mut already = ptr::null_mut::<u8>();
-            let preview = *h.tag_preview;
+            let preview = *h.tag_preview();
             let mut saved_window = ptr::null_mut();
             end_line = end_line.min(ptr::read(
-                (*s.current_buf)
+                (*s.current_buf())
                     .cast::<u8>()
                     .add(super::BUF_LINES)
                     .cast::<i32>(),
@@ -296,8 +289,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         if define.prog.is_null() || defined {
                             if defined || crate::input::complete::retired::compl_status_sol() {
                                 start = skip_spaces(p);
-                                hit =
-                                    s.compare_prefix(*s.ignorecase != 0, start, pattern, len) == 0;
+                                hit = s.compare_prefix(*s.ignorecase() != 0, start, pattern, len)
+                                    == 0;
                                 if hit
                                     && defined
                                     && whole
@@ -372,7 +365,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if crate::input::complete::retired::compl_status_adding()
                                     && n == compl_len as usize
                                 {
-                                    ptr::copy_nonoverlapping(aux, h.io_buffer, n);
+                                    ptr::copy_nonoverlapping(aux, h.io_buffer(), n);
                                     if active.is_empty() {
                                         if line_number >= end_line {
                                             break 'completion;
@@ -393,18 +386,18 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     p = crate::input::complete::retired::find_word_start(aux);
                                     p = crate::input::complete::retired::find_word_end(p);
                                     if p > aux {
-                                        if *aux != b')' && *h.io_buffer.add(n - 1) != b'\t' {
-                                            if *h.io_buffer.add(n - 1) != b' ' {
-                                                *h.io_buffer.add(n) = b' ';
+                                        if *aux != b')' && *h.io_buffer().add(n - 1) != b'\t' {
+                                            if *h.io_buffer().add(n - 1) != b' ' {
+                                                *h.io_buffer().add(n) = b' ';
                                                 n += 1;
                                             }
-                                            if *h.joinspaces != 0
+                                            if *h.joinspaces() != 0
                                                 && matches!(
-                                                    *h.io_buffer.add(n - 2),
+                                                    *h.io_buffer().add(n - 2),
                                                     b'.' | b'?' | b'!'
                                                 )
                                             {
-                                                *h.io_buffer.add(n) = b' ';
+                                                *h.io_buffer().add(n) = b' ';
                                                 n += 1;
                                             }
                                         }
@@ -412,12 +405,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             p = aux.add(IO_SIZE - n - 1);
                                         }
                                         let extra = p.offset_from(aux) as usize;
-                                        ptr::copy_nonoverlapping(aux, h.io_buffer.add(n), extra);
+                                        ptr::copy_nonoverlapping(aux, h.io_buffer().add(n), extra);
                                         n += extra;
                                         continuation = true;
                                     }
-                                    *h.io_buffer.add(n) = 0;
-                                    aux = h.io_buffer;
+                                    *h.io_buffer().add(n) = 0;
+                                    aux = h.io_buffer();
                                     if n == compl_len as usize {
                                         break 'completion;
                                     }
@@ -431,7 +424,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 let result = super::retired::reovim_path_completion(
                                     aux,
                                     n as i32,
-                                    *s.ignorecase,
+                                    *s.ignorecase(),
                                     filename,
                                     direction,
                                     continuation,
@@ -497,7 +490,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     shown = true;
                                 } else {
                                     if preview != 0 {
-                                        saved_window = *s.current_win;
+                                        saved_window = *s.current_win();
                                         super::retired::reovim_path_prepare(0);
                                     }
                                     if action == 3 {
@@ -547,13 +540,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 }
                                 if action != 1 {
                                     (*cursor(h)).col = start.offset_from(line) as i32;
-                                    *(*s.current_win)
+                                    *(*s.current_win())
                                         .cast::<u8>()
                                         .add(WIN_SET_CURSWANT)
                                         .cast::<i32>() = 1;
                                 }
                                 if preview != 0
-                                    && *s.current_win != saved_window
+                                    && *s.current_win() != saved_window
                                     && h.valid_window(saved_window)
                                 {
                                     super::retired::reovim_path_prepare(3);
@@ -568,7 +561,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             || *start == 0
                             || *start.add(crate::grapheme::reovim_utfc_ptr2len(
                                 start,
-                                (*s.mbyte).compose,
+                                (*s.mbyte()).compose,
                             ) as usize)
                                 == 0
                         {
@@ -655,7 +648,7 @@ impl PathHost {
     #[inline]
     pub(crate) unsafe fn split_window(&self) -> bool {
         unsafe {
-            let v = &*(*(*self.search).mbyte).viewport;
+            let v = &*(*(*self.search()).mbyte()).viewport;
             crate::value::window::reovim_win_split(0, 0, v.windows) != 0
         }
     }
@@ -663,7 +656,7 @@ impl PathHost {
     pub(crate) unsafe fn valid_window(&self, a0: *mut c_void) -> bool {
         unsafe {
             crate::value::window::control::valid_window(
-                &*(*(*(*self.search).mbyte).viewport).windows,
+                &*(*(*(*self.search()).mbyte()).viewport).windows,
                 a0,
             )
         }
@@ -671,7 +664,7 @@ impl PathHost {
     #[inline]
     pub(crate) unsafe fn enter_window(&self, a0: *mut c_void) {
         unsafe {
-            let v = &*(*(*self.search).mbyte).viewport;
+            let v = &*(*(*self.search()).mbyte()).viewport;
             crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16, v.windows)
         }
     }

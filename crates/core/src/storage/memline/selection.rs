@@ -24,8 +24,8 @@ pub unsafe fn select_swap(
 ) -> *mut u8 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = &*l.lines;
-        let a = (*m.memfile).allocation;
+        let m = &*l.lines();
+        let a = (*m.memfile()).allocation();
         let buffer_name = *field::<*mut u8>(buffer, native::BUF_FNAME);
         let directory_len = string_len(*parts) + 1;
         let directory = allocation::reovim_xmalloc(directory_len, a).cast::<u8>();
@@ -98,7 +98,7 @@ pub unsafe fn select_swap(
                     native::close(fd);
                 }
                 if !differ
-                    && *field::<i32>(*m.current, lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
+                    && *field::<i32>(*m.current(), lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
                     && !CStr::from_ptr(
                         (*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>())
                             .cast(),
@@ -138,7 +138,7 @@ pub unsafe fn select_swap(
                     }
                     native::PROC_RUNNING = 0;
                     if choice == 0 {
-                        *l.no_wait += 1;
+                        *l.no_wait() += 1;
                         let mut message = Vector::<u8> {
                             size: 0,
                             capacity: native::IOSIZE,
@@ -161,7 +161,7 @@ pub unsafe fn select_swap(
                         } else {
                             native::swap_multiline(ptr::addr_of_mut!(message).cast());
                         }
-                        *l.no_wait -= 1;
+                        *l.no_wait() -= 1;
                         allocation::reovim_xfree(message.items.cast(), a);
                         allocation::reovim_xfree(display.cast(), a);
                     }
@@ -186,8 +186,8 @@ pub unsafe fn select_swap(
                         }
                         0 => {
                             native::selection_message(1);
-                            if *l.silent == 0 {
-                                *l.need_wait = true;
+                            if *l.silent() == 0 {
+                                *l.need_wait() = true;
                             }
                         }
                         _ => {}

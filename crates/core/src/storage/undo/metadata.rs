@@ -15,7 +15,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_hash(
 ) {
     unsafe {
         let h = &*host;
-        let m = &*h.memline;
+        let m = &*h.memline();
         let mut ctx = MaybeUninit::<sha256::Context>::uninit();
         sha256::reovim_sha256_start(ctx.as_mut_ptr());
         let mut n = 1;
@@ -35,7 +35,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             return ptr::null_mut();
         }
         let _l: &LifecycleHost = &*(&raw const retired::reovim_storage_lifecycle_host).cast();
-        let a = retired::reovim_storage_undo_host.allocation;
+        let a = retired::reovim_storage_undo_host.allocation();
         // Native's path limit is platform-dependent; allocation avoids assuming MAXPATHL.
         let cap = crate::storage::memline::lifecycle::PATH_CAPACITY;
         let resolved = allocation::reovim_xmalloc(cap, a).cast::<u8>();
@@ -148,7 +148,7 @@ pub unsafe fn file_result(args: *mut Value, result: *mut Value) {
             if !full.is_null() {
                 (*result).data.string = file_name(full, false);
             }
-            allocation::reovim_xfree(full.cast(), retired::reovim_storage_undo_host.allocation);
+            allocation::reovim_xfree(full.cast(), retired::reovim_storage_undo_host.allocation());
         }
     }
 }

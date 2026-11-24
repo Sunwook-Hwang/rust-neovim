@@ -230,7 +230,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         let sub_ptr = &raw const reovim_substitution_host;
         let regex_ptr = &raw const reovim_regex_host;
         let alloc = (*(*r.lookup).arguments).allocation;
-        let ex = (*n.exceptions).primitive;
+        let ex = (*n.exceptions).primitive();
         let mut pat = ptr::null_mut();
         let mut sub: *mut u8 = ptr::null_mut();
         let mut patlen = 0;
@@ -835,7 +835,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         line,
                                         1,
                                         1,
-                                        (*change).undo,
+                                        (*change).undo(),
                                     ) == 1
                                     {
                                         *scan = 0;
@@ -885,7 +885,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 end.col - if end.line == start.line { start.col } else { 0 };
                             let subcols = end_col - if line == line_start { start_col } else { 0 };
                             if !undo_saved {
-                                crate::storage::undo::reovim_undo_save_cursor((*change).undo);
+                                crate::storage::undo::reovim_undo_save_cursor((*change).undo());
                                 undo_saved = true;
                             }
                             line_matches.push(LineData {
@@ -902,7 +902,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         }
                     }
                     let last = skip_match
-                        || *(*ex).interrupted
+                        || *(*ex).interrupted()
                         || quit
                         || line > line2
                         || !(FLAGS.do_all || again)
@@ -941,7 +941,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 line,
                                 1,
                                 0,
-                                (*change).undo,
+                                (*change).undo(),
                             ) != 1
                             {
                                 break 'matches;
@@ -970,7 +970,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     line,
                                     matched_below,
                                     2,
-                                    (*change).undo,
+                                    (*change).undo(),
                                 ) != 1
                                 {
                                     break 'matches;
@@ -1129,7 +1129,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 );
             }
         } else if *p.busy == 0 {
-            if *(*ex).interrupted {
+            if *(*ex).interrupted() {
                 sub_error(7, ptr::null(), 0);
             } else if got_match {
                 if (*(&raw const crate::startup::globals_retired::p_ch).cast::<i64>()) > 0

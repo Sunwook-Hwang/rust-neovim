@@ -13,7 +13,7 @@ pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u
             return 0;
         }
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let a = (*(*l.lines).memfile).allocation;
+        let a = (*(*l.lines()).memfile()).allocation();
         let cap = lifecycle::PATH_CAPACITY;
         let tmp = allocation::reovim_xmalloc(cap, a).cast::<u8>();
         crate::text::reovim_text_strlcpy(tmp, name, cap);
@@ -55,7 +55,7 @@ pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u
 pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8) -> *mut u8 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let a = (*(*l.lines).memfile).allocation;
+        let a = (*(*l.lines()).memfile()).allocation();
         let temp = allocation::reovim_xmalloc(lifecycle::PATH_CAPACITY, a).cast::<u8>();
         let resolved = if cfg!(unix) && reovim_storage_resolve_symlink(name, temp) == 1 {
             temp
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn reovim_storage_recovery_names(
 ) -> i32 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let a = (*(*l.lines).memfile).allocation;
+        let a = (*(*l.lines()).memfile()).allocation();
         let mut count = 0;
         if dot {
             *names = native::modname(path, c".sw?".as_ptr().cast(), true);
@@ -241,8 +241,8 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
 ) -> i32 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = &*l.lines;
-        let a = (*m.memfile).allocation;
+        let m = &*l.lines();
+        let a = (*m.memfile()).allocation();
         let temp = allocation::reovim_xmalloc(lifecycle::PATH_CAPACITY, a).cast::<u8>();
         let name = if !filename.is_null()
             && cfg!(unix)
@@ -323,7 +323,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     }
                 }
             }
-            let current_file = (*lines(*m.current, m)).file;
+            let current_file = (*lines(*m.current(), m)).file;
             if !current_file.is_null() && !(*current_file).name.is_null() && list.is_null() {
                 let own = (*current_file).name;
                 let mut i = 0;

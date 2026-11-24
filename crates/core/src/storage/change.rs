@@ -36,36 +36,95 @@ pub(super) const MODE_VREPLACE_FLAG: i32 = 512;
 pub(super) const MODE_INSERT: i32 = 16;
 
 #[repr(C)]
-pub struct ChangeHost {
-    pub views: *const views::ViewHost,
-    pub options: *const crate::options::OptionHost,
-    pub memline: *const MemlineHost,
-    pub lifecycle: *const LifecycleHost,
-    pub buffer: *const BufferHost,
-    pub window: *const WindowHost,
-    pub mbyte: *const MbyteHost,
-    pub allocation: *const AllocationHost,
-    pub redraw_tab: *mut bool,
-    pub title: *mut bool,
-    pub splice_pending: *const i32,
-    pub delcombine: *const i32,
-    pub restart: *const i32,
-    pub undo: *const super::undo::UndoHost,
-    pub state: *const i32,
-    pub showmatch: *const i32,
-    pub rightleft: *const i32,
-    pub silent: *const i32,
-    pub cpo: *const *const u8,
+pub struct ChangeHost(pub u8);
+
+impl ChangeHost {
+    #[inline(always)]
+    pub(crate) fn views(&self) -> *const views::ViewHost {
+        &raw const retired::reovim_storage_view_host
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
+        crate::host_tables::option()
+    }
+    #[inline(always)]
+    pub(crate) fn memline(&self) -> *const MemlineHost {
+        (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn lifecycle(&self) -> *const LifecycleHost {
+        (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer(&self) -> *const BufferHost {
+        (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn window(&self) -> *const WindowHost {
+        (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mbyte(&self) -> *const MbyteHost {
+        (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_tab(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::redraw_tabline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn title(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_maketitle).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn splice_pending(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::curbuf_splice_pending).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn delcombine(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_deco).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::restart_edit).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn undo(&self) -> *const super::undo::UndoHost {
+        (&raw const crate::storage::undo::retired::reovim_storage_undo_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn state(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::State).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showmatch(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_sm).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn rightleft(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_ri).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn silent(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cpo(&self) -> *const *const u8 {
+        (&raw const crate::startup::globals_retired::p_cpo).cast()
+    }
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
 }
 unsafe fn current(h: &ChangeHost) -> *mut c_void {
-    unsafe { *(*h.memline).current }
+    unsafe { *(*h.memline()).current() }
 }
 unsafe fn cursor(h: &ChangeHost) -> *mut Position {
     unsafe {
-        let w = &*h.window;
+        let w = &*h.window();
         field(*w.current_win, w.win_cursor)
     }
 }
@@ -78,7 +137,7 @@ unsafe fn differing(a: *const u8, b: *const u8) -> bool {
 unsafe fn visual(h: &ChangeHost) {
     unsafe {
         if crate::value::window::eval_retired::reovim_window_virtual_active(
-            *(*h.window).current_win,
+            *(*h.window()).current_win,
         ) && (*cursor(h)).extra > 0
         {
             retired::coladvance_force(retired::getviscol());
@@ -97,8 +156,8 @@ pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void, host: *const 
         let old = field::<*mut u8>(b, B_START_FENC);
         let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
         if (*old).is_null() || differing(*old, encoding) {
-            allocation::reovim_xfree((*old).cast(), h.allocation);
-            *old = allocation::reovim_xstrdup(encoding, h.allocation);
+            allocation::reovim_xfree((*old).cast(), h.allocation());
+            *old = allocation::reovim_xstrdup(encoding, h.allocation());
         }
     }
 }
@@ -118,7 +177,7 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
         if ignore_empty
             && flags & 16 != 0
             && (*lines(b, h)).count == 1
-            && *memline::reovim_ml_get_impl(b, 1, false, h.memline) == 0
+            && *memline::reovim_ml_get_impl(b, 1, false, h.memline()) == 0
         {
             return false;
         }
@@ -151,10 +210,10 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void, host: *co
         let h = &*host;
         *field::<i32>(b, lifecycle::B_CHANGED) = 1;
         *field::<bool>(b, B_CHANGED_INVALID) = true;
-        lifecycle::reovim_storage_set_flags(b, h.lifecycle);
+        lifecycle::reovim_storage_set_flags(b, h.lifecycle());
         self::retired::redraw_buf_status_later(b);
-        *h.redraw_tab = true;
-        *h.title = true;
+        *h.redraw_tab() = true;
+        *h.title() = true;
     }
 }
 /// # Safety
@@ -172,16 +231,16 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
         {
             *field::<i32>(b, lifecycle::B_CHANGED) = 0;
             *field::<bool>(b, B_CHANGED_INVALID) = true;
-            lifecycle::reovim_storage_set_flags(b, h.lifecycle);
+            lifecycle::reovim_storage_set_flags(b, h.lifecycle());
             if format {
                 reovim_change_save_format(b, h);
             }
             self::retired::redraw_buf_status_later(b);
-            *h.redraw_tab = true;
-            *h.title = true;
-            buffer::reovim_buffer_increment_tick(b, h.buffer);
+            *h.redraw_tab() = true;
+            *h.title() = true;
+            buffer::reovim_buffer_increment_tick(b, h.buffer());
         } else if always {
-            buffer::reovim_buffer_increment_tick(b, h.buffer);
+            buffer::reovim_buffer_increment_tick(b, h.buffer());
         }
     }
 }
@@ -196,10 +255,10 @@ pub unsafe extern "C-unwind" fn reovim_change_inserted(
 ) {
     unsafe {
         let h = &*host;
-        if *h.splice_pending == 0 {
+        if *h.splice_pending() == 0 {
             retired::extmark_splice_cols(current(h), line - 1, col, old, new, 1);
         }
-        views::reovim_change_bytes(line, col, h.views);
+        views::reovim_change_bytes(line, col, h.views());
     }
 }
 /// # Safety
@@ -212,7 +271,7 @@ pub unsafe extern "C-unwind" fn reovim_change_appended(
 ) {
     unsafe {
         let h = &*host;
-        views::reovim_change_lines(b, line + 1, 0, line + 1, count, true, h.views);
+        views::reovim_change_lines(b, line + 1, 0, line + 1, count, true, h.views());
     }
 }
 /// # Safety
@@ -225,7 +284,7 @@ pub unsafe extern "C-unwind" fn reovim_change_deleted(
 ) {
     unsafe {
         let h = &*host;
-        views::reovim_change_lines(b, line, 0, line + count, -count, true, h.views);
+        views::reovim_change_lines(b, line, 0, line + count, -count, true, h.views());
     }
 }
 /// # Safety
@@ -314,9 +373,10 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(
         let line = (*cursor(h)).line;
         visual(h);
         let col = (*cursor(h)).col;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline);
-        let old_len = memline::reovim_ml_get_length(current(h), line, h.memline);
-        let new = allocation::reovim_xmalloc(old_len as usize + len + 1, h.allocation).cast::<u8>();
+        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
+        let old_len = memline::reovim_ml_get_length(current(h), line, h.memline());
+        let new =
+            allocation::reovim_xmalloc(old_len as usize + len + 1, h.allocation()).cast::<u8>();
         if col > 0 {
             ptr::copy_nonoverlapping(old, new, col as usize);
         }
@@ -328,7 +388,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(
             new.add(col as usize + len),
             bytes as usize,
         );
-        memline::reovim_ml_replace_current(line, new, false, h.memline);
+        memline::reovim_ml_replace_current(line, new, false, h.memline());
         reovim_change_inserted(line, col, 0, len as i32, h);
         (*cursor(h)).col += len as i32;
     }
@@ -346,8 +406,8 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         let line = (*cursor(h)).line;
         let mut col = (*cursor(h)).col;
         let mut fix = fix;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline);
-        let old_len = memline::reovim_ml_get_length(current(h), line, h.memline);
+        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
+        let old_len = memline::reovim_ml_get_length(current(h), line, h.memline());
         if col >= old_len {
             return 0;
         }
@@ -358,7 +418,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             retired::invalid_count(count);
             return 0;
         }
-        if *h.delcombine != 0
+        if *h.delcombine() != 0
             && combine
             && crate::grapheme::reovim_utfc_ptr2len(
                 old.add(col as usize),
@@ -392,29 +452,29 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         if moved <= 1 {
             if col > 0
                 && fix
-                && *h.restart == 0
-                && retired::get_ve_flags(*(*h.window).current_win) & VE_ONEMORE == 0
+                && *h.restart() == 0
+                && retired::get_ve_flags(*(*h.window()).current_win) & VE_ONEMORE == 0
             {
                 (*cursor(h)).col -= 1;
                 (*cursor(h)).extra = 0;
                 (*cursor(h)).col -=
-                    mbyte::reovim_utf_head_off(old, old.add((*cursor(h)).col as usize), h.mbyte);
+                    mbyte::reovim_utf_head_off(old, old.add((*cursor(h)).col as usize), h.mbyte());
             }
             count = old_len - col;
             moved = 1;
         }
         let new_len = old_len - count;
-        let allocate = memline::reovim_ml_allocated(h.memline) == 0;
+        let allocate = memline::reovim_ml_allocated(h.memline()) == 0;
         let new;
         if !allocate {
             memline::reovim_ml_current_deleted(
                 (*lines(current(h), h)).text,
                 old_len as isize,
-                h.memline,
+                h.memline(),
             );
             new = old;
         } else {
-            new = allocation::reovim_xmallocz(new_len as usize, h.allocation).cast::<u8>();
+            new = allocation::reovim_xmallocz(new_len as usize, h.allocation()).cast::<u8>();
             ptr::copy_nonoverlapping(old, new, col as usize);
         }
         ptr::copy(
@@ -423,7 +483,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             moved as usize,
         );
         if allocate {
-            memline::reovim_ml_replace_current(line, new, false, h.memline);
+            memline::reovim_ml_replace_current(line, new, false, h.memline());
         } else {
             (*lines(current(h), h)).text_length = new_len + 1;
         }
@@ -441,7 +501,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_characters(
     unsafe {
         let h = &*host;
         let mut bytes = 0;
-        let mut text = memline::reovim_ml_position(cursor(h), h.memline);
+        let mut text = memline::reovim_ml_position(cursor(h), h.memline());
         let mut i = 0;
         while i < count && *text != 0 {
             let len = crate::grapheme::reovim_utfc_ptr2len(text, retired::utf_composinglike);
@@ -461,7 +521,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_character(
     unsafe {
         let h = &*host;
         self::retired::mb_adjust_cursor();
-        if *memline::reovim_ml_position(cursor(h), h.memline) == 0 {
+        if *memline::reovim_ml_position(cursor(h), h.memline()) == 0 {
             0
         } else {
             reovim_change_delete_characters(1, i32::from(fix), h)
@@ -475,14 +535,14 @@ pub unsafe extern "C-unwind" fn reovim_change_truncate(fix: i32, host: *const Ch
         let h = &*host;
         let line = (*cursor(h)).line;
         let col = (*cursor(h)).col;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline);
+        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
         let new = if col == 0 {
-            allocation::reovim_xstrdup(c"".as_ptr().cast(), h.allocation)
+            allocation::reovim_xstrdup(c"".as_ptr().cast(), h.allocation())
         } else {
-            allocation::reovim_xstrnsave(old, col as usize, h.allocation)
+            allocation::reovim_xstrnsave(old, col as usize, h.allocation())
         };
-        let deleted = memline::reovim_ml_get_length(current(h), line, h.memline) - col;
-        memline::reovim_ml_replace_current(line, new, false, h.memline);
+        let deleted = memline::reovim_ml_get_length(current(h), line, h.memline()) - col;
+        memline::reovim_ml_replace_current(line, new, false, h.memline());
         reovim_change_inserted(line, (*cursor(h)).col, deleted, 0, h);
         if fix != 0 && (*cursor(h)).col > 0 {
             (*cursor(h)).col -= 1;
@@ -502,7 +562,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
         if count <= 0 {
             return;
         }
-        if undo && super::undo::reovim_undo_save_range(first, count, 2, h.undo) == 0 {
+        if undo && super::undo::reovim_undo_save_range(first, count, 2, h.undo()) == 0 {
             return;
         }
         let mut n = 0;
@@ -510,14 +570,14 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
             if (*lines(current(h), h)).flags & 1 != 0 {
                 break;
             }
-            memline::reovim_ml_delete_current(first, 1, h.memline);
+            memline::reovim_ml_delete_current(first, 1, h.memline());
             n += 1;
             if first > (*lines(current(h), h)).count {
                 break;
             }
         }
         (*cursor(h)).col = 0;
-        self::retired::check_cursor_lnum(*(*h.window).current_win);
+        self::retired::check_cursor_lnum(*(*h.window()).current_win);
         reovim_change_line_marks(first, n, true, h);
     }
 }
@@ -531,18 +591,18 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
 ) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
+        let w = &*h.window();
         visual(h);
         let col = (*cursor(h)).col as usize;
         let line = (*cursor(h)).line;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline);
-        let line_len = memline::reovim_ml_get_length(current(h), line, h.memline) as usize + 1;
+        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
+        let line_len = memline::reovim_ml_get_length(current(h), line, h.memline()) as usize + 1;
         let mut old_len = 0usize;
         let mut new_len = char_len;
-        if *h.state & MODE_REPLACE_FLAG != 0 {
-            if *h.state & MODE_VREPLACE_FLAG != 0 {
+        if *h.state() & MODE_REPLACE_FLAG != 0 {
+            if *h.state() & MODE_VREPLACE_FLAG != 0 {
                 let old_list = *field::<i32>(*w.current_win, W_P_LIST);
-                if old_list != 0 && !CStr::from_ptr((*h.cpo).cast()).to_bytes().contains(&b'L') {
+                if old_list != 0 && !CStr::from_ptr((*h.cpo()).cast()).to_bytes().contains(&b'L') {
                     *field::<i32>(*w.current_win, W_P_LIST) = 0;
                 }
                 let mut column = 0;
@@ -581,7 +641,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
             retired::replace_push(old.add(col), old_len);
         }
         let new =
-            allocation::reovim_xmalloc(line_len + new_len - old_len, h.allocation).cast::<u8>();
+            allocation::reovim_xmalloc(line_len + new_len - old_len, h.allocation()).cast::<u8>();
         if col > 0 {
             ptr::copy_nonoverlapping(old, new, col);
         }
@@ -597,16 +657,16 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         for i in char_len..new_len {
             *p.add(i) = b' ';
         }
-        memline::reovim_ml_replace_current(line, new, false, h.memline);
+        memline::reovim_ml_replace_current(line, new, false, h.memline());
         reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32, h);
-        if *h.showmatch != 0
-            && *h.state & MODE_INSERT != 0
-            && *h.silent == 0
+        if *h.showmatch() != 0
+            && *h.state() & MODE_INSERT != 0
+            && *h.silent() == 0
             && !self::retired::ins_compl_active()
         {
             retired::showmatch(crate::utf8::reovim_utf_ptr2char(text));
         }
-        if *h.rightleft == 0 || *h.state & MODE_REPLACE_FLAG != 0 {
+        if *h.rightleft() == 0 || *h.state() & MODE_REPLACE_FLAG != 0 {
             (*cursor(h)).col += char_len as i32;
         }
     }

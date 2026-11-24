@@ -16,10 +16,10 @@ const NOT_VALID: i32 = 40;
 pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end: i32, extra: i32) {
     unsafe {
         let notify_ptr = &raw const retired::reovim_storage_notify_host;
-        let c = &*(*notify_ptr).change;
-        let w = &*c.window;
-        let _v = &*c.views;
-        let l = &*c.lifecycle;
+        let c = &*(*notify_ptr).change();
+        let w = &*c.window();
+        let _v = &*c.views();
+        let l = &*c.lifecycle();
         notify::reovim_change_modified(buffer, notify_ptr);
         let mut win = *w.first_win;
         while !win.is_null() {
@@ -32,7 +32,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
             }
             win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
         }
-        if *l.command_flags & KEEP_JUMPS == 0 {
+        if *l.command_flags() & KEEP_JUMPS == 0 {
             let mut view = View {
                 top_offset: i32::MAX,
                 skipcol: 0,
@@ -49,7 +49,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                 };
             }
             let last = field::<Mark>(buffer, 1544_usize);
-            allocation::reovim_xfree((*last).additional, c.allocation);
+            allocation::reovim_xfree((*last).additional, c.allocation());
             ptr::write(
                 last,
                 Mark {
@@ -178,7 +178,14 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                     if (*field::<Position>(win, w.win_cursor)).line == last {
                         *field::<bool>(win, CURSOR_FOLDED) = folded;
                     }
-                    views::reovim_change_invalidate_window(win, line, column, end, extra, c.views);
+                    views::reovim_change_invalidate_window(
+                        win,
+                        line,
+                        column,
+                        end,
+                        extra,
+                        c.views(),
+                    );
                     if retired::has_folding(win) {
                         retired::set_topline(
                             win,

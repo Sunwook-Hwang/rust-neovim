@@ -16,9 +16,8 @@ use super::buffer::{
     reovim_buffer_otherfile, reovim_buffer_reference, reovim_buffer_reset_title,
     reovim_buffer_type,
 };
-use super::memline::native::REOVIM_MEMLINE_HOST;
 use crate::host_tables::window as window_host;
-use crate::value::window::{BufferRef, frame, reovim_window_host};
+use crate::value::window::{BufferRef, frame};
 use core::{ffi::c_void, ptr};
 
 use crate::decoration::ApiString;
@@ -121,14 +120,14 @@ pub struct StorageBufferHost(Host);
 unsafe impl Sync for StorageBufferHost {}
 
 #[unsafe(export_name = "reovim_storage_buffer_host")]
-pub static reovim_storage_buffer_host: StorageBufferHost = StorageBufferHost(Host {
-    window: &raw const reovim_window_host,
-    memline: &raw const REOVIM_MEMLINE_HOST.0,
-    // &reovim_allocation_host, as the memline table names it.
-    allocation: REOVIM_MEMLINE_HOST.0.allocation,
-    top_number: &raw const top_file_num,
-    free_count: &raw const buf_free_count,
-});
+pub(super) fn top_number_ptr() -> *const i32 {
+    &raw const top_file_num
+}
+pub(super) fn free_count_ptr() -> *const i32 {
+    &raw const buf_free_count
+}
+
+pub static reovim_storage_buffer_host: StorageBufferHost = StorageBufferHost(Host(0));
 
 // Entry points on `reovim_storage_buffer_host`.
 

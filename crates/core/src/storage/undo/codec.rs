@@ -71,15 +71,18 @@ unsafe fn serialize_entry(b: *mut BufferInfo, e: *mut Entry) -> bool {
 unsafe fn unserialize_entry(b: *mut BufferInfo, error: *mut bool, name: *const u8) -> *mut Entry {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let e = allocation::reovim_xcalloc(1, size_of::<Entry>(), u.allocation).cast::<Entry>();
+        let e = allocation::reovim_xcalloc(1, size_of::<Entry>(), u.allocation()).cast::<Entry>();
         (*e).top = read_i32(b, 0);
         (*e).bottom = read_i32(b, 0);
         (*e).line_count = read_i32(b, 0);
         (*e).size = read_i32(b, 0);
         if (*e).size > 0 && ((*e).size as usize) < usize::MAX / size_of::<*mut u8>() {
-            (*e).lines =
-                allocation::reovim_xcalloc((*e).size as usize, size_of::<*mut u8>(), u.allocation)
-                    .cast();
+            (*e).lines = allocation::reovim_xcalloc(
+                (*e).size as usize,
+                size_of::<*mut u8>(),
+                u.allocation(),
+            )
+            .cast();
         }
         for i in 0..(*e).size as usize {
             let len = read_i32(b, 0);
@@ -119,12 +122,12 @@ unsafe fn unserialize_extmark(
 ) -> *mut Extmark {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let e = allocation::reovim_xmalloc(size_of::<Extmark>(), u.allocation).cast::<Extmark>();
+        let e = allocation::reovim_xmalloc(size_of::<Extmark>(), u.allocation()).cast::<Extmark>();
         (*e).kind = read_i32(b, 0);
         if ((*e).kind == 0 || (*e).kind == 1) && read(b, ptr::addr_of_mut!((*e).data).cast(), 48) {
             return e;
         }
-        allocation::reovim_xfree(e.cast(), u.allocation);
+        allocation::reovim_xfree(e.cast(), u.allocation());
         *error = true;
         ptr::null_mut()
     }
@@ -181,7 +184,7 @@ pub unsafe fn serialize_header(b: *mut BufferInfo, e: *mut Header) -> bool {
 pub unsafe fn unserialize_header(b: *mut BufferInfo, name: *const u8) -> *mut Header {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let e = allocation::reovim_xcalloc(1, size_of::<Header>(), u.allocation).cast::<Header>();
+        let e = allocation::reovim_xcalloc(1, size_of::<Header>(), u.allocation()).cast::<Header>();
         (*e).next.sequence = read_i32(b, 0);
         (*e).previous.sequence = read_i32(b, 0);
         (*e).alternate.sequence = read_i32(b, 0);
@@ -189,7 +192,7 @@ pub unsafe fn unserialize_header(b: *mut BufferInfo, name: *const u8) -> *mut He
         (*e).sequence = read_i32(b, 0);
         if (*e).sequence <= 0 {
             retired::reovim_undo_native_corruption(c"uh_seq".as_ptr().cast(), name);
-            allocation::reovim_xfree(e.cast(), u.allocation);
+            allocation::reovim_xfree(e.cast(), u.allocation());
             return ptr::null_mut();
         }
         unserialize_position(b, &raw mut (*e).cursor);
@@ -253,8 +256,8 @@ pub unsafe fn unserialize_header(b: *mut BufferInfo, name: *const u8) -> *mut He
             let extmark = unserialize_extmark(b, &raw mut error, name);
             if error {
                 // Preserve Native's failure ownership: this path frees the vector and record only.
-                allocation::reovim_xfree(v.items.cast(), u.allocation);
-                allocation::reovim_xfree(extmark.cast(), u.allocation);
+                allocation::reovim_xfree(v.items.cast(), u.allocation());
+                allocation::reovim_xfree(extmark.cast(), u.allocation());
                 return ptr::null_mut();
             }
             if v.size == v.capacity {
@@ -262,13 +265,13 @@ pub unsafe fn unserialize_header(b: *mut BufferInfo, name: *const u8) -> *mut He
                 v.items = allocation::reovim_xrealloc(
                     v.items.cast(),
                     v.capacity * size_of::<Extmark>(),
-                    u.allocation,
+                    u.allocation(),
                 )
                 .cast();
             }
             ptr::copy_nonoverlapping(extmark, v.items.add(v.size), 1);
             v.size += 1;
-            allocation::reovim_xfree(extmark.cast(), u.allocation);
+            allocation::reovim_xfree(extmark.cast(), u.allocation());
             marker = read_i32(b, 1);
         }
         if marker != 0x3581 {

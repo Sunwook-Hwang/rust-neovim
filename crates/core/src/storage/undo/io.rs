@@ -62,7 +62,7 @@ pub unsafe fn read(info: *mut BufferInfo, bytes: *mut u8, size: usize) -> bool {
 /// Stream is readable and newly allocated string remains Native-owned, including the zero-length result.
 pub unsafe fn read_string(info: *mut BufferInfo, len: usize) -> *mut u8 {
     unsafe {
-        let allocation = retired::reovim_storage_undo_host.allocation;
+        let allocation = retired::reovim_storage_undo_host.allocation();
         let text = allocation::reovim_xmallocz(len, allocation).cast::<u8>();
         if len > 0 && !read(info, text, len) {
             allocation::reovim_xfree(text.cast(), allocation);

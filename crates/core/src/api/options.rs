@@ -202,7 +202,7 @@ unsafe fn ft_buffer(
         *field::<i32>(b, super::vim::SWAP_FILE) = 0;
         *field::<i32>(b, super::vim::MODELINE) = 0;
         *field::<*mut u8>(b, crate::value::window::BUFFER_FILETYPE) =
-            allocation::reovim_xstrdup(ft, (*buffers).allocation);
+            allocation::reovim_xstrdup(ft, (*buffers).allocation());
         if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return b;
         }
