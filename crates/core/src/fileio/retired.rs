@@ -435,6 +435,10 @@ unsafe extern "C" fn temp_lock(stream: *mut c_void) {
     }
 }
 
+const LOGLVL_DBG: i32 = 1;
+const LOGLVL_WRN: i32 = 3;
+const LOGLVL_ERR: i32 = 4;
+
 unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const u8, number: i32) {
     unsafe {
         let p = if path.is_null() {
@@ -450,7 +454,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
         match message {
             0 => {
                 let _ = crate::logging::log_fmt(
-                    3,
+                    LOGLVL_DBG,
                     ptr::null(),
                     c"temp_log",
                     line!(),
@@ -460,7 +464,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
             }
             1 => {
                 let _ = crate::logging::log_fmt(
-                    1,
+                    LOGLVL_WRN,
                     ptr::null(),
                     c"temp_log",
                     line!(),
@@ -470,7 +474,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
             }
             2 => {
                 let _ = crate::logging::log_fmt(
-                    0,
+                    LOGLVL_ERR,
                     ptr::null(),
                     c"temp_log",
                     line!(),
@@ -480,7 +484,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
             }
             3 => {
                 let _ = crate::logging::log_fmt(
-                    0,
+                    LOGLVL_ERR,
                     ptr::null(),
                     c"temp_log",
                     line!(),
@@ -490,7 +494,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
             }
             4 => {
                 let _ = crate::logging::log_fmt(
-                    0,
+                    LOGLVL_ERR,
                     ptr::null(),
                     c"temp_log",
                     line!(),
@@ -503,7 +507,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
                     .to_str()
                     .unwrap_or("");
                 let _ = crate::logging::log_fmt(
-                    1,
+                    LOGLVL_WRN,
                     ptr::null(),
                     c"temp_log",
                     line!(),
@@ -513,7 +517,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
             }
             6 => {
                 let _ = crate::logging::log_fmt(
-                    0,
+                    LOGLVL_ERR,
                     ptr::null(),
                     c"temp_log",
                     line!(),
