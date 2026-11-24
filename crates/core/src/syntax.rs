@@ -2471,7 +2471,7 @@ use crate::foundations::garray_retired::reovim_array_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
 
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
-use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_filename_host};
+use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::decoration_provider::reovim_message_core_host;
 use crate::fold::retired::{reovim_fold_host, reovim_fold_mutation_host};
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
@@ -2643,26 +2643,14 @@ unsafe extern "C" fn reovim_syntax_group_id(name: *const u8, len: usize) -> i32 
     }
 }
 unsafe extern "C" fn reovim_syntax_separate_nextcmd(eap: *mut c_void) {
-    unsafe {
-        crate::command::filename::reovim_separate_nextcmd(
-            eap.cast(),
-            &raw const reovim_filename_host,
-        )
-    }
+    unsafe { crate::command::filename::reovim_separate_nextcmd(eap.cast()) }
 }
 unsafe extern "C" fn reovim_syntax_expand_filename(
     eap: *mut c_void,
     cmdlinep: *mut *mut u8,
     errormsgp: *mut *const u8,
 ) -> i32 {
-    unsafe {
-        crate::command::filename::reovim_expand_filename(
-            eap.cast(),
-            cmdlinep,
-            errormsgp,
-            &raw const reovim_filename_host,
-        )
-    }
+    unsafe { crate::command::filename::reovim_expand_filename(eap.cast(), cmdlinep, errormsgp) }
 }
 unsafe extern "C" fn reovim_syntax_source(name: *mut u8) -> i32 {
     unsafe { crate::runtime::commands::do_source(name, false, 0, ptr::null_mut()) }

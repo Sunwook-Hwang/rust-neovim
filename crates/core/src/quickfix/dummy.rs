@@ -2,7 +2,7 @@
 use super::{Stack, jump, retired};
 use crate::{
     autocmd::{context, dispatch},
-    command::{directories, ranges::Exarg, shell_controller::ShellControllerHost},
+    command::{directories, ranges::Exarg},
     ex_eval::cleanup,
     garray::{self, string_len},
     options,
@@ -240,20 +240,6 @@ export!(reovim_qf_dummy_unload,unload,(b:*mut c_void,start:*mut u8)->());
 export!(reovim_qf_dummy_swap,swap,(b:*const c_void)->bool);
 export!(reovim_qf_dummy_wipe_stack,wipe_stack,(s:*mut Stack)->());
 export!(reovim_qf_dummy_free_all,free_all,()->());
-pub(crate) struct ShellRef {
-    pub(crate) shell: *const ShellControllerHost,
-}
-// SAFETY: `SHELL_REF` holds an immutable process-lifetime pointer to the shell controller host.
-unsafe impl Sync for ShellRef {}
-static SHELL_REF: ShellRef = ShellRef {
-    shell: &raw const retired::reovim_shell_controller_host,
-};
-pub(crate) unsafe fn substitution_host() -> *const crate::command::substitution::SubstitutionHost {
-    retired::reovim_shell_controller_host.substitution
-}
-pub(crate) unsafe fn host() -> *const ShellRef {
-    &raw const SHELL_REF
-}
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.
 pub unsafe extern "C-unwind" fn reovim_qf_dummy_wipe_stack_native(s: *mut Stack) {

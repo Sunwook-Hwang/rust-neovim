@@ -965,12 +965,7 @@ unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args
             storage.add(len - 1)
         };
         *line = storage;
-        let p = crate::command::filename::reovim_replace_makeprg(
-            ea,
-            e.arg,
-            line,
-            (*reovim_command_parser_host.dispatch).filename,
-        );
+        let p = crate::command::filename::reovim_replace_makeprg(ea, e.arg, line);
         if p != e.arg {
             e.arg = p;
             allocation::reovim_xfree(e.args.cast(), alloc);

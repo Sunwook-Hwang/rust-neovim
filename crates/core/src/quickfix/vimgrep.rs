@@ -316,12 +316,7 @@ unsafe fn arguments(e: *mut Exarg, a: *mut Arguments) -> i32 {
         } else {
             i32::MAX
         };
-        let p = substitution::reovim_vimgrep_pattern(
-            (*e).arg,
-            &mut (*a).pattern,
-            &mut (*a).flags,
-            retired::reovim_shell_controller_host.substitution,
-        );
+        let p = substitution::reovim_vimgrep_pattern((*e).arg, &mut (*a).pattern, &mut (*a).flags);
         if p.is_null() {
             vgr_error(1, ptr::null());
             return 0;
@@ -409,7 +404,9 @@ unsafe fn files(
                         dummy::wipe(b, start);
                         b = ptr::null_mut();
                     } else {
-                        if (*retired::reovim_shell_controller_host.modifiers).flags & FLAGS[3] == 0
+                        if (*crate::command::ex_cmds_retired::shell_native::modifiers()).flags
+                            & FLAGS[3]
+                            == 0
                             || matches!(
                                 **field::<*mut u8>(b, crate::value::window::BUFFER_HIDDEN),
                                 b'u' | b'w' | b'd'

@@ -4,7 +4,7 @@ use super::compare::reovim_path_match_suffix;
 use super::resolve::reovim_path_save_full_name;
 use super::retired::{
     MAXPATHL, PATHSEP_STR, globpath, isalpha, os_can_exe, os_dirname, reovim_allocation_host,
-    reovim_array_host, reovim_file_pattern_host, reovim_filename_host, reovim_native_path_host,
+    reovim_array_host, reovim_file_pattern_host, reovim_native_path_host,
 };
 use super::search::reovim_path_expand_option;
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
@@ -184,7 +184,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_eval(
                 &mut ignored,
                 ptr::null_mut(),
                 true,
-                &raw const reovim_filename_host,
             );
             (*(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()) -= 1;
             if !evaluated.is_null() {

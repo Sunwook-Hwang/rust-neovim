@@ -189,7 +189,6 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                             &mut pattern
                         },
                         ptr::null_mut(),
-                        (*d.filename).substitution,
                     );
                     if p.is_null() || *p == 0 {
                         break;
@@ -493,7 +492,6 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
         let h = &*host;
         let d = &*h.dispatch;
         let r = &*d.range;
-        let f = &*d.filename;
         let a = (*r.lookup()).arguments();
         let saved_return = *h.pressed_return;
         let saved_cursor = *cursor(&*d.operations);
@@ -537,11 +535,16 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
             }
             if (*e).cmdidx == id(h, 21) {
                 let message = parser_error_text(2);
-                let len = string_len(message).min(f.io_size - 1);
-                ptr::copy_nonoverlapping(message, f.io, len);
-                *f.io.add(len) = 0;
-                reovim_append_command(if after.is_null() { *cmdline } else { after }, f);
-                *error = f.io;
+                let len = string_len(message)
+                    .min(crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1);
+                ptr::copy_nonoverlapping(
+                    message,
+                    crate::command::ex_docmd_retired::filename_native::io(),
+                    len,
+                );
+                *crate::command::ex_docmd_retired::filename_native::io().add(len) = 0;
+                reovim_append_command(if after.is_null() { *cmdline } else { after });
+                *error = crate::command::ex_docmd_retired::filename_native::io();
                 break 'parse false;
             }
             (*e).forceit = i32::from(reovim_cmd_parse_bang(e.cast(), &mut p, a));
@@ -557,7 +560,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 (*e).forceit = 0;
             }
             if (*e).argt & id(h, 25) as u32 != 0 {
-                reovim_separate_nextcmd(e, f);
+                reovim_separate_nextcmd(e);
             } else if reovim_cmd_has_expr_args((*e).cmdidx, a) {
                 let mut p = (*e).arg;
                 while !matches!(*p, 0 | b'|' | b'\n') {

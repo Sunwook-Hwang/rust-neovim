@@ -5,7 +5,6 @@ use super::{
     editing::EditingHost,
     operations::cursor,
     ranges::{Exarg, lines, read},
-    write_controller::WriteControllerHost,
 };
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
@@ -17,7 +16,6 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 #[repr(C)]
 pub struct FileEditHost {
     pub editing: *const EditingHost,
-    pub write: *const WriteControllerHost,
     pub commandline: *const CommandlineHost,
     pub offsets: *const usize,
     pub ids: *const i32,
@@ -78,7 +76,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
     unsafe {
         let h = &*host;
         let edit = &*h.editing;
-        let _write = &*h.write;
         let n = &*edit.normal;
         let r = &*n.range;
         let b = &*(*n.lifecycle).buffers();

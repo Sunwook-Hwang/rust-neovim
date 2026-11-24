@@ -1,7 +1,6 @@
 //! Ex UI connection, Lua command dispatch and tab-list controllers.
 use super::{
     buffer_commands::BufferCommandHost,
-    filename::FilenameHost,
     navigation::NavigationHost,
     ranges::{Exarg, RangeHost, read},
 };
@@ -15,7 +14,6 @@ pub struct UiCommandHost {
     pub range: *const RangeHost,
     pub navigation: *const NavigationHost,
     pub buffers: *const BufferCommandHost,
-    pub filename: *const FilenameHost,
     pub offsets: *const usize,
     pub ids: *const i32,
     pub current_ui: *const u64,
@@ -237,7 +235,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg, host: *const UiCo
 pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
     unsafe {
         let h = &*host;
-        let file = &*h.filename;
         let mut count = 1;
         (h.kind)(c"list_cmd".as_ptr().cast());
         super::ex_docmd_retired::msg_start();
@@ -255,9 +252,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
             if *h.message_col > 0 {
                 msg_putchar(10);
             }
-            write_tab_title(file.io, file.io_size, count);
+            write_tab_title(
+                crate::command::ex_docmd_retired::filename_native::io(),
+                crate::command::ex_docmd_retired::filename_native::IO_SIZE,
+                count,
+            );
             count += 1;
-            super::ex_docmd_retired::msg_outtrans(file.io, id(h, 2), false);
+            super::ex_docmd_retired::msg_outtrans(
+                crate::command::ex_docmd_retired::filename_native::io(),
+                id(h, 2),
+                false,
+            );
             os_breakcheck();
             let mut w = if tab == *(*h.range).tab() {
                 *(*h.range).first_window()
@@ -291,11 +296,25 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                 let special = super::ex_cmds_retired::buf_spname(b);
                 if !special.is_null() {
                     let special = super::ex_cmds_retired::buf_spname(b);
-                    crate::text::reovim_text_strlcpy(file.io, special, file.io_size);
+                    crate::text::reovim_text_strlcpy(
+                        crate::command::ex_docmd_retired::filename_native::io(),
+                        special,
+                        crate::command::ex_docmd_retired::filename_native::IO_SIZE,
+                    );
                 } else {
-                    (h.home_replace)(b, *slot::<*mut u8>(b, 6, h), file.io, file.io_size, true);
+                    (h.home_replace)(
+                        b,
+                        *slot::<*mut u8>(b, 6, h),
+                        crate::command::ex_docmd_retired::filename_native::io(),
+                        crate::command::ex_docmd_retired::filename_native::IO_SIZE,
+                        true,
+                    );
                 }
-                super::ex_docmd_retired::msg_outtrans(file.io, 0, false);
+                super::ex_docmd_retired::msg_outtrans(
+                    crate::command::ex_docmd_retired::filename_native::io(),
+                    0,
+                    false,
+                );
                 os_breakcheck();
                 w = read(w, 5, &*h.range);
             }

@@ -13,7 +13,6 @@ use crate::{
     message::{self, Host},
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
     profile::{ProfileHost, reovim_profile_child_enter, reovim_profile_child_exit},
-    quickfix::dummy::substitution_host,
     ui,
     value::expression::evaluator::vars::reovim_vars_set_number,
 };
@@ -217,7 +216,7 @@ pub(crate) unsafe extern "C" fn reovim_get_cmd_output(
             ));
             return ptr::null_mut();
         }
-        let command = reovim_filter_command(cmd, input, temp, false, substitution_host());
+        let command = reovim_filter_command(cmd, input, temp, false);
         *(&raw mut crate::startup::globals_retired::no_check_timestamps).cast::<i32>() += 1;
         reovim_call_shell(
             command,

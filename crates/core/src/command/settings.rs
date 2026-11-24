@@ -10,17 +10,13 @@ use crate::{
 use core::ptr;
 #[repr(C)]
 pub struct SettingHost {
-    pub evaluate: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
     pub range: *const RangeHost,
     pub options: *const OptionHost,
-    pub did_filetype_offset: usize,
     pub detect: *mut i32,
     pub plugin: *mut i32,
     pub indent: *mut i32,
     pub files: *const *mut u8,
-    pub runtime_flags: i32,
     pub errors_off: *mut i32,
-    pub kind: unsafe extern "C" fn(*const u8),
     pub no_search: *mut bool,
     pub search_highlight: *const i32,
     pub ids: *const i32,
@@ -32,7 +28,7 @@ unsafe fn did_filetype(h: &SettingHost) -> *mut bool {
     unsafe {
         (*(*h.range).buffer())
             .cast::<u8>()
-            .add(h.did_filetype_offset)
+            .add(super::ex_docmd_retired::setting_native::DID_FILETYPE_OFFSET)
             .cast()
     }
 }
@@ -51,7 +47,10 @@ unsafe fn equals(p: *const u8, bytes: &[u8]) -> bool {
 }
 unsafe fn source(h: &SettingHost, i: usize) {
     unsafe {
-        super::ex_docmd_retired::source_runtime_vim_lua(*h.files.add(i), h.runtime_flags);
+        super::ex_docmd_retired::source_runtime_vim_lua(
+            *h.files.add(i),
+            super::ex_docmd_retired::setting_native::RUNTIME_FLAGS,
+        );
     }
 }
 /// # Safety
@@ -182,7 +181,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
             let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
             *h.errors_off -= 1;
             reovim_xfree(expr.cast(), allocation(h));
-            (h.kind)(c"list_cmd".as_ptr().cast());
+            super::ex_docmd_retired::setting_native::kind(c"list_cmd".as_ptr().cast());
             if !p.is_null() {
                 super::ex_docmd_retired::msg(p, 0);
                 reovim_xfree(p.cast(), allocation(h));

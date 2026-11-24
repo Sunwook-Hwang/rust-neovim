@@ -1,5 +1,9 @@
 //! Restart argv filtering, RPC handoff and cleanup policy live in Rust.
-use super::{dispatch::NativeModifiers, ranges::Exarg, ui::UiCommandHost};
+use super::{
+    dispatch::NativeModifiers,
+    ex_docmd_retired::{reovim_command_restart_ids, reovim_command_restart_offsets},
+    ranges::Exarg,
+};
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
     api::helpers::api_clear_error,
@@ -13,15 +17,6 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-#[repr(C)]
-pub struct RestartHost {
-    pub ui: *const UiCommandHost,
-    pub offsets: *const usize,
-    pub ids: *const i32,
-    pub windows: bool,
-    pub free_object: unsafe extern "C" fn(ApiObject),
-    pub server_start: unsafe extern "C-unwind" fn(*const u8) -> i32,
-}
 unsafe fn restart_error(kind: i32, text: *const u8) {
     unsafe {
         match kind {
@@ -58,8 +53,8 @@ unsafe fn restart_error(kind: i32, text: *const u8) {
         }
     }
 }
-unsafe fn id(h: &RestartHost, i: usize) -> i32 {
-    unsafe { *h.ids.add(i) }
+fn id(i: usize) -> i32 {
+    reovim_command_restart_ids[i]
 }
 unsafe fn string(text: *const u8) -> ApiString {
     unsafe {
@@ -69,22 +64,20 @@ unsafe fn string(text: *const u8) -> ApiString {
         }
     }
 }
-unsafe fn object(text: *const u8, h: &RestartHost) -> ApiObject {
+unsafe fn object(text: *const u8) -> ApiObject {
     unsafe {
         ApiObject {
-            kind: id(h, 0),
+            kind: id(0),
             data: ApiData {
                 string: string(text),
             },
         }
     }
 }
-unsafe fn boolean(value: bool, h: &RestartHost) -> ApiObject {
-    unsafe {
-        ApiObject {
-            kind: id(h, 1),
-            data: ApiData { boolean: value },
-        }
+fn boolean(value: bool) -> ApiObject {
+    ApiObject {
+        kind: id(1),
+        data: ApiData { boolean: value },
     }
 }
 fn array(items: &mut [ApiObject]) -> ApiArray {
@@ -97,8 +90,13 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
 unsafe fn equal(text: *const u8, target: &[u8]) -> bool {
     unsafe { CStr::from_ptr(text.cast()).to_bytes() == target }
 }
-unsafe fn channel_id(channel: *mut c_void, h: &RestartHost) -> u64 {
-    unsafe { *channel.cast::<u8>().add(*h.offsets).cast::<u64>() }
+unsafe fn channel_id(channel: *mut c_void) -> u64 {
+    unsafe {
+        *channel
+            .cast::<u8>()
+            .add(reovim_command_restart_offsets[0])
+            .cast::<u64>()
+    }
 }
 unsafe fn error() -> ApiError {
     ApiError {
@@ -109,23 +107,19 @@ unsafe fn error() -> ApiError {
 /// # Safety
 /// Native RPC/Lua callbacks own their returned arenas and may reenter. Only active Object union fields are read; argv ownership transfers to job_start.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const RestartHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        let ui = &*h.ui;
+        let ui = &super::ex_docmd_retired::reovim_ui_command_host;
         let alloc = (*(*(*ui.range).lookup()).arguments()).allocation();
         let mut err = error();
         if (*e).forceit == 0 {
             let mut args = [
-                object((*e).arg, h),
-                object(
-                    if (*e).do_ecmd_cmd.is_null() {
-                        c"".as_ptr().cast()
-                    } else {
-                        (*e).do_ecmd_cmd
-                    },
-                    h,
-                ),
+                object((*e).arg),
+                object(if (*e).do_ecmd_cmd.is_null() {
+                    c"".as_ptr().cast()
+                } else {
+                    (*e).do_ecmd_cmd
+                }),
             ];
             super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
             if err.kind != -1 {
@@ -210,7 +204,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                         .any(|c| matches!(c, b':' | b'/' | b'\\'))
                     {
                         listen = address;
-                        if h.windows {
+                        if cfg!(windows) {
                             item = (*next).next;
                             continue;
                         }
@@ -232,16 +226,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             item = (*item).next;
         }
         let mut listen_alloc = ptr::null_mut();
-        let stopped = if h.windows {
+        let stopped = if cfg!(windows) {
             if listen.is_null() {
                 let mut lua_error = error();
                 let result =
                     super::ex_docmd_retired::reovim_command_restart_canonical(&mut lua_error);
-                if lua_error.kind == -1 && result.kind == id(h, 0) && result.data.string.size > 0 {
+                if lua_error.kind == -1 && result.kind == id(0) && result.data.string.size > 0 {
                     listen_alloc = reovim_xstrdup(result.data.string.data, alloc);
                     listen = listen_alloc;
                 }
-                (h.free_object)(result);
+                let free_object: unsafe extern "C" fn(ApiObject) = core::mem::transmute(
+                    super::ex_docmd_retired::reovim_api_direct_api_free_object as *const (),
+                );
+                free_object(result);
                 api_clear_error((&mut lua_error as *mut ApiError).cast());
             }
             false
@@ -255,7 +252,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             b"__NVIM_STARTREASON".len(),
             reason,
         );
-        if h.windows {
+        if cfg!(windows) {
             super::ex_docmd_retired::tv_dict_add_str(
                 environment,
                 c"__NVIM_RESTART_ALLOC_CONSOLE".as_ptr().cast(),
@@ -268,7 +265,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             argv,
             executable,
             environment,
-            !h.windows,
+            !cfg!(windows),
             status.as_mut_ptr(),
         );
         if channel.is_null() {
@@ -276,9 +273,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
         } else {
             let mut arena = ptr::null_mut();
             'handoff: {
-                let mut detach = [boolean(true, h)];
+                let mut detach = [boolean(true)];
                 super::ex_docmd_retired::rpc_send_call(
-                    channel_id(channel, h),
+                    channel_id(channel),
                     c"nvim__chan_set_detach".as_ptr().cast(),
                     array(&mut detach),
                     &mut arena,
@@ -293,21 +290,21 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     let mut options = [
                         ApiPair {
                             key: string(c"once".as_ptr().cast()),
-                            value: boolean(true, h),
+                            value: boolean(true),
                         },
                         ApiPair {
                             key: string(c"nested".as_ptr().cast()),
-                            value: boolean(true, h),
+                            value: boolean(true),
                         },
                         ApiPair {
                             key: string(c"command".as_ptr().cast()),
-                            value: object(after, h),
+                            value: object(after),
                         },
                     ];
                     let mut args = [
-                        object(c"UIEnter".as_ptr().cast(), h),
+                        object(c"UIEnter".as_ptr().cast()),
                         ApiObject {
-                            kind: id(h, 2),
+                            kind: id(2),
                             data: ApiData {
                                 dict: ApiDict {
                                     size: options.len(),
@@ -318,7 +315,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                         },
                     ];
                     super::ex_docmd_retired::rpc_send_call(
-                        channel_id(channel, h),
+                        channel_id(channel),
                         c"nvim_create_autocmd".as_ptr().cast(),
                         array(&mut args),
                         &mut arena,
@@ -330,9 +327,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     super::ex_docmd_retired::arena_mem_free(arena);
                     arena = ptr::null_mut();
                 }
-                let mut args = [object(c"servername".as_ptr().cast(), h)];
+                let mut args = [object(c"servername".as_ptr().cast())];
                 let result = super::ex_docmd_retired::rpc_send_call(
-                    channel_id(channel, h),
+                    channel_id(channel),
                     c"nvim_get_vvar".as_ptr().cast(),
                     array(&mut args),
                     &mut arena,
@@ -341,7 +338,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 if err.kind != -1 {
                     break 'handoff;
                 }
-                if result.kind != id(h, 0) || result.data.string.size == 0 {
+                if result.kind != id(0) || result.data.string.size == 0 {
                     restart_error(2, ptr::null());
                     break 'handoff;
                 }
@@ -353,11 +350,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 .cast::<u8>();
                 super::ex_docmd_retired::arena_mem_free(arena);
                 arena = ptr::null_mut();
-                if h.windows && !listen.is_null() {
+                if cfg!(windows) && !listen.is_null() {
                     let mut params = [
-                        object(listen, h),
+                        object(listen),
                         ApiObject {
-                            kind: id(h, 4),
+                            kind: id(4),
                             data: ApiData {
                                 integer: crate::command::ex_docmd_retired::ui_active() as i64,
                             },
@@ -368,17 +365,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                             c"return require('vim._core.server').rebind_after_restart(...)"
                                 .as_ptr()
                                 .cast(),
-                            h,
                         ),
                         ApiObject {
-                            kind: id(h, 3),
+                            kind: id(3),
                             data: ApiData {
                                 array: array(&mut params),
                             },
                         },
                     ];
                     super::ex_docmd_retired::rpc_send_call(
-                        channel_id(channel, h),
+                        channel_id(channel),
                         c"nvim_exec_lua".as_ptr().cast(),
                         array(&mut args),
                         &mut arena,
@@ -393,9 +389,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 super::ex_docmd_retired::ui_call_restart(string(address));
                 ui_flush();
                 reovim_xfree(address.cast(), alloc);
-                set_vim_var_string(id(h, 6), reason, -1);
+                set_vim_var_string(id(6), reason, -1);
                 let mut quit_copy = ptr::null_mut();
-                if (*ui.modifiers.cast::<NativeModifiers>()).flags & id(h, 5) != 0 {
+                if (*ui.modifiers.cast::<NativeModifiers>()).flags & id(5) != 0 {
                     let len = string_len(quit);
                     quit_copy = crate::allocation::reovim_xmalloc(len + 9, alloc).cast::<u8>();
                     ptr::copy_nonoverlapping(b"confirm ".as_ptr(), quit_copy, 8);
@@ -411,17 +407,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 }
                 reovim_xfree(quit_copy.cast(), alloc);
             }
-            set_vim_var_string(id(h, 6), ptr::null(), -1);
+            set_vim_var_string(id(6), ptr::null(), -1);
             if err.kind != -1 {
                 restart_error(5, err.message);
                 api_clear_error((&mut err as *mut ApiError).cast());
             }
             super::ex_docmd_retired::arena_mem_free(arena);
             arena = ptr::null_mut();
-            if !h.windows {
-                let mut args = [object(c"chanclose(v:stderr)".as_ptr().cast(), h)];
+            if !cfg!(windows) {
+                let mut args = [object(c"chanclose(v:stderr)".as_ptr().cast())];
                 super::ex_docmd_retired::rpc_send_call(
-                    channel_id(channel, h),
+                    channel_id(channel),
                     c"nvim_eval".as_ptr().cast(),
                     array(&mut args),
                     &mut arena,
@@ -430,16 +426,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 api_clear_error((&mut err as *mut ApiError).cast());
                 super::ex_docmd_retired::arena_mem_free(arena);
             }
-            let process = channel.cast::<u8>().add(*h.offsets.add(1)).cast();
+            let process = channel
+                .cast::<u8>()
+                .add(reovim_command_restart_offsets[1])
+                .cast();
             super::ex_docmd_retired::proc_stop(process);
             if super::ex_docmd_retired::proc_wait(process, -1, ptr::null_mut()) < 0 {
                 restart_error(3, ptr::null());
             }
         }
-        if stopped && (h.server_start)(listen) != 0 {
+        if stopped && super::ex_docmd_retired::server_start(listen) != 0 {
             restart_error(4, listen);
         }
-        if h.windows {
+        if cfg!(windows) {
             reovim_xfree(listen_alloc.cast(), alloc);
         }
     }

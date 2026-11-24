@@ -1,7 +1,7 @@
 //! Ex Normal execution, saved typeahead and debugger state on Native-owned storage.
 use super::{
     arguments::reovim_cmd_check_nextcmd,
-    filename::{FilenameHost, filename_error_text},
+    filename::filename_error_text,
     lifecycle::{LifecycleHost, reovim_cmd_expression_locked},
     lines::{Getter, LineHost, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
     operations::{OperationHost, Operator, cursor},
@@ -50,7 +50,6 @@ pub struct NormalCommandHost {
     pub operations: *const OperationHost,
     pub lifecycle: *const LifecycleHost,
     pub exceptions: *const ExceptionLifecycle,
-    pub filename: *const FilenameHost,
     pub services: *const ServiceHost,
     pub lines: *const LineHost,
     pub offsets: *const usize,
@@ -205,7 +204,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg, host: *const NormalC
         } else {
             i32::from(*(*e).arg)
         };
-        let mut p = *(*h.filename).cpoptions;
+        let mut p = *crate::command::ex_docmd_retired::filename_native::cpoptions();
         let mut option = false;
         while *p != 0 {
             if *p == id(h, 0) as u8 {
@@ -544,17 +543,19 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
         let mut text = ptr::null_mut();
         let mut messages = ptr::null_mut();
         let exception = (*primitive.current()).cast::<crate::ex_eval::lifecycle::Exception>();
-        let file = &*h.filename;
         let allocation = (*(*(*h.range).lookup()).arguments()).allocation();
         match (*exception).kind {
             0 => {
                 format_single_string(
-                    file.io,
-                    file.io_size,
+                    crate::command::ex_docmd_retired::filename_native::io(),
+                    crate::command::ex_docmd_retired::filename_native::IO_SIZE,
                     c"E605: Exception not caught: %s".as_ptr().cast(),
                     (*exception).value,
                 );
-                text = crate::allocation::reovim_xstrdup(file.io, allocation);
+                text = crate::allocation::reovim_xstrdup(
+                    crate::command::ex_docmd_retired::filename_native::io(),
+                    allocation,
+                );
             }
             1 => {
                 messages = (*exception).messages;
@@ -594,7 +595,12 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
             emsg(text);
             reovim_xfree(text.cast(), allocation);
         }
-        reovim_xfree((file.sourcing_name)().cast_mut().cast(), allocation);
+        reovim_xfree(
+            crate::command::ex_docmd_retired::filename_native::sourcing_name()
+                .cast_mut()
+                .cast(),
+            allocation,
+        );
         super::ex_docmd_retired::reovim_normal_command_stack_check(stack_len);
         crate::runtime::reovim_estack_pop();
     }

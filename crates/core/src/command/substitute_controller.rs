@@ -1,7 +1,7 @@
 //! Substitute execution, confirmation, multiline edits and preview collection.
 use super::{
     arguments::reovim_cmd_check_nextcmd,
-    ex_cmds_retired::{reovim_printing_host, reovim_substitution_host},
+    ex_cmds_retired::{reovim_printing_host, substitution_native},
     operations::cursor,
     printing::{
         reovim_print_line, reovim_print_line_body, reovim_sub_join_lines, reovim_sub_message,
@@ -73,9 +73,9 @@ static mut PREVIEW_HIGHLIGHT: i32 = 0;
 use super::ex_cmds_retired::{
     changed_window_setting, coladvance, do_check_cursorbind, get_search_pat, getcmdline_prompt,
     getvcol, gotocmdline, hasAnyFolding, mark_adjust, prompt_for_input, re_multiline,
-    reovim_dispatch_host, reovim_ex_display_host, reovim_ex_range_host, reovim_filename_host,
-    reovim_normal_command_host, reovim_regex_host, scrolldown_clamp, scrollup_clamp,
-    search_regcomp, set_option_direct, vim_regfree,
+    reovim_dispatch_host, reovim_ex_display_host, reovim_ex_range_host, reovim_normal_command_host,
+    reovim_regex_host, scrolldown_clamp, scrollup_clamp, search_regcomp, set_option_direct,
+    vim_regfree,
 };
 unsafe fn disable_preview() {
     unsafe {
@@ -225,9 +225,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         let display = &reovim_ex_display_host;
         let r = &reovim_ex_range_host;
         let d = &reovim_dispatch_host;
-        let f = &reovim_filename_host;
-        let s = &reovim_substitution_host;
-        let sub_ptr = &raw const reovim_substitution_host;
         let regex_ptr = &raw const reovim_regex_host;
         let alloc = (*(*r.lookup()).arguments()).allocation();
         let ex = (*n.exceptions).primitive();
@@ -263,7 +260,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             && !matches!(*command, b' ' | b'\t')
             && !b"0123456789cegriIp|\"".contains(&*command)
         {
-            if reovim_sub_delimiter(i32::from(*command as i8), sub_ptr) == 0 {
+            if reovim_sub_delimiter(i32::from(*command as i8)) == 0 {
                 return 0;
             }
             let delimiter;
@@ -302,24 +299,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 patlen = string_len(pat);
             }
             let replacement = command;
-            command = reovim_sub_skip(command, delimiter, sub_ptr);
+            command = reovim_sub_skip(command, delimiter);
             sub = reovim_xstrdup(replacement, alloc);
             if (*e).skip == 0 && !keep && namespace <= 0 {
-                reovim_sub_set(
-                    Replacement {
-                        sub: reovim_xstrdup(sub, alloc),
-                        timestamp: crate::os_time::reovim_os_time() as i64,
-                        additional_data: ptr::null_mut(),
-                    },
-                    sub_ptr,
-                );
+                reovim_sub_set(Replacement {
+                    sub: reovim_xstrdup(sub, alloc),
+                    timestamp: crate::os_time::reovim_os_time() as i64,
+                    additional_data: ptr::null_mut(),
+                });
             }
         } else if (*e).skip == 0 {
-            if (*s.replacement).sub.is_null() {
+            if (*substitution_native::replacement()).sub.is_null() {
                 sub_error(1, ptr::null(), 0);
                 return 0;
             }
-            sub = reovim_xstrdup((*s.replacement).sub, alloc);
+            sub = reovim_xstrdup((*substitution_native::replacement()).sub, alloc);
             endcolumn = *field::<i32>(*r.window(), 0) == IDS[5];
         }
         if !sub.is_null()
@@ -337,7 +331,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             reovim_xfree(sub.cast(), alloc);
             return 0;
         }
-        command = reovim_sub_flags(command, &raw mut FLAGS, &mut which, sub_ptr);
+        command = reovim_sub_flags(command, &raw mut FLAGS, &mut which);
         let saved_all = FLAGS.do_all;
         let saved_ask = FLAGS.do_ask;
         command = crate::text::reovim_text_skipwhite(command);
@@ -520,9 +514,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             if *field::<i32>(*r.window(), 3) != 0 {
                                 do_check_cursorbind();
                             }
-                            if core::ffi::CStr::from_ptr(*f.cpoptions.cast())
-                                .to_bytes()
-                                .contains(&(IDS[7] as u8))
+                            if core::ffi::CStr::from_ptr(
+                                *crate::command::ex_docmd_retired::filename_native::cpoptions()
+                                    .cast(),
+                            )
+                            .to_bytes()
+                            .contains(&(IDS[7] as u8))
                             {
                                 (*(&raw mut crate::startup::globals_retired::no_u_sync)
                                     .cast::<i32>()) += 1;
@@ -654,9 +651,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     prompt_buf.extend_from_slice(
                                         b"? (y)es/(n)o/(a)ll/(q)uit/(l)ast/scroll up(^E)/down(^Y)",
                                     );
-                                    let io_dst = core::slice::from_raw_parts_mut(f.io, 1025);
+                                    let io_dst = core::slice::from_raw_parts_mut(
+                                        crate::command::ex_docmd_retired::filename_native::io(),
+                                        1025,
+                                    );
                                     crate::message::copy_fixed_message(io_dst, &prompt_buf);
-                                    let prompt = reovim_xstrdup(f.io, alloc);
+                                    let prompt = reovim_xstrdup(
+                                        crate::command::ex_docmd_retired::filename_native::io(),
+                                        alloc,
+                                    );
                                     typed = prompt_for_input(prompt, HLF_R, true, ptr::null_mut());
                                     (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = false;
                                     reovim_xfree(prompt.cast(), alloc);
@@ -698,9 +701,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             }
                             *n.state = saved_state;
                             crate::command::ex_docmd_retired::setmouse();
-                            if core::ffi::CStr::from_ptr(*f.cpoptions.cast())
-                                .to_bytes()
-                                .contains(&(IDS[7] as u8))
+                            if core::ffi::CStr::from_ptr(
+                                *crate::command::ex_docmd_retired::filename_native::cpoptions()
+                                    .cast(),
+                            )
+                            .to_bytes()
+                            .contains(&(IDS[7] as u8))
                             {
                                 (*(&raw mut crate::startup::globals_retired::no_u_sync)
                                     .cast::<i32>()) -= 1;
@@ -752,7 +758,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 *d.sandbox += 1;
                             }
                             let saved_flags = ptr::read(&raw const FLAGS);
-                            *f.textlock += 1;
+                            *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
                             let mut sublen = reovim_vim_regsub_multi(
                                 m,
                                 first_line - (*m).start[0].line,
@@ -762,7 +768,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 4 | if crate::options::magic_isset() { 2 } else { 0 },
                                 regex_ptr,
                             );
-                            *f.textlock -= 1;
+                            *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
                             ptr::write(&raw mut FLAGS, saved_flags);
                             if sublen == 0 || reovim_aborting(ex) || FLAGS.do_count {
                                 *field::<i32>(*r.buffer(), 2) = saved_modifiable;
@@ -780,7 +786,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 &mut new_text,
                                 &mut new_capacity,
                                 string_len(rest) as i32 - (*m).end[0].col + copy_len + sublen + 1,
-                                sub_ptr,
                             );
                             ptr::copy(first_text.add(copycol as usize), new_end, copy_len as usize);
                             let new_end = new_end.add(copy_len as usize);
@@ -789,7 +794,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             }
                             let start_col = new_end.offset_from(new_text) as i32;
                             current.start.col = start_col;
-                            *f.textlock += 1;
+                            *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
                             reovim_vim_regsub_multi(
                                 m,
                                 first_line - (*m).start[0].line,
@@ -799,7 +804,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 1 | 4 | if crate::options::magic_isset() { 2 } else { 0 },
                                 regex_ptr,
                             );
-                            *f.textlock -= 1;
+                            *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
                             *p.substitutions += 1;
                             did_sub = true;
                             (*cursor(&*n.operations)).col = 0;

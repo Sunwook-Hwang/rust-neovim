@@ -1,6 +1,6 @@
 //! Command-line loops, conditional unwinding and error environments remain in Rust.
 use super::{
-    execution::{ExecutionHost, reovim_do_one_cmd},
+    execution::reovim_do_one_cmd,
     lines::{
         Cookie, Getter, StoredLine, reovim_cmd_getline_cookie, reovim_cmd_getline_equal,
         reovim_cmd_store_line,
@@ -25,7 +25,6 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 #[repr(C)]
 pub struct CommandlineHost {
-    pub execution: *const ExecutionHost,
     pub cleanup: *const CleanupHost,
     pub source_getter: *const c_void,
     pub loop_getter: Option<Getter>,
@@ -80,8 +79,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let exec = &*h.execution;
-        let parser = &*exec.parser;
+        let parser = &super::ex_docmd_retired::reovim_command_parser_host;
         let n = &*parser.normal;
         let life = &*n.exceptions;
         let ex = &*life.primitive();
@@ -121,8 +119,10 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let real_cookie = reovim_cmd_getline_cookie(raw, cookie, n.lines);
         let equal = |wanted| reovim_cmd_getline_equal(raw, cookie, wanted, n.lines);
         let mut is_function = equal(n.function_getter);
-        if is_function && *exec.nesting == super::ex_docmd_retired::func_level(real_cookie) {
-            *exec.nesting += 1;
+        if is_function
+            && *super::execution::nesting() == super::ex_docmd_retired::func_level(real_cookie)
+        {
+            *super::execution::nesting() += 1;
         }
         if is_function {
             name = super::ex_docmd_retired::func_name(real_cookie);
@@ -292,14 +292,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 );
             }
             *h.recursive += 1;
-            next = reovim_do_one_cmd(
-                &mut copy,
-                flags,
-                &mut stack,
-                command_getter,
-                command_cookie,
-                h.execution,
-            );
+            next = reovim_do_one_cmd(&mut copy, flags, &mut stack, command_getter, command_cookie);
             *h.recursive -= 1;
             if command_cookie == (&mut loop_cookie as *mut Cookie).cast() {
                 current_line = loop_cookie.current;
@@ -397,7 +390,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if ((*ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown())
                 && stack.try_level == 0)
                 || (*ex.errors() != 0
-                    && (stack.try_level == 0 || *exec.syntax_error)
+                    && (stack.try_level == 0 || *super::execution::syntax_error())
                     && used_getter
                     && equal(ex_getter))
                 || (next.is_null() && stack.index < 0 && flags & 4 == 0)
@@ -406,7 +399,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             }
         }
         reovim_xfree(copy.cast(), lh.allocation);
-        *exec.syntax_error = false;
+        *super::execution::syntax_error() = false;
         clear_lines(&mut lines, lh);
         if stack.index >= 0 {
             if !*ex.interrupted()
@@ -466,19 +459,21 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             *ex.rethrow() = true;
         }
         if (equal(h.source_getter)
-            && *exec.nesting > crate::runtime::lines::reovim_source_level(real_cookie))
+            && *super::execution::nesting()
+                > crate::runtime::lines::reovim_source_level(real_cookie))
             || (equal(n.function_getter)
-                && *exec.nesting > super::ex_docmd_retired::func_level(real_cookie) + 1)
+                && *super::execution::nesting()
+                    > super::ex_docmd_retired::func_level(real_cookie) + 1)
         {
             if !*ex.thrown() {
                 *n.check_stack = true;
             }
         } else {
             if equal(n.function_getter) {
-                *exec.nesting -= 1;
+                *super::execution::nesting() -= 1;
             }
             if (equal(h.source_getter) || equal(n.function_getter))
-                && *exec.nesting < *h.debug_level
+                && *super::execution::nesting() < *h.debug_level
             {
                 super::ex_docmd_retired::reovim_commandline_debug(commandline_error_text(
                     if equal(h.source_getter) { 5 } else { 6 },

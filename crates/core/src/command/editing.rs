@@ -331,7 +331,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_find(e: *mut Exarg, host: *const Editi
                 (*e).arg,
                 string_len((*e).arg),
                 if (*e).addr_count > 0 { (*e).line2 } else { 1 },
-                n.filename,
             )
         } else {
             let mut file = ptr::null_mut();
@@ -571,7 +570,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg, host: *const 
                         (*e).arg,
                         string_len((*e).arg),
                         if (*e).addr_count > 0 { (*e).line2 } else { 1 },
-                        n.filename,
                     );
                 } else {
                     let mut file = ptr::null_mut();

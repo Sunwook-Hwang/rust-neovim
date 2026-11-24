@@ -1,5 +1,5 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
-use super::ranges::RangeHost;
+use super::ex_cmds_retired::substitution_native as native;
 use crate::{
     allocation::{AllocationHost, reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     garray::string_len,
@@ -23,18 +23,6 @@ pub struct Flags {
     pub do_list: bool,
     pub do_number: bool,
     pub do_ic: i32,
-}
-#[repr(C)]
-pub struct SubstitutionHost {
-    pub range: *const RangeHost,
-    pub replacement: *mut Replacement,
-    pub previous: *mut *mut u8,
-    pub global_default: *const i32,
-    pub ids: *const i32,
-    pub shell: *const *mut u8,
-    pub shell_quote: *const *mut u8,
-    pub shell_redir: *const *mut u8,
-    pub unix: bool,
 }
 unsafe fn format_percent_s(out: *mut u8, size: usize, fmt: *const u8, value: *const u8) {
     unsafe {
@@ -95,50 +83,43 @@ unsafe fn format_redir_pair(out: *mut u8, size: usize, opt: *const u8, name: *co
         *out.add(written) = 0;
     }
 }
-unsafe fn allocation(h: &SubstitutionHost) -> *const AllocationHost {
-    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
+unsafe fn allocation() -> *const AllocationHost {
+    unsafe { (*(*(*native::range()).lookup()).arguments()).allocation() }
 }
-unsafe fn id(h: &SubstitutionHost, i: usize) -> i32 {
-    unsafe { *h.ids.add(i) }
+unsafe fn id(i: usize) -> i32 {
+    unsafe { *native::ids().add(i) }
 }
 unsafe fn prefix(p: *const u8, b: &[u8]) -> bool {
     unsafe { b.iter().enumerate().all(|(i, v)| *p.add(i) == *v) }
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
-pub(crate) unsafe extern "C" fn reovim_sub_get(
-    output: *mut Replacement,
-    host: *const SubstitutionHost,
-) {
+pub(crate) unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
     unsafe {
-        *output = *(*host).replacement;
+        *output = *native::replacement();
     }
 }
 /// # Safety
 /// Transferred string is allocated; unchanged additional_data is retained without freeing.
-pub(crate) unsafe extern "C" fn reovim_sub_set(sub: Replacement, host: *const SubstitutionHost) {
+pub(crate) unsafe extern "C" fn reovim_sub_set(sub: Replacement) {
     unsafe {
-        let h = &*host;
-        reovim_xfree((*h.replacement).sub.cast(), allocation(h));
-        if sub.additional_data != (*h.replacement).additional_data {
-            reovim_xfree((*h.replacement).additional_data, allocation(h));
+        reovim_xfree((*native::replacement()).sub.cast(), allocation());
+        if sub.additional_data != (*native::replacement()).additional_data {
+            reovim_xfree((*native::replacement()).additional_data, allocation());
         }
-        *h.replacement = sub;
+        *native::replacement() = sub;
     }
 }
 /// # Safety
 /// Current replacement allocations belong to the Native allocator.
 #[allow(dead_code)]
-pub(crate) unsafe extern "C" fn reovim_sub_free(host: *const SubstitutionHost) {
+pub(crate) unsafe extern "C" fn reovim_sub_free() {
     unsafe {
-        reovim_sub_set(
-            Replacement {
-                sub: ptr::null_mut(),
-                timestamp: 0,
-                additional_data: ptr::null_mut(),
-            },
-            host,
-        );
+        reovim_sub_set(Replacement {
+            sub: ptr::null_mut(),
+            timestamp: 0,
+            additional_data: ptr::null_mut(),
+        });
     }
 }
 /// # Safety
@@ -147,13 +128,11 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
     start: *mut *mut u8,
     capacity: *mut i32,
     mut needed: i32,
-    host: *const SubstitutionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         if (*start).is_null() {
             *capacity = needed + 50;
-            *start = reovim_xcalloc(1, *capacity as usize, allocation(h)).cast();
+            *start = reovim_xcalloc(1, *capacity as usize, allocation()).cast();
             **start = 0;
             *start
         } else {
@@ -163,7 +142,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
                 let previous = *capacity as usize;
                 *capacity = needed + 50;
                 let added = *capacity as usize - previous;
-                *start = reovim_xrealloc((*start).cast(), *capacity as usize, allocation(h)).cast();
+                *start = reovim_xrealloc((*start).cast(), *capacity as usize, allocation()).cast();
                 ptr::write_bytes((*start).add(previous), 0, added);
             }
             (*start).add(len)
@@ -176,14 +155,12 @@ pub(crate) unsafe extern "C" fn reovim_sub_flags(
     mut cmd: *mut u8,
     f: *mut Flags,
     pattern: *mut i32,
-    host: *const SubstitutionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         if *cmd == b'&' {
             cmd = cmd.add(1);
         } else {
-            (*f).do_all = *h.global_default != 0;
+            (*f).do_all = *native::global_default() != 0;
             (*f).do_ask = false;
             (*f).do_error = true;
             (*f).do_print = false;
@@ -198,7 +175,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_flags(
                 b'c' => (*f).do_ask = !(*f).do_ask,
                 b'n' => (*f).do_count = true,
                 b'e' => (*f).do_error = !(*f).do_error,
-                b'r' => *pattern = id(h, 0),
+                b'r' => *pattern = id(0),
                 b'p' => (*f).do_print = true,
                 b'#' => {
                     (*f).do_print = true;
@@ -222,10 +199,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_flags(
 }
 /// # Safety
 /// Delimiter follows Native ctype input requirements (unsigned byte or EOF).
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(
-    c: i32,
-    _host: *const SubstitutionHost,
-) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(c: i32) -> i32 {
     unsafe {
         use crate::ffi::libc_ext::isalpha;
         if isalpha(c) != 0 {
@@ -242,11 +216,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(
 }
 /// # Safety
 /// Replacement is writable through NUL and the composed-character service preserves Native stepping.
-pub(crate) unsafe extern "C" fn reovim_sub_skip(
-    mut p: *mut u8,
-    delimiter: i32,
-    _host: *const SubstitutionHost,
-) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) -> *mut u8 {
     unsafe {
         while *p != 0 {
             if i32::from(*p as i8) == delimiter {
@@ -267,10 +237,8 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
     mut p: *mut u8,
     subject: *mut *mut u8,
     flags: *mut i32,
-    host: *const SubstitutionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         if super::ex_cmds_retired::vim_isIDc(i32::from(*p)) {
             if !subject.is_null() {
                 *subject = p;
@@ -303,14 +271,11 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
             p = p.add(1);
             while matches!(*p, b'g' | b'j' | b'f') {
                 if !flags.is_null() {
-                    *flags |= id(
-                        h,
-                        match *p {
-                            b'g' => 1,
-                            b'j' => 2,
-                            _ => 3,
-                        },
-                    );
+                    *flags |= id(match *p {
+                        b'g' => 1,
+                        b'j' => 2,
+                        _ => 3,
+                    });
                 }
                 p = p.add(1);
             }
@@ -320,10 +285,7 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
 }
 /// # Safety
 /// Shell command is terminated and rem_backslash observes current Native option state.
-pub(crate) unsafe extern "C" fn reovim_filter_pipe(
-    cmd: *const u8,
-    _host: *const SubstitutionHost,
-) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_filter_pipe(cmd: *const u8) -> *mut u8 {
     unsafe {
         let mut quoted = false;
         let mut p = cmd;
@@ -348,7 +310,6 @@ pub(crate) unsafe extern "C" fn reovim_filter_append_redir(
     len: usize,
     opt: *const u8,
     name: *const u8,
-    _host: *const SubstitutionHost,
 ) {
     unsafe {
         let end = string_len(buf);
@@ -378,31 +339,22 @@ pub(crate) unsafe extern "C" fn reovim_filter_append_redir(
 
 pub(crate) unsafe fn append_redir(buf: *mut u8, len: usize, opt: *const u8, name: *const u8) {
     unsafe {
-        reovim_filter_append_redir(
-            buf,
-            len,
-            opt,
-            name,
-            (*(*crate::quickfix::dummy::host()).shell).substitution,
-        );
+        reovim_filter_append_redir(buf, len, opt, name);
     }
 }
 /// # Safety
 /// Previous command allocation is released without changing Native's borrowed global pointer.
 #[allow(dead_code)]
-pub(crate) unsafe extern "C" fn reovim_filter_free_previous(host: *const SubstitutionHost) {
+pub(crate) unsafe extern "C" fn reovim_filter_free_previous() {
     unsafe {
-        let h = &*host;
-        reovim_xfree((*h.previous).cast(), allocation(h));
+        reovim_xfree((*native::previous()).cast(), allocation());
     }
 }
 /// # Safety
 /// Previous command global and error service retain Native contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_filter_has_previous(
-    host: *const SubstitutionHost,
-) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_filter_has_previous() -> i32 {
     unsafe {
-        if (*(*host).previous).is_null() {
+        if (*native::previous()).is_null() {
             crate::message::emsg(c"E34: No previous command".as_ptr().cast());
             0
         } else {
@@ -417,20 +369,18 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
     input: *mut u8,
     output: *mut u8,
     do_in: bool,
-    host: *const SubstitutionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let fish = h.unix
+        let fish = cfg!(unix)
             && prefix(
-                super::ex_cmds_retired::invocation_path_tail(*h.shell, ptr::null_mut()),
+                super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut()),
                 b"fish",
             );
         let pwsh = prefix(
-            super::ex_cmds_retired::invocation_path_tail(*h.shell, ptr::null_mut()),
+            super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut()),
             b"pwsh",
         ) || prefix(
-            super::ex_cmds_retired::invocation_path_tail(*h.shell, ptr::null_mut()),
+            super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut()),
             b"powershell",
         );
         let mut len = string_len(cmd) + 1;
@@ -453,9 +403,9 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
             len += b" $input | \0".len();
         }
         if !output.is_null() {
-            len += string_len(output) + string_len(*h.shell_redir) + 2;
+            len += string_len(output) + string_len(*native::shell_redir()) + 2;
         }
-        let buf = reovim_xmalloc(len, allocation(h)).cast::<u8>();
+        let buf = reovim_xmalloc(len, allocation()).cast::<u8>();
         if pwsh {
             if !input.is_null() {
                 reovim_text_strlcpy(buf, c"& { Get-Content ".as_ptr().cast(), len - 1);
@@ -469,7 +419,7 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
             } else {
                 reovim_text_strlcpy(buf, cmd, len);
             }
-        } else if h.unix {
+        } else if cfg!(unix) {
             if !input.is_null() || !output.is_null() {
                 format_percent_s(
                     buf,
@@ -491,16 +441,16 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
         } else {
             reovim_text_strlcpy(buf, cmd, len);
             if !input.is_null() {
-                if **h.shell_quote == 0 {
-                    let pipe = reovim_filter_pipe(buf, host);
+                if **native::shell_quote() == 0 {
+                    let pipe = reovim_filter_pipe(buf);
                     if !pipe.is_null() {
                         *pipe = 0;
                     }
                 }
                 reovim_text_strlcat(buf, c" < ".as_ptr().cast(), len);
                 reovim_text_strlcat(buf, input, len);
-                if **h.shell_quote == 0 {
-                    let pipe = reovim_filter_pipe(cmd, host);
+                if **native::shell_quote() == 0 {
+                    let pipe = reovim_filter_pipe(cmd);
                     if !pipe.is_null() {
                         reovim_text_strlcat(buf, c" ".as_ptr().cast(), len - 1);
                         reovim_text_strlcat(buf, pipe, len - 1);
@@ -509,7 +459,7 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
             }
         }
         if !output.is_null() {
-            reovim_filter_append_redir(buf, len, *h.shell_redir, output, host);
+            reovim_filter_append_redir(buf, len, *native::shell_redir(), output);
         }
         buf
     }

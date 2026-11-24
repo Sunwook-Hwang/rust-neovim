@@ -34,19 +34,17 @@ use crate::command::{
     ranges::{Exarg, RangeHost},
     services::ServiceHost,
     settings::SettingHost,
-    shell_controller::{ShellControllerHost, reovim_do_bang, reovim_do_shell},
+    shell_controller::{reovim_do_bang, reovim_do_shell},
     sorting::{reovim_ex_sort, reovim_ex_uniq},
     substitution::{
-        Replacement, SubstitutionHost, reovim_filter_append_redir, reovim_filter_command,
-        reovim_sub_get, reovim_sub_set, reovim_vimgrep_pattern,
+        Replacement, reovim_filter_append_redir, reovim_filter_command, reovim_sub_get,
+        reovim_sub_set, reovim_vimgrep_pattern,
     },
     write_commands::{
         WriteHost, reovim_ex_file, reovim_ex_update, reovim_ex_wnext, reovim_ex_write,
         reovim_write_deleted, reovim_write_getfile, reovim_write_rename, reovim_write_secure,
     },
-    write_controller::{
-        WriteControllerHost, reovim_check_overwrite, reovim_do_wqall, reovim_do_write,
-    },
+    write_controller::{reovim_check_overwrite, reovim_do_wqall, reovim_do_write},
 };
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
@@ -82,7 +80,6 @@ pub(super) use crate::command::ex_docmd_retired::reovim_ex_operation_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_range_host;
 use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::command::ex_docmd_retired::reovim_ex_setting_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_filename_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_normal_command_host;
 use crate::command::help::retired::reovim_help_host;
 use crate::cursor::plines::retired::entry_getvcol as dn_getvcol;
@@ -592,24 +589,38 @@ pub(super) unsafe extern "C" fn reovim_buffer_full_name(
 // ============================================================================
 
 // SAFETY: these host tables are immutable and their pointers name process-lifetime objects.
-unsafe impl Sync for SubstitutionHost {}
 unsafe impl Sync for PrintingHost {}
 unsafe impl Sync for WriteHost {}
-unsafe impl Sync for WriteControllerHost {}
-unsafe impl Sync for ShellControllerHost {}
 unsafe impl Sync for FileEditHost {}
 
-pub static reovim_substitution_host: SubstitutionHost = SubstitutionHost {
-    range: &raw const reovim_ex_range_host,
-    replacement: &raw mut old_sub,
-    previous: &raw mut prevcmd,
-    global_default: (&raw const crate::startup::globals_retired::p_gd).cast::<i32>(),
-    ids: (&raw const reovim_substitution_ids).cast(),
-    shell: (&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
-    shell_quote: (&raw const crate::startup::globals_retired::p_shq).cast::<*mut u8>(),
-    shell_redir: (&raw const crate::startup::globals_retired::p_srr).cast::<*mut u8>(),
-    unix: cfg!(unix),
-};
+/// Former `SubstitutionHost` fields, read directly from the Native globals they named.
+pub(crate) mod substitution_native {
+    use super::*;
+    pub(crate) fn range() -> *const RangeHost {
+        &raw const reovim_ex_range_host
+    }
+    pub(crate) fn replacement() -> *mut Replacement {
+        &raw mut old_sub
+    }
+    pub(crate) fn previous() -> *mut *mut u8 {
+        &raw mut prevcmd
+    }
+    pub(crate) fn global_default() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_gd).cast::<i32>()
+    }
+    pub(crate) fn ids() -> *const i32 {
+        (&raw const reovim_substitution_ids).cast()
+    }
+    pub(crate) fn shell() -> *const *mut u8 {
+        (&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>()
+    }
+    pub(crate) fn shell_quote() -> *const *mut u8 {
+        (&raw const crate::startup::globals_retired::p_shq).cast::<*mut u8>()
+    }
+    pub(crate) fn shell_redir() -> *const *mut u8 {
+        (&raw const crate::startup::globals_retired::p_srr).cast::<*mut u8>()
+    }
+}
 
 pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
     unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
@@ -667,42 +678,85 @@ pub static reovim_write_host: WriteHost = WriteHost {
     other_file: otherfile,
 };
 
-pub static reovim_write_controller_host: WriteControllerHost = WriteControllerHost {
-    write: &raw const reovim_write_host,
-    normal: &raw const reovim_normal_command_host,
-    display: &raw const reovim_ex_display_host,
-    offsets: (&raw const reovim_write_controller_offsets).cast(),
-    ids: (&raw const reovim_write_controller_ids).cast(),
-    unix: cfg!(unix),
-    write_any: (&raw const crate::startup::globals_retired::p_wa).cast::<i32>(),
-    cpoptions: (&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
-    directory: (&raw const crate::startup::globals_retired::p_dir).cast::<*mut u8>(),
-    error_silent: (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>(),
-    path_size: MAXPATHL,
-};
+/// Former `WriteControllerHost` fields, read directly from the Native globals they named.
+pub(crate) mod write_controller_native {
+    use super::*;
+    pub(crate) fn write() -> *const WriteHost {
+        &raw const reovim_write_host
+    }
+    pub(crate) fn normal() -> *const NormalCommandHost {
+        &raw const reovim_normal_command_host
+    }
+    pub(crate) fn display() -> *const DisplayHost {
+        &raw const reovim_ex_display_host
+    }
+    pub(crate) fn offsets() -> *const usize {
+        (&raw const reovim_write_controller_offsets).cast()
+    }
+    pub(crate) fn ids() -> *const i32 {
+        (&raw const reovim_write_controller_ids).cast()
+    }
+    pub(crate) fn write_any() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_wa).cast::<i32>()
+    }
+    pub(crate) fn cpoptions() -> *const *mut u8 {
+        (&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>()
+    }
+    pub(crate) fn directory() -> *const *mut u8 {
+        (&raw const crate::startup::globals_retired::p_dir).cast::<*mut u8>()
+    }
+    pub(crate) fn error_silent() -> *const i32 {
+        (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>()
+    }
+    pub(crate) const PATH_SIZE: usize = MAXPATHL;
+}
 
-pub static reovim_shell_controller_host: ShellControllerHost = ShellControllerHost {
-    write: &raw const reovim_write_controller_host,
-    printing: &raw const reovim_printing_host,
-    substitution: &raw const reovim_substitution_host,
-    modifiers: (&raw mut crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>(),
-    offsets: (&raw const reovim_shell_controller_offsets).cast(),
-    ids: (&raw const reovim_shell_controller_ids).cast(),
-    bang_redo: (&raw mut crate::startup::globals_retired::bangredo).cast::<bool>(),
-    warning: (&raw const crate::startup::globals_retired::p_warn).cast::<i32>(),
-    autocmd_busy: (&raw const crate::startup::globals_retired::autocmd_busy).cast::<bool>(),
-    message_silent: (&raw const crate::startup::globals_retired::msg_silent).cast::<i32>(),
-    message_row: (&raw mut crate::startup::globals_retired::msg_row).cast::<i32>(),
-    message_col: (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>(),
-    did_timestamps: (&raw mut crate::startup::globals_retired::did_check_timestamps).cast::<bool>(),
-    need_timestamps: (&raw mut crate::startup::globals_retired::need_check_timestamps)
-        .cast::<bool>(),
-    temp_files: (&raw const crate::startup::globals_retired::p_stmp).cast::<i32>(),
-};
+/// Former `ShellControllerHost` fields, read directly from the Native globals they named.
+pub(crate) mod shell_native {
+    use super::*;
+    pub(crate) fn printing() -> *const PrintingHost {
+        &raw const reovim_printing_host
+    }
+    pub(crate) fn modifiers() -> *mut NativeModifiers {
+        (&raw mut crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>()
+    }
+    pub(crate) fn offsets() -> *const usize {
+        (&raw const reovim_shell_controller_offsets).cast()
+    }
+    pub(crate) fn ids() -> *const i32 {
+        (&raw const reovim_shell_controller_ids).cast()
+    }
+    pub(crate) fn bang_redo() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::bangredo).cast::<bool>()
+    }
+    pub(crate) fn warning() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_warn).cast::<i32>()
+    }
+    pub(crate) fn autocmd_busy() -> *const bool {
+        (&raw const crate::startup::globals_retired::autocmd_busy).cast::<bool>()
+    }
+    pub(crate) fn message_silent() -> *const i32 {
+        (&raw const crate::startup::globals_retired::msg_silent).cast::<i32>()
+    }
+    pub(crate) fn message_row() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::msg_row).cast::<i32>()
+    }
+    pub(crate) fn message_col() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>()
+    }
+    pub(crate) fn did_timestamps() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::did_check_timestamps).cast::<bool>()
+    }
+    pub(crate) fn need_timestamps() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_check_timestamps).cast::<bool>()
+    }
+    pub(crate) fn temp_files() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_stmp).cast::<i32>()
+    }
+}
 
 pub static reovim_file_edit_host: FileEditHost = FileEditHost {
     editing: &raw const reovim_editing_host,
-    write: &raw const reovim_write_controller_host,
     commandline: &raw const reovim_commandline_host,
     offsets: (&raw const reovim_file_edit_offsets).cast(),
     ids: (&raw const reovim_file_edit_ids).cast(),
@@ -782,22 +836,13 @@ pub unsafe extern "C-unwind" fn retired_do_bang(
     do_in: bool,
     do_out: bool,
 ) {
-    unsafe {
-        reovim_do_bang(
-            addr_count,
-            eap,
-            forceit,
-            do_in,
-            do_out,
-            &raw const reovim_shell_controller_host,
-        )
-    }
+    unsafe { reovim_do_bang(addr_count, eap, forceit, do_in, do_out) }
 }
 
 /// # Safety
 /// `cmd` is null or a NUL-terminated command string.
 pub unsafe extern "C-unwind" fn retired_do_shell(cmd: *mut u8, flags: i32) {
-    unsafe { reovim_do_shell(cmd, flags, &raw const reovim_shell_controller_host) }
+    unsafe { reovim_do_shell(cmd, flags) }
 }
 
 /// # Safety
@@ -808,7 +853,7 @@ pub unsafe extern "C" fn retired_make_filter_cmd(
     otmp: *mut u8,
     do_in: bool,
 ) -> *mut u8 {
-    unsafe { reovim_filter_command(cmd, itmp, otmp, do_in, &raw const reovim_substitution_host) }
+    unsafe { reovim_filter_command(cmd, itmp, otmp, do_in) }
 }
 
 /// # Safety
@@ -819,9 +864,7 @@ pub unsafe extern "C" fn retired_append_redir(
     opt: *const u8,
     fname: *const u8,
 ) {
-    unsafe {
-        reovim_filter_append_redir(buf, buflen, opt, fname, &raw const reovim_substitution_host)
-    }
+    unsafe { reovim_filter_append_redir(buf, buflen, opt, fname) }
 }
 
 /// # Safety
@@ -883,7 +926,7 @@ pub unsafe extern "C-unwind" fn retired_ex_write(eap: *mut Exarg) {
 /// # Safety
 /// `eap` is a live Ex command argument.
 pub unsafe extern "C-unwind" fn retired_do_write(eap: *mut Exarg) -> i32 {
-    unsafe { reovim_do_write(eap, &raw const reovim_write_controller_host) }
+    unsafe { reovim_do_write(eap) }
 }
 
 /// # Safety
@@ -895,16 +938,7 @@ pub unsafe extern "C-unwind" fn retired_check_overwrite(
     ffname: *mut u8,
     other: bool,
 ) -> i32 {
-    unsafe {
-        reovim_check_overwrite(
-            eap,
-            buf,
-            fname,
-            ffname,
-            other,
-            &raw const reovim_write_controller_host,
-        )
-    }
+    unsafe { reovim_check_overwrite(eap, buf, fname, ffname, other) }
 }
 
 /// # Safety
@@ -918,7 +952,7 @@ pub unsafe extern "C-unwind" fn retired_ex_wnext(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "do_wqall")]
 pub unsafe extern "C-unwind" fn retired_do_wqall(eap: *mut Exarg) {
-    unsafe { reovim_do_wqall(eap, &raw const reovim_write_controller_host) }
+    unsafe { reovim_do_wqall(eap) }
 }
 
 /// # Safety
@@ -1006,13 +1040,13 @@ pub unsafe extern "C-unwind" fn retired_check_secure() -> bool {
 /// # Safety
 /// `ret_sub` is a valid writable `SubReplacementString`.
 pub unsafe extern "C" fn retired_sub_get_replacement(ret_sub: *mut Replacement) {
-    unsafe { reovim_sub_get(ret_sub, &raw const reovim_substitution_host) }
+    unsafe { reovim_sub_get(ret_sub) }
 }
 
 /// # Safety
 /// `sub` follows the ownership contract of `sub_set_replacement`.
 pub unsafe extern "C" fn retired_sub_set_replacement(sub: Replacement) {
-    unsafe { reovim_sub_set(sub, &raw const reovim_substitution_host) }
+    unsafe { reovim_sub_set(sub) }
 }
 
 /// # Safety
@@ -1065,7 +1099,7 @@ pub unsafe extern "C" fn retired_skip_vimgrep_pat(
     s_out: *mut *mut u8,
     flags: *mut i32,
 ) -> *mut u8 {
-    unsafe { reovim_vimgrep_pattern(p, s_out, flags, &raw const reovim_substitution_host) }
+    unsafe { reovim_vimgrep_pattern(p, s_out, flags) }
 }
 
 /// # Safety

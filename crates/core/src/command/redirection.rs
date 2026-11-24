@@ -1,8 +1,5 @@
 //! Ex output redirection and file creation preserve Native resource ownership.
-use super::{
-    ranges::{Exarg, RangeHost},
-    services::format_single_string,
-};
+use super::{ranges::Exarg, services::format_single_string};
 use crate::{
     environment::expand::expand_env_save,
     filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
@@ -10,14 +7,18 @@ use crate::{
     text::case_compare::strcasecmp,
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct RedirectionHost {
-    pub range: *const RangeHost,
-    pub file: *mut *mut c_void,
-    pub register: *mut i32,
-    pub variable: *mut bool,
-    pub off: *mut bool,
-    pub unix: bool,
+// Redirection state lives in Native globals; these accessors keep the former Host field casts.
+fn file() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::redir_fd).cast::<*mut c_void>()
+}
+fn register() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::redir_reg).cast::<i32>()
+}
+fn variable() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redir_vname).cast::<bool>()
+}
+fn off() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redir_off).cast::<bool>()
 }
 /// # Safety
 /// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
@@ -25,11 +26,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
     name: *mut u8,
     force: i32,
     mode: *mut u8,
-    host: *const RedirectionHost,
 ) -> *mut c_void {
     unsafe {
-        let h = &*host;
-        if h.unix && os_isdir(name) {
+        if cfg!(unix) && os_isdir(name) {
             semsg_fmt(
                 c"E17: \"%s\" is a directory".as_ptr().cast(),
                 &[FormatArg::Str(name)],
@@ -55,30 +54,27 @@ pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
 }
 /// # Safety
 /// Redirection stream/variable services retain Native close and callback ordering.
-pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection(host: *const RedirectionHost) {
+pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
     unsafe {
-        let h = &*host;
-        if !(*h.file).is_null() {
-            super::ex_docmd_retired::fclose(*h.file);
-            *h.file = ptr::null_mut();
+        if !(*file()).is_null() {
+            super::ex_docmd_retired::fclose(*file());
+            *file() = ptr::null_mut();
         }
-        *h.register = 0;
-        if *h.variable {
+        *register() = 0;
+        if *variable() {
             super::ex_docmd_retired::var_redir_stop();
-            *h.variable = false;
+            *variable() = false;
         }
     }
 }
 /// # Safety
 /// Ex argument remains borrowed; globals are reread after resource and variable callbacks.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const RedirectionHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        let args = &*(*(*h.range).lookup()).arguments();
         let mut arg = (*e).arg;
         if strcasecmp(arg, c"END".as_ptr().cast()) == 0 {
-            reovim_cmd_close_redirection(host);
+            reovim_cmd_close_redirection();
         } else {
             if *arg == b'>' {
                 arg = arg.add(1);
@@ -89,20 +85,23 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                     c"w".as_ptr().cast_mut().cast()
                 };
                 arg = crate::text::reovim_text_skipwhite(arg);
-                reovim_cmd_close_redirection(host);
+                reovim_cmd_close_redirection();
                 let name = expand_env_save(arg);
                 if name.is_null() {
                     return;
                 }
-                *h.file = reovim_cmd_open_output(name, (*e).forceit, mode, host);
-                crate::allocation::reovim_xfree(name.cast(), args.allocation());
+                *file() = reovim_cmd_open_output(name, (*e).forceit, mode);
+                crate::allocation::reovim_xfree(
+                    name.cast(),
+                    &raw const crate::foundations::memory_retired::reovim_allocation_host,
+                );
             } else if *arg == b'@' {
-                reovim_cmd_close_redirection(host);
+                reovim_cmd_close_redirection();
                 arg = arg.add(1);
                 if super::ex_docmd_retired::valid_yank_reg(i32::from(*arg as i8), true)
                     && *arg != b'_'
                 {
-                    *h.register = i32::from(*arg);
+                    *register() = i32::from(*arg);
                     arg = arg.add(1);
                     if *arg == b'>' && *arg.add(1) == b'>' {
                         arg = arg.add(2);
@@ -111,9 +110,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                             arg = arg.add(1);
                         }
                         use crate::ffi::libc_ext::isupper;
-                        if *arg == 0 && isupper(*h.register) == 0 {
+                        if *arg == 0 && isupper(*register()) == 0 {
                             super::ex_docmd_retired::write_reg_contents(
-                                *h.register,
+                                *register(),
                                 c"".as_ptr().cast(),
                                 0,
                                 0,
@@ -122,14 +121,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                     }
                 }
                 if *arg != 0 {
-                    *h.register = 0;
+                    *register() = 0;
                     semsg_fmt(
                         c"E475: Invalid argument: %s".as_ptr().cast(),
                         &[FormatArg::Str((*e).arg)],
                     );
                 }
             } else if *arg == b'=' && *arg.add(1) == b'>' {
-                reovim_cmd_close_redirection(host);
+                reovim_cmd_close_redirection();
                 arg = arg.add(2);
                 let append = *arg == b'>';
                 if append {
@@ -140,7 +139,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                     append,
                 ) == 1
                 {
-                    *h.variable = true;
+                    *variable() = true;
                 }
             } else {
                 semsg_fmt(
@@ -149,20 +148,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                 );
             }
         }
-        if !(*h.file).is_null() || *h.register != 0 || *h.variable {
-            *h.off = false;
+        if !(*file()).is_null() || *register() != 0 || *variable() {
+            *off() = false;
         }
     }
 }
 /// # Safety
 /// Name is terminated; Native mkdir status and strerror are preserved verbatim.
-pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(
-    name: *const u8,
-    mode: i32,
-    host: *const RedirectionHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> i32 {
     unsafe {
-        let _h = &*host;
         let result = super::ex_docmd_retired::os_mkdir(name, mode);
         if result != 0 {
             semsg_fmt(
@@ -184,7 +178,6 @@ pub unsafe extern "C" fn reovim_cmd_dialog_message(
     output: *mut u8,
     format: *const u8,
     name: *const u8,
-    _host: *const RedirectionHost,
 ) {
     unsafe {
         format_single_string(

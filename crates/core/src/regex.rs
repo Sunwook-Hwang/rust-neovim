@@ -16,7 +16,6 @@ use core::{
 };
 pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
 
-use crate::command::ex_docmd_retired::reovim_ex_setting_host;
 use crate::cursor::retired::reovim_cursor_host;
 use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
@@ -5701,7 +5700,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_sub_error(kind: i32) {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_regex_sub_evaluate(s: *mut u8) -> *mut u8 {
-    unsafe { (reovim_ex_setting_host.evaluate)(s, true, false) }
+    unsafe { crate::command::ex_docmd_retired::setting_native::evaluate(s, true, false) }
 }
 unsafe extern "C" fn reovim_regex_rem_backslash(p: *const u8) -> bool {
     unsafe { *p == b'\\' && *p.add(1) != 0 }

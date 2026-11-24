@@ -6,7 +6,6 @@ use super::*;
 use crate::garray::GArray;
 use core::ffi::c_void;
 
-pub(super) use crate::command::ex_docmd_retired::reovim_filename_host;
 pub(super) use crate::filesystem::executable::reovim_os_can_exe as os_can_exe;
 pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 pub(super) use crate::filesystem::operations::reovim_os_realpath as os_realpath;

@@ -1,6 +1,6 @@
 //! Modifier application and builtin/user-command dispatch compose Rust parser kernels.
 use super::{
-    filename::{FilenameHost, reovim_expand_filename},
+    filename::reovim_expand_filename,
     operations::{OperationHost, cursor, reovim_ex_print},
     ranges::{
         Exarg, RangeHost, lines, reovim_cmd_correct_range, reovim_cmd_invalid_range,
@@ -35,7 +35,6 @@ pub struct NativeModifiers {
 pub struct DispatchHost {
     pub range: *const RangeHost,
     pub operations: *const OperationHost,
-    pub filename: *const FilenameHost,
     pub services: *const ServiceHost,
     pub modifiers: *mut NativeModifiers,
     pub ids: *const i32,
@@ -188,8 +187,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        if (*e).argt & id(h, 8) as u32 != 0
-            && reovim_expand_filename(e, (*e).cmdlinep, error, h.filename) == 0
+        if (*e).argt & id(h, 8) as u32 != 0 && reovim_expand_filename(e, (*e).cmdlinep, error) == 0
         {
             return 0;
         }

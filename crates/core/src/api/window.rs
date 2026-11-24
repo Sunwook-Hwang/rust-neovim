@@ -433,7 +433,7 @@ unsafe fn hide(id: i32, e: *mut Error) {
         );
         if crate::value::window::eval_retired::reovim_window_aucmd(p) {
             let editing = &*(&raw const reovim_editing_host).cast::<EditingHost>();
-            ((*(*editing.normal).filename).error)((editing.error_text)(3));
+            crate::command::ex_docmd_retired::filename_native::error((editing.error_text)(3));
         } else if t == *w.current_tab {
             window::reovim_win_close(
                 p,

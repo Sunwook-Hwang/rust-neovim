@@ -165,7 +165,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *co
                 && !(*slot::<*mut u8>(buf(h), 0, h)).is_null()
                 && !crate::filesystem::os_path_exists(*slot::<*mut u8>(buf(h), 0, h)))
         {
-            super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write);
+            super::write_controller::reovim_do_write(e);
         }
     }
 }
@@ -179,16 +179,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *con
             (*e).line2 = lines(&*h.range);
         }
         if (*e).usefilter != 0 {
-            super::shell_controller::reovim_do_bang(
-                1,
-                e,
-                false,
-                true,
-                false,
-                (*crate::quickfix::dummy::host()).shell,
-            );
+            super::shell_controller::reovim_do_bang(1, e, false, true, false);
         } else {
-            super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write);
+            super::write_controller::reovim_do_write(e);
         }
     }
 }
@@ -205,9 +198,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *con
         };
         (*e).line1 = 1;
         (*e).line2 = lines(&*h.range);
-        if super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write)
-            != 0
-        {
+        if super::write_controller::reovim_do_write(e) != 0 {
             super::ex_cmds_retired::do_argfile(e, next);
         }
     }

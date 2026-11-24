@@ -15,8 +15,7 @@ use core::{mem, ptr};
 const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 
 use super::ex_cmds_retired::{
-    reovim_dispatch_host, reovim_ex_range_host, reovim_filename_host, search_regcomp,
-    tv_get_string, vim_regfree,
+    reovim_dispatch_host, reovim_ex_range_host, search_regcomp, tv_get_string, vim_regfree,
 };
 unsafe fn global_error(kind: i32) {
     unsafe {
@@ -64,7 +63,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
     unsafe {
         let range = &reovim_ex_range_host;
         let print = &reovim_printing_host;
-        let file = &reovim_filename_host;
         if *print.busy != 0 && ((*e).line1 != 1 || (*e).line2 != lines(range)) {
             global_error(0);
             return;
@@ -87,7 +85,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
         } else if *cmd == 0 {
             global_error(2);
             return;
-        } else if reovim_sub_delimiter(i32::from(*cmd as i8), file.substitution) == 0 {
+        } else if reovim_sub_delimiter(i32::from(*cmd as i8)) == 0 {
             return;
         } else {
             let delimiter = *cmd;
@@ -183,7 +181,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
     unsafe {
         let range = &reovim_ex_range_host;
         let print = &reovim_printing_host;
-        let file = &reovim_filename_host;
         let dispatch = &reovim_dispatch_host;
         let msg_host = (*crate::host_tables::ui()).messages();
         let list = super::ex_docmd_retired::reovim_filename_oldfiles();
@@ -228,7 +225,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
             );
             crate::message::reovim_msg_starthere(msg_host);
             if number > 0 && number <= (*list).len {
-                let p = reovim_tv_list_find_str(file.values, list, number - 1);
+                let p = reovim_tv_list_find_str(
+                    crate::command::ex_docmd_retired::filename_native::values(),
+                    list,
+                    number - 1,
+                );
                 if p.is_null() {
                     return;
                 }

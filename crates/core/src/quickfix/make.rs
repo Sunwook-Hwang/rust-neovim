@@ -43,13 +43,7 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
             *retired::p_shq_ptr(),
         );
         if **retired::p_sp_ptr() != 0 {
-            substitution::reovim_filter_append_redir(
-                out,
-                len,
-                *retired::p_sp_ptr(),
-                file,
-                retired::reovim_shell_controller_host.substitution,
-            );
+            substitution::reovim_filter_append_redir(out, len, *retired::p_sp_ptr(), file);
         }
         let m = &raw const retired::reovim_message_core_host;
         if *retired::reovim_message_core_host.column() == 0 {
@@ -179,7 +173,7 @@ unsafe fn run(e: *mut Exarg) {
         }
         crate::command::ex_cmds_retired::os_remove(file);
         let cmd = full_command((*e).arg, file);
-        shell_controller::reovim_do_shell(cmd, 0, &raw const retired::reovim_shell_controller_host);
+        shell_controller::reovim_do_shell(cmd, 0);
         super::reovim_qf_increment_busy(owner);
         let format = if IDS[..2].contains(&(*e).cmdidx) {
             *retired::p_efm_ptr()
