@@ -27,7 +27,7 @@ pub mod provider;
 pub mod region_builtins;
 pub mod registers;
 pub mod remaining_builtins;
-mod retired;
+pub(crate) mod retired;
 pub mod rpc_builtins;
 pub mod screen_builtins;
 pub mod search_builtins;
@@ -1112,7 +1112,7 @@ evaluation!(eval_lit_string, reovim_eval_lit_string, (e: *const EvaluatorHost, a
             *arg = p.add(off);
             return 1;
         }
-        let string = (e.expression.string_alloc)((p.offset_from(*arg) - reduce) as usize);
+        let string = crate::value::expression::evaluator::retired::hosts::xmalloc((p.offset_from(*arg) - reduce) as usize);
         (*ret).kind = STRING;
         (*ret).data.string = string;
         if reduce == if interpolate { -1 } else { 0 } {
@@ -1932,7 +1932,7 @@ evaluation!(eval_variable, reovim_eval_variable, (e: *const EvaluatorHost, name:
         );
         if item.is_null() {
             if !ret.is_null() && verbose {
-                (e.expression.prefix_error)(
+                crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
                     c"E121: Undefined variable: %.*s".as_ptr().cast(),
                     len,
                     name,
@@ -1986,7 +1986,9 @@ unsafe fn variable_error(e: &EvaluatorFrame<'_>, message: *const u8, name: *cons
         } else if len == e.values().cstring {
             len = garray::string_len(name);
         }
-        (e.expression.prefix_error)(message, len as i32, name);
+        crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
+            message, len as i32, name,
+        );
     }
 }
 evaluation!(var_check_fixed, reovim_var_check_fixed, (e: *const EvaluatorHost, flags: i32, name: *const u8, len: usize) -> bool, {
@@ -2197,7 +2199,7 @@ evaluation!(restore_vimvar, reovim_restore_vimvar, (e: *const EvaluatorHost, ind
         let key = ptr::addr_of!((*item).key).cast::<u8>();
         let slot = lookup(e, table, key, garray::string_len(key));
         if empty_slot(e, slot) {
-            (e.expression.internal_error)(c"restore_vimvar()".as_ptr().cast());
+            crate::value::expression::evaluator::retired::hosts::internal_error(c"restore_vimvar()".as_ptr().cast());
         } else {
             (e.values().hash_remove)(table, slot);
         }
@@ -2431,7 +2433,7 @@ evaluation!(make_expanded_name, reovim_make_expanded_name, (e: *const EvaluatorH
                 .wrapping_add(garray::string_len(temp))
                 .wrapping_add(end.offset_from(expr_end) as usize)
                 .wrapping_add(1);
-            result = (e.expression.string_alloc)(capacity);
+            result = crate::value::expression::evaluator::retired::hosts::xmalloc(capacity);
             let mut dest = result;
             for part in [begin, temp, expr_end.add(1)] {
                 let len = garray::string_len(part);
@@ -2913,9 +2915,9 @@ evaluation!(f_escape, reovim_f_escape, (e: *const EvaluatorHost, args: *mut Valu
             92,
             false,
             evaluator_escape_remove,
-            e.expression.breaks,
+            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
             *e.expression.arabic != 0 && *e.expression.termbidi == 0,
-            e.expression.string_alloc,
+            crate::value::expression::evaluator::retired::hosts::xmalloc,
         );
         (*ret).kind = STRING;
     }
@@ -2954,7 +2956,7 @@ evaluation!(f_printf, reovim_f_printf, (e: *const EvaluatorHost, args: *mut Valu
         let fmt = unchecked_string(e, args, buf.as_mut_ptr());
         let len = e.format_values(ptr::null_mut(), 0, fmt, args.add(1));
         if *e.expression.did_emsg == 0 {
-            let out = (e.expression.string_alloc)(len as usize + 1);
+            let out = crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
             (*ret).data.string = out;
             e.format_values(out, len as usize + 1, fmt, args.add(1));
         }
@@ -2986,7 +2988,7 @@ evaluation!(f_submatch, reovim_f_submatch, (e: *const EvaluatorHost, args: *mut 
             return;
         }
         if !(0..10).contains(&index) {
-            (e.expression.argument_error)(
+            crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(
                 c"E935: Invalid submatch number: %d".as_ptr().cast(),
                 index,
             );
@@ -3338,7 +3340,7 @@ evaluation!(f_rand, reovim_f_rand, (e: *const EvaluatorHost, args: *mut Value, r
             let state = e.random;
             if !(*state).initialized {
                 let mut seed = 0;
-                (e.expression.init_seed)(&mut seed);
+                crate::value::expression::evaluator::retired::hosts::reovim_expression_seed(&mut seed);
                 for i in 0..4 {
                     (*state).words[i] = splitmix32(&e.expression, &mut seed);
                 }
@@ -3657,7 +3659,7 @@ unsafe fn set_scoped_variable(e: &EvaluatorFrame<'_>, scope: u8, name: *const u8
     // SAFETY: prefix buffer has space for scope, ':', the full name and NUL.
     unsafe {
         let len = garray::string_len(name);
-        let full = (e.expression.string_alloc)(len + 3);
+        let full = crate::value::expression::evaluator::retired::hosts::xmalloc(len + 3);
         *full = scope;
         *full.add(1) = b':';
         ptr::copy_nonoverlapping(name, full.add(2), len + 1);
@@ -3887,7 +3889,7 @@ evaluation!(f_json_decode, reovim_f_json_decode, (e: *const EvaluatorHost, args:
             len = garray::string_len(s);
         }
         if (e.json_decode)(text, len, ret) == 0 {
-            (e.expression.prefix_error)(
+            crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
                 c"E474: Failed to parse %.*s".as_ptr().cast(),
                 len as i32,
                 text,
@@ -3944,7 +3946,7 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args:
             (*b).array.maxlen = packer.end.offset_from(packer.start) as i32;
         } else {
             let list = list_alloc_ret(e.values(), ret, -3);
-            (e.expression.encode_write)(list.cast(), data, len);
+            crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), data, len);
             (e.values().free)(data.cast());
         }
     }
@@ -4679,7 +4681,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e: *const EvaluatorHost, arg
             (e.values().string_error)(e.invalid_argument_value, c"end_lnum".as_ptr().cast());
             return;
         }
-        end = end.min((e.expression.line_count)(buffer) as i32);
+        end = end.min(crate::value::expression::evaluator::retired::hosts::reovim_expression_line_count(buffer) as i32);
         let Ok(sub) = submatches(e, args, 4) else {
             return;
         };

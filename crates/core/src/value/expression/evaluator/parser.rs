@@ -23,13 +23,7 @@ pub struct ParserHost {
     recursion_limit: i32,
     copy_recurse: *mut i32,
     invalid_option: i32,
-    option_hidden: unsafe extern "C" fn(i32) -> bool,
     script_context: *mut ScriptContext,
-    window_context: unsafe extern "C" fn(*const c_void) -> ScriptContext,
-    window_expression: unsafe extern "C" fn(*const c_void, bool) -> *mut u8,
-    empty_object: unsafe extern "C" fn(*mut c_void),
-    list_object: unsafe extern "C" fn(*mut Value, *mut c_void),
-    string_object: unsafe extern "C" fn(*const u8, *mut c_void),
 }
 unsafe fn dict_key_error(e: &EvaluatorFrame<'_>, len: isize, key: *const u8) {
     unsafe {
@@ -61,7 +55,7 @@ fn services<'a>(e: &'a EvaluatorFrame<'_>) -> &'a ParserHost {
 }
 macro_rules! parser {
     ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments, unused_variables)]
         pub(super) unsafe fn $name($e: &EvaluatorFrame<'_>, $($arg: $ty),*) -> $ret $body
     };
 }
@@ -406,7 +400,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                         if n != 0 {
                             d = d.add(n as usize);
                             if d >= out.add(capacity as usize) {
-                                (e.expression.internal_error)(
+                                crate::value::expression::evaluator::retired::hosts::internal_error(
                                     c"eval_string() used more space than allocated"
                                         .as_ptr()
                                         .cast(),
@@ -501,7 +495,7 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
             };
             debug_assert!(value.kind != -1);
             ptr::write(ret, optval_as_tv(e, value, true));
-        } else if working && !tty && (host.option_hidden)(index) {
+        } else if working && !tty && super::retired::hosts::is_option_hidden(index) {
             result = 0;
         }
         *end = saved;
@@ -873,7 +867,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                 }
             }
             _ => {
-                (e.expression.internal_error)(c"var_item_copy(UNKNOWN)".as_ptr().cast());
+                crate::value::expression::evaluator::retired::hosts::internal_error(c"var_item_copy(UNKNOWN)".as_ptr().cast());
                 result = 0;
             }
         }
@@ -1391,7 +1385,7 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                     (*item).value.data.dict
                 };
                 if d.is_null() {
-                    (e.expression.internal_error)(c"do_unlet()".as_ptr().cast());
+                    crate::value::expression::evaluator::retired::hosts::internal_error(c"do_unlet()".as_ptr().cast());
                     return 0;
                 }
             }
@@ -1686,8 +1680,8 @@ parser!(builtin_function, (e, name: *const u8, length: i32) -> bool, {
 parser!(eval_fname_script, (e, name: *const u8) -> i32, {
     unsafe {
         if *name == b'<'
-            && ((e.expression.strnicmp)(name.add(1), c"SID>".as_ptr().cast(), 4) == 0
-                || (e.expression.strnicmp)(name.add(1), c"SNR>".as_ptr().cast(), 4) == 0)
+            && (crate::value::expression::evaluator::retired::hosts::mb_strnicmp(name.add(1), c"SID>".as_ptr().cast(), 4) == 0
+                || crate::value::expression::evaluator::retired::hosts::mb_strnicmp(name.add(1), c"SNR>".as_ptr().cast(), 4) == 0)
         {
             5
         } else if *name == b's' && *name.add(1) == b':' {
@@ -2005,10 +1999,6 @@ pub struct ConversionValue {
 #[repr(C)]
 pub struct CodecHost {
     echo_error: *mut bool,
-    msgpack_string: unsafe extern "C" fn() -> *const List,
-    json_error: unsafe extern "C" fn(i32, i32, *const u8),
-    stack: unsafe extern "C" fn(*const c_void, *mut usize) -> *const ConversionValue,
-    path: unsafe extern "C" fn(i32, i32, *const u8) -> *const u8,
     types: *const *const List,
 }
 #[inline]
@@ -2035,7 +2025,7 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
                 } else {
                     garray::string_len(old)
                 };
-                let out = (e.expression.realloc)(old.cast(), old_len + n + 1).cast::<u8>();
+                let out = crate::value::expression::evaluator::retired::hosts::xrealloc(old.cast(), old_len + n + 1).cast::<u8>();
                 (*last).value.data.string = out;
                 let tail = out.add(old_len);
                 ptr::copy_nonoverlapping(source, tail, n);
@@ -2292,7 +2282,7 @@ parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
         let tag = dict_find(e.values(), dict, c"_TYPE".as_ptr().cast(), 5);
         if tag.is_null()
             || (*tag).value.kind != LIST
-            || (*tag).value.data.list.cast_const() != (codecs(e).msgpack_string)()
+            || (*tag).value.data.list.cast_const() != encoding::retired::reovim_codec_msgpack_string()
         {
             return false;
         }
@@ -2354,11 +2344,11 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
                 8 | 9 | 10 | 12 | 13 | 34 | 92 => size += 2,
                 _ => {
                     if c > 127 && shift == 1 {
-                        (host.json_error)(0, (len - start) as i32, source.add(start));
+                        encoding::retired::reovim_codec_json_error(0, (len - start) as i32, source.add(start));
                         return 0;
                     }
                     if (0xd800..=0xdfff).contains(&c) {
-                        (host.json_error)(1, (len - start) as i32, source.add(start));
+                        encoding::retired::reovim_codec_json_error(1, (len - start) as i32, source.add(start));
                         return 0;
                     }
                     size += if c >= 32 && crate::unicode::reovim_utf_printable(c) {
@@ -2431,7 +2421,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
     unsafe {
         let host = codecs(e);
         let mut size = 0usize;
-        let entries = (host.stack)(stack, &mut size);
+        let entries = encoding::retired::reovim_codec_stack(stack, &mut size);
         let mut array = GArray {
             len: 0,
             maxlen: 0,
@@ -2460,7 +2450,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                         },
                     };
                     let key = encode_tv2string(e, &mut tv, ptr::null_mut());
-                    let path = (host.path)(0, 0, key);
+                    let path = encoding::retired::reovim_codec_path(0, 0, key);
                     (e.values().free)(key.cast());
                     path
                 }
@@ -2482,13 +2472,13 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                         || item.is_null()
                         || ((*item).value.kind != LIST && list_len((*item).value.data.list) <= 0)
                     {
-                        (host.path)(1, idx, ptr::null())
+                        encoding::retired::reovim_codec_path(1, idx, ptr::null())
                     } else {
                         let first = first((*item).value.data.list);
                         debug_assert!(!first.is_null());
                         let mut tv = ptr::read(ptr::addr_of!((*first).value));
                         let key = encode_tv2echo(e, &mut tv, ptr::null_mut());
-                        let path = (host.path)(2, idx, key);
+                        let path = encoding::retired::reovim_codec_path(2, idx, key);
                         (e.values().free)(key.cast());
                         path
                     }
@@ -2501,7 +2491,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                 4 => {
                     let args = v.data.arguments;
                     let index = args.argument.offset_from(args.argv) as i32 - 1;
-                    (host.path)(3, index, ptr::null())
+                    encoding::retired::reovim_codec_path(3, index, ptr::null())
                 }
                 _ => ptr::null(),
             };
@@ -2553,8 +2543,8 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
         let host = services(e);
         let saved = ptr::read(host.script_context);
         let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), crate::options::lookup::reovim_find_option(c"foldexpr".as_ptr().cast()), 2, lifecycle::option_host()) != 0;
-        let source = whitespace((host.window_expression)(window, false));
-        ptr::write(host.script_context, (host.window_context)(window));
+        let source = whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
+        ptr::write(host.script_context, super::retired::hosts::reovim_parser_window_context(window));
         *e.emsg_off += 1;
         if sandbox {
             *e.sandbox.cast_mut() += 1;
@@ -2602,7 +2592,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
     unsafe {
         let host = services(e);
         let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), crate::options::lookup::reovim_find_option(c"foldtext".as_ptr().cast()), 2, lifecycle::option_host()) != 0;
-        let source = (host.window_expression)(window, true);
+        let source = super::retired::hosts::reovim_parser_window_expression(window, true);
         let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
         userfunc::reovim_user_save_funccal((*e.gc).user, saved.as_mut_ptr().cast());
         if sandbox {
@@ -2618,13 +2608,19 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
             e.evaluate_context,
         ) == 0
         {
-            (host.empty_object)(output);
+            super::retired::hosts::reovim_parser_empty_object(output);
         } else {
             if (*tv.as_ptr()).kind == LIST {
-                (host.list_object)(tv.as_mut_ptr(), output);
+                crate::api::incoming::reovim_api_indirect_reovim_parser_list_object(
+                    tv.as_mut_ptr().cast(),
+                    output,
+                );
             } else {
                 let mut buf = [0u8; 65];
-                (host.string_object)(string_value(e, tv.as_ptr(), &mut buf), output);
+                crate::api::incoming::reovim_api_indirect_reovim_parser_string_object(
+                    string_value(e, tv.as_ptr(), &mut buf).cast(),
+                    output,
+                );
             }
             clear_value(e.values(), tv.as_mut_ptr());
         }
@@ -2828,19 +2824,6 @@ parser_export!(do_string_sub, reovim_do_string_sub, (source:*mut u8, length:usiz
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_parser_layout(out: *mut usize, capacity: usize) -> usize {
     const LAYOUT: &[usize] = &[
-        size_of::<ParserHost>(),
-        core::mem::align_of::<ParserHost>(),
-        offset_of!(ParserHost, recurse),
-        offset_of!(ParserHost, recursion_limit),
-        offset_of!(ParserHost, copy_recurse),
-        offset_of!(ParserHost, invalid_option),
-        offset_of!(ParserHost, option_hidden),
-        offset_of!(ParserHost, script_context),
-        offset_of!(ParserHost, window_context),
-        offset_of!(ParserHost, window_expression),
-        offset_of!(ParserHost, empty_object),
-        offset_of!(ParserHost, list_object),
-        offset_of!(ParserHost, string_object),
         size_of::<VariableHost>(),
         core::mem::align_of::<VariableHost>(),
         offset_of!(VariableHost, indices),
@@ -2856,14 +2839,6 @@ pub unsafe extern "C" fn reovim_parser_layout(out: *mut usize, capacity: usize) 
         core::mem::align_of::<UserHost>(),
         offset_of!(UserHost, arguments),
         offset_of!(UserHost, testing),
-        size_of::<CodecHost>(),
-        core::mem::align_of::<CodecHost>(),
-        offset_of!(CodecHost, echo_error),
-        offset_of!(CodecHost, msgpack_string),
-        offset_of!(CodecHost, json_error),
-        offset_of!(CodecHost, stack),
-        offset_of!(CodecHost, path),
-        offset_of!(CodecHost, types),
         size_of::<ContinuationHost>(),
         core::mem::align_of::<ContinuationHost>(),
         offset_of!(ContinuationHost, parser),
@@ -2948,7 +2923,7 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
     else if reference.kind==PARTIAL && !reference.data.pointer.is_null(){
      let partial=reference.data.pointer.cast::<Partial>();
      if (*partial).argc>0 || !(*partial).dict.is_null(){if verbose{(e.values().message)(c"E1265: Cannot use a partial here".as_ptr().cast());}result=0;}
-     else{let source=(e.expression.partial_name)(partial.cast());name=duplicate(e.values(),source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
+     else{let source=crate::value::expression::evaluator::retired::hosts::expression_partial_name(partial.cast());name=duplicate(e.values(),source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
     }else{if verbose{(e.values().string_error)(c"E1085: Not a callable type: %s".as_ptr().cast(),name);}result=0;}
     clear_value(e.values(),&mut reference);*paren=b'(';
    }

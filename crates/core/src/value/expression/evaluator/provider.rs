@@ -31,9 +31,7 @@ pub struct ProviderHost {
     pub(super) full: *const bool,
     pub(super) buffer: *const i32,
     pub(super) nesting: *mut i32,
-    deferred_safe: unsafe extern "C" fn() -> bool,
     load_plugins: *const i32,
-    diagnostic: unsafe extern "C" fn(i32, *const u8, *const u8),
 }
 macro_rules! provider {
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
@@ -67,24 +65,24 @@ provider!(eval_has_provider,reovim_provider_has,(h,feature:*const u8,throw_fast:
  unsafe{
   let bytes=std::ffi::CStr::from_ptr(feature.cast()).to_bytes();
   if !matches!(bytes,b"clipboard"|b"python3"|b"python3_compiled"|b"python3_dynamic"|b"perl"|b"ruby"|b"node"){return false;}
-  if throw_fast && !(h.deferred_safe)(){(h.diagnostic)(0,ptr::null(),ptr::null());return false;}
+  if throw_fast && !super::retired::hosts::nlua_is_deferred_safe(){super::retired::hosts::reovim_provider_diagnostic(0,ptr::null(),ptr::null());return false;}
   let mut normalized=[0u8;32];name(&mut normalized,b"",feature,b"");if let Some(i)=normalized.iter().position(|b|*b==b'_'){normalized[i]=0;}
   let mut buffer=[0u8;256];let mut tv=core::mem::MaybeUninit::<Value>::uninit();let mut len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
   if reovim_eval_variable(h.evaluator,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
    len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");((*h.evaluator).autoload)(buffer.as_ptr(),len as usize,false);
    len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
    if reovim_eval_variable(h.evaluator,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
-    name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(h.user,buffer.as_ptr()).is_null() && *h.load_plugins!=0{(h.diagnostic)(1,normalized.as_ptr(),ptr::null());}return false;
+    name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(h.user,buffer.as_ptr()).is_null() && *h.load_plugins!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
    }
   }
   let mut ok=(*tv.as_ptr()).kind==NUMBER && (*tv.as_ptr()).data.number==2;
-  if ok{name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if userfunc::reovim_user_find_func(h.user,buffer.as_ptr()).is_null(){(h.diagnostic)(2,normalized.as_ptr(),buffer.as_ptr());ok=false;}}
+  if ok{name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if userfunc::reovim_user_find_func(h.user,buffer.as_ptr()).is_null(){super::retired::hosts::reovim_provider_diagnostic(2,normalized.as_ptr(),buffer.as_ptr());ok=false;}}
   ok
  }
 });
 provider!(eval_call_provider,reovim_provider_call,(h,key:*mut u8,method:*mut u8,arguments:*mut List,discard:bool)->Value,{
  unsafe{
-  if !eval_has_provider(h,key,false){(h.diagnostic)(3,key,ptr::null());return Value{kind:NUMBER,lock:0,data:Payload{number:0}};}
+  if !eval_has_provider(h,key,false){super::retired::hosts::reovim_provider_diagnostic(3,key,ptr::null());return Value{kind:NUMBER,lock:0,data:Payload{number:0}};}
   let mut buffer=[0u8;256];let len=name(&mut buffer,b"provider#",key,b"#Call");let saved=*h.scope;
   *h.scope=CallerScope{script:*h.script,entry:*(*h.stack).data.cast::<StackEntry>().add(((*h.stack).len-1) as usize),filename:*h.filename,pattern:*h.pattern,full:*h.full,buffer:*h.buffer,call:userfunc::reovim_user_get_current_funccal(h.user).cast()};
   let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(h.user,entry.as_mut_ptr());*h.nesting+=1;
@@ -117,9 +115,7 @@ crate::foundations::layout!(
         full,
         buffer,
         nesting,
-        deferred_safe,
-        load_plugins,
-        diagnostic
+        load_plugins
     },
     StackEntry {
         line,

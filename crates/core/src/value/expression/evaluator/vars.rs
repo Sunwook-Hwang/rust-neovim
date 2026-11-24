@@ -769,7 +769,9 @@ variable!(reovim_vars_let_vars,(h,start:*mut u8,input:*mut Value,copy:i32,semico
             }
             break;
         } else if !matches!(*arg, b',' | b']') {
-            ((*(*h.evaluator).expression).internal_error)(c"ex_let_vars()".as_ptr().cast());
+            crate::value::expression::evaluator::retired::hosts::internal_error(
+                c"ex_let_vars()".as_ptr().cast(),
+            );
             return 0;
         }
     }

@@ -1,4 +1,5 @@
 //! Prompt submission prepares buffer state before entering reentrant callbacks.
+use super::retired::hosts;
 use super::*;
 #[repr(C)]
 pub struct PromptHost {
@@ -6,13 +7,7 @@ pub struct PromptHost {
     buffer: *mut *mut u8,
     window: *mut *mut u8,
     offsets: [usize; 7],
-    is_prompt: unsafe extern "C" fn(*mut c_void) -> bool,
-    line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    append: unsafe extern "C" fn(i32, *mut u8, i32, bool) -> i32,
-    appended: unsafe extern "C" fn(i32, i32),
-    clear_undo: unsafe extern "C" fn(*mut c_void),
     lookup: *const buffer_builtins::BufferBuiltinHost,
-    text: unsafe extern "C" fn(*mut c_void) -> *const u8,
 }
 const LINES: usize = 0;
 const START_LINE: usize = 1;
@@ -38,8 +33,8 @@ macro_rules! prompt {
 }
 prompt!(prompt_get_input,reovim_prompt_input,(h,b:*mut u8)->*mut u8,{
  unsafe{
-  if !(h.is_prompt)(b.cast()){return ptr::null_mut();}
-  let first=*field::<i32>(h,b,START_LINE);let last=*field::<i32>(h,b,LINES);let mut text=(h.line)(b.cast(),first);
+  if !hosts::bt_prompt(b.cast()){return ptr::null_mut();}
+  let first=*field::<i32>(h,b,START_LINE);let last=*field::<i32>(h,b,LINES);let mut text=crate::storage::memline::native::ml_get_buf(b.cast(),first);
   let column=*field::<i32>(h,b,START_COLUMN);
   let mut used=garray::string_len(text);
   if used as i32>=column{
@@ -55,7 +50,7 @@ prompt!(prompt_get_input,reovim_prompt_input,(h,b:*mut u8)->*mut u8,{
   // ml_get_buf storage is consumed within each iteration. Native allocation
   // services retain ownership; no line pointer survives the next line lookup.
   for line in first+1..=last{
-   let text=(h.line)(b.cast(),line);
+   let text=crate::storage::memline::native::ml_get_buf(b.cast(),line);
    let length=garray::string_len(text);
    let required=used+length+2;
    if required>capacity{
@@ -72,7 +67,7 @@ prompt!(prompt_get_input,reovim_prompt_input,(h,b:*mut u8)->*mut u8,{
 prompt!(prompt_invoke_callback,reovim_prompt_submit,(h)->(),{
  unsafe{
   let line=*field::<i32>(h,*h.buffer,LINES);let input=prompt_get_input(h,*h.buffer);if input.is_null(){return;}
-  (h.append)(line,c"".as_ptr().cast_mut().cast(),0,false);(h.appended)(line,1);
+  crate::storage::memline::native::ml_append(line,c"".as_ptr().cast_mut().cast(),0,false);crate::storage::change::retired::appended_lines_mark(line,1);
   let cursor=field::<i32>(h,*h.window,CURSOR);*cursor=line+1;*cursor.add(1)=0;
   *field::<i32>(h,*h.buffer,START_LINE)=line+1;
   let cb=field::<Callback>(h,*h.buffer,CALLBACK);
@@ -81,7 +76,7 @@ prompt!(prompt_invoke_callback,reovim_prompt_submit,(h)->(),{
    let mut argv=[Value{kind:STRING,lock:0,data:Payload{string:input}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=core::mem::MaybeUninit::<Value>::uninit();
    reovim_callback_call(h.evaluator,cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());(values(h).clear)(&mut argv[0]);(values(h).clear)(ret.as_mut_ptr());
   }
-  (h.clear_undo)((*h.buffer).cast());*field::<i32>(h,*h.buffer,START_LINE)= *field::<i32>(h,*h.buffer,LINES);*field::<bool>(h,*h.buffer,APPEND_LINE)=true;
+  crate::storage::undo::retired::entry_u_clearallandblockfree((*h.buffer).cast());*field::<i32>(h,*h.buffer,START_LINE)= *field::<i32>(h,*h.buffer,LINES);*field::<bool>(h,*h.buffer,APPEND_LINE)=true;
  }
 });
 prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,(h)->bool,{
@@ -98,19 +93,13 @@ crate::foundations::layout!(
         buffer,
         window,
         offsets,
-        is_prompt,
-        line,
-        append,
-        appended,
-        clear_undo,
-        lookup,
-        text
+        lookup
     }
 );
 
 prompt!(f_prompt_getprompt,reovim_f_prompt_getprompt,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(h.lookup,args);if b.is_null() || !(h.is_prompt)(b){return;}let text=(h.text)(b);let size=garray::string_len(text)+1;let copy=(v.malloc)(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
+ unsafe{let v=values(h);(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(h.lookup,args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::input::edit::retired::entry_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=(v.malloc)(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
 });
 prompt!(f_prompt_getinput,reovim_f_prompt_getinput,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(h.lookup,args);if b.is_null() || !(h.is_prompt)(b){return;}(*ret).data.string=prompt_get_input(h,b.cast());}
+ unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(h.lookup,args);if b.is_null() || !hosts::bt_prompt(b){return;}(*ret).data.string=prompt_get_input(h,b.cast());}
 });

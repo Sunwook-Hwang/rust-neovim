@@ -5,7 +5,7 @@
 //! name. Every entry point forwards to the same Rust kernel the C wrapper called, with the same
 //! host table. Checked by `tests/eval_retired_eval_verify.py`.
 #![allow(non_upper_case_globals, non_snake_case)]
-pub(super) mod hosts;
+pub(crate) mod hosts;
 use crate::value::Value;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::ffi::c_void;
@@ -71,7 +71,7 @@ pub unsafe extern "C-unwind" fn eval_foldtext(wp: *mut c_void) -> crate::decorat
 }
 
 /// `static void timer_close_cb(TimeWatcher *tw, void *data)` (named by the timer host).
-unsafe extern "C" fn timer_close_cb(watcher: *mut c_void, data: *mut c_void) {
+pub(crate) unsafe extern "C" fn timer_close_cb(watcher: *mut c_void, data: *mut c_void) {
     unsafe {
         crate::value::expression::evaluator::timer::reovim_timer_closed(
             host!(reovim_timer_host),

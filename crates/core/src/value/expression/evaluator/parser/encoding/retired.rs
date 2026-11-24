@@ -55,10 +55,10 @@ unsafe fn walk(
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
-unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
+pub(crate) unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
     unsafe { eval_msgpack_type_lists[MP_STRING] }
 }
-unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, text: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, text: *const u8) {
     unsafe {
         let fmt = if kind == 0 {
             c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
@@ -81,7 +81,7 @@ struct ConversionStack {
     capacity: usize,
     items: *const ConversionValue,
 }
-unsafe extern "C" fn reovim_codec_stack(
+pub(crate) unsafe extern "C" fn reovim_codec_stack(
     stack: *const c_void,
     size: *mut usize,
 ) -> *const ConversionValue {
@@ -91,7 +91,11 @@ unsafe extern "C" fn reovim_codec_stack(
         (*stack).items
     }
 }
-unsafe extern "C" fn reovim_codec_path(kind: i32, index: i32, key: *const u8) -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_codec_path(
+    kind: i32,
+    index: i32,
+    key: *const u8,
+) -> *const u8 {
     use crate::message::{FormatArg, format_to_buf};
     unsafe {
         let buffer = (&raw mut IObuff).cast::<u8>();
@@ -149,10 +153,6 @@ unsafe impl Sync for CodecHost {}
 #[unsafe(no_mangle)]
 pub static reovim_codec_host: CodecHost = CodecHost {
     echo_error: &raw mut did_echo_string_emsg,
-    msgpack_string: reovim_codec_msgpack_string,
-    json_error: reovim_codec_json_error,
-    stack: reovim_codec_stack,
-    path: reovim_codec_path,
     types: (&raw const eval_msgpack_type_lists).cast(),
 };
 

@@ -130,8 +130,8 @@ cursor!(get_col,reovim_get_col,(h,args:*mut Value,ret:*mut Value,charcol:bool)->
   let e=(*h.evaluator).expression;let v=values(h);if crate::value::expression::reovim_tv_check_for_string_or_list_arg(e,args,0)==0 || ((*args.add(1)).kind!=UNKNOWN && crate::value::expression::reovim_tv_check_for_number_arg(e,args,1)==0){return;}
   let mut window=*h.current;if (*args.add(1)).kind!=UNKNOWN{let mut tab=ptr::null_mut();window=(h.id_window)(crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32,&mut tab);if window.is_null() || tab.is_null(){return;}h.check_cursor(window.cast());}
   let buffer=*window.add((*h.position).offsets[0]).cast::<*mut u8>();let mut col=0;let mut number=*buffer.add(h.buffer_number).cast::<i32>();let fp=position::reovim_var2fpos(h.position,args,false,&mut number,charcol,window);
-  if !fp.is_null() && number==*buffer.add(h.buffer_number).cast::<i32>(){if (*fp).column==i32::MAX{if (*fp).line<=*buffer.add((*h.position).offsets[4]).cast::<i32>(){col=((*h.position).line_length)(buffer.cast(),(*fp).line)+1;}else{col=i32::MAX;}}
-   else{col=(*fp).column+1;if (h.virtual_active)(window) && fp==field::<Position>(h,window,0){let cursor=field::<Position>(h,window,0);let text=((*h.position).line)(buffer.cast(),(*cursor).line).offset((*cursor).column as isize);if (*cursor).added >= h.chartab_size(window,text,*field::<i32>(h,window,3)-(*cursor).added)&& *text!=0{let length=(h.character_len)(text);if *text.offset(length as isize)==0{col+=length;}}}}
+  if !fp.is_null() && number==*buffer.add(h.buffer_number).cast::<i32>(){if (*fp).column==i32::MAX{if (*fp).line<=*buffer.add((*h.position).offsets[4]).cast::<i32>(){col=crate::storage::memline::native::ml_get_buf_len(buffer.cast(),(*fp).line)+1;}else{col=i32::MAX;}}
+   else{col=(*fp).column+1;if (h.virtual_active)(window) && fp==field::<Position>(h,window,0){let cursor=field::<Position>(h,window,0);let text=crate::storage::memline::native::ml_get_buf(buffer.cast(),(*cursor).line).offset((*cursor).column as isize);if (*cursor).added >= h.chartab_size(window,text,*field::<i32>(h,window,3)-(*cursor).added)&& *text!=0{let length=(h.character_len)(text);if *text.offset(length as isize)==0{col+=length;}}}}
   }(*ret).data.number=i64::from(col);
  }
 });
@@ -156,7 +156,7 @@ cursor!(f_col,reovim_f_col,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{get_co
 
 unsafe fn blank_line(h: &CursorHost, line: i32) -> bool {
     unsafe {
-        let mut p = ((*h.position).line)(*h.current_buffer, line);
+        let mut p = crate::storage::memline::native::ml_get_buf(*h.current_buffer, line);
         while matches!(*p, b' ' | b'\t') {
             p = p.add(1);
         }

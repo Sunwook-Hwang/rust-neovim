@@ -23,7 +23,7 @@ pub struct NativeVec<T> {
     items: *mut T,
 }
 impl<T: Copy> NativeVec<T> {
-    unsafe fn push(&mut self, h: &DecodeHost, item: T) {
+    unsafe fn push(&mut self, _h: &DecodeHost, item: T) {
         unsafe {
             if self.size == self.capacity {
                 self.capacity = if self.capacity == 0 {
@@ -32,7 +32,7 @@ impl<T: Copy> NativeVec<T> {
                     self.capacity * 2
                 };
                 self.items =
-                    (h.realloc)(self.items.cast(), self.capacity * core::mem::size_of::<T>())
+                    retired::xrealloc(self.items.cast(), self.capacity * core::mem::size_of::<T>())
                         .cast();
             }
             self.items.add(self.size).write(item);
@@ -233,9 +233,9 @@ pub unsafe extern "C" fn reovim_decode_positive(
     }
 }
 crate::foundations::layout!(reovim_json_layout,JsonValue{special,comma,colon,value},Container{index,special,start,value},NativeVec<JsonValue>{size,capacity,items},NativeVec<Container>{size,capacity,items});
-unsafe fn error_slice(h: &DecodeHost, format: *const u8, start: *const u8, end: *const u8) {
+unsafe fn error_slice(_h: &DecodeHost, format: *const u8, start: *const u8, end: *const u8) {
     unsafe {
-        (h.sized_error)(format, end.offset_from(start) as i32, start);
+        retired::reovim_json_sized_error(format, end.offset_from(start) as i32, start);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -329,7 +329,13 @@ unsafe fn parse_number(
                     ptr::addr_of_mut!(value.data.float),
                 );
                 if consumed != expected {
-                    (h.conversion_error)(true, expected as i32, start, consumed, expected);
+                    retired::reovim_json_conversion_error(
+                        true,
+                        expected as i32,
+                        start,
+                        consumed,
+                        expected,
+                    );
                 }
                 value.kind = FLOAT;
             } else {
@@ -346,7 +352,7 @@ unsafe fn parse_number(
                     ptr::null_mut(),
                 );
                 if consumed != expected as i32 {
-                    (h.conversion_error)(
+                    retired::reovim_json_conversion_error(
                         false,
                         expected as i32,
                         start,

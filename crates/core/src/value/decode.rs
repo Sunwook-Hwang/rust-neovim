@@ -10,10 +10,7 @@ pub struct DecodeHost {
     pub(crate) values: *const ValueHost,
     pub(crate) types: *const *const List,
     expression: *const expression::ExpressionHost,
-    realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    sized_error: unsafe extern "C" fn(*const u8, i32, *const u8),
     evaluator: *const expression::evaluator::EvaluatorHost,
-    conversion_error: unsafe extern "C" fn(bool, i32, *const u8, usize, usize),
 }
 /// # Safety
 /// Output, input value and msgpack type data follow Native decoder ownership.
@@ -128,10 +125,7 @@ crate::foundations::layout!(
         values,
         types,
         expression,
-        realloc,
-        sized_error,
-        evaluator,
-        conversion_error
+        evaluator
     }
 );
 

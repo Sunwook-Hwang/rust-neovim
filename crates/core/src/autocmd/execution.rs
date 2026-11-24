@@ -236,7 +236,9 @@ unsafe fn callback(h: &ExecutionHost, ac: &CallbackSnapshot, apc: *const ActiveC
                 data: Payload { number: 0 },
             };
             let mut ret = args;
-            ((*registry(h).expression).callback_call)(&mut cb, 0, &mut args, &mut ret);
+            crate::value::expression::evaluator::retired::hosts::expression_callback_call(
+                &mut cb, 0, &mut args, &mut ret,
+            );
             false
         }
     }

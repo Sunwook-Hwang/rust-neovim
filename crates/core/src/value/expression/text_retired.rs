@@ -16,19 +16,19 @@ unsafe extern "C" {
     #[cfg(windows)]
     static p_ssl: i32;
 
-    fn skip_to_option_part(p: *const u8) -> *const u8;
-    fn mb_tolower(c: i32) -> i32;
-    fn mb_toupper(c: i32) -> i32;
-    fn mb_islower(c: i32) -> bool;
-    fn mb_isupper(c: i32) -> bool;
-    fn utf_char2cells(c: i32) -> i32;
-    fn utf_ptr2cells(p: *const u8) -> i32;
-    fn path_has_wildcard(p: *const u8) -> bool;
-    fn isspace(c: i32) -> i32;
-    fn tv_get_bool_chk(value: *const Value, error: *mut bool) -> i64;
-    fn tv_get_string(value: *const Value) -> *const u8;
-    fn tv_get_string_chk(value: *const Value) -> *const u8;
-    fn encode_tv2echo(value: *mut Value, len: *mut usize) -> *mut u8;
+    pub(super) fn skip_to_option_part(p: *const u8) -> *const u8;
+    pub(super) fn mb_tolower(c: i32) -> i32;
+    pub(super) fn mb_toupper(c: i32) -> i32;
+    pub(super) fn mb_islower(c: i32) -> bool;
+    pub(super) fn mb_isupper(c: i32) -> bool;
+    pub(super) fn utf_char2cells(c: i32) -> i32;
+    pub(super) fn utf_ptr2cells(p: *const u8) -> i32;
+    pub(super) fn path_has_wildcard(p: *const u8) -> bool;
+    pub(super) fn isspace(c: i32) -> i32;
+    pub(super) fn tv_get_bool_chk(value: *const Value, error: *mut bool) -> i64;
+    pub(super) fn tv_get_string(value: *const Value) -> *const u8;
+    pub(super) fn tv_get_string_chk(value: *const Value) -> *const u8;
+    pub(super) fn encode_tv2echo(value: *mut Value, len: *mut usize) -> *mut u8;
     fn csh_like_shell() -> i32;
     fn fish_like_shell() -> bool;
     fn find_cmdline_var(src: *const u8, usedlen: *mut usize) -> isize;
@@ -101,7 +101,7 @@ unsafe fn option_string(opt_idx: i32) -> *const u8 {
     }
 }
 
-unsafe extern "C" fn text_option(kind: i32) -> *const u8 {
+pub(super) unsafe extern "C" fn text_option(kind: i32) -> *const u8 {
     unsafe {
         match kind {
             0 => option_string(K_OPT_ISIDENT),
@@ -111,23 +111,23 @@ unsafe extern "C" fn text_option(kind: i32) -> *const u8 {
     }
 }
 
-unsafe extern "C" fn text_uhex() -> bool {
+pub(super) unsafe extern "C" fn text_uhex() -> bool {
     unsafe { (dy_flags & K_OPT_DY_FLAG_UHEX) != 0 }
 }
 
-unsafe extern "C" fn text_buffer_table(buffer: *mut c_void) -> *mut u64 {
+pub(super) unsafe extern "C" fn text_buffer_table(buffer: *mut c_void) -> *mut u64 {
     unsafe { buffer.cast::<u8>().add(BUF_B_CHARTAB).cast::<u64>() }
 }
 
-unsafe extern "C" fn text_buffer_keyword(buffer: *mut c_void) -> *const u8 {
+pub(super) unsafe extern "C" fn text_buffer_keyword(buffer: *mut c_void) -> *const u8 {
     unsafe { *(buffer.cast::<u8>().add(BUF_B_P_ISK).cast::<*const u8>()) }
 }
 
-unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
     unsafe { *(buffer.cast::<u8>().add(BUF_B_P_LISP).cast::<i32>()) != 0 }
 }
 
-unsafe extern "C" fn text_errno() -> *mut i32 {
+pub(super) unsafe extern "C" fn text_errno() -> *mut i32 {
     #[cfg(target_os = "macos")]
     {
         unsafe { __error() }
@@ -142,7 +142,7 @@ unsafe extern "C" fn text_errno() -> *mut i32 {
     }
 }
 
-unsafe extern "C" fn text_shell_kind(kind: i32) -> bool {
+pub(super) unsafe extern "C" fn text_shell_kind(kind: i32) -> bool {
     unsafe {
         if kind == 0 {
             csh_like_shell() != 0
@@ -152,15 +152,20 @@ unsafe extern "C" fn text_shell_kind(kind: i32) -> bool {
     }
 }
 
-unsafe extern "C" fn text_cmdline_var(p: *const u8, len: *mut usize) -> i32 {
+pub(super) unsafe extern "C" fn text_cmdline_var(p: *const u8, len: *mut usize) -> i32 {
     unsafe { find_cmdline_var(p, len) as i32 }
 }
 
-unsafe extern "C" fn text_gettext(message: *const u8) -> *mut u8 {
+pub(super) unsafe extern "C" fn text_gettext(message: *const u8) -> *mut u8 {
     unsafe { crate::os_shell::reovim_text_gettext(message).cast_mut() }
 }
 
-unsafe extern "C" fn text_format_error(kind: i32, arg: i32, one: *const u8, two: *const u8) {
+pub(super) unsafe extern "C" fn text_format_error(
+    kind: i32,
+    arg: i32,
+    one: *const u8,
+    two: *const u8,
+) {
     unsafe {
         let gt =
             |s: &'static core::ffi::CStr| crate::os_shell::reovim_text_gettext(s.as_ptr().cast());
@@ -212,7 +217,7 @@ unsafe extern "C" fn text_format_error(kind: i32, arg: i32, one: *const u8, two:
     }
 }
 
-unsafe extern "C" fn text_windows_quote() -> bool {
+pub(super) unsafe extern "C" fn text_windows_quote() -> bool {
     #[cfg(windows)]
     {
         unsafe { p_ssl == 0 }
@@ -232,38 +237,9 @@ pub static reovim_text_host: TextHost = TextHost {
     expression: &raw const reovim_expression_host,
     chartab: (&raw mut G_CHARTAB).cast(),
     initialized: &raw mut CHARTAB_INITIALIZED,
-    options: text_option,
-    uhex: text_uhex,
-    buffer_table: text_buffer_table,
-    buffer_keyword: text_buffer_keyword,
-    buffer_lisp: text_buffer_lisp,
-    lower: mb_tolower,
-    upper: mb_toupper,
-    islower: mb_islower,
-    isupper: mb_isupper,
-    option_part: skip_to_option_part,
-    printable: entry_vim_isprintc,
-    char_cells: utf_char2cells,
-    pointer_cells: utf_ptr2cells,
-    word: entry_vim_iswordc_buf,
-    wildcard: path_has_wildcard,
-    translate: entry_transchar_buf,
-    nonprint: entry_transchar_nonprint,
     translate_buf: (&raw mut TRANSCHAR_CHARBUF).cast(),
-    error_number: text_errno,
     range_error: ERANGE_VAL,
-    isspace,
-    boolean: tv_get_bool_chk,
-    string: tv_get_string,
-    string_checked: tv_get_string_chk,
-    echo: encode_tv2echo,
-    shell_kind: text_shell_kind,
-    cmdline_var: text_cmdline_var,
-    format_type: crate::format::reovim_text_format_type,
     type_names: (&raw const TYPE_NAMES).cast(),
-    translate_message: text_gettext,
-    format_error: text_format_error,
-    windows_shell_quote: text_windows_quote,
     filename_backslash: cfg!(windows),
 };
 

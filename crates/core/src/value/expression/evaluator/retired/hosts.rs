@@ -84,68 +84,72 @@ unsafe extern "C" {
 
     // Functions the tables only name (C, libc, libutf8proc or Rust exports); only their
     // addresses are taken, so the signatures are not restated.
-    fn internal_error();
-    fn xrealloc();
-    fn xmalloc();
-    fn utf8proc_grapheme_break_stateful();
-    fn reovim_chartab();
-    fn utf_head_off();
-    fn encode_list_write();
-    fn mb_strnicmp();
-    fn strncasecmp();
-    fn reovim_expression_seed();
-    fn api_new_luaref();
-    fn nlua_funcref_str();
-    fn encode_tv2echo();
-    fn do_cmdline_cmd();
-    fn is_option_hidden();
-    fn get_vimvar_dict();
-    fn set_var_const();
-    fn abort();
-    fn reovim_gc_script_count();
-    fn reovim_gc_script_table();
-    fn reovim_gc_global_table();
-    fn reovim_gc_vim_table();
-    fn set_ref_in_opfunc();
-    fn set_ref_in_findfunc();
-    fn get_pressedreturn();
-    fn set_pressedreturn();
-    fn bt_prompt();
-    fn buflist_findnr();
-    fn shell_build_argv();
-    fn shell_free_argv();
-    fn reovim_channel_reader_free_native();
-    fn shell_argv_to_str();
-    fn os_system();
-    fn nlua_is_deferred_safe();
-
-    // Functions the `iteration.rs` / `message.rs` kernels call directly (they were the
-    // `reovim_iteration_host` / `reovim_message_host` callbacks).
+    pub(crate) fn internal_error(where_str: *const u8);
+    pub(crate) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    pub(crate) fn xmalloc(size: usize) -> *mut u8;
+    pub(crate) fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
+    pub(crate) fn reovim_chartab() -> *const u8;
+    pub(crate) fn utf_head_off(base: *const u8, p: *const u8) -> i32;
+    pub(crate) fn encode_list_write(list: *mut c_void, buf: *const u8, len: usize);
+    pub(crate) fn mb_strnicmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
+    pub(crate) fn strncasecmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
+    pub(crate) fn reovim_expression_seed(seed: *mut u32);
+    pub(crate) fn api_new_luaref(original_ref: i32) -> i32;
+    pub(crate) fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8;
+    pub(crate) fn encode_tv2echo(tv: *mut crate::value::Value, len: *mut usize) -> *mut u8;
+    pub(crate) fn do_cmdline_cmd(cmd: *const u8) -> i32;
+    pub(crate) fn is_option_hidden(index: i32) -> bool;
+    pub(crate) fn get_vimvar_dict() -> *mut crate::value::Dict;
+    pub(crate) fn set_var_const(
+        name: *const u8,
+        len: usize,
+        tv: *mut crate::value::Value,
+        copy: bool,
+        is_const: bool,
+    );
     pub(crate) fn ex_let_vars(
         arg: *mut u8,
-        value: *mut crate::value::Value,
+        tv: *mut crate::value::Value,
         copy: i32,
         semicolon: i32,
-        count: i32,
+        var_count: i32,
         flags: i32,
-        operator: *mut u8,
+        op: *mut u8,
     ) -> i32;
-    pub(crate) fn utf_composinglike(
-        previous: *const u8,
-        current: *const u8,
-        state: *mut i32,
-    ) -> bool;
+    pub(crate) fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool;
+    pub(crate) fn abort() -> !;
+    pub(crate) fn reovim_gc_script_count() -> i32;
+    pub(crate) fn reovim_gc_script_table(id: i32) -> *mut crate::value::HashTable;
+    pub(crate) fn reovim_gc_global_table() -> *mut crate::value::HashTable;
+    pub(crate) fn reovim_gc_vim_table() -> *mut crate::value::HashTable;
+    pub(crate) fn set_ref_in_opfunc(copy_id: i32) -> bool;
+    pub(crate) fn set_ref_in_findfunc(copy_id: i32) -> bool;
+    pub(crate) fn get_pressedreturn() -> bool;
+    pub(crate) fn set_pressedreturn(val: bool);
+    pub(crate) fn bt_prompt(buf: *mut c_void) -> bool;
+    pub(crate) fn buflist_findnr(number: i32) -> *mut c_void;
+    pub(crate) fn shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8;
+    pub(crate) fn shell_free_argv(argv: *mut *mut u8);
+    pub(crate) fn reovim_channel_reader_free_native(
+        reader: *mut crate::value::expression::evaluator::CallbackReader,
+    );
+    pub(crate) fn shell_argv_to_str(argv: *mut *mut u8) -> *mut u8;
+    pub(crate) fn os_system(
+        argv: *mut *mut u8,
+        input: *const u8,
+        len: usize,
+        output: *mut *mut u8,
+        nread: *mut usize,
+    ) -> i32;
+    pub(crate) fn nlua_is_deferred_safe() -> bool;
     pub(crate) fn msg_ext_set_append(append: bool);
     pub(crate) fn msg_ext_set_kind(kind: *const u8);
     pub(crate) fn msg_start();
     pub(crate) fn msg_sb_eol();
-    pub(crate) fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
+    pub(crate) fn msg_puts_hl(text: *const u8, hl_id: i32, history: bool);
     pub(crate) fn msg_clr_eos();
-    pub(crate) fn msg(text: *const u8, highlight: i32) -> bool;
-    pub(crate) fn get_scriptname(
-        context: crate::value::expression::evaluator::parser::ScriptContext,
-        free: *mut bool,
-    ) -> *mut u8;
+    pub(crate) fn msg(text: *const u8, hl_id: i32) -> bool;
+    pub(crate) fn get_scriptname(context: super::ScriptContext, should_free: *mut bool) -> *mut u8;
     pub(crate) fn verbose_enter();
     pub(crate) fn verbose_leave();
     pub(crate) fn msg_outnum(number: i32);
@@ -257,23 +261,29 @@ unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
 }
 
 // --- reovim_expression_host -------------------------------------------------------------
-unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8, n: i32) {
+pub(crate) unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8, n: i32) {
     unsafe {
         semsg(fmt, n);
     }
 }
-unsafe extern "C" fn reovim_expression_prefix_error(fmt: *const u8, n: i32, s: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
+    fmt: *const u8,
+    n: i32,
+    s: *const u8,
+) {
     unsafe {
         semsg(fmt, n, s);
     }
 }
-unsafe extern "C" fn reovim_expression_line_count(buf: *const c_void) -> i64 {
+pub(crate) unsafe extern "C" fn reovim_expression_line_count(buf: *const c_void) -> i64 {
     unsafe { i64::from(read::<i32>(buf, B_ML_LINE_COUNT)) }
 }
-unsafe extern "C" fn reovim_expression_line_position(tv: *const c_void) -> i64 {
+pub(crate) unsafe extern "C" fn reovim_expression_line_position(
+    tv: *const crate::value::Value,
+) -> i64 {
     let mut fnum = 0i32;
     unsafe {
-        let p = super::var2fpos(tv, true, (&raw mut fnum).cast(), false, curwin);
+        let p = super::var2fpos(tv.cast(), true, (&raw mut fnum).cast(), false, curwin);
         if p.is_null() {
             i64::MIN
         } else {
@@ -281,7 +291,7 @@ unsafe extern "C" fn reovim_expression_line_position(tv: *const c_void) -> i64 {
         }
     }
 }
-unsafe extern "C" fn reovim_expression_callback_format(
+pub(crate) unsafe extern "C" fn reovim_expression_callback_format(
     buf: *mut u8,
     n: usize,
     fmt: *const u8,
@@ -291,20 +301,30 @@ unsafe extern "C" fn reovim_expression_callback_format(
         snprintf(buf, n, fmt, name);
     }
 }
-unsafe extern "C" fn reovim_expression_fixed_check(flags: u8, name: *const u8, n: usize) -> bool {
+pub(crate) unsafe extern "C" fn reovim_expression_fixed_check(
+    flags: u8,
+    name: *const u8,
+    n: usize,
+) -> bool {
     unsafe { var_check_fixed(i32::from(flags), name, n) }
 }
 fn vv_key_or_val(which: i32) -> i32 {
     if which == 0 { VV_KEY } else { VV_VAL }
 }
-unsafe extern "C" fn reovim_expression_get_var(which: i32) -> *mut c_void {
-    unsafe { get_vim_var_tv(vv_key_or_val(which)) }
+pub(crate) unsafe extern "C" fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
+    unsafe { get_vim_var_tv(vv_key_or_val(which)).cast() }
 }
-unsafe extern "C" fn reovim_expression_prepare_var(which: i32, saved: *mut c_void) {
-    unsafe { prepare_vimvar(vv_key_or_val(which), saved) }
+pub(crate) unsafe extern "C" fn reovim_expression_prepare_var(
+    which: i32,
+    saved: *mut crate::value::Value,
+) {
+    unsafe { prepare_vimvar(vv_key_or_val(which), saved.cast()) }
 }
-unsafe extern "C" fn reovim_expression_restore_var(which: i32, saved: *mut c_void) {
-    unsafe { restore_vimvar(vv_key_or_val(which), saved) }
+pub(crate) unsafe extern "C" fn reovim_expression_restore_var(
+    which: i32,
+    saved: *mut crate::value::Value,
+) {
+    unsafe { restore_vimvar(vv_key_or_val(which), saved.cast()) }
 }
 
 /// `static inline void reovim_header_float_error(void)` (typval.h).
@@ -317,97 +337,65 @@ unsafe extern "C" fn reovim_header_float_error() {
     }
 }
 /// `static inline bool tv_get_float_chk(const typval_T *tv, float_T *ret_f)` (typval.h).
-unsafe extern "C" fn tv_get_float_chk(tv: *const crate::value::Value, ret: *mut f64) -> bool {
+pub(crate) unsafe extern "C" fn tv_get_float_chk(
+    tv: *const crate::value::Value,
+    ret: *mut f64,
+) -> bool {
     unsafe {
         crate::value::headers::reovim_header_checked_float(tv, ret, reovim_header_float_error)
     }
+}
+pub(crate) unsafe fn expression_callback_call(
+    cb: *mut crate::value::Callback,
+    argc: i32,
+    argv: *mut crate::value::Value,
+    ret: *mut crate::value::Value,
+) -> bool {
+    unsafe { super::callback_call(cb.cast(), argc, argv.cast(), ret.cast()) }
+}
+pub(crate) unsafe fn expression_evaluate(
+    expr: *const crate::value::Value,
+    want_func: bool,
+    argv: *mut crate::value::Value,
+    argc: i32,
+    ret: *mut crate::value::Value,
+) -> i32 {
+    unsafe { super::eval_expr_typval(expr.cast(), want_func, argv.cast(), argc, ret.cast()) }
+}
+pub(crate) unsafe fn expression_partial_name(p: *const c_void) -> *const u8 {
+    unsafe { super::partial_name(p.cast_mut()).cast() }
 }
 
 #[repr(C)]
 pub struct ExpressionTable {
     value: P,
-    argument_error: P,
-    prefix_error: P,
-    float_check: P,
-    internal_error: P,
-    realloc: P,
-    string_alloc: P,
-    breaks: P,
     arabic: P,
     termbidi: P,
-    chartab: P,
-    head_off: P,
-    line_count: P,
-    line_position: P,
     did_emsg: P,
-    copy_id: P,
-    encode_write: P,
-    strnicmp: P,
-    prefix_compare: P,
-    init_seed: P,
-    lua_copy: P,
-    lua_string: P,
-    callback_format: P,
-    callback_call: P,
-    encode_echo: P,
-    fixed_check: P,
-    get_var: P,
-    prepare_var: P,
-    restore_var: P,
-    evaluate: P,
-    do_cmdline: P,
     called_emsg: P,
-    partial_name: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_expression_host: Shared<ExpressionTable> = Shared(ExpressionTable {
     value: &raw const reovim_value_host as P,
-    argument_error: reovim_expression_argument_error as P,
-    prefix_error: reovim_expression_prefix_error as P,
-    float_check: tv_get_float_chk as P,
-    internal_error: internal_error as P,
-    realloc: xrealloc as P,
-    // `xmalloc(n)` behind a C one-liner.
-    string_alloc: xmalloc as P,
-    breaks: utf8proc_grapheme_break_stateful as P,
     arabic: &raw const p_arshape as P,
     termbidi: &raw const p_tbidi as P,
-    chartab: reovim_chartab as P,
-    head_off: utf_head_off as P,
-    line_count: reovim_expression_line_count as P,
-    line_position: reovim_expression_line_position as P,
     did_emsg: &raw const did_emsg as P,
-    copy_id: super::get_copyID as P,
-    encode_write: encode_list_write as P,
-    strnicmp: mb_strnicmp as P,
-    // `STRNICMP(a, b, n)`, which is `strncasecmp` (HAVE_STRNCASECMP), behind a C one-liner.
-    prefix_compare: strncasecmp as P,
-    init_seed: reovim_expression_seed as P,
-    lua_copy: api_new_luaref as P,
-    // `nlua_funcref_str(ref, arena)` behind a C one-liner.
-    lua_string: nlua_funcref_str as P,
-    callback_format: reovim_expression_callback_format as P,
-    callback_call: super::callback_call as P,
-    encode_echo: encode_tv2echo as P,
-    fixed_check: reovim_expression_fixed_check as P,
-    get_var: reovim_expression_get_var as P,
-    prepare_var: reovim_expression_prepare_var as P,
-    restore_var: reovim_expression_restore_var as P,
-    evaluate: super::eval_expr_typval as P,
-    do_cmdline: do_cmdline_cmd as P,
     called_emsg: &raw const called_emsg as P,
-    // `partial_name((partial_T *)p)` behind a C one-liner.
-    partial_name: super::partial_name as P,
 });
 
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
-unsafe extern "C" fn reovim_parser_window_context(window: *const c_void) -> super::ScriptContext {
+pub(crate) unsafe extern "C" fn reovim_parser_window_context(
+    window: *const c_void,
+) -> super::ScriptContext {
     unsafe { read(window, W_FOLDEXPR_CONTEXT) }
 }
-unsafe extern "C" fn reovim_parser_window_expression(window: *const c_void, text: bool) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
+    window: *const c_void,
+    text: bool,
+) -> *mut u8 {
     unsafe { read(window, if text { W_P_FDT } else { W_P_FDE }) }
 }
-unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
     // `*(Object *)out = STRING_OBJ(NULL_STRING);`
     unsafe {
         let object = out.cast::<crate::decoration::ApiObject>();
@@ -422,13 +410,7 @@ pub struct ParserTable {
     recursion_limit: i32,
     copy_recurse: P,
     invalid_option: i32,
-    option_hidden: P,
     script_context: P,
-    window_context: P,
-    window_expression: P,
-    empty_object: P,
-    list_object: P,
-    string_object: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_parser_host: Shared<ParserTable> = Shared(ParserTable {
@@ -438,14 +420,7 @@ pub static reovim_parser_host: Shared<ParserTable> = Shared(ParserTable {
     copy_recurse: &raw const reovim_parser_copy_recurse as P,
     // kOptInvalid
     invalid_option: -1,
-    // `is_option_hidden((OptIndex)index)` behind a C one-liner.
-    option_hidden: is_option_hidden as P,
     script_context: &raw const current_sctx as P,
-    window_context: reovim_parser_window_context as P,
-    window_expression: reovim_parser_window_expression as P,
-    empty_object: reovim_parser_empty_object as P,
-    list_object: crate::api::incoming::reovim_api_indirect_reovim_parser_list_object as P,
-    string_object: crate::api::incoming::reovim_api_indirect_reovim_parser_string_object as P,
 });
 
 #[unsafe(no_mangle)]
@@ -457,7 +432,7 @@ pub static reovim_continuation_host: Shared<[P; 4]> = Shared([
 ]);
 
 // --- reovim_lvalue_host -----------------------------------------------------------------
-unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const u8, length: i32) {
+pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const u8, length: i32) {
     unsafe {
         match code {
             0 => _ = semsg(&raw const e_illvar, name),
@@ -500,7 +475,7 @@ unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const u8, length
         }
     }
 }
-unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
+pub(crate) unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
     unsafe {
         semsg(&raw const e_invalid_value_for_blob_nr, value);
     }
@@ -510,21 +485,13 @@ unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
 pub struct LValueTable {
     evaluator: P,
     user: P,
-    vim_dictionary: P,
-    diagnostic: P,
     severe: P,
-    set_constant: P,
-    invalid_blob: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_lvalue_host: Shared<LValueTable> = Shared(LValueTable {
     evaluator: &raw const reovim_evaluator_host as P,
     user: &raw const reovim_user_function_host as P,
-    vim_dictionary: get_vimvar_dict as P,
-    diagnostic: reovim_lvalue_diagnostic as P,
     severe: &raw const emsg_severe as P,
-    set_constant: set_var_const as P,
-    invalid_blob: reovim_lvalue_invalid_blob as P,
 });
 
 // --- reovim_iteration_host --------------------------------------------------------------
@@ -551,26 +518,25 @@ pub static reovim_iteration_host: Shared<IterationTable> = Shared(IterationTable
 
 // --- reovim_gc_host / reovim_gc_root_host -----------------------------------------------
 #[unsafe(no_mangle)]
-pub static reovim_gc_host: Shared<[P; 4]> = Shared([
+pub static reovim_gc_host: Shared<[P; 3]> = Shared([
     &raw const reovim_evaluator_host as P,
     &raw const reovim_user_function_host as P,
-    abort as P,
     &raw const reovim_gc_root_host as P,
 ]);
 
-unsafe extern "C" fn reovim_gc_autocmd_count() -> i32 {
+pub(crate) unsafe extern "C" fn reovim_gc_autocmd_count() -> i32 {
     // AUCMD_WIN_COUNT: `(int)aucmd_win_vec.size`
     unsafe { aucmd_win_vec.size as i32 }
 }
-unsafe extern "C" fn reovim_gc_autocmd_window(index: i32) -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
     // `aucmd_win[index].auc_win`
-    unsafe { (*aucmd_win_vec.items.add(index as usize)).window }
+    unsafe { (*aucmd_win_vec.items.add(index as usize)).window.cast() }
 }
 #[repr(C, align(8))]
 struct YankReg([u8; YANKREG_SIZE]);
 #[repr(C, align(8))]
 struct XfMark([u8; XFMARK_SIZE]);
-unsafe extern "C" fn reovim_gc_register_next(cursor: *const c_void) -> *const c_void {
+pub(crate) unsafe extern "C" fn reovim_gc_register_next(cursor: *const c_void) -> *const c_void {
     let mut reg = core::mem::MaybeUninit::<YankReg>::uninit();
     let mut name = 0u8;
     let mut unnamed = false;
@@ -583,12 +549,12 @@ unsafe extern "C" fn reovim_gc_register_next(cursor: *const c_void) -> *const c_
         )
     }
 }
-unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *const c_void {
+pub(crate) unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *const c_void {
     let mut mark = core::mem::MaybeUninit::<XfMark>::uninit();
     let mut name = 0u8;
     unsafe { mark_global_iter(cursor, &raw mut name, mark.as_mut_ptr().cast()) }
 }
-unsafe extern "C" fn reovim_gc_aborted() {
+pub(crate) unsafe extern "C" fn reovim_gc_aborted() {
     unsafe {
         verb_msg(
             c"Not enough memory to set references, garbage collection aborted!"
@@ -604,11 +570,6 @@ pub struct GcRootTable {
     want: P,
     may: P,
     at_exit: P,
-    copy_id: P,
-    script_count: P,
-    script_table: P,
-    globals: P,
-    vimvars: P,
     buffers: P,
     tabs: P,
     current_tab: P,
@@ -616,18 +577,11 @@ pub struct GcRootTable {
     buffer_offsets: [usize; 11],
     tab_offsets: [usize; 3],
     window_offsets: [usize; 2],
-    autocmd_count: P,
-    autocmd_window: P,
-    special: [P; 5],
-    completions: P,
-    registers: P,
-    marks: P,
     channels: P,
     timers: P,
     channel_offsets: [usize; 3],
     timer_offset: usize,
     verbose: P,
-    aborted_message: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_gc_root_host: Shared<GcRootTable> = Shared(GcRootTable {
@@ -635,11 +589,6 @@ pub static reovim_gc_root_host: Shared<GcRootTable> = Shared(GcRootTable {
     want: &raw const want_garbage_collect as P,
     may: &raw const may_garbage_collect as P,
     at_exit: &raw const garbage_collect_at_exit as P,
-    copy_id: super::get_copyID as P,
-    script_count: reovim_gc_script_count as P,
-    script_table: reovim_gc_script_table as P,
-    globals: reovim_gc_global_table as P,
-    vimvars: reovim_gc_vim_table as P,
     buffers: &raw const firstbuf as P,
     tabs: &raw const first_tabpage as P,
     current_tab: &raw const curtab as P,
@@ -653,18 +602,6 @@ pub static reovim_gc_root_host: Shared<GcRootTable> = Shared(GcRootTable {
     tab_offsets: [8, 40, 192],
     // offsetof(win_T, w_next), w_winvar + di_tv
     window_offsets: [112, 4128],
-    autocmd_count: reovim_gc_autocmd_count as P,
-    autocmd_window: reovim_gc_autocmd_window as P,
-    special: [
-        crate::input::complete::retired::set_ref_in_insexpand_funcs as P,
-        set_ref_in_opfunc as P,
-        crate::tag::retired::set_ref_in_tagfunc as P,
-        set_ref_in_findfunc as P,
-        crate::quickfix::retired::set_ref_in_quickfix as P,
-    ],
-    completions: crate::input::complete::retired::set_ref_in_cpt_callbacks as P,
-    registers: reovim_gc_register_next as P,
-    marks: reovim_gc_mark_next as P,
     channels: &raw const channels as P,
     timers: &raw const timers as P,
     // offsetof(Channel, on_data), on_stderr, on_exit
@@ -672,16 +609,15 @@ pub static reovim_gc_root_host: Shared<GcRootTable> = Shared(GcRootTable {
     // offsetof(timer_T, callback)
     timer_offset: 224,
     verbose: &raw const p_verbose as P,
-    aborted_message: reovim_gc_aborted as P,
 });
 
 // --- reovim_timer_host ------------------------------------------------------------------
-unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, data: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, data: *mut c_void) {
     unsafe {
         crate::event::watchers::entry_time_watcher_init((&raw mut main_loop).cast(), watcher, data)
     }
 }
-unsafe extern "C" fn reovim_timer_new_queue() -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_timer_new_queue() -> *mut c_void {
     // `multiqueue_new_child(main_loop.events)`
     unsafe {
         let events = crate::event::runtime::native_host().loop_events;
@@ -691,6 +627,9 @@ unsafe extern "C" fn reovim_timer_new_queue() -> *mut c_void {
         ))
         .cast()
     }
+}
+pub(crate) unsafe extern "C" fn reovim_timer_due_cb(watcher: *mut c_void, data: *mut c_void) {
+    unsafe { super::timer_due_cb(watcher, data) }
 }
 
 #[repr(C)]
@@ -704,17 +643,6 @@ pub struct TimerTable {
     did_emsg: P,
     called_emsg: P,
     thrown: P,
-    pressed: P,
-    set_pressed: P,
-    discard_exception: P,
-    initialize: P,
-    new_queue: P,
-    free_queue: P,
-    start: P,
-    stop: P,
-    close: P,
-    due: P,
-    closed: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_timer_host: Shared<TimerTable> = Shared(TimerTable {
@@ -731,18 +659,6 @@ pub static reovim_timer_host: Shared<TimerTable> = Shared(TimerTable {
     did_emsg: &raw const did_emsg as P,
     called_emsg: &raw const called_emsg as P,
     thrown: &raw const did_throw as P,
-    pressed: get_pressedreturn as P,
-    set_pressed: set_pressedreturn as P,
-    discard_exception: crate::ex_eval::retired::c_discard_current_exception as P,
-    initialize: reovim_timer_initialize as P,
-    new_queue: reovim_timer_new_queue as P,
-    // `multiqueue_free(queue)`, `time_watcher_start/stop/close(...)` behind C one-liners.
-    free_queue: crate::event::multiqueue::entry_multiqueue_free as P,
-    start: crate::event::watchers::entry_time_watcher_start as P,
-    stop: crate::event::watchers::entry_time_watcher_stop as P,
-    close: crate::event::watchers::entry_time_watcher_close as P,
-    due: super::timer_due_cb as P,
-    closed: super::timer_close_cb as P,
 });
 
 // --- reovim_prompt_host -----------------------------------------------------------------
@@ -752,13 +668,7 @@ pub struct PromptTable {
     buffer: P,
     window: P,
     offsets: [usize; 7],
-    is_prompt: P,
-    line: P,
-    append: P,
-    appended: P,
-    clear_undo: P,
     lookup: P,
-    text: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_prompt_host: Shared<PromptTable> = Shared(PromptTable {
@@ -769,27 +679,19 @@ pub static reovim_prompt_host: Shared<PromptTable> = Shared(PromptTable {
     // b_prompt_callback, b_prompt_interrupt, b_prompt_append_new_line; offsetof(win_T,
     // w_cursor.lnum)
     offsets: [B_ML_LINE_COUNT, 11224, 11228, 11184, 11200, 11216, W_CURSOR],
-    // `bt_prompt`, `ml_get_buf`, `u_clearallandblockfree`, `buf_prompt_text` behind C
-    // one-liners.
-    is_prompt: bt_prompt as P,
-    line: crate::storage::memline::native::ml_get_buf as P,
-    append: crate::storage::memline::native::ml_append as P,
-    appended: crate::storage::change::retired::appended_lines_mark as P,
-    clear_undo: crate::storage::undo::retired::entry_u_clearallandblockfree as P,
     lookup: &raw const reovim_buffer_builtin_host as P,
-    text: crate::input::edit::retired::entry_buf_prompt_text as P,
 });
 
 // --- reovim_system_host -----------------------------------------------------------------
-unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 {
     unsafe { read(buffer, B_ML_LINE_COUNT) }
 }
-unsafe extern "C" fn reovim_system_missing_buffer(number: i64) {
+pub(crate) unsafe extern "C" fn reovim_system_missing_buffer(number: i64) {
     unsafe {
         semsg(&raw const e_nobufnr, number);
     }
 }
-unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
     unsafe {
         match code {
             0 => _ = semsg(&raw const e_invarg2, text),
@@ -809,7 +711,7 @@ unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
         }
     }
 }
-unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
     unsafe {
         verbose_enter_scroll();
         smsg(0, c"Executing command: \"%s\"".as_ptr().cast(), text);
@@ -817,13 +719,13 @@ unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
         verbose_leave_scroll();
     }
 }
-unsafe extern "C" fn reovim_system_shell_error(status: i64) {
+pub(crate) unsafe extern "C" fn reovim_system_shell_error(status: i64) {
     unsafe { set_vim_var_nr(VV_SHELL_ERROR, status) }
 }
 
 /// `static inline bool proc_is_stopped(Proc *proc)` (event/proc.h):
 /// `proc->status >= 0 || proc->stopped_time != 0`.
-unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
     unsafe {
         let h = crate::event::proc_host::native_host();
         read::<i32>(process, h.status) >= 0 || read::<u64>(process, h.stopped_time) != 0
@@ -833,69 +735,38 @@ unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
 #[repr(C)]
 pub struct SystemTable {
     evaluator: P,
-    find_buffer: P,
-    lines: P,
-    line: P,
-    missing_buffer: P,
-    shell_argv: P,
-    free_argv: P,
-    executable: P,
-    diagnostic: P,
     profiling: P,
     profile_yes: i32,
     verbose: P,
-    describe: P,
-    verbose_message: P,
-    profile_enter: P,
-    profile_exit: P,
-    execute: P,
-    shell_error: P,
     crnl: bool,
-    reader_free: P,
     channels: P,
     channel_type: usize,
     channel_process: usize,
     process_type: i32,
-    process_stopped: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_system_host: Shared<SystemTable> = Shared(SystemTable {
     evaluator: &raw const reovim_evaluator_host as P,
-    // `buflist_findnr(number)` behind a C one-liner.
-    find_buffer: buflist_findnr as P,
-    lines: reovim_system_lines as P,
-    // `ml_get_buf(buffer, line)` behind a C one-liner.
-    line: crate::storage::memline::native::ml_get_buf as P,
-    missing_buffer: reovim_system_missing_buffer as P,
-    shell_argv: shell_build_argv as P,
-    free_argv: shell_free_argv as P,
-    executable: crate::filesystem::executable::reovim_os_can_exe as P,
-    diagnostic: reovim_system_diagnostic as P,
     profiling: &raw const do_profiling as P,
     // PROF_YES
     profile_yes: 1,
     verbose: &raw const p_verbose as P,
-    describe: shell_argv_to_str as P,
-    verbose_message: reovim_system_verbose_message as P,
-    profile_enter: crate::profile_retired::prof_child_enter as P,
-    profile_exit: crate::profile_retired::prof_child_exit as P,
-    execute: os_system as P,
-    shell_error: reovim_system_shell_error as P,
     // USE_CRNL is defined only for MS-Windows.
     crnl: cfg!(windows),
-    reader_free: reovim_channel_reader_free_native as P,
     channels: &raw const channels as P,
     // offsetof(Channel, streamtype), offsetof(Channel, stream.proc)
     channel_type: 24,
     channel_process: 32,
     // kChannelStreamProc
     process_type: 0,
-    // `proc_is_stopped(process)` (a header inline) behind a C one-liner.
-    process_stopped: proc_is_stopped as P,
 });
 
 // --- reovim_provider_host ---------------------------------------------------------------
-unsafe extern "C" fn reovim_provider_diagnostic(code: i32, name: *const u8, function: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
+    code: i32,
+    name: *const u8,
+    function: *const u8,
+) {
     unsafe {
         match code {
             0 => {
@@ -948,9 +819,7 @@ pub struct ProviderTable {
     full: P,
     buffer: P,
     nesting: P,
-    deferred_safe: P,
     load_plugins: P,
-    diagnostic: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_provider_host: Shared<ProviderTable> = Shared(ProviderTable {
@@ -964,9 +833,7 @@ pub static reovim_provider_host: Shared<ProviderTable> = Shared(ProviderTable {
     full: &raw const autocmd_fname_full as P,
     buffer: &raw const autocmd_bufnr as P,
     nesting: &raw const provider_call_nesting as P,
-    deferred_safe: nlua_is_deferred_safe as P,
     load_plugins: &raw const p_lpl as P,
-    diagnostic: reovim_provider_diagnostic as P,
 });
 
 // --- reovim_lifecycle_host --------------------------------------------------------------
@@ -987,12 +854,12 @@ pub static reovim_lifecycle_host: Shared<LifecycleTable> = Shared(LifecycleTable
 });
 
 // --- reovim_position_host ---------------------------------------------------------------
-unsafe extern "C" fn reovim_position_mark(
+pub(crate) unsafe extern "C" fn reovim_position_mark(
     buffer: *mut c_void,
     window: *mut c_void,
     name: i32,
-) -> *const c_void {
-    unsafe { mark_get(buffer, window, ptr::null_mut(), K_MARK_ALL, name) }
+) -> *const u8 {
+    unsafe { mark_get(buffer, window, ptr::null_mut(), K_MARK_ALL, name).cast() }
 }
 
 #[repr(C)]
@@ -1004,9 +871,6 @@ pub struct PositionTable {
     visual: P,
     offsets: [usize; 5],
     mark_number: usize,
-    line: P,
-    line_length: P,
-    mark: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_position_host: Shared<PositionTable> = Shared(PositionTable {
@@ -1020,10 +884,6 @@ pub static reovim_position_host: Shared<PositionTable> = Shared(PositionTable {
     offsets: [8, W_CURSOR, 364, 608, B_ML_LINE_COUNT],
     // offsetof(fmark_T, fnum)
     mark_number: 12,
-    // `ml_get_buf`, `ml_get_buf_len` behind C one-liners.
-    line: crate::storage::memline::native::ml_get_buf as P,
-    line_length: crate::storage::memline::native::ml_get_buf_len as P,
-    mark: reovim_position_mark as P,
 });
 
 // --- reovim_expression_completion_host --------------------------------------------------

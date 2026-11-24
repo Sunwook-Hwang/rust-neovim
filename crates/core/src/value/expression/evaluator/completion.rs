@@ -51,7 +51,13 @@ pub unsafe extern "C" fn reovim_expression_context(
                     if p == arg {
                         break;
                     }
-                    p = p.sub(((*(*h.evaluator).expression).head_off)(arg, p.sub(1)) as usize + 1);
+                    p = p.sub(
+                        crate::value::expression::evaluator::retired::hosts::utf_head_off(
+                            arg,
+                            p.sub(1),
+                        ) as usize
+                            + 1,
+                    );
                     if matches!(*p, b' ' | b'\t') {
                         break;
                     }

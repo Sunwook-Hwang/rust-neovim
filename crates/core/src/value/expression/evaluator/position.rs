@@ -9,18 +9,15 @@ pub struct PositionHost {
     visual: *const Position,
     pub(super) offsets: [usize; 5],
     mark_number: usize,
-    pub(super) line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    pub(super) line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    mark: unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> *const u8,
 }
 unsafe fn characters(h: &PositionHost, buffer: *mut u8, line: i32) -> i32 {
     unsafe {
         let e = &*(*h.evaluator).expression;
         crate::text_unicode::reovim_text_clusters(
-            (h.line)(buffer.cast(), line),
+            crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
             0,
             false,
-            e.breaks,
+            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
             *e.arabic != 0 && *e.termbidi == 0,
         )
     }
@@ -58,7 +55,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
             let length = if charcol {
                 characters(h, buffer, (*pos).line)
             } else {
-                (h.line_length)(buffer.cast(), (*pos).line)
+                crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line)
             };
             let item = crate::value::reovim_tv_list_find(v, list, 1);
             if !item.is_null()
@@ -99,7 +96,8 @@ pub unsafe extern "C" fn reovim_var2fpos(
             );
         } else if *name == b'\'' {
             let markname = i32::from(*name.add(1));
-            let mark = (h.mark)(buffer.cast(), window.cast(), markname);
+            let mark =
+                super::retired::hosts::reovim_position_mark(buffer.cast(), window.cast(), markname);
             if mark.is_null() || (*mark.cast::<Position>()).line <= 0 {
                 return ptr::null_mut();
             }
@@ -142,7 +140,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
                 (*pos).column = if charcol {
                     characters(h, buffer, (*cursor).line)
                 } else {
-                    (h.line_length)(buffer.cast(), (*cursor).line)
+                    crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*cursor).line)
                 };
             }
             return pos;
@@ -159,10 +157,7 @@ crate::foundations::layout!(
         visual_active,
         visual,
         offsets,
-        mark_number,
-        line,
-        line_length,
-        mark
+        mark_number
     }
 );
 

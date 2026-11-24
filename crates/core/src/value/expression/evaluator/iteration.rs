@@ -1,5 +1,4 @@
 //! For-loop state owns its container and advances list watches before assignment.
-use super::retired::hosts;
 use super::*;
 use crate::value::Watch;
 #[repr(C)]
@@ -37,7 +36,7 @@ iteration!(eval_for_line,reovim_iteration_eval,(h,arg:*const u8,error:*mut bool,
   let expr=reovim_skip_var_list(h.evaluator,arg,ptr::addr_of_mut!((*fi).count),ptr::addr_of_mut!((*fi).semicolon),false);
   if expr.is_null(){return fi.cast();}
   let expr=crate::text::reovim_text_skipwhite(expr);
-  if *expr!=b'i' || *expr.add(1)!=b'n' || !matches!(*expr.add(2),0|b' '|b'\t'){hosts::reovim_iteration_diagnostic(0);return fi.cast();}
+  if *expr!=b'i' || *expr.add(1)!=b'n' || !matches!(*expr.add(2),0|b' '|b'\t'){super::retired::hosts::reovim_iteration_diagnostic(0);return fi.cast();}
   if skip{*h.emsg_skip+=1;}
   let expr=crate::text::reovim_text_skipwhite(expr.add(2));let mut tv=core::mem::MaybeUninit::<Value>::uninit();let tv=tv.as_mut_ptr();
   if reovim_eval0(h.evaluator,expr,tv,command,context)==1{
@@ -47,7 +46,7 @@ iteration!(eval_for_line,reovim_iteration_eval,(h,arg:*const u8,error:*mut bool,
      LIST=>{let list=(*tv).data.list;if list.is_null(){(v.clear)(tv);}else{(*fi).list=list;crate::value::reovim_tv_list_watch_add(v,list,ptr::addr_of_mut!((*fi).watch));(*fi).watch.item=(*list).first;}}
      BLOB=>{if !(*tv).data.blob.is_null(){let mut copy=core::mem::MaybeUninit::<Value>::uninit();crate::value::reovim_tv_blob_copy(v,(*tv).data.blob,copy.as_mut_ptr());(*fi).blob=(*copy.as_ptr()).data.blob;}(v.clear)(tv);}
      STRING=>{(*fi).string=(*tv).data.string;(*tv).data.string=ptr::null_mut();if (*fi).string.is_null(){(*fi).string=(v.malloc)(1).cast();*(*fi).string=0;}}
-     _=>{hosts::reovim_iteration_diagnostic(1);(v.clear)(tv);}
+     _=>{super::retired::hosts::reovim_iteration_diagnostic(1);(v.clear)(tv);}
     }
    }
   }
@@ -61,19 +60,19 @@ iteration!(next_for_item,reovim_iteration_next,(h,state:*mut c_void,arg:*mut u8)
    if (*fi).blob_index>=(*(*fi).blob).array.len{return false;}
    let mut tv=Value{kind:NUMBER,lock:2,data:Payload{number:i64::from(*(*(*fi).blob).array.data.cast::<u8>().add((*fi).blob_index as usize))}};
    (*fi).blob_index+=1;
-   return hosts::ex_let_vars(arg,&mut tv,1,(*fi).semicolon,(*fi).count,0,ptr::null_mut())==1;
+   return super::retired::hosts::ex_let_vars(arg,&mut tv,1,(*fi).semicolon,(*fi).count,0,ptr::null_mut())==1;
   }
   if !(*fi).string.is_null(){
-   let start=(*fi).string.add((*fi).byte_index as usize);let len=crate::grapheme::reovim_utfc_ptr2len(start,hosts::utf_composinglike);
+   let start=(*fi).string.add((*fi).byte_index as usize);let len=crate::grapheme::reovim_utfc_ptr2len(start,super::retired::hosts::utf_composinglike);
    if len==0{return false;}
    let bytes=(v.malloc)(len as usize+1).cast::<u8>();ptr::copy_nonoverlapping(start,bytes,len as usize);*bytes.add(len as usize)=0;
    let mut tv=Value{kind:STRING,lock:2,data:Payload{string:bytes}};(*fi).byte_index+=len;
-   let result=hosts::ex_let_vars(arg,&mut tv,1,(*fi).semicolon,(*fi).count,0,ptr::null_mut())==1;
+   let result=super::retired::hosts::ex_let_vars(arg,&mut tv,1,(*fi).semicolon,(*fi).count,0,ptr::null_mut())==1;
    (v.free)(tv.data.string.cast());return result;
   }
   let item=(*fi).watch.item;if item.is_null(){return false;}
   (*fi).watch.item=(*item).next;
-  hosts::ex_let_vars(arg,ptr::addr_of_mut!((*item).value),1,(*fi).semicolon,(*fi).count,0,ptr::null_mut())==1
+  super::retired::hosts::ex_let_vars(arg,ptr::addr_of_mut!((*item).value),1,(*fi).semicolon,(*fi).count,0,ptr::null_mut())==1
  }
 });
 iteration!(free_for_info,reovim_iteration_free,(h,state:*mut c_void)->(),{

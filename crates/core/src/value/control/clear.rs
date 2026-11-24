@@ -181,7 +181,7 @@ unsafe fn one(
                 }
             }
             UNKNOWN => {
-                ((*(*h.evaluator).expression).internal_error)(
+                crate::value::expression::evaluator::retired::hosts::internal_error(
                     c"_typval_encode_nothing_convert_one_value()"
                         .as_ptr()
                         .cast(),

@@ -16,12 +16,16 @@ unsafe extern "C" {
     static reovim_expression_host: ExpressionHost;
     static reovim_evaluator_host: EvaluatorHost;
     static eval_msgpack_type_lists: [*const List; 8];
-    fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    pub(crate) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
 }
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
-unsafe extern "C" fn reovim_json_sized_error(format: *const u8, length: i32, text: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_json_sized_error(
+    format: *const u8,
+    length: i32,
+    text: *const u8,
+) {
     unsafe {
         crate::message::semsg_fmt(
             format,
@@ -32,7 +36,7 @@ unsafe extern "C" fn reovim_json_sized_error(format: *const u8, length: i32, tex
         );
     }
 }
-unsafe extern "C" fn reovim_json_conversion_error(
+pub(crate) unsafe extern "C" fn reovim_json_conversion_error(
     floating: bool,
     length: i32,
     text: *const u8,
@@ -80,10 +84,7 @@ pub static reovim_decode_host: DecodeHost = DecodeHost {
     values: &raw const reovim_value_host,
     types: (&raw const eval_msgpack_type_lists).cast(),
     expression: &raw const reovim_expression_host,
-    realloc: xrealloc,
-    sized_error: reovim_json_sized_error,
     evaluator: &raw const reovim_evaluator_host,
-    conversion_error: reovim_json_conversion_error,
 };
 
 /// # Safety

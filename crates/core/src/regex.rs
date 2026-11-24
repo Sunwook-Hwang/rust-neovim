@@ -41,7 +41,6 @@ unsafe extern "C" {
     static reovim_cursor_host: crate::cursor::CursorHost;
     static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
     static reovim_ex_setting_host: crate::command::settings::SettingHost;
-    static reovim_expression_host: crate::value::expression::ExpressionHost;
     static reovim_mark_host: crate::value::marks::MarkHost;
     static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
     static reovim_memline_host: crate::storage::memline::Host;
@@ -5697,7 +5696,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_sub_call(
             vval.cast::<u8>()
         } else {
             *base.add(32).cast::<*mut c_void>() = vval;
-            (reovim_expression_host.partial_name)(vval)
+            crate::value::expression::evaluator::retired::hosts::expression_partial_name(vval)
         };
         reovim_evaluator_host.call_func(name, -1, ret, 1, argv, base.cast());
     }

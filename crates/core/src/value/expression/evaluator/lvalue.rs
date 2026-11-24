@@ -1,14 +1,11 @@
 //! Lvalue traversal keeps recursive parsing and container lookup in Rust.
+use super::retired::hosts;
 use super::*;
 #[repr(C)]
 pub struct LValueHost {
     evaluator: *const EvaluatorHost,
     user: *const userfunc::UserFunctionHost,
-    vim_dictionary: unsafe extern "C" fn() -> *mut Dict,
-    diagnostic: unsafe extern "C" fn(i32, *const u8, i32),
     severe: *mut bool,
-    set_constant: unsafe extern "C" fn(*const u8, usize, *mut Value, bool, bool),
-    invalid_blob: unsafe extern "C" fn(i64),
 }
 macro_rules! lvalue {
     ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
@@ -47,10 +44,10 @@ lvalue!(get_lval_dict_item,reovim_lvalue_dict_item,(h,lp:*mut LValue,name:*mut u
             if length!=-1{*key.add(length as usize)=saved;}
 if wrong{return 0;}
         }
-        if !(*lp).dict_item.is_null() && lua_value(h,ptr::addr_of!((*(*lp).dict_item).value)) && length==-1 && result.is_null(){(h.diagnostic)(12,c"v:['lua']".as_ptr().cast(),0);return 0;}
+        if !(*lp).dict_item.is_null() && lua_value(h,ptr::addr_of!((*(*lp).dict_item).value)) && length==-1 && result.is_null(){hosts::reovim_lvalue_diagnostic(12,c"v:['lua']".as_ptr().cast(),0);return 0;}
         if (*lp).dict_item.is_null(){
-            if (*lp).dict==(h.vim_dictionary)() || ptr::addr_of_mut!((*(*lp).dict).table)==userfunc::reovim_user_get_funccal_args_ht(h.user){(h.diagnostic)(0,name,0);return 0;}
-            if matches!(*p,b'['|b'.') || unlet{if flags&2==0{(h.diagnostic)(1,key,0);}return 0;}
+            if (*lp).dict==hosts::get_vimvar_dict() || ptr::addr_of_mut!((*(*lp).dict).table)==userfunc::reovim_user_get_funccal_args_ht(h.user){hosts::reovim_lvalue_diagnostic(0,name,0);return 0;}
+            if matches!(*p,b'['|b'.') || unlet{if flags&2==0{hosts::reovim_lvalue_diagnostic(1,key,0);}return 0;}
             (*lp).key=copy_key(h,key,if length==-1{garray::string_len(key)}else{length as usize});*end=p;return 2;
         }
         if flags&16==0 && (reovim_var_check_ro(h.evaluator,i32::from((*(*lp).dict_item).flags),name,p.offset_from(name) as usize) || reovim_var_check_lock(h.evaluator,i32::from((*(*lp).dict_item).flags),name,p.offset_from(name) as usize)){return 0;}
@@ -85,24 +82,24 @@ lvalue!(get_lval_subscript,reovim_lvalue_subscript,(h,lp:*mut LValue,cursor:*mut
         let mut empty=false;let mut success=false;
         'walk: {
             while *cursor==b'[' || (*cursor==b'.' && !matches!(*cursor.add(1),b'='|b'.')){
-                if *cursor==b'.' && (*(*lp).tv).kind!=DICT{if !quiet{(h.diagnostic)(2,name,0);}return ptr::null_mut();}
-                if !matches!((*(*lp).tv).kind,LIST|DICT|BLOB){if !quiet{(h.diagnostic)(3,name,0);}return ptr::null_mut();}
+                if *cursor==b'.' && (*(*lp).tv).kind!=DICT{if !quiet{hosts::reovim_lvalue_diagnostic(2,name,0);}return ptr::null_mut();}
+                if !matches!((*(*lp).tv).kind,LIST|DICT|BLOB){if !quiet{hosts::reovim_lvalue_diagnostic(3,name,0);}return ptr::null_mut();}
                 if (*(*lp).tv).kind==LIST && (*(*lp).tv).data.list.is_null(){crate::value::reovim_tv_list_alloc_ret(v,(*lp).tv,-1);}
                 else if (*(*lp).tv).kind==BLOB && (*(*lp).tv).data.blob.is_null(){crate::value::reovim_tv_blob_alloc_ret(v,(*lp).tv);}
-                if (*lp).range{if !quiet{(h.diagnostic)(4,name,0);}break 'walk;}
+                if (*lp).range{if !quiet{hosts::reovim_lvalue_diagnostic(4,name,0);}break 'walk;}
                 let mut length=-1;let mut key=ptr::null_mut();
-                if *cursor==b'.'{key=cursor.add(1);length=0;while (*key.add(length as usize)).is_ascii_alphanumeric() || *key.add(length as usize)==b'_'{length+=1;}if length==0{if !quiet{(h.diagnostic)(5,name,0);}return ptr::null_mut();}cursor=key.add(length as usize);}
+                if *cursor==b'.'{key=cursor.add(1);length=0;while (*key.add(length as usize)).is_ascii_alphanumeric() || *key.add(length as usize)==b'_'{length+=1;}if length==0{if !quiet{hosts::reovim_lvalue_diagnostic(5,name,0);}return ptr::null_mut();}cursor=key.add(length as usize);}
                 else{
                     cursor=crate::text::reovim_text_skipwhite(cursor.add(1));
                     if *cursor==b':'{empty=true;}else{empty=false;let mut context=EvalArg::parsing();context.flags=1;if reovim_eval1(h.evaluator,&mut cursor,first,&mut context)==0 || !crate::value::expression::reovim_tv_check_str(e.expression,first){break 'walk;}cursor=crate::text::reovim_text_skipwhite(cursor);}
                     if *cursor==b':'{
-                        if (*(*lp).tv).kind==DICT{if !quiet{(h.diagnostic)(6,name,0);}break 'walk;}
-                        if !result.is_null() && !(((*result).kind==LIST && !(*result).data.list.is_null()) || ((*result).kind==BLOB && !(*result).data.blob.is_null())){if !quiet{(h.diagnostic)(7,name,0);}break 'walk;}
+                        if (*(*lp).tv).kind==DICT{if !quiet{hosts::reovim_lvalue_diagnostic(6,name,0);}break 'walk;}
+                        if !result.is_null() && !(((*result).kind==LIST && !(*result).data.list.is_null()) || ((*result).kind==BLOB && !(*result).data.blob.is_null())){if !quiet{hosts::reovim_lvalue_diagnostic(7,name,0);}break 'walk;}
                         cursor=crate::text::reovim_text_skipwhite(cursor.add(1));
                         if *cursor==b']'{(*lp).empty_end=true;}else{(*lp).empty_end=false;let mut context=EvalArg::parsing();context.flags=1;if reovim_eval1(h.evaluator,&mut cursor,last,&mut context)==0 || !crate::value::expression::reovim_tv_check_str(e.expression,last){break 'walk;}}
                         (*lp).range=true;
                     }else{(*lp).range=false;}
-                    if *cursor!=b']'{if !quiet{(h.diagnostic)(8,name,0);}break 'walk;}cursor=cursor.add(1);
+                    if *cursor!=b']'{if !quiet{hosts::reovim_lvalue_diagnostic(8,name,0);}break 'walk;}cursor=cursor.add(1);
                 }
                 if (*(*lp).tv).kind==DICT{let status=get_lval_dict_item(h,lp,name,key,length,&mut cursor,first,flags,unlet,result);if status==0{break 'walk;}
 if status==2{break;}}
@@ -121,14 +118,14 @@ lvalue!(get_lval,reovim_lvalue_get,(h,name:*mut u8,result:*mut Value,lp:*mut LVa
         if skip{(*lp).name=name;return reovim_find_name_end(h.evaluator,name,ptr::null_mut(),ptr::null_mut(),1|name_flags).cast_mut();}
         let mut start=ptr::null();let mut end=ptr::null();let mut cursor=reovim_find_name_end(h.evaluator,name,&mut start,&mut end,name_flags).cast_mut();
         if !start.is_null(){
-            if unlet && !matches!(*cursor,b' '|b'\t'|b'['|b'.') && !e.ends_command(i32::from(*cursor)){(h.diagnostic)(9,cursor,0);return ptr::null_mut();}
+            if unlet && !matches!(*cursor,b' '|b'\t'|b'['|b'.') && !e.ends_command(i32::from(*cursor)){hosts::reovim_lvalue_diagnostic(9,cursor,0);return ptr::null_mut();}
             (*lp).expanded=reovim_make_expanded_name(h.evaluator,name,start.cast_mut(),end.cast_mut(),cursor);(*lp).name=(*lp).expanded;
-            if (*lp).expanded.is_null(){if !(e.aborting)() && flags&2==0{*h.severe=true;(h.diagnostic)(10,name,0);return ptr::null_mut();}(*lp).len=0;}
+            if (*lp).expanded.is_null(){if !(e.aborting)() && flags&2==0{*h.severe=true;hosts::reovim_lvalue_diagnostic(10,name,0);return ptr::null_mut();}(*lp).len=0;}
             else{(*lp).len=garray::string_len((*lp).name);}
         }else{(*lp).name=name;(*lp).len=cursor.offset_from(name) as usize;}
         if !matches!(*cursor,b'['|b'.') || (*lp).name.is_null(){return cursor;}
         let mut table=ptr::null_mut();let item=reovim_find_var(h.evaluator,(*lp).name,(*lp).len,if flags&16!=0{ptr::null_mut()}else{&mut table},flags&4);
-        if item.is_null(){if flags&2==0{(h.diagnostic)(11,(*lp).name,(*lp).len as i32);}return ptr::null_mut();}
+        if item.is_null(){if flags&2==0{hosts::reovim_lvalue_diagnostic(11,(*lp).name,(*lp).len as i32);}return ptr::null_mut();}
         (*lp).tv=ptr::addr_of_mut!((*item).value);if lua_value(h,(*lp).tv){return cursor;}
         cursor=get_lval_subscript(h,lp,cursor,name,result,table,item,unlet,flags);if cursor.is_null(){return ptr::null_mut();}// Expanded names use another allocation; native metadata stores the wrapping address difference.
         (*lp).len=(cursor as usize).wrapping_sub((*lp).name as usize);cursor
@@ -143,11 +140,7 @@ crate::foundations::layout!(
     LValueHost {
         evaluator,
         user,
-        vim_dictionary,
-        diagnostic,
-        severe,
-        set_constant,
-        invalid_blob
+        severe
     },
     LValue {
         name,
@@ -173,37 +166,37 @@ lvalue!(set_var_lval,reovim_lvalue_set,(h,lp:*mut LValue,end:*mut u8,result:*mut
         if (*lp).tv.is_null(){
             let saved=*end;*end=0;
             if !(*lp).blob.is_null(){
-                if !op.is_null() && *op!=b'='{(h.diagnostic)(13,op,0);return;}
+                if !op.is_null() && *op!=b'='{hosts::reovim_lvalue_diagnostic(13,op,0);return;}
                 if (v.lock)((*(*lp).blob).lock,(*lp).name,v.cstring){return;}
                 if (*lp).range && (*result).kind==BLOB{
                     if (*lp).empty_end{(*lp).last=(*(*lp).blob).array.len-1;}
                     if crate::value::reovim_tv_blob_set_range(v,(*lp).blob,i64::from((*lp).first),i64::from((*lp).last),result)==0{return;}
                 }else{
                     let mut error=false;let number=crate::value::reovim_tv_get_number_chk(v,result,&mut error);
-                    if !error{if !(0..=255).contains(&number){(h.invalid_blob)(number);}else{crate::value::reovim_tv_blob_set_append(v,(*lp).blob,(*lp).first,number as u8);}}
+                    if !error{if !(0..=255).contains(&number){hosts::reovim_lvalue_invalid_blob(number);}else{crate::value::reovim_tv_blob_set_append(v,(*lp).blob,(*lp).first,number as u8);}}
                 }
             }else if !op.is_null() && *op!=b'='{
-                if constant{(h.diagnostic)(14,(*lp).name,0);*end=saved;return;}
+                if constant{hosts::reovim_lvalue_diagnostic(14,(*lp).name,0);*end=saved;return;}
                 let mut item=ptr::null_mut();let mut value=core::mem::MaybeUninit::<Value>::uninit();
                 if reovim_eval_variable(h.evaluator,(*lp).name,(*lp).len as i32,value.as_mut_ptr(),&mut item,true,false)==1{
                     if (item.is_null() || (!reovim_var_check_ro(h.evaluator,i32::from((*item).flags),(*lp).name,v.cstring) && !crate::value::expression::reovim_tv_check_lock(e.expression,ptr::addr_of!((*item).value),(*lp).name,v.cstring))) && (v.mod_op)(value.as_mut_ptr(),result,op)==1{e.set_var((*lp).name,(*lp).len,value.as_mut_ptr(),false);}
                     (v.clear)(value.as_mut_ptr());
                 }
-            }else{(h.set_constant)((*lp).name,(*lp).len,result,copy,constant);}
+            }else{hosts::set_var_const((*lp).name,(*lp).len,result,copy,constant);}
             *end=saved;return;
         }
         let lock=if (*lp).key.is_null(){(*(*lp).tv).lock}else{(*(*(*lp).tv).data.dict).lock};
         if (v.lock)(lock,(*lp).name,v.cstring){return;}
         if (*lp).range{
-            if constant{(h.diagnostic)(15,(*lp).name,0);return;}
+            if constant{hosts::reovim_lvalue_diagnostic(15,(*lp).name,0);return;}
             crate::value::reovim_tv_list_assign_range(v,(*lp).list,(*result).data.list,(*lp).first,(*lp).last,(*lp).empty_end,op,(*lp).name);return;
         }
         let dict=(*lp).dict;let watched=!dict.is_null() && (*dict).watchers.next!=ptr::addr_of_mut!((*dict).watchers);
         let mut old=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
-        if constant{(h.diagnostic)(16,(*lp).name,0);return;}
+        if constant{hosts::reovim_lvalue_diagnostic(16,(*lp).name,0);return;}
         let mut modify=false;
         if !(*lp).key.is_null(){
-            if !op.is_null() && *op!=b'='{(h.diagnostic)(1,(*lp).key,0);return;}
+            if !op.is_null() && *op!=b'='{hosts::reovim_lvalue_diagnostic(1,(*lp).key,0);return;}
             let target=(*(*lp).tv).data.dict;
             if (target==e.global_dict || ptr::addr_of_mut!((*target).table)==userfunc::reovim_user_get_funccal_local_ht(h.user)) && matches!((*result).kind,FUNC|PARTIAL) && reovim_var_wrong_func_name(h.evaluator,(*lp).key,true){return;}
             let item=crate::value::reovim_tv_dict_item_alloc_len(v,(*lp).key,garray::string_len((*lp).key));

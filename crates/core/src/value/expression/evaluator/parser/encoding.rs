@@ -974,7 +974,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                         ) != 0;
                     }
                     25 => {
-                        (frame.expression.internal_error)(
+                        crate::value::expression::evaluator::retired::hosts::internal_error(
                             c"_typval_encode_msgpack_convert_one_value()"
                                 .as_ptr()
                                 .cast(),
@@ -1095,7 +1095,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                         ) != 0;
                     }
                     if event.bytes.is_null() {
-                        (frame.expression.internal_error)(
+                        crate::value::expression::evaluator::retired::hosts::internal_error(
                             c"string(): NULL function name".as_ptr().cast(),
                         );
                         self.write(b"function(NULL");
@@ -1171,7 +1171,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     }
                 }
                 25 => {
-                    (frame.expression.internal_error)(
+                    crate::value::expression::evaluator::retired::hosts::internal_error(
                         match format {
                             0 => c"_typval_encode_string_convert_one_value()",
                             1 => c"_typval_encode_echo_convert_one_value()",
@@ -1227,4 +1227,4 @@ pub(crate) unsafe fn encode_api_objects(
     }
 }
 
-mod retired;
+pub(crate) mod retired;

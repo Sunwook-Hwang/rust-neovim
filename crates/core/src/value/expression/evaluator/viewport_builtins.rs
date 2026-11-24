@@ -51,7 +51,8 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
                 if (*pos).column < 0 {
                     (*pos).column = 0;
                 } else {
-                    let len = (p.line_length)(buffer.cast(), (*pos).line);
+                    let len =
+                        crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line);
                     if (*pos).column > len {
                         (*pos).column = len;
                     }

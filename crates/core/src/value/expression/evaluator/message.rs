@@ -35,7 +35,7 @@ message!(ex_echo,reovim_message_echo,(h,command:*mut ExCommand)->(),{
    if (*command).skip==0{
     if start{start=false;hosts::msg_ext_set_append((*command).index==h.commands[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==h.commands[0]{if !*h.did_output{hosts::msg_sb_eol();}hosts::msg_start();}}
     else if (*command).index==h.commands[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),*h.highlight,false);}
-    let text=parser::reovim_encode_tv2echo(h.evaluator,ret.as_mut_ptr(),ptr::null_mut());crate::api::incoming::reovim_api_indirect_reovim_message_multiline(text,*h.highlight,true,false,&mut clear);(v.free)(text.cast());
+    let text=parser::reovim_encode_tv2echo(h.evaluator,ret.as_mut_ptr(),ptr::null_mut());crate::api::incoming::reovim_api_indirect_reovim_message_multiline(text.cast(),*h.highlight,true,false,&mut clear);(v.free)(text.cast());
    }
    (v.clear)(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
   }

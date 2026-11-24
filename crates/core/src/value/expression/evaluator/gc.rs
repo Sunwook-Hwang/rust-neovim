@@ -1,4 +1,5 @@
 //! Iterative container marking shares the native GC stacks and allocation contract.
+use super::retired::hosts;
 use super::*;
 use crate::value::expression::{DictWatcher, Partial};
 #[repr(C)]
@@ -15,7 +16,6 @@ pub struct ListStack {
 pub struct GcHost {
     evaluator: *const EvaluatorHost,
     pub(super) user: *const userfunc::UserFunctionHost,
-    fatal: unsafe extern "C" fn() -> !,
     pub(super) root: *const GcRootHost,
 }
 macro_rules! marking {
@@ -50,7 +50,7 @@ unsafe fn callback(
                 };
                 set_ref_in_item(h, &mut tv, id, hash, list)
             }
-            3 => (h.fatal)(),
+            3 => hosts::abort(),
             _ => unreachable!(),
         }
     }
@@ -113,7 +113,6 @@ crate::foundations::layout!(
     GcHost {
         evaluator,
         user,
-        fatal,
         root
     },
     HashStack { table, previous },
@@ -144,11 +143,6 @@ pub struct GcRootHost {
     want: *mut bool,
     may: *mut bool,
     at_exit: *mut bool,
-    copy_id: unsafe extern "C" fn() -> i32,
-    script_count: unsafe extern "C" fn() -> i32,
-    script_table: unsafe extern "C" fn(i32) -> *mut HashTable,
-    globals: unsafe extern "C" fn() -> *mut HashTable,
-    vimvars: unsafe extern "C" fn() -> *mut HashTable,
     buffers: *mut *mut u8,
     tabs: *mut *mut u8,
     current_tab: *mut *mut u8,
@@ -156,30 +150,23 @@ pub struct GcRootHost {
     pub(super) buffer_offsets: [usize; 11],
     tab_offsets: [usize; 3],
     window_offsets: [usize; 2],
-    autocmd_count: unsafe extern "C" fn() -> i32,
-    autocmd_window: unsafe extern "C" fn(i32) -> *mut u8,
-    special: [unsafe extern "C" fn(i32) -> bool; 5],
-    completions: unsafe extern "C" fn(*mut Callback, i32, i32) -> bool,
-    registers: unsafe extern "C" fn(*const c_void) -> *const c_void,
-    marks: unsafe extern "C" fn(*const c_void) -> *const c_void,
     channels: *mut crate::maps::Map,
     timers: *mut crate::maps::Map,
     channel_offsets: [usize; 3],
     timer_offset: usize,
     verbose: *const i64,
-    aborted_message: unsafe extern "C" fn(),
 }
 unsafe fn pointer_at(base: *mut u8, offset: usize) -> *mut u8 {
     unsafe { *base.add(offset).cast::<*mut u8>() }
 }
 marking!(garbage_collect_globvars,reovim_gc_globals,(h,id:i32)->i32,{
- unsafe{i32::from(set_ref_in_ht(h,((*h.root).globals)(),id,ptr::null_mut()))}
+ unsafe{i32::from(set_ref_in_ht(h,hosts::reovim_gc_global_table(),id,ptr::null_mut()))}
 });
 marking!(garbage_collect_vimvars,reovim_gc_vimvars,(h,id:i32)->bool,{
- unsafe{set_ref_in_ht(h,((*h.root).vimvars)(),id,ptr::null_mut())}
+ unsafe{set_ref_in_ht(h,hosts::reovim_gc_vim_table(),id,ptr::null_mut())}
 });
 marking!(garbage_collect_scriptvars,reovim_gc_scripts,(h,id:i32)->bool,{
- unsafe{let r=&*h.root;let mut abort=false;let mut i=1;while i<=(r.script_count)(){abort=abort || set_ref_in_ht(h,(r.script_table)(i),id,ptr::null_mut());i+=1;}abort}
+ unsafe{let mut abort=false;let mut i=1;while i<=hosts::reovim_gc_script_count(){abort=abort || set_ref_in_ht(h,hosts::reovim_gc_script_table(i),id,ptr::null_mut());i+=1;}abort}
 });
 pub(crate) unsafe fn collect(testing: bool) -> bool {
     unsafe {
@@ -203,26 +190,29 @@ marking!(garbage_collect,reovim_gc_collect,(h,testing:bool)->bool,{
     (*stack).maxlen=(*stack).len+growth;(*stack).data=resized.cast();
    }
   }
-  let id=(r.copy_id)();let mut abort=userfunc::reovim_user_set_ref_in_previous_funccal(h.user,id);
+  let id=super::retired::get_copyID();let mut abort=userfunc::reovim_user_set_ref_in_previous_funccal(h.user,id);
   abort=abort || garbage_collect_scriptvars(h,id);
   let mut buffer=*r.buffers;
   while !buffer.is_null(){
    abort=abort || set_ref_in_item(h,buffer.add(r.buffer_offsets[1]).cast(),id,ptr::null_mut(),ptr::null_mut());
    for offset in &r.buffer_offsets[2..9]{abort=abort || callback(h,buffer.add(*offset).cast(),id,ptr::null_mut(),ptr::null_mut());}
    let cpt=pointer_at(buffer,r.buffer_offsets[9]).cast::<Callback>();
-   if !abort && !cpt.is_null(){abort=abort || (r.completions)(cpt,*buffer.add(r.buffer_offsets[10]).cast::<i32>(),id);}
+   if !abort && !cpt.is_null(){abort=abort || crate::input::complete::retired::set_ref_in_cpt_callbacks(cpt.cast(),*buffer.add(r.buffer_offsets[10]).cast::<i32>(),id);}
    buffer=pointer_at(buffer,r.buffer_offsets[0]);
   }
-  for service in &r.special[..4]{abort=abort || service(id);}
+  abort = abort || crate::input::complete::retired::set_ref_in_insexpand_funcs(id);
+  abort = abort || hosts::set_ref_in_opfunc(id);
+  abort = abort || crate::tag::retired::set_ref_in_tagfunc(id);
+  abort = abort || hosts::set_ref_in_findfunc(id);
   let mut tab=*r.tabs;
   while !tab.is_null(){
    let mut window=if tab==*r.current_tab{*r.windows}else{pointer_at(tab,r.tab_offsets[1])};
    while !window.is_null(){abort=abort || set_ref_in_item(h,window.add(r.window_offsets[1]).cast(),id,ptr::null_mut(),ptr::null_mut());window=pointer_at(window,r.window_offsets[0]);}
    tab=pointer_at(tab,r.tab_offsets[0]);
   }
-  let mut i=0;while i<(r.autocmd_count)(){let window=(r.autocmd_window)(i);if !window.is_null(){abort=abort || set_ref_in_item(h,window.add(r.window_offsets[1]).cast(),id,ptr::null_mut(),ptr::null_mut());}i+=1;}
-  let mut cursor=ptr::null();loop{cursor=(r.registers)(cursor);if cursor.is_null(){break;}}
-  let mut cursor=ptr::null();loop{cursor=(r.marks)(cursor);if cursor.is_null(){break;}}
+  let mut i=0;while i<hosts::reovim_gc_autocmd_count(){let window=hosts::reovim_gc_autocmd_window(i);if !window.is_null(){abort=abort || set_ref_in_item(h,window.add(r.window_offsets[1]).cast(),id,ptr::null_mut(),ptr::null_mut());}i+=1;}
+  let mut cursor=ptr::null();loop{cursor=hosts::reovim_gc_register_next(cursor);if cursor.is_null(){break;}}
+  let mut cursor=ptr::null();loop{cursor=hosts::reovim_gc_mark_next(cursor);if cursor.is_null(){break;}}
   let mut tab=*r.tabs;while !tab.is_null(){abort=abort || set_ref_in_item(h,tab.add(r.tab_offsets[2]).cast(),id,ptr::null_mut(),ptr::null_mut());tab=pointer_at(tab,r.tab_offsets[0]);}
   abort=abort || garbage_collect_globvars(h,id)!=0;
   abort=abort || userfunc::reovim_user_set_ref_in_call_stack(h.user,id);
@@ -236,9 +226,9 @@ marking!(garbage_collect,reovim_gc_collect,(h,testing:bool)->bool,{
   let mut i=0;while i<(*r.timers).set.hash.keys{let timer=*(*r.timers).values.cast::<*mut u8>().add(i as usize);let _=callback(h,timer.add(r.timer_offset).cast(),id,ptr::null_mut(),ptr::null_mut());i+=1;}
   abort=abort || userfunc::reovim_user_set_ref_in_func_args(h.user,id);
   abort=abort || garbage_collect_vimvars(h,id);
-  abort=abort || (r.special[4])(id);
+  abort=abort || crate::quickfix::retired::set_ref_in_quickfix(id);
   if !abort{let freed=free_unref_items(h,id)!=0;userfunc::reovim_user_free_unref_funccal(h.user,id,i32::from(testing)) || freed}
-  else{if *r.verbose>0{(r.aborted_message)();}false}
+  else{if *r.verbose>0{hosts::reovim_gc_aborted();}false}
  }
 });
 crate::foundations::layout!(
@@ -248,11 +238,6 @@ crate::foundations::layout!(
         want,
         may,
         at_exit,
-        copy_id,
-        script_count,
-        script_table,
-        globals,
-        vimvars,
         buffers,
         tabs,
         current_tab,
@@ -260,18 +245,11 @@ crate::foundations::layout!(
         buffer_offsets,
         tab_offsets,
         window_offsets,
-        autocmd_count,
-        autocmd_window,
-        special,
-        completions,
-        registers,
-        marks,
         channels,
         timers,
         channel_offsets,
         timer_offset,
-        verbose,
-        aborted_message
+        verbose
     }
 );
 
