@@ -542,14 +542,12 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
 ///
 /// # Safety
 /// Called during Neovim shutdown.
-#[unsafe(export_name = "nlua_treesitter_free")]
 pub unsafe extern "C" fn nlua_treesitter_free() {}
 
 /// `void nlua_treesitter_init(lua_State *const lstate)`
 ///
 /// # Safety
 /// `lstate` is a live Lua state with the `vim` module table atop the stack.
-#[unsafe(export_name = "nlua_treesitter_init")]
 pub unsafe extern "C-unwind" fn nlua_treesitter_init(lstate: *mut State) {
     unsafe { runtime::reovim_ts_register(lstate) }
 }

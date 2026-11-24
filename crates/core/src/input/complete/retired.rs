@@ -1028,102 +1028,82 @@ pub unsafe extern "C" fn ins_ctrl_x() {
     unsafe { reovim_ins_ctrl_x(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_none() -> bool {
     unsafe { reovim_ctrl_x_mode_none(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_normal() -> bool {
     unsafe { reovim_ctrl_x_mode_normal(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_scroll() -> bool {
     unsafe { reovim_ctrl_x_mode_scroll(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_whole_line() -> bool {
     unsafe { reovim_ctrl_x_mode_whole_line(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_files() -> bool {
     unsafe { reovim_ctrl_x_mode_files(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_tags() -> bool {
     unsafe { reovim_ctrl_x_mode_tags(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_path_patterns() -> bool {
     unsafe { reovim_ctrl_x_mode_path_patterns(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_path_defines() -> bool {
     unsafe { reovim_ctrl_x_mode_path_defines(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_dictionary() -> bool {
     unsafe { reovim_ctrl_x_mode_dictionary(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_thesaurus() -> bool {
     unsafe { reovim_ctrl_x_mode_thesaurus(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_cmdline() -> bool {
     unsafe { reovim_ctrl_x_mode_cmdline(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_function() -> bool {
     unsafe { reovim_ctrl_x_mode_function(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_omni() -> bool {
     unsafe { reovim_ctrl_x_mode_omni(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_spell() -> bool {
     unsafe { reovim_ctrl_x_mode_spell(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_line_or_eval() -> bool {
     unsafe { reovim_ctrl_x_mode_line_or_eval(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_register() -> bool {
     unsafe { reovim_ctrl_x_mode_register(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_not_default() -> bool {
     unsafe { reovim_ctrl_x_mode_not_default(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ctrl_x_mode_not_defined_yet() -> bool {
     unsafe { reovim_ctrl_x_mode_not_defined_yet(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn compl_status_adding() -> bool {
     unsafe { reovim_compl_status_adding(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn compl_status_sol() -> bool {
     unsafe { reovim_compl_status_sol(HOST) }
 }
@@ -1132,7 +1112,6 @@ pub unsafe extern "C" fn compl_status_local() -> bool {
     unsafe { reovim_compl_status_local(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn compl_status_clear() {
     unsafe { reovim_compl_status_clear(HOST) }
 }
@@ -1149,7 +1128,6 @@ pub unsafe extern "C" fn ins_compl_accept_char(c: i32) -> bool {
     unsafe { reovim_ins_compl_accept_char(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_add_infercase(
     str_arg: *mut u8,
     len: i32,
@@ -1164,17 +1142,14 @@ pub unsafe extern "C" fn ins_compl_add_infercase(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_is_match_selected() -> bool {
     unsafe { reovim_ins_compl_is_match_selected(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_preinsert_longest() -> bool {
     unsafe { reovim_ins_compl_preinsert_longest(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_leader() -> *mut u8 {
     unsafe { reovim_ins_compl_leader(HOST) }
 }
@@ -1187,17 +1162,14 @@ pub unsafe extern "C" fn ins_compl_lnum_in_range(lnum: i32) -> bool {
     unsafe { reovim_ins_compl_lnum_in_range(lnum, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_has_shown_match() -> bool {
     unsafe { reovim_ins_compl_has_shown_match(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_long_shown_match() -> bool {
     unsafe { reovim_ins_compl_long_shown_match(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_cot_flags() -> u32 {
     unsafe { reovim_get_cot_flags(HOST) }
 }
@@ -1230,52 +1202,42 @@ pub unsafe extern "C" fn ins_compl_clear() {
     unsafe { reovim_ins_compl_clear(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_active() -> bool {
     unsafe { reovim_ins_compl_active(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_win_active(wp: *mut c_void) -> bool {
     unsafe { reovim_ins_compl_win_active(wp, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_used_match() -> bool {
     unsafe { reovim_ins_compl_used_match(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_init_get_longest() {
     unsafe { reovim_ins_compl_init_get_longest(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_interrupted() -> bool {
     unsafe { reovim_ins_compl_interrupted(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_enter_selects() -> bool {
     unsafe { reovim_ins_compl_enter_selects(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_col() -> i32 {
     unsafe { reovim_ins_compl_col(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_len() -> i32 {
     unsafe { reovim_ins_compl_len(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_has_preinsert() -> bool {
     unsafe { reovim_ins_compl_has_preinsert(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_preinsert_effect() -> bool {
     unsafe { reovim_ins_compl_preinsert_effect(HOST) }
 }
@@ -1296,7 +1258,6 @@ pub unsafe extern "C" fn ins_compl_addfrommatch() {
     unsafe { reovim_ins_compl_addfrommatch(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_cancel() -> bool {
     unsafe { reovim_ins_compl_cancel(HOST) }
 }
@@ -1337,7 +1298,6 @@ pub unsafe extern "C" fn did_set_thesaurusfunc(args: *mut OptionSet) -> *const u
     unsafe { reovim_did_set_thesaurusfunc(args, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_ref_in_cpt_callbacks(
     callbacks: *mut Callback,
     count: i32,
@@ -1346,7 +1306,6 @@ pub unsafe extern "C" fn set_ref_in_cpt_callbacks(
     unsafe { reovim_set_ref_in_cpt_callbacks(callbacks, count, copy_id, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_ref_in_insexpand_funcs(copy_id: i32) -> bool {
     unsafe { reovim_set_ref_in_insexpand_funcs(copy_id, HOST) }
 }
@@ -1395,7 +1354,6 @@ pub unsafe extern "C" fn ins_compl_insert(move_cursor: bool, insert_prefix: bool
     unsafe { reovim_ins_compl_insert(move_cursor, insert_prefix, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_check_keys(frequency: i32, in_compl_func: bool) {
     unsafe { reovim_ins_compl_check_keys(frequency, in_compl_func, HOST) }
 }
@@ -1404,7 +1362,6 @@ pub unsafe extern "C" fn ins_complete(c: i32, enable_pum: bool) -> i32 {
     unsafe { reovim_ins_complete(c, enable_pum, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_enable_autocomplete() {
     unsafe { reovim_ins_compl_enable_autocomplete(HOST) }
 }

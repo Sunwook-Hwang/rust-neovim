@@ -10,7 +10,6 @@ pub(crate) unsafe fn end_visual() {
 }
 /// # Safety
 /// Insert/register state and callbacks obey Native ownership, undo and reentry ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;

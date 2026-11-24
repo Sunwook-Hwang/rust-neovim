@@ -318,7 +318,6 @@ unsafe fn visual_boundary(offset: usize) -> Position {
 /// # Safety
 /// Native put arguments, register ownership and current state follow the original
 /// register contract. Undo may reenter before source register storage is borrowed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_put(
     name: i32,
     mut reg: *mut YankRegister,

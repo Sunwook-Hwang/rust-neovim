@@ -1552,7 +1552,6 @@ pub unsafe extern "C" fn reovim_api_cstrn_as_string(p: *mut u8, n: usize) -> Str
 }
 /// # Safety
 /// Pointer is NULL or a readable NUL-terminated borrowed string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_cstr_as_string(p: *const u8) -> String {
     unsafe { borrowed(p) }
 }
@@ -1593,7 +1592,6 @@ pub unsafe extern "C" fn reovim_api_string_to_array_native(
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_api_free_object_native(o: Object) {
     unsafe { free_object(&reovim_api_helpers_host, o) }
 }
@@ -1606,7 +1604,6 @@ pub unsafe extern "C" fn reovim_api_api_free_dict_native(d: Dict) {
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_api_clear_error_native(err: *mut Error) {
     unsafe { clear_error(&reovim_api_helpers_host, err) }
 }
@@ -1747,7 +1744,6 @@ pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> 
 }
 /// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract.
-#[unsafe(export_name = "find_window_by_handle")]
 pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     unsafe { handle(&reovim_api_helpers_host, id, 1, e) }
 }
@@ -1758,7 +1754,6 @@ pub unsafe extern "C" fn entry_find_tab_by_handle(id: i32, e: *mut Error) -> *mu
 }
 /// # Safety
 /// Retains Neovim's `cstrn_as_string` C entry point contract.
-#[unsafe(export_name = "cstrn_as_string")]
 pub unsafe extern "C" fn entry_cstrn_as_string(p: *mut u8, n: usize) -> String {
     unsafe { borrowed_n(p, n) }
 }

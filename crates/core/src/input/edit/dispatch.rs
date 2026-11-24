@@ -311,7 +311,6 @@ unsafe fn popup(s: *mut InsertState) {
 }
 /// # Safety
 /// Live InsertState and Native owner services follow the original insert-key branch contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_handle_key(
     s: *mut InsertState,
     _host: *const DispatchHost,

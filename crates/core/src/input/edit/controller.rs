@@ -154,7 +154,6 @@ pub(crate) unsafe fn set_cursor() {
 
 /// # Safety
 /// InsertState and completion globals must follow the Native nested-completion contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_do_complete(
     state: *mut InsertState,
     _host: *const ControllerHost,
@@ -181,7 +180,6 @@ pub unsafe extern "C" fn reovim_insert_do_complete(
 }
 /// # Safety
 /// InsertState and Native indent services must remain valid across the undo boundary.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_do_cindent(
     state: *mut InsertState,
     _host: *const ControllerHost,
@@ -198,7 +196,6 @@ pub unsafe extern "C" fn reovim_insert_do_cindent(
 }
 /// # Safety
 /// Current window and completion state obey the Native post-key reentry contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_handle_key_post(
     state: *mut InsertState,
     host: *const ControllerHost,
@@ -244,7 +241,6 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
 
 /// # Safety
 /// Native current buffer and callback ordering obey insert-mode autocommand contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_apply_autocmds(
     event: i32,
     _host: *const ControllerHost,
@@ -274,7 +270,6 @@ pub unsafe extern "C" fn reovim_ins_apply_autocmds(
 }
 /// # Safety
 /// Language mapping state and local/global option storage follow the Native mode contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_ctrl_hat(_host: *const ControllerHost) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
@@ -304,7 +299,6 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat(_host: *const ControllerHost) {
 }
 /// # Safety
 /// Reverse insertion globals and cursor storage must remain valid for insert mode.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_ctrl_(_host: *const ControllerHost) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
@@ -346,7 +340,6 @@ pub unsafe extern "C" fn reovim_ins_ctrl_(_host: *const ControllerHost) {
 }
 /// # Safety
 /// Current insert/replace mode may change during InsertChange callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const ControllerHost) {
     unsafe {
         let h = &*host;
@@ -376,7 +369,6 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const Cont
 }
 /// # Safety
 /// Native deletion/join services and insert state follow the original deletion ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_del(_host: *const ControllerHost) {
     unsafe {
         let a = &crate::input::edit::retired::reovim_insert_arrow_host;
@@ -415,7 +407,6 @@ pub unsafe extern "C" fn reovim_ins_del(_host: *const ControllerHost) {
 
 /// # Safety
 /// Native key buffers and undo state obey CTRL-G insert-mode dispatch ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_ctrl_g(_host: *const ControllerHost) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;

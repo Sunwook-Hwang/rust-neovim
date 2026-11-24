@@ -75,7 +75,6 @@ pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
 }
 /// # Safety
 /// Native utf8proc supplies the pinned width/ambiguous/boundclass bitfield encoding.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
     unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
 }

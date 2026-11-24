@@ -838,7 +838,6 @@ pub unsafe extern "C" fn cmdcomplete_str_to_type(complete_str: *const u8) -> i32
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn parse_addr_type_arg(
     value: *mut u8,
     vallen: i32,
@@ -859,7 +858,6 @@ pub unsafe extern "C" fn parse_addr_type_arg(
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn parse_compl_arg(
     value: *const u8,
     vallen: i32,
@@ -883,7 +881,6 @@ pub unsafe extern "C" fn parse_compl_arg(
 ///
 /// # Safety
 /// `name` is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uc_validate_name(name: *mut u8) -> *mut u8 {
     unsafe { reovim_uc_validate_name(name) }
 }
@@ -979,7 +976,6 @@ pub unsafe extern "C-unwind" fn ex_delcommand(eap: *mut c_void) {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uc_split_args_iter(
     arg: *const u8,
     arglen: usize,
@@ -994,7 +990,6 @@ pub unsafe extern "C" fn uc_split_args_iter(
 ///
 /// # Safety
 /// `arg` points to `arglen` readable bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uc_nargs_upper_bound(arg: *const u8, arglen: usize) -> usize {
     unsafe { reovim_uc_nargs_upper_bound(arg, arglen) }
 }
@@ -1039,7 +1034,6 @@ pub unsafe extern "C-unwind" fn do_ucmd(eap: *mut c_void, preview: bool) -> i32 
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn commands_array(buf: *mut c_void, arena: *mut c_void) -> ApiDict {
     unsafe { reovim_commands_array(buf, arena) }
 }

@@ -63,7 +63,6 @@ include!(concat!(env!("OUT_DIR"), "/api_dispatch_wrappers.rs"));
 
 /// # Safety
 /// Retains the `api/private/dispatch.c` `msgpack_rpc_get_handler_for` C entry point contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn msgpack_rpc_get_handler_for(
     name: *const u8,
     name_len: usize,

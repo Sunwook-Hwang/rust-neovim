@@ -406,7 +406,6 @@ unsafe fn encode(state: *mut State, h: &ConverterHost, input: Value) -> bool {
 }
 /// # Safety
 /// State and value belong to Native; callbacks and shared layouts must remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_lua_push_value(
     state: *mut State,
     value: *mut Value,

@@ -166,7 +166,6 @@ fn white(character: i32) -> bool {
 
 /// # Safety
 /// Native insert state, marks and services must obey the insert-mode ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stop_insert(
     end: *mut Position,
     escape: i32,
@@ -288,7 +287,6 @@ pub unsafe extern "C" fn reovim_stop_insert(
 
 /// # Safety
 /// Cursor services and current line storage follow the Native deletion contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_del_char_after_col(
     limit: i32,
     _host: *const LifecycleHost,
@@ -318,7 +316,6 @@ pub unsafe extern "C" fn reovim_del_char_after_col(
 
 /// # Safety
 /// Selection services and input state follow the Native key dispatch contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_start_select(
     character: i32,
     _host: *const LifecycleHost,
@@ -345,7 +342,6 @@ pub unsafe extern "C" fn reovim_ins_start_select(
 
 /// # Safety
 /// Native restart flags and current window must be valid for insert mode.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_ctrl_o(_host: *const LifecycleHost) {
     unsafe {
         let b = &*crate::input::edit::retired::reovim_edit_host.buffers;
@@ -369,7 +365,6 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o(_host: *const LifecycleHost) {
 
 /// # Safety
 /// Insert/undo state and open-line services follow the Native newline contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_eol(character: i32, _host: *const LifecycleHost) -> bool {
     unsafe {
         let a = &crate::input::edit::retired::reovim_insert_arrow_host;
@@ -410,7 +405,6 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, _host: *const LifecycleH
 
 /// # Safety
 /// Replace-stack and current buffer services follow the Native virtual-replace contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
@@ -468,7 +462,6 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
 }
 /// # Safety
 /// Cursor and replace state must be live for the Native backspace limit contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_backspace_until_column(column: i32, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;

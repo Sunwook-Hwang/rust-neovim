@@ -43,7 +43,6 @@ pub(crate) unsafe fn unshow(force: bool) {
 
 /// # Safety
 /// Native globals and insert services follow the exit/redo and callback reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_esc(
     count: *mut i32,
     command: i32,

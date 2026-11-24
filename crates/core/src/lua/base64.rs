@@ -83,7 +83,6 @@ static BASE64_FUNCTIONS: SyncRegs = SyncRegs([
 
 /// # Safety
 /// Retains Neovim's `luaopen_base64` C entry point contract.
-#[unsafe(export_name = "luaopen_base64")]
 pub unsafe extern "C-unwind" fn entry_luaopen_base64(state: *mut State) -> i32 {
     unsafe { reovim_lua_base64_open(state, BASE64_FUNCTIONS.0.as_ptr().cast()) }
 }

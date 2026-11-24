@@ -5,7 +5,7 @@
 //! helpers, and `reovim_lua_runtime_host` now live here. Every scalar host field is the value
 //! of the original C initializer and every pointer names the same object or function (checked
 //! by `tests/lua_retired_executor_verify.py`).
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(non_upper_case_globals, non_snake_case, dead_code)]
 use super::*;
 pub(super) use crate::ffi::libc_ext::exit;
 use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, snprintf, stderr};
@@ -208,13 +208,11 @@ pub(super) fn builtin_modules() -> &'static [Module] {
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_global_lstate() -> *mut State {
     unsafe { reovim_lua_get_global(host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_error(state: *mut State, message: *const u8) {
     unsafe { reovim_lua_error(state, message, host()) }
 }
@@ -238,7 +236,6 @@ pub unsafe extern "C-unwind" fn nlua_get_empty_dict_ref(state: *mut State) -> i3
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_get_global_ref_count() -> i32 {
     unsafe { reovim_lua_ref_count(host()) }
 }
@@ -262,19 +259,16 @@ pub unsafe extern "C-unwind" fn nlua_free_all_mem() {
 }
 /// # Safety
 /// As the C function (also the `vim.in_fast_event` Lua function).
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_in_fast_event(state: *mut State) -> i32 {
     unsafe { reovim_lua_in_fast_event(state, host()) }
 }
 /// # Safety
 /// As the C function (also the `vim.call` Lua function).
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_call(state: *mut State) -> i32 {
     unsafe { reovim_lua_call(state, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_ref(
     state: *mut State,
     refs: *mut RefState,
@@ -290,13 +284,11 @@ pub unsafe extern "C-unwind" fn nlua_ref_global(state: *mut State, index: i32) -
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_unref(state: *mut State, refs: *mut RefState, ref_: i32) {
     unsafe { reovim_lua_unref(state, refs, ref_, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_unref_global(state: *mut State, ref_: i32) {
     unsafe { reovim_lua_unref_global(state, ref_, host()) }
 }
@@ -320,7 +312,6 @@ pub unsafe extern "C-unwind" fn api_new_luaref(original: i32) -> i32 {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_typval_eval(
     text: ApiString,
     arg: *mut Value,
@@ -330,7 +321,6 @@ pub unsafe extern "C-unwind" fn nlua_typval_eval(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_typval_call(
     text: *const u8,
     length: usize,
@@ -342,7 +332,6 @@ pub unsafe extern "C-unwind" fn nlua_typval_call(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_call_user_expand_func(
     expansion: *mut c_void,
     result: *mut Value,
@@ -357,7 +346,6 @@ pub unsafe extern "C-unwind" fn nlua_exec_ga(array: *mut GArray, name: *const u8
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn typval_exec_lua_callable(
     ref_: i32,
     count: i32,
@@ -381,13 +369,11 @@ pub unsafe extern "C-unwind" fn nlua_exec(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_ref_is_function(ref_: i32) -> bool {
     unsafe { reovim_lua_ref_is_function(ref_, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_call_ref(
     ref_: i32,
     name: *const u8,
@@ -400,7 +386,6 @@ pub unsafe extern "C-unwind" fn nlua_call_ref(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_call_ref_ctx(
     fast: bool,
     ref_: i32,
@@ -444,13 +429,11 @@ pub unsafe extern "C-unwind" fn nlua_exec_file(path: *const u8) -> bool {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_expand_pat(expansion: *mut c_void) {
     unsafe { reovim_lua_expand_pat(expansion, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_expand_get_matches(
     count: *mut i32,
     results: *mut *mut *mut u8,
@@ -459,19 +442,16 @@ pub unsafe extern "C-unwind" fn nlua_expand_get_matches(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_is_table_from_lua(arg: *const Value) -> bool {
     unsafe { reovim_lua_is_table(arg, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_register_table_as_callable(arg: *const Value) -> *mut u8 {
     unsafe { reovim_lua_table_callable(arg, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_execute_on_key(key: i32, typed: *mut u8) -> bool {
     unsafe { reovim_lua_execute_on_key(key, typed, host()) }
 }
@@ -505,7 +485,6 @@ pub unsafe extern "C-unwind" fn nlua_init_defaults() {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_func_exists(name: *const u8) -> bool {
     unsafe { reovim_lua_func_exists(name, host()) }
 }

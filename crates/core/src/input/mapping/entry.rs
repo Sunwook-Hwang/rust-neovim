@@ -13,7 +13,6 @@ unsafe fn show_secure_command(command: *const u8) {
 }
 /// # Safety
 /// Strings and mapping state remain live through keycode expansion and table insertion.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mapping_add(
     lhs: *mut u8,
     rhs: *mut u8,
@@ -43,7 +42,6 @@ pub unsafe extern "C" fn reovim_mapping_add(
 }
 /// # Safety
 /// Command/argument strings obey Native map syntax and the current buffer is live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mapping_clear(
     mut command: *mut u8,
     argument: *mut u8,
@@ -64,7 +62,6 @@ pub unsafe extern "C" fn reovim_mapping_clear(
 }
 /// # Safety
 /// Ex command fields and secure state are initialized and Native UI callbacks remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c_void) {
     unsafe {
         let h = &*(&raw const crate::input::mapping::retired::reovim_mapping_host)

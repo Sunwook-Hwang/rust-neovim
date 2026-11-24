@@ -2974,7 +2974,6 @@ export!(reovim_ins_compl_get_exp,(initial:*mut crate::value::mbyte::Position)->i
 /// # Safety
 /// `indices` contains `length` initialized entries in independent writable storage.
 /// Each entry is nonnegative and indexes an initialized score in `scores`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sort_filename_indices(
     indices: *mut i32,
     length: usize,

@@ -354,7 +354,6 @@ pub(crate) unsafe fn reovim_clipboard_restore(saved: i32) {
 
 /// # Safety
 /// Direct C entry point for `adjust_clipboard_name`.
-#[unsafe(export_name = "adjust_clipboard_name")]
 pub unsafe extern "C-unwind" fn adjust_clipboard_name(
     name: *mut i32,
     quiet: bool,
@@ -365,7 +364,6 @@ pub unsafe extern "C-unwind" fn adjust_clipboard_name(
 
 /// # Safety
 /// Direct C entry point for `get_clipboard`.
-#[unsafe(export_name = "get_clipboard")]
 pub unsafe extern "C-unwind" fn get_clipboard(
     name: i32,
     target: *mut *mut YankRegister,
@@ -383,28 +381,24 @@ pub unsafe extern "C-unwind" fn set_clipboard(name: i32, reg: *mut YankRegister)
 
 /// # Safety
 /// Direct C entry point for `start_batch_changes`.
-#[unsafe(export_name = "start_batch_changes")]
 pub unsafe extern "C" fn start_batch_changes() {
     unsafe { reovim_clipboard_start() }
 }
 
 /// # Safety
 /// Direct C entry point for `end_batch_changes`.
-#[unsafe(export_name = "end_batch_changes")]
 pub unsafe extern "C-unwind" fn end_batch_changes() {
     unsafe { reovim_clipboard_end() }
 }
 
 /// # Safety
 /// Direct C entry point for `save_batch_count`.
-#[unsafe(export_name = "save_batch_count")]
 pub unsafe extern "C-unwind" fn save_batch_count() -> i32 {
     unsafe { reovim_clipboard_save() }
 }
 
 /// # Safety
 /// Direct C entry point for `restore_batch_count`.
-#[unsafe(export_name = "restore_batch_count")]
 pub unsafe extern "C" fn restore_batch_count(saved: i32) {
     unsafe { reovim_clipboard_restore(saved) }
 }

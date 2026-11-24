@@ -79,7 +79,6 @@ pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usi
     }
     count
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_ends_excmd(byte: i32) -> i32 {
     i32::from(matches!(byte, 0 | 10 | 34 | 124))
 }

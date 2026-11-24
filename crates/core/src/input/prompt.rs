@@ -68,7 +68,6 @@ const K_ZERO: i32 = -22783;
 
 /// # Safety
 /// Native global state and prompt services are live; prompt callbacks may reenter.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const PromptHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -109,7 +108,6 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
 }
 /// # Safety
 /// Buffer and event services obey Native input_get/fix-input contracts, including its length update order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const PromptHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -207,7 +205,6 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
 }
 /// # Safety
 /// Command-line and keep-message storage have Native ownership; callbacks retain Native ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_prompt_for_input(
     mut prompt: *mut u8,
     highlight: i32,

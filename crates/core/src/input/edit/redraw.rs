@@ -74,7 +74,6 @@ pub(crate) unsafe fn status() {
 
 /// # Safety
 /// Native insert buffers, event state and current-window services obey redraw reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost) {
     unsafe {
         let c = &crate::input::edit::retired::reovim_insert_controller_host;

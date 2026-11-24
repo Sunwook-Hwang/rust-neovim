@@ -538,7 +538,6 @@ unsafe extern "C-unwind" {
 
 /// # Safety
 /// Retains Neovim's `nlua_xdl_diff` C entry point contract.
-#[unsafe(export_name = "nlua_xdl_diff")]
 pub unsafe extern "C-unwind" fn entry_nlua_xdl_diff(state: *mut State) -> i32 {
     let mut buffer = core::mem::MaybeUninit::<LuaLBufferStorage>::uninit();
     unsafe { reovim_xdiff_diff(state, buffer.as_mut_ptr().cast()) }

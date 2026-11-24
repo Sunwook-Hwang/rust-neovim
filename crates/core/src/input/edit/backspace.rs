@@ -52,7 +52,6 @@ unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
 }
 /// # Safety
 /// Native cursor, line ownership and callbacks follow backspace/replace-mode reentry contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_bs(
     character: i32,
     delete_mode: i32,

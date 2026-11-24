@@ -45,7 +45,6 @@ pub(crate) unsafe fn highlight() {
 
 /// # Safety
 /// InsertState and current buffer/window remain valid through the ordered Native callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_enter(
     state: *mut InsertState,
     _host: *const core::ffi::c_void,

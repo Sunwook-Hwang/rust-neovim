@@ -213,7 +213,6 @@ pub unsafe extern "C" fn check_map(
 ///
 /// # Safety
 /// `lhs` and `rhs` are NUL-terminated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn add_map(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
     unsafe {
         super::entry::reovim_mapping_add(lhs, rhs, mode, buffer, &raw const reovim_mapping_host)

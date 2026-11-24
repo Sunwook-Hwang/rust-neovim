@@ -2,7 +2,7 @@
 //! `reovim_prompt_input_host` table and the `static` translation callback the table named
 //! now live here. Every pointer names the same object or function as the original C
 //! initializer (checked by `tests/input_retired_input_verify.py`).
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::{PromptHost, reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
 use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
@@ -52,7 +52,6 @@ pub unsafe extern "C" fn ask_yesno(str: *const u8) -> i32 {
 ///
 /// # Safety
 /// `events` is null or a live `MultiQueue`; native global state is live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_keystroke(events: *mut c_void) -> i32 {
     unsafe { reovim_get_keystroke(events, &raw const reovim_prompt_input_host) }
 }

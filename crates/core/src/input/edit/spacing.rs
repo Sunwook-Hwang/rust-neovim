@@ -62,7 +62,6 @@ pub(super) unsafe fn lines() -> *mut crate::storage::memline::Lines {
 }
 /// # Safety
 /// Current line cache and insert services obey Native tab/replace ownership and reentry ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool {
     unsafe {
         let l = &crate::input::edit::retired::reovim_insert_lifecycle_host;

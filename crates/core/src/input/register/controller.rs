@@ -235,7 +235,6 @@ unsafe fn contains(mut s: *const u8, ch: u8) -> bool {
 
 /// # Safety
 /// Output is writable for length bytes; Native's contract requires length > 1.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_format_reg_type(
     motion: i32,
     width: i32,
@@ -289,7 +288,6 @@ pub unsafe extern "C" fn reovim_format_reg_type(
 
 /// # Safety
 /// Operator/register state and current buffer/window obey Native yank ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_op_yank_reg(
     o: *mut OperatorArguments,
     message: bool,
@@ -464,7 +462,6 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
 
 /// # Safety
 /// Register strings and event state remain owned through Native autocommand reentry.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
     o: *mut OperatorArguments,
     reg: *mut YankRegister,
@@ -553,7 +550,6 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
 
 /// # Safety
 /// Ex argument and message/register state obey Native listing and filtering contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const ControllerHost) {
     unsafe {
         let r = &*(&raw const crate::input::register::retired::reovim_register_host)

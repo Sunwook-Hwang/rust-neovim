@@ -47,7 +47,6 @@ pub(crate) unsafe fn scrollbind(check: bool) {
 }
 /// # Safety
 /// VimState is the leading field of a live Native InsertState with valid insert services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_execute(
     state: *mut VimState,
     key: i32,
@@ -250,7 +249,6 @@ pub unsafe extern "C" fn reovim_insert_execute(
 
 /// # Safety
 /// VimState starts a live InsertState; Native state is re-read after viewport and autocmd services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_insert_check(
     state: *mut VimState,
     _host: *const core::ffi::c_void,
@@ -557,7 +555,6 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
 }
 /// # Safety
 /// Native insert/terminal callbacks obey ownership and do not retain the stack session.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_edit(
     command: i32,
     start_line: bool,

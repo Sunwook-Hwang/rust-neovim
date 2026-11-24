@@ -196,7 +196,6 @@ pub unsafe extern "C" fn input_start() {
     unsafe { reovim_input_start(&raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_char_avail() -> bool {
     unsafe { reovim_os_char_avail(&raw const reovim_os_input_host) }
 }
@@ -211,7 +210,6 @@ pub unsafe extern "C" fn line_breakcheck() {
     unsafe { reovim_line_breakcheck(&raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fast_breakcheck() {
     unsafe { reovim_fast_breakcheck(&raw const reovim_os_input_host) }
 }
@@ -230,7 +228,6 @@ pub unsafe extern "C" fn input_enqueue_raw(data: *const u8, size: usize) {
     unsafe { reovim_input_enqueue_raw(data, size, &raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn input_blocking() -> bool {
     unsafe { reovim_input_blocking(&raw const reovim_os_input_host) }
 }

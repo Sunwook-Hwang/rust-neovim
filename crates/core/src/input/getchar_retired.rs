@@ -417,7 +417,6 @@ pub unsafe extern "C" fn get_inserted() -> OptionString {
     unsafe { reovim_get_inserted(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn stuff_empty() -> bool {
     unsafe { reovim_stuff_empty(HOST) }
 }
@@ -450,12 +449,10 @@ pub unsafe extern "C" fn CancelRedo() {
     unsafe { reovim_CancelRedo(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn saveRedobuff(save_redo: *mut SavedRedo) {
     unsafe { reovim_saveRedobuff(save_redo, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
     unsafe { reovim_restoreRedobuff(save_redo, HOST) }
 }
@@ -475,7 +472,6 @@ pub unsafe extern "C" fn AppendToRedobuffSpec(text: *const u8) {
     unsafe { reovim_AppendToRedobuffSpec(text, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn AppendCharToRedobuff(c: i32) {
     unsafe { reovim_AppendCharToRedobuff(c, HOST) }
 }
@@ -516,7 +512,6 @@ pub unsafe extern "C" fn stuffescaped(arg: *const u8, literally: bool) {
     unsafe { reovim_stuffescaped(arg, literally, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn start_redo(count: i32, old_redo: bool) -> i32 {
     unsafe { reovim_start_redo(count, old_redo, HOST) }
 }
@@ -533,7 +528,6 @@ pub unsafe extern "C" fn noremap_keys() -> bool {
     unsafe { reovim_noremap_keys(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_typebuf(
     str_ptr: *mut u8,
     noremap: i32,
@@ -553,12 +547,10 @@ pub unsafe extern "C" fn typebuf_changed(tb_change_cnt: i32) -> bool {
     unsafe { reovim_typebuf_changed(tb_change_cnt, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn typebuf_typed() -> i32 {
     unsafe { reovim_typebuf_typed(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn typebuf_maplen() -> i32 {
     unsafe { reovim_typebuf_maplen(HOST) }
 }
@@ -597,7 +589,6 @@ pub unsafe extern "C" fn open_scriptin(scriptin_name: *mut u8) -> bool {
     unsafe { reovim_open_scriptin(scriptin_name, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn using_script() -> i32 {
     unsafe { reovim_using_script(MAP_HOST) }
 }
@@ -620,7 +611,6 @@ pub unsafe extern "C" fn safe_vgetc() -> i32 {
     unsafe { reovim_safe_vgetc(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn plain_vgetc() -> i32 {
     unsafe { reovim_plain_vgetc(HOST) }
 }
@@ -634,7 +624,6 @@ pub unsafe extern "C" fn vpeekc_any() -> i32 {
     unsafe { reovim_vpeekc_any(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn char_avail() -> bool {
     unsafe { reovim_char_avail(HOST) }
 }
@@ -666,7 +655,6 @@ pub unsafe extern "C" fn f_getcharmod(
     unsafe { reovim_f_getcharmod(argvars, rettv, fptr, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vungetc(c: i32) {
     unsafe { reovim_vungetc(c, HOST) }
 }
@@ -679,7 +667,6 @@ pub unsafe extern "C" fn fix_input_buffer(buf: *mut u8, len: i32) -> i32 {
     unsafe { reovim_fix_input_buffer(buf, len, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn getcmdkeycmd(
     promptc: i32,
     cookie: *mut c_void,

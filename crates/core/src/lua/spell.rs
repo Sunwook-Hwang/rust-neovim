@@ -96,7 +96,6 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_open(
 
 /// # Safety
 /// Retains Neovim's `nlua_spell_check` C entry point contract.
-#[unsafe(export_name = "nlua_spell_check")]
 pub unsafe extern "C-unwind" fn entry_nlua_spell_check(state: *mut State) -> i32 {
     unsafe { reovim_lua_spell_check(state) }
 }
@@ -123,7 +122,6 @@ static SPELL_FUNCTIONS: SyncRegs = SyncRegs([
 
 /// # Safety
 /// Retains Neovim's `luaopen_spell` C entry point contract.
-#[unsafe(export_name = "luaopen_spell")]
 pub unsafe extern "C-unwind" fn entry_luaopen_spell(state: *mut State) -> i32 {
     unsafe { reovim_lua_spell_open(state, SPELL_FUNCTIONS.0.as_ptr().cast()) }
 }

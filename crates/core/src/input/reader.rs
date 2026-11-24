@@ -111,7 +111,6 @@ pub unsafe fn language(character: i32, condition: bool, h: &MappingReaderHost) -
 
 /// # Safety
 /// Native callers provide live typeahead, key/depth pointers and mapping storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_handle_mapping(
     key_length: *mut i32,
     timed_out: *const bool,
@@ -418,14 +417,12 @@ pub unsafe extern "C" fn reovim_handle_mapping(
 
 /// # Safety
 /// Host script index remains live during the call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_using_script(host: *const MappingReaderHost) -> i32 {
     unsafe { i32::from(*(*(*host).buffers).current_script >= 0) }
 }
 
 /// # Safety
 /// Host input state and beep service satisfy the original getchar contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_beep_flush(host: *const MappingReaderHost) {
     unsafe {
         let h = &*host;
@@ -620,7 +617,6 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
 /// # Safety
 /// Native input state is borrowed for the call; services may reenter and replace
 /// typeahead or the current buffer/window. Storage is re-read after those calls.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHost) -> i32 {
     unsafe {
         let h = &*host;

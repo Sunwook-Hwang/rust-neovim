@@ -1,4 +1,5 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
+#![allow(dead_code)]
 use super::*;
 use crate::ffi::luajit::{lua_getfield, lua_settable};
 use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
@@ -132,7 +133,6 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
 
 /// # Safety
 /// Retains Neovim's `nlua_read_secure` C entry point contract.
-#[unsafe(export_name = "nlua_read_secure")]
 pub unsafe extern "C-unwind" fn entry_nlua_read_secure(path: *const u8) -> *mut u8 {
     unsafe { reovim_lua_read_secure(path) }
 }
