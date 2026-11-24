@@ -214,21 +214,21 @@ keys!(color_key "ColorKey" ColorKey, 4, u32_get = false;
 
 /// # Safety
 /// Retains Neovim's `mh_realloc` C entry point contract.
-#[unsafe(export_name = "mh_realloc")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_mh_realloc(hash: *mut MapHash, minimum: u32) {
     unsafe { maps::reovim_mh_realloc(hash, minimum, array_host()) }
 }
 
 /// # Safety
 /// Retains Neovim's `mh_clear` C entry point contract.
-#[unsafe(export_name = "mh_clear")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_mh_clear(hash: *mut MapHash) {
     unsafe { maps::reovim_mh_clear(hash, array_host()) }
 }
 
 /// # Safety
 /// Retains Neovim's `pmap_del2` C entry point contract.
-#[unsafe(export_name = "pmap_del2")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_pmap_del2(map: *mut Map, key: *const c_char) {
     unsafe { maps::reovim_pmap_del2(map, key.cast(), array_host()) }
 }

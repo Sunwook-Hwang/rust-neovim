@@ -303,14 +303,14 @@ static SHA_STORAGE: ShaStorage = ShaStorage {
 
 /// # Safety
 /// Retains Neovim's `sha256_start` C entry point contract.
-#[unsafe(export_name = "sha256_start")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_sha256_start(context: *mut Context) {
     unsafe { reovim_sha256_start(context) }
 }
 
 /// # Safety
 /// Retains Neovim's `sha256_update` C entry point contract.
-#[unsafe(export_name = "sha256_update")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_sha256_update(
     context: *mut Context,
     input: *const u8,
@@ -321,14 +321,14 @@ pub unsafe extern "C" fn entry_sha256_update(
 
 /// # Safety
 /// Retains Neovim's `sha256_finish` C entry point contract.
-#[unsafe(export_name = "sha256_finish")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_sha256_finish(context: *mut Context, digest: *mut u8) {
     unsafe { reovim_sha256_finish(context, digest) }
 }
 
 /// # Safety
 /// Retains Neovim's `sha256_bytes` C entry point contract.
-#[unsafe(export_name = "sha256_bytes")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_sha256_bytes(
     buffer: *const u8,
     length: usize,
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn entry_sha256_bytes(
 
 /// # Safety
 /// Retains Neovim's `sha256_self_test` C entry point contract.
-#[unsafe(export_name = "sha256_self_test")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_sha256_self_test() -> bool {
     unsafe { reovim_sha256_self_test() }
 }
