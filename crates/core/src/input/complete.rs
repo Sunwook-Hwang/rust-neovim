@@ -947,15 +947,7 @@ impl CompleteHost {
     }
 }
 
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> i32;
-    fn fclose(file: *mut c_void) -> i32;
-    fn strncmp(
-        left: *const core::ffi::c_char,
-        right: *const core::ffi::c_char,
-        length: usize,
-    ) -> i32;
-}
+use crate::ffi::libc_ext::{atoi, fclose, strncmp};
 unsafe fn completion_text(_h: &CompleteHost) -> *const super::edit::text::InsertTextHost {
     &raw const crate::input::edit::retired::reovim_insert_text_host
 }

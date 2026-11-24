@@ -47,13 +47,8 @@ use core::{
     ptr,
 };
 
-use crate::ffi::libc_ext::stderr;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn fprintf(stream: *mut c_void, fmt: *const u8, ...) -> i32;
-    pub(super) fn uv_strerror(err: i32) -> *const u8;
-}
+use crate::ffi::libc_ext::{fprintf, stderr};
+pub(super) use crate::ffi::libuv::uv_strerror;
 
 const TYPELEN_INIT: usize = 265;
 const NSCRIPT: usize = 15;

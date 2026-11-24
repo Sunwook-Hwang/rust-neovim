@@ -15,10 +15,7 @@ pub(super) use crate::highlight_group::retired::syn_check_group;
 unsafe extern "C-unwind" {
     pub(super) fn internal_error(name: *const u8);
 }
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn reovim_text_gettext(message: *const u8) -> *const u8;
-}
+use crate::text::strings_retired::reovim_text_gettext;
 
 /// The leading fields of `nlua_ref_state_t`.
 #[repr(C)]
@@ -34,7 +31,8 @@ pub(super) static mut typval_conv_special: bool = false;
 pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
     unsafe {
         crate::message::semsg_fmt(
-            reovim_text_gettext(c"E5102: Lua failed to grow stack to %i".as_ptr().cast()),
+            reovim_text_gettext(c"E5102: Lua failed to grow stack to %i".as_ptr().cast())
+                .cast_const(),
             &[crate::message::FormatArg::Signed(i64::from(size))],
         );
     }
@@ -56,7 +54,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_empty_dictionary() -> i32 {
 pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
     unsafe {
         crate::message::semsg_fmt(
-            reovim_text_gettext(c"E1502: Lua failed to grow stack to %i".as_ptr().cast()),
+            reovim_text_gettext(c"E1502: Lua failed to grow stack to %i".as_ptr().cast())
+                .cast_const(),
             &[crate::message::FormatArg::Signed(i64::from(size))],
         );
     }

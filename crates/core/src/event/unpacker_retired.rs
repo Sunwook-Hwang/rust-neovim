@@ -5,7 +5,7 @@
 //! names the same object or function (checked by `tests/evalrpc_retired_msgpack_verify.py`).
 #![allow(dead_code)]
 use super::unpacker::{
-    Bytes, Hash, Host, Parser, Reader, Token, UiHandler, Unpacker, Walk, reovim_unpack,
+    Bytes, Hash, Host, Parser, Token, UiHandler, Unpacker, Walk, reovim_unpack,
     reovim_unpack_array, reovim_unpack_integer, reovim_unpack_keydict, reovim_unpack_skip,
     reovim_unpack_string, reovim_unpack_uint_or_sint, reovim_unpacker_advance,
     reovim_unpacker_init, reovim_unpacker_parse_header, reovim_unpacker_parse_redraw,
@@ -49,26 +49,8 @@ pub(super) unsafe fn ui_client_get_redraw_handler(
 
 pub(super) use crate::grid::retired::reovim_grid_host;
 
-unsafe extern "C" {
-    pub(super) fn mpack_tokbuf_init(reader: *mut Reader);
-    pub(super) fn mpack_read(
-        reader: *mut Reader,
-        data: *mut *const u8,
-        size: *mut usize,
-        token: *mut Token,
-    ) -> i32;
-    pub(super) fn mpack_rtoken(data: *mut *const u8, size: *mut usize, token: *mut Token) -> i32;
-    // Declared exactly as `value::decode::msgpack` does; the table field uses this
-    // module's identical `mpack_parser_t` mirror (transmuted below).
-    fn mpack_parser_init(parser: *mut DecodeParser, capacity: u32);
-    fn mpack_parse(
-        parser: *mut DecodeParser,
-        data: *mut *const u8,
-        size: *mut usize,
-        enter: unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
-        exit: unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
-    ) -> i32;
-}
+use crate::ffi::mpack::{mpack_parse, mpack_parser_init};
+pub(super) use crate::ffi::mpack::{mpack_read, mpack_rtoken, mpack_tokbuf_init};
 
 pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
     unsafe { mpack_parser_init(parser.cast(), capacity) }

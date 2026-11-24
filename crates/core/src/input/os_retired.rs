@@ -83,9 +83,7 @@ pub static mut reovim_breakcheck_count: i32 = 0;
 
 pub(super) use crate::event::lifecycle::leave::getout;
 
-unsafe extern "C" {
-    fn uv_guess_handle(file: i32) -> i32;
-}
+use crate::ffi::libuv::uv_guess_handle;
 
 unsafe extern "C" fn input_read_cb(
     stream: *mut c_void,

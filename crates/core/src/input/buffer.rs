@@ -428,10 +428,7 @@ unsafe fn format_error(
         crate::message::reovim_semsg(m);
     }
 }
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> i32;
-    fn fputc(character: i32, file: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::{atoi, fputc};
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety

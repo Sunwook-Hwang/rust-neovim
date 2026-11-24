@@ -510,9 +510,7 @@ unsafe fn format(
         );
     }
 }
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::atoi;
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety

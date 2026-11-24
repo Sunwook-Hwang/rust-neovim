@@ -13,9 +13,7 @@ use crate::regex::{Match, Prog};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
-unsafe extern "C" {
-    fn strcmp(left: *const u8, right: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

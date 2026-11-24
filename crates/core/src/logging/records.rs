@@ -39,11 +39,7 @@ pub unsafe extern "C" fn reovim_log_init(
     INITIALIZED.store(true, Ordering::Release);
 }
 
-use crate::ffi::libc_ext::{fprintf, fwrite, snprintf};
-
-unsafe extern "C" {
-    fn fflush(file: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::{fflush, fprintf, fwrite, snprintf};
 
 #[repr(C)]
 pub struct Record {

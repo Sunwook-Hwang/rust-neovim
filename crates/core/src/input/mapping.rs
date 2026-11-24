@@ -87,16 +87,7 @@ pub(crate) const FUNCTION_FLAGS: usize = 4;
 pub(crate) const FUNCTION_LUA: usize = 96;
 #[repr(C)]
 pub struct MappingHost(pub u8);
-unsafe extern "C" {
-    fn strncmp(
-        left: *const core::ffi::c_char,
-        right: *const core::ffi::c_char,
-        length: usize,
-    ) -> i32;
-    fn strstr(haystack: *const u8, needle: *const u8) -> *mut u8;
-    fn fputs(text: *const u8, file: *mut c_void) -> i32;
-    fn fputc(character: i32, file: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::{fputc, fputs, strncmp, strstr};
 fn string_value(text: *const u8) -> Value {
     Value {
         kind: 2,

@@ -20,12 +20,7 @@ use core::{ffi::c_void, ptr};
 mod table;
 pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn utf8proc_grapheme_break(first: i32, second: i32) -> bool;
-}
+pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break;
 
 #[inline]
 pub(super) fn p_dg_ptr() -> *const i32 {

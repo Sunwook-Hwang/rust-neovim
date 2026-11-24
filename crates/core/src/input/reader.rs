@@ -120,13 +120,7 @@ impl MappingReaderHost {
     }
 }
 
-unsafe extern "C" {
-    fn strncmp(
-        left: *const core::ffi::c_char,
-        right: *const core::ffi::c_char,
-        length: usize,
-    ) -> i32;
-}
+use crate::ffi::libc_ext::strncmp;
 
 /// Apply the language map under the same typing/mapping conditions as LANGMAP_ADJUST.
 /// # Safety
