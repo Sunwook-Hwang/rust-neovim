@@ -55,17 +55,7 @@ pub struct Host {
     pub restart_pending: *mut bool,
     pub highlight: *const HighlightHost,
     pub handlers: *const Handler,
-    pub handler_hash: unsafe extern "C" fn(*const u8, usize) -> i32,
-    pub start_job: unsafe extern "C" fn(*mut *mut u8, *const u8) -> u64,
-    pub replace_stdin: unsafe extern "C" fn(i32),
-    pub enqueue_connect:
-        unsafe extern "C" fn(unsafe extern "C" fn(*mut *mut c_void), *mut u8, *const Host),
-    pub log: unsafe extern "C" fn(i32, *const u8, *const u8, u64),
-    pub exit: unsafe extern "C" fn(i32) -> !,
-    pub parse_highlight:
-        unsafe extern "C" fn(ApiDict, *mut KeyHighlight, *mut ApiError, *mut bool) -> bool,
     pub startup: *const crate::profile::StartupHost,
-    pub process_events: unsafe extern "C" fn(),
 }
 unsafe impl Sync for Host {}
 unsafe fn string(text: *const u8) -> ApiString {
@@ -248,12 +238,12 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8, 
             *args.add(i + 1) = crate::allocation::reovim_xstrdup(*argv.add(i), h.allocation);
         }
         *args.add(argc + 1) = ptr::null_mut();
-        let channel = (h.start_job)(args, exepath);
+        let channel = retired::reovim_ui_client_start_job(args, exepath);
         if channel == 0 {
             return 0;
         }
         if *h.forward_stdin {
-            (h.replace_stdin)(if *h.stderr_tty { 2 } else { 1 });
+            retired::reovim_ui_client_replace_stdin(if *h.stderr_tty { 2 } else { 1 });
         }
         channel
     }
@@ -261,7 +251,7 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8, 
 unsafe fn resize(args: ApiArray, h: &Host) {
     unsafe {
         if args.size < 3 || (0..3).any(|i| (*args.items.add(i)).kind != 2) {
-            (h.log)(0, c"grid_resize".as_ptr().cast(), ptr::null(), 0);
+            retired::reovim_ui_client_log(0, c"grid_resize".as_ptr().cast(), ptr::null(), 0);
             return;
         }
         let _grid = (*args.items).data.integer;
@@ -287,7 +277,7 @@ unsafe fn attributes(d: ApiDict, rgb: bool, h: &Host) -> HlAttrs {
         };
         let mut key: KeyHighlight = core::mem::zeroed();
         let mut url = false;
-        if !(h.parse_highlight)(d, &mut key, &mut err, &mut url) {
+        if !retired::reovim_ui_client_parse_highlight(d, &mut key, &mut err, &mut url) {
             return HlAttrs {
                 rgb_ae_attr: 0,
                 cterm_ae_attr: 0,
@@ -335,14 +325,14 @@ unsafe fn connect_event(args: *mut *mut c_void, h: &Host) {
             &raw const reovim_channel_host,
         );
         if *err != 0 {
-            (h.log)(1, address, err, 0);
+            retired::reovim_ui_client_log(1, address, err, 0);
             ((*h.allocation).free)(address.cast());
             *h.exit_status = 1;
-            (h.exit)(1);
+            retired::os_exit(1);
         }
         *h.channel = channel;
         attach(*h.width, *h.height, *h.term, *h.rgb, h);
-        (h.log)(3, address, ptr::null(), channel);
+        retired::reovim_ui_client_log(3, address, ptr::null(), channel);
         ((*h.allocation).free)(address.cast());
     }
 }
@@ -354,7 +344,7 @@ unsafe fn restart(h: &Host) {
         *h.restart_pending = false;
         let args = *h.restart_args;
         if args.size < 1 || (*args.items).kind != 4 {
-            (h.log)(0, c"restart".as_ptr().cast(), ptr::null(), 0);
+            retired::reovim_ui_client_log(0, c"restart".as_ptr().cast(), ptr::null(), 0);
         } else {
             let address = (*args.items).data.string.data;
             let tcp = !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(
@@ -375,11 +365,11 @@ unsafe fn restart(h: &Host) {
                 &raw const reovim_channel_host,
             );
             if *err != 0 {
-                (h.log)(2, address, err, 0);
+                retired::reovim_ui_client_log(2, address, err, 0);
             } else {
                 *h.channel = channel;
                 attach(*h.width, *h.height, *h.term, *h.rgb, h);
-                (h.log)(4, address, ptr::null(), channel);
+                retired::reovim_ui_client_log(4, address, ptr::null(), channel);
             }
         }
         // Reload after callbacks, matching Native cleanup of its current restart array.
@@ -396,11 +386,11 @@ unsafe fn run(h: &Host) -> ! {
         crate::tui::reovim_tui_start(h.tui, h.width, h.height, h.term, h.rgb);
         attach(*h.width, *h.height, *h.term, *h.rgb, h);
         if crate::environment::reovim_os_env_exists(c"__NVIM_TEST_LOG".as_ptr().cast(), true) {
-            (h.log)(5, ptr::null(), ptr::null(), 0);
+            retired::reovim_ui_client_log(5, ptr::null(), ptr::null(), 0);
         }
         crate::profile::reovim_startup_finish(h.startup);
         loop {
-            (h.process_events)();
+            retired::reovim_ui_client_process_events();
         }
     }
 }
@@ -424,17 +414,17 @@ internal!(reovim_ui_client_detach,()->(),h,{crate::event::rpc_channel::reovim_rp
 internal!(reovim_ui_client_run,()->!,h,{run(h)});
 export!(reovim_ui_client_stop,()->(),h,{*h.attached=false;if !crate::tui::reovim_tui_is_stopped(*h.tui){crate::tui::reovim_tui_stop(*h.tui);}});
 export!(reovim_ui_client_set_size,(width:i32,height:i32)->(),h,{if *h.attached {let mut args=[integer(i64::from(width)),integer(i64::from(height))];crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(*h.channel,c"nvim_ui_try_resize".as_ptr().cast(),ApiArray{size:2,capacity:2,items:args.as_mut_ptr()},&raw const reovim_rpc_channel_host);}*h.width=width;*h.height=height;});
-internal!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error:*mut ApiError)->Handler,h,{let _=error;let hash=(h.handler_hash)(name,length);if hash<0{Handler{name:ptr::null(),function:None}}else{*h.handlers.add(hash as usize)}});
+internal!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error:*mut ApiError)->Handler,h,{let _=error;let hash=retired::ui_client_handler_hash(name,length);if hash<0{Handler{name:ptr::null(),function:None}}else{*h.handlers.add(hash as usize)}});
 internal!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,h,{let _=(channel,args,arena,h);crate::api::incoming::reovim_api_indirect_reovim_ui_client_request_error(error);ApiObject{kind:0,data:ApiData{integer:0}}});
 export!(reovim_ui_client_dict2hlattrs,(d:ApiDict,rgb:bool)->HlAttrs,h,{attributes(d,rgb,h)});
 export!(reovim_ui_client_event_grid_resize,(args:ApiArray)->(),h,{resize(args,h)});
 internal!(reovim_ui_client_event_grid_line,(args:ApiArray)->!,h,{let _=(args,h);std::process::abort();});
 export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),h,{let g=&*line;let end=i64::from(g.args[2].wrapping_add(g.column));let clear=end+i64::from(g.clear);crate::tui::reovim_tui_raw_line(*h.tui,i64::from(g.args[1]),i64::from(g.args[2]),end,clear,i64::from(g.attribute),i32::from(g.wrap),*h.line_chars,*h.line_attrs);});
-internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=4 {(h.log)(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size,h.allocation).cast();(h.enqueue_connect)(reovim_channel_connect_callback,address,h);*h.channel=u64::MAX;});
+internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=4 {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size,h.allocation).cast();retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address,h);*h.channel=u64::MAX;});
 internal!(reovim_channel_connect_event,(args:*mut *mut c_void)->(),h,{connect_event(args,h)});
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),h,{crate::api::incoming::reovim_api_direct_api_free_array(*h.restart_args);*h.restart_args=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());*h.restart_pending=true;});
 export!(reovim_ui_client_attach_to_restarted_server,()->(),h,{restart(h)});
-export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=2 {(h.log)(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}*h.error_exit=(*args.items).data.integer as i32;});
+export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=2 {retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}*h.error_exit=(*args.items).data.integer as i32;});
 internal!(reovim_ui_client_free_all_mem,()->(),h,{crate::tui::reovim_tui_free_all_mem(*h.tui);((*h.allocation).free)((*h.line_chars).cast());((*h.allocation).free)((*h.line_attrs).cast());});
 /// # Safety
 /// Enqueued arguments own the address and borrow the process-lifetime Host.

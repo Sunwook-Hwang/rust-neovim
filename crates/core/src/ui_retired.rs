@@ -92,7 +92,7 @@ unsafe extern "C" {
     static p_debug: *mut u8;
     static mut resize_events: *mut c_void;
 
-    fn do_autocmd_uienter(chanid: u64, attached: bool);
+    pub(super) fn do_autocmd_uienter(chanid: u64, attached: bool);
     fn multiqueue_put_event(queue: *mut c_void, event: NativeEvent);
     fn map_put_ref_uint32_t_ptr_t(
         map: *mut Map,
@@ -197,7 +197,7 @@ unsafe extern "C" {
         zindex: i64,
         compindex: i64,
     );
-    fn remote_ui_option_set(ui: *mut RemoteUi, name: ApiString, value: ApiObject);
+    pub(super) fn remote_ui_option_set(ui: *mut RemoteUi, name: ApiString, value: ApiObject);
     fn remote_ui_raw_line(
         ui: *mut RemoteUi,
         grid: i64,
@@ -284,13 +284,13 @@ static mut uilog_seen: usize = 0;
 static mut uilog_last_event: *const u8 = ptr::null();
 
 // Static C callbacks of retired `ui.c`.
-unsafe extern "C" fn reovim_ui_callback_put(ns: u32) -> *mut *mut EventCallback {
+pub(super) unsafe fn reovim_ui_callback_put(ns: u32) -> *mut *mut EventCallback {
     unsafe {
         map_put_ref_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut(), ptr::null_mut())
             .cast()
     }
 }
-unsafe extern "C" fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
+pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
     unsafe {
         let slot = map_ref_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut());
         if slot.is_null() {
@@ -300,18 +300,19 @@ unsafe extern "C" fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
         }
     }
 }
-unsafe extern "C" fn reovim_ui_callback_delete(ns: u32) {
+pub(super) unsafe fn reovim_ui_callback_delete(ns: u32) {
     unsafe {
         map_del_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut());
     }
 }
-unsafe extern "C" fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
+pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
     unsafe { ui_call_grid_cursor_goto(grid as i64, row as i64, column as i64) }
 }
-unsafe extern "C" fn reovim_ui_mode_event(mode: ApiString, index: i32) {
+pub(super) unsafe fn reovim_ui_mode_event(mode: ApiString, index: i32) {
     unsafe { ui_call_mode_change(mode, index as i64) }
 }
-unsafe extern "C" fn reovim_ui_raw_line(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn reovim_ui_raw_line(
     grid: i32,
     row: i32,
     start: i32,
@@ -336,7 +337,7 @@ unsafe extern "C" fn reovim_ui_raw_line(
         )
     }
 }
-unsafe extern "C" fn reovim_ui_log_repeated(name: *const u8, count: usize) {
+pub(super) unsafe fn reovim_ui_log_repeated(name: *const u8, count: usize) {
     if cfg!(debug_assertions) {
         unsafe {
             logmsg(
@@ -352,7 +353,7 @@ unsafe extern "C" fn reovim_ui_log_repeated(name: *const u8, count: usize) {
         }
     }
 }
-unsafe extern "C" fn reovim_ui_log_single(name: *const u8) {
+pub(super) unsafe fn reovim_ui_log_single(name: *const u8) {
     if cfg!(debug_assertions) {
         unsafe {
             logmsg(
@@ -367,9 +368,7 @@ unsafe extern "C" fn reovim_ui_log_single(name: *const u8) {
         }
     }
 }
-unsafe extern "C" fn reovim_ui_destroy_callbacks() {}
-unsafe extern "C" fn reovim_ui_free_resize_events() {}
-unsafe extern "C" fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg: *const u8) {
+pub(super) unsafe fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg: *const u8) {
     unsafe {
         logmsg(
             LOGLVL_ERR,
@@ -386,7 +385,7 @@ unsafe extern "C" fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg:
         );
     }
 }
-unsafe extern "C" fn reovim_ui_enqueue_refresh(
+pub(super) unsafe fn reovim_ui_enqueue_refresh(
     callback: unsafe extern "C" fn(*mut *mut c_void),
     context: *mut c_void,
 ) {
@@ -420,10 +419,6 @@ pub static reovim_ui_host: UiHost = UiHost {
         ptr::null_mut()
     },
     entered_cleanup: ptr::null(),
-    log_repeated: reovim_ui_log_repeated,
-    log_single: reovim_ui_log_single,
-    destroy_callbacks: reovim_ui_destroy_callbacks,
-    free_resize_events: reovim_ui_free_resize_events,
     clients: (&raw mut uis).cast(),
     count: &raw mut ui_count,
     extensions: (&raw mut ui_ext).cast(),
@@ -453,19 +448,13 @@ pub static reovim_ui_host: UiHost = UiHost {
     default_grid: (&raw const default_grid).cast(),
     win_allocated_grid: WIN_ALLOCATED_GRID_OFFSET,
     options: ui_call_option_set,
-    remote_option: remote_ui_option_set,
     path_size: MAXPATHL,
-    chdir_event: ui_call_chdir,
-    enter: do_autocmd_uienter,
     callback_count: unsafe { &raw mut ui_event_cbs.set.hash.keys },
     callback_keys: unsafe { (&raw mut ui_event_cbs.set.keys).cast() },
     callback_values: unsafe { (&raw mut ui_event_cbs.values).cast() },
     event_namespace: &raw mut ui_event_ns_id,
     text_lock: &raw mut textlock,
     expression_lock: &raw mut expr_map_lock,
-    callback_put: reovim_ui_callback_put,
-    callback_get: reovim_ui_callback_get,
-    callback_delete: reovim_ui_callback_delete,
     flush_was_busy: &raw mut reovim_flush_was_busy,
     flush_cursor_obscured: &raw mut reovim_flush_cursor_obscured,
     pending_mode_info: &raw mut pending_mode_info_update,
@@ -475,14 +464,6 @@ pub static reovim_ui_host: UiHost = UiHost {
     redraw_debug: &raw const rdb_flags,
     debug_line: OPT_RDB_FLAG_LINE,
     debug_flush: OPT_RDB_FLAG_FLUSH,
-    busy_start: ui_call_busy_start,
-    busy_stop: ui_call_busy_stop,
-    cursor_event: reovim_ui_cursor_event,
-    mode_info_event: ui_call_mode_info_set,
-    mode_event: reovim_ui_mode_event,
-    mouse_on: ui_call_mouse_on,
-    mouse_off: ui_call_mouse_off,
-    flush_event: ui_call_flush,
     called_beep: &raw mut called_vim_beep,
     silent_errors: &raw const emsg_silent,
     assert_fails: &raw const in_assert_fails,
@@ -492,9 +473,6 @@ pub static reovim_ui_host: UiHost = UiHost {
     debug: &raw const p_debug,
     beep_count: &raw mut reovim_beep_count,
     beep_start: &raw mut reovim_beep_start,
-    bell: ui_call_bell,
-    visual_bell_event: ui_call_visual_bell,
-    raw_line: reovim_ui_raw_line,
     lua_runtime: &raw const reovim_lua_runtime_host,
     messages: &raw const reovim_message_core_host,
     busy: &raw mut busy,
@@ -506,10 +484,7 @@ pub static reovim_ui_host: UiHost = UiHost {
         &raw const cterm_normal_fg_color,
         &raw const cterm_normal_bg_color,
     ],
-    default_colors: ui_call_default_colors_set,
     max_clients: MAX_UI_COUNT,
-    callback_log: reovim_ui_callback_log,
-    enqueue_refresh: reovim_ui_enqueue_refresh,
 };
 
 // 36 public C entry points retired from `ui.c`.

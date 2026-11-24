@@ -110,7 +110,7 @@ unsafe extern "C" {
         fmt: *const u8,
         ...
     ) -> bool;
-    fn os_exit(r: i32) -> !;
+    pub(super) fn os_exit(r: i32) -> !;
     fn KeyDict_highlight_get_field(str_: *const u8, len: usize) -> *mut c_void;
     fn api_dict_to_keydict(
         retval: *mut c_void,
@@ -294,7 +294,7 @@ static EVENT_HANDLERS: EventHandlers = EventHandlers([
     },
 ]);
 
-unsafe extern "C" fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *const u8) -> u64 {
+pub(super) unsafe fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *const u8) -> u64 {
     unsafe {
         let on_out = CallbackReaderRaw([0; 64]);
         let mut on_err = CallbackReaderRaw([0; 64]);
@@ -326,7 +326,7 @@ unsafe extern "C" fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *co
     }
 }
 
-unsafe extern "C" fn reovim_ui_client_replace_stdin(fd: i32) {
+pub(super) unsafe fn reovim_ui_client_replace_stdin(fd: i32) {
     unsafe {
         let _ = close(0);
         #[cfg(windows)]
@@ -341,7 +341,7 @@ unsafe extern "C" fn reovim_ui_client_replace_stdin(fd: i32) {
     }
 }
 
-unsafe extern "C" fn reovim_ui_client_enqueue_connect(
+pub(super) unsafe fn reovim_ui_client_enqueue_connect(
     callback: unsafe extern "C" fn(*mut *mut c_void),
     address: *mut u8,
     host: *const Host,
@@ -364,7 +364,7 @@ unsafe extern "C" fn reovim_ui_client_enqueue_connect(
     }
 }
 
-unsafe extern "C" fn reovim_ui_client_log(
+pub(super) unsafe fn reovim_ui_client_log(
     kind: i32,
     text: *const u8,
     err: *const u8,
@@ -437,7 +437,7 @@ unsafe extern "C" fn reovim_ui_client_log(
     }
 }
 
-unsafe extern "C" fn reovim_ui_client_parse_highlight(
+pub(super) unsafe fn reovim_ui_client_parse_highlight(
     d: ApiDict,
     dict: *mut KeyHighlight,
     err: *mut ApiError,
@@ -452,7 +452,7 @@ unsafe extern "C" fn reovim_ui_client_parse_highlight(
     }
 }
 
-unsafe extern "C" fn reovim_ui_client_process_events() {
+pub(super) unsafe fn reovim_ui_client_process_events() {
     unsafe {
         let events = *(&raw mut main_loop)
             .cast::<u8>()
@@ -490,15 +490,7 @@ pub static reovim_ui_client_host: Host = Host {
     restart_pending: &raw mut restart_pending,
     highlight: &raw const reovim_highlight_core_host,
     handlers: EVENT_HANDLERS.0.as_ptr(),
-    handler_hash: ui_client_handler_hash,
-    start_job: reovim_ui_client_start_job,
-    replace_stdin: reovim_ui_client_replace_stdin,
-    enqueue_connect: reovim_ui_client_enqueue_connect,
-    log: reovim_ui_client_log,
-    exit: os_exit,
-    parse_highlight: reovim_ui_client_parse_highlight,
     startup: &raw const reovim_startup_host,
-    process_events: reovim_ui_client_process_events,
 };
 
 #[unsafe(no_mangle)]
