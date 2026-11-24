@@ -177,7 +177,7 @@ impl MappingHost {
     unsafe fn word_character(&self, text: *const u8) -> bool {
         unsafe {
             crate::value::expression::text::reovim_vim_iswordp_buf(
-                (*(*self.input()).messages).text,
+                (*crate::input::input_hf::messages()).text,
                 text,
                 *self.current_buffer(),
             )
@@ -204,7 +204,7 @@ impl MappingHost {
         unsafe {
             crate::message::reovim_iemsg(
                 self.translate(c"E228: makemap: Illegal mode".as_ptr().cast()),
-                (*self.input()).messages,
+                crate::input::input_hf::messages(),
             )
         }
     }
@@ -222,7 +222,7 @@ impl MappingHost {
                     .cast(),
                 ),
                 0,
-                (*self.input()).messages,
+                crate::input::input_hf::messages(),
             );
         }
     }
@@ -233,7 +233,7 @@ impl MappingHost {
                 self.api_exists_errors()[(code - 5) as usize * 2 + usize::from(abbreviation)],
                 text,
                 false,
-                &*(*self.input()).messages,
+                &*crate::input::input_hf::messages(),
             )
         }
     }
@@ -258,7 +258,7 @@ impl MappingHost {
     unsafe fn find_function(&self, name: *const u8) -> *mut c_void {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_find_func(
-                (*(*(*self.input()).messages).vars).user,
+                (*(*crate::input::input_hf::messages()).vars).user,
                 name,
             )
             .cast()
@@ -271,7 +271,7 @@ impl MappingHost {
                 self.illegal_mode_format(),
                 mode,
                 false,
-                &*(*self.input()).messages,
+                &*crate::input::input_hf::messages(),
             )
         }
     }
@@ -280,7 +280,7 @@ impl MappingHost {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_set_char(
                 character,
-                (*(*self.input()).messages).vars,
+                (*crate::input::input_hf::messages()).vars,
             )
         }
     }
@@ -301,13 +301,13 @@ impl MappingHost {
                 format,
                 ptr::null_mut(),
                 args.as_mut_ptr(),
-                (*(*self.input()).messages).formatter,
+                (*crate::input::input_hf::messages()).formatter,
             );
         }
     }
     unsafe fn missing_character(&self, output: *mut u8, capacity: usize, character: i32) {
         unsafe {
-            let m = &*(*self.input()).messages;
+            let m = &*crate::input::input_hf::messages();
             let t = &*m.text;
             let decoded = if character < 0 {
                 (-character) & 255
@@ -361,7 +361,7 @@ impl MappingHost {
         to_length: i32,
     ) {
         unsafe {
-            let m = &*(*self.input()).messages;
+            let m = &*crate::input::input_hf::messages();
             let mut args = [
                 number_value(i64::from(from_length)),
                 string_value(from),
@@ -382,7 +382,7 @@ impl MappingHost {
     }
     pub(crate) unsafe fn report_lua_error(&self, text: *const u8) {
         unsafe {
-            let m = &*(*self.input()).messages;
+            let m = &*crate::input::input_hf::messages();
             if crate::message::reovim_emsg_not_now(m) != 0 {
                 return;
             }
@@ -402,7 +402,7 @@ impl MappingHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_set_sctx(
                 context.cast(),
-                (*(*(*self.input()).messages).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
             )
         }
     }
@@ -412,7 +412,7 @@ impl MappingHost {
             crate::lua::converter::executor::reovim_lua_funcref_str(
                 reference,
                 arena.cast(),
-                (*(*(*self.input()).messages).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
             )
         }
     }
@@ -421,7 +421,7 @@ impl MappingHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_copy_ref(
                 reference,
-                (*(*(*self.input()).messages).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
             )
         }
     }
@@ -430,7 +430,7 @@ impl MappingHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_free_ref(
                 reference,
-                (*(*(*self.input()).messages).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
             )
         }
     }
@@ -452,7 +452,7 @@ impl MappingHost {
                 0,
                 ptr::null_mut(),
                 error,
-                (*(*(*self.input()).messages).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
             )
         }
     }
@@ -460,20 +460,25 @@ impl MappingHost {
     unsafe fn boolean(&self, value: *const Value) -> i64 {
         unsafe {
             crate::value::control::reovim_value_bool(
-                (*(*self.input()).messages).value_control,
+                (*crate::input::input_hf::messages()).value_control,
                 value,
             )
         }
     }
     #[inline]
     unsafe fn clear_error(&self, error: *mut crate::decoration::ApiError) {
-        unsafe { crate::decoration::clear_api_error(error, (*(*self.input()).messages).allocation) }
+        unsafe {
+            crate::decoration::clear_api_error(
+                error,
+                (*crate::input::input_hf::messages()).allocation,
+            )
+        }
     }
     #[inline]
     unsafe fn eval_string(&self, source: *mut u8, join: bool, simple: bool) -> *mut u8 {
         unsafe {
             crate::value::expression::evaluator::reovim_eval_to_string_eap(
-                (*(*self.input()).messages).evaluator,
+                (*crate::input::input_hf::messages()).evaluator,
                 source,
                 join,
                 ptr::null_mut(),
@@ -484,28 +489,33 @@ impl MappingHost {
 
     #[inline]
     unsafe fn message_kind(&self, text: *const u8) {
-        unsafe { crate::message::reovim_msg_ext_set_kind(text, (*self.input()).messages) }
+        unsafe { crate::message::reovim_msg_ext_set_kind(text, crate::input::input_hf::messages()) }
     }
     #[inline]
     unsafe fn message_start(&self) {
-        unsafe { crate::message::reovim_msg_start((*self.input()).messages) }
+        unsafe { crate::message::reovim_msg_start(crate::input::input_hf::messages()) }
     }
     #[inline]
     unsafe fn filter_message(&self, text: *const u8) -> bool {
-        unsafe { crate::message::reovim_message_filtered(text, (*self.input()).messages) }
+        unsafe { crate::message::reovim_message_filtered(text, crate::input::input_hf::messages()) }
     }
     #[inline]
     unsafe fn put_character(&self, code: i32) {
-        unsafe { crate::message::reovim_msg_putchar(code, (*self.input()).messages) }
+        unsafe { crate::message::reovim_msg_putchar(code, crate::input::input_hf::messages()) }
     }
     #[inline]
     unsafe fn put_string(&self, text: *const u8) {
-        unsafe { crate::message::reovim_msg_puts(text, (*self.input()).messages) }
+        unsafe { crate::message::reovim_msg_puts(text, crate::input::input_hf::messages()) }
     }
     #[inline]
     unsafe fn put_highlight(&self, text: *const u8, highlight: i32, history: bool) {
         unsafe {
-            crate::message::reovim_msg_puts_hl(text, highlight, history, (*self.input()).messages)
+            crate::message::reovim_msg_puts_hl(
+                text,
+                highlight,
+                history,
+                crate::input::input_hf::messages(),
+            )
         }
     }
     #[inline]
@@ -515,18 +525,23 @@ impl MappingHost {
                 text,
                 spaces,
                 maximum,
-                (*self.input()).messages,
+                crate::input::input_hf::messages(),
             )
         }
     }
     #[inline]
     unsafe fn clear_message(&self) {
-        unsafe { crate::message::reovim_msg_clr_eos((*self.input()).messages) }
+        unsafe { crate::message::reovim_msg_clr_eos(crate::input::input_hf::messages()) }
     }
     #[inline]
     unsafe fn special_save(&self, text: *const u8, spaces: bool, less: bool) -> *mut u8 {
         unsafe {
-            crate::message::reovim_str2special_save(text, spaces, less, (*self.input()).messages)
+            crate::message::reovim_str2special_save(
+                text,
+                spaces,
+                less,
+                crate::input::input_hf::messages(),
+            )
         }
     }
     #[inline]
@@ -543,7 +558,7 @@ impl MappingHost {
                 spaces,
                 less,
                 arena.cast(),
-                (*self.input()).messages,
+                crate::input::input_hf::messages(),
             )
         }
     }
@@ -616,7 +631,7 @@ export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     if h.filter_message((*entry).keys) && h.filter_message((*entry).text)
         && ((*entry).description.is_null() || h.filter_message((*entry).description)) {return;}
     if *h.message_column()>0 || *h.message_silent()!=0 {
-        h.put_character(10);if *(*h.input()).interrupted {return;}
+        h.put_character(10);if *crate::input::input_hf::interrupted() {return;}
     }
     let mut modes=[0u8;7];reovim_map_mode_to_chars((*entry).mode,modes.as_mut_ptr(),h);
     h.put_string(modes.as_ptr());
@@ -685,9 +700,9 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
             if print {h.message_start();}
             if (*args).unique && maps==buffer_maps && has_lhs && has_rhs && maptype!=1 {
                 for index in 0..if abbreviation {1} else {256} {
-                    if *(*h.input()).interrupted {break;}
+                    if *crate::input::input_hf::interrupted() {break;}
                     let mut entry=if abbreviation {*h.global_abbreviation()} else {*h.global_maps().add(index)};
-                    while !entry.is_null() && !*(*h.input()).interrupted {
+                    while !entry.is_null() && !*crate::input::input_hf::interrupted() {
                         if (*entry).mode & mode!=0 && (*entry).key_length==length && same_prefix((*entry).keys,lhs,length) {
                             result=6;break 'finish;
                         }
@@ -697,9 +712,9 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
             }
             if maps!=buffer_maps && !has_rhs && maptype!=1 {
                 for index in 0..if abbreviation {1} else {256} {
-                    if *(*h.input()).interrupted {break;}
+                    if *crate::input::input_hf::interrupted() {break;}
                     let mut entry= *head(buffer,true,abbreviation,index,h);
-                    while !entry.is_null() && !*(*h.input()).interrupted {
+                    while !entry.is_null() && !*crate::input::input_hf::interrupted() {
                         if (*entry).simplified==0 && (*entry).mode & mode!=0
                             && (!has_lhs || same_prefix((*entry).keys,lhs,(*entry).key_length.min(length))) {
                             reovim_showmap(entry,true,h);did_local=true;
@@ -709,14 +724,14 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                 }
             }
             for round in 0..if maptype==1 && !lhs_only {2} else {1} {
-                if did_it || *(*h.input()).interrupted {break;}
+                if did_it || *crate::input::input_hf::interrupted() {break;}
                 let (start,end)=if (round==0 && has_lhs) || abbreviation {
                     let start=if abbreviation {0} else {hash(mode,*lhs as i32)};(start,start+1)
                 } else {(0,256)};
                 for index in start..end {
-                    if *(*h.input()).interrupted {break;}
+                    if *crate::input::input_hf::interrupted() {break;}
                     let mut link=if abbreviation {abbreviations} else {maps.add(index)};
-                    while !(*link).is_null() && !*(*h.input()).interrupted {
+                    while !(*link).is_null() && !*crate::input::input_hf::interrupted() {
                         let entry= *link;
                         if (*entry).mode & mode==0 {link=ptr::addr_of_mut!((*entry).next);continue;}
                         if !has_lhs {

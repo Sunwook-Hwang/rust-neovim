@@ -155,7 +155,9 @@ pub(super) unsafe fn clear_showcmd(h: &NormalHost) {
         if !enabled(h) {
             return;
         }
-        if *h.visual_active && !crate::input::buffer::reovim_char_avail((*h.input_state).buffers) {
+        if *h.visual_active
+            && !crate::input::buffer::reovim_char_avail(crate::input::state::state_hf::buffers())
+        {
             selection_size(h);
             *h.showcmd_visual = true;
         } else {
@@ -211,7 +213,7 @@ pub(super) unsafe fn add_to_showcmd(h: &NormalHost, c: i32) -> bool {
             h.showcmd.add(keep),
             appended + 1,
         );
-        if crate::input::buffer::reovim_char_avail((*h.input_state).buffers) {
+        if crate::input::buffer::reovim_char_avail(crate::input::state::state_hf::buffers()) {
             return false;
         }
         display_showcmd(h);
@@ -235,7 +237,7 @@ pub(super) unsafe fn del_from_showcmd(h: &NormalHost, count: i32) {
         }
         let len = string_len(h.showcmd);
         *h.showcmd.add(len.saturating_sub(count as usize)) = 0;
-        if !crate::input::buffer::reovim_char_avail((*h.input_state).buffers) {
+        if !crate::input::buffer::reovim_char_avail(crate::input::state::state_hf::buffers()) {
             display_showcmd(h);
         }
     }

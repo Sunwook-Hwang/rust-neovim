@@ -69,7 +69,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
             }
             if *count > 0 {
                 super::super::os::reovim_line_breakcheck(crate::input::reader::rh_hf::os());
-                if *(*crate::input::buffer::buffer_hf::state()).interrupted {
+                if *crate::input::state::state_hf::interrupted() {
                     *count = 0;
                 }
             }
@@ -79,7 +79,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
                     *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
                 while *p != 0 {
                     if *p == b'X' {
-                        *(*crate::input::buffer::buffer_hf::state()).mode.cast_mut() &= !0x100;
+                        *crate::input::state::state_hf::mode().cast_mut() &= !0x100;
                         break;
                     }
                     p = p.add(1);
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
                 super::lifecycle::adjust_cursor();
             }
         }
-        *(*crate::input::buffer::buffer_hf::state()).mode.cast_mut() = 1;
+        *crate::input::state::state_hf::mode().cast_mut() = 1;
         super::super::state::reovim_may_trigger_modechanged(
             crate::input::buffer::buffer_hf::state(),
         );
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
         {
             crate::input::edit::controller::show_mode();
         } else if *((&raw const crate::startup::globals_retired::p_smd).cast::<i32>()) != 0
-            && (*(*crate::input::buffer::buffer_hf::state()).interrupted || !skip_mode())
+            && (*crate::input::state::state_hf::interrupted() || !skip_mode())
             && !(*super::retired::p_ch() == 0 && !external_messages())
         {
             unshow(false);

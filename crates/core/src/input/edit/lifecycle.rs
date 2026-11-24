@@ -359,7 +359,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o(_host: *const LifecycleHost) {
     unsafe {
         let _b = &*crate::input::edit::edit_hf::buffers();
         *((&raw mut crate::startup::globals_retired::restart_VIsual_select).cast::<i32>()) = 0;
-        let mode = *(*crate::input::buffer::buffer_hf::state()).mode;
+        let mode = *crate::input::state::state_hf::mode();
         *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() =
             if mode & 0x200 != 0 {
                 86
@@ -393,7 +393,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, _host: *const LifecycleH
         super::ui::reovim_undisplay_dollar(
             (&raw const crate::input::edit::retired::reovim_insert_ui_host),
         );
-        let mode = *(*crate::input::buffer::buffer_hf::state()).mode;
+        let mode = *crate::input::state::state_hf::mode();
         if mode & 0x100 != 0 && mode & 0x200 == 0 {
             super::reovim_replace_push_nul(e);
         }
@@ -429,7 +429,7 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
         let h = &*host;
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _b = &*crate::input::edit::edit_hf::buffers();
-        let mode = *(*crate::input::buffer::buffer_hf::state()).mode;
+        let mode = *crate::input::state::state_hf::mode();
         let character = super::reovim_replace_pop_if_nul(e);
         if character > 0 {
             let mut original_length = 0;
@@ -498,7 +498,7 @@ pub unsafe extern "C" fn reovim_backspace_until_column(column: i32, host: *const
         let e = &crate::input::edit::retired::reovim_edit_host;
         while (*cursor(e)).col > column {
             (*cursor(e)).col -= 1;
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+            if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                 reovim_replace_do_bs(column, h);
             } else if !reovim_del_char_after_col(column, h) {
                 break;

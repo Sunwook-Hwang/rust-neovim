@@ -2058,7 +2058,7 @@ unsafe fn put_text(
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(vim_hf::helpers(), &mut saved);
         let visual = *(*vim_hf::windows()).visual_active;
-        let silent = (*(*crate::input::register::reg_hf::input()).messages).silent;
+        let silent = (*crate::input::input_hf::messages()).silent;
         *silent += 1;
         register::put::reovim_do_put(
             0,

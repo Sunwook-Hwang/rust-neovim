@@ -27,7 +27,7 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
             crate::completion::reovim_compute_cmdrow(m.options);
         }
         let ok = if lua {
-            buffer::reovim_map_execute_lua(true, false, (*h.input_state).buffers)
+            buffer::reovim_map_execute_lua(true, false, crate::input::state::state_hf::buffers())
         } else {
             crate::value::normal_mode::retired::callbacks::ex_input(key, (*oa).operation != OP_NOP)
         };
@@ -76,7 +76,7 @@ pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut
             return false;
         }
         let mut count = *key - i32::from(b'0');
-        let b = &*(*h.input_state).buffers;
+        let b = &*crate::input::state::state_hf::buffers();
         loop {
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
             *crate::input::buffer::buffer_hf::allow_keys() += 1;

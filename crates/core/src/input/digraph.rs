@@ -23,7 +23,7 @@ pub struct Header {
 pub(crate) unsafe fn cells(character: i32) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_char2cells(
-            (*retired::reovim_input_host.messages).text,
+            (*crate::input::input_hf::messages()).text,
             character,
         )
     }
@@ -41,7 +41,7 @@ pub(crate) unsafe fn put_command(character: i8, shift: bool) {
 #[inline]
 pub(crate) unsafe fn error(text: *const u8) -> bool {
     unsafe {
-        let m = retired::reovim_input_host.messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_emsg(retired::reovim_digraph_translate(text), m)
     }
 }
@@ -49,7 +49,7 @@ pub(crate) unsafe fn error(text: *const u8) -> bool {
 pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_getdigits_int32(
-            (*retired::reovim_input_host.messages).text,
+            (*crate::input::input_hf::messages()).text,
             text,
             strict,
             default,
@@ -58,7 +58,7 @@ pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i
 }
 #[inline]
 pub(crate) unsafe fn advance_message(column: i32) {
-    unsafe { crate::message::reovim_msg_advance(column, retired::reovim_input_host.messages) }
+    unsafe { crate::message::reovim_msg_advance(column, crate::input::input_hf::messages()) }
 }
 #[inline]
 pub(crate) unsafe fn composing(character: i32) -> bool {
@@ -125,14 +125,14 @@ pub(crate) unsafe fn command(text: *const u8) -> i32 {
 #[inline]
 pub(crate) unsafe fn redraw() {
     unsafe {
-        crate::screen::reovim_status_redraw_curbuf((*retired::reovim_input_host.messages).screen)
+        crate::screen::reovim_status_redraw_curbuf((*crate::input::input_hf::messages()).screen)
     }
 }
 #[inline]
 pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
     unsafe {
         crate::value::expression::evaluator::reovim_eval_to_string_eap(
-            (*retired::reovim_input_host.messages).evaluator,
+            (*crate::input::input_hf::messages()).evaluator,
             source,
             join,
             ptr::null_mut(),
@@ -190,7 +190,7 @@ unsafe fn format_value(out: *mut u8, capacity: usize, format: *const u8, value: 
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            (*retired::reovim_input_host.messages).formatter,
+            (*crate::input::input_hf::messages()).formatter,
         )
     }
 }
@@ -406,7 +406,7 @@ unsafe fn print(entry: *const Digraph, previous: *mut i32) {
             }
             *previous = (*entry).result;
         }
-        if (*retired::msg_col_ptr()) > *retired::reovim_input_host.columns - 13 {
+        if (*retired::msg_col_ptr()) > *crate::input::input_hf::columns() - 13 {
             retired::reovim_input_host.put_character(10);
         }
         if (*retired::msg_col_ptr()) % 13 != 0 {
@@ -443,7 +443,7 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
     retired::reovim_input_host.set_message_kind(c"list_cmd".as_ptr().cast());
     retired::reovim_input_host.put_character(10);
     let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
-    while (*entry).first != 0 && !*retired::reovim_input_host.interrupted {
+    while (*entry).first != 0 && !*crate::input::input_hf::interrupted() {
         let mut temporary = *entry;
         temporary.result = exact(temporary.first as i32,temporary.second as i32,false);
         if temporary.result != 0 && temporary.result != temporary.second as i32 {
@@ -454,7 +454,7 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
     }
     let mut entry = retired::user_digraphs.data.cast::<Digraph>();
     let mut index = 0;
-    while index < retired::user_digraphs.len && !*retired::reovim_input_host.interrupted {
+    while index < retired::user_digraphs.len && !*crate::input::input_hf::interrupted() {
         if previous >= 0 && use_headers { header(retired::reovim_digraph_translate(c"Custom".as_ptr().cast::<u8>())); }
         previous = -1;
         print(entry,ptr::null_mut());
@@ -497,7 +497,7 @@ unsafe fn get_list(all: bool, result: *mut Value) {
         );
         if all {
             let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
-            while (*entry).first != 0 && !*retired::reovim_input_host.interrupted {
+            while (*entry).first != 0 && !*crate::input::input_hf::interrupted() {
                 let mut temporary = *entry;
                 temporary.result = exact(temporary.first as i32, temporary.second as i32, false);
                 if temporary.result != 0 && temporary.result != temporary.second as i32 {
@@ -508,7 +508,7 @@ unsafe fn get_list(all: bool, result: *mut Value) {
         }
         let mut entry = retired::user_digraphs.data.cast::<Digraph>();
         let mut index = 0;
-        while index < retired::user_digraphs.len && !*retired::reovim_input_host.interrupted {
+        while index < retired::user_digraphs.len && !*crate::input::input_hf::interrupted() {
             append_pair(entry, (*result).data.list);
             entry = entry.add(1);
             index += 1;

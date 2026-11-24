@@ -119,7 +119,7 @@ pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
 
 pub(super) unsafe fn reovim_os_queue_hold() {
     unsafe {
-        let events = *(*super::os_hf::state()).events;
+        let events = *crate::input::state::state_hf::events();
         crate::event::multiqueue::reovim_multiqueue_put_event(
             events.cast(),
             Event {

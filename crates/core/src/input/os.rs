@@ -223,7 +223,7 @@ pub(crate) mod os_hf {
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
                 false,
-                *(*state()).buffer,
+                *crate::input::state::state_hf::buffer(),
                 crate::host_tables::autocmd_dispatch(),
             );
         }
@@ -364,10 +364,10 @@ pub(crate) unsafe fn stop() {
     unsafe { reovim_input_stop(crate::runtime::os_input_host()) }
 }
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
-    let event=os_hf::hold_events()[usize::from(*(*os_hf::state()).mode & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
+    let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
 });
 export!(reovim_create_cursorhold_event,(events_enabled:bool)->(),_h,{
-    debug_assert!(!events_enabled || (*os_hf::state()).queue_empty(*(*os_hf::state()).events));retired::reovim_os_queue_hold();
+    debug_assert!(!events_enabled || (*os_hf::state()).queue_empty(*crate::input::state::state_hf::events()));retired::reovim_os_queue_hold();
 });
 export!(reovim_reset_cursorhold_wait,(change:i32)->(),_h,{*os_hf::hold_time()=0;*os_hf::hold_changed()=change;});
 export!(reovim_input_available,()->usize,_h,{(*os_hf::write()).offset_from(*os_hf::read()) as usize});
@@ -377,7 +377,7 @@ export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*crate::input::buffe
 export!(reovim_input_blocking,()->bool,_h,{*os_hf::blocking()});
 export!(reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(),h)==1});
 export!(reovim_os_isatty,(descriptor:i32)->bool,_h,{retired::reovim_os_is_terminal(descriptor)});
-export!(reovim_os_breakcheck,()->(),_h,{if *(*os_hf::state()).interrupted {return;}os_hf::poll(os_hf::loop_state(),0);});
+export!(reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() {return;}os_hf::poll(os_hf::loop_state(),0);});
 unsafe fn breakcheck(h: &OsHost, threshold: i32) {
     unsafe {
         *os_hf::breakcheck_count() += 1;
@@ -438,7 +438,7 @@ export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events,h) {return 1;}
     if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_start();}
-    if (milliseconds== -1 || milliseconds>0) && events!= *(*os_hf::state()).events && !*os_hf::eof() {*os_hf::blocking()=true;os_hf::process_events(*os_hf::blocking_events());}
+    if (milliseconds== -1 || milliseconds>0) && events!= *crate::input::state::state_hf::events() && !*os_hf::eof() {*os_hf::blocking()=true;os_hf::process_events(*os_hf::blocking_events());}
     let mut remaining=milliseconds as i64;let mut before=if remaining>0 {os_hf::clock()} else {0};
     while !reovim_os_input_ready(events,h) && !*os_hf::eof() {
         os_hf::poll(os_hf::loop_state(),remaining);if remaining==0 {break;}else if remaining>0 {let now=os_hf::clock();remaining-=now.wrapping_sub(before).wrapping_div(1_000_000) as i64;before=now;if remaining<=0 {break;}}
@@ -455,9 +455,9 @@ export_c!(reovim_process_ctrl_c,()->(),h,{
     let available=reovim_input_available(h);let mut index=available as isize-1;
     while index>=0 {
         let byte= *(*os_hf::read()).offset(index);
-        if byte==3 || (byte==b'C' && index>=3 && *(*os_hf::read()).offset(index-3)==key_bytes[0] && *(*os_hf::read()).offset(index-2)==key_bytes[1] && *(*os_hf::read()).offset(index-1)==crate::input::buffer::buffer_hf::modifier_flags()[2] as u8) {*(*os_hf::read()).offset(index)=3;*(*os_hf::state()).interrupted.cast_mut()=true;break;}index-=1;
+        if byte==3 || (byte==b'C' && index>=3 && *(*os_hf::read()).offset(index-3)==key_bytes[0] && *(*os_hf::read()).offset(index-2)==key_bytes[1] && *(*os_hf::read()).offset(index-1)==crate::input::buffer::buffer_hf::modifier_flags()[2] as u8) {*(*os_hf::read()).offset(index)=3;*crate::input::state::state_hf::interrupted().cast_mut()=true;break;}index-=1;
     }
-    if *(*os_hf::state()).interrupted && index>0 {*os_hf::read()=(*os_hf::read()).offset(index);}
+    if *crate::input::state::state_hf::interrupted() && index>0 {*os_hf::read()=(*os_hf::read()).offset(index);}
 });
 export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
     let mut count=0;let event_key=os_hf::event_key();loop {*bytes.add(count)=event_key[*os_hf::event_index() as usize];count+=1;*os_hf::event_index()=(*os_hf::event_index()+1)%3;if *os_hf::event_index()==0 || count>=maximum as usize {break;}}count as i32
@@ -493,7 +493,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         let started=os_hf::clock();*os_hf::hold_time()=(*os_hf::hold_time()).min(*os_hf::hold_option() as i32);result=reovim_inbuf_poll(*os_hf::hold_option() as i32-*os_hf::hold_time(),events,h);
         if result==0 {
             if *os_hf::stream_closed() && *os_hf::silent() {reovim_read_error_exit(h);}reovim_reset_cursorhold_wait(change,h);
-            if os_hf::trigger_hold() && !super::buffer::reovim_typebuf_changed(change,os_hf::buffers()) {reovim_create_cursorhold_event(events== *(*os_hf::state()).events,h);}
+            if os_hf::trigger_hold() && !super::buffer::reovim_typebuf_changed(change,os_hf::buffers()) {reovim_create_cursorhold_event(events== *crate::input::state::state_hf::events(),h);}
             else {super::buffer::reovim_before_blocking(os_hf::buffers());result=reovim_inbuf_poll(-1,events,h);}
         } else {*os_hf::hold_time()+=(os_hf::clock().wrapping_sub(started)/1_000_000) as i32;}
     }

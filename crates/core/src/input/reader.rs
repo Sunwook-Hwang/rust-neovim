@@ -88,7 +88,7 @@ impl MappingReaderHost {
     #[inline]
     pub(crate) unsafe fn recursive_error(&self) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             {
                 crate::message::reovim_emsg(
                     crate::input::prompt::prompt_hf::translate(mr_hf::recursive_error_text()),
@@ -100,21 +100,21 @@ impl MappingReaderHost {
     #[inline]
     pub(crate) unsafe fn redraw_command_line(&self) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::completion::reovim_redrawcmdline((*m).options)
         }
     }
     #[inline]
     pub(crate) unsafe fn redraw_command(&self) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::completion::reovim_redrawcmd((*m).options)
         }
     }
     #[inline]
     pub(crate) unsafe fn beep(&self) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::ui::reovim_vim_beep(BEEP_FLAGS, (*m).ui)
         }
     }
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         let h = &*host;
         let b = &*mr_hf::buffers();
         let t = crate::input::buffer::buffer_hf::type_buffer();
-        let mode = *(*crate::input::buffer::buffer_hf::state()).mode;
+        let mode = *crate::input::state::state_hf::mode();
         let real_mode = state::reovim_get_real_state(crate::input::buffer::buffer_hf::state());
         let bytes = (*t).bytes.add((*t).offset as usize);
         let plug = (*t).length >= 3 && *bytes == 128 && *bytes.add(1) == 253 && *bytes.add(2) == 83;
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         *depth += 1;
         if *depth as i64 >= *mr_hf::maximum_depth() {
             h.recursive_error();
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 8 != 0 {
+            if *crate::input::state::state_hf::mode() & 8 != 0 {
                 h.redraw_command_line();
             } else {
                 b.set_cursor();
@@ -403,12 +403,12 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                 if previous_error != *mr_hf::did_error() {
                     alloc.free(replacement.cast());
                     replacement = alloc.save_string([128u8, 253, 53, 0].as_ptr(), 3);
-                    if *(*crate::input::buffer::buffer_hf::state()).mode & 8 != 0 {
+                    if *crate::input::state::state_hf::mode() & 8 != 0 {
                         *mr_hf::message_didout() = true;
                         *mr_hf::message_row() = (*mr_hf::message_row()).max(*mr_hf::command_row());
                         h.redraw_command();
                     }
-                } else if *(*crate::input::buffer::buffer_hf::state()).mode & 17 != 0 {
+                } else if *crate::input::state::state_hf::mode() & 17 != 0 {
                     b.set_cursor();
                 }
             }
@@ -591,21 +591,21 @@ impl ReaderHost {
     #[inline]
     pub(crate) unsafe fn hide_mode(&self, force: bool) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::screen::reovim_unshowmode(force, (*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn display_mode(&self) -> i32 {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::screen::reovim_showmode((*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn command_active(&self) -> bool {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             {
                 let line = crate::completion::boundary::reovim_get_cmdline_info(
                     (*(*(*m).screen).popup).command,
@@ -621,14 +621,14 @@ impl ReaderHost {
     #[inline]
     pub(crate) unsafe fn put_command(&self, character: i8, shift: bool) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::completion::reovim_putcmdline(character, shift, (*m).options)
         }
     }
     #[inline]
     pub(crate) unsafe fn unput_command(&self) {
         unsafe {
-            let m = (*crate::input::buffer::buffer_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::completion::reovim_unputcmdline((*m).options)
         }
     }
@@ -772,7 +772,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
             } else {
                 buffer::reovim_read_readbuffers(advance, b)
             };
-            if character != 0 && !*state.interrupted {
+            if character != 0 && !*crate::input::state::state_hf::interrupted() {
                 if advance {
                     *crate::input::buffer::buffer_hf::key_stuffed().cast_mut() = 1;
                 }
@@ -798,9 +798,10 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         *super::os::os_hf::interrupt_control_c() = true;
                     }
                     let mut key_length = 0;
-                    if *state.interrupted {
+                    if *crate::input::state::state_hf::interrupted() {
                         character = buffer::reovim_inchar((*t).bytes, (*t).capacity - 1, 0, b);
-                        character = if (character != 0 || (*t).mapped != 0) && *state.mode & 24 != 0
+                        character = if (character != 0 || (*t).mapped != 0)
+                            && *crate::input::state::state_hf::mode() & 24 != 0
                         {
                             27
                         } else {
@@ -858,7 +859,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         && *crate::input::buffer::buffer_hf::no_mapping() == 0
                         && *rh_hf::normal_busy() == 0
                         && (*t).mapped == 0
-                        && *state.mode & 16 != 0
+                        && *crate::input::state::state_hf::mode() & 16 != 0
                         && (*rh_hf::timeout() != 0
                             || (key_length == -1 && *rh_hf::terminal_timeout() != 0))
                     {
@@ -892,7 +893,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                             timed_out = true;
                             continue;
                         }
-                        character = if *state.mode & 8 != 0
+                        character = if *crate::input::state::state_hf::mode() & 8 != 0
                             || (*rh_hf::command_window() > 0 && *rh_hf::previous_normal_key() == 27)
                         {
                             3
@@ -909,13 +910,14 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         (*t).no_abbreviation = 0;
                         break;
                     }
-                    if (*state.mode & 16 != 0 || *rh_hf::lazy_redraw() != 0)
-                        && *state.mode & 8 == 0
+                    if (*crate::input::state::state_hf::mode() & 16 != 0
+                        || *rh_hf::lazy_redraw() != 0)
+                        && *crate::input::state::state_hf::mode() & 8 == 0
                         && advance
                         && *((&raw const crate::startup::globals_retired::must_redraw)
                             .cast::<i32>())
                             != 0
-                        && !*state.wait_return
+                        && !*crate::input::state::state_hf::wait_return()
                     {
                         crate::input::edit::redraw::screen();
                         b.set_cursor();
@@ -923,9 +925,12 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                     let mut show_index = 0;
                     let mut partial = false;
                     if (*t).length > 0 && advance && !*rh_hf::exmode() {
-                        if (*state.mode & 17 != 0 || *state.mode == 32) && *state.mode != 0x2001 {
+                        if (*crate::input::state::state_hf::mode() & 17 != 0
+                            || *crate::input::state::state_hf::mode() == 32)
+                            && *crate::input::state::state_hf::mode() != 0x2001
+                        {
                             let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
-                            if *state.mode & 16 != 0
+                            if *crate::input::state::state_hf::mode() & 16 != 0
                                 && crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(), tail)
                                     == 1
                             {
@@ -949,7 +954,9 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                             *column(h) = old_column;
                             *row(h) = old_row;
                         }
-                        if *state.mode & 8 != 0 && h.command_active() && *rh_hf::command_star() == 0
+                        if *crate::input::state::state_hf::mode() & 8 != 0
+                            && h.command_active()
+                            && *rh_hf::command_star() == 0
                         {
                             let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
                             if crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(), tail)
@@ -987,10 +994,10 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         h.pop_show();
                     }
                     if partial {
-                        if *state.mode & 16 != 0 {
+                        if *crate::input::state::state_hf::mode() & 16 != 0 {
                             super::edit::ui::reovim_edit_unputchar(ui);
                         }
-                        if *state.mode & 8 != 0 && h.command_active() {
+                        if *crate::input::state::state_hf::mode() & 8 != 0 && h.command_active() {
                             h.unput_command();
                         } else {
                             b.set_cursor();
@@ -1022,7 +1029,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
         if advance
             && *rh_hf::show_mode() != 0
             && *crate::input::buffer::buffer_hf::message_silent() == 0
-            && *state.mode & 16 != 0
+            && *crate::input::state::state_hf::mode() & 16 != 0
         {
             if character == 27
                 && !mode_deleted

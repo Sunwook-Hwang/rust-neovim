@@ -53,7 +53,7 @@ controller!(reovim_stop_arrow,()->i32,h,{
   *(&raw mut crate::input::edit::retired::Insstart_textlen).cast::<i32>()=crate::input::edit::retired::reovim_insert_line_width(current_line(h));
   if crate::storage::undo::reovim_undo_save_cursor((&raw const crate::storage::undo::retired::reovim_storage_undo_host).cast::<crate::storage::undo::UndoHost>())==1{*super::retired::arrow_used()=false;*need=false;}
   *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>()=0;
-  if *(*crate::input::buffer::buffer_hf::state()).mode&0x200!=0{*(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()= *buffer(e).add(LINE_COUNT_OFFSET).cast::<i32>();*(&raw mut crate::startup::globals_retired::vr_lines_changed).cast::<i32>()=1;}
+  if *crate::input::state::state_hf::mode()&0x200!=0{*(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()= *buffer(e).add(LINE_COUNT_OFFSET).cast::<i32>();*(&raw mut crate::startup::globals_retired::vr_lines_changed).cast::<i32>()=1;}
   input_buffer::reovim_ResetRedobuff(b);input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast(),b);*(&raw mut crate::input::edit::retired::new_insert_skip).cast::<i32>()=2;
  }else if *need&&crate::storage::undo::reovim_undo_save_cursor((&raw const crate::storage::undo::retired::reovim_storage_undo_host).cast::<crate::storage::undo::UndoHost>())==1{*need=false;}
  open_fold();i32::from(!(*super::retired::arrow_used()||*need))

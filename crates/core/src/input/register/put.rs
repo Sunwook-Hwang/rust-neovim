@@ -61,7 +61,7 @@ pub(crate) unsafe fn splice(
     op: i32,
 ) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         let _ = m;
         crate::extmark::extmark_splice(
             buffer,
@@ -82,7 +82,7 @@ pub(crate) unsafe fn splice(
 #[inline]
 pub(crate) unsafe fn get_indent() -> i32 {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         let _ = m;
         let h = &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
             .cast::<crate::value::indent::IndentEditHost>());
@@ -99,7 +99,7 @@ pub(crate) unsafe fn get_indent() -> i32 {
 #[inline]
 pub(crate) unsafe fn empty_register(name: i32) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         let text = if name == 0 {
             c"\"".as_ptr().cast()
         } else {
@@ -116,7 +116,7 @@ pub(crate) unsafe fn empty_register(name: i32) {
 #[inline]
 pub(crate) unsafe fn too_long() {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_emsg(
             (crate::input::prompt::prompt_hf::translate)(
                 (&raw const crate::startup::globals_retired::e_resulting_text_too_long)
@@ -129,7 +129,7 @@ pub(crate) unsafe fn too_long() {
 #[inline]
 pub(crate) unsafe fn more_lines(count: i32) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msgmore(count, m)
     }
 }
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn reovim_do_put(
         *end() = *cursor();
         if name == 46 && reg.is_null() {
             let command = if *crate::input::buffer::buffer_hf::visual_active()
-                && *(*crate::input::buffer::buffer_hf::state()).visual_mode != 86
+                && *crate::input::state::state_hf::visual_mode() != 86
             {
                 99
             } else if flags & 8 != 0 {

@@ -143,15 +143,15 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 );
             }
             let mut saved = -1;
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+            if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                 saved = super::reovim_replace_pop_if_nul(e);
             }
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0
+            if *crate::input::state::state_hf::mode() & 0x100 != 0
                 && (*cursor(e)).line <= start_line
             {
                 crate::input::edit::edit_hf::decrement();
             } else {
-                if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 == 0
+                if *crate::input::state::state_hf::mode() & 0x200 == 0
                     || (*cursor(e)).line
                         > *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()
                 {
@@ -195,9 +195,9 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 } else {
                     crate::input::edit::edit_hf::decrement();
                 }
-                if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
-                    let old = *(*crate::input::buffer::buffer_hf::state()).mode;
-                    *(*crate::input::buffer::buffer_hf::state()).mode.cast_mut() = 1;
+                if *crate::input::state::state_hf::mode() & 0x100 != 0 {
+                    let old = *crate::input::state::state_hf::mode();
+                    *crate::input::state::state_hf::mode().cast_mut() = 1;
                     while saved > 0 {
                         let column = (*cursor(e)).col;
                         super::reovim_mb_replace_pop_ins(e);
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         saved = super::reovim_replace_pop_if_nul(e);
                     }
                     super::reovim_replace_pop_ins(e);
-                    *(*crate::input::buffer::buffer_hf::state()).mode.cast_mut() = old;
+                    *crate::input::state::state_hf::mode().cast_mut() = old;
                 }
             }
             *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = false;
@@ -295,7 +295,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 let stop = blank.ptr.offset_from(line) as i32;
                 while (*cursor(e)).col > stop {
                     crate::input::edit::edit_hf::decrement();
-                    if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+                    if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                         if (*cursor(e)).line
                             != (*((&raw mut crate::startup::globals_retired::Insstart)
                                 .cast::<crate::value::mbyte::Position>()))
@@ -326,7 +326,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             .cast_mut())
                         .col = (*cursor(e)).col;
                     }
-                    if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0 {
+                    if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                         crate::storage::change::reovim_change_insert_character(32, (&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>());
                     } else {
                         crate::storage::change::reovim_change_insert_string(
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             1,
                             (&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>(),
                         );
-                        if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+                        if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                             super::reovim_replace_push_nul(e);
                         }
                     }
@@ -357,12 +357,12 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     {
                         if !*((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
                             crate::input::edit::lifecycle::increment();
-                        } else if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+                        } else if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                             crate::input::edit::edit_hf::decrement();
                         }
                         break;
                     }
-                    if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+                    if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                         super::lifecycle::reovim_replace_do_bs(-1, l);
                     } else {
                         let mut composing = false;

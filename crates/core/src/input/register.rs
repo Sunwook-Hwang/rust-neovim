@@ -206,7 +206,7 @@ impl RegisterHost {
         _do_concat: bool,
     ) -> *mut u8 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::completion::boundary::reovim_getcmdline(
                 first,
                 count,
@@ -218,7 +218,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn evaluate(&self, source: *mut u8, join: bool, simple: bool) -> *mut u8 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::value::expression::evaluator::reovim_eval_to_string_eap(
                 (*m).evaluator,
                 source,
@@ -231,7 +231,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn cells(&self, text: *const u8, size: usize) -> usize {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             let o = &*(*m).options;
             let widths = (o.unicode_width_options)();
             crate::unicode::reovim_string_cells(
@@ -248,21 +248,21 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn digits(&self, cursor: *mut *mut u8, strict: bool, default: i32) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::value::expression::text::reovim_getdigits_int((*m).text, cursor, strict, default)
         }
     }
     #[inline]
     pub(crate) unsafe fn reallocate(&self, allocation: *mut c_void, size: usize) -> *mut c_void {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::allocation::reovim_xrealloc(allocation, size, (*m).allocation)
         }
     }
     #[inline]
     pub(crate) unsafe fn character_cells(&self, text: *const u8, size: i32) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             if size <= 0 || *text < 128 {
                 return 1;
             }
@@ -274,7 +274,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn invalid_register(&self, name: i32) {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::message::reovim_emsg_invreg(name, m)
         }
     }
@@ -293,7 +293,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn buffer_number(&self, number: i32) -> *mut c_void {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::value::window::reovim_buflist_findnr(number, (*(*m).screen).windows)
         }
     }
@@ -307,7 +307,7 @@ impl RegisterHost {
         current_tab: bool,
     ) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::value::window::reovim_buflist_findpat(
                 pattern,
                 end,
@@ -321,7 +321,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn missing_buffer(&self, number: i32) {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::message::typed_error_value(
                 reg_hf::missing_buffer_format(),
                 number_value(i64::from(number)),
@@ -333,7 +333,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn multiline_error(&self) {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::message::reovim_emsg(
                 (crate::input::prompt::prompt_hf::translate)(reg_hf::multiline_error_text()),
                 m,
@@ -343,7 +343,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn execution_error(&self, kind: i32) {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             let index = if kind == 0 {
                 0
             } else if kind == 1 {
@@ -364,21 +364,21 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn ui_messages(&self) -> bool {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::ui::reovim_ui_has(4, (*m).ui)
         }
     }
     #[inline]
     pub(crate) unsafe fn show_mode(&self) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::screen::reovim_showmode((*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn clear_recording_message(&self) {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::message::reovim_msg(c"".as_ptr().cast(), 0, m);
         }
     }
@@ -389,7 +389,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn alternate_filename(&self, message: bool) -> *mut u8 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::value::window::reovim_getaltfname(message, (*(*m).screen).windows)
         }
     }
@@ -432,7 +432,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn character_count(&self, text: *const u8) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             let o = &*(*m).options;
             crate::text_unicode::reovim_text_clusters(
                 text,
@@ -446,7 +446,7 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn pointer_cells(&self, text: *const u8) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             if *text < 128 {
                 i32::from(*(*(*m).text).chartab.add(*text as usize) & 7)
             } else {
@@ -465,7 +465,7 @@ impl RegisterHost {
         history: bool,
     ) -> i32 {
         unsafe {
-            let m = (*reg_hf::input()).messages;
+            let m = crate::input::input_hf::messages();
             crate::message::reovim_msg_outtrans_len(text, length, highlight, history, m)
         }
     }
@@ -949,7 +949,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
         h.recording_event(true);return 1;
     }
     use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
-    let evaluator=(*crate::input::buffer::buffer_hf::state()).evaluator;
+    let evaluator=crate::input::state::state_hf::evaluator();
     let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(evaluator,&mut saved);
     let text=super::buffer::reovim_get_recorded(reg_hf::buffers());
     if !text.is_null() {
@@ -1001,13 +1001,13 @@ export!(reovim_cmdline_paste_reg,(name:i32,literal:bool,remove_newline:bool)->bo
         if index<(*register).count-1 && !remove_newline {
             crate::completion::reovim_cmdline_paste_str(c"\r".as_ptr().cast(),literal,reg_hf::options());
         }
-        super::os::reovim_os_breakcheck(super::reader::rh_hf::os());if *(*reg_hf::input()).interrupted {return false;}index+=1;
+        super::os::reovim_os_breakcheck(super::reader::rh_hf::os());if *crate::input::input_hf::interrupted() {return false;}index+=1;
     }
     true
 });
 export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i32,h,{
     let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
-    super::os::reovim_os_breakcheck(super::reader::rh_hf::os());if *(*reg_hf::input()).interrupted {return 0;}
+    super::os::reovim_os_breakcheck(super::reader::rh_hf::os());if *crate::input::input_hf::interrupted() {return 0;}
     if name!=0 && !reovim_valid_yank_reg(name,false,h) {return 0;}
     if name==46 {return super::edit::text::reovim_stuff_inserted(0,1,1,(&raw const crate::input::edit::retired::reovim_insert_text_host));}
     let mut text=ptr::null_mut();let mut allocated=false;
@@ -1060,7 +1060,7 @@ export!(reovim_yank_copy_line,(register:*mut YankRegister,block:*mut BlockDefini
     *end=0;(*(*register).lines.add(index)).size=end.offset_from(output) as usize;
 });
 export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
-    let mut remaining= *(*reg_hf::input()).columns-6;let mut text=text;
+    let mut remaining= *crate::input::input_hf::columns()-6;let mut text=text;
     let options=&*reg_hf::options();
     while *text!=0 && !(*text==27 && skip_escape && *text.add(1)==0) {
         remaining-=h.pointer_cells(text);if remaining<0 {break;}

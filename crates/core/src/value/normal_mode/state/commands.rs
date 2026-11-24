@@ -4,7 +4,7 @@ use super::*;
 unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let m = &*h.messages;
-        let b = &*(*h.input_state).buffers;
+        let b = &*crate::input::state::state_hf::buffers();
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
         let mut state = 0;
         let mut previous = (*s).ca.next;
@@ -55,7 +55,7 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
 
 unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
     unsafe {
-        let b = &*(*h.input_state).buffers;
+        let b = &*crate::input::state::state_hf::buffers();
         let _reader = &*crate::input::buffer::buffer_hf::reader();
         let m = &*h.messages;
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
@@ -188,7 +188,8 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
                 reset_register(h);
             }
             if (*s).old_mapped_len > 0 {
-                (*s).old_mapped_len = buffer::reovim_typebuf_maplen((*h.input_state).buffers);
+                (*s).old_mapped_len =
+                    buffer::reovim_typebuf_maplen(crate::input::state::state_hf::buffers());
             }
             if (*s).ca.character != *h.keys.add(K_IGNORE)
                 && (*s).ca.character != *h.showcmd_ignored.add(4)
@@ -266,7 +267,7 @@ export!(reovim_normal_finish_command,normal_finish_command,(s:*mut NormalState)-
 unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
     unsafe {
         let m = &*h.messages;
-        let _b = &*(*h.input_state).buffers;
+        let _b = &*crate::input::state::state_hf::buffers();
         let oa = (&raw mut (*s).oa).cast();
         if (*s).idx < 0 {
             clearopbeep(h, oa);
@@ -329,7 +330,7 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
 pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i32) -> i32 {
     unsafe {
         let s = state.cast::<NormalState>();
-        let b = &*(*h.input_state).buffers;
+        let b = &*crate::input::state::state_hf::buffers();
         let m = &*h.messages;
         (*s).command_finished = false;
         (*s).ctrl_w = false;

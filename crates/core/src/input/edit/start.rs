@@ -58,7 +58,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
         let a = &crate::input::edit::retired::reovim_insert_arrow_host;
         let e = &crate::input::edit::retired::reovim_edit_host;
         let b = &*crate::input::edit::edit_hf::buffers();
-        let mode = (*crate::input::buffer::buffer_hf::state()).mode.cast_mut();
+        let mode = crate::input::state::state_hf::mode().cast_mut();
         (*s).did_backspace = true;
         (*s).old_top_fill = -1;
         (*s).replace_state = 0x110;

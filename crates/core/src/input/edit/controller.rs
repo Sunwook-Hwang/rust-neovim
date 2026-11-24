@@ -280,7 +280,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat(_host: *const ControllerHost) {
             (&raw const crate::input::mapping::retired::reovim_mapping_host)
                 .cast::<crate::input::mapping::MappingHost>(),
         ) {
-            let mode = (*crate::input::buffer::buffer_hf::state()).mode.cast_mut();
+            let mode = crate::input::state::state_hf::mode().cast_mut();
             if *mode & 32 != 0 {
                 *super::buffer(e).add(INPUT_MODE_OFFSET).cast::<i64>() = 0;
                 *mode &= !32;
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_(_host: *const ControllerHost) {
         *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() =
             i32::from(*(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() == 0);
         *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()).cast_mut() =
-            *(*crate::input::buffer::buffer_hf::state()).mode == 16
+            *crate::input::state::state_hf::mode() == 16
                 && *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() != 0;
         if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
             *(&raw const crate::input::edit::retired::revins_scol)
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const Cont
     unsafe {
         let h = &*host;
 
-        let mode = (*crate::input::buffer::buffer_hf::state()).mode.cast_mut();
+        let mode = crate::input::state::state_hf::mode().cast_mut();
         let name = if *mode & 0x100 != 0 {
             c"i"
         } else if replace_state == 0x310 {
@@ -385,7 +385,7 @@ pub unsafe extern "C" fn reovim_ins_del(_host: *const ControllerHost) {
                 crate::input::edit::movement::beep(BACKSPACE_BEEP);
             } else {
                 (*super::cursor(e)).col = column;
-                if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0
+                if *crate::input::state::state_hf::mode() & 0x200 != 0
                     && *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()
                         > *super::buffer(e)
                             .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)

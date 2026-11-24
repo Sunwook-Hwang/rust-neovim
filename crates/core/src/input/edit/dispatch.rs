@@ -342,9 +342,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 if raw != 27 || !super::arrow::reovim_echeck_abbr(283, a) {
                     if raw == 3 && *super::retired::cmdwin_type() != 0 {
                         *super::retired::cmdwin_result() = KEYS[32];
-                        *(*crate::input::buffer::buffer_hf::state())
-                            .interrupted
-                            .cast_mut() = false;
+                        *crate::input::state::state_hf::interrupted().cast_mut() = false;
                         (*s).no_move = true;
                         return 0;
                     }

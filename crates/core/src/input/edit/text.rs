@@ -183,7 +183,7 @@ unsafe fn word(character: i32) -> bool {
 text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
  let l=&crate::input::edit::retired::reovim_insert_lifecycle_host;let a=&crate::input::edit::retired::reovim_insert_arrow_host;let e=&crate::input::edit::retired::reovim_edit_host;let b=&*crate::input::edit::edit_hf::buffers();
  let mut character=character;let force=flags&1;let width=text_width(force!=0);let blank=crate::input::edit::lifecycle::format_option(98);
- if width>0&&(force!=0||(!white(character)&&!(*(*crate::input::buffer::buffer_hf::state()).mode&0x100!=0&&*(*crate::input::buffer::buffer_hf::state()).mode&0x200==0&&*super::lifecycle::cursor_text()!=0)
+ if width>0&&(force!=0||(!white(character)&&!(*crate::input::state::state_hf::mode()&0x100!=0&&*crate::input::state::state_hf::mode()&0x200==0&&*super::lifecycle::cursor_text()!=0)
   &&((*super::cursor(e)).line!=(*((&raw mut crate::startup::globals_retired::Insstart).cast::<crate::value::mbyte::Position>())).line||((!crate::input::edit::lifecycle::format_option(108)||*(&raw mut crate::input::edit::retired::Insstart_textlen).cast::<i32>()<=width)&&(!blank||*(&raw const crate::input::edit::retired::Insstart_blank_vcol).cast::<i32>()<=width))))){
   let mut internal=true;let column=super::ui::reovim_get_nolist_virtcol((&raw const crate::input::edit::retired::reovim_insert_ui_host).cast::<crate::input::edit::ui::InsertUiHost>())+crate::value::expression::text::reovim_char2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),if character!=0{character}else{crate::input::edit::lifecycle::cursor_character()});
   if **super::buffer(e).add(FORMAT_EXPRESSION_OFFSET).cast::<*const u8>()!=0&&flags&8==0&&(force!=0||column>width){
@@ -210,7 +210,7 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
  }
  *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>()=0;*(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::did_si).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::can_si).cast::<bool>()=false;*(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>()=false;
  if !special(character)&&crate::text_unicode::reovim_text_charlen(character)==1&&!has_event(CHARACTER_PRE_EVENT)
-  &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc(b)!=0&&*(*crate::input::buffer::buffer_hf::state()).mode&0x100==0&&!crate::input::edit::controller::indent_on()&&*(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>()==0{
+  &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc(b)!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&*(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>()==0{
   let mut text=[0u8;101];let mut column=0;text[0]=character as u8;let mut length=1usize;if width>0{column=super::ui::reovim_get_nolist_virtcol((&raw const crate::input::edit::retired::reovim_insert_ui_host).cast::<crate::input::edit::ui::InsertUiHost>());}
   loop{
    character=buffer::reovim_vpeekc(b);
@@ -232,7 +232,7 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
 });
 
 text!(reovim_do_insert_char_pre,(character:i32)->*mut u8,_h,{
- let c=&crate::input::edit::retired::reovim_insert_controller_host;let mode=(*crate::input::buffer::buffer_hf::state()).mode.cast_mut();let saved= *mode;
+ let c=&crate::input::edit::retired::reovim_insert_controller_host;let mode=crate::input::state::state_hf::mode().cast_mut();let saved= *mode;
  if character==29||!has_event(CHARACTER_PRE_EVENT){return core::ptr::null_mut();}
  let mut bytes=[0u8;22];let length=crate::unicode::reovim_utf_char2bytes(character,bytes.as_mut_ptr())as usize;bytes[length]=0;
  *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>()+=1;crate::input::edit::controller::set_variable(CHARACTER_VARIABLE,bytes.as_ptr(),length as isize);
@@ -336,7 +336,7 @@ text!(reovim_ins_shift,(character:i32,last:i32)->(),_h,{
  let a=&crate::input::edit::retired::reovim_insert_arrow_host;let e=&crate::input::edit::retired::reovim_edit_host;let b=&*crate::input::edit::edit_hf::buffers();let indent=&*((&raw const crate::value::indent::retired::reovim_indent_edit_host).cast::<crate::value::indent::IndentEditHost>());
  if super::arrow::reovim_stop_arrow(a)==0{return;}buffer::reovim_AppendCharToRedobuff(character,b);
  let typ=if character==4&&matches!(last,48|94)&&(*super::cursor(e)).col>0{
-  (*super::cursor(e)).col-=1;crate::input::edit::lifecycle::delete_character(false);if *(*crate::input::buffer::buffer_hf::state()).mode&0x100!=0{super::reovim_replace_pop_ins(e);}
+  (*super::cursor(e)).col-=1;crate::input::edit::lifecycle::delete_character(false);if *crate::input::state::state_hf::mode()&0x100!=0{super::reovim_replace_pop_ins(e);}
   if last==94{*(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>()=crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(a),*super::buffer(e).add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer(e).add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>(),indent);}1
  }else if character==4{3}else{2};
  let mut context:CharacterSizeContext=core::mem::zeroed();crate::value::indent::reovim_change_indent(typ,0,1,true,core::ptr::addr_of_mut!(context).cast(),indent);

@@ -79,7 +79,7 @@ unsafe fn normal_prepare(h: &NormalHost, s: *mut NormalState) {
             (*s).oa.previous_operator_count = 0;
             (*s).oa.previous_count = 0;
         }
-        let input = (*h.input_state).buffers;
+        let input = crate::input::state::state_hf::buffers();
         (*s).mapped_len = buffer::reovim_typebuf_maplen(input);
         *h.state = 0x1001; // MODE_NORMAL_BUSY
         if (*s).toplevel && buffer::reovim_readbuf1_empty(input) {
@@ -98,7 +98,7 @@ unsafe fn normal_cmd(h: &NormalHost, oap: *mut OperatorArguments, toplevel: bool
         let oa = &raw mut (*s).oa;
         ptr::copy_nonoverlapping(oap, oa, 1);
         normal_prepare(h, s);
-        let key = buffer::reovim_safe_vgetc((*h.input_state).buffers);
+        let key = buffer::reovim_safe_vgetc(crate::input::state::state_hf::buffers());
         commands::normal_execute(h, &raw mut (*s).state, key);
         ptr::copy_nonoverlapping(oa, oap, 1);
     }
@@ -224,12 +224,12 @@ export!(reovim_normal_invert_horizontal,normal_invert_horizontal,(s:*mut NormalS
 
 unsafe fn normal_check_stuff_buffer(h: &NormalHost, _s: *mut NormalState) {
     unsafe {
-        if buffer::reovim_stuff_empty((*h.input_state).buffers) {
+        if buffer::reovim_stuff_empty(crate::input::state::state_hf::buffers()) {
             *h.did_timestamps = false;
             if *(*h.messages).need_timestamps {
                 ((*h.messages).check_timestamps)(0);
             }
-            if *(*h.input_state).wait_return {
+            if *crate::input::state::state_hf::wait_return() {
                 crate::message::reovim_wait_return(0, h.messages);
             }
         }
@@ -249,7 +249,7 @@ unsafe fn normal_check_interrupt(h: &NormalHost, s: *mut NormalState) {
                 *h.state = 1; // MODE_NORMAL
             } else if *(*h.messages).global_busy == 0 || !*h.exmode {
                 if !*(*h.messages).quit_more {
-                    buffer::reovim_vgetc((*h.input_state).buffers);
+                    buffer::reovim_vgetc(crate::input::state::state_hf::buffers());
                 }
                 *h.got_int = false;
             }
@@ -277,7 +277,7 @@ unsafe fn normal_check_folds(h: &NormalHost, _s: *mut NormalState) {
         let query = &crate::fold::retired::reovim_fold_query_host;
         let control = &*query.control();
         if crate::fold::reovim_fold_any(*h.current_win, control.tree()) != 0
-            && !buffer::reovim_char_avail((*h.input_state).buffers)
+            && !buffer::reovim_char_avail(crate::input::state::state_hf::buffers())
         {
             crate::fold::reovim_fold_check_close(control);
             if *h.foldopen_flags & 1_usize as u32 != 0 {
@@ -290,7 +290,7 @@ export!(reovim_normal_check_folds,normal_check_folds,(s:*mut NormalState) -> ())
 
 unsafe fn count_key(h: &NormalHost, s: *mut NormalState, between_digits: bool) {
     unsafe {
-        let b = &*(*h.input_state).buffers;
+        let b = &*crate::input::state::state_hf::buffers();
         if (*s).ctrl_w {
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
             *crate::input::buffer::buffer_hf::allow_keys() += 1;
@@ -333,7 +333,9 @@ unsafe fn normal_get_command_count(h: &NormalHost, s: *mut NormalState) -> bool 
             } else {
                 break;
             }
-            if (*s).toplevel && buffer::reovim_readbuf1_empty((*h.input_state).buffers) {
+            if (*s).toplevel
+                && buffer::reovim_readbuf1_empty(crate::input::state::state_hf::buffers())
+            {
                 set_vcount_ca(h, (&raw mut (*s).ca).cast(), &raw mut (*s).set_prevcount);
             }
             count_key(h, s, true);

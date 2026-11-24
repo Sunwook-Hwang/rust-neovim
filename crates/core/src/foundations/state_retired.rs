@@ -39,38 +39,112 @@ unsafe impl Sync for StateHost {}
 
 /// `reovim_state_host` of the retired `state.c`.
 #[unsafe(no_mangle)]
-pub static reovim_state_host: StateHost = StateHost {
-    buffers: (&raw const reovim_input_buffer_host).cast(),
-    values: (&raw const reovim_value_host).cast(),
-    evaluator: (&raw const reovim_evaluator_host).cast(),
-    events: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
-    typeahead_length: (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast(),
-    typeahead_change: (&raw const typebuf)
-        .wrapping_byte_add(TYPEBUF_CHANGE)
-        .cast(),
-    redraw: (&raw const must_redraw).cast(),
-    wait_return: (&raw const need_wait_return).cast(),
-    mode: (&raw const State).cast(),
-    interrupted: (&raw const got_int).cast(),
-    virtual_operation: (&raw const virtual_op).cast(),
-    visual_active: (&raw const VIsual_active).cast(),
-    visual_select: (&raw const VIsual_select).cast(),
-    visual_mode: (&raw const VIsual_mode).cast(),
-    finish_operation: (&raw const finish_op).cast(),
-    restart_visual_select: (&raw const restart_VIsual_select).cast(),
-    ex_mode: (&raw const exmode_active).cast(),
-    motion_force: (&raw const motion_force).cast(),
-    restart_edit: (&raw const restart_edit).cast(),
-    buffer: (&raw const curbuf).cast(),
-    // offsetof(buf_T, terminal)
-    previous_mode: (&raw mut last_mode).cast(),
-    global_busy: (&raw const global_busy).cast(),
-    debug_mode: (&raw const debug_mode).cast(),
-    was_safe: &raw mut was_safe,
-    // K_EVENT, EVENT_MODECHANGED, EVENT_SAFESTATE
-    // kOptVeFlagAll, kOptVeFlagBlock, kOptVeFlagInsert
-    // NVIM_LOG_DEBUG is not defined: `.log_key_name = NULL`.
-};
+pub static reovim_state_host: StateHost = StateHost(0);
+
+#[allow(unused_unsafe, dead_code)]
+pub(crate) mod state_hf {
+    use super::*;
+    use crate::value::ValueHost;
+    use crate::value::expression::evaluator::EvaluatorHost;
+    #[inline(always)]
+    pub(crate) fn buffers() -> *const crate::input::buffer::BufferHost {
+        (&raw const reovim_input_buffer_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn values() -> *const ValueHost {
+        (&raw const reovim_value_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn evaluator() -> *const EvaluatorHost {
+        (&raw const reovim_evaluator_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn events() -> *const *mut c_void {
+        (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn typeahead_length() -> *const i32 {
+        (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn typeahead_change() -> *const i32 {
+        (&raw const typebuf)
+            .wrapping_byte_add(TYPEBUF_CHANGE)
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw() -> *const i32 {
+        (&raw const must_redraw).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wait_return() -> *const bool {
+        (&raw const need_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mode() -> *const i32 {
+        (&raw const State).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted() -> *const bool {
+        (&raw const got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn virtual_operation() -> *const i32 {
+        (&raw const virtual_op).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_active() -> *const bool {
+        (&raw const VIsual_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select() -> *const bool {
+        (&raw const VIsual_select).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_mode() -> *const i32 {
+        (&raw const VIsual_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn finish_operation() -> *const bool {
+        (&raw const finish_op).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_visual_select() -> *const i32 {
+        (&raw const restart_VIsual_select).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ex_mode() -> *const bool {
+        (&raw const exmode_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn motion_force() -> *const i32 {
+        (&raw const super::motion_force).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_edit() -> *const i32 {
+        (&raw const super::restart_edit).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer() -> *const *mut c_void {
+        (&raw const curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn previous_mode() -> *mut u8 {
+        (&raw mut last_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn global_busy() -> *const i32 {
+        (&raw const super::global_busy).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn debug_mode() -> *const bool {
+        (&raw const super::debug_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn was_safe() -> *mut bool {
+        &raw mut super::was_safe
+    }
+}
 
 const HOST: *const StateHost = &raw const reovim_state_host;
 

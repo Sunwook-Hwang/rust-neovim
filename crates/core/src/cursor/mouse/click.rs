@@ -99,7 +99,7 @@ unsafe fn popup(h: &Host, button: i32, area: i32, mut pos: Position) -> i32 {
                 } else {
                     let current = *position(v, *wh.current_win);
                     let visual = *wh.visual;
-                    let mode = *(*crate::input::buffer::buffer_hf::state()).visual_mode;
+                    let mode = *crate::input::state::state_hf::visual_mode();
                     if mode == i32::from(b'V') {
                         if (current.line <= visual.line
                             && (pos.line < current.line || visual.line < pos.line))
@@ -527,9 +527,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             super::super::viewport::scroll::reovim_scroll_redraw(0, 1, v.scroll);
             *m.row.cast_mut() = 0;
         }
-        let mode = (*crate::input::buffer::buffer_hf::state())
-            .visual_mode
-            .cast_mut();
+        let mode = crate::input::state::state_hf::visual_mode().cast_mut();
         let old_mode = *mode;
         if start.line != 0 {
             if *modifiers & 8 != 0 {

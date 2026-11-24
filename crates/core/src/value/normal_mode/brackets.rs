@@ -258,7 +258,7 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
         let oa = (*cap).operator;
         let undo = key == i32::from(b'u');
         if undo {
-            let b = &*(*h.input_state).buffers;
+            let b = &*crate::input::state::state_hf::buffers();
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
             *crate::input::buffer::buffer_hf::allow_keys() += 1;
             key = crate::input::reader::language(

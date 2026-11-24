@@ -62,29 +62,76 @@ unsafe impl Sync for InputHost {}
 
 /// `reovim_input_host` of the retired `cmdhist.c`.
 #[unsafe(no_mangle)]
-pub static reovim_input_host: InputHost = InputHost {
-    history: (&raw mut history).cast(),
-    indices: (&raw mut hisidx).cast(),
-    numbers: (&raw mut hisnum).cast(),
-    length: &raw mut hislen,
-    option_length: (&raw const p_hi).cast(),
-    last_mapping_tick: &raw mut last_maptick,
-    mapping_tick: (&raw const maptick).cast(),
-    // &cmdmod.cmod_flags: offsetof(cmdmod_T, cmod_flags) == 0
-    command_flags: (&raw const cmdmod).cast(),
-    history_names: (&raw const history_names).cast(),
-    // offsetof(expand_T, xp_buf)
-    // reovim_input_compare_folded was STRNICMP: strncasecmp (_strnicmp on Windows).
-    // offsetof(exarg_T, arg)
-    interrupted: (&raw const got_int).cast(),
-    columns: (&raw const Columns).cast(),
-    io_buffer: (&raw mut IObuff).cast(),
-    // N_("'history' option is zero")
-    zero_history_message: c"'history' option is zero".as_ptr().cast(),
-    trailing_error: (&raw const e_trailing_arg).cast(),
-    large_value_error: (&raw const e_val_too_large).cast(),
-    messages: &raw const reovim_message_core_host,
-};
+pub static reovim_input_host: InputHost = InputHost(0);
+
+#[allow(unused_unsafe, dead_code)]
+pub(crate) mod input_hf {
+    use super::*;
+    #[inline(always)]
+    pub(crate) fn history() -> *mut *mut HistoryEntry {
+        (&raw mut super::history).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn indices() -> *mut i32 {
+        (&raw mut hisidx).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn numbers() -> *mut i32 {
+        (&raw mut hisnum).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn length() -> *mut i32 {
+        &raw mut hislen
+    }
+    #[inline(always)]
+    pub(crate) fn option_length() -> *const i64 {
+        (&raw const p_hi).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn last_mapping_tick() -> *mut i32 {
+        &raw mut last_maptick
+    }
+    #[inline(always)]
+    pub(crate) fn mapping_tick() -> *const i32 {
+        (&raw const maptick).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_flags() -> *const i32 {
+        (&raw const cmdmod).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn history_names() -> *const *mut u8 {
+        (&raw const super::history_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted() -> *const bool {
+        (&raw const got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn columns() -> *const i32 {
+        (&raw const Columns).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn io_buffer() -> *mut u8 {
+        (&raw mut IObuff).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn zero_history_message() -> *const u8 {
+        c"'history' option is zero".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn trailing_error() -> *const u8 {
+        (&raw const e_trailing_arg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn large_value_error() -> *const u8 {
+        (&raw const e_val_too_large).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn messages() -> *const crate::message::Host {
+        &raw const reovim_message_core_host
+    }
+}
 
 const HOST: *const InputHost = &raw const reovim_input_host;
 

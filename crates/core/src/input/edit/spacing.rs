@@ -151,7 +151,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
             if padding <= 0 {
                 break;
             }
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0 {
+            if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                 crate::storage::change::reovim_change_insert_character(
                     32,
                     (&raw const crate::storage::change::retired::reovim_storage_change_host)
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     (&raw const crate::storage::change::retired::reovim_storage_change_host)
                         .cast::<crate::storage::change::ChangeHost>(),
                 );
-                if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0 {
+                if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                     super::reovim_replace_push_nul(e);
                 }
             }
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                 .cast::<i32>();
             let target_cursor;
             let mut p;
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0 {
+            if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                 let line = super::arrow::current_line(a);
                 let length = crate::storage::memline::reovim_ml_length(
                     (*cursor(e)).line,
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                 first.col -= 1;
                 p = p.sub(1);
             }
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0
+            if *crate::input::state::state_hf::mode() & 0x100 != 0
                 && first.line
                     == (*((&raw mut crate::startup::globals_retired::Insstart)
                         .cast::<crate::value::mbyte::Position>()))
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                 first.col += replace_offset;
                 let removed = (*target_cursor).col - first.col;
                 if removed > 0 {
-                    if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 == 0 {
+                    if *crate::input::state::state_hf::mode() & 0x200 == 0 {
                         let cached = lines();
                         let length = (*cached).text_length - removed;
                         let new = crate::allocation::reovim_xmalloc(
@@ -356,8 +356,8 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                             + 1;
                         ptr::copy(p.add(removed as usize), p, length);
                     }
-                    if *(*crate::input::buffer::buffer_hf::state()).mode & 0x100 != 0
-                        && *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 == 0
+                    if *crate::input::state::state_hf::mode() & 0x100 != 0
+                        && *crate::input::state::state_hf::mode() & 0x200 == 0
                     {
                         for _ in 0..removed {
                             super::reovim_replace_join(replace_offset, e);
@@ -365,7 +365,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     }
                 }
                 (*target_cursor).col -= removed;
-                if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0 {
+                if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                     super::lifecycle::reovim_backspace_until_column(change_column, l);
                     crate::storage::change::reovim_change_insert_bytes(
                         saved_line.add(change_column as usize),
@@ -375,7 +375,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     );
                 }
             }
-            if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0 {
+            if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                 crate::allocation::reovim_xfree(
                     saved_line.cast(),
                     crate::input::edit::edit_hf::allocation(),

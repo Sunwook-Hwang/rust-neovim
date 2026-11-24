@@ -3,10 +3,7 @@ use super::*;
 #[inline]
 unsafe fn show_secure_command(command: *const u8) {
     unsafe {
-        let m = (*(*(&raw const crate::input::mapping::retired::reovim_mapping_host)
-            .cast::<crate::input::mapping::MappingHost>())
-        .input())
-        .messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msg_outtrans(command, 0, false, m);
         crate::message::reovim_msg_putchar(b'\n' as i32, m);
     }

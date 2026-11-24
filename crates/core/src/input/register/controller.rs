@@ -79,14 +79,14 @@ pub(crate) unsafe fn autocommands() {
 #[inline]
 pub(crate) unsafe fn update_screen() -> i32 {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::screen::reovim_update_screen((*m).screen)
     }
 }
 #[inline]
 pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         let mut suffix = [0u8; 100];
         if name != 0 {
             let mut args = [number_value(i64::from(name)), end_value()];
@@ -122,14 +122,14 @@ pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
 #[inline]
 pub(crate) unsafe fn message_kind(text: *const u8) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msg_ext_set_kind(text, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn title() {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msg_puts_title(
             (crate::input::prompt::prompt_hf::translate)(c"\nType Name Content".as_ptr().cast()),
             m,
@@ -139,35 +139,35 @@ pub(crate) unsafe fn title() {
 #[inline]
 pub(crate) unsafe fn put_character(code: i32) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msg_putchar(code, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn put_string(text: *const u8) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msg_puts(text, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn put_highlight(text: *const u8, highlight: i32, history: bool) {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_msg_puts_hl(text, highlight, history, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn filter(text: *const u8) -> bool {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         crate::message::reovim_message_filtered(text, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
     unsafe {
-        let m = (*super::reg_hf::input()).messages;
+        let m = crate::input::input_hf::messages();
         let mut line = 0;
         crate::value::window::reovim_buflist_name_nr(0, name, &mut line, (*(*m).screen).windows)
             != 0
@@ -533,7 +533,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
         *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
         title();
         for index in -1..39 {
-            if *input.interrupted {
+            if *crate::input::input_hf::interrupted() {
                 break;
             }
             let name = super::name(index) as i32;
@@ -571,7 +571,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
                     put_string(c"  \"".as_ptr().cast());
                     put_character(name);
                     put_string(c"   ".as_ptr().cast());
-                    let mut room = *input.columns - 11;
+                    let mut room = *crate::input::input_hf::columns() - 11;
                     for index in 0..(*reg).count {
                         if room <= 1 {
                             break;
@@ -630,7 +630,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
             };
             if !text.is_null()
                 && (argument.is_null() || contains(argument, name))
-                && !*input.interrupted
+                && !*crate::input::input_hf::interrupted()
                 && !filter(text)
             {
                 put_string(prefix.cast());
@@ -638,7 +638,9 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
             }
         }
         // Preserve the Native '%' filter for the alternate-name row.
-        if (argument.is_null() || contains(argument, b'%')) && !*input.interrupted {
+        if (argument.is_null() || contains(argument, b'%'))
+            && !*crate::input::input_hf::interrupted()
+        {
             let mut name = ptr::null_mut();
             if alternate_name(&mut name) && !filter(name) {
                 put_string(c"\n  c  \"#   ".as_ptr().cast());
@@ -648,7 +650,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
         let search = super::retired::last_search_pat();
         if !search.is_null()
             && (argument.is_null() || contains(argument, b'/'))
-            && !*input.interrupted
+            && !*crate::input::input_hf::interrupted()
             && !filter(search)
         {
             put_string(c"\n  c  \"/   ".as_ptr().cast());
@@ -657,7 +659,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
         let expression = *super::reg_hf::expression();
         if !expression.is_null()
             && (argument.is_null() || contains(argument, b'='))
-            && !*input.interrupted
+            && !*crate::input::input_hf::interrupted()
             && !filter(expression)
         {
             put_string(c"\n  c  \"=   ".as_ptr().cast());
