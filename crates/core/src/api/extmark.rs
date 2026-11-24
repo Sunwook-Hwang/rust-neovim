@@ -1846,10 +1846,15 @@ pub unsafe extern "C" fn reovim_api_virt_text_to_array_native(
 macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Retains the C entry point of the retired `api/extmark.c`.
+pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$kernel($($arg),*)}}
+}}
+macro_rules! entry_export {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+/// # Safety
+/// Retains the C entry point of the retired `api/extmark.c`.
 #[unsafe(export_name = $c)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$kernel($($arg),*)}}
 }}
 entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,free_all,()->());
-entry!("nvim_create_namespace",entry_nvim_create_namespace,create_namespace,(name:String)->i64);
+entry_export!("nvim_create_namespace",entry_nvim_create_namespace,create_namespace,(name:String)->i64);
 entry!("nvim_get_namespaces",entry_nvim_get_namespaces,namespaces,(arena:*mut Arena)->Dict);
 entry!("describe_ns",entry_describe_ns,describe,(ns:i32,unknown:*const u8)->*const u8);
 entry!("ns_initialized",entry_ns_initialized,valid,(ns:u32)->bool);

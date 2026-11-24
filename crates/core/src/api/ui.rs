@@ -930,16 +930,21 @@ unsafe fn event(h: &Host, ui: *mut RemoteUi, name: *mut u8, args: Array) {
 macro_rules! export {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Actual Native UI/argument storage and immutable Host remain valid through the call.
+ pub unsafe extern "C-unwind" fn $symbol(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$f(&*h,$($arg),*)}}
+};}
+macro_rules! export_c {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Actual Native UI/argument storage and immutable Host remain valid through the call.
  #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $symbol(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$f(&*h,$($arg),*)}}
 };}
 export!(reovim_api_ui_dyn16,dynamic,(buf:*mut *mut u8)->*mut u8);
 export!(reovim_api_ui_small,small,(buf:*mut *mut u8,p:*const u8,n:usize)->());
 export!(reovim_api_ui_destroy,destroy,(ui:*mut RemoteUi)->());
 export!(reovim_api_ui_finish_event,finish_event,(ui:*mut RemoteUi)->());
-export!(reovim_api_ui_alloc,alloc,(ui:*mut RemoteUi)->());
+export_c!(reovim_api_ui_alloc,alloc,(ui:*mut RemoteUi)->());
 export!(reovim_api_ui_prepare,prepare,(ui:*mut RemoteUi,name:*const u8)->());
-export!(reovim_api_ui_push,push,(ui:*mut RemoteUi,name:*const u8,args:Array)->());
-export!(reovim_api_ui_flush_callback,flush_callback_kernel,(buffer:*mut packer::Buffer)->());
+export_c!(reovim_api_ui_push,push,(ui:*mut RemoteUi,name:*const u8,args:Array)->());
+export_c!(reovim_api_ui_flush_callback,flush_callback_kernel,(buffer:*mut packer::Buffer)->());
 export!(reovim_api_ui_grid_clear,grid_clear,(ui:*mut RemoteUi,grid:i64)->());
 export!(reovim_api_ui_grid_resize,grid_resize,(ui:*mut RemoteUi,grid:i64,width:i64,height:i64)->());
 export!(reovim_api_ui_grid_scroll,grid_scroll,(ui:*mut RemoteUi,grid:i64,top:i64,bottom:i64,left:i64,right:i64,rows:i64,cols:i64)->());
@@ -949,9 +954,9 @@ export!(reovim_api_ui_highlight,highlight_set,(ui:*mut RemoteUi,id:i32)->());
 export!(reovim_api_ui_grid_cursor,grid_cursor,(ui:*mut RemoteUi,grid:i64,row:i64,col:i64)->());
 export!(reovim_api_ui_cursor,cursor,(ui:*mut RemoteUi,row:i64,col:i64)->());
 export!(reovim_api_ui_put,put_cell,(ui:*mut RemoteUi,cell:*const u8)->());
-export!(reovim_api_ui_line,raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->());
-export!(reovim_api_ui_flush_buffer,flush_buffer,(ui:*mut RemoteUi,incomplete:bool)->());
-export!(reovim_api_ui_flush,flush,(ui:*mut RemoteUi)->());
+export_c!(reovim_api_ui_line,raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->());
+export_c!(reovim_api_ui_flush_buffer,flush_buffer,(ui:*mut RemoteUi,incomplete:bool)->());
+export_c!(reovim_api_ui_flush,flush,(ui:*mut RemoteUi)->());
 export!(reovim_api_ui_send,ui_send,(ui:*mut RemoteUi,content:String)->());
 export!(reovim_api_ui_pending,pending,(ui:*mut RemoteUi)->());
 export!(reovim_api_ui_contents,contents,(ui:*mut RemoteUi,input:Array,a:*mut Arena)->Array);

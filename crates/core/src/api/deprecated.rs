@@ -795,28 +795,33 @@ const MT_FLAG_DECOR_HL: u16 = 1 << 8;
 macro_rules! entry{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains the retired C entry point's argument, ownership and lifetime contract.
+ pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*)->$ret{unsafe{self::$f($($arg),*)}}
+};}
+macro_rules! entry_export{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the retired C entry point's argument, ownership and lifetime contract.
  #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*)->$ret{unsafe{self::$f($($arg),*)}}
 };}
 entry!(entry_nvim_exec="nvim_exec",exec,(id:u64,src:String,output:bool,e:*mut Error)->String);
 entry!(entry_nvim_command_output="nvim_command_output",command_output,(id:u64,src:String,e:*mut Error)->String);
-entry!(entry_nvim_execute_lua="nvim_execute_lua",lua,(code:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_nvim_execute_lua="nvim_execute_lua",lua,(code:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
 entry!(entry_nvim_buf_get_number="nvim_buf_get_number",number,(id:i32,e:*mut Error)->i64);
 entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",clear,(b:i32,ns:i64,start:i64,end:i64,e:*mut Error)->());
 entry!(entry_nvim_buf_add_highlight="nvim_buf_add_highlight",highlight,(b:i32,ns:i64,name:String,line:i64,start:i64,end:i64,e:*mut Error)->i64);
 entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",virtual_text,(b:i32,source:i64,line:i64,chunks:Array,o:*const u8,e:*mut Error)->i64);
 entry!(entry_nvim_get_hl_by_id="nvim_get_hl_by_id",hl_id,(id:i64,rgb:bool,a:*mut Arena,e:*mut Error)->Dict);
 entry!(entry_nvim_get_hl_by_name="nvim_get_hl_by_name",hl_name,(name:String,rgb:bool,a:*mut Arena,e:*mut Error)->Dict);
-entry!(entry_buffer_insert="buffer_insert",insert,(b:i32,line:i64,lines:Array,a:*mut Arena,e:*mut Error)->());
-entry!(entry_buffer_get_line_slice="buffer_get_line_slice",get_slice,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,a:*mut Arena,e:*mut Error)->Array);
-entry!(entry_buffer_set_line_slice="buffer_set_line_slice",set_slice,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,lines:Array,a:*mut Arena,e:*mut Error)->());
-entry!(entry_buffer_set_var="buffer_set_var",buffer_set_var,(b:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_buffer_del_var="buffer_del_var",buffer_del_var,(b:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_window_set_var="window_set_var",window_set_var,(w:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_window_del_var="window_del_var",window_del_var,(w:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_tabpage_set_var="tabpage_set_var",tab_set_var,(t:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_tabpage_del_var="tabpage_del_var",tab_del_var,(t:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_vim_set_var="vim_set_var",global_set_var,(name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
-entry!(entry_vim_del_var="vim_del_var",global_del_var,(name:String,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_buffer_insert="buffer_insert",insert,(b:i32,line:i64,lines:Array,a:*mut Arena,e:*mut Error)->());
+entry_export!(entry_buffer_get_line_slice="buffer_get_line_slice",get_slice,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,a:*mut Arena,e:*mut Error)->Array);
+entry_export!(entry_buffer_set_line_slice="buffer_set_line_slice",set_slice,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,lines:Array,a:*mut Arena,e:*mut Error)->());
+entry_export!(entry_buffer_set_var="buffer_set_var",buffer_set_var,(b:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_buffer_del_var="buffer_del_var",buffer_del_var,(b:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_window_set_var="window_set_var",window_set_var,(w:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_window_del_var="window_del_var",window_del_var,(w:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_tabpage_set_var="tabpage_set_var",tab_set_var,(t:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_tabpage_del_var="tabpage_del_var",tab_del_var,(t:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_vim_set_var="vim_set_var",global_set_var,(name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry_export!(entry_vim_del_var="vim_del_var",global_del_var,(name:String,a:*mut Arena,e:*mut Error)->Object);
 entry!(entry_nvim_get_option_info="nvim_get_option_info",option_info,(name:String,a:*mut Arena,e:*mut Error)->Dict);
 entry!(entry_nvim_set_option="nvim_set_option",global_set_option,(id:u64,name:String,value:Object,e:*mut Error)->());
 entry!(entry_nvim_get_option="nvim_get_option",global_get_option,(name:String,e:*mut Error)->Object);
@@ -824,9 +829,9 @@ entry!(entry_nvim_buf_get_option="nvim_buf_get_option",buffer_get_option,(b:i32,
 entry!(entry_nvim_buf_set_option="nvim_buf_set_option",buffer_set_option,(id:u64,b:i32,name:String,value:Object,e:*mut Error)->());
 entry!(entry_nvim_win_get_option="nvim_win_get_option",window_get_option,(w:i32,name:String,e:*mut Error)->Object);
 entry!(entry_nvim_win_set_option="nvim_win_set_option",window_set_option,(id:u64,w:i32,name:String,value:Object,e:*mut Error)->());
-entry!(entry_nvim_call_atomic="nvim_call_atomic",atomic,(id:u64,calls:Array,a:*mut Arena,e:*mut Error)->Array);
-entry!(entry_nvim_subscribe="nvim_subscribe",noop,(id:u64,event:String)->());
-entry!(entry_nvim_unsubscribe="nvim_unsubscribe",noop,(id:u64,event:String)->());
+entry_export!(entry_nvim_call_atomic="nvim_call_atomic",atomic,(id:u64,calls:Array,a:*mut Arena,e:*mut Error)->Array);
+entry_export!(entry_nvim_subscribe="nvim_subscribe",noop,(id:u64,event:String)->());
+entry_export!(entry_nvim_unsubscribe="nvim_unsubscribe",noop,(id:u64,event:String)->());
 entry!(entry_nvim_out_write="nvim_out_write",out,(s:String)->());
 entry!(entry_nvim_err_write="nvim_err_write",err,(s:String)->());
 entry!(entry_nvim_err_writeln="nvim_err_writeln",errln,(s:String)->());

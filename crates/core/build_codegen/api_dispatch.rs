@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use super::c_grammar::{CItem, Keyset, Proto, parse_c_file, real_type};
 use super::hashy::hashy_order;
 use super::lua_value::{LuaParser, LuaValue};
+use super::symbol_resolver::DirectSymbolIndex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeysetDef {
@@ -520,7 +521,15 @@ pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
     code
 }
 
+#[allow(dead_code)]
 pub fn render_api_dispatch_wrappers_rs(model: &ApiDispatchModel) -> String {
+    render_api_dispatch_wrappers_rs_with_resolver(model, &DirectSymbolIndex::empty())
+}
+
+pub fn render_api_dispatch_wrappers_rs_with_resolver(
+    model: &ApiDispatchModel,
+    resolver: &DirectSymbolIndex,
+) -> String {
     let mut code = String::new();
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
 
@@ -647,7 +656,7 @@ pub fn render_api_dispatch_wrappers_rs(model: &ApiDispatchModel) -> String {
     )
     .unwrap();
 
-    let header = render_extern_header(&extern_fns);
+    let header = render_extern_header_with_resolver(&extern_fns, resolver);
     format!("{header}{code}")
 }
 
@@ -864,7 +873,15 @@ fn emit_handle_fn(
     code.push_str("    }\n}\n");
 }
 
+#[allow(dead_code)]
 pub fn render_lua_api_bindings_rs(model: &ApiDispatchModel) -> String {
+    render_lua_api_bindings_rs_with_resolver(model, &DirectSymbolIndex::empty())
+}
+
+pub fn render_lua_api_bindings_rs_with_resolver(
+    model: &ApiDispatchModel,
+    resolver: &DirectSymbolIndex,
+) -> String {
     let mut code = String::new();
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
     let mut registered: Vec<(String, String)> = Vec::new();
@@ -901,7 +918,7 @@ pub fn render_lua_api_bindings_rs(model: &ApiDispatchModel) -> String {
          }\n",
     );
 
-    let header = render_extern_header(&extern_fns);
+    let header = render_extern_header_with_resolver(&extern_fns, resolver);
     format!("{header}{code}")
 }
 
@@ -1208,22 +1225,69 @@ fn emit_lua_api_fn(
     .unwrap();
 }
 
-fn render_extern_header(extern_fns: &BTreeMap<String, (Vec<String>, String)>) -> String {
-    let mut header =
-        String::from("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
-    for (fname, (params, ret)) in extern_fns {
-        let pstr = params
-            .iter()
-            .enumerate()
-            .map(|(i, t)| format!("a{i}: {t}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        if ret == "()" {
-            writeln!(header, "    fn {fname}({pstr});").unwrap();
+fn render_extern_header_with_resolver(
+    extern_fns: &BTreeMap<String, (Vec<String>, String)>,
+    resolver: &DirectSymbolIndex,
+) -> String {
+    let mut direct = String::new();
+    let mut unresolved: Vec<(&String, &(Vec<String>, String))> = Vec::new();
+
+    for (fname, sig @ (params, ret)) in extern_fns {
+        if let Some(sym) = resolver.resolve_any_fn(fname)
+            && sym.mod_path.starts_with("crate::api")
+        {
+            let pstr = params
+                .iter()
+                .enumerate()
+                .map(|(i, t)| format!("a{i}: {t}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let ptypes = params.join(", ");
+            let args = (0..params.len())
+                .map(|i| format!("a{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let ret_sig = if ret == "()" {
+                String::new()
+            } else {
+                format!(" -> {ret}")
+            };
+            writeln!(
+                direct,
+                "#[inline(always)]\n\
+                 #[allow(clippy::too_many_arguments)]\n\
+                 unsafe fn {fname}({pstr}){ret_sig} {{\n\
+                 \x20   let f: unsafe extern \"{abi}\" fn({ptypes}){ret_sig} =\n\
+                 \x20       unsafe {{ core::mem::transmute({mod_path}::{rust_name} as *const ()) }};\n\
+                 \x20   unsafe {{ f({args}) }}\n\
+                 }}",
+                abi = sym.abi,
+                mod_path = sym.mod_path,
+                rust_name = sym.rust_name,
+            )
+            .unwrap();
         } else {
-            writeln!(header, "    fn {fname}({pstr}) -> {ret};").unwrap();
+            unresolved.push((fname, sig));
         }
     }
-    header.push_str("}\n");
+
+    let mut header = direct;
+    if !unresolved.is_empty() {
+        header.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
+        for (fname, (params, ret)) in unresolved {
+            let pstr = params
+                .iter()
+                .enumerate()
+                .map(|(i, t)| format!("a{i}: {t}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if ret == "()" {
+                writeln!(header, "    fn {fname}({pstr});").unwrap();
+            } else {
+                writeln!(header, "    fn {fname}({pstr}) -> {ret};").unwrap();
+            }
+        }
+        header.push_str("}\n");
+    }
     header
 }

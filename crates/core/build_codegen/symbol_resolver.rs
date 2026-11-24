@@ -220,6 +220,12 @@ fn resolve_mod_file(parent_file: &Path, sub: &str, custom_path: Option<&str>) ->
 
 fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
     let lines: Vec<&str> = text.lines().collect();
+    let is_api_mod = mod_path.starts_with("crate::api");
+    let macro_abis = if is_api_mod {
+        scan_api_macro_abis(text)
+    } else {
+        BTreeMap::new()
+    };
     let mut depth: i32 = 0;
     let mut i = 0;
     while i < lines.len() {
@@ -254,10 +260,29 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                     if let Some(brace) = sig_buf.find('{')
                         && let Some(fn_sym) = parse_fn_header(&sig_buf[..brace], mod_path)
                     {
-                        let exported = exp_name.unwrap_or_else(|| fn_sym.rust_name.clone());
-                        index.fns.entry(exported).or_insert(fn_sym);
+                        let rust_name = fn_sym.rust_name.clone();
+                        let exported = exp_name.unwrap_or_else(|| rust_name.clone());
+                        index.fns.entry(exported.clone()).or_insert(fn_sym.clone());
+                        if is_api_mod
+                            && let Some(stripped) = rust_name.strip_prefix("entry_")
+                            && stripped != exported
+                        {
+                            index.fns.entry(stripped.to_owned()).or_insert(fn_sym);
+                        }
                     }
                 }
+            } else if is_api_mod
+                && !macro_abis.is_empty()
+                && let Some((exported, rust_name, abi)) =
+                    try_parse_api_macro_call(trimmed, &macro_abis)
+            {
+                index.fns.entry(exported).or_insert(FnSymbol {
+                    mod_path: mod_path.to_owned(),
+                    rust_name,
+                    abi,
+                    params: Vec::new(),
+                    ret: String::new(),
+                });
             }
         }
         let code_part = line.split("//").next().unwrap_or("");
@@ -265,6 +290,104 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
         depth -= code_part.bytes().filter(|&b| b == b'}').count() as i32;
         i += 1;
     }
+}
+
+fn scan_api_macro_abis(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut rest = text;
+    while let Some(pos) = rest.find("macro_rules!") {
+        let after = rest[pos + "macro_rules!".len()..].trim_start();
+        let name_end = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let name = &after[..name_end];
+        if let Some(brace) = after[name_end..].find('{') {
+            let body_start = name_end + brace + 1;
+            let mut bdepth = 1i32;
+            let mut end_rel = after.len();
+            for (idx, ch) in after[body_start..].char_indices() {
+                match ch {
+                    '{' => bdepth += 1,
+                    '}' => {
+                        bdepth -= 1;
+                        if bdepth == 0 {
+                            end_rel = body_start + idx;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let body = &after[body_start..end_rel];
+            if matches!(
+                name,
+                "entry"
+                    | "api_entry"
+                    | "buffer_entry"
+                    | "entry_export"
+                    | "api_entry_export"
+                    | "buffer_entry_export"
+            ) {
+                let abi = if body.contains("extern \"C-unwind\"") {
+                    "C-unwind"
+                } else {
+                    "C"
+                };
+                out.insert(name.to_owned(), abi.to_owned());
+            }
+            rest = &after[end_rel..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn try_parse_api_macro_call(
+    trimmed: &str,
+    macro_abis: &BTreeMap<String, String>,
+) -> Option<(String, String, String)> {
+    let bang = trimmed.find("!(")?;
+    let mname = trimmed[..bang].trim();
+    let abi = macro_abis.get(mname)?;
+    let args = &trimmed[bang + 2..];
+    let first_comma = args.find(',')?;
+    let first = args[..first_comma].trim();
+    // Pattern 1: entry!("c_sym", rust_fn, ...)
+    if let Some(quoted) = first.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let after_first = args[first_comma + 1..].trim_start();
+        let second_end = after_first
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after_first.len());
+        let rust_fn = &after_first[..second_end];
+        if !quoted.is_empty() && !rust_fn.is_empty() {
+            return Some((quoted.to_owned(), rust_fn.to_owned(), abi.clone()));
+        }
+        return None;
+    }
+    // Pattern 2: entry!(rust_fn = "c_sym", ...)
+    if let Some((lhs, rhs)) = first.split_once('=') {
+        let rust_fn = lhs.trim();
+        let quoted = rhs.trim().strip_prefix('"')?.strip_suffix('"')?;
+        if !quoted.is_empty()
+            && !rust_fn.is_empty()
+            && rust_fn
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Some((quoted.to_owned(), rust_fn.to_owned(), abi.clone()));
+        }
+        return None;
+    }
+    // Pattern 3: entry!(sym, kernel, ...) where sym is both C name and Rust fn name
+    if !first.is_empty()
+        && first
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Some((first.to_owned(), first.to_owned(), abi.clone()));
+    }
+    None
 }
 
 fn scan_preceding_attrs(lines: &[&str], idx: usize) -> (bool, Option<String>) {

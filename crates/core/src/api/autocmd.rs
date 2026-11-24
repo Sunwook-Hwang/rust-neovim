@@ -1002,10 +1002,15 @@ unsafe fn apply_autocmds_group_direct(
 macro_rules! entry{($symbol:literal,$name:ident,$f:ident,($($arg:ident:$ty:ty),*)->$result:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/autocmd.c` C entry point contract.
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$result{unsafe{$f($($arg),*)}}
+};}
+macro_rules! entry_export{($symbol:literal,$name:ident,$f:ident,($($arg:ident:$ty:ty),*)->$result:ty)=>{
+ /// # Safety
+ /// Retains Neovim's `api/autocmd.c` C entry point contract.
  #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$result{unsafe{$f($($arg),*)}}
 };}
-entry!("nvim_get_autocmds",entry_nvim_get_autocmds,get,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array);
-entry!("nvim_create_autocmd",entry_nvim_create_autocmd,create,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64);
+entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,get,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array);
+entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,create,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64);
 entry!("nvim_del_autocmd",entry_nvim_del_autocmd,del,(id:i64,e:*mut Error)->());
 entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,clear,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->());
 entry!("nvim_create_augroup",entry_nvim_create_augroup,group_create,(channel:u64,name:String,o:*const GroupOptions,e:*mut Error)->i64);

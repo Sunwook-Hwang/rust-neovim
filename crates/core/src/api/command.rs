@@ -1564,16 +1564,21 @@ unsafe extern "C-unwind" {
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/command.c` C entry point contract.
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
+}}
+macro_rules! entry_export{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains Neovim's `api/command.c` C entry point contract.
  #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 }}
 entry!("nvim_parse_cmd",entry_nvim_parse_cmd,parse,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions);
-entry!("nvim_cmd",entry_nvim_cmd,execute,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String);
-entry!("nvim_create_user_command",entry_nvim_create_user_command,create_global,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
+entry_export!("nvim_cmd",entry_nvim_cmd,execute,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String);
+entry_export!("nvim_create_user_command",entry_nvim_create_user_command,create_global,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
 entry!("nvim_del_user_command",entry_nvim_del_user_command,delete_global,(name:String,e:*mut Error)->());
 entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,create_buffer,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
 entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,delete_buffer,(id:i32,name:String,e:*mut Error)->());
 entry!("create_user_command",entry_create_user_command,create,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->());
-entry!("nvim_get_commands",entry_nvim_get_commands,get_global,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
+entry_export!("nvim_get_commands",entry_nvim_get_commands,get_global,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
 entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,get_buffer,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
 
 const USER_BITS: [u64; 12] = [

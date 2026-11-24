@@ -672,7 +672,7 @@ unsafe fn parse(
 macro_rules! export {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Native Host, input lifetimes, globals and output ownership obey the API contract.
-    #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
+    pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
 };}
 export!(reovim_api_vimscript_exec,exec,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict);
 export!(reovim_api_vimscript_exec_impl,exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String);
@@ -709,12 +709,17 @@ unsafe extern "C" fn cursor_line() -> i32 {
 macro_rules! api_entry {($name:literal,$fn:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
+    pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
+};}
+macro_rules! api_entry_export {($name:literal,$fn:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+    /// # Safety
+    /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
     #[unsafe(export_name = $name)]pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
 };}
 api_entry!("nvim_exec2",nvim_exec2,exec,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict);
 api_entry!("exec_impl",entry_exec_impl,exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String);
-api_entry!("nvim_command",nvim_command,command,(cmd:String,e:*mut Error)->());
-api_entry!("nvim_eval",nvim_eval,eval,(expr:String,a:*mut Arena,e:*mut Error)->Object);
+api_entry_export!("nvim_command",nvim_command,command,(cmd:String,e:*mut Error)->());
+api_entry_export!("nvim_eval",nvim_eval,eval,(expr:String,a:*mut Arena,e:*mut Error)->Object);
 api_entry!("nvim_call_function",nvim_call_function,call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
 api_entry!("nvim_call_dict_function",nvim_call_dict_function,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
-api_entry!("nvim_parse_expression",nvim_parse_expression,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
+api_entry_export!("nvim_parse_expression",nvim_parse_expression,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);

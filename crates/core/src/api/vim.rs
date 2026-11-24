@@ -825,6 +825,11 @@ unsafe fn proc_info(h: &Host, pid: i64, arena: *mut Arena, err: *mut Error) -> O
 macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Host layouts and arguments follow the original editor API ownership contract.
+    pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret { unsafe {$kernel(&*h,$($arg),*)} }
+}}
+macro_rules! export_c {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+    /// # Safety
+    /// Host layouts and arguments follow the original editor API ownership contract.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret { unsafe {$kernel(&*h,$($arg),*)} }
 }}
@@ -2723,7 +2728,7 @@ unsafe fn eval_statusline(
 }
 export!(reovim_api_vim_eval_statusline,eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict);
 
-export!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*mut *mut u8,all:bool,data:*mut c_void)->bool);
+export_c!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*mut *mut u8,all:bool,data:*mut c_void)->bool);
 
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
@@ -2881,20 +2886,26 @@ macro_rules! api_entry {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty
     /// # Safety
     /// Retains the Neovim API entry point contract of the retired api/vim.c.
     #[allow(non_snake_case)]
+    pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel(vim_host(),$($arg),*)} }
+}}
+macro_rules! api_entry_export {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+    /// # Safety
+    /// Retains the Neovim API entry point contract of the retired api/vim.c.
+    #[allow(non_snake_case)]
     #[unsafe(export_name = $name)]
     pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel(vim_host(),$($arg),*)} }
 }}
 api_entry!("nvim_get_hl_id_by_name",nvim_get_hl_id_by_name,get_highlight_id,(name:String)->i64);
 api_entry!("nvim_get_hl",nvim_get_hl,get_highlight,(ns:i64,opts:*const u8,arena:*mut Arena,err:*mut Error)->Dict);
-api_entry!("nvim_set_hl",nvim_set_hl,set_highlight,(id:u64,ns:i64,name:String,opts:*mut hlcore::dictionary::KeyHighlight,err:*mut Error)->());
+api_entry_export!("nvim_set_hl",nvim_set_hl,set_highlight,(id:u64,ns:i64,name:String,opts:*mut hlcore::dictionary::KeyHighlight,err:*mut Error)->());
 api_entry!("nvim_get_hl_ns",nvim_get_hl_ns,get_highlight_ns,(opts:*const NamespaceOptions,err:*mut Error)->i64);
 api_entry!("nvim_set_hl_ns",nvim_set_hl_ns,set_highlight_ns,(ns:i64,err:*mut Error)->());
 api_entry!("nvim_set_hl_ns_fast",nvim_set_hl_ns_fast,set_highlight_ns_fast,(ns:i64,err:*mut Error)->());
 api_entry!("nvim_feedkeys",nvim_feedkeys,feedkeys,(keys:String,mode:String,escape:bool)->());
-api_entry!("nvim_input",nvim_input,input,(id:u64,keys:String)->i64);
+api_entry_export!("nvim_input",nvim_input,input,(id:u64,keys:String)->i64);
 api_entry!("nvim_input_mouse",nvim_input_mouse,input_mouse,(button:String,action:String,modifier:String,grid:i64,row:i64,col:i64,err:*mut Error)->());
 api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,replace_termcodes,(text:String,from_part:bool,do_lt:bool,special:bool)->String);
-api_entry!("nvim_exec_lua",nvim_exec_lua,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
+api_entry_export!("nvim_exec_lua",nvim_exec_lua,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
 api_entry!("nvim__exec_lua_fast",nvim__exec_lua_fast,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
 api_entry!("nvim_strwidth",nvim_strwidth,strwidth,(text:String,err:*mut Error)->i64);
 api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,runtime_paths,(arena:*mut Arena,err:*mut Error)->Array);
@@ -2908,7 +2919,7 @@ api_entry!("nvim_del_current_line",nvim_del_current_line,del_current_line,(arena
 api_entry!("nvim_get_var",nvim_get_var,get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object);
 api_entry!("nvim_set_var",nvim_set_var,set_var,(name:String,o:Object,err:*mut Error)->());
 api_entry!("nvim_del_var",nvim_del_var,del_var,(name:String,err:*mut Error)->());
-api_entry!("nvim_get_vvar",nvim_get_vvar,get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object);
+api_entry_export!("nvim_get_vvar",nvim_get_vvar,get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object);
 api_entry!("nvim_set_vvar",nvim_set_vvar,set_vvar,(name:String,o:Object,err:*mut Error)->());
 api_entry!("nvim_echo",nvim_echo,echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object);
 api_entry!("nvim_list_bufs",nvim_list_bufs,list_buffers,(arena:*mut Arena)->Array);
@@ -2920,7 +2931,7 @@ api_entry!("nvim_set_current_win",nvim_set_current_win,set_current_window,(id:i3
 api_entry!("nvim_create_buf",nvim_create_buf,create_buffer,(listed:bool,scratch:bool,err:*mut Error)->i32);
 api_entry!("nvim_open_term",nvim_open_term,open_terminal,(id:i32,opts:*mut TerminalOptions,err:*mut Error)->i64);
 api_entry!("nvim_chan_send",nvim_chan_send,channel_send,(chan:i64,data:String,err:*mut Error)->());
-api_entry!("nvim_list_tabpages",nvim_list_tabpages,list_tabs,(arena:*mut Arena)->Array);
+api_entry_export!("nvim_list_tabpages",nvim_list_tabpages,list_tabs,(arena:*mut Arena)->Array);
 api_entry!("nvim_get_current_tabpage",nvim_get_current_tabpage,get_current_tab,()->i32);
 api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,set_current_tab,(id:i32,err:*mut Error)->());
 api_entry!("nvim_paste",nvim_paste,paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool);
@@ -2929,21 +2940,21 @@ api_entry!("nvim_get_color_by_name",nvim_get_color_by_name,color,(name:String)->
 api_entry!("nvim_get_color_map",nvim_get_color_map,color_map,(arena:*mut Arena)->Dict);
 api_entry!("nvim_get_context",nvim_get_context,get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict);
 api_entry!("nvim_load_context",nvim_load_context,load_context,(d:Dict,err:*mut Error)->Object);
-api_entry!("nvim_get_mode",nvim_get_mode,get_mode,(arena:*mut Arena)->Dict);
+api_entry_export!("nvim_get_mode",nvim_get_mode,get_mode,(arena:*mut Arena)->Dict);
 api_entry!("nvim_get_keymap",nvim_get_keymap,get_keymap,(mode:String,arena:*mut Arena)->Array);
 api_entry!("nvim_set_keymap",nvim_set_keymap,set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->());
 api_entry!("nvim_del_keymap",nvim_del_keymap,del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->());
-api_entry!("nvim_get_api_info",nvim_get_api_info,api_info,(id:u64,arena:*mut Arena)->Array);
-api_entry!("nvim_set_client_info",nvim_set_client_info,client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->());
-api_entry!("nvim__chan_set_detach",nvim__chan_set_detach,channel_detach,(id:u64,detach:bool,err:*mut Error)->());
-api_entry!("nvim_get_chan_info",nvim_get_chan_info,channel_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict);
+api_entry_export!("nvim_get_api_info",nvim_get_api_info,api_info,(id:u64,arena:*mut Arena)->Array);
+api_entry_export!("nvim_set_client_info",nvim_set_client_info,client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->());
+api_entry_export!("nvim__chan_set_detach",nvim__chan_set_detach,channel_detach,(id:u64,detach:bool,err:*mut Error)->());
+api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,channel_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict);
 api_entry!("nvim_list_chans",nvim_list_chans,list_channels,(arena:*mut Arena)->Array);
 api_entry!("nvim__id",nvim__id,identity,(o:Object,arena:*mut Arena)->Object);
 api_entry!("nvim__id_array",nvim__id_array,identity_array,(a:Array,arena:*mut Arena)->Array);
 api_entry!("nvim__id_dict",nvim__id_dict,identity_dict,(d:Dict,arena:*mut Arena)->Dict);
 api_entry!("nvim__id_float",nvim__id_float,identity_float,(f:f64)->f64);
 api_entry!("nvim__stats",nvim__stats,stats,(arena:*mut Arena)->Dict);
-api_entry!("nvim_list_uis",nvim_list_uis,list_uis,(arena:*mut Arena)->Array);
+api_entry_export!("nvim_list_uis",nvim_list_uis,list_uis,(arena:*mut Arena)->Array);
 api_entry!("nvim_get_proc_children",nvim_get_proc_children,proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array);
 api_entry!("nvim_get_proc",nvim_get_proc,proc_info,(pid:i64,arena:*mut Arena,err:*mut Error)->Object);
 api_entry!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,select_popup,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->());
@@ -2957,7 +2968,6 @@ api_entry!("nvim_eval_statusline",nvim_eval_statusline,eval_statusline,(text:Str
 api_entry!("nvim__redraw",nvim__redraw,redraw,(opts:*mut RedrawOptions,err:*mut Error)->());
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
-#[unsafe(export_name = "nvim_set_current_dir")]
 pub unsafe extern "C" fn nvim_set_current_dir(dir: String, err: *mut Error) {
     let mut scratch = mem::MaybeUninit::<[u8; MAX_PATH_SCRATCH]>::uninit();
     unsafe { current_dir(vim_host(), dir, scratch.as_mut_ptr().cast(), err) }
@@ -2965,7 +2975,6 @@ pub unsafe extern "C" fn nvim_set_current_dir(dir: String, err: *mut Error) {
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
 #[allow(non_snake_case)]
-#[unsafe(export_name = "nvim__complete_set")]
 pub unsafe extern "C" fn nvim__complete_set(
     index: i64,
     opts: *const CompleteOptions,
@@ -2990,10 +2999,15 @@ pub unsafe extern "C" fn nvim__complete_set(
 macro_rules! native_callback {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
     /// # Safety
     /// Terminal retains the canonical registered API host and channel lifetime.
+    pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel(vim_host(),$($arg),*)} }
+}}
+macro_rules! native_callback_export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
+    /// # Safety
+    /// Terminal retains the canonical registered API host and channel lifetime.
     #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel(vim_host(),$($arg),*)} }
 }}
 native_callback!(reovim_api_vim_term_pause_native,term_pause,(pause:bool,ch:*mut c_void));
-native_callback!(reovim_api_vim_term_write_native,term_write,(bytes:*const u8,size:usize,ch:*mut c_void));
+native_callback_export!(reovim_api_vim_term_write_native,term_write,(bytes:*const u8,size:usize,ch:*mut c_void));
 native_callback!(reovim_api_vim_term_resize_native,term_resize,(width:u16,height:u16,ch:*mut c_void));
 native_callback!(reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
 native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));

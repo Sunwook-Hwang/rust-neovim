@@ -1464,6 +1464,30 @@ macro_rules! export {
         /// # Safety
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&*h, $($arg),*) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Host and arguments follow the original Native API's layout and ownership contract.
+        #[allow(clippy::too_many_arguments)]
+        pub(crate) unsafe fn $helper(h: *const Host, $($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&*h, $($arg),*) }
+        }
+        /// # Safety
+        /// Retains Neovim's C validation entry point contract.
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&reovim_api_helpers_host, $($arg),*) }
+        }
+    };
+}
+macro_rules! export_c {
+    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Host and arguments follow the original Native API's layout and ownership contract.
+        #[allow(clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
             unsafe { $kernel(&*h, $($arg),*) }
@@ -1496,7 +1520,7 @@ export!(reovim_api_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->
 export!(reovim_api_normalize_index,normalize,(buf:*mut c_void,index:i64,end:bool,oob:*mut bool)->i64);
 export!(reovim_api_buf_get_text,text,(buf:*mut c_void,lnum:i64,start:i64,end:i64,err:*mut Error)->String);
 export!(reovim_api_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
-export!(reovim_api_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
+export_c!(reovim_api_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
 export!(reovim_api_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
 export!(reovim_api_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
 export!(reovim_api_api_free_object,free_object,(o:Object)->());
@@ -1539,7 +1563,6 @@ macro_rules! handles {
     ($name:ident,$kind:expr) => {
         /// # Safety
         /// Host/current handle/error pointers follow the original Native API.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(h: *const Host, id: i32, e: *mut Error) -> *mut c_void {
             unsafe { handle(&*h, id, $kind, e) }
         }
@@ -1676,38 +1699,44 @@ macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:
  /// # Safety
  /// Retains Neovim's `api/private/helpers.c` C entry point contract.
  #[allow(clippy::too_many_arguments)]
+ pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&reovim_api_helpers_host,$($arg),*)}}
+}}
+macro_rules! entry_export{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains Neovim's `api/private/helpers.c` C entry point contract.
+ #[allow(clippy::too_many_arguments)]
  #[unsafe(export_name=$symbol)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&reovim_api_helpers_host,$($arg),*)}}
 }}
 entry!("try_enter",entry_try_enter,try_enter,(s:*mut TryState)->());
 entry!("try_leave",entry_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
 entry!("dict_get_value",entry_dict_get_value,dict_get,(d:*mut VimDict,key:String,arena:*mut Arena,err:*mut Error)->Object);
 entry!("dict_check_writable",entry_dict_check_writable,writable,(d:*mut VimDict,key:String,del:bool,err:*mut Error)->*mut DictItem);
-entry!("dict_set_var",entry_dict_set_var,dict_set,(d:*mut VimDict,key:String,o:Object,del:bool,retval:bool,arena:*mut Arena,err:*mut Error)->Object);
+entry_export!("dict_set_var",entry_dict_set_var,dict_set,(d:*mut VimDict,key:String,o:Object,del:bool,retval:bool,arena:*mut Arena,err:*mut Error)->Object);
 entry!("cchar_to_string",entry_cchar_to_string,cchar,(c:u8)->String);
-entry!("cstr_to_string",entry_cstr_to_string,cstr,(p:*const u8)->String);
+entry_export!("cstr_to_string",entry_cstr_to_string,cstr,(p:*const u8)->String);
 entry!("string_to_cstr",entry_string_to_cstr,string_cstr,(s:String)->*mut u8);
-entry!("cbuf_to_string",entry_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
+entry_export!("cbuf_to_string",entry_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
 entry!("cstrn_to_string",entry_cstrn_to_string,cstrn,(p:*const u8,n:usize)->String);
-entry!("string_to_array",entry_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
+entry_export!("string_to_array",entry_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
 entry!("normalize_index",entry_normalize_index,normalize,(buf:*mut c_void,index:i64,end:bool,oob:*mut bool)->i64);
 entry!("buf_get_text",entry_buf_get_text,text,(buf:*mut c_void,lnum:i64,start:i64,end:i64,err:*mut Error)->String);
-entry!("arena_array",entry_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
-entry!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
-entry!("arena_string",entry_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
-entry!("arena_take_arraybuilder",entry_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
-entry!("api_free_object",entry_api_free_object,free_object,(o:Object)->());
-entry!("api_free_array",entry_api_free_array,free_array,(a:Array)->());
-entry!("api_free_dict",entry_api_free_dict,free_dict,(d:Dict)->());
-entry!("api_clear_error",entry_api_clear_error,clear_error,(err:*mut Error)->());
-entry!("api_metadata",entry_api_metadata,metadata,()->Object);
-entry!("copy_string",entry_copy_string,copy_string,(s:String,arena:*mut Arena)->String);
-entry!("copy_array",entry_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
-entry!("copy_dict",entry_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
-entry!("copy_object",entry_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
+entry_export!("arena_array",entry_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
+entry_export!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
+entry_export!("arena_string",entry_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
+entry_export!("arena_take_arraybuilder",entry_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
+entry_export!("api_free_object",entry_api_free_object,free_object,(o:Object)->());
+entry_export!("api_free_array",entry_api_free_array,free_array,(a:Array)->());
+entry_export!("api_free_dict",entry_api_free_dict,free_dict,(d:Dict)->());
+entry_export!("api_clear_error",entry_api_clear_error,clear_error,(err:*mut Error)->());
+entry_export!("api_metadata",entry_api_metadata,metadata,()->Object);
+entry_export!("copy_string",entry_copy_string,copy_string,(s:String,arena:*mut Arena)->String);
+entry_export!("copy_array",entry_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
+entry_export!("copy_dict",entry_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
+entry_export!("copy_object",entry_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
 entry!("api_object_to_bool",entry_api_object_to_bool,bool_object,(o:Object,what:*const u8,nil_value:bool,err:*mut Error)->bool);
 entry!("object_to_hl_id",entry_object_to_hl_id,hl_id,(o:Object,what:*const u8,err:*mut Error)->i32);
 entry!("parse_hl_msg",entry_parse_hl_msg,parse_message,(a:Array,is_err:bool,err:*mut Error)->Message);
-entry!("api_dict_to_keydict",entry_api_dict_to_keydict,dict_to_key,(v:*mut c_void,hash:Hash,d:Dict,err:*mut Error)->bool);
+entry_export!("api_dict_to_keydict",entry_api_dict_to_keydict,dict_to_key,(v:*mut c_void,hash:Hash,d:Dict,err:*mut Error)->bool);
 entry!("api_keydict_to_dict",entry_api_keydict_to_dict,key_to_dict,(v:*mut c_void,table:*const Key,max:usize,arena:*mut Arena)->Dict);
 entry!("api_luarefs_free_object",entry_api_luarefs_free_object,luarefs_object,(o:Object)->());
 entry!("api_luarefs_free_keydict",entry_api_luarefs_free_keydict,luarefs_key,(v:*mut c_void,table:*const Key)->());
@@ -1718,7 +1747,6 @@ entry!("get_default_stl_hl",entry_get_default_stl_hl,stl,(win:*mut c_void,bar:bo
 entry!("api_set_sctx",entry_api_set_sctx,sctx,(id:u64)->ScriptContext);
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract.
-#[unsafe(export_name = "find_buffer_by_handle")]
 pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     unsafe { handle(&reovim_api_helpers_host, id, 0, e) }
 }
@@ -1730,7 +1758,6 @@ pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> 
 }
 /// # Safety
 /// Retains Neovim's `find_tab_by_handle` C entry point contract.
-#[unsafe(export_name = "find_tab_by_handle")]
 pub unsafe extern "C" fn entry_find_tab_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     unsafe { handle(&reovim_api_helpers_host, id, 2, e) }
 }
@@ -1748,7 +1775,6 @@ pub unsafe extern "C" fn entry_cstr_as_string(p: *const u8) -> String {
 }
 /// # Safety
 /// Retains Neovim's `ga_take_string` C entry point contract.
-#[unsafe(export_name = "ga_take_string")]
 pub unsafe extern "C" fn entry_ga_take_string(g: *mut GArray) -> String {
     unsafe { ga_take(g) }
 }
@@ -1766,7 +1792,6 @@ pub unsafe extern "C" fn entry_api_typename(kind: i32) -> *const u8 {
 }
 /// # Safety
 /// Retains Neovim's `api_metadata_raw` C entry point contract: the bytes are static.
-#[unsafe(export_name = "api_metadata_raw")]
 pub unsafe extern "C" fn entry_api_metadata_raw() -> String {
     String {
         data: PACKED_API_METADATA.as_ptr().cast_mut(),

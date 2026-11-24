@@ -386,7 +386,6 @@ use crate::autocmd::retired::do_filetype_autocmd;
 struct AcoSave([u8; 56]);
 /// # Safety
 /// Retains Neovim's `nvim_get_option_value` C entry point contract.
-#[unsafe(export_name = "nvim_get_option_value")]
 pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
     name: String,
     o: *const Options,
@@ -409,7 +408,6 @@ pub unsafe extern "C-unwind" fn entry_nvim_set_option_value(
 }
 /// # Safety
 /// Retains Neovim's `nvim_get_all_options_info` C entry point contract.
-#[unsafe(export_name = "nvim_get_all_options_info")]
 pub unsafe extern "C-unwind" fn entry_nvim_get_all_options_info(
     a: *mut Arena,
     e: *mut Error,

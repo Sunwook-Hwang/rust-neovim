@@ -83,8 +83,8 @@ fn main() {
     options_table(&out_dir, &resolver);
     ex_cmds_defs(&out_dir, &resolver);
     api_keysets(&out_dir, api_model.as_ref());
-    api_dispatch_wrappers(&out_dir, api_model.as_ref());
-    lua_api_bindings(&out_dir, api_model.as_ref());
+    api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
+    lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
     eval_funcs(&out_dir, api_model.as_ref(), &resolver);
 }
 
@@ -487,9 +487,12 @@ fn object_type_const(name: &str) -> i32 {
 fn api_dispatch_wrappers(
     out_dir: &Path,
     api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
 ) {
     if let Some(model) = api_model {
-        let code = build_codegen::api_dispatch::render_api_dispatch_wrappers_rs(model);
+        let code = build_codegen::api_dispatch::render_api_dispatch_wrappers_rs_with_resolver(
+            model, resolver,
+        );
         fs::write(out_dir.join("api_dispatch_wrappers.rs"), code)
             .expect("write api_dispatch_wrappers.rs");
         return;
@@ -1055,9 +1058,11 @@ fn emit_handle_fn(
 fn lua_api_bindings(
     out_dir: &Path,
     api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
 ) {
     if let Some(model) = api_model {
-        let code = build_codegen::api_dispatch::render_lua_api_bindings_rs(model);
+        let code =
+            build_codegen::api_dispatch::render_lua_api_bindings_rs_with_resolver(model, resolver);
         fs::write(out_dir.join("lua_api_bindings.rs"), code).expect("write lua_api_bindings.rs");
         return;
     }

@@ -585,7 +585,7 @@ pub(crate) unsafe fn object_to_vim(
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Host and arguments obey Native converter layouts and ownership.
- #[unsafe(no_mangle)] pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
+ pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
 }}
 export!(reovim_api_vim_to_object,vim_to_object,(tv:*mut Value,arena:*mut Arena,reuse:bool)->Object);
 export!(reovim_api_object_to_vim_take_luaref,object_to_vim,(o:*mut Object,tv:*mut Value,take:bool,err:*mut Error)->());
@@ -645,14 +645,12 @@ pub unsafe extern "C" fn entry_vim_to_object(
 
 /// # Safety
 /// Retains Neovim's `object_to_vim` C entry point contract.
-#[unsafe(export_name = "object_to_vim")]
 pub unsafe extern "C" fn entry_object_to_vim(mut o: Object, tv: *mut Value, err: *mut Error) {
     unsafe { object_to_vim(&helpers::reovim_api_helpers_host, &mut o, tv, false, err) }
 }
 
 /// # Safety
 /// Retains Neovim's `object_to_vim_take_luaref` C entry point contract.
-#[unsafe(export_name = "object_to_vim_take_luaref")]
 pub unsafe extern "C" fn entry_object_to_vim_take_luaref(
     o: *mut Object,
     tv: *mut Value,

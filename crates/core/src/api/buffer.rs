@@ -1755,14 +1755,19 @@ pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
 macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains the C entry point of the retired `api/buffer.c`.
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
+}}
+macro_rules! entry_export {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the C entry point of the retired `api/buffer.c`.
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 }}
 entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,ensure_loaded,(id:i32,e:*mut Error)->*mut c_void);
 entry!("nvim_buf_line_count",entry_nvim_buf_line_count,count,(id:i32,e:*mut Error)->i64);
-entry!("nvim_buf_attach",entry_nvim_buf_attach,attach,(c:u64,id:i32,send:bool,opts:*mut AttachOptions,e:*mut Error)->bool);
-entry!("nvim_buf_detach",entry_nvim_buf_detach,detach,(c:u64,id:i32,e:*mut Error)->bool);
-entry!("nvim_buf_get_lines",entry_nvim_buf_get_lines,get_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
-entry!("nvim_buf_set_lines",entry_nvim_buf_set_lines,set_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:*mut Arena,e:*mut Error)->());
+entry_export!("nvim_buf_attach",entry_nvim_buf_attach,attach,(c:u64,id:i32,send:bool,opts:*mut AttachOptions,e:*mut Error)->bool);
+entry_export!("nvim_buf_detach",entry_nvim_buf_detach,detach,(c:u64,id:i32,e:*mut Error)->bool);
+entry_export!("nvim_buf_get_lines",entry_nvim_buf_get_lines,get_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
+entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,set_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:*mut Arena,e:*mut Error)->());
 entry!("nvim_buf_set_text",entry_nvim_buf_set_text,set_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:*mut Arena,e:*mut Error)->());
 entry!("nvim_buf_get_text",entry_nvim_buf_get_text,get_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
 entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,offset,(id:i32,index:i64,e:*mut Error)->i64);
@@ -1779,19 +1784,17 @@ entry!("nvim_buf_delete",entry_nvim_buf_delete,delete,(id:i32,opts:*const Delete
 entry!("nvim_buf_is_valid",entry_nvim_buf_is_valid,is_valid,(id:i32)->bool);
 entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,del_mark,(id:i32,name:String,e:*mut Error)->bool);
 entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool);
-entry!("nvim_buf_get_mark",entry_nvim_buf_get_mark,get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array);
+entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array);
 entry!("nvim__buf_stats",entry_nvim_buf_stats,stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict);
 entry!("buf_collect_lines",entry_buf_collect_lines,collect,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->());
 /// # Safety
 /// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
-#[unsafe(export_name = "nvim_buf_set_name")]
 pub unsafe extern "C-unwind" fn entry_nvim_buf_set_name(id: i32, name: String, e: *mut Error) {
     let mut scratch = AcoSave(mem::MaybeUninit::uninit());
     unsafe { set_name(id, name, e, (&raw mut scratch).cast()) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
-#[unsafe(export_name = "nvim_buf_call")]
 pub unsafe extern "C-unwind" fn entry_nvim_buf_call(id: i32, fun: i32, e: *mut Error) -> Object {
     let mut scratch = AcoSave(mem::MaybeUninit::uninit());
     unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
