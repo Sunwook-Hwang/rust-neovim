@@ -12,10 +12,6 @@ pub(super) const B_U_TIME_CUR: usize = 7800;
 pub struct SaveHost {
     pub undo: *const UndoHost,
     pub undo_undoes: *mut bool,
-    pub warning: unsafe extern "C-unwind" fn(*mut c_void, i32),
-    pub clock: unsafe extern "C" fn(*mut i64) -> i64,
-    pub breakcheck: unsafe extern "C" fn(),
-    pub check: unsafe extern "C-unwind" fn(bool),
 }
 /// # Safety
 /// Buffer and bounds follow the Native undo save contract; callbacks may reload its text.
@@ -35,14 +31,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 return 0;
             }
             if b == current(u) {
-                (h.warning)(b, 0);
+                super::retired::change_warning(b, 0);
             }
             if bottom > (*state(b, u)).count + 1 {
                 (u.error)(5);
                 return 0;
             }
         }
-        (h.check)(false);
+        super::retired::reovim_undo_native_check(false);
         let size = bottom - top - 1;
         if *field::<bool>(b, B_U_SYNCED) {
             *field::<bool>(b, B_NEW_CHANGE) = true;
@@ -80,7 +76,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     }
                     reovim_undo_free_branch(b, remove, &raw mut old, u);
                 }
-                (h.check)(true);
+                super::retired::reovim_undo_native_check(true);
             }
             if header.is_null() {
                 if !old.is_null() {
@@ -111,7 +107,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             *field::<i32>(b, B_U_SEQ_LAST) += 1;
             (*header).sequence = *field::<i32>(b, B_U_SEQ_LAST);
             *field::<i32>(b, B_U_SEQ_CUR) = (*header).sequence;
-            (*header).time = (h.clock)(ptr::null_mut());
+            (*header).time = crate::ffi::libc_ext::time(ptr::null_mut());
             (*header).save_number = 0;
             *field::<i64>(b, B_U_TIME_CUR) = (*header).time + 1;
             (*header).walk = 0;
@@ -121,7 +117,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).cursor_column = if ((*u.window).virtual_active)(*(*u.window).current_win)
                 && (*cursor(u)).extra > 0
             {
-                ((*u.change).visual_column)()
+                crate::cursor::retired::entry_getviscol()
             } else {
                 -1
             };
@@ -191,7 +187,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     .cast();
             for i in 0..size {
                 let m = &*(*u.memline).memfile;
-                (h.breakcheck)();
+                super::retired::fast_breakcheck();
                 if *m.interrupt {
                     reovim_undo_free_entry(e, i, u);
                     return 0;
@@ -207,7 +203,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         }
         *field::<bool>(b, B_U_SYNCED) = false;
         *h.undo_undoes = false;
-        (h.check)(false);
+        super::retired::reovim_undo_native_check(false);
         1
     }
 }

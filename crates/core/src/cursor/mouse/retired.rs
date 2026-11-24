@@ -13,15 +13,21 @@ use crate::{
 };
 use core::ffi::c_void;
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn may_start_select(c: i32);
-    fn nv_scroll_line(cap: *mut control::Command);
-    fn clearopbeep(oap: *mut OperatorArguments);
-    fn clearop(oap: *mut OperatorArguments);
-    fn prep_redo(regname: i32, num: i32, cmd1: i32, cmd2: i32, cmd3: i32, cmd4: i32, cmd5: i32);
+    pub(super) fn may_start_select(c: i32);
+    pub(super) fn nv_scroll_line(cap: *mut c_void);
+    pub(super) fn clearopbeep(oap: *mut c_void);
+    pub(super) fn clearop(oap: *mut c_void);
+    pub(super) fn prep_redo(
+        regname: i32,
+        num: i32,
+        cmd1: i32,
+        cmd2: i32,
+        cmd3: i32,
+        cmd4: i32,
+        cmd5: i32,
+    );
 }
 
 // File-scope state of the retired file.
@@ -58,11 +64,11 @@ static reovim_mouse_keys: [i32; 22] = [
 const B_CHARTAB: usize = 5592;
 
 // `static` C callbacks of the retired file, ported one to one.
-unsafe extern "C" fn reovim_mouse_invalid_direction(dir: i32) {
+pub(super) unsafe extern "C" fn reovim_mouse_invalid_direction(dir: i32) {
     let msg = format!("Invalid ins_mousescroll() argument: {dir}");
     unsafe { crate::message::siemsg_bytes(msg.as_bytes()) }
 }
-unsafe extern "C" fn reovim_mouse_fold(pos: Position, open: bool) {
+pub(super) unsafe extern "C" fn reovim_mouse_fold(pos: Position, open: bool) {
     unsafe {
         if open {
             crate::fold::retired::entry_openFold(pos, 1);
@@ -113,7 +119,6 @@ pub static reovim_mouse_jump_host: jump::Host = jump::Host {
     dragging: (&raw const globals_retired::mouse_dragging).cast(),
     showmode: (&raw const globals_retired::p_smd).cast(),
     redraw_commandline: (&raw mut globals_retired::redraw_cmdline).cast(),
-    start_select: may_start_select,
 };
 
 pub static reovim_mouse_control_host: control::Host = control::Host {
@@ -122,9 +127,7 @@ pub static reovim_mouse_control_host: control::Host = control::Host {
     state: (&raw const globals_retired::State).cast(),
     vertical: (&raw const globals_retired::p_mousescroll_vert).cast(),
     horizontal: (&raw const globals_retired::p_mousescroll_hor).cast(),
-    scroll_line: nv_scroll_line,
     arrow: &raw const crate::input::edit::retired::reovim_insert_arrow_host,
-    invalid_direction: reovim_mouse_invalid_direction,
     navigation: &raw const crate::command::ex_docmd_retired::reovim_ex_navigation_host,
     tab_clicks: (&raw const globals_retired::tab_page_click_defs).cast(),
 };
@@ -145,10 +148,6 @@ pub static reovim_mouse_click_host: click::Host = click::Host {
     original_cursor: &raw mut reovim_click_original_cursor,
     paste_start: (&raw mut globals_retired::where_paste_started).cast(),
     finish_operator: (&raw const globals_retired::finish_op).cast(),
-    clear_operator: clearopbeep,
-    clear_pending: clearop,
-    fold: reovim_mouse_fold,
-    prepare_redo: prep_redo,
 };
 
 const MOUSE: *const Host = &raw const reovim_mouse_host;

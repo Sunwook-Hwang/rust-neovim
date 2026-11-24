@@ -25,39 +25,29 @@ pub struct Vector<T> {
     pub capacity: usize,
     pub items: *mut T,
 }
+// offsetof(buf_T, update_channels / update_callbacks / handle / update_need_codepoints).
+const B_UPDATE_CHANNELS: usize = 12656;
+const B_UPDATE_CALLBACKS: usize = 12680;
+const B_HANDLE: usize = 0;
+const B_UPDATE_NEED_POINTS: usize = 12704;
+
 #[repr(C)]
 pub struct UpdateHost {
     pub memline: *const MemlineHost,
     pub window: *const WindowHost,
     pub allocation: *const AllocationHost,
     pub lua: *const RuntimeHost,
-    pub channels: usize,
-    pub callbacks: usize,
-    pub handle: usize,
-    pub need_points: usize,
     pub preview: *const bool,
     pub textlock: *mut i32,
-    pub event: unsafe extern "C-unwind" fn(u64, *const u8, ApiArray) -> bool,
-    pub collect: unsafe extern "C-unwind" fn(
-        *mut c_void,
-        usize,
-        i32,
-        i32,
-        bool,
-        *mut ApiArray,
-        *mut c_void,
-        *mut Arena,
-    ),
-    pub dead_channel: unsafe extern "C" fn(u64),
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
 }
-unsafe fn channels(b: *mut c_void, h: &UpdateHost) -> *mut Vector<u64> {
-    unsafe { field(b, h.channels) }
+unsafe fn channels(b: *mut c_void, _h: &UpdateHost) -> *mut Vector<u64> {
+    unsafe { field(b, B_UPDATE_CHANNELS) }
 }
-unsafe fn callbacks(b: *mut c_void, h: &UpdateHost) -> *mut Vector<Callbacks> {
-    unsafe { field(b, h.callbacks) }
+unsafe fn callbacks(b: *mut c_void, _h: &UpdateHost) -> *mut Vector<Callbacks> {
+    unsafe { field(b, B_UPDATE_CALLBACKS) }
 }
 unsafe fn push<T: Copy>(v: *mut Vector<T>, value: T, h: &UpdateHost) {
     unsafe {
@@ -97,8 +87,8 @@ fn number(kind: i32, n: i64) -> ApiObject {
 fn nil() -> ApiObject {
     number(0, 0)
 }
-unsafe fn handle(b: *mut c_void, h: &UpdateHost) -> ApiObject {
-    unsafe { number(8, i64::from(*field::<i32>(b, h.handle))) }
+unsafe fn handle(b: *mut c_void, _h: &UpdateHost) -> ApiObject {
+    unsafe { number(8, i64::from(*field::<i32>(b, B_HANDLE))) }
 }
 unsafe fn tick(b: *mut c_void, h: &UpdateHost) -> ApiObject {
     unsafe {
@@ -164,7 +154,16 @@ unsafe fn collect(
                 h.allocation,
             )
             .cast();
-            (h.collect)(b, n, line, 0, true, &mut data, ptr::null_mut(), arena);
+            crate::api::buffer::reovim_api_buffer_collect_native(
+                b,
+                n,
+                line,
+                0,
+                true,
+                &mut data,
+                ptr::null_mut(),
+                arena,
+            );
         }
         data
     }
@@ -206,7 +205,7 @@ pub unsafe extern "C-unwind" fn reovim_update_end(
     unsafe {
         let h = &*host;
         let mut items = [handle(b, h)];
-        (h.event)(
+        rpc_send_event(
             channel,
             c"nvim_buf_detach_event".as_ptr().cast(),
             args(&mut items),
@@ -273,7 +272,7 @@ pub unsafe extern "C-unwind" fn reovim_update_single_tick(
     unsafe {
         let h = &*host;
         let mut items = [handle(b, h), tick(b, h)];
-        (h.event)(
+        rpc_send_event(
             channel,
             c"nvim_buf_changedtick_event".as_ptr().cast(),
             args(&mut items),
@@ -298,7 +297,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
         if channel == (1u64 << 63) + 1 {
             push(callbacks(b, h), cb, h);
             if cb.utf_sizes {
-                *field::<bool>(b, h.need_points) = true;
+                *field::<bool>(b, B_UPDATE_NEED_POINTS) = true;
             }
             return true;
         }
@@ -333,7 +332,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
                 kind: 5,
                 data: ApiData { array: data },
             };
-            (h.event)(
+            rpc_send_event(
                 channel,
                 c"nvim_buf_lines_event".as_ptr().cast(),
                 args(&mut items),
@@ -525,7 +524,7 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
                     data: ApiData { boolean: false },
                 },
             ];
-            if !(h.event)(
+            if !rpc_send_event(
                 channel,
                 c"nvim_buf_lines_event".as_ptr().cast(),
                 args(&mut items),
@@ -535,7 +534,7 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
             i += 1;
         }
         if bad != 0 {
-            (h.dead_channel)(bad);
+            dead_channel(bad);
             reovim_update_unregister(b, bad, h);
         }
         free_arena(&mut arena, h);
@@ -608,13 +607,8 @@ pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void, host: *const 
     }
 }
 
-// The retired buffer_updates.c: its host table and C entry points now live here.
-unsafe extern "C-unwind" {
-    static reovim_memline_host: MemlineHost;
-    static reovim_window_host: WindowHost;
-    static reovim_allocation_host: AllocationHost;
+unsafe extern "C" {
     static reovim_lua_runtime_host: RuntimeHost;
-    static mut textlock: i32;
 }
 use crate::event::rpc_channel::retired::rpc_send_event;
 unsafe extern "C" fn dead_channel(channel: u64) {
@@ -636,25 +630,12 @@ unsafe impl Sync for UpdateHost {}
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_update_host: UpdateHost = UpdateHost {
-    memline: &raw const reovim_memline_host,
-    window: &raw const reovim_window_host,
-    allocation: &raw const reovim_allocation_host,
+    memline: &raw const super::memline::native::REOVIM_MEMLINE_HOST.0,
+    window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     lua: &raw const reovim_lua_runtime_host,
-    // offsetof(buf_T, update_channels / update_callbacks / handle / update_need_codepoints).
-    channels: 12656,
-    callbacks: 12680,
-    handle: 0,
-    need_points: 12704,
     preview: (&raw const crate::startup::globals_retired::cmdpreview).cast::<bool>(),
-    textlock: &raw mut textlock,
-    event: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(u64, *const u8, ApiArray) -> bool,
-            unsafe extern "C-unwind" fn(u64, *const u8, ApiArray) -> bool,
-        >(rpc_send_event)
-    },
-    collect: crate::api::buffer::reovim_api_buffer_collect_native,
-    dead_channel,
+    textlock: (&raw mut crate::startup::globals_retired::textlock).cast::<i32>(),
 };
 const H: *const UpdateHost = &raw const reovim_storage_update_host;
 /// # Safety

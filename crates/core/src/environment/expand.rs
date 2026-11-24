@@ -1,6 +1,6 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
-use crate::message::Host as MessageHost;
+use crate::decoration_provider::reovim_message_core_host;
 use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
 use crate::text_unicode::escape_text;
@@ -13,10 +13,6 @@ const CT_FNAME_CHAR: u32 = 0x40;
 
 #[allow(non_upper_case_globals)]
 pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
-
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-}
 
 unsafe fn vim_is_id_c(c: i32) -> bool {
     unsafe {
@@ -126,10 +122,9 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
         }
         #[cfg(windows)]
         {
-            unsafe extern "C" {
-                static mut p_ssl: i32;
-            }
-            if p_ssl != 0 && !super::strchr(value.text, i32::from(b'\\')).is_null() {
+            if crate::autocmd::retired::p_ssl != 0
+                && !super::strchr(value.text, i32::from(b'\\')).is_null()
+            {
                 value = Value::allocated(crate::allocation::xstrdup(value.text));
                 crate::fileio::reovim_fileio_forward_slash(value.text);
             }

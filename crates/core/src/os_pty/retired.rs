@@ -18,20 +18,13 @@ type SpeedT = c_ulong;
 #[cfg(not(target_os = "macos"))]
 type SpeedT = u32;
 
-unsafe extern "C" {
-    #[cfg(target_os = "macos")]
-    fn __error() -> *mut i32;
-    #[cfg(target_os = "linux")]
-    fn __errno_location() -> *mut i32;
-    fn signal(sig: i32, handler: usize) -> usize;
-    fn cfsetispeed(termios: *mut c_void, speed: SpeedT) -> i32;
-    fn cfsetospeed(termios: *mut c_void, speed: SpeedT) -> i32;
-    fn forkpty(amaster: *mut i32, name: *mut u8, termp: *const c_void, winp: *const c_void) -> i32;
-    #[cfg(target_os = "macos")]
-    fn _NSGetEnviron() -> *mut *mut *mut u8;
-    #[cfg(not(target_os = "macos"))]
-    static mut environ: *mut c_void;
-}
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(not(target_os = "macos"))]
+use crate::ffi::libc_ext::environ;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::{__error, _NSGetEnviron};
+use crate::ffi::libc_ext::{cfsetispeed, cfsetospeed, forkpty, signal};
 
 // `sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux.
 static mut REOVIM_DEFAULT_TERMIOS: [u64; 9] = [0; 9];

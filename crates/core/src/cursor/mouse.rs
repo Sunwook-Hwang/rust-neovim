@@ -26,7 +26,6 @@ macro_rules! mouse {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Editor pointers and screen/line state satisfy the corresponding Native mouse contract.
- #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{let $h=&*host;$body}}
  };
 }

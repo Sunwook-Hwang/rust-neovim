@@ -2,9 +2,10 @@
 use crate::{
     allocation::xrealloc,
     decoration::NativeVec,
+    decoration_provider::reovim_message_core_host,
     event::stream,
     format::output::reovim_vsnprintf_typval,
-    message::{Host as MessageHost, reovim_msg_schedule_semsg},
+    message::reovim_msg_schedule_semsg,
     storage::memline,
     ui::reovim_ui_flush,
     value::{Payload, Value, window},
@@ -12,10 +13,6 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 use crate::ffi::libuv::uv_err_name;
-
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-}
 
 pub(super) unsafe extern "C" fn reovim_system_data_cb(
     buf: *const u8,

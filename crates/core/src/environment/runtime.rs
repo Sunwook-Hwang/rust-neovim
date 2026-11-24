@@ -1,8 +1,9 @@
 //! Discovery of the runtime installation and executable search paths.
 use super::access::{reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv, striequal};
 use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
+use crate::decoration_provider::reovim_message_core_host;
 use crate::filesystem::reovim_os_isdir as os_isdir;
-use crate::message::{Host as MessageHost, reovim_internal_error};
+use crate::message::reovim_internal_error;
 use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
 use crate::value::expression::evaluator::vars::reovim_vars_get_string;
@@ -15,10 +16,6 @@ const RUNTIME_DIRNAME: &CStr = c"runtime";
 const ENV_SEPCHAR: u8 = b';';
 #[cfg(not(windows))]
 const ENV_SEPCHAR: u8 = b':';
-
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-}
 
 unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
     unsafe {

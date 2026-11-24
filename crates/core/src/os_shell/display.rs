@@ -2,13 +2,15 @@
 use crate::{
     allocation::{self, xfree, xmemdupz},
     decoration::ApiString,
+    decoration_provider::reovim_message_core_host,
     event::{
         multiqueue::{self, Event, Queue},
         proc_host, runtime, stream_host,
     },
-    message::{self, Host},
+    message,
     os_time::reovim_os_hrtime,
     ui,
+    value::mbyte::retired::utf8len_tab_zero,
 };
 use core::{ffi::c_void, ptr};
 
@@ -17,11 +19,6 @@ const STDERR_FILENO: i32 = 2;
 const HLF_SE: i32 = 72;
 const HLF_SO: i32 = 73;
 const UI_MESSAGES: i32 = 4;
-
-unsafe extern "C" {
-    static reovim_message_core_host: Host;
-    static utf8len_tab_zero: [u8; 256];
-}
 
 unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
     unsafe {

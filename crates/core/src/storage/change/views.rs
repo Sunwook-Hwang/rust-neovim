@@ -26,9 +26,6 @@ pub struct ViewHost {
     pub change: *const ChangeHost,
     pub updates: *const UpdateHost,
     pub metadata: unsafe extern "C" fn(*mut c_void, i32) -> u32,
-    pub find_entry: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub spell: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub diff_internal: unsafe extern "C" fn() -> i32,
 }
 unsafe fn cached(w: *mut c_void, index: usize, host: &WindowHost) -> *mut CachedLine {
     unsafe { (*field::<*mut CachedLine>(w, host.win_lines)).add(index) }
@@ -43,9 +40,9 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
     host: *const ViewHost,
 ) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if extra != 0 && *field::<usize>(b, B_MARKTREE + TREE_KEYS) > 0 {
-            end += 1 + i32::from(extra < 0 && (h.metadata)(b, 0) != 0);
+            end += 1 + i32::from(extra < 0 && super::retired::metadata(b, 0) != 0);
         }
         if *field::<bool>(b, B_MOD_SET) {
             *field::<i32>(b, B_MOD_TOP) = (*field::<i32>(b, B_MOD_TOP)).min(line);
@@ -77,7 +74,7 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
         let h = &*host;
         let w = &*(*h.change).window;
         if (*field::<Position>(win, w.win_cursor)).line <= line {
-            let index = (h.find_entry)(win, line);
+            let index = super::retired::find_wl_entry(win, line);
             if index >= 0
                 && (*field::<Position>(win, w.win_cursor)).line
                     > (*cached(win, index as usize, w)).line
@@ -101,8 +98,9 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
         }
         if (extra < 0
             && *field::<i32>(win, w.win_wrap) != 0
-            && (h.metadata)(*field::<*mut c_void>(win, w.win_buffer), 1) != 0)
-            || (extra != 0 && (h.metadata)(*field::<*mut c_void>(win, w.win_buffer), 0) != 0)
+            && super::retired::metadata(*field::<*mut c_void>(win, w.win_buffer), 1) != 0)
+            || (extra != 0
+                && super::retired::metadata(*field::<*mut c_void>(win, w.win_buffer), 0) != 0)
         {
             end += 1;
         }
@@ -196,7 +194,7 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
         if extra == 0
             && *field::<i32>(*w.current_win, w.win_diff) != 0
             && *field::<*mut c_void>(*w.current_win, w.win_buffer) == b
-            && (h.diff_internal)() == 0
+            && super::retired::diff_internal() == 0
         {
             diff_redraw(line, end, h);
         }
@@ -221,7 +219,7 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *
         let w = &*c.window;
         reovim_change_redraw_range(current(c), line, line + 1, 0, h);
         super::retired::changed_common(current(c), line, col, line + 1, 0);
-        if (h.spell)(*w.current_win)
+        if super::retired::spell_check_window(*w.current_win)
             && line < (*lines(current(c), c)).count
             && !CStr::from_ptr((*c.cpo).cast()).to_bytes().contains(&b'$')
         {

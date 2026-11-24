@@ -10,17 +10,15 @@ pub struct Host {
     pub text: *const crate::value::expression::text::TextHost,
     pub width_options: unsafe extern "C" fn() -> crate::unicode::WidthOptions,
     pub property: crate::unicode::Property,
-    pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32, bool) -> bool,
     pub breakat: *const bool,
-    pub win_list: usize,
-    pub win_tab1: usize,
-    pub win_eol: usize,
-    pub win_linebreak: usize,
-    pub win_breakindent: usize,
-    pub buf_tabstop: usize,
-    pub buf_vartabs: usize,
 }
+const W_P_LIST: usize = 948;
+const W_P_LCS_TAB1: usize = 220;
+const W_P_LCS_EOL: usize = 200;
+const W_P_LBR: usize = 944;
+const W_P_BRI: usize = 812;
+const B_P_TS: usize = 10696;
+const B_P_VTS_ARRAY: usize = 10784;
 const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
 // The production `fold` callback is a C relay (`hasFoldingWin`) to this Rust owner.
 // Line heights are computed for every window line, so they call it directly.
@@ -41,7 +39,6 @@ macro_rules! export {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block) => {
         /// # Safety
         /// Borrowed windows, positions and initialized character-size storage obey the pinned C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret {
             unsafe { let $h=&*host; $body }
         }
@@ -53,10 +50,8 @@ unsafe fn buffer(h: &Host, w: *mut c_void) -> *mut c_void {
 unsafe fn line(h: &Host, w: *mut c_void, n: i32) -> *mut u8 {
     unsafe { crate::storage::memline::reovim_ml_get_buf(buffer(h, w), n, (*h.cursor).memline) }
 }
-unsafe fn tab(h: &Host, b: *mut c_void, col: i32) -> i32 {
-    unsafe {
-        crate::render::reovim_tabstop_padding(col, load(b, h.buf_tabstop), load(b, h.buf_vartabs))
-    }
+unsafe fn tab(_h: &Host, b: *mut c_void, col: i32) -> i32 {
+    unsafe { crate::render::reovim_tabstop_padding(col, load(b, B_P_TS), load(b, B_P_VTS_ARRAY)) }
 }
 unsafe fn cells(h: &Host, p: *const u8) -> i32 {
     unsafe {
@@ -97,7 +92,7 @@ pub(crate) unsafe fn init(
         (*ctx).right_width = 0;
         (*ctx).virtual_row = -1;
         (*ctx).indent_width = i32::MIN;
-        (*ctx).tabstop = load::<i32>(w, h.win_list) == 0 || load::<i32>(w, h.win_tab1) != 0;
+        (*ctx).tabstop = load::<i32>(w, W_P_LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0;
         if n > 0 {
             let tree = field::<crate::marktree::Tree>(buffer(h, w), (*h.decorations).buf_marktree);
             if crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
@@ -114,8 +109,8 @@ pub(crate) unsafe fn init(
         }
         !((*ctx).virtual_row >= 0
             || (load::<i32>(w, (*h.windows).win_wrap) != 0
-                && (load::<i32>(w, h.win_linebreak) != 0
-                    || load::<i32>(w, h.win_breakindent) != 0
+                && (load::<i32>(w, W_P_LBR) != 0
+                    || load::<i32>(w, W_P_BRI) != 0
                     || *self::retired::get_showbreak_value(w) != 0)))
     }
 }
@@ -205,7 +200,7 @@ unsafe fn indent(h: &Host, ctx: *mut Context, sbr: *mut u8) -> i32 {
                     *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
                 ) as i32;
             }
-            if load::<i32>(w, h.win_breakindent) != 0 {
+            if load::<i32>(w, W_P_BRI) != 0 {
                 width += self::retired::get_breakindent_win(w, (*ctx).line);
             }
             (*ctx).indent_width = width;
@@ -240,7 +235,7 @@ unsafe fn regular_impl<const DECODED: bool>(
         let mut size = if use_tab {
             tab(h, b, vcol)
         } else if *cur == 0 {
-            i32::from(load::<i32>(w, h.win_list) != 0 && load::<i32>(w, h.win_eol) != 0)
+            i32::from(load::<i32>(w, W_P_LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0)
         } else if ch < 0 {
             4
         } else if DECODED && *cur >= 128 {
@@ -313,7 +308,7 @@ unsafe fn regular_impl<const DECODED: bool>(
         let mut head = mb_added;
         if size > 0 && load::<i32>(w, wh.win_wrap) != 0 {
             let sbr = self::retired::get_showbreak_value(w);
-            if *sbr != 0 || load::<i32>(w, h.win_breakindent) != 0 {
+            if *sbr != 0 || load::<i32>(w, W_P_BRI) != 0 {
                 let view = load::<i32>(w, wh.win_view_width);
                 let (mut prev_off, off2) =
                     crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
@@ -370,7 +365,7 @@ unsafe fn regular_impl<const DECODED: bool>(
         }
         let isbreak = |ch: u8| *h.breakat.add(ch as usize);
         let mut need = false;
-        if load::<i32>(w, h.win_linebreak) != 0
+        if load::<i32>(w, W_P_LBR) != 0
             && load::<i32>(w, wh.win_wrap) != 0
             && load::<i32>(w, wh.win_view_width) != 0
             && isbreak(*cur)
@@ -403,7 +398,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                     break;
                 }
                 col += if c == 9
-                    && (load::<i32>(w, h.win_list) == 0 || load::<i32>(w, h.win_tab1) != 0)
+                    && (load::<i32>(w, W_P_LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0)
                 {
                     tab(h, b, col)
                 } else if c < 128 {
@@ -428,7 +423,7 @@ unsafe fn regular_impl<const DECODED: bool>(
 }
 unsafe fn chartabsize(h: &Host, w: *mut c_void, p: *const u8, col: i32) -> i32 {
     unsafe {
-        if *p == 9 && (load::<i32>(w, h.win_list) == 0 || load::<i32>(w, h.win_tab1) != 0) {
+        if *p == 9 && (load::<i32>(w, W_P_LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0) {
             tab(h, buffer(h, w), col)
         } else {
             cells(h, p)
@@ -506,8 +501,8 @@ unsafe fn linesize(
                 emoji: width_options.emoji,
                 width1,
                 width2,
-                tabstop: load(b, h.buf_tabstop),
-                vartabs: load(b, h.buf_vartabs),
+                tabstop: load(b, B_P_TS),
+                vartabs: load(b, B_P_VTS_ARRAY),
                 chartab: (*h.text).chartab,
             };
             let c = &*h.cursor;
@@ -557,7 +552,7 @@ unsafe fn tabsize(h: &Host, w: *mut c_void, n: i32, text: *mut u8, column: i32) 
 unsafe fn tabsize_eol(h: &Host, w: *mut c_void, n: i32) -> i32 {
     unsafe {
         tabsize(h, w, n, line(h, w, n), 0)
-            + i32::from(load::<i32>(w, h.win_list) != 0 && load::<i32>(w, h.win_eol) != 0)
+            + i32::from(load::<i32>(w, W_P_LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0)
     }
 }
 #[inline(never)]
@@ -620,8 +615,8 @@ pub(crate) unsafe fn vcol(
                     && (p.col < visual.col || (p.col == visual.col && p.extra <= visual.extra)));
             if ci.chr.value == 9
                 && *c.state & 1 != 0
-                && load::<i32>(w, h.win_list) == 0
-                && !(h.virtual_active)(w)
+                && load::<i32>(w, W_P_LIST) == 0
+                && !crate::foundations::state_retired::entry_virtual_active(w)
                 && !(*c.visual_active && (**c.selection == b'e' || before_visual))
             {
                 *cursor = col + char_size.width - 1;
@@ -640,7 +635,7 @@ pub(crate) unsafe fn vvcol(
     end: *mut i32,
 ) {
     unsafe {
-        if !(h.virtual_active)(w) {
+        if !crate::foundations::state_retired::entry_virtual_active(w) {
             vcol(h, w, pos, start, cursor, end);
             return;
         }
@@ -730,7 +725,7 @@ unsafe fn nofold(h: &Host, w: *mut c_void, n: i32) -> i32 {
             return 1;
         }
         let mut col = i64::from(linesize(h, ctx, fast_type, 0, i32::MAX));
-        if load::<i32>(w, h.win_list) != 0 && load::<i32>(w, h.win_eol) != 0 {
+        if load::<i32>(w, W_P_LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0 {
             col += 1;
         }
         let wh = &*h.windows;
@@ -794,10 +789,10 @@ export!(reovim_virt_text_cursor_off,(ctx:*const Context,nul:bool)->i32,h,{cursor
 export!(reovim_getvcol,(w:*mut c_void,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),h,{vcol(h,w,pos,start,cursor,end)});
 export!(reovim_getvvcol,(w:*mut c_void,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),h,{vvcol(h,w,pos,start,cursor,end)});
 export!(reovim_getvcol_nolist,(pos:*mut Position)->i32,h,{
-    let window=*(*h.cursor).current_win;let save=load::<i32>(window,h.win_list);*field::<i32>(window,h.win_list)=0;
+    let window=*(*h.cursor).current_win;let save=load::<i32>(window,W_P_LIST);*field::<i32>(window,W_P_LIST)=0;
     let mut column=0;if (*pos).extra!=0 {vvcol(h,*(*h.cursor).current_win,pos,ptr::null_mut(),&mut column,ptr::null_mut());}
     else {vcol(h,*(*h.cursor).current_win,pos,ptr::null_mut(),&mut column,ptr::null_mut());}
-    *field::<i32>(*(*h.cursor).current_win,h.win_list)=save;column
+    *field::<i32>(*(*h.cursor).current_win,W_P_LIST)=save;column
 });
 export!(reovim_getvcols,(w:*mut c_void,p1:*mut Position,p2:*mut Position,left:*mut i32,right:*mut i32)->(),h,{
     let before=(*p1).line<(*p2).line||((*p1).line==(*p2).line&&((*p1).col<(*p2).col||((*p1).col==(*p2).col&&(*p1).extra<(*p2).extra)));
@@ -863,16 +858,7 @@ pub unsafe extern "C" fn reovim_plines_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(Host, text),
         core::mem::offset_of!(Host, width_options),
         core::mem::offset_of!(Host, property),
-        core::mem::offset_of!(Host, virtual_active),
-        core::mem::offset_of!(Host, fold),
         core::mem::offset_of!(Host, breakat),
-        core::mem::offset_of!(Host, win_list),
-        core::mem::offset_of!(Host, win_tab1),
-        core::mem::offset_of!(Host, win_eol),
-        core::mem::offset_of!(Host, win_linebreak),
-        core::mem::offset_of!(Host, win_breakindent),
-        core::mem::offset_of!(Host, buf_tabstop),
-        core::mem::offset_of!(Host, buf_vartabs),
         core::mem::size_of::<Context>(),
         core::mem::align_of::<Context>(),
         core::mem::offset_of!(Context, window),

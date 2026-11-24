@@ -52,21 +52,8 @@ struct Passwd {
 }
 
 use crate::ffi::libc_ext::snprintf;
-
-unsafe extern "C" {
-    #[cfg(unix)]
-    fn setpwent();
-    #[cfg(unix)]
-    fn getpwent() -> *mut Passwd;
-    #[cfg(unix)]
-    fn endpwent();
-    #[cfg(unix)]
-    fn getpwnam(name: *const u8) -> *mut Passwd;
-    #[cfg(unix)]
-    fn getpwuid(uid: u32) -> *mut Passwd;
-    #[cfg(unix)]
-    fn getuid() -> u32;
-}
+#[cfg(unix)]
+use crate::ffi::libc_ext::{endpwent, getpwent, getpwnam, getpwuid, getuid, setpwent};
 
 static mut USERS: GArray = GArray {
     len: 0,
@@ -157,7 +144,7 @@ unsafe extern "C" fn reovim_os_get_usernames(users: *mut GArray) -> i32 {
         {
             setpwent();
             loop {
-                let user = getpwent();
+                let user = getpwent().cast::<Passwd>();
                 if user.is_null() {
                     break;
                 }
@@ -171,7 +158,7 @@ unsafe extern "C" fn reovim_os_get_usernames(users: *mut GArray) -> i32 {
                     .iter()
                     .any(|&local| CStr::from_ptr(local.cast()) == name)
                 {
-                    let user = getpwnam(remote);
+                    let user = getpwnam(remote).cast::<Passwd>();
                     if !user.is_null() {
                         reovim_add_user(users, (*user).pw_name, true);
                     }
@@ -188,7 +175,7 @@ unsafe extern "C" fn reovim_os_get_uname(uid: u32, out: *mut u8, size: usize) ->
     unsafe {
         #[cfg(unix)]
         {
-            let user = getpwuid(uid);
+            let user = getpwuid(uid).cast::<Passwd>();
             if !user.is_null() {
                 let name = (*user).pw_name;
                 if !name.is_null() && *name != 0 {
@@ -214,7 +201,7 @@ pub(super) unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u
     unsafe {
         #[cfg(unix)]
         if !name.is_null() && *name != 0 {
-            let user = getpwnam(name);
+            let user = getpwnam(name).cast::<Passwd>();
             if !user.is_null() {
                 return xstrdup((*user).pw_dir);
             }

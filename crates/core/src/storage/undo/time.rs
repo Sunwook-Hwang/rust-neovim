@@ -10,7 +10,7 @@ unsafe fn unseen(p: *mut Header, mark: i32, no_mark: i32) -> bool {
 pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save;
+        let _s = &*u.save;
         if retired::text_locked() {
             retired::text_locked_msg();
             return;
@@ -181,7 +181,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
         }
         if !header.is_null() || target == 0 {
             while !*(*(*u.memline).memfile).interrupt {
-                (s.warning)(current(u), 0);
+                super::retired::change_warning(current(u), 0);
                 header = *field::<*mut Header>(current(u), B_U_CURHEAD);
                 header = if header.is_null() {
                     *field::<*mut Header>(current(u), B_U_NEWHEAD)
@@ -202,7 +202,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             }
             if target > 0 {
                 while !*(*(*u.memline).memfile).interrupt {
-                    (s.warning)(current(u), 0);
+                    super::retired::change_warning(current(u), 0);
                     header = *field::<*mut Header>(current(u), B_U_CURHEAD);
                     if header.is_null() {
                         break;

@@ -73,9 +73,7 @@ const XDG_DEFAULTS: [Option<&CStr>; 7] = [
 ];
 
 #[cfg(windows)]
-unsafe extern "C" {
-    static mut p_ssl: i32;
-}
+use crate::autocmd::retired::p_ssl;
 
 unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
     unsafe {

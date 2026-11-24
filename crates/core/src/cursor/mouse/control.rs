@@ -24,9 +24,7 @@ pub struct Host {
     pub state: *const i32,
     pub vertical: *const i64,
     pub horizontal: *const i64,
-    pub scroll_line: unsafe extern "C" fn(*mut Command),
     pub arrow: *const crate::input::edit::arrow::ArrowHost,
-    pub invalid_direction: unsafe extern "C" fn(i32),
     pub navigation: *const crate::command::navigation::NavigationHost,
     pub tab_clicks: *const *mut crate::statusline::ClickDefinition,
 }
@@ -58,7 +56,7 @@ unsafe fn scroll(h: &Host, cap: *mut Command) {
                 };
                 if (*cap).count_one > 0 {
                     (*cap).count = (*cap).count_one;
-                    (h.scroll_line)(cap);
+                    super::retired::nv_scroll_line(cap.cast());
                 }
             }
         } else {
@@ -137,7 +135,7 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
             -1 => (*m.keys)[14],
             -2 => (*m.keys)[15],
             _ => {
-                (h.invalid_direction)(dir);
+                super::retired::reovim_mouse_invalid_direction(dir);
                 0
             }
         };
@@ -215,9 +213,7 @@ pub unsafe extern "C" fn reovim_mouse_control_layout(out: *mut usize, capacity: 
         core::mem::offset_of!(Host, state),
         core::mem::offset_of!(Host, vertical),
         core::mem::offset_of!(Host, horizontal),
-        core::mem::offset_of!(Host, scroll_line),
         core::mem::offset_of!(Host, arrow),
-        core::mem::offset_of!(Host, invalid_direction),
         core::mem::offset_of!(Host, navigation),
         core::mem::offset_of!(Host, tab_clicks),
         core::mem::size_of::<Command>(),

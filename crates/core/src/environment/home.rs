@@ -17,10 +17,9 @@ const LOGLVL_ERR: i32 = 4;
 
 static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
 
-use crate::ffi::libuv::uv_strerror;
+use crate::ffi::libuv::{uv_os_homedir, uv_strerror};
 
 unsafe extern "C" {
-    fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
     fn modify_fname(
         src: *const u8,
         tilde: bool,
@@ -177,7 +176,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
             let mut used = 0;
             let mut len = length(env);
             modify_fname(
-                c":p".as_ptr().cast(),
+                c":p".as_ptr().cast_mut().cast(),
                 false,
                 &mut used,
                 &mut modified,

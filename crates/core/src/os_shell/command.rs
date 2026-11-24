@@ -17,10 +17,7 @@ use crate::{
     ui,
     value::expression::evaluator::vars::reovim_vars_set_number,
 };
-use core::{
-    ffi::{CStr, c_long, c_void},
-    mem, ptr, slice,
-};
+use core::{ffi::CStr, mem, ptr, slice};
 
 pub(super) const SHELL_OPT_EXPAND: i32 = 2;
 const SHELL_OPT_DO_OUT: i32 = 4;
@@ -37,18 +34,11 @@ pub(super) const SEEK_END: i32 = 2;
 pub(super) const MAXPATHL: usize = 4096;
 pub(super) const READBIN: &CStr = c"rb";
 
-pub(super) use crate::ffi::libc_ext::fclose;
+pub(super) use crate::decoration_provider::reovim_message_core_host;
+pub(super) use crate::ffi::libc_ext::{fclose, fread, fseek, ftell};
 
 pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
-}
-
-unsafe extern "C" {
-    pub(super) static reovim_message_core_host: Host;
-    static reovim_profile_host: ProfileHost;
-    pub(super) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
-    pub(super) fn ftell(f: *mut c_void) -> c_long;
-    pub(super) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
 }
 pub(super) unsafe fn check_secure() -> bool {
     unsafe { reovim_write_secure(&raw const crate::command::ex_cmds_retired::reovim_write_host) }
@@ -138,7 +128,10 @@ pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
         }
         let mut time = 0;
         if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
-            reovim_profile_child_enter(&mut time, &raw const reovim_profile_host);
+            reovim_profile_child_enter(
+                &mut time,
+                (&raw const crate::profile_retired::reovim_profile_host).cast::<ProfileHost>(),
+            );
         }
         let code = if *p_sh == 0 {
             message::emsg(reovim_text_gettext(
@@ -151,7 +144,10 @@ pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
         };
         reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars);
         if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
-            reovim_profile_child_exit(&mut time, &raw const reovim_profile_host);
+            reovim_profile_child_exit(
+                &mut time,
+                (&raw const crate::profile_retired::reovim_profile_host).cast::<ProfileHost>(),
+            );
         }
         code
     }

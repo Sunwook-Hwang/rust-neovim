@@ -5,59 +5,83 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::{codec::Extmark, save::SaveHost, *};
 use crate::value::Value;
-use core::ffi::c_char;
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
-pub(super) use crate::ffi::libc_ext::fclose;
-pub(super) use crate::ffi::libc_ext::fwrite;
+#[cfg(unix)]
+use crate::ffi::libc_ext::getuid;
+pub(super) use crate::ffi::libc_ext::{
+    close, fclose, fdopen, fflush, fread, fwrite, getc, strftime,
+};
 use crate::ffi::libuv::uv_strerror;
+pub(super) use crate::fileio::retired::{
+    c_get2c as get2c, c_get4c as get4c, c_get8ctime as get8ctime, c_read_eintr as read_eintr,
+};
+pub(super) unsafe fn copy_option_part(
+    option: *mut *mut u8,
+    buf: *mut u8,
+    len: usize,
+    sep: *const u8,
+) -> usize {
+    unsafe { crate::options::copy_option_part(option, buf, len, sep.cast_mut()) }
+}
 pub(super) use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 
-pub(super) use crate::ffi::libc_ext::close;
+const MSG: *const crate::message::Host =
+    &raw const crate::decoration_provider::reovim_message_core_host;
+unsafe fn emsg(text: *const u8) -> bool {
+    unsafe { crate::message::reovim_emsg(text, MSG) }
+}
+unsafe fn iemsg(text: *const u8) {
+    unsafe { crate::message::reovim_iemsg(text, MSG) }
+}
+unsafe fn internal_error(place: *const u8) {
+    unsafe { crate::message::reovim_internal_error(place, MSG) }
+}
+pub(super) unsafe fn messaging() -> bool {
+    unsafe { crate::message::reovim_messaging(MSG) }
+}
+unsafe fn msg(text: *const u8, highlight: i32) -> bool {
+    unsafe { crate::message::reovim_msg(text, highlight, MSG) }
+}
+pub(super) unsafe fn msg_end() -> bool {
+    unsafe { crate::message::reovim_msg_end(MSG) }
+}
+pub(super) unsafe fn msg_ext_set_kind(kind: *const u8) {
+    unsafe { crate::message::reovim_msg_ext_set_kind(kind, MSG) }
+}
+pub(super) unsafe fn msg_putchar(c: i32) {
+    unsafe { crate::message::reovim_msg_putchar(c, MSG) }
+}
+pub(super) unsafe fn msg_puts(text: *const u8) {
+    unsafe { crate::message::reovim_msg_puts(text, MSG) }
+}
+unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
+    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, MSG) }
+}
+pub(super) unsafe fn msg_start() {
+    unsafe { crate::message::reovim_msg_start(MSG) }
+}
+unsafe fn verb_msg(text: *const u8) -> i32 {
+    unsafe { crate::message::reovim_verb_msg(text, MSG) }
+}
+unsafe fn give_warning(text: *const u8, highlight: bool, history: bool) {
+    unsafe { crate::message::reovim_give_warning(text, highlight, history, MSG) }
+}
+pub(super) unsafe fn verbose_enter() {
+    unsafe { crate::message::reovim_verbose_enter(MSG) }
+}
+pub(super) unsafe fn verbose_leave() {
+    unsafe { crate::message::reovim_verbose_leave(MSG) }
+}
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) fn fread(p: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
-    pub(super) fn getc(f: *mut c_void) -> i32;
-    pub(super) fn get2c(f: *mut c_void) -> i32;
-    pub(super) fn get4c(f: *mut c_void) -> i32;
-    pub(super) fn get8ctime(f: *mut c_void) -> i64;
-    fn internal_error(place: *const u8);
-    pub(super) fn time(t: *mut i64) -> i64;
-    pub(super) fn msg_ext_set_kind(kind: *const u8);
     pub(super) fn redrawWinline(w: *mut c_void, line: i32);
-    pub(super) fn messaging() -> bool;
-    pub(super) fn msg_start();
-    pub(super) fn msg_end() -> bool;
-    pub(super) fn copy_option_part(
-        option: *mut *mut u8,
-        buf: *mut u8,
-        len: usize,
-        sep: *const u8,
-    ) -> usize;
-    pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    pub(super) fn fflush(f: *mut c_void) -> i32;
-    pub(super) fn verbose_enter();
-    pub(super) fn verbose_leave();
-    fn read_eintr(fd: i32, buf: *mut c_void, len: usize) -> isize;
-    fn strftime(out: *mut u8, capacity: usize, format: *const u8, tm: *const c_void) -> usize;
-    #[cfg(unix)]
-    fn getuid() -> u32;
 }
-// Declarations mirror the C prototypes; other modules spell the same symbols with
-// u8/i8 pointees or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn emsg(text: *const c_char) -> bool;
-    fn iemsg(text: *const c_char);
-    fn msg(text: *const c_char, highlight: i32) -> bool;
-    fn verb_msg(text: *const c_char) -> i32;
-    fn give_warning(text: *const c_char, highlight: bool, history: bool);
-    fn msg_puts_hl(text: *const c_char, highlight: i32, history: bool);
-    pub(super) fn msg_puts(text: *const u8);
-    pub(super) fn msg_putchar(c: i32);
     pub(super) fn get_buf_arg(value: *mut Value) -> *mut c_void;
 }
 use crate::allocation::xfree;
@@ -147,8 +171,8 @@ pub(super) const B_U_SEQ_CUR: usize = 7792;
 pub(super) const B_U_TIME_CUR: usize = 7800;
 pub(super) const B_P_FS: usize = 10532;
 
-const fn s(text: &CStr) -> *const c_char {
-    text.as_ptr()
+const fn s(text: &CStr) -> *const u8 {
+    text.as_ptr().cast()
 }
 
 // Static C callbacks of the retired file, ported. `reovim_undo_native_callbacks` lists
@@ -577,10 +601,6 @@ pub static reovim_storage_undo_host: UndoHost = UndoHost {
 pub static reovim_storage_undo_save_host: SaveHost = SaveHost {
     undo: &raw const reovim_storage_undo_host,
     undo_undoes: &raw mut undo_undoes,
-    warning: change_warning,
-    clock: time,
-    breakcheck: fast_breakcheck,
-    check: reovim_undo_native_check,
 };
 
 // C entry points of the retired file.

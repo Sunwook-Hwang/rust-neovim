@@ -21,10 +21,6 @@ pub struct Host {
     pub original_cursor: *mut Position,
     pub paste_start: *mut Position,
     pub finish_operator: *const bool,
-    pub clear_operator: unsafe extern "C" fn(*mut OperatorArguments),
-    pub clear_pending: unsafe extern "C" fn(*mut OperatorArguments),
-    pub fold: unsafe extern "C" fn(Position, bool),
-    pub prepare_redo: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32),
 }
 fn less(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) < (b.line, b.col, b.extra)
@@ -270,7 +266,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if button == 1 {
             if *state == 1 {
                 if !oap.is_null() && (*oap).operation != 0 {
-                    (h.clear_operator)(oap);
+                    super::retired::clearopbeep(oap.cast());
                     return false;
                 }
                 if *wh.visual_active {
@@ -506,10 +502,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
             return false;
         }
         if *wh.current_win != old && !oap.is_null() && (*oap).operation != 0 {
-            (h.clear_pending)(oap);
+            super::retired::clearop(oap.cast());
         }
         if *modifiers == 0 && !is_drag && flags & (0x200 | 0x400) != 0 && button == 0 {
-            (h.fold)(*position(v, *wh.current_win), flags & 0x400 != 0);
+            super::retired::reovim_mouse_fold(*position(v, *wh.current_win), flags & 0x400 != 0);
             if *wh.current_win == old {
                 *position(v, *wh.current_win) = saved;
             }
@@ -602,7 +598,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             } else {
                 (if dir == 1 { 112 } else { 80 }, 0)
             };
-            (h.prepare_redo)(regname, count, 0, c1, 0, c2, 0);
+            super::retired::prep_redo(regname, count, 0, c1, 0, c2, 0);
             if *b.restart_edit != 0 {
                 *h.paste_start = *position(v, *wh.current_win);
             }
@@ -650,7 +646,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     *h.original_cursor = *wh.visual;
                     *wh.visual_active = true;
                     *wh.visual_reselect = 1;
-                    (j.start_select)(111);
+                    super::retired::may_start_select(111);
                     super::reovim_setmouse(m);
                 }
                 match *modifiers & 0x60 {
@@ -834,10 +830,6 @@ pub unsafe extern "C" fn reovim_mouse_click_layout(out: *mut usize, capacity: us
         core::mem::offset_of!(Host, original_cursor),
         core::mem::offset_of!(Host, paste_start),
         core::mem::offset_of!(Host, finish_operator),
-        core::mem::offset_of!(Host, clear_operator),
-        core::mem::offset_of!(Host, clear_pending),
-        core::mem::offset_of!(Host, fold),
-        core::mem::offset_of!(Host, prepare_redo),
     ];
     if capacity >= values.len() {
         unsafe {

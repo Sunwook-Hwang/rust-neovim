@@ -32,13 +32,11 @@ pub struct Host {
     pub ui: *const crate::ui::UiHost,
     pub decorations: *const crate::decoration::DecorationHost,
     pub options: *const crate::options::OptionHost,
-    pub unknown_mode: unsafe extern "C" fn(*const u8),
 }
 macro_rules! shape {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Native table, global mode state, arena and callback order obey the original cursor-style contract.
- #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{let $h=&*host;$body}}
  };
 }
@@ -316,7 +314,7 @@ shape!(reovim_clear_shape_table,()->(),h,{clear(h)});
 shape!(reovim_parse_shape_opt,(what:i32)->*const u8,h,{parse(h,what)});
 shape!(reovim_mode_style_array,(arena:*mut c_void)->ApiArray,h,{styles(h,arena)});
 shape!(reovim_cursor_is_block_during_visual,(exclusive:bool)->bool,h,{let p=h.table.add(if exclusive{8}else{1});(*p).shape==0&&(*p).blinkon==0});
-shape!(reovim_cursor_mode_str2int,(mode:*const u8)->i32,h,{for i in 0..18{if CStr::from_ptr((*h.table.add(i)).full_name.cast())==CStr::from_ptr(mode.cast()){return i as i32;}}(h.unknown_mode)(mode);-1});
+shape!(reovim_cursor_mode_str2int,(mode:*const u8)->i32,h,{for i in 0..18{if CStr::from_ptr((*h.table.add(i)).full_name.cast())==CStr::from_ptr(mode.cast()){return i as i32;}}super::shape_retired::unknown_mode(mode);-1});
 shape!(reovim_cursor_mode_uses_syn_id,(id:i32)->bool,h,{if **h.option==0{return false;}for i in 0..18{let p=h.table.add(i);if (*p).id==id||(*p).language_id==id{return true;}}false});
 shape!(reovim_cursor_get_mode_idx,()->i32,h,{
  let state=*h.state;if state==0x6010{16}else if state==0x80{17}else if state&(0x200|0x100)!=0{3}else if state&0x10!=0{2}else if state&8!=0{
@@ -342,7 +340,6 @@ pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -
         core::mem::offset_of!(Host, ui),
         core::mem::offset_of!(Host, decorations),
         core::mem::offset_of!(Host, options),
-        core::mem::offset_of!(Host, unknown_mode),
         core::mem::size_of::<Entry>(),
         core::mem::align_of::<Entry>(),
         core::mem::offset_of!(Entry, full_name),

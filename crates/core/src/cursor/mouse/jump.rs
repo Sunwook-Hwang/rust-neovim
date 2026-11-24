@@ -22,7 +22,6 @@ pub struct Host {
     pub dragging: *const i32,
     pub showmode: *const i32,
     pub redraw_commandline: *mut bool,
-    pub start_select: unsafe extern "C" fn(i32),
 }
 unsafe fn no_move(h: &Host, flags: i32) -> i32 {
     unsafe {
@@ -319,7 +318,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             *wh.visual = old_cursor;
             *wh.visual_active = true;
             *wh.visual_reselect = 1;
-            (h.start_select)(i32::from(b'o'));
+            super::retired::may_start_select(i32::from(b'o'));
             super::reovim_setmouse(m);
             if *h.showmode != 0 && *wh.message_silent == 0 {
                 *h.redraw_commandline = true;
@@ -362,7 +361,6 @@ pub unsafe extern "C" fn reovim_mouse_jump_layout(out: *mut usize, capacity: usi
         core::mem::offset_of!(Host, dragging),
         core::mem::offset_of!(Host, showmode),
         core::mem::offset_of!(Host, redraw_commandline),
-        core::mem::offset_of!(Host, start_select),
         core::mem::size_of::<State>(),
         core::mem::align_of::<State>(),
         core::mem::offset_of!(State, status_offset),

@@ -51,14 +51,9 @@ pub struct ChangeHost {
     pub delcombine: *const i32,
     pub restart: *const i32,
     pub splice_cols: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
-    pub mark_adjust: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32),
-    pub extmark_adjust: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
-    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
     pub force_column: unsafe extern "C" fn(i32) -> i32,
     pub visual_column: unsafe extern "C" fn() -> i32,
-    pub virtual_flags: unsafe extern "C" fn(*mut c_void) -> u32,
     pub undo: *const super::undo::UndoHost,
-    pub invalid_count: unsafe extern "C-unwind" fn(i32),
     pub state: *const i32,
     pub showmatch: *const i32,
     pub rightleft: *const i32,
@@ -66,9 +61,6 @@ pub struct ChangeHost {
     pub cpo: *const *const u8,
     pub virtual_column:
         unsafe extern "C" fn(*mut c_void, *mut Position, *mut i32, *mut i32, *mut i32),
-    pub push_null: unsafe extern "C" fn(),
-    pub push_replaced: unsafe extern "C" fn(*mut u8, usize),
-    pub match_character: unsafe extern "C-unwind" fn(i32),
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -91,7 +83,7 @@ unsafe fn differing(a: *const u8, b: *const u8) -> bool {
 unsafe fn visual(h: &ChangeHost) {
     unsafe {
         if ((*h.window).virtual_active)(*(*h.window).current_win) && (*cursor(h)).extra > 0 {
-            (h.force_column)((h.visual_column)());
+            retired::coladvance_force(retired::getviscol());
         }
     }
 }
@@ -207,7 +199,7 @@ pub unsafe extern "C-unwind" fn reovim_change_inserted(
     unsafe {
         let h = &*host;
         if *h.splice_pending == 0 {
-            (h.splice_cols)(current(h), line - 1, col, old, new, 1);
+            retired::extmark_splice_cols(current(h), line - 1, col, old, new, 1);
         }
         views::reovim_change_bytes(line, col, h.views);
     }
@@ -250,8 +242,8 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(
         let h = &*host;
         if delete {
             let empty = count > 0 && (*lines(current(h), h)).flags & 1 != 0;
-            (h.mark_adjust)(line, line + count - 1, i32::MAX, -count, 0);
-            (h.extmark_adjust)(
+            retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
+            retired::extmark_adjust(
                 current(h),
                 line,
                 line + count - 1,
@@ -261,7 +253,7 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(
             );
             reovim_change_deleted(current(h), line, count, h);
         } else {
-            (h.mark_adjust)(line + 1, i32::MAX, count, 0, 1);
+            retired::mark_adjust(line + 1, i32::MAX, count, 0, 1);
             reovim_change_appended(current(h), line, count, h);
         }
     }
@@ -277,9 +269,11 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(
         let h = &*host;
         let mut i = 0;
         while i < len {
-            let n =
-                crate::grapheme::reovim_utfc_ptr2len_len(text.add(i), (len - i) as i32, h.compose)
-                    as usize;
+            let n = crate::grapheme::reovim_utfc_ptr2len_len(
+                text.add(i),
+                (len - i) as i32,
+                retired::utf_composinglike,
+            ) as usize;
             reovim_change_insert_character_bytes(text.add(i), n, h);
             i += n;
         }
@@ -363,16 +357,19 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             return 1;
         }
         if count < 1 {
-            (h.invalid_count)(count);
+            retired::invalid_count(count);
             return 0;
         }
         if *h.delcombine != 0
             && combine
-            && crate::grapheme::reovim_utfc_ptr2len(old.add(col as usize), h.compose) >= count
+            && crate::grapheme::reovim_utfc_ptr2len(
+                old.add(col as usize),
+                retired::utf_composinglike,
+            ) >= count
         {
             let first = old.add(col as usize);
             let mut state = 0;
-            if (h.compose)(
+            if retired::utf_composinglike(
                 first,
                 first.add(crate::utf8::reovim_utf_ptr2len(first) as usize),
                 &mut state,
@@ -382,7 +379,11 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
                     col = n;
                     count = crate::utf8::reovim_utf_ptr2len(old.add(n as usize));
                     n += count;
-                    if !(h.compose)(old.add(col as usize), old.add(n as usize), &mut state) {
+                    if !retired::utf_composinglike(
+                        old.add(col as usize),
+                        old.add(n as usize),
+                        &mut state,
+                    ) {
                         break;
                     }
                 }
@@ -394,7 +395,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             if col > 0
                 && fix
                 && *h.restart == 0
-                && (h.virtual_flags)(*(*h.window).current_win) & VE_ONEMORE == 0
+                && retired::get_ve_flags(*(*h.window).current_win) & VE_ONEMORE == 0
             {
                 (*cursor(h)).col -= 1;
                 (*cursor(h)).extra = 0;
@@ -445,7 +446,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_characters(
         let mut text = memline::reovim_ml_position(cursor(h), h.memline);
         let mut i = 0;
         while i < count && *text != 0 {
-            let len = crate::grapheme::reovim_utfc_ptr2len(text, h.compose);
+            let len = crate::grapheme::reovim_utfc_ptr2len(text, retired::utf_composinglike);
             bytes += len;
             text = text.add(len as usize);
             i += 1;
@@ -547,7 +548,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                     *field::<i32>(*w.current_win, W_P_LIST) = 0;
                 }
                 let mut column = 0;
-                (h.virtual_column)(
+                retired::getvcol(
                     *w.current_win,
                     cursor(h),
                     ptr::null_mut(),
@@ -564,19 +565,22 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                     if column > target && *old.add(col + old_len) == b'\t' {
                         break;
                     }
-                    old_len +=
-                        crate::grapheme::reovim_utfc_ptr2len(old.add(col + old_len), h.compose)
-                            as usize;
+                    old_len += crate::grapheme::reovim_utfc_ptr2len(
+                        old.add(col + old_len),
+                        retired::utf_composinglike,
+                    ) as usize;
                     if column > target {
                         new_len += (column - target) as usize;
                     }
                 }
                 *field::<i32>(*w.current_win, W_P_LIST) = old_list;
             } else if *old.add(col) != 0 {
-                old_len = crate::grapheme::reovim_utfc_ptr2len(old.add(col), h.compose) as usize;
+                old_len =
+                    crate::grapheme::reovim_utfc_ptr2len(old.add(col), retired::utf_composinglike)
+                        as usize;
             }
-            (h.push_null)();
-            (h.push_replaced)(old.add(col), old_len);
+            retired::replace_push_nul();
+            retired::replace_push(old.add(col), old_len);
         }
         let new =
             allocation::reovim_xmalloc(line_len + new_len - old_len, h.allocation).cast::<u8>();
@@ -602,7 +606,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
             && *h.silent == 0
             && !self::retired::ins_compl_active()
         {
-            (h.match_character)(crate::utf8::reovim_utf_ptr2char(text));
+            retired::showmatch(crate::utf8::reovim_utf_ptr2char(text));
         }
         if *h.rightleft == 0 || *h.state & MODE_REPLACE_FLAG != 0 {
             (*cursor(h)).col += char_len as i32;

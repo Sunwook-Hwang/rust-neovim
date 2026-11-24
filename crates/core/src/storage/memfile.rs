@@ -762,21 +762,25 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
 
 // The retired memfile.c: its host table and C entry points now live here.
 // `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
-use crate::ffi::libc_ext::close;
+use crate::ffi::libc_ext::{close, lseek, strerror};
+use crate::fileio::retired::{c_read_eintr as read_eintr, c_write_eintr};
+use crate::foundations::garray_retired::reovim_array_host;
+
+unsafe extern "C" fn write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize {
+    unsafe { c_write_eintr(fd, buf.cast_const(), size) }
+}
+unsafe fn iemsg(text: *const u8) {
+    unsafe {
+        crate::message::reovim_iemsg(
+            text,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
+}
 
 unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-    #[cfg(not(windows))]
-    fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
-    #[cfg(windows)]
-    #[link_name = "_lseeki64"]
-    fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
-    fn read_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
-    fn write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
     fn os_fileinfo_blocksize(info: *const crate::filesystem::Stat) -> u64;
-    fn strerror(code: i32) -> *mut u8;
-    fn iemsg(text: *const u8);
 }
 use crate::filesystem::descriptors::{os_set_cloexec, reovim_os_open as os_open};
 use crate::filesystem::operations::{os_fsync, reovim_os_remove as os_remove};

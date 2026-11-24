@@ -3,13 +3,9 @@
 use crate::text::reovim_text_strlcpy;
 
 #[cfg(unix)]
-unsafe extern "C" {
-    #[cfg(target_vendor = "apple")]
-    static mach_task_self_: u32;
-    #[cfg(target_vendor = "apple")]
-    fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
-    fn gethostname(name: *mut core::ffi::c_char, len: usize) -> i32;
-}
+use crate::ffi::libc_ext::gethostname;
+#[cfg(target_vendor = "apple")]
+use crate::ffi::libc_ext::{mach_task_self_, task_policy_set};
 
 #[unsafe(export_name = "os_get_pid")]
 pub(crate) extern "C" fn reovim_os_get_pid() -> i64 {

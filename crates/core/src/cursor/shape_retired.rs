@@ -63,7 +63,7 @@ pub static mut shape_table: [Entry; 18] = [
 ];
 
 /// `static void reovim_shape_unknown_mode(const char *mode) { WLOG("Unknown mode %s", mode); }`
-unsafe extern "C" fn unknown_mode(mode: *const u8) {
+pub(super) unsafe extern "C" fn unknown_mode(mode: *const u8) {
     unsafe {
         let mode_s = crate::logging::cstr_lossy(mode);
         crate::logging::log_fmt(
@@ -99,7 +99,6 @@ pub static reovim_cursor_shape_host: Host = Host {
     options:
         (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
             .cast(),
-    unknown_mode,
 };
 
 const HOST: *const Host = &raw const reovim_cursor_shape_host;

@@ -628,7 +628,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
             h.memline,
         );
         let c = &*h.change;
-        (c.splice_cols)(
+        crate::extmark::native::extmark_splice_cols(
             current(h),
             *field::<i32>(current(h), B_U_LINE_LNUM) - 1,
             0,

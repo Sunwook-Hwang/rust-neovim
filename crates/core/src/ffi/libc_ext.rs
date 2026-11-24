@@ -95,6 +95,80 @@ unsafe extern "C" {
     pub(crate) fn _putenv_s(name: *const u8, value: *const u8) -> i32;
     #[cfg(windows)]
     pub(crate) fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
+    pub(crate) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
+    pub(crate) fn ftell(f: *mut c_void) -> c_long;
+    pub(crate) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
+    pub(crate) fn getc(f: *mut c_void) -> i32;
+    pub(crate) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
+    pub(crate) fn fflush(f: *mut c_void) -> i32;
+    pub(crate) fn strerror(code: i32) -> *mut u8;
+    #[cfg(not(windows))]
+    pub(crate) fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+    #[cfg(windows)]
+    #[link_name = "_lseeki64"]
+    pub(crate) fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+    #[cfg(unix)]
+    pub(crate) fn open(path: *const c_char, flags: i32, ...) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn ptsname(fd: i32) -> *const u8;
+    #[cfg(unix)]
+    pub(crate) fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn tcsetattr(fd: i32, action: i32, termios: *const c_void) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn setsid() -> i32;
+    #[cfg(unix)]
+    pub(crate) fn fork() -> i32;
+    #[cfg(unix)]
+    pub(crate) fn execvp(path: *const u8, argv: *mut *mut u8) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn _exit(code: i32) -> !;
+    #[cfg(unix)]
+    pub(crate) fn waitpid(pid: i32, status: *mut i32, opts: i32) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn signal(sig: i32, handler: usize) -> usize;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn cfsetispeed(termios: *mut c_void, speed: c_ulong) -> i32;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn cfsetispeed(termios: *mut c_void, speed: u32) -> i32;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn cfsetospeed(termios: *mut c_void, speed: c_ulong) -> i32;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn cfsetospeed(termios: *mut c_void, speed: u32) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn forkpty(
+        amaster: *mut i32,
+        name: *mut u8,
+        termp: *const c_void,
+        winp: *const c_void,
+    ) -> i32;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) static mut environ: *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn gethostname(name: *mut c_char, len: usize) -> i32;
+    #[cfg(target_vendor = "apple")]
+    pub(crate) static mach_task_self_: u32;
+    #[cfg(target_vendor = "apple")]
+    pub(crate) fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
+    #[cfg(target_vendor = "apple")]
+    pub(crate) fn LocaleRefGetPartString(
+        locale: *const c_void,
+        mask: u32,
+        max_len: u32,
+        out: *mut u8,
+    ) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn setpwent();
+    #[cfg(unix)]
+    pub(crate) fn getpwent() -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn endpwent();
+    #[cfg(unix)]
+    pub(crate) fn getpwnam(name: *const u8) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn getpwuid(uid: u32) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
     pub(crate) fn dup2(oldfd: i32, newfd: i32) -> i32;
     pub(crate) fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     pub(crate) fn freopen(

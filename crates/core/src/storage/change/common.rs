@@ -26,7 +26,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
         while !win.is_null() {
             if *field::<*mut c_void>(win, w.win_buffer) == buffer
                 && *field::<i32>(win, w.win_diff) != 0
-                && (v.diff_internal)() != 0
+                && super::retired::diff_internal() != 0
             {
                 *field::<i32>(*w.current_tab, TAB_DIFF_UPDATE) = 1;
                 retired::diff_update_line(line);

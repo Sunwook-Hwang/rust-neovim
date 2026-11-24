@@ -19,7 +19,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
         let mut left = count;
         while left != 0 {
             left = left.wrapping_sub(1);
-            (s.warning)(current(u), 0);
+            super::retired::change_warning(current(u), 0);
             let b = current(u);
             if *s.undo_undoes {
                 let current_header = *field::<*mut Header>(b, B_U_CURHEAD);

@@ -169,6 +169,9 @@ unsafe extern "C" {
         nbufs: u32,
         cb: *const c_void,
     ) -> i32;
+    pub(crate) fn uv_disable_stdio_inheritance();
+    pub(crate) fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
+    pub(crate) fn uv_uptime(uptime: *mut f64) -> i32;
     pub(crate) fn uv_accept(server: *mut c_void, client: *mut c_void) -> i32;
     pub(crate) fn uv_async_init(
         loop_: *mut c_void,

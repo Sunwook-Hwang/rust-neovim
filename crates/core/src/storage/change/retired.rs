@@ -10,21 +10,42 @@ use super::{
 };
 use core::{ffi::c_void, mem, ptr};
 
-// value/textformat/retired.rs declares set_vim_var_string with the C-unwind ABI.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static mut reovim_option_host: u8;
-
     pub(super) fn get_ve_flags(window: *mut c_void) -> u32;
-    pub(super) fn msg_start();
-    pub(super) fn msg_clr_eos();
-    pub(super) fn msg_end() -> bool;
-    pub(super) fn msg_delay(ms: u64, ignore_input: bool);
     pub(super) fn get_lisp_indent() -> i32;
+}
+
+const MSG: *const crate::message::Host =
+    &raw const crate::decoration_provider::reovim_message_core_host;
+pub(super) unsafe fn msg_start() {
+    unsafe { crate::message::reovim_msg_start(MSG) }
+}
+pub(super) unsafe fn msg_clr_eos() {
+    unsafe { crate::message::reovim_msg_clr_eos(MSG) }
+}
+pub(super) unsafe fn msg_end() -> bool {
+    unsafe { crate::message::reovim_msg_end(MSG) }
+}
+pub(super) unsafe fn msg_delay(ms: u64, ignore_input: bool) {
+    unsafe { crate::message::reovim_msg_delay(ms, ignore_input, MSG) }
+}
+pub(super) unsafe fn wait_return(redraw: i32) {
+    unsafe { crate::message::reovim_wait_return(redraw, MSG) }
+}
+pub(super) unsafe fn msg_source(highlight: i32) {
+    unsafe { crate::message::reovim_msg_source(highlight, MSG) }
+}
+pub(super) unsafe fn msg_ext_set_kind(kind: *const u8) {
+    unsafe { crate::message::reovim_msg_ext_set_kind(kind, MSG) }
+}
+pub(super) unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
+    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, MSG) }
 }
 
 pub(super) use crate::cursor::retired::entry_coladvance_force as coladvance_force;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 pub(super) use crate::startup::globals_retired::{
     Insstart, Rows, State, ai_col, autocmd_busy, can_si, can_si_back, cmdmod, curbuf,
     curbuf_splice_pending, did_ai, did_si, emsg_silent, end_comment_pending, highlight_match,
@@ -44,13 +65,6 @@ pub(super) use crate::value::indent::retired::reovim_indent_edit_host;
 pub(super) use crate::value::marks::retired::reovim_mark_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
-
-unsafe extern "C-unwind" {
-    pub(super) fn wait_return(redraw: i32);
-    pub(super) fn msg_source(highlight: i32);
-    pub(super) fn msg_ext_set_kind(kind: *const u8);
-    pub(super) fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
-}
 
 pub(super) use crate::cursor::plines::retired::{
     entry_getvcol as getvcol, entry_linetabsize_eol as linetabsize_eol,
@@ -243,35 +257,15 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
             unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
         >(extmark_splice_cols)
     },
-    mark_adjust: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(i32, i32, i32, i32, i32),
-            unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32),
-        >(mark_adjust)
-    },
-    extmark_adjust: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32),
-            unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
-        >(extmark_adjust)
-    },
-    compose: utf_composinglike,
     force_column: coladvance_force,
     visual_column: getviscol,
-    virtual_flags: get_ve_flags,
     undo: (&raw const reovim_storage_undo_host).cast(),
-    invalid_count,
     state: (&raw const State).cast(),
     showmatch: (&raw const p_sm).cast(),
     rightleft: (&raw const p_ri).cast(),
     silent: (&raw const msg_silent).cast(),
     cpo: (&raw const p_cpo).cast(),
     virtual_column: getvcol,
-    push_null: replace_push_nul,
-    push_replaced: replace_push,
-    match_character: unsafe {
-        mem::transmute::<unsafe extern "C" fn(i32), unsafe extern "C-unwind" fn(i32)>(showmatch)
-    },
 };
 
 /// `reovim_storage_view_host` of the retired `change.c`.
@@ -282,14 +276,6 @@ pub static reovim_storage_view_host: ViewHost = ViewHost {
     change: &raw const reovim_storage_change_host,
     updates: (&raw const reovim_storage_update_host).cast(),
     metadata,
-    find_entry: unsafe {
-        mem::transmute::<
-            unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
-            unsafe extern "C" fn(*mut c_void, i32) -> i32,
-        >(find_wl_entry)
-    },
-    spell: spell_check_window,
-    diff_internal,
 };
 
 /// `reovim_storage_notify_host` of the retired `change.c`.
@@ -307,14 +293,6 @@ pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
     error_silent: (&raw const emsg_silent).cast(),
     assertion: (&raw const in_assert_fails).cast(),
     highlight_match: (&raw mut highlight_match).cast(),
-    readonly_event,
-    start: msg_start,
-    warning: readonly_warning,
-    active,
-    delay: msg_delay,
-    show_mode: showmode,
-    external_messages,
-    wait_return,
 };
 
 /// `reovim_storage_open_host` of the retired `change.c`.

@@ -9,7 +9,7 @@ unsafe fn operator(b: *mut c_void, offset: usize) -> *mut Position {
 pub unsafe fn undo_apply(undo: bool, event: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save;
+        let _s = &*u.save;
         let c = &*u.change;
         let v = &*c.views;
         let mut new_line = i32::MAX;
@@ -17,7 +17,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         let mut new_list: *mut Entry = ptr::null_mut();
         let header = *field::<*mut Header>(current(u), B_U_CURHEAD);
         retired::block_autocmds();
-        (s.check)(false);
+        super::retired::reovim_undo_native_check(false);
         let old_flags = (*header).flags;
         let new_flags = i32::from(*field::<i32>(current(u), (*u.window).buffer_changed_flag) != 0)
             | if (*state(current(u), u)).flags & 1 != 0 {
@@ -114,7 +114,13 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 allocation::reovim_xfree((*entry).lines.cast(), u.allocation);
             }
             if old_size != new_size {
-                (c.mark_adjust)(top + 1, top + old_size, i32::MAX, new_size - old_size, 0);
+                crate::value::marks::retired::entry_mark_adjust(
+                    top + 1,
+                    top + old_size,
+                    i32::MAX,
+                    new_size - old_size,
+                    0,
+                );
                 for offset in [retired::B_OP_START, retired::B_OP_END] {
                     let p = operator(current(u), offset);
                     if (*p).line > top + old_size {
@@ -132,7 +138,9 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     event,
                     c.views,
                 );
-                if (v.spell)(*(*u.window).current_win) && bottom <= (*state(current(u), u)).count {
+                if crate::spell::retired::entry_spell_check_window(*(*u.window).current_win)
+                    && bottom <= (*state(current(u), u)).count
+                {
                     retired::redrawWinline(*(*u.window).current_win, bottom);
                 }
             }
@@ -248,6 +256,6 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         }
         *field::<i64>(current(u), save::B_U_TIME_CUR) = (*header).time;
         retired::unblock_autocmds();
-        (s.check)(false);
+        super::retired::reovim_undo_native_check(false);
     }
 }

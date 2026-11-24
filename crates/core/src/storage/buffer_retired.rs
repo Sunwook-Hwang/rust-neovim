@@ -56,7 +56,6 @@ static mut lasticon: *mut u8 = ptr::null_mut();
 ///
 /// # Safety
 /// `buffer` is a live `buf_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32) {
     unsafe {
         let empty: *mut c_void = ptr::null_mut();
@@ -74,19 +73,15 @@ pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32
         *slot.cast::<*mut c_void>() = buffer;
     }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_buffer_free_count() -> *mut i32 {
     &raw mut buf_free_count
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_buffer_next_number() -> *mut i32 {
     &raw mut top_file_num
 }
 /// `CHECK_CURBUF`: a no-op unless `ABORT_ON_INTERNAL_ERROR`, which no build of this tree
 /// defines.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_buffer_check_current() {}
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
     if icon {
         &raw mut lasticon

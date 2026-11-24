@@ -103,16 +103,17 @@ const MAXPATHL: usize = 4096;
 #[cfg(target_vendor = "apple")]
 const LOCALE_PRIMARY_MASK: u32 = 51;
 
+#[cfg(target_vendor = "apple")]
+use crate::ffi::libc_ext::LocaleRefGetPartString;
+use crate::ffi::libc_ext::setlocale;
+
 unsafe extern "C" {
-    fn setlocale(category: i32, locale: *const u8) -> *mut u8;
     fn set_helplang_default(name: *const u8);
     fn time_msg(mesg: *const u8, start: *const c_void);
-    #[cfg(target_vendor = "apple")]
-    fn LocaleRefGetPartString(locale: *const c_void, mask: u32, max_len: u32, out: *mut u8) -> i32;
 }
 
 unsafe fn get_locale_val(category: i32) -> *mut u8 {
-    unsafe { setlocale(category, ptr::null()) }
+    unsafe { setlocale(category, ptr::null()).cast_mut() }
 }
 
 unsafe fn is_valid_mess_lang(name: *const u8) -> bool {

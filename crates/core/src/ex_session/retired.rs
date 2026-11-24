@@ -2,19 +2,8 @@
 //! `did_lcd` state, offset/command/default arrays, and static C callbacks now live here.
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
-use super::{
-    globals::GlobalsHost,
-    opens::OpensHost,
-    path::{PathHost, reovim_ex_loadview},
-    reovim_put_eol, reovim_put_line,
-    view::ViewHost,
-    write::{WriteHost, reovim_ex_mkrc},
-};
-use crate::{
-    allocation::AllocationHost,
-    options::OptionHost,
-    value::{Dict, ValueHost},
-};
+use super::{path::reovim_ex_loadview, reovim_put_eol, reovim_put_line, write::reovim_ex_mkrc};
+use crate::value::Dict;
 use core::{ffi::c_void, ptr};
 
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
@@ -85,10 +74,9 @@ pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::paths::retired::entry_vim_full_name as vim_FullName;
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) static hash_removed: u8;
-    pub(super) fn add_pathsep(p: *mut u8) -> bool;
+pub(super) use crate::profile_retired::hash_removed;
+pub(super) unsafe fn add_pathsep(p: *mut u8) -> bool {
+    unsafe { crate::paths::native_paths().add_pathsep(p) }
 }
 
 /// `DOSO_NONE`
@@ -106,7 +94,7 @@ pub(super) const EXARG_ARG_OFFSET: usize = 0;
 pub(super) static mut did_lcd: i32 = 0;
 
 #[repr(transparent)]
-pub(super) struct ConstPtr(*const u8);
+pub(super) struct ConstPtr(pub(super) *const u8);
 // SAFETY: pointers refer to immutable process-lifetime C string literals.
 unsafe impl Sync for ConstPtr {}
 
@@ -258,13 +246,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_write_post(buffer: *mut c_void) {
     }
 }
 
-// SAFETY: host tables are immutable and their pointers name process-lifetime objects.
-unsafe impl Sync for PathHost {}
-unsafe impl Sync for GlobalsHost {}
-unsafe impl Sync for ViewHost {}
-unsafe impl Sync for OpensHost {}
-unsafe impl Sync for WriteHost {}
-
 #[inline]
 pub(crate) const fn ssop_flags_ptr() -> *const u32 {
     (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>()
@@ -290,16 +271,6 @@ pub(crate) unsafe fn columns() -> i32 {
     unsafe { *(&raw const crate::startup::globals_retired::Columns).cast::<i32>() }
 }
 
-pub static reovim_session_path_host: PathHost = PathHost(0);
-
-pub static reovim_session_globals_host: GlobalsHost = GlobalsHost(0);
-
-pub static reovim_session_view_host: ViewHost = ViewHost(0);
-
-pub static reovim_session_opens_host: OpensHost = OpensHost(0);
-
-pub static reovim_session_write_host: WriteHost = WriteHost(0);
-
 // C entry points of the retired `ex_session.c`.
 
 /// `void ex_loadview(exarg_T *eap)`
@@ -314,7 +285,7 @@ pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut c_void) {
             .add(EXARG_ARG_OFFSET)
             .cast::<*const u8>()
             .read();
-        reovim_ex_loadview(*arg, &raw const reovim_session_path_host);
+        reovim_ex_loadview(*arg);
     }
 }
 
@@ -324,7 +295,7 @@ pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_mkrc")]
 pub unsafe extern "C-unwind" fn c_ex_mkrc(eap: *mut c_void) {
-    unsafe { reovim_ex_mkrc(eap, &raw const reovim_session_write_host) }
+    unsafe { reovim_ex_mkrc(eap) }
 }
 
 /// `int put_eol(FILE *fd)`

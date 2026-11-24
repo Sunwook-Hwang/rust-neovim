@@ -11,21 +11,19 @@ use super::{
 use crate::{cursor::plines, startup::globals_retired, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols
-// with other pointee types or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_option_lifecycle_host: u8;
-    fn nv_screengo(
+    pub(super) fn nv_screengo(
         operator: *mut c_void,
         direction: i32,
         distance: i32,
         skip_conceal: bool,
     ) -> bool;
-    fn nv_g_home_m_cmd(command: *mut c_void);
+    pub(super) fn nv_g_home_m_cmd(command: *mut c_void);
 }
-use crate::diff::retired::diff_get_corresponding_line;
-use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
+pub(super) use crate::diff::retired::diff_get_corresponding_line;
+pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
+use crate::input::edit::retired::reovim_option_lifecycle_host;
 
 // `win_T` field offsets of the original initializers still exposed on `Host` / `ScrollHost`.
 const W_BOTFILL: usize = 380;
@@ -103,22 +101,13 @@ pub static reovim_scroll_host: ScrollHost = ScrollHost {
     dollar_column: (&raw mut globals_retired::dollar_vcol).cast(),
     side_scroll: (&raw const globals_retired::p_ss).cast(),
     options: (&raw const reovim_option_lifecycle_host).cast(),
-    normal_screen_move: reovim_scroll_native_screen_move,
-    normal_home: nv_g_home_m_cmd,
     expression: (&raw const crate::input::edit::reovim_expression_host).cast(),
     mouse: (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast(),
     invalid_line_error: (&raw const globals_retired::e_invalid_line_number_nr).cast(),
     mouse_dragging: (&raw const globals_retired::mouse_dragging).cast(),
-    fold_adjust: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C-unwind" fn(*mut c_void),
-            unsafe extern "C" fn(*mut c_void),
-        >(foldAdjustCursor)
-    },
     cursorbind_previous_window: &raw mut reovim_cursorbind_previous_window,
     cursorbind_previous_position: &raw mut reovim_cursorbind_previous_position,
     visual_select: (&raw mut globals_retired::VIsual_select).cast(),
-    diff_line: diff_get_corresponding_line,
 };
 
 // C entry points of the retired file.

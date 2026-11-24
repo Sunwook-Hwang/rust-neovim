@@ -8,17 +8,13 @@ pub struct ScrollHost {
     pub dollar_column: *mut i32,
     pub side_scroll: *const i64,
     pub options: *const crate::options::lifecycle::LifecycleHost,
-    pub normal_screen_move: unsafe extern "C" fn(*mut c_void, i32, i32, bool),
-    pub normal_home: unsafe extern "C" fn(*mut c_void),
     pub expression: *const crate::value::expression::ExpressionHost,
     pub mouse: *const crate::cursor::mouse::Host,
     pub invalid_line_error: *const u8,
     pub mouse_dragging: *const i32,
-    pub fold_adjust: unsafe extern "C" fn(*mut c_void),
     pub cursorbind_previous_window: *mut *mut c_void,
     pub cursorbind_previous_position: *mut Position,
     pub visual_select: *mut bool,
-    pub diff_line: unsafe extern "C" fn(*mut c_void, i32) -> i32,
 }
 #[repr(C)]
 pub struct LineOffset {
@@ -30,7 +26,6 @@ macro_rules! scroll {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Borrowed editor state and callback reentry obey the corresponding Native contract.
- #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ScrollHost)->$ret{unsafe{let $h=&*host;$body}}
  };
 }
@@ -579,7 +574,7 @@ unsafe fn down(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool
             moved = true;
         }
         if moved {
-            (s.fold_adjust)(w);
+            super::retired::foldAdjustCursor(w);
             advance(h, w, load(w, wh.win_curswant));
         }
         (*position(h, w)).line = (*position(h, w)).line.max(load(w, wh.win_topline));
@@ -814,7 +809,7 @@ unsafe fn cursor_bind(s: &ScrollHost) {
             *wh.current_buf = buffer(h, current());
             if current() != old_window && load::<i32>(current(), wh.win_cursorbind) != 0 {
                 (*position(h, current())).line = if load::<i32>(current(), wh.win_diff) != 0 {
-                    (s.diff_line)(old_buffer, p.line)
+                    super::retired::diff_get_corresponding_line(old_buffer, p.line)
                 } else {
                     p.line
                 };
@@ -1294,7 +1289,7 @@ unsafe fn page(
                 *field::<i32>(current(), wh.win_curswant) = old_want;
             }
             if load::<i32>(current(), wh.win_wrap) != 0 {
-                (s.normal_screen_move)(operator, dir, curscount, true);
+                let _ = super::retired::nv_screengo(operator, dir, curscount, true);
             } else if dir == 1 {
                 crate::input::edit::motion::reovim_cursor_down_inner(
                     current(),
@@ -1334,7 +1329,7 @@ unsafe fn page(
         if crate::options::reovim_get_scrolloff_value(current(), h.options) > 0 {
             correct(s, current());
         }
-        (s.fold_adjust)(current());
+        super::retired::foldAdjustCursor(current());
         moved = moved
             || old_col != (*position(h, current())).col
             || old_line != (*position(h, current())).line;
@@ -1343,7 +1338,7 @@ unsafe fn page(
         } else if load::<i32>(current(), super::W_P_SMS) == 0 {
             crate::input::edit::motion::reovim_beginline(2 | 4, s.motion);
         } else if *wh.start_of_line != 0 {
-            (s.normal_home)(command);
+            super::retired::nv_g_home_m_cmd(command);
         }
         i32::from(moved)
     }
@@ -1964,17 +1959,13 @@ pub unsafe extern "C" fn reovim_scroll_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(ScrollHost, dollar_column),
         core::mem::offset_of!(ScrollHost, side_scroll),
         core::mem::offset_of!(ScrollHost, options),
-        core::mem::offset_of!(ScrollHost, normal_screen_move),
-        core::mem::offset_of!(ScrollHost, normal_home),
         core::mem::offset_of!(ScrollHost, expression),
         core::mem::offset_of!(ScrollHost, mouse),
         core::mem::offset_of!(ScrollHost, invalid_line_error),
         core::mem::offset_of!(ScrollHost, mouse_dragging),
-        core::mem::offset_of!(ScrollHost, fold_adjust),
         core::mem::offset_of!(ScrollHost, cursorbind_previous_window),
         core::mem::offset_of!(ScrollHost, cursorbind_previous_position),
         core::mem::offset_of!(ScrollHost, visual_select),
-        core::mem::offset_of!(ScrollHost, diff_line),
         core::mem::size_of::<LineOffset>(),
         core::mem::align_of::<LineOffset>(),
         core::mem::offset_of!(LineOffset, line),

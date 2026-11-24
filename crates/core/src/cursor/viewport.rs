@@ -48,7 +48,6 @@ macro_rules! viewport {
  ($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Borrowed editor state and reentrant services obey the corresponding Native function contract.
- #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const Host)->$ret {unsafe{let $h=&*host;$body}}
  };
 }

@@ -6,8 +6,6 @@
 use super::*;
 use crate::startup::globals_retired;
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols
-// with other pointee types or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) fn get_showbreak_value(window: *mut c_void) -> *mut u8;
@@ -16,15 +14,6 @@ pub(super) use crate::diff::retired::{diff_check_fill, diffopt_filler};
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
 use crate::value::mbyte::retired::{reovim_unicode_property, reovim_width_options};
-
-// `win_T` and `buf_T` field offsets of the original initializer.
-const W_P_LIST: usize = 948;
-const W_P_LCS_TAB1: usize = 220;
-const W_P_LCS_EOL: usize = 200;
-const W_P_LBR: usize = 944;
-const W_P_BRI: usize = 812;
-const B_P_TS: usize = 10696;
-const B_P_VTS_ARRAY: usize = 10784;
 
 /// Port of the static `reovim_plines_fold` callback: `hasFoldingWin(w, n, first, last,
 /// cache, NULL)`. The other static callbacks of `plines.c` only forwarded to a C
@@ -57,16 +46,7 @@ pub static reovim_plines_host: Host = Host {
     text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
     width_options: reovim_width_options,
     property: reovim_unicode_property,
-    virtual_active: crate::foundations::state_retired::entry_virtual_active,
-    fold: reovim_plines_native_fold,
     breakat: (&raw const globals_retired::breakat_flags).cast(),
-    win_list: W_P_LIST,
-    win_tab1: W_P_LCS_TAB1,
-    win_eol: W_P_LCS_EOL,
-    win_linebreak: W_P_LBR,
-    win_breakindent: W_P_BRI,
-    buf_tabstop: B_P_TS,
-    buf_vartabs: B_P_VTS_ARRAY,
 };
 
 // C entry points of the retired file.

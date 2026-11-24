@@ -41,21 +41,9 @@ pub(super) struct Config {
     pub(super) wsignaled: unsafe extern "C" fn(i32) -> i32,
     pub(super) wtermsig: unsafe extern "C" fn(i32) -> i32,
 }
-use crate::ffi::libuv::uv_chdir;
-use crate::ffi::libuv::uv_strerror;
-
-unsafe extern "C" {
-    static reovim_unix_pty_spawn: Config;
-    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    fn dup(fd: i32) -> i32;
-    fn setsid() -> i32;
-    fn execvp(path: *const u8, argv: *mut *mut u8) -> i32;
-    fn _exit(code: i32) -> !;
-    fn kill(pid: i32, sig: i32) -> i32;
-    fn waitpid(pid: i32, status: *mut i32, opts: i32) -> i32;
-    fn uv_disable_stdio_inheritance();
-    fn strerror(code: i32) -> *mut u8;
-}
+use super::retired::reovim_unix_pty_spawn;
+use crate::ffi::libc_ext::{_exit, dup, execvp, fcntl, kill, setsid, strerror, waitpid};
+use crate::ffi::libuv::{uv_chdir, uv_disable_stdio_inheritance, uv_strerror};
 macro_rules! error {
     ($func:expr, $($arg:tt)+) => {
         crate::logging::log_fmt(4, ptr::null(), $func, line!(), true, format_args!($($arg)+))
@@ -229,7 +217,6 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
         Ok(())
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
     unsafe {
         let c = &reovim_unix_pty;

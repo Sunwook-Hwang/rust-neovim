@@ -1,6 +1,8 @@
 //! PTY allocation on systems without forkpty(3).
+#![allow(dead_code)]
+use crate::ffi::libc_ext::{close, dup2, fork, ioctl, open, ptsname, setsid, tcsetattr};
 use core::{
-    ffi::{c_char, c_ulong, c_void},
+    ffi::{c_ulong, c_void},
     ptr,
 };
 
@@ -17,19 +19,7 @@ struct Config {
     grant_pty: unsafe extern "C" fn(i32) -> i32,
     unlock_pty: unsafe extern "C" fn(i32) -> i32,
 }
-use crate::ffi::libc_ext::close;
 
-unsafe extern "C" {
-    fn open(path: *const c_char, flags: i32, ...) -> i32;
-    fn ptsname(fd: i32) -> *const u8;
-    fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
-    fn tcsetattr(fd: i32, action: i32, termios: *const c_void) -> i32;
-    fn setsid() -> i32;
-    fn dup2(fd: i32, target: i32) -> i32;
-    fn fork() -> i32;
-}
-
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_vim_openpty(
     master: *mut i32,
     slave: *mut i32,
@@ -74,7 +64,6 @@ unsafe extern "C" fn reovim_vim_openpty(
         0
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_vim_login_tty(fd: i32, h: &Config) -> i32 {
     unsafe {
         setsid();
@@ -90,7 +79,6 @@ unsafe extern "C" fn reovim_vim_login_tty(fd: i32, h: &Config) -> i32 {
         0
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_vim_forkpty(
     master: *mut i32,
     termios: *mut c_void,

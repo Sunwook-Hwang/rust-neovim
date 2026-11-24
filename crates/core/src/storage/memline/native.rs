@@ -105,32 +105,65 @@ struct OptVal {
 
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
-use crate::ffi::libuv::uv_strerror;
-
+use crate::autocmd::apply_autocmds;
+use crate::decoration_provider::reovim_message_core_host;
+use crate::environment::expand::reovim_expand_env as expand_env;
+use crate::environment::home::home_replace_save_c as home_replace_save;
+use crate::environment::users::entry_os_get_uname as os_get_uname;
+pub(crate) use crate::environment::users::entry_os_get_username as os_get_username;
 pub(super) use crate::ffi::libc_ext::close;
+#[cfg(unix)]
+use crate::ffi::libc_ext::readlink;
+pub(crate) use crate::ffi::libc_ext::strcasecmp;
+use crate::ffi::libuv::uv_strerror;
+pub(crate) use crate::ffi::libuv::uv_uptime;
+pub(super) use crate::fileio::retired::{
+    c_modname as modname, c_read_eintr as read_eintr, c_readfile as readfile,
+};
+pub(crate) use crate::fileio::retired::{
+    c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
+};
+use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
+pub(super) unsafe fn copy_option_part(
+    option: *mut *mut u8,
+    buf: *mut u8,
+    size: usize,
+    seps: *const u8,
+) -> usize {
+    unsafe { crate::options::copy_option_part(option, buf, size, seps.cast_mut()) }
+}
+use crate::paths::after_pathsep;
+pub(super) use crate::startup::main_retired::getout;
+use crate::storage::buffer_retired::{buf_spname, setfname};
+use crate::ui::retired::ui_has;
+
+pub(super) unsafe fn msg_reset_scroll() {
+    unsafe { message::reovim_msg_reset_scroll(MESSAGE) }
+}
+unsafe fn do_dialog(
+    kind: i32,
+    title: *const u8,
+    text: *const u8,
+    buttons: *const u8,
+    default: i32,
+    field: *const u8,
+    ex_command: i32,
+) -> i32 {
+    unsafe {
+        message::reovim_do_dialog(
+            kind, title, text, buttons, default, field, ex_command, MESSAGE,
+        )
+    }
+}
+unsafe fn shorten_dir(text: *mut u8) {
+    unsafe { crate::paths::native_paths().shorten_dir(text, 0) }
+}
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     fn get_fileformat(buf: *mut c_void) -> i32;
-    pub(crate) fn os_get_username(out: *mut u8, len: usize) -> i32;
-    pub(crate) fn vim_tempname() -> *mut u8;
-    pub(crate) fn vim_rename(from: *const u8, to: *const u8) -> i32;
-    pub(crate) fn vim_deltempdir();
-    pub(crate) fn uv_uptime(uptime: *mut f64) -> i32;
-    pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    pub(super) fn modname(name: *const u8, extension: *const u8, prepend_dot: bool) -> *mut u8;
-    pub(super) fn read_eintr(fd: i32, buffer: *mut c_void, len: usize) -> isize;
-    pub(super) fn copy_option_part(
-        option: *mut *mut u8,
-        buf: *mut u8,
-        size: usize,
-        seps: *const u8,
-    ) -> usize;
-    pub(super) fn msg_reset_scroll();
     fn os_fileinfo_size(info: *const FileInfo) -> u64;
     fn os_fileinfo_inode(info: *const FileInfo) -> u64;
-    fn os_get_uname(uid: u32, out: *mut u8, len: usize) -> i32;
-    fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
 }
 pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
 pub(crate) use crate::cursor::retired::entry_coladvance as coladvance;
@@ -179,53 +212,13 @@ use crate::storage::buffer_retired::open_buffer;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     fn get_trans_bufname(buf: *mut c_void);
-    fn shorten_dir(text: *mut u8);
-    fn after_pathsep(base: *const u8, p: *const u8) -> i32;
-    fn expand_env(src: *const c_char, dst: *mut c_char, size: i32) -> usize;
-    fn apply_autocmds(
-        event: i32,
-        name: *mut u8,
-        name_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
     fn has_autocmd(event: i32, name: *mut u8, buffer: *mut c_void) -> bool;
-    fn home_replace_save(buf: *mut c_void, name: *const u8) -> *mut u8;
     fn flush_buffers(kind: i32);
-    fn os_mkdir_recurse(
-        dir: *const u8,
-        mode: i32,
-        failed: *mut *mut u8,
-        created: *mut *mut u8,
-    ) -> i32;
-    fn do_dialog(
-        kind: i32,
-        title: *const c_char,
-        message: *const u8,
-        buttons: *const c_char,
-        default: i32,
-        textfield: *const c_char,
-        ex_cmd: i32,
-    ) -> i32;
-    fn ui_has(extension: i32) -> bool;
     fn prompt_for_input(
         prompt: *const c_char,
         highlight: i32,
         one_key: bool,
         mouse: *mut bool,
-    ) -> i32;
-    pub(super) fn getout(exitval: i32);
-    fn buf_spname(buf: *mut c_void) -> *const u8;
-    fn setfname(buf: *mut c_void, full: *mut u8, short: *mut u8, message: bool) -> i32;
-    fn readfile(
-        name: *mut u8,
-        short: *mut u8,
-        from: i32,
-        skip: i32,
-        count: i32,
-        eap: *mut c_void,
-        flags: i32,
-        silent: bool,
     ) -> i32;
     fn set_fileformat(format: i32, flags: i32);
     fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
@@ -233,9 +226,6 @@ unsafe extern "C-unwind" {
 }
 
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-}
 const MESSAGE: *const MessageHost = &raw const reovim_message_core_host;
 unsafe fn iemsg(text: *const c_char) {
     unsafe { message::reovim_iemsg(text.cast(), MESSAGE) }
@@ -492,17 +482,11 @@ pub(super) unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
     }
 }
 pub(super) unsafe extern "C" fn after_separator(base: *const u8, p: *const u8) -> bool {
-    unsafe { after_pathsep(base, p) != 0 }
+    unsafe { after_pathsep(base, p) }
 }
 pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
     unsafe {
-        apply_autocmds(
-            EVENT_SWAPEXISTS,
-            name.cast_mut(),
-            ptr::null_mut(),
-            false,
-            ptr::null_mut(),
-        );
+        apply_autocmds(EVENT_SWAPEXISTS, name, ptr::null(), false, ptr::null_mut());
     }
 }
 pub(super) unsafe extern "C-unwind" fn recovery_start() {
@@ -558,7 +542,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_none() {
 }
 pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
     unsafe {
-        expand_env(source.cast(), dest.cast(), size as i32);
+        expand_env(source, dest, size as i32);
     }
 }
 
@@ -717,9 +701,9 @@ pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: 
     unsafe {
         do_dialog(
             VIM_WARNING,
-            c"VIM - ATTENTION".as_ptr(),
+            c"VIM - ATTENTION".as_ptr().cast(),
             message,
-            buttons.as_ptr(),
+            buttons.as_ptr().cast(),
             1,
             ptr::null(),
             0,
@@ -793,17 +777,14 @@ pub(super) unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
     unsafe {
         // CSTR_AS_OPTVAL(encoding)
         let size = core::ffi::CStr::from_ptr(encoding.cast()).count_bytes();
-        set_option_value_give_err(
-            OPT_FILEENCODING,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: NvimString {
-                    data: encoding.cast_mut(),
-                    size,
-                },
+        let value = OptVal {
+            kind: OPT_VAL_STRING,
+            data: NvimString {
+                data: encoding.cast_mut(),
+                size,
             },
-            OPT_LOCAL,
-        );
+        };
+        set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
     }
 }
 pub(super) unsafe extern "C" fn recovery_redraw() {
@@ -818,8 +799,8 @@ pub(super) unsafe extern "C-unwind" fn recovery_post(kind: i32, buffer: *mut c_v
             } else {
                 EVENT_BUFWINENTER
             },
-            ptr::null_mut(),
-            name,
+            ptr::null(),
+            name.cast_const(),
             false,
             buffer,
         );

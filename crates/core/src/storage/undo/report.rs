@@ -5,8 +5,7 @@ use crate::garray::{self, ArrayHost, GArray};
 /// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
 pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let clock = (*u.save).clock;
+        let clock = crate::ffi::libc_ext::time;
         if (clock)(ptr::null_mut()) - stamp >= 100 {
             let format = if (clock)(ptr::null_mut()) - stamp < 43200 {
                 c"%H:%M:%S"

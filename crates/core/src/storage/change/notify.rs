@@ -14,14 +14,6 @@ pub struct NotifyHost {
     pub error_silent: *const i32,
     pub assertion: *const bool,
     pub highlight_match: *mut bool,
-    pub readonly_event: unsafe extern "C-unwind" fn(*mut c_void),
-    pub start: unsafe extern "C" fn(),
-    pub warning: unsafe extern "C-unwind" fn(),
-    pub active: unsafe extern "C" fn() -> bool,
-    pub delay: unsafe extern "C" fn(u64, bool),
-    pub show_mode: unsafe extern "C" fn() -> i32,
-    pub external_messages: unsafe extern "C" fn() -> bool,
-    pub wait_return: unsafe extern "C-unwind" fn(i32),
 }
 /// # Safety
 /// Buffer stays live during readonly autocommands and Native message services.
@@ -41,25 +33,25 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(
             && *field::<i32>(buffer, lifecycle::B_P_RO) != 0
         {
             *field::<i32>(buffer, NOTIFYHOST_READONLY_LOCK) += 1;
-            (h.readonly_event)(buffer);
+            super::retired::readonly_event(buffer);
             *field::<i32>(buffer, NOTIFYHOST_READONLY_LOCK) -= 1;
             if *field::<i32>(buffer, lifecycle::B_P_RO) == 0 {
                 return;
             }
-            (h.start)();
+            super::retired::msg_start();
             if *h.message_row == *h.rows - 1 {
                 *h.message_column = column;
             }
-            (h.warning)();
+            super::retired::readonly_warning();
             super::retired::msg_clr_eos();
             super::retired::msg_end();
-            if *l.silent == 0 && !*h.silent_mode && (h.active)() {
-                (h.delay)(1002, true);
+            if *l.silent == 0 && !*h.silent_mode && super::retired::active() {
+                super::retired::msg_delay(1002, true);
             }
             *field::<bool>(buffer, super::super::undo::B_DID_WARN) = true;
             *h.redraw_command = false;
             if *h.message_row < *h.rows - 1 {
-                (h.show_mode)();
+                super::retired::showmode();
             }
         }
     }
@@ -83,10 +75,13 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(
                 let wait = *l.need_wait;
                 *l.need_wait = false;
                 lifecycle::reovim_storage_open_file(buffer, c.lifecycle);
-                if *l.need_wait && *h.error_silent == 0 && !*h.assertion && !(h.external_messages)()
+                if *l.need_wait
+                    && *h.error_silent == 0
+                    && !*h.assertion
+                    && !super::retired::external_messages()
                 {
-                    (h.delay)(2002, true);
-                    (h.wait_return)(1);
+                    super::retired::msg_delay(2002, true);
+                    super::retired::wait_return(1);
                     *h.message_scroll = scroll;
                 } else {
                     *l.need_wait = wait;
