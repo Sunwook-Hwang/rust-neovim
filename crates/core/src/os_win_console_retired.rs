@@ -11,10 +11,6 @@ use super::imp::{
 const MAXPATHL: usize = 4096;
 const UV_TTY_SUPPORTED: i32 = 0;
 
-unsafe extern "C" {
-    static mut NameBuff: [u8; MAXPATHL];
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_enable_ctrl_c() {
     unsafe { reovim_os_enable_ctrl_c() }
@@ -52,7 +48,12 @@ pub unsafe extern "C" fn os_icon_reset() {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_icon_init() {
-    unsafe { reovim_os_icon_init((&raw mut NameBuff).cast(), MAXPATHL) }
+    unsafe {
+        reovim_os_icon_init(
+            (&raw mut crate::startup::globals_retired::NameBuff).cast(),
+            MAXPATHL,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]

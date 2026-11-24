@@ -2,26 +2,11 @@
 //! `reovim_mark_host` table, and static callbacks now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
+use crate::startup::globals_retired as globals;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_value_host: ValueHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
     static reovim_cursor_host: crate::cursor::CursorHost;
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static mut curtab: *mut c_void;
-    static mut firstwin: *mut c_void;
-    static first_tabpage: *mut c_void;
-    static mut saved_cursor: Position;
-    static Columns: i32;
-    static mut NameBuff: [u8; 4096];
-    static mut IObuff: [u8; 1025];
-    static mut namedfm: [ExtendedMark; 36];
-    static global_busy: i32;
-    static mut listcmd_busy: bool;
-    static cmdmod: i32;
-    static jop_flags: u32;
 
     fn snprintf(buf: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
     fn msg(s: *const u8, hl_id: i32) -> bool;
@@ -86,7 +71,7 @@ unsafe extern "C" fn reovim_mark_error(n: i32) -> *const u8 {
 
 unsafe extern "C" fn reovim_mark_row(kind: i32, indicator: i32, distance: i32, p: *mut Position) {
     unsafe {
-        let buf = (&raw mut IObuff).cast::<u8>();
+        let buf = (&raw mut globals::IObuff).cast::<u8>();
         if kind == 0 {
             snprintf(
                 buf,
@@ -166,19 +151,19 @@ unsafe impl Sync for MarkHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_mark_host: MarkHost = MarkHost {
-    values: &raw const reovim_value_host,
-    mbyte: &raw const reovim_mbyte_host,
+    values: &raw const crate::value::typval_retired::reovim_value_host,
+    mbyte: &raw const crate::value::mbyte::retired::reovim_mbyte_host,
     cursor: &raw const reovim_cursor_host,
-    current_buf: &raw mut curbuf,
-    current_win: &raw mut curwin,
-    current_tab: &raw mut curtab,
-    global_marks: (&raw mut namedfm).cast(),
+    current_buf: (&raw mut globals::curbuf).cast(),
+    current_win: (&raw mut globals::curwin).cast(),
+    current_tab: (&raw mut globals::curtab).cast(),
+    global_marks: (&raw mut globals::namedfm).cast(),
     scratch_mark: &raw mut reovim_position_mark,
     move_copy: &raw mut reovim_move_mark,
-    global_busy: &raw const global_busy,
-    listcmd_busy: &raw mut listcmd_busy,
-    command_flags: &raw const cmdmod,
-    jump_flags: &raw const jop_flags,
+    global_busy: (&raw const globals::global_busy).cast(),
+    listcmd_busy: (&raw mut globals::listcmd_busy).cast(),
+    command_flags: (&raw const globals::cmdmod).cast(),
+    jump_flags: (&raw const globals::jop_flags).cast(),
     win_cursor: 136,
     win_pcmark: 4160,
     win_prevmark: 4172,
@@ -209,7 +194,7 @@ pub static reovim_mark_host: MarkHost = MarkHost {
     buf_changes: 1584,
     buf_changes_len: 5584,
     tab_firstwin: 40,
-    first_win: &raw mut firstwin,
+    first_win: (&raw mut globals::firstwin).cast(),
     tag_fnum: 20,
     tag_size: 64,
     time: crate::os_time::entry_os_time,
@@ -218,10 +203,10 @@ pub static reovim_mark_host: MarkHost = MarkHost {
     sentence: reovim_mark_sentence,
     name_cmp: crate::paths::retired::entry_path_fnamecmp,
     error: reovim_mark_error,
-    first_tab: &raw const first_tabpage,
-    saved_cursor: &raw mut saved_cursor,
-    columns: &raw const Columns,
-    name_buffer: (&raw mut NameBuff).cast(),
+    first_tab: (&raw const globals::first_tabpage).cast(),
+    saved_cursor: (&raw mut globals::saved_cursor).cast(),
+    columns: (&raw const globals::Columns).cast(),
+    name_buffer: (&raw mut globals::NameBuff).cast(),
     name_capacity: MAXPATHL,
     did_title: &raw mut reovim_mark_did_title,
     win_buffer: 8,

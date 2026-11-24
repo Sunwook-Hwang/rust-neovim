@@ -1,7 +1,7 @@
 //! Startup config discovery, in the order specified by :help initialization.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{commands, diagnostics, main_retired as host, params::StartupParams};
+use super::{commands, diagnostics, globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xmalloc},
     environment::stdpaths::{get_appname, stdpaths_user_conf_subpath},
@@ -102,11 +102,14 @@ unsafe fn load_user_config(lua: OwnedPath, vim: OwnedPath) -> Option<bool> {
             if os_path_exists(vim.0.cast()) {
                 host::startup_conflict(lua.0, vim.0);
             }
-            return Some(host::p_exrc != 0);
+            return Some(*(&raw const globals_retired::p_exrc).cast::<i32>() != 0);
         }
         drop(lua);
         if source(vim.0, true) {
-            return Some(host::p_exrc != 0 && !host::startup_same_vimrc(vim.0));
+            return Some(
+                *(&raw const globals_retired::p_exrc).cast::<i32>() != 0
+                    && !host::startup_same_vimrc(vim.0),
+            );
         }
         None
     }
@@ -114,9 +117,9 @@ unsafe fn load_user_config(lua: OwnedPath, vim: OwnedPath) -> Option<bool> {
 
 unsafe fn do_user_initialization() -> bool {
     unsafe {
-        let initial = host::p_exrc != 0;
+        let initial = *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
         if commands::execute_env(c"VIMINIT".as_ptr()) == 1 {
-            return host::p_exrc != 0;
+            return *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
         }
         let lua = OwnedPath(stdpaths_user_conf_subpath(c"init.lua".as_ptr().cast()).cast());
         let vim = OwnedPath(stdpaths_user_conf_subpath(c"init.vim".as_ptr().cast()).cast());
@@ -133,7 +136,7 @@ unsafe fn do_user_initialization() -> bool {
             return exrc;
         }
         if commands::execute_env(c"EXINIT".as_ptr()) == 1 {
-            host::p_exrc != 0
+            *(&raw const globals_retired::p_exrc).cast::<i32>() != 0
         } else {
             initial
         }
@@ -149,7 +152,7 @@ pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
             {
                 host::startup_unreadable(vimrc);
             }
-        } else if !host::silent_mode {
+        } else if !*(&raw const globals_retired::silent_mode).cast::<bool>() {
             do_system_initialization();
             if do_user_initialization() {
                 diagnostics::do_exrc_initialization();

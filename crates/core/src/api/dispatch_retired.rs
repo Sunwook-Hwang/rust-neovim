@@ -12,12 +12,21 @@
 
 use super::{
     dispatch::{Host, reovim_api_msgpack_rpc_get_handler_for},
-    helpers::{Hash, Host as HelpersHost, Key},
+    helpers::{
+        Hash, Host as HelpersHost, Key, entry_api_dict_to_keydict as api_dict_to_keydict,
+        entry_api_set_error as api_set_error, reovim_api_helpers_host,
+    },
 };
 use crate::{
     allocation::Arena,
+    command::ex_docmd_retired::expr_map_locked,
+    completion::ex_getln_retired::{
+        c_get_text_locked_msg as get_text_locked_msg, c_text_locked as text_locked,
+    },
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
     event::unpacker::Handler,
+    startup::globals_retired::e_textlock,
+    ui_client::retired::handle_ui_client_redraw,
 };
 use core::ffi::c_void;
 
@@ -41,35 +50,17 @@ fn nil_object() -> ApiObject {
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_api_helpers_host: HelpersHost;
     static textlock: i32;
-    static e_textlock: [u8; 0];
-    fn handle_ui_client_redraw(
-        channel_id: u64,
-        args: ApiArray,
-        arena: *mut Arena,
-        error: *mut ApiError,
-    ) -> ApiObject;
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn api_set_error(err: *mut ApiError, err_type: i32, format: *const u8, ...);
-    fn api_dict_to_keydict(
-        retval: *mut c_void,
-        field_hash: Hash,
-        dict: ApiDict,
-        err: *mut ApiError,
-    ) -> bool;
-    fn api_keydict_to_dict(
-        value: *mut c_void,
-        table: *mut Key,
-        size: usize,
-        arena: *mut Arena,
-    ) -> ApiDict;
-    fn text_locked() -> bool;
-    fn get_text_locked_msg() -> *const u8;
-    fn expr_map_locked() -> bool;
+#[inline(always)]
+unsafe fn api_keydict_to_dict(
+    value: *mut c_void,
+    table: *mut Key,
+    size: usize,
+    arena: *mut Arena,
+) -> ApiDict {
+    unsafe { super::helpers::entry_api_keydict_to_dict(value, table.cast_const(), size, arena) }
 }
 
 include!(concat!(env!("OUT_DIR"), "/api_keysets.rs"));

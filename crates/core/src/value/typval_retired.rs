@@ -9,28 +9,18 @@ use super::*;
 unsafe extern "C" {
     static reovim_array_host: ArrayHost;
     static reovim_expression_host: expression::ExpressionHost;
-    static reovim_evaluator_host: expression::evaluator::EvaluatorHost;
-    static reovim_user_function_host: expression::evaluator::userfunc::UserFunctionHost;
     static encode_bool_var_names: [*const u8; 2];
     static encode_special_var_names: [*const u8; 1];
-    static got_int: bool;
     static hash_removed: u8;
 
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    fn xfree(ptr: *mut c_void);
-    fn partial_unref(pt: *mut c_void);
     fn api_free_luaref(ref_id: i32);
     fn semsg(fmt: *const u8, ...) -> bool;
     fn vim_snprintf(str: *mut u8, str_m: usize, fmt: *const u8, ...) -> i32;
-    fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32;
     fn eexe_mod_op(tv1: *mut Value, tv2: *const Value, op: *const u8) -> i32;
-    fn fast_breakcheck();
     fn hash_add(ht: *mut HashTable, key: *mut u8) -> i32;
     fn hash_remove(ht: *mut HashTable, hi: *mut HashItem);
     fn hash_unlock(ht: *mut HashTable);
     fn hash_clear(ht: *mut HashTable);
-    fn string_convert(vcp: *const c_void, ptr: *mut u8, lenp: *mut usize) -> *mut u8;
     fn qsort(
         base: *mut c_void,
         nel: usize,
@@ -129,8 +119,25 @@ unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
     unsafe { expression::evaluator::userfunc::retired::entry_func_unref(s.cast_mut()) }
 }
 
+unsafe extern "C" fn reovim_value_xmalloc(size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xmalloc(size) }
+}
+
+unsafe extern "C" fn reovim_value_xcalloc(count: usize, size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xcalloc(count, size) }
+}
+
+unsafe extern "C" fn reovim_value_xfree(ptr: *mut c_void) {
+    unsafe { crate::allocation::xfree(ptr) }
+}
+
 unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
-    unsafe { partial_unref(p) }
+    unsafe {
+        expression::evaluator::reovim_partial_unref(
+            &raw const expression::evaluator::vars::retired::reovim_evaluator_host,
+            p.cast(),
+        )
+    }
 }
 
 unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
@@ -183,7 +190,7 @@ unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
 }
 
 unsafe extern "C" fn reovim_value_compare_string(ic: bool, a: *const u8, b: *const u8) -> i32 {
-    unsafe { mb_strcmp_ic(ic, a, b) }
+    unsafe { crate::value::mbyte::retired::mb_strcmp_ic(ic, a, b) }
 }
 
 unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
@@ -203,7 +210,7 @@ unsafe extern "C" fn reovim_value_convert(
     s: *const u8,
     len: *mut usize,
 ) -> *mut u8 {
-    unsafe { string_convert(conv, s.cast_mut(), len) }
+    unsafe { crate::value::mbyte::retired::string_convert(conv.cast(), s.cast_mut(), len) }
 }
 
 unsafe extern "C" fn reovim_value_check_arg(args: *mut Value, idx: i32, kind: i32) -> i32 {
@@ -237,9 +244,9 @@ unsafe impl Sync for ControlHost {}
 #[unsafe(no_mangle)]
 pub static reovim_value_host: ValueHost = ValueHost {
     array: &raw const reovim_array_host,
-    malloc: xmalloc,
-    calloc: xcalloc,
-    free: xfree,
+    malloc: reovim_value_xmalloc,
+    calloc: reovim_value_xcalloc,
+    free: reovim_value_xfree,
     clear: entry_tv_clear,
     func_ref: reovim_value_func_ref,
     func_unref: reovim_value_func_unref,
@@ -260,7 +267,7 @@ pub static reovim_value_host: ValueHost = ValueHost {
     compare_string: reovim_value_compare_string,
     lock: reovim_value_lock,
     mod_op: eexe_mod_op,
-    breakcheck: fast_breakcheck,
+    breakcheck: crate::input::os::retired::fast_breakcheck,
     hash_add: reovim_value_hash_add,
     hash_remove,
     hash_unlock,
@@ -275,7 +282,7 @@ pub static reovim_value_host: ValueHost = ValueHost {
     gc_list: &raw mut GC_FIRST_LIST,
     gc_dict: &raw mut GC_FIRST_DICT,
     in_free: &raw const tv_in_free_unref_items,
-    got_int: &raw const got_int,
+    got_int: (&raw const crate::startup::globals_retired::got_int).cast(),
     removed: &raw const hash_removed,
     equal_count: &raw mut reovim_value_equal_count,
     equal_limit: &raw mut tv_equal_recurse_limit,
@@ -295,8 +302,8 @@ pub static reovim_value_control_host: ControlHost = ControlHost {
         .as_ptr()
         .cast(),
     invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
-    evaluator: &raw const reovim_evaluator_host,
-    user: &raw const reovim_user_function_host,
+    evaluator: &raw const expression::evaluator::vars::retired::reovim_evaluator_host,
+    user: &raw const expression::evaluator::userfunc::retired::reovim_user_function_host,
     sort_info: &raw mut sortinfo,
     compare_fail: 999,
     sort_array: reovim_sort_array,

@@ -21,13 +21,10 @@ use crate::{
     decoration::{ApiArray as Array, ApiDict},
     event::{libuv_proc, rpc_channel as rpc},
     garray::ArrayHost,
-    maps::Map,
+    startup::globals_retired,
     value::{
-        Callback, Dict, Value, ValueHost,
-        expression::{
-            ExpressionHost,
-            evaluator::{CallbackReader as Reader, EvaluatorHost},
-        },
+        Callback, Dict, Value,
+        expression::{ExpressionHost, evaluator::CallbackReader as Reader},
     },
 };
 use core::{
@@ -39,24 +36,7 @@ use core::{
 unsafe extern "C" {
     static reovim_allocation_host: AllocationHost;
     static reovim_array_host: ArrayHost;
-    static reovim_value_host: ValueHost;
     static reovim_expression_host: ExpressionHost;
-    static reovim_evaluator_host: EvaluatorHost;
-    static reovim_rpc_channel_host: rpc::Host;
-    static mut channels: Map;
-    static mut on_print: Callback;
-    static mut main_loop: u8;
-    static exiting: bool;
-    static headless_mode: bool;
-    static embedded_mode: bool;
-    static ui_client_channel_id: u64;
-    static mut curbuf: *mut c_void;
-    static e_invchan: u8;
-    static e_invstream: u8;
-    static e_invstreamrpc: u8;
-    static e_invarg2: u8;
-    static e_jobspawn: u8;
-    static e_streamkey: u8;
     #[cfg(target_os = "macos")]
     static mut __stderrp: *mut c_void;
     #[cfg(target_os = "linux")]
@@ -65,7 +45,6 @@ unsafe extern "C" {
     fn freopen(path: *const c_char, mode: *const c_char, stream: *mut c_void) -> *mut c_void;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn dup2(oldfd: i32, newfd: i32) -> i32;
-    pub(super) fn os_write(fd: i32, buf: *const u8, size: usize, nonblock: bool) -> isize;
     fn uv_strerror(err: i32) -> *const u8;
     pub(super) fn pty_proc_close_master(ptyproc: *mut c_void);
     pub(super) fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
@@ -75,16 +54,7 @@ unsafe extern "C" {
     pub(crate) fn terminal_destroy(term: *mut *mut c_void);
     pub(crate) fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void;
     pub(crate) fn terminal_buf(term: *mut c_void) -> i32;
-    pub(super) fn api_free_luaref(luaref: i32);
     fn encode_tv2json(tv: *mut Value, opts: *mut c_void) -> *mut u8;
-    fn apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-    pub(super) fn ui_client_attach_to_restarted_server();
     fn semsg(fmt: *const u8, ...) -> bool;
     fn logmsg(
         level: i32,
@@ -161,15 +131,23 @@ pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8,
         match kind {
             0 => {
                 semsg(
-                    &raw const e_invarg2,
+                    (&raw const globals_retired::e_invarg2).cast(),
                     c"terminal/pty job cannot be detached".as_ptr(),
                 );
             }
             1 => {
-                semsg(&raw const e_jobspawn, uv_strerror(number as i32), name);
+                semsg(
+                    (&raw const globals_retired::e_jobspawn).cast(),
+                    uv_strerror(number as i32),
+                    name,
+                );
             }
             2 => {
-                semsg(&raw const e_streamkey, name, number);
+                semsg(
+                    (&raw const globals_retired::e_streamkey).cast(),
+                    name,
+                    number,
+                );
             }
             _ => std::process::abort(),
         }
@@ -215,7 +193,27 @@ pub(crate) unsafe extern "C" fn reovim_channel_autocmd(
     force: bool,
     buf: *mut c_void,
 ) -> bool {
-    unsafe { apply_autocmds(event, pattern.cast_mut(), fname.cast_mut(), force, buf) }
+    unsafe {
+        crate::autocmd::retired::apply_autocmds(
+            event,
+            pattern.cast_mut(),
+            fname.cast_mut(),
+            force,
+            buf,
+        )
+    }
+}
+
+pub(super) use crate::filesystem::descriptors::os_write;
+pub(super) use crate::ui_client::retired::ui_client_attach_to_restarted_server;
+
+pub(super) unsafe extern "C" fn api_free_luaref(luaref: i32) {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_free_ref(
+            luaref,
+            crate::host_tables::lua_runtime(),
+        )
+    }
 }
 
 // SAFETY: the host table is immutable and its pointers name process-lifetime objects.
@@ -225,29 +223,29 @@ unsafe impl Sync for Host {}
 pub static reovim_channel_host: Host = Host {
     allocation: &raw const reovim_allocation_host,
     array: &raw const reovim_array_host,
-    values: &raw const reovim_value_host,
+    values: &raw const crate::value::typval_retired::reovim_value_host,
     expression: &raw const reovim_expression_host,
-    evaluator: &raw const reovim_evaluator_host,
-    rpc: &raw const reovim_rpc_channel_host,
+    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
+    rpc: &raw const rpc::retired::reovim_rpc_channel_host,
     rstream: &raw const libuv_proc::retired::reovim_rstream_host,
     wstream: &raw const libuv_proc::retired::reovim_wstream_host,
     proc: &raw const libuv_proc::retired::reovim_proc_host,
     libuv: &raw const libuv_proc::retired::reovim_libuv_proc_host,
     socket: &raw const libuv_proc::retired::reovim_socket_host,
     server: &raw const libuv_proc::retired::reovim_server_host,
-    channels: &raw mut channels,
+    channels: (&raw mut globals_retired::channels).cast(),
     next_id: &raw mut NEXT_CHAN_ID,
     did_stdio: &raw mut DID_STDIO,
-    print_callback: &raw mut on_print,
-    loop_: (&raw mut main_loop).cast(),
-    events: (&raw mut main_loop)
+    print_callback: (&raw mut globals_retired::on_print).cast(),
+    loop_: (&raw mut globals_retired::main_loop).cast(),
+    events: (&raw mut globals_retired::main_loop)
         .wrapping_byte_add(LOOP_EVENTS_OFFSET)
         .cast(),
-    exiting: &raw const exiting,
-    headless: &raw const headless_mode,
-    embedded: &raw const embedded_mode,
-    ui_channel: &raw const ui_client_channel_id,
-    curbuf: &raw mut curbuf,
+    exiting: (&raw const globals_retired::exiting).cast(),
+    headless: (&raw const globals_retired::headless_mode).cast(),
+    embedded: (&raw const globals_retired::embedded_mode).cast(),
+    ui_channel: (&raw const globals_retired::ui_client_channel_id).cast(),
+    curbuf: (&raw mut globals_retired::curbuf).cast(),
     channel_size: 2008,
     id: 0,
     refs: 8,
@@ -281,9 +279,9 @@ pub static reovim_channel_host: Host = Host {
     buffer_channel: 10176,
     watcher_address: 0,
     errors: [
-        &raw const e_invchan,
-        &raw const e_invstream,
-        &raw const e_invstreamrpc,
+        (&raw const globals_retired::e_invchan).cast(),
+        (&raw const globals_retired::e_invstream).cast(),
+        (&raw const globals_retired::e_invstreamrpc).cast(),
         c"Can't send data to closed stream".as_ptr().cast(),
         c"Can't send raw data to rpc channel".as_ptr().cast(),
     ],

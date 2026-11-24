@@ -1,12 +1,14 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{main_retired as host, params::StartupParams};
+use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xstrdup},
     command::file_edit::do_ecmd,
     garray::GArray,
     input::{buffer::vgetc, os::os_breakcheck},
+    storage::memline::native::ml_recover,
+    ui::retired::ui_call_error_exit,
     value::window::{
         control::{only_one_window, win_enter},
         frame::direct::{
@@ -19,23 +21,6 @@ use core::ffi::{c_char, c_int};
 use core::ptr;
 
 unsafe extern "C" {
-    static mut firstwin: *mut u8;
-    static mut curwin: *mut u8;
-    static mut curbuf: *mut u8;
-    static mut curtab: *mut u8;
-    static mut autocmd_no_enter: i32;
-    static mut autocmd_no_leave: i32;
-    static mut got_int: bool;
-    static mut did_emsg: i32;
-    static mut swap_exists_did_quit: bool;
-    static mut swap_exists_action: i32;
-    static mut recoverymode: bool;
-    static mut msg_scroll: c_int;
-    static mut p_fdls: i64;
-    static mut p_shm: *mut c_char;
-    static mut arg_had_last: bool;
-    fn ml_recover(check_ext: bool);
-    fn ui_call_error_exit(status: i64);
     fn alist_name(entry: *mut u8) -> *mut c_char;
     fn snprintf(out: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
 }
@@ -50,14 +35,15 @@ unsafe fn rewind(tabs: bool) {
         if tabs {
             goto_tabpage(1);
         } else {
-            curwin = firstwin;
+            *(&raw mut globals_retired::curwin).cast::<*mut u8>() =
+                *(&raw const globals_retired::firstwin).cast::<*mut u8>();
         }
     }
 }
 unsafe fn interrupted() -> bool {
     unsafe {
         os_breakcheck();
-        if got_int {
+        if *(&raw const globals_retired::got_int).cast::<bool>() {
             vgetc();
             true
         } else {
@@ -67,8 +53,8 @@ unsafe fn interrupted() -> bool {
 }
 unsafe fn quit_if_last() {
     unsafe {
-        if got_int || only_one_window() {
-            did_emsg = 0;
+        if *(&raw const globals_retired::got_int).cast::<bool>() || only_one_window() {
+            *(&raw mut globals_retired::did_emsg).cast::<i32>() = 0;
             ui_call_error_exit(1);
             super::getout(1);
         }
@@ -77,7 +63,7 @@ unsafe fn quit_if_last() {
 
 pub(super) unsafe fn create_windows(params: *mut StartupParams) {
     unsafe {
-        let args = (&raw const host::global_alist).cast::<GArray>();
+        let args = (&raw const globals_retired::global_alist).cast::<GArray>();
         let p = &mut *params;
         match p.window_count {
             -1 => p.window_count = 1,
@@ -92,6 +78,7 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
                 p.window_count = make_tabpages(p.window_count);
                 host::startup_time_msg(c"making tab pages".as_ptr());
             } else {
+                let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
                 let next = *field::<*mut u8>(firstwin, host::WIN_W_NEXT);
                 if next.is_null() || *field::<bool>(next, host::WIN_W_FLOATING) {
                     p.window_count = make_windows(p.window_count, p.window_layout == 2);
@@ -103,48 +90,56 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
         } else {
             p.window_count = 1;
         }
-        if recoverymode {
-            msg_scroll = 1;
+        if *(&raw const globals_retired::recoverymode).cast::<bool>() {
+            *(&raw mut globals_retired::msg_scroll).cast::<c_int>() = 1;
             ml_recover(true);
+            let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
             if (*field::<*mut u8>(curbuf, host::BUF_ML_MFP)).is_null() {
                 super::getout(1);
             }
             do_modelines(0);
             return;
         }
-        autocmd_no_enter += 1;
-        autocmd_no_leave += 1;
+        *(&raw mut globals_retired::autocmd_no_enter).cast::<i32>() += 1;
+        *(&raw mut globals_retired::autocmd_no_leave).cast::<i32>() += 1;
         let tabs = p.window_layout == 3;
         let mut from_start = true;
         for _ in 0..1000 {
             if from_start {
                 rewind(tabs);
             } else if tabs {
+                let curtab = *(&raw const globals_retired::curtab).cast::<*mut u8>();
                 if (*field::<*mut u8>(curtab, host::TAB_TP_NEXT)).is_null() {
                     break;
                 }
                 goto_tabpage(0);
             } else {
+                let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
                 let next = *field::<*mut u8>(curwin, host::WIN_W_NEXT);
                 if next.is_null() {
                     break;
                 }
-                curwin = next;
+                *(&raw mut globals_retired::curwin).cast::<*mut u8>() = next;
             }
-            curbuf = *field(curwin, host::WIN_W_BUFFER);
+            let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+            let curbuf: *mut u8 = *field(curwin, host::WIN_W_BUFFER);
+            *(&raw mut globals_retired::curbuf).cast::<*mut u8>() = curbuf;
             from_start = (*field::<*mut u8>(curbuf, host::BUF_ML_MFP)).is_null();
             if from_start {
+                let p_fdls = *(&raw const globals_retired::p_fdls).cast::<i64>();
                 if p_fdls >= 0 {
                     *field::<i64>(curwin, host::WIN_W_P_FDL) = p_fdls;
                 }
-                swap_exists_action = 1;
+                *(&raw mut globals_retired::swap_exists_action).cast::<i32>() = 1;
                 set_buflisted(1);
                 open_buffer(false, ptr::null_mut(), 0);
-                if swap_exists_action == 2 {
+                if *(&raw const globals_retired::swap_exists_action).cast::<i32>() == 2 {
                     quit_if_last();
+                    let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+                    let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
                     setfname(curbuf.cast(), ptr::null_mut(), ptr::null_mut(), false);
                     *field::<i32>(curwin, host::WIN_W_ARG_IDX) = -1;
-                    swap_exists_action = 0;
+                    *(&raw mut globals_retired::swap_exists_action).cast::<i32>() = 0;
                 } else {
                     handle_swap_exists(ptr::null_mut());
                 }
@@ -154,27 +149,30 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
             }
         }
         rewind(tabs);
-        curbuf = *field(curwin, host::WIN_W_BUFFER);
-        autocmd_no_enter -= 1;
-        autocmd_no_leave -= 1;
+        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+        *(&raw mut globals_retired::curbuf).cast::<*mut u8>() = *field(curwin, host::WIN_W_BUFFER);
+        *(&raw mut globals_retired::autocmd_no_enter).cast::<i32>() -= 1;
+        *(&raw mut globals_retired::autocmd_no_leave).cast::<i32>() -= 1;
     }
 }
 
 pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
     unsafe {
-        let args = (&raw const host::global_alist).cast::<GArray>();
+        let args = (&raw const globals_retired::global_alist).cast::<GArray>();
         let p = &*params;
         let tabs = p.window_layout == 3;
         let mut advance = true;
         let mut saved: *mut c_char = ptr::null_mut();
-        autocmd_no_enter += 1;
-        autocmd_no_leave += 1;
+        *(&raw mut globals_retired::autocmd_no_enter).cast::<i32>() += 1;
+        *(&raw mut globals_retired::autocmd_no_leave).cast::<i32>() += 1;
+        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
         if *field::<i32>(curwin, host::WIN_W_ARG_IDX) == -1 {
             win_close(curwin.cast(), true, false);
             advance = false;
         }
         let mut arg = 1;
         for i in 1..p.window_count {
+            let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
             if *field::<i32>(curwin, host::WIN_W_ARG_IDX) == -1 {
                 arg += 1;
                 win_close(curwin.cast(), true, false);
@@ -183,11 +181,13 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
             }
             if advance {
                 if tabs {
+                    let curtab = *(&raw const globals_retired::curtab).cast::<*mut u8>();
                     if (*field::<*mut u8>(curtab, host::TAB_TP_NEXT)).is_null() {
                         break;
                     }
                     goto_tabpage(0);
                     if i == 1 {
+                        let p_shm = *(&raw const globals_retired::p_shm).cast::<*mut c_char>();
                         saved = xstrdup(p_shm.cast()).cast();
                         let mut shortmess = [0u8; 100];
                         snprintf(
@@ -207,11 +207,14 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                 }
             }
             advance = true;
+            let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+            let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
             if curbuf == *field::<*mut u8>(firstwin, host::WIN_W_BUFFER)
                 || (*field::<*mut u8>(curbuf, host::BUF_B_FFNAME)).is_null()
             {
+                let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
                 *field::<i32>(curwin, host::WIN_W_ARG_IDX) = arg;
-                swap_exists_did_quit = false;
+                *(&raw mut globals_retired::swap_exists_did_quit).cast::<bool>() = false;
                 let name = if arg < (*args).len {
                     alist_name((*args).data.add(arg as usize * host::AENTRY_SIZE))
                 } else {
@@ -226,13 +229,14 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                     1,
                     curwin.cast(),
                 );
-                if swap_exists_did_quit {
+                if *(&raw const globals_retired::swap_exists_did_quit).cast::<bool>() {
                     quit_if_last();
+                    let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
                     win_close(curwin.cast(), true, false);
                     advance = false;
                 }
                 if arg == (*args).len - 1 {
-                    arg_had_last = true;
+                    *(&raw mut globals_retired::arg_had_last).cast::<bool>() = true;
                 }
                 arg += 1;
             }
@@ -247,7 +251,8 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
         if tabs {
             goto_tabpage(1);
         }
-        autocmd_no_enter -= 1;
+        *(&raw mut globals_retired::autocmd_no_enter).cast::<i32>() -= 1;
+        let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
         let mut win = firstwin;
         while *field::<i32>(win, host::WIN_W_P_PVW) != 0 {
             win = *field(win, host::WIN_W_NEXT);
@@ -257,9 +262,10 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
             }
         }
         win_enter(win.cast(), false);
-        autocmd_no_leave -= 1;
+        *(&raw mut globals_retired::autocmd_no_leave).cast::<i32>() -= 1;
         host::startup_time_msg(c"editing files in windows".as_ptr());
         if p.window_count > 1 && !tabs {
+            let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
             win_equal(curwin.cast(), false, i32::from(b'b'));
         }
     }

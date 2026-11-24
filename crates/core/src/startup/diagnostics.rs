@@ -1,11 +1,12 @@
 //! Startup help, diagnostics, and the Lua local-config entry point.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::main_retired as host;
+use super::{globals_retired, main_retired as host};
 use crate::{
     lua::converter::executor::{nlua_init, nlua_pcall},
     os_signal::signal_stop,
     paths::path_tail,
+    version::retired::list_version,
 };
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
@@ -15,7 +16,6 @@ unsafe extern "C" {
 }
 
 unsafe extern "C-unwind" {
-    fn list_version();
     fn lua_getfield(state: *mut c_void, index: i32, key: *const u8);
     fn lua_pushstring(state: *mut c_void, value: *const u8);
     fn lua_tolstring(state: *mut c_void, index: i32, length: *mut usize) -> *const u8;
@@ -47,10 +47,10 @@ pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *co
 pub(super) unsafe fn version() {
     unsafe {
         nlua_init(ptr::null_mut(), 0, -1);
-        host::info_message = true;
+        *(&raw mut globals_retired::info_message).cast::<bool>() = true;
         list_version();
         crate::message::msg_putchar(i32::from(b'\n'));
-        host::msg_didout = false;
+        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
     }
 }
 

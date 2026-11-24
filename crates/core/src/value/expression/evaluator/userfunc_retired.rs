@@ -4,107 +4,32 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 use crate::hashtab::HashHost;
+use crate::startup::globals_retired;
+use crate::value::expression::evaluator::EvalArg;
 use crate::value::expression::evaluator::FuncExec;
 use crate::value::expression::evaluator::parser::ScriptContext;
-use crate::value::expression::evaluator::{EvalArg, EvaluatorHost};
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_value_host: ValueHost;
     static reovim_hash_host: HashHost;
-    static reovim_evaluator_host: EvaluatorHost;
     static reovim_gc_host: gc::GcHost;
-    static reovim_text_host: crate::value::expression::text::TextHost;
     static reovim_lvalue_host: lvalue::LValueHost;
-    static mut want_garbage_collect: bool;
-    static mut debug_backtrace_level: i32;
-    static did_emsg: i32;
-    static mut current_sctx: ScriptContext;
-    static debug_tick: i32;
-    static do_profiling: i32;
-    static mut IObuff: [u8; 1025];
-    static did_throw: bool;
-    static mut emsg_severe: bool;
-    static KeyTyped: bool;
-    static mut need_wait_return: bool;
-    static mut msg_scroll: i32;
-    static mut lines_left: i32;
-    static Rows: i32;
-    static p_verbose: i64;
     static script_items: GArray;
-    static mut eval_lavars_used: *mut bool;
-    static p_mfd: i64;
-    static mut ex_nesting_level: i32;
-    static mut RedrawingDisabled: i32;
-    static trylevel: i32;
-    static mut no_wait_return: i32;
-    static mut cmdline_row: i32;
-    static msg_row: i32;
     static exestack: GArray;
 
-    pub(super) fn aborted_in_try() -> bool;
-    pub(super) fn api_free_luaref(ref_id: i32);
     fn internal_error(where_str: *const u8);
-    fn abort() -> !;
-    pub(super) fn exception_state_save(state: *mut ExceptionState);
-    pub(super) fn exception_state_clear();
-    pub(super) fn exception_state_restore(state: *mut ExceptionState);
-    pub(super) fn typval_exec_lua_callable(
-        lua_ref: i32,
-        argc: i32,
-        argv: *mut Value,
-        rettv: *mut Value,
-    ) -> i32;
-    pub(super) fn nlua_typval_call(
-        str_arg: *const u8,
-        len: usize,
-        args: *mut Value,
-        argcount: i32,
-        ret_tv: *mut Value,
-    );
-    fn apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-    pub(super) fn update_force_abort();
     fn dbg_find_breakpoint(file: bool, fname: *mut u8, after: i32) -> i32;
     fn has_profiling(file: bool, fname: *mut u8, fp: *mut bool) -> bool;
-    pub(super) fn report_make_pending(pending: i32, value: *mut c_void);
-    pub(super) fn getcmdline(firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8;
     pub(super) fn get_sourced_lnum(
         fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
         cookie: *mut c_void,
     ) -> i32;
-    pub(super) fn ui_ext_cmdline_block_append(indent: usize, line: *const u8);
     pub(super) fn last_set_msg(script_ctx: ScriptContext);
-    pub(super) fn prof_def_func() -> bool;
-    pub(super) fn ins_compl_active() -> bool;
-    pub(super) fn saveRedobuff(save_redo: *mut SavedRedo);
-    pub(super) fn restoreRedobuff(save_redo: *mut SavedRedo);
     pub(super) fn estack_push_ufunc(ufunc: *mut Function, lnum: i32);
-    pub(super) fn estack_pop();
     pub(super) fn verbose_enter_scroll();
     pub(super) fn verbose_leave_scroll();
     fn smsg(hl_id: i32, fmt: *const u8, ...) -> bool;
-    pub(super) fn vim_strsize(s: *const u8) -> i32;
     pub(super) fn trunc_string(s: *const u8, buf: *mut u8, room_in: i32, buflen: i32);
-    pub(super) fn profile_start() -> u64;
-    pub(super) fn profile_end(tm: u64) -> u64;
-    pub(super) fn profile_sub_wait(tm: u64, tma: u64) -> u64;
-    pub(super) fn script_prof_save(tm: *mut u64);
-    pub(super) fn script_prof_restore(tm: *const u64);
-    fn do_cmdline(
-        cmdline: *mut u8,
-        fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32;
-    fn ui_has(ext: i32) -> bool;
-    fn ui_ext_cmdline_block_leave();
-    fn nlua_set_sctx(current: *mut ScriptContext);
 }
 
 #[allow(clashing_extern_declarations)]
@@ -164,12 +89,20 @@ unsafe extern "C" fn reovim_user_testing() -> bool {
 pub(super) unsafe extern "C" fn reovim_userfunc_fatal_unref() {
     unsafe {
         internal_error(c"func_unref()".as_ptr().cast());
-        abort();
+        std::process::abort();
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool {
-    unsafe { apply_autocmds(EVENT_FUNCUNDEFINED, name, name, true, ptr::null_mut()) }
+    unsafe {
+        crate::autocmd::retired::apply_autocmds(
+            EVENT_FUNCUNDEFINED,
+            name,
+            name,
+            true,
+            ptr::null_mut(),
+        )
+    }
 }
 
 #[inline]
@@ -208,11 +141,20 @@ pub(super) unsafe extern "C" fn reovim_userfunc_profile_match(name: *mut u8) -> 
     unsafe { has_profiling(false, name, ptr::null_mut()) }
 }
 
+unsafe extern "C-unwind" fn reovim_userfunc_get_func_line_unwind(
+    c: i32,
+    cookie: *mut c_void,
+    indent: i32,
+    do_concat: bool,
+) -> *mut u8 {
+    unsafe { entry_get_func_line(c, cookie, indent, do_concat) }
+}
+
 pub(super) unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
     unsafe {
-        do_cmdline(
+        crate::command::ex_docmd_retired::do_cmdline(
             ptr::null_mut(),
-            entry_get_func_line,
+            Some(reovim_userfunc_get_func_line_unwind),
             fc.cast(),
             DOCMD_FUNC_FLAGS,
         );
@@ -248,11 +190,108 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
 }
 
 unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
-    unsafe { ui_has(UI_CMDLINE) }
+    unsafe { crate::ui::retired::ui_has(UI_CMDLINE) }
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_completion_context(context: *mut c_void) -> i32 {
     unsafe { *context.cast::<u8>().add(8).cast::<i32>() }
+}
+
+pub(super) use crate::completion::ex_getln_retired::{
+    c_getcmdline as getcmdline, c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append,
+};
+pub(super) use crate::input::complete::retired::ins_compl_active;
+pub(super) use crate::profile_retired::{
+    prof_def_func, profile_end, profile_start, profile_sub_wait, script_prof_restore,
+    script_prof_save,
+};
+pub(super) use crate::runtime::reovim_estack_pop as estack_pop;
+pub(super) use crate::text::vim_strsize;
+
+pub(super) unsafe extern "C" fn saveRedobuff(save_redo: *mut SavedRedo) {
+    unsafe { crate::input::buffer::retired::saveRedobuff(save_redo.cast()) }
+}
+
+pub(super) unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
+    unsafe { crate::input::buffer::retired::restoreRedobuff(save_redo.cast()) }
+}
+
+unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_set_sctx(
+            current,
+            crate::host_tables::lua_runtime(),
+        )
+    }
+}
+
+pub(super) unsafe extern "C" fn aborted_in_try() -> bool {
+    unsafe { crate::ex_eval::retired::c_aborted_in_try() }
+}
+
+pub(super) unsafe extern "C" fn api_free_luaref(ref_id: i32) {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_free_ref(
+            ref_id,
+            crate::host_tables::lua_runtime(),
+        )
+    }
+}
+
+pub(super) unsafe extern "C" fn exception_state_save(state: *mut ExceptionState) {
+    unsafe { crate::ex_eval::retired::c_exception_state_save(state.cast()) }
+}
+
+pub(super) unsafe extern "C" fn exception_state_clear() {
+    unsafe { crate::ex_eval::retired::c_exception_state_clear() }
+}
+
+pub(super) unsafe extern "C" fn exception_state_restore(state: *mut ExceptionState) {
+    unsafe { crate::ex_eval::retired::c_exception_state_restore(state.cast()) }
+}
+
+pub(super) unsafe extern "C" fn typval_exec_lua_callable(
+    lua_ref: i32,
+    argc: i32,
+    argv: *mut Value,
+    rettv: *mut Value,
+) -> i32 {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_typval_callable(
+            lua_ref,
+            argc,
+            argv,
+            rettv,
+            crate::host_tables::lua_runtime(),
+        )
+    }
+}
+
+pub(super) unsafe extern "C" fn nlua_typval_call(
+    str_arg: *const u8,
+    len: usize,
+    args: *mut Value,
+    argcount: i32,
+    ret_tv: *mut Value,
+) {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_typval_call(
+            str_arg,
+            len,
+            args,
+            argcount,
+            ret_tv,
+            crate::host_tables::lua_runtime(),
+        )
+    }
+}
+
+pub(super) unsafe extern "C" fn update_force_abort() {
+    unsafe { crate::ex_eval::retired::c_update_force_abort() }
+}
+
+pub(super) unsafe extern "C" fn report_make_pending(pending: i32, value: *mut c_void) {
+    unsafe { crate::ex_eval::retired::c_report_make_pending(pending, value) }
 }
 
 #[repr(C)]
@@ -277,61 +316,61 @@ pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
 
 static reovim_user_runtime: UserRuntime = UserRuntime {
     depth: &raw mut reovim_userfunc_depth,
-    max_depth: &raw const p_mfd,
-    nesting: &raw mut ex_nesting_level,
-    redraw_disabled: &raw mut RedrawingDisabled,
-    try_level: &raw const trylevel,
-    no_wait: &raw mut no_wait_return,
+    max_depth: (&raw const globals_retired::p_mfd).cast(),
+    nesting: (&raw mut globals_retired::ex_nesting_level).cast(),
+    redraw_disabled: (&raw mut globals_retired::RedrawingDisabled).cast(),
+    try_level: (&raw const globals_retired::trylevel).cast(),
+    no_wait: (&raw mut globals_retired::no_wait_return).cast(),
 };
 
 static reovim_user_definition_host: DefinitionHost = DefinitionHost {
     command_ui: reovim_userfunc_command_ui,
-    block_leave: ui_ext_cmdline_block_leave,
-    command_row: &raw mut cmdline_row,
-    message_row: &raw const msg_row,
+    block_leave: crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave,
+    command_row: (&raw mut globals_retired::cmdline_row).cast(),
+    message_row: (&raw const globals_retired::msg_row).cast(),
     number: &raw mut reovim_userfunc_number,
     path_compare: crate::paths::retired::entry_path_fnamecmp,
-    lua_context: nlua_set_sctx,
+    lua_context: reovim_userfunc_lua_context,
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
-    values: &raw const reovim_value_host,
+    values: &raw const crate::value::typval_retired::reovim_value_host,
     hash: &raw const reovim_hash_host,
     table: &raw mut func_hashtab,
     current: &raw mut current_funccal,
     previous: &raw mut previous_funccal,
     stack: &raw mut funccal_stack,
     made_copy: &raw mut reovim_funccal_made_copy,
-    want_gc: &raw mut want_garbage_collect,
-    backtrace: &raw mut debug_backtrace_level,
-    did_emsg: &raw const did_emsg,
-    evaluator: &raw const reovim_evaluator_host,
+    want_gc: (&raw mut globals_retired::want_garbage_collect).cast(),
+    backtrace: (&raw mut globals_retired::debug_backtrace_level).cast(),
+    did_emsg: (&raw const globals_retired::did_emsg).cast(),
+    evaluator: &raw const super::super::vars::retired::reovim_evaluator_host,
     no_free_count: DO_NOT_FREE_CNT,
     lua_noref: LUA_NOREF,
     funcargs: &raw mut funcargs,
     gc: &raw const reovim_gc_host,
     lambda_counter: &raw mut reovim_lambda_counter,
     lambda_buffer: (&raw mut lambda_name).cast(),
-    script_context: &raw const current_sctx,
+    script_context: (&raw const globals_retired::current_sctx).cast(),
     modified_error: c"E454: Function list was modified".as_ptr().cast(),
-    debug_tick: &raw const debug_tick,
-    profiling: &raw const do_profiling,
-    script_id: (&raw const current_sctx).cast(),
-    io_buffer: (&raw mut IObuff).cast(),
+    debug_tick: (&raw const globals_retired::debug_tick).cast(),
+    profiling: (&raw const globals_retired::do_profiling).cast(),
+    script_id: (&raw const globals_retired::current_sctx).cast(),
+    io_buffer: (&raw mut globals_retired::IObuff).cast(),
     io_capacity: IOSIZE,
     defer_command: CMD_DEFER,
-    thrown: &raw const did_throw,
-    severe: &raw mut emsg_severe,
-    key_typed: &raw const KeyTyped,
-    wait_return: &raw mut need_wait_return,
-    message_scroll: &raw mut msg_scroll,
-    lines_left: &raw mut lines_left,
-    rows: &raw const Rows,
-    verbose: &raw const p_verbose,
+    thrown: (&raw const globals_retired::did_throw).cast(),
+    severe: (&raw mut globals_retired::emsg_severe).cast(),
+    key_typed: (&raw const globals_retired::KeyTyped).cast(),
+    wait_return: (&raw mut globals_retired::need_wait_return).cast(),
+    message_scroll: (&raw mut globals_retired::msg_scroll).cast(),
+    lines_left: (&raw mut globals_retired::lines_left).cast(),
+    rows: (&raw const globals_retired::Rows).cast(),
+    verbose: (&raw const globals_retired::p_verbose).cast(),
     script_count: (&raw const script_items).cast(),
-    local_usage: &raw mut eval_lavars_used,
-    text: &raw const reovim_text_host,
+    local_usage: &raw mut super::super::retired::eval_lavars_used,
+    text: &raw const crate::value::expression::text::retired::reovim_text_host,
     runtime: &raw const reovim_user_runtime,
     definition: &raw const reovim_user_definition_host,
     completion: &raw mut reovim_user_completion,
@@ -358,7 +397,7 @@ macro_rules! ev_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $target(&raw const reovim_evaluator_host $(, $arg)*) }
+            unsafe { $target(&raw const super::super::vars::retired::reovim_evaluator_host $(, $arg)*) }
         }
     };
 }

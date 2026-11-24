@@ -2,7 +2,8 @@
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 use super::{
-    diagnostics, edit_stdin_params, get_number_arg, main_retired as host, params::StartupParams,
+    diagnostics, edit_stdin_params, get_number_arg, globals_retired, main_retired as host,
+    params::StartupParams,
 };
 use crate::{
     allocation::{xfree, xmalloc},
@@ -43,7 +44,8 @@ unsafe fn fail(kind: Error, opt: Str) -> ! {
 
 unsafe fn default_shada() {
     unsafe {
-        if host::p_shadafile.is_null() || *host::p_shadafile == 0 {
+        let p_shadafile = *(&raw const globals_retired::p_shadafile).cast::<*mut c_char>();
+        if p_shadafile.is_null() || *p_shadafile == 0 {
             host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
         }
     }
@@ -126,8 +128,8 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                     let mut operand = false;
                     match letter {
                         0 => {
-                            if host::exmode_active {
-                                host::silent_mode = true;
+                            if *(&raw const globals_retired::exmode_active).cast::<bool>() {
+                                *(&raw mut globals_retired::silent_mode).cast::<bool>() = true;
                                 p.no_swap_file = 1;
                             } else {
                                 if p.edit_type > EDIT_STDIN {
@@ -155,9 +157,9 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                                 host::scan_api_info();
                                 host::os_exit(0);
                             } else if exact(c"headless") {
-                                host::headless_mode = true;
+                                *(&raw mut globals_retired::headless_mode).cast::<bool>() = true;
                             } else if exact(c"embed") {
-                                host::embedded_mode = true;
+                                *(&raw mut globals_retired::embedded_mode).cast::<bool>() = true;
                             } else if let Some(name) =
                                 [c"listen", c"server", c"cmd", c"startuptime"]
                                     .into_iter()
@@ -170,14 +172,15 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             } else if prefix(c"remote") {
                                 p.remote = index as i32;
                             } else if prefix(c"noplugin") {
-                                host::p_lpl = 0;
+                                *(&raw mut globals_retired::p_lpl).cast::<c_int>() = 0;
                             } else if prefix(c"clean") {
                                 p.use_vimrc = NONE;
                                 p.clean = true;
                                 host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
                             } else if prefix(c"luamod-de") {
                                 // The native option accepts a nine-byte prefix of "luamod-dev".
-                                host::nlua_disable_preload = true;
+                                *(&raw mut globals_retired::nlua_disable_preload).cast::<bool>() =
+                                    true;
                             } else if *long == 0 {
                                 literal = true;
                             } else {
@@ -192,7 +195,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         b'D' => p.use_debug_break_level = 9999,
                         b'd' => p.diff_mode = 1,
                         b'e' | b'E' => {
-                            host::exmode_active = true;
+                            *(&raw mut globals_retired::exmode_active).cast::<bool>() = true;
                             if letter == b'E' {
                                 p.input_istext = true;
                             }
@@ -210,7 +213,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             if letter == b'M' {
                                 host::reset_modifiable();
                             }
-                            host::p_write = 0;
+                            *(&raw mut globals_retired::p_write).cast::<c_int>() = 0;
                         }
                         b'n' => p.no_swap_file = 1,
                         b'p' | b'o' | b'O' => {
@@ -237,13 +240,15 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             operand = letter == b't' || index + 1 < args.len();
                         }
                         b'R' => {
-                            host::readonlymode = true;
+                            *(&raw mut globals_retired::readonlymode).cast::<bool>() = true;
                             host::scan_buffer_readonly();
-                            host::p_uc = 10000;
+                            *(&raw mut globals_retired::p_uc).cast::<i64>() = 10000;
                         }
-                        b'r' | b'L' => host::recoverymode = true,
-                        b's' if host::exmode_active => {
-                            host::silent_mode = true;
+                        b'r' | b'L' => {
+                            *(&raw mut globals_retired::recoverymode).cast::<bool>() = true;
+                        }
+                        b's' if *(&raw const globals_retired::exmode_active).cast::<bool>() => {
+                            *(&raw mut globals_retired::silent_mode).cast::<bool>() = true;
                             p.no_swap_file = 1;
                             default_shada();
                         }
@@ -252,7 +257,8 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             host::os_exit(0);
                         }
                         b'V' => {
-                            host::p_verbose = i64::from(number(arg, &mut cursor, 10));
+                            *(&raw mut globals_retired::p_verbose).cast::<i64>() =
+                                i64::from(number(arg, &mut cursor, 10));
                             if cursor < bytes.len() {
                                 host::scan_set_string(host::K_OPT_VERBOSEFILE, arg.add(cursor));
                             }
@@ -309,9 +315,9 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             b't' => p.tagname = value,
                             b'i' => host::scan_set_string(host::K_OPT_SHADAFILE, value),
                             b'l' => {
-                                host::headless_mode = true;
-                                host::silent_mode = true;
-                                host::p_verbose = 1;
+                                *(&raw mut globals_retired::headless_mode).cast::<bool>() = true;
+                                *(&raw mut globals_retired::silent_mode).cast::<bool>() = true;
+                                *(&raw mut globals_retired::p_verbose).cast::<i64>() = 1;
                                 p.no_swap_file = 1;
                                 if p.use_vimrc.is_null() {
                                     p.use_vimrc = NONE;
@@ -351,7 +357,9 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
             }
             index += 1;
         }
-        if host::embedded_mode && (host::silent_mode || !p.luaf.is_null()) {
+        if *(&raw const globals_retired::embedded_mode).cast::<bool>()
+            && (*(&raw const globals_retired::silent_mode).cast::<bool>() || !p.luaf.is_null())
+        {
             fail(Error::EmbedConflict, ptr::null());
         }
         if p.n_commands > 0 {

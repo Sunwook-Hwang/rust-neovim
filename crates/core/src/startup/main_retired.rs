@@ -9,11 +9,12 @@
 
 #[cfg(all(feature = "nvim-main", not(test)))]
 use super::entry;
-use super::{diagnostics, early, params::StartupParams};
+use super::{diagnostics, early, globals_retired, params::StartupParams};
 use crate::event::lifecycle::{
     leave::{reovim_getout, reovim_preserve_exit},
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
+use crate::value::expression::evaluator::CallbackReader;
 use core::ffi::{c_char, c_int, c_void};
 #[cfg(all(feature = "nvim-main", not(test)))]
 use core::mem::MaybeUninit;
@@ -137,15 +138,13 @@ struct OptVal {
     data: OptValData,
 }
 
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct CallbackReader([u8; 64]);
+const _: () = assert!(core::mem::size_of::<CallbackReader>() == 64);
 
-const fn callback_reader_init() -> CallbackReader {
+unsafe fn callback_reader_init() -> CallbackReader {
     // CALLBACK_READER_INIT has buffer = GA_EMPTY_INIT_VALUE (ga_itemsize = 1 at offset 36).
     let mut bytes = [0u8; 64];
     bytes[36] = 1;
-    CallbackReader(bytes)
+    unsafe { core::mem::transmute(bytes) }
 }
 
 #[cfg(target_os = "macos")]
@@ -184,49 +183,34 @@ pub(super) unsafe fn c_stderr() -> *mut c_void {
     }
 }
 
-unsafe extern "C" {
-    static mut main_loop: [u8; 1928];
-    static mut resize_events: *mut c_void;
-    static mut time_fd: *mut c_void;
-    pub(super) static mut global_alist: [u8; 32];
-    pub(super) static mut current_sctx: [u8; 32];
-    static mut curwin: *mut u8;
-    static mut firstwin: *mut u8;
-    static mut curbuf: *mut u8;
-    static mut curtab: *mut c_void;
-    pub(super) static mut msg_scroll: c_int;
-    pub(super) static mut exmode_active: bool;
-    pub(super) static mut headless_mode: bool;
-    pub(super) static mut embedded_mode: bool;
-    pub(super) static mut silent_mode: bool;
-    pub(super) static mut nlua_disable_preload: bool;
-    pub(super) static mut readonlymode: bool;
-    pub(super) static mut recoverymode: bool;
-    pub(super) static mut stdin_isatty: bool;
-    pub(super) static mut stdout_isatty: bool;
-    pub(super) static mut stderr_isatty: bool;
-    pub(super) static mut stdin_fd: c_int;
-    static mut ui_client_channel_id: u64;
-    pub(super) static mut p_exrc: c_int;
-    pub(super) static mut p_lpl: c_int;
-    pub(super) static mut p_write: c_int;
-    pub(super) static mut p_verbose: i64;
-    pub(super) static mut p_uc: i64;
-    pub(super) static mut p_shadafile: *mut c_char;
-    static mut p_shada: *const c_char;
-    static mut p_titleold: *const c_char;
-    static mut p_ch: i64;
-    static mut Rows: c_int;
-    static mut cmdline_row: c_int;
-    static mut msg_row: c_int;
-    static mut scriptout: *mut c_void;
-    static mut cb_flags: u32;
-    pub(super) static mut info_message: bool;
-    pub(super) static mut msg_didout: bool;
-    pub(super) static mut IObuff: [c_char; IOSIZE];
-    pub(super) static mut NameBuff: [c_char; MAXPATHL];
+pub(super) use crate::diff::retired::diffopt_horizontal;
+pub(super) use crate::input::os::retired::os_isatty;
 
-    fn exit(code: c_int) -> !;
+pub(super) unsafe fn time_init(fname: *const c_char, proc_name: *const c_char) {
+    unsafe { crate::profile_retired::time_init(fname.cast(), proc_name.cast()) }
+}
+
+pub(super) unsafe fn time_start(mesg: *const c_char) {
+    unsafe { crate::profile_retired::time_start(mesg.cast()) }
+}
+
+pub(super) unsafe fn path_tail(fname: *const c_char) -> *mut c_char {
+    unsafe { crate::paths::retired::entry_path_tail(fname.cast()).cast() }
+}
+
+pub(super) unsafe fn concat_fnames(
+    fname1: *const c_char,
+    fname2: *const c_char,
+    sep: bool,
+) -> *mut c_char {
+    unsafe { crate::paths::retired::entry_concat_fnames(fname1.cast(), fname2.cast(), sep).cast() }
+}
+
+pub(super) unsafe fn path_fix_case(name: *mut c_char) {
+    unsafe { crate::paths::retired::entry_path_fix_case(name.cast()) }
+}
+
+unsafe extern "C" {
     fn fputs(s: *const c_char, stream: *mut c_void) -> c_int;
     fn fprintf(stream: *mut c_void, fmt: *const c_char, ...) -> c_int;
     fn setbuf(stream: *mut c_void, buf: *mut c_char);
@@ -234,72 +218,22 @@ unsafe extern "C" {
     fn strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     fn tcdrain(fd: c_int) -> c_int;
 
-    fn time_msg(mesg: *const c_char, start: *const c_void);
-    pub(super) fn time_init(fname: *const c_char, proc_name: *const c_char);
-    pub(super) fn time_start(mesg: *const c_char);
     fn normal_enter(cmdwin: bool, noexmode: bool);
 
-    fn stdpaths_get_xdg_var(which: c_int) -> *mut c_char;
     fn semsg(fmt: *const c_char, ...) -> bool;
-    fn path_full_compare(
-        s1: *mut c_char,
-        s2: *mut c_char,
-        checkname: bool,
-        expandenv: bool,
-    ) -> c_int;
     fn set_option_direct(opt_idx: c_int, value: OptVal, opt_flags: c_int, set_sid: c_int);
     fn set_option_value_give_err(opt_idx: c_int, value: OptVal, opt_flags: c_int);
     fn set_options_bin(oldval: c_int, newval: c_int, opt_flags: c_int);
     pub(super) fn reset_modifiable();
-    fn api_metadata_raw() -> NvimString;
-    fn os_write(fd: c_int, buf: *const c_char, size: usize, non_blocking: bool) -> isize;
     fn uv_strerror(err: c_int) -> *const c_char;
     fn vim_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-    fn ga_grow(gap: *mut c_void, n: c_int);
     fn alist_name(entry: *mut u8) -> *mut c_char;
     fn alist_add(al: *mut c_void, fname: *mut c_char, set_fnum: c_int);
-    pub(super) fn os_isatty(fd: c_int) -> bool;
-    fn os_fopen(path: *const c_char, flags: *const c_char) -> *mut c_void;
-    pub(super) fn path_tail(fname: *const c_char) -> *mut c_char;
-    pub(super) fn concat_fnames(
-        fname1: *const c_char,
-        fname2: *const c_char,
-        sep: bool,
-    ) -> *mut c_char;
-    pub(super) fn path_fix_case(name: *mut c_char);
-    pub(super) fn diffopt_horizontal() -> bool;
-    fn channel_connect(
-        tcp: bool,
-        address: *const c_char,
-        rpc: bool,
-        on_output: CallbackReader,
-        timeout: c_int,
-        error: *mut *const c_char,
-    ) -> u64;
-    fn channel_from_stdio(rpc: bool, on_output: CallbackReader, error: *mut *const c_char) -> u64;
     pub(super) fn get_global_lstate() -> *mut c_void;
-    fn set_vim_var_type(idx: c_int, kind: c_int);
-    fn get_vim_var_str(idx: c_int) -> *mut c_char;
-    fn recover_names(
-        fname: *mut c_char,
-        do_list: bool,
-        ret_list: *mut c_void,
-        nr: c_int,
-        fname_out: *mut *mut c_char,
-    ) -> c_int;
     fn redraw_all_later(kind: c_int);
-    fn apply_autocmds(
-        event: c_int,
-        fname: *mut c_char,
-        fname_io: *mut c_char,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-    fn qf_jump(qi: *mut c_void, dir: c_int, errornr: c_int, forceit: bool);
     fn stuffcharReadbuff(c: c_int);
     fn set_bufref(bufref: *mut c_void, buf: *mut c_void);
     fn bufref_valid(bufref: *mut c_void) -> bool;
-    fn cstr_as_string(s: *const c_char) -> NvimString;
 }
 
 #[inline]
@@ -320,18 +254,22 @@ unsafe fn optval_number(value: i64) -> OptVal {
 
 #[inline]
 unsafe fn optval_cstr(value: *const c_char) -> OptVal {
+    let s = unsafe { crate::api::helpers::entry_cstr_as_string(value.cast()) };
     OptVal {
         kind: OPT_VAL_STRING,
         data: OptValData {
-            string: unsafe { cstr_as_string(value) },
+            string: NvimString {
+                data: s.data.cast(),
+                size: s.size,
+            },
         },
     }
 }
 
 pub(super) unsafe fn startup_time_msg(message: *const c_char) {
     unsafe {
-        if !time_fd.is_null() {
-            time_msg(message, ptr::null());
+        if !(*(&raw const globals_retired::time_fd).cast::<*mut c_void>()).is_null() {
+            crate::profile_retired::time_msg(message.cast(), ptr::null());
         }
     }
 }
@@ -341,7 +279,7 @@ pub(super) unsafe fn startup_stricmp(left: *const c_char, right: *const c_char) 
 }
 
 pub(super) unsafe fn startup_config_dirs() -> *mut c_char {
-    unsafe { stdpaths_get_xdg_var(K_XDG_CONFIG_DIRS) }
+    unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_CONFIG_DIRS).cast() }
 }
 
 pub(super) unsafe fn startup_conflict(lua: *const c_char, vim: *const c_char) {
@@ -351,7 +289,14 @@ pub(super) unsafe fn startup_conflict(lua: *const c_char, vim: *const c_char) {
 }
 
 pub(super) unsafe fn startup_same_vimrc(path: *mut c_char) -> bool {
-    unsafe { path_full_compare(c".nvimrc".as_ptr().cast_mut(), path, false, true) == K_EQUAL_FILES }
+    unsafe {
+        crate::paths::retired::entry_path_full_compare(
+            c".nvimrc".as_ptr().cast_mut().cast(),
+            path.cast(),
+            false,
+            true,
+        ) == K_EQUAL_FILES
+    }
 }
 
 pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
@@ -361,7 +306,10 @@ pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
 }
 
 pub(super) unsafe fn startup_cursor() -> *mut c_int {
-    unsafe { curwin.add(WIN_W_CURSOR_LNUM).cast() }
+    unsafe {
+        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
+        curwin.add(WIN_W_CURSOR_LNUM).cast()
+    }
 }
 
 pub(super) unsafe fn startup_set_errorfile(name: *mut c_char) {
@@ -377,7 +325,16 @@ pub(super) unsafe fn startup_connect(
     timeout: c_int,
     error: *mut *const c_char,
 ) -> u64 {
-    unsafe { channel_connect(tcp, address, rpc, callback_reader_init(), timeout, error) }
+    unsafe {
+        crate::event::channel::retired::channel_connect(
+            tcp,
+            address.cast(),
+            rpc,
+            callback_reader_init(),
+            timeout,
+            error.cast(),
+        )
+    }
 }
 
 pub(super) unsafe fn startup_set_shortmess(value: *mut c_char) {
@@ -388,20 +345,20 @@ pub(super) unsafe fn startup_set_shortmess(value: *mut c_char) {
 
 unsafe extern "C" fn event_teardown() -> bool {
     unsafe {
-        let events = *((&raw const main_loop)
+        let events = *((&raw const globals_retired::main_loop)
             .cast::<u8>()
             .add(LOOP_EVENTS_OFFSET)
             .cast::<*mut c_void>());
-        reovim_event_teardown((&raw mut main_loop).cast(), events)
+        reovim_event_teardown((&raw mut globals_retired::main_loop).cast(), events)
     }
 }
 
 unsafe extern "C" fn reovim_exit_drain_output() {
     unsafe {
-        if stdout_isatty {
+        if *(&raw const globals_retired::stdout_isatty).cast::<bool>() {
             tcdrain(1);
         }
-        if stderr_isatty {
+        if *(&raw const globals_retired::stderr_isatty).cast::<bool>() {
             tcdrain(2);
         }
     }
@@ -431,6 +388,7 @@ pub(super) unsafe fn scan_set_height(height: c_int) {
 
 pub(super) unsafe fn scan_binary() {
     unsafe {
+        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
         let bin_ptr = curbuf.add(BUF_B_P_BIN).cast::<c_int>();
         set_options_bin(*bin_ptr, 1, 0);
         *bin_ptr = 1;
@@ -439,14 +397,15 @@ pub(super) unsafe fn scan_binary() {
 
 pub(super) unsafe fn scan_buffer_readonly() {
     unsafe {
+        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
         *curbuf.add(BUF_B_P_RO).cast::<c_int>() = 1;
     }
 }
 
 pub(super) unsafe fn scan_api_info() {
     unsafe {
-        let data = api_metadata_raw();
-        let written = os_write(1, data.data, data.size, false);
+        let data = crate::api::helpers::entry_api_metadata_raw();
+        let written = crate::filesystem::descriptors::os_write(1, data.data, data.size, false);
         if written < 0 {
             semsg(
                 c"E5420: Failed to write to file: %s".as_ptr(),
@@ -460,7 +419,7 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
     unsafe {
         if kind == 6 {
             vim_snprintf(
-                (&raw mut IObuff).cast(),
+                (&raw mut globals_retired::IObuff).cast(),
                 IOSIZE,
                 c"Attempt to open script file again: \"%s %s\"\n".as_ptr(),
                 opt,
@@ -469,7 +428,7 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
             fprintf(
                 c_stderr(),
                 c"%s".as_ptr(),
-                (&raw const IObuff).cast::<c_char>(),
+                (&raw const globals_retired::IObuff).cast::<c_char>(),
             );
             os_exit(2);
         }
@@ -487,15 +446,15 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
 
 pub(super) unsafe fn scan_reserve_argument() {
     unsafe {
-        ga_grow((&raw mut global_alist).cast(), 1);
+        crate::garray::ga_grow((&raw mut globals_retired::global_alist).cast(), 1);
     }
 }
 
 pub(super) unsafe fn scan_first_argument() -> *const c_char {
     unsafe {
-        let len = *((&raw const global_alist).cast::<c_int>());
+        let len = *((&raw const globals_retired::global_alist).cast::<c_int>());
         if len > 0 {
-            let data = *((&raw const global_alist)
+            let data = *((&raw const globals_retired::global_alist)
                 .cast::<u8>()
                 .add(16)
                 .cast::<*mut u8>());
@@ -508,7 +467,7 @@ pub(super) unsafe fn scan_first_argument() -> *const c_char {
 
 pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {
     unsafe {
-        alist_add((&raw mut global_alist).cast(), name, flag);
+        alist_add((&raw mut globals_retired::global_alist).cast(), name, flag);
     }
 }
 
@@ -536,26 +495,38 @@ pub(super) unsafe fn entry_stderr_text(message: *const c_char) {
 
 pub(super) unsafe fn entry_stdio_channel() -> bool {
     unsafe {
-        let mut error: *const c_char = ptr::null();
-        channel_from_stdio(true, callback_reader_init(), &mut error) != 0
+        let mut error: *const u8 = ptr::null();
+        crate::event::channel::retired::channel_from_stdio(true, callback_reader_init(), &mut error)
+            != 0
     }
 }
 
 pub(super) unsafe fn entry_has_files() -> bool {
-    unsafe { *((&raw const global_alist).cast::<c_int>()) > 0 }
+    unsafe { *((&raw const globals_retired::global_alist).cast::<c_int>()) > 0 }
 }
 
 pub(super) unsafe fn entry_has_terminal() -> bool {
-    unsafe { stdin_isatty || stdout_isatty || stderr_isatty }
+    unsafe {
+        *(&raw const globals_retired::stdin_isatty).cast::<bool>()
+            || *(&raw const globals_retired::stdout_isatty).cast::<bool>()
+            || *(&raw const globals_retired::stderr_isatty).cast::<bool>()
+    }
 }
 
 pub(super) unsafe fn entry_program_path() -> *const c_char {
-    unsafe { get_vim_var_str(VV_PROGPATH) }
+    unsafe {
+        crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_PROGPATH)
+            .cast()
+    }
 }
 
 pub(super) unsafe fn entry_server_error() {
     unsafe {
-        diagnostics::mainerr((&raw const IObuff).cast(), ptr::null(), ptr::null());
+        diagnostics::mainerr(
+            (&raw const globals_retired::IObuff).cast(),
+            ptr::null(),
+            ptr::null(),
+        );
     }
 }
 
@@ -567,16 +538,20 @@ pub(super) unsafe fn entry_unbuffer_stdout() {
 
 pub(super) unsafe fn entry_set_message_row() {
     unsafe {
+        let rows = *(&raw const globals_retired::Rows).cast::<c_int>();
+        let p_ch = *(&raw const globals_retired::p_ch).cast::<i64>();
         debug_assert!(
-            p_ch >= 0 && i64::from(Rows) >= p_ch && i64::from(Rows) - p_ch <= i64::from(i32::MAX)
+            p_ch >= 0 && i64::from(rows) >= p_ch && i64::from(rows) - p_ch <= i64::from(i32::MAX)
         );
-        cmdline_row = Rows - (p_ch as c_int);
-        msg_row = cmdline_row;
+        let row = rows - (p_ch as c_int);
+        *(&raw mut globals_retired::cmdline_row).cast::<c_int>() = row;
+        *(&raw mut globals_retired::msg_row).cast::<c_int>() = row;
     }
 }
 
 pub(super) unsafe fn entry_save_window_height() {
     unsafe {
+        let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
         let height = *firstwin.add(WIN_W_HEIGHT).cast::<c_int>();
         *firstwin.add(WIN_W_PREV_HEIGHT).cast::<c_int>() = height;
     }
@@ -584,15 +559,16 @@ pub(super) unsafe fn entry_save_window_height() {
 
 pub(super) unsafe fn entry_open_script_output(path: *mut c_char, append: bool) -> bool {
     unsafe {
-        scriptout = os_fopen(
-            path,
+        let fp = crate::filesystem::descriptors::reovim_os_fopen(
+            path.cast(),
             if append {
-                c"ab".as_ptr()
+                c"ab".as_ptr().cast()
             } else {
-                c"wb".as_ptr()
+                c"wb".as_ptr().cast()
             },
         );
-        !scriptout.is_null()
+        *(&raw mut globals_retired::scriptout).cast::<*mut c_void>() = fp;
+        !fp.is_null()
     }
 }
 
@@ -611,7 +587,13 @@ pub(super) unsafe fn entry_mark_init() {
 
 pub(super) unsafe fn entry_list_swap_files() {
     unsafe {
-        recover_names(ptr::null_mut(), true, ptr::null_mut(), 0, ptr::null_mut());
+        crate::storage::memline::native::recover_names(
+            ptr::null_mut(),
+            true,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+        );
     }
 }
 
@@ -652,6 +634,7 @@ pub(super) unsafe fn entry_init_oldfiles() {
 
 pub(super) unsafe fn entry_redraw_window() {
     unsafe {
+        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
         redraw_later(curwin.cast(), UPD_VALID);
     }
 }
@@ -664,6 +647,8 @@ pub(super) unsafe fn entry_clear_swap_command() {
 
 pub(super) unsafe fn entry_last_line() {
     unsafe {
+        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
         let line_count = *curbuf.add(BUF_ML_LINE_COUNT).cast::<c_int>();
         *curwin.add(WIN_W_CURSOR_LNUM).cast::<c_int>() = line_count;
     }
@@ -671,10 +656,11 @@ pub(super) unsafe fn entry_last_line() {
 
 pub(super) unsafe fn entry_buf_enter() {
     unsafe {
-        apply_autocmds(
+        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        crate::autocmd::apply_autocmds(
             EVENT_BUFENTER,
-            ptr::null_mut(),
-            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
             false,
             curbuf.cast(),
         );
@@ -683,12 +669,13 @@ pub(super) unsafe fn entry_buf_enter() {
 
 pub(super) unsafe fn entry_first_error() {
     unsafe {
-        qf_jump(ptr::null_mut(), 0, 0, false);
+        crate::quickfix::retired::qf_jump(ptr::null_mut(), 0, 0, 0);
     }
 }
 
 pub(super) unsafe fn entry_diff_first_window() {
     unsafe {
+        let firstwin = *(&raw const globals_retired::firstwin).cast::<*mut u8>();
         diff_win_options(firstwin.cast(), false);
     }
 }
@@ -716,10 +703,11 @@ pub(super) unsafe fn entry_redraw_all() {
 pub(super) unsafe fn entry_vim_enter() {
     unsafe {
         set_vim_var_nr(VV_VIM_DID_ENTER, 1);
-        apply_autocmds(
+        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        crate::autocmd::apply_autocmds(
             EVENT_VIMENTER,
-            ptr::null_mut(),
-            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
             false,
             curbuf.cast(),
         );
@@ -728,6 +716,7 @@ pub(super) unsafe fn entry_vim_enter() {
 
 pub(super) unsafe fn entry_scrollbound_diff() -> bool {
     unsafe {
+        let curwin = *(&raw const globals_retired::curwin).cast::<*mut u8>();
         *curwin.add(WIN_W_P_DIFF).cast::<c_int>() != 0
             && *curwin.add(WIN_W_P_SCB).cast::<c_int>() != 0
     }
@@ -740,7 +729,11 @@ pub(super) unsafe fn entry_stuff_nop() {
 }
 
 pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
-    unsafe { (cb_flags & (K_OPT_CB_FLAG_UNNAMED | K_OPT_CB_FLAG_UNNAMEDPLUS)) != 0 }
+    unsafe {
+        (*(&raw const globals_retired::cb_flags).cast::<u32>()
+            & (K_OPT_CB_FLAG_UNNAMED | K_OPT_CB_FLAG_UNNAMEDPLUS))
+            != 0
+    }
 }
 
 // ============================================================================
@@ -750,14 +743,14 @@ pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn event_init() {
     unsafe {
-        let events_ptr = (&raw const main_loop)
+        let events_ptr = (&raw const globals_retired::main_loop)
             .cast::<u8>()
             .add(LOOP_EVENTS_OFFSET)
             .cast::<*mut c_void>();
         reovim_event_init(
-            (&raw mut main_loop).cast(),
+            (&raw mut globals_retired::main_loop).cast(),
             events_ptr,
-            &raw mut resize_events,
+            (&raw mut globals_retired::resize_events).cast(),
         );
         startup_time_msg(c"event init".as_ptr());
     }
@@ -787,14 +780,14 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
 pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
     unsafe {
         let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
-        exit(code)
+        std::process::exit(code)
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {
     unsafe {
-        debug_assert!(ui_client_channel_id == 0);
+        debug_assert!(*(&raw const globals_retired::ui_client_channel_id).cast::<u64>() == 0);
         let code = reovim_getout(exitval);
         os_exit(code)
     }
@@ -808,14 +801,19 @@ pub unsafe extern "C" fn preserve_exit(errmsg: *const c_char) -> ! {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_set_status(status: c_int) {
     unsafe {
-        set_vim_var_type(VV_EXITING, VAR_NUMBER);
+        crate::value::expression::evaluator::vars::retired::entry_set_vim_var_type(
+            VV_EXITING, VAR_NUMBER,
+        );
         set_vim_var_nr(VV_EXITING, i64::from(status));
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_reason_empty() -> bool {
-    unsafe { *get_vim_var_str(VV_EXITREASON) == 0 }
+    unsafe {
+        *crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_EXITREASON)
+            == 0
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -833,8 +831,8 @@ pub unsafe extern "C" fn reovim_exit_next_tab(handle: *mut c_void) -> *mut c_voi
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_first_window(handle: *mut c_void) -> *mut c_void {
     unsafe {
-        if handle == curtab {
-            firstwin.cast()
+        if handle == *(&raw const globals_retired::curtab).cast::<*mut c_void>() {
+            (*(&raw const globals_retired::firstwin).cast::<*mut u8>()).cast()
         } else {
             *handle
                 .cast::<u8>()
@@ -883,14 +881,14 @@ pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: b
         let mut bufref = [0u64; 2];
         set_bufref(bufref.as_mut_ptr().cast(), buffer);
         let fname = *buffer.cast::<u8>().add(BUF_B_FNAME).cast::<*mut c_char>();
-        apply_autocmds(
+        crate::autocmd::apply_autocmds(
             if unload {
                 EVENT_BUFUNLOAD
             } else {
                 EVENT_BUFWINLEAVE
             },
-            fname,
-            fname,
+            fname.cast(),
+            fname.cast(),
             false,
             buffer,
         );
@@ -901,14 +899,15 @@ pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: b
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
     unsafe {
-        apply_autocmds(
+        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
+        crate::autocmd::apply_autocmds(
             if pre {
                 EVENT_VIMLEAVEPRE
             } else {
                 EVENT_VIMLEAVE
             },
-            ptr::null_mut(),
-            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
             false,
             curbuf.cast(),
         );
@@ -917,17 +916,18 @@ pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
-    unsafe { !p_shada.is_null() && *p_shada != 0 }
+    unsafe {
+        let p_shada = *(&raw const globals_retired::p_shada).cast::<*const c_char>();
+        !p_shada.is_null() && *p_shada != 0
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_exit_restore_title() {
     unsafe {
-        let title = cstr_as_string(p_titleold);
-        crate::ui::retired::ui_call_set_title(crate::decoration::ApiString {
-            data: title.data.cast(),
-            size: title.size,
-        });
+        let p_titleold = *(&raw const globals_retired::p_titleold).cast::<*const c_char>();
+        let title = crate::api::helpers::entry_cstr_as_string(p_titleold.cast());
+        crate::ui::retired::ui_call_set_title(title);
     }
 }
 
