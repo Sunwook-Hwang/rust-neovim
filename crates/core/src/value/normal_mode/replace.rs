@@ -41,11 +41,11 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             return;
         }
         let count = (*cap).count_one;
-        let m = &*h.messages();
+        let _m = &*h.messages();
         let insert = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
             .cast::<crate::input::edit::text::InsertTextHost>();
         let edit = (&raw const crate::input::edit::retired::reovim_edit_host);
-        let view = &*(*(*(*m.screen).windows).mouse).viewport;
+        let _view = &*(&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
             if !crate::value::normal_mode::retired::callbacks::save_cursor() {
                 return;
@@ -54,18 +54,19 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             if matches!(chr, 0 | 9) {
                 let mut context =
                     core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
-                let col = cursor::reovim_getviscol(view.cursor);
+                let col = cursor::reovim_getviscol(crate::host_tables::cursor());
                 cursor::reovim_coladvance_force(
                     if chr == 0 { col + count } else { col },
                     context.as_mut_ptr().cast(),
-                    view.cursor,
+                    crate::host_tables::cursor(),
                 );
                 if chr == 0 {
                     (*cursor(h)).col -= count;
                 }
             }
         }
-        if (cursor::reovim_get_cursor_pos_len(view.cursor) as usize) < count as u32 as usize
+        if (cursor::reovim_get_cursor_pos_len(crate::host_tables::cursor()) as usize)
+            < count as u32 as usize
             || crate::value::normal_mode::retired::mb_charlen(
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
             ) < count

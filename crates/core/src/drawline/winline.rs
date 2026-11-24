@@ -83,8 +83,8 @@ pub(super) unsafe fn spell_attributes() -> *const i32 {
 #[inline]
 unsafe fn columns(a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) {
     unsafe {
-        let v = (*(*windows_host()).mouse).viewport;
-        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text)
+        let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, crate::host_tables::plines())
     }
 }
 #[inline]
@@ -96,8 +96,8 @@ unsafe fn virtual_columns(
     a4: *mut i32,
 ) {
     unsafe {
-        let v = (*(*windows_host()).mouse).viewport;
-        crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, (*v).text)
+        let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, crate::host_tables::plines())
     }
 }
 #[inline]
@@ -142,15 +142,15 @@ pub(super) unsafe fn reovim_winline_visual(
 ) {
     unsafe {
         let windows = &*windows_host();
-        let cursor = &*cursor_host();
+        let _cursor = &*cursor_host();
         let n = (*line).line;
         let current = *windows.current_win;
         let current_cursor = field::<Position>(current, windows.win_cursor);
-        if *cursor.visual_active
+        if *((&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>())
             && *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
                 == *field::<*mut c_void>(current, crate::value::window::WIN_BUFFER)
         {
-            let visual = cursor.visual;
+            let visual = (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>();
             let (top, bottom) = if (
                 (*current_cursor).line,
                 (*current_cursor).col,
@@ -190,14 +190,20 @@ pub(super) unsafe fn reovim_winline_visual(
                     }
                 }
                 if *(*screen_host()).visual_mode != b'V' as i32 && n == (*bottom).line {
-                    if **cursor.selection == b'e' && (*bottom).col == 0 && (*bottom).extra == 0 {
+                    if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
+                        == b'e'
+                        && (*bottom).col == 0
+                        && (*bottom).extra == 0
+                    {
                         (*line).from_column = -10;
                         (*line).to_column = i32::MAX;
                     } else if (*bottom).col == i32::MAX {
                         (*line).to_column = i32::MAX;
                     } else {
                         let mut p = *bottom;
-                        if **cursor.selection == b'e' {
+                        if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
+                            == b'e'
+                        {
                             virtual_columns(
                                 w,
                                 &mut p,
@@ -220,7 +226,9 @@ pub(super) unsafe fn reovim_winline_visual(
             }
             if !*(&raw const globals::highlight_match).cast::<bool>()
                 && in_current
-                && cursor_block(**cursor.selection == b'e')
+                && cursor_block(
+                    **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>() == b'e',
+                )
             {
                 (*out).no_invert = true;
             }
@@ -601,7 +609,7 @@ pub(super) unsafe fn reovim_winline_viewport(
                 } else {
                     crate::render::reovim_utfc_next_direct(
                         ci,
-                        cursor.breaks,
+                        crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                         crate::value::mbyte::MbyteHost::arabic_shaping(),
                     )
                 };
@@ -628,8 +636,9 @@ pub(super) unsafe fn reovim_winline_viewport(
             if column < start
                 && (*field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
                     || !(*line).color_columns.is_null()
-                    || (cursor.virtual_active)(w)
-                    || (*cursor.visual_active
+                    || crate::foundations::state_retired::entry_virtual_active(w)
+                    || (*(&raw const crate::startup::globals_retired::VIsual_active)
+                        .cast::<bool>()
                         && *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
                             == *field::<*mut c_void>(
                                 *windows.current_win,
@@ -734,7 +743,8 @@ pub(super) unsafe fn reovim_winline_highlights(
         if *field::<i32>(w, crate::value::window::WIN_CURSORLINE) != 0
             && flags != CURSORLINE_NUMBER_FLAG
             && n == *field::<i32>(w, crate::screen::WIN_CURSORLINE_ROW)
-            && !(w == *windows.current_win && *(*cursor_host()).visual_active)
+            && !(w == *windows.current_win
+                && *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>())
         {
             (*out).cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
             if !(*out).cursorline_screen {
@@ -807,7 +817,7 @@ pub(super) unsafe fn reovim_winline_inversion(
     unsafe {
         if (*line).from_column >= 0 {
             if no_invert {
-                let column = *field::<i32>(w, (*cursor_host()).win_virtcol);
+                let column = *field::<i32>(w, crate::cursor::WIN_VIRTCOL);
                 if (*line).from_column == column {
                     *previous = (*line).from_column;
                     (*line).from_column = -1;
@@ -1022,14 +1032,22 @@ unsafe fn cluster(p: *const u8, length: *mut i32, first: *mut i32) -> u32 {
             *first = byte as i32;
             return super::ascii_cell(byte);
         }
-        let c = &*cursor_host();
+        let _c = &*cursor_host();
         let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
         crate::render::decode_cluster(
             p,
             length,
             first,
             |n| crate::value::mbyte::iscomposing_legacy_direct(n),
-            |a, b, state| crate::grapheme::composes(a, b, state, c.breaks, arabic),
+            |a, b, state| {
+                crate::grapheme::composes(
+                    a,
+                    b,
+                    state,
+                    crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                    arabic,
+                )
+            },
             |p, len| crate::grid::controller::schar_from_buf(p, len, &*grid_host()),
         )
     }
@@ -1250,14 +1268,14 @@ pub(super) unsafe fn kernel_area(
             } else if out.active
                 && (line.virtual_column == line.to_column
                     || (no_invert
-                        && line.virtual_column == *field::<i32>(w, (*cursor_host()).win_virtcol)))
+                        && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)))
             {
                 out.active = false;
             }
             let selected = out.active
                 || (area_highlighting
                     && no_invert
-                    && line.virtual_column == *field::<i32>(w, (*cursor_host()).win_virtcol));
+                    && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL));
             if out.recheck {
                 if !inline {
                     crate::decoration::reovim_decor_recheck_draw_col(
@@ -1308,7 +1326,7 @@ pub(super) unsafe fn kernel_area(
         } else if *area != 0
             && (line.virtual_column == line.to_column
                 || (no_invert
-                    && line.virtual_column == *field::<i32>(w, (*cursor_host()).win_virtcol)))
+                    && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)))
         {
             *area = 0;
             out.active = false;

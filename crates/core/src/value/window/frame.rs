@@ -1671,7 +1671,7 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                 window,
                 line,
                 cursor.col as isize,
-                (*(*h.mouse).viewport).text,
+                crate::host_tables::plines(),
             ) - 1;
             let mut screen_line = row - line_size;
             if screen_line >= 0 {
@@ -1679,7 +1679,7 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                     window,
                     line,
                     false,
-                    (*(*h.mouse).viewport).text,
+                    crate::host_tables::plines(),
                 );
                 if screen_line > load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) - rows {
                     screen_line = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) - rows;
@@ -1691,22 +1691,27 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                 row = line_size;
                 *field::<i32>(window, crate::value::window::WIN_WROW) = row;
                 let width = load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
-                    - crate::cursor::viewport::reovim_win_col_off(window, (*h.mouse).viewport);
+                    - crate::cursor::viewport::reovim_win_col_off(
+                        window,
+                        (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                    );
                 if row >= load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) && width > 0 {
                     *field::<i32>(window, crate::value::window::WIN_SKIPCOL) += width;
                     row -= 1;
                     *field::<i32>(window, crate::value::window::WIN_WROW) = row;
                     while row >= load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) {
-                        *field::<i32>(window, crate::value::window::WIN_SKIPCOL) +=
-                            load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
-                                - crate::cursor::viewport::reovim_win_col_off(
-                                    window,
-                                    (*h.mouse).viewport,
-                                )
-                                + crate::cursor::viewport::reovim_win_col_off2(
-                                    window,
-                                    (*h.mouse).viewport,
-                                );
+                        *field::<i32>(window, crate::value::window::WIN_SKIPCOL) += load::<i32>(
+                            window,
+                            crate::value::window::WIN_VIEW_WIDTH,
+                        )
+                            - crate::cursor::viewport::reovim_win_col_off(
+                                window,
+                                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                            )
+                            + crate::cursor::viewport::reovim_win_col_off2(
+                                window,
+                                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                            );
                         row -= 1;
                         *field::<i32>(window, crate::value::window::WIN_WROW) = row;
                     }
@@ -1730,14 +1735,14 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                             window,
                             line,
                             true,
-                            (*(*h.mouse).viewport).text,
+                            crate::host_tables::plines(),
                         ) + load::<i32>(window, crate::value::window::WIN_TOPFILL)
                     } else {
                         crate::cursor::plines::reovim_plines_win(
                             window,
                             line,
                             true,
-                            (*(*h.mouse).viewport).text,
+                            crate::host_tables::plines(),
                         )
                     };
                     screen_line -= line_size;
@@ -1757,13 +1762,17 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                     *field::<i32>(window, crate::value::window::WIN_WROW) -= screen_line;
                 }
             }
-            crate::cursor::viewport::reovim_set_topline(window, line, (*h.mouse).viewport);
+            crate::cursor::viewport::reovim_set_topline(
+                window,
+                line,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            );
         }
         if window == *h.current_win {
             crate::cursor::viewport::scroll::reovim_curs_columns(
                 window,
                 i32::from(false),
-                (*(*h.mouse).viewport).scroll,
+                crate::host_tables::scroll(),
             );
         }
         if previous_height > 0 {
@@ -1771,7 +1780,10 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                 load(window, crate::value::window::WIN_WROW);
         }
         crate::value::window::eval_retired::reovim_window_redraw_level(window, super::UPDATE_SOME);
-        crate::cursor::viewport::reovim_invalidate_botline_win(window, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_invalidate_botline_win(
+            window,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
     }
 }
 export!(reovim_scroll_to_fraction,scroll_to_fraction,(window:*mut c_void,previous_height:i32)->());
@@ -1796,7 +1808,7 @@ unsafe fn win_set_inner_size(h: &WindowHost, window: *mut c_void, valid_cursor: 
                 {
                     crate::cursor::viewport::reovim_validate_cursor(
                         *h.current_win,
-                        (*h.mouse).viewport,
+                        (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                     );
                 }
                 if load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) != previous_height {
@@ -1827,8 +1839,14 @@ unsafe fn win_set_inner_size(h: &WindowHost, window: *mut c_void, valid_cursor: 
             *field::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) = width;
             *field::<i32>(window, crate::value::window::WIN_LINES_VALID) = 0;
             if valid_cursor {
-                crate::cursor::viewport::reovim_changed_window_setting(window, (*h.mouse).viewport);
-                crate::cursor::viewport::reovim_invalidate_botline_win(window, (*h.mouse).viewport);
+                crate::cursor::viewport::reovim_changed_window_setting(
+                    window,
+                    (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                );
+                crate::cursor::viewport::reovim_invalidate_botline_win(
+                    window,
+                    (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                );
                 if window == *h.current_win
                     && (**super::SPLIT_KEEP == b'c'
                         || load::<bool>(window, crate::value::window::WIN_FLOATING))
@@ -1836,7 +1854,7 @@ unsafe fn win_set_inner_size(h: &WindowHost, window: *mut c_void, valid_cursor: 
                     crate::cursor::viewport::scroll::reovim_curs_columns(
                         window,
                         i32::from(true),
-                        (*(*h.mouse).viewport).scroll,
+                        crate::host_tables::scroll(),
                     );
                 }
             }
@@ -1920,7 +1938,7 @@ unsafe fn win_fix_cursor(h: &WindowHost, normal: bool) {
                 scroll_to_fraction(h, window, load(window, super::WIN_PREV_HEIGHT));
                 crate::cursor::viewport::reovim_validate_botline_win(
                     *h.current_win,
-                    (*h.mouse).viewport,
+                    (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                 );
             }
         }
@@ -1965,8 +1983,14 @@ unsafe fn win_fix_scroll(h: &WindowHost, resize: bool) {
                 } else if window == *h.current_win {
                     *field::<i32>(window, crate::value::window::WIN_VALID) &= !super::VALID_CROW;
                 }
-                crate::cursor::viewport::reovim_invalidate_botline_win(window, (*h.mouse).viewport);
-                crate::cursor::viewport::reovim_validate_botline_win(window, (*h.mouse).viewport);
+                crate::cursor::viewport::reovim_invalidate_botline_win(
+                    window,
+                    (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                );
+                crate::cursor::viewport::reovim_validate_botline_win(
+                    window,
+                    (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                );
             }
             *field::<i32>(window, super::WIN_PREV_HEIGHT) =
                 load(window, crate::value::window::WIN_HEIGHT);
@@ -4194,7 +4218,7 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
         if **super::SPLIT_KEEP == b'c' && !invalid {
             crate::cursor::viewport::scroll::reovim_update_topline(
                 *h.current_win,
-                (*(*h.mouse).viewport).scroll,
+                crate::host_tables::scroll(),
             );
         }
         let buffer = load::<*mut c_void>(wp, crate::value::window::WIN_BUFFER);
@@ -4207,12 +4231,14 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
         }
         *h.current_win = wp;
         *h.current_buf = buffer;
-        crate::cursor::reovim_check_cursor(wp, (*(*h.mouse).viewport).cursor);
+        crate::cursor::reovim_check_cursor(wp, crate::host_tables::cursor());
         if !crate::value::window::eval_retired::reovim_window_virtual_active(wp) {
             (*field::<crate::value::mbyte::Position>(wp, h.win_cursor)).extra = 0;
         }
         if **super::SPLIT_KEEP == b'c' {
-            crate::cursor::viewport::reovim_changed_line_abv_curs((*h.mouse).viewport);
+            crate::cursor::viewport::reovim_changed_line_abv_curs(
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            );
         } else {
             win_fix_cursor(h, h.real_state() & super::NORMAL_MODES != 0);
         }
@@ -4586,7 +4612,7 @@ unsafe fn ui_ext_win_viewport(h: &WindowHost, window: *mut c_void) {
                 &mut col,
                 ptr::null_mut(),
                 i64::MAX,
-                (*(*h.mouse).viewport).text,
+                crate::host_tables::plines(),
             );
         } else if top > last_top || (top == last_top && skip > last_skip) {
             let (mut end, mut col) = (top, skip);
@@ -4603,7 +4629,7 @@ unsafe fn ui_ext_win_viewport(h: &WindowHost, window: *mut c_void) {
                 &mut col,
                 ptr::null_mut(),
                 i64::MAX,
-                (*(*h.mouse).viewport).text,
+                crate::host_tables::plines(),
             );
         }
         let fill = load::<i32>(window, crate::value::window::WIN_TOPFILL);
@@ -4781,7 +4807,10 @@ unsafe fn win_set_buf(
         if result == 0 && (*error).kind == super::ERROR_NONE {
             eval_retired::reovim_api_indirect_reovim_window_switch_error(error.cast(), handle);
         }
-        crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_validate_cursor(
+            *h.current_win,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         restore_win_noblock(h, switch.as_mut_ptr(), true);
         *h.redrawing_disabled -= 1;
     }
@@ -5228,7 +5257,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
             }
             *h.current_buf = load(*h.current_win, crate::value::window::WIN_BUFFER);
             close_current = true;
-            crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
+            crate::cursor::reovim_check_cursor(*h.current_win, crate::host_tables::cursor());
         }
         if !was_floating {
             last_status(h, false);
@@ -6133,7 +6162,7 @@ unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
         }
         if !window.is_null() && command == i32::from(b'F') && line >= 0 {
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).line = line;
-            crate::cursor::reovim_check_cursor_lnum(*h.current_win, (*(*h.mouse).viewport).cursor);
+            crate::cursor::reovim_check_cursor_lnum(*h.current_win, crate::host_tables::cursor());
             h.begin_start_line();
         }
         crate::allocation::xfree(filename.cast());
@@ -6626,7 +6655,7 @@ unsafe fn new_aucmd_float(
     }
 }
 unsafe fn text_screenpos(
-    h: &WindowHost,
+    _h: &WindowHost,
     window: *mut c_void,
     position: *mut crate::value::mbyte::Position,
     row: *mut i32,
@@ -6642,7 +6671,7 @@ unsafe fn text_screenpos(
             &mut col,
             &mut end,
             true,
-            (*(*h.mouse).viewport).scroll,
+            crate::host_tables::scroll(),
         );
     }
 }

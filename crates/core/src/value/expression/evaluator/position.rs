@@ -151,17 +151,14 @@ unsafe fn check_cursor(a0: *mut c_void) {
     unsafe {
         crate::cursor::viewport::reovim_check_cursor_moved(
             a0,
-            (*(*(*crate::host_tables::evaluator()).window_owner).mouse).viewport,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
         )
     }
 }
 #[inline]
 unsafe fn update_top(a0: *mut c_void) {
     unsafe {
-        crate::cursor::viewport::scroll::reovim_update_topline(
-            a0,
-            (*(*(*(*crate::host_tables::evaluator()).window_owner).mouse).viewport).scroll,
-        )
+        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
     }
 }
 #[inline]
@@ -169,7 +166,7 @@ unsafe fn validate_bottom(a0: *mut c_void) {
     unsafe {
         crate::cursor::viewport::reovim_validate_botline_win(
             a0,
-            (*(*(*crate::host_tables::evaluator()).window_owner).mouse).viewport,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
         )
     }
 }

@@ -90,7 +90,7 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
                 },
             },
             2,
-            (*tabs.view).options,
+            crate::host_tables::option(),
         );
         *field::<i32>(*w.current_buf, h.lock) -= 1;
         *w.current_win = old;
@@ -151,7 +151,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
             remember_text(win, folds.method(), h.method);
         }
-        let opts = (*tabs.view).options;
+        let opts = crate::host_tables::option();
         let diff = OptionString {
             data: c"diff".as_ptr().cast_mut().cast(),
             size: 4,
@@ -190,7 +190,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         if add_buffer && !reovim_diff_buf_add(load(win, crate::value::window::WIN_BUFFER), tabs) {
             ((*diff_update_host().files).error)(4);
         }
-        reovim_redraw_later(win, 40, (*tabs.view).screen);
+        reovim_redraw_later(win, 40, crate::host_tables::screen());
     }
 }
 

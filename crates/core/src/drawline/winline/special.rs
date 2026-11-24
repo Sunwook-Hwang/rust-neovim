@@ -42,7 +42,7 @@ pub(super) unsafe fn kernel_special(
 ) {
     unsafe {
         let windows = &*windows_host();
-        let cursor = &*cursor_host();
+        let _cursor = &*cursor_host();
         let grid = &*grid_host();
         let screen = &*screen_host();
         let chartab = (*windows.text_host).chartab;
@@ -73,7 +73,7 @@ pub(super) unsafe fn kernel_special(
                     showbreak,
                     0,
                     false,
-                    cursor.breaks,
+                    crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                     crate::value::mbyte::MbyteHost::arabic_shaping(),
                 );
             }
@@ -175,7 +175,7 @@ pub(super) unsafe fn kernel_special(
                         && line.line
                             == (*field::<crate::value::mbyte::Position>(w, windows.win_cursor))
                                 .line
-                        && line.virtual_column == *field::<i32>(w, cursor.win_virtcol))))
+                        && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL))))
             && state.eol_pending
             && eol != 0
         {
@@ -184,7 +184,7 @@ pub(super) unsafe fn kernel_special(
                 && line.low_priority_attribute == 0
             {
                 if !(area_highlighting
-                    && (cursor.virtual_active)(w)
+                    && crate::foundations::state_retired::entry_virtual_active(w)
                     && line.to_column != i32::MAX
                     && line.virtual_column < line.to_column)
                 {
@@ -254,9 +254,9 @@ pub(super) unsafe fn kernel_special(
             line.extra_attribute = attribute(w, NONTEXT_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
             state.cell = super::super::ascii_cell(state.code as u8);
-        } else if *cursor.visual_active
+        } else if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
             && (*screen.visual_mode == 22 || *screen.visual_mode == b'v' as i32)
-            && (cursor.virtual_active)(w)
+            && crate::foundations::state_retired::entry_virtual_active(w)
             && line.to_column != i32::MAX
             && line.virtual_column < line.to_column
             && line.column < width

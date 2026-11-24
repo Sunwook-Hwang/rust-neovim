@@ -316,7 +316,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         crate::cursor::viewport::reovim_set_topline(
                             *w.current_win,
                             line,
-                            (*w.mouse).viewport,
+                            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                         );
                     }
                     if *s.fold_flags() & FOLD_TAG != 0 && old_typed {
@@ -334,7 +334,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 {
                     crate::cursor::viewport::reovim_validate_cursor(
                         *w.current_win,
-                        (*w.mouse).viewport,
+                        (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                     );
                     crate::value::window::eval_retired::reovim_window_redraw_level(
                         *w.current_win,

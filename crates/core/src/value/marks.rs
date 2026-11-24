@@ -2215,11 +2215,7 @@ impl MarkHost {
     #[inline]
     pub(crate) unsafe fn tabsize(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe {
-            crate::cursor::plines::reovim_linetabsize_eol(
-                a0,
-                a1,
-                crate::cursor::viewport::retired::reovim_viewport_host.text,
-            )
+            crate::cursor::plines::reovim_linetabsize_eol(a0, a1, crate::host_tables::plines())
         }
     }
 }

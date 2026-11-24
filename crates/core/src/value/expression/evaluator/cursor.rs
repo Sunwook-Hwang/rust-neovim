@@ -156,17 +156,24 @@ impl CursorHost {
     }
     #[inline]
     pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::reovim_check_cursor(a0, (*self.viewport).cursor) }
+        unsafe { crate::cursor::reovim_check_cursor(a0, crate::host_tables::cursor()) }
     }
     #[inline]
     pub(crate) unsafe fn chartab_size(&self, a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
         unsafe {
-            crate::cursor::plines::reovim_win_chartabsize(a0.cast(), a1, a2, (*self.viewport).text)
+            crate::cursor::plines::reovim_win_chartabsize(
+                a0.cast(),
+                a1,
+                a2,
+                crate::host_tables::plines(),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut u8 {
-        unsafe { crate::value::window::reovim_find_tabpage(a0, (*self.viewport).windows).cast() }
+        unsafe {
+            crate::value::window::reovim_find_tabpage(a0, crate::host_tables::window()).cast()
+        }
     }
 }
 

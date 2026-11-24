@@ -6,8 +6,8 @@ use super::{
 use crate::{
     decoration::{NativeVec, VirtChunk},
     drawline::{
-        LineVars, MARGIN_HIGHLIGHT, column_offset, cursor_host, decoration_state, retired,
-        screen_host, windows_host,
+        LineVars, MARGIN_HIGHLIGHT, column_offset, decoration_state, retired, screen_host,
+        windows_host,
     },
     value::mbyte::Position,
 };
@@ -34,7 +34,10 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
             && ((area != 0
                 && (*line).virtual_column == (*line).from_column
                 && (*(*screen_host()).visual_mode != 22
-                    || (*line).line == (*(*cursor_host()).visual).line
+                    || (*line).line
+                        == (*(&raw mut crate::startup::globals_retired::VIsual)
+                            .cast::<crate::value::mbyte::Position>())
+                        .line
                     || (*line).line
                         == (*field::<Position>(*windows.current_win, windows.win_cursor)).line))
                 || previous)
@@ -117,7 +120,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
         let window_buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
         let terminal =
             !(*field::<*mut c_void>(window_buffer, crate::value::window::BUF_TERMINAL)).is_null();
-        let virtual_cursor = *field::<i32>(w, (*cursor_host()).win_virtcol);
+        let virtual_cursor = *field::<i32>(w, crate::cursor::WIN_VIRTCOL);
         let cursor = field::<Position>(w, windows.win_cursor);
         let highlight_cursor = *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0;
         if (highlight_cursor

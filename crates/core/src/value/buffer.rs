@@ -257,10 +257,7 @@ impl BufferOps for BufferHost {
     #[inline]
     unsafe fn topline(&self, a0: *mut c_void) {
         unsafe {
-            crate::cursor::viewport::scroll::reovim_update_topline(
-                a0,
-                crate::cursor::viewport::retired::reovim_viewport_host.scroll,
-            )
+            crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
         }
     }
 }

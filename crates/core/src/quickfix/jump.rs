@@ -113,7 +113,7 @@ unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
 unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
     unsafe {
         let w = retired::window_host();
-        let cursor = (*(*w.mouse).viewport).cursor;
+        let cursor = crate::host_tables::cursor();
         if pattern.is_null() {
             if line > 0 {
                 let lines = field::<Lines>(*w.current_buf, crate::storage::memline::LINES_OFFSET);

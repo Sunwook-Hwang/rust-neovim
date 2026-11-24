@@ -295,7 +295,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
             }
             let slot = *base.get_or_insert(i);
             if i == slot {
-                table = field::<u64>(buf, (*w.mouse).buffer_chartab);
+                table = field::<u64>(buf, crate::cursor::mouse::BUFFER_CHARTAB);
             }
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();

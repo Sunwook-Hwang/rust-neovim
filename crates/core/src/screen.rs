@@ -1981,14 +1981,20 @@ pub unsafe extern "C" fn reovim_win_update_prepare(
 pub unsafe extern "C" fn reovim_win_update_skip_column(win: *mut c_void, host: *const ScreenHost) {
     unsafe {
         let h = &*host;
-        let w = &*h.windows;
+        let _w = &*h.windows;
         let skip = load::<i32>(win, crate::value::window::WIN_SKIPCOL);
         if skip > 0 {
-            let offset = crate::cursor::viewport::reovim_win_col_off(win, (*w.mouse).viewport);
+            let offset = crate::cursor::viewport::reovim_win_col_off(
+                win,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            );
             let width_first = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - offset;
             if width_first > 0 {
                 let width_next = width_first
-                    + crate::cursor::viewport::reovim_win_col_off2(win, (*w.mouse).viewport);
+                    + crate::cursor::viewport::reovim_win_col_off2(
+                        win,
+                        (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                    );
                 *field::<i32>(win, crate::value::window::WIN_SKIPCOL) =
                     align_skip_column(skip, width_first, width_next);
             }
@@ -3104,29 +3110,29 @@ impl ScreenHost {
     #[inline]
     pub(crate) unsafe fn changed_above_window(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_changed_line_abv_curs_win(a0, v)
         }
     }
     #[inline]
     pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_validate_virtcol(a0, v)
         }
     }
     #[inline]
     pub(crate) unsafe fn set_empty_rows(&self, a0: *mut c_void, a1: i32) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_set_empty_rows(a0, a1, v)
         }
     }
     #[inline]
     pub(crate) unsafe fn fill_lines(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
-            crate::cursor::plines::reovim_win_get_fill(a0, a1, (*v).text)
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+            crate::cursor::plines::reovim_win_get_fill(a0, a1, crate::host_tables::plines())
         }
     }
     #[inline]
@@ -3139,35 +3145,35 @@ impl ScreenHost {
         a4: *mut i32,
     ) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
-            crate::cursor::plines::reovim_getvcols(a0, a1, a2, a3, a4, (*v).text)
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+            crate::cursor::plines::reovim_getvcols(a0, a1, a2, a3, a4, crate::host_tables::plines())
         }
     }
     #[inline]
     pub(crate) unsafe fn range_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
-            crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text)
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+            crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, crate::host_tables::plines())
         }
     }
     #[inline]
     pub(crate) unsafe fn may_fill(&self, a0: *mut c_void) -> bool {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
-            crate::cursor::plines::reovim_win_may_fill(a0, (*v).text)
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+            crate::cursor::plines::reovim_win_may_fill(a0, crate::host_tables::plines())
         }
     }
     #[inline]
     pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_changed_window_setting(a0, v)
         }
     }
     #[inline]
     pub(crate) unsafe fn validate_cursor(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_validate_cursor(a0, v)
         }
     }
@@ -3178,36 +3184,36 @@ impl ScreenHost {
     #[inline]
     pub(crate) unsafe fn changed_above_cursor(&self) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_changed_line_abv_curs(v)
         }
     }
     #[inline]
     pub(crate) unsafe fn invalidate_bottom(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_invalidate_botline_win(a0, v)
         }
     }
     #[inline]
     pub(crate) unsafe fn update_topline(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
-            crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+            crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
         }
     }
     #[inline]
     pub(crate) unsafe fn update_cursor_want(&self) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_update_curswant(v)
         }
     }
     #[inline]
     pub(crate) unsafe fn physical_lines(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
-            crate::cursor::plines::reovim_plines_win(a0, a1, true, (*v).text)
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+            crate::cursor::plines::reovim_plines_win(a0, a1, true, crate::host_tables::plines())
         }
     }
     #[inline]
@@ -3218,7 +3224,7 @@ impl ScreenHost {
         a2: *mut i32,
     ) -> i32 {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_plines_correct_topline(
                 a0,
                 a1,
@@ -3232,7 +3238,7 @@ impl ScreenHost {
     #[inline]
     pub(crate) unsafe fn topline_height(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_plines_correct_topline(
                 a0,
                 a1,
@@ -3251,14 +3257,14 @@ impl ScreenHost {
         a2: *mut i32,
     ) {
         unsafe {
-            let v = (*(*self.windows).mouse).viewport;
+            let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::plines::reovim_getvvcol(
                 a0,
                 a1,
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
                 a2,
-                (*v).text,
+                crate::host_tables::plines(),
             )
         }
     }
@@ -3271,7 +3277,7 @@ impl ScreenHost {
             crate::cursor::viewport::scroll::reovim_curs_columns(
                 a0,
                 i32::from(a1),
-                (*(*(*self.windows).mouse).viewport).scroll,
+                crate::host_tables::scroll(),
             )
         }
     }

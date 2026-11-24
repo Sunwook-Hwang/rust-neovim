@@ -180,7 +180,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let m = &*h.messages();
         let w = &*(*m.screen).windows;
-        let viewport = (*w.mouse).viewport;
+        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let mut visual_op = false;
         if !(*s).command_finished {
             if !*h.finish_op()
@@ -241,7 +241,9 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         if (*s).toplevel && load::<i32>(*h.current_win(), crate::value::window::WIN_CURSORBIND) != 0
         {
             crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
-            crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*viewport).scroll);
+            crate::cursor::viewport::scroll::reovim_do_check_cursorbind(
+                crate::host_tables::scroll(),
+            );
         }
         let resume_edit =
             || *h.restart_edit() != 0 && !*h.visual_active() && (*s).old_mapped_len == 0;

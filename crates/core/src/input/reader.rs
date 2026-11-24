@@ -690,7 +690,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                         } else {
                             crate::render::reovim_utfc_next_direct(
                                 info,
-                                sizes.breaks,
+                                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                                 crate::value::mbyte::MbyteHost::arabic_shaping(),
                             )
                         };
@@ -1056,7 +1056,7 @@ impl ReaderHost {
     #[inline]
     pub(crate) unsafe fn column_offset(&self, a0: *mut core::ffi::c_void) -> i32 {
         unsafe {
-            let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
+            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_win_col_off(a0, v)
         }
     }

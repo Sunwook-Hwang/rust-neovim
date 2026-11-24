@@ -188,8 +188,8 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             col: col as i32,
             extra: 0,
         };
-        let viewport = (*w.mouse).viewport;
-        cursor::reovim_check_cursor_col(p, (*viewport).cursor);
+        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        cursor::reovim_check_cursor_col(p, crate::host_tables::cursor());
         *field::<bool>(p, crate::value::window::WIN_SET_CURSWANT) = true;
         let mut saved = mem::zeroed();
         window::reovim_switch_win(
@@ -199,7 +199,10 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             true,
             (&raw const reovim_window_host).cast::<WindowHost>(),
         );
-        cursor::viewport::scroll::reovim_update_topline(*w.current_win, (*viewport).scroll);
+        cursor::viewport::scroll::reovim_update_topline(
+            *w.current_win,
+            crate::host_tables::scroll(),
+        );
         cursor::viewport::reovim_validate_cursor(*w.current_win, viewport);
         window::reovim_restore_win(
             &mut saved,
@@ -585,7 +588,7 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
         if p.is_null() {
             return r;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
+        let _w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         let b = read(p, crate::value::window::WIN_BUFFER);
         let count = read::<i32>(b, crate::value::window::BUF_LINES);
         let o = &*opts;
@@ -656,7 +659,7 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
             invalid(e, b"'start_vcol' is higher than 'end_vcol'");
             return r;
         }
-        let text = (*(*w.mouse).viewport).text;
+        let text = crate::host_tables::plines();
         let mut fill = 0;
         let mut all = cursor::plines::reovim_win_text_height(
             p, start, sc, &mut end, &mut ec, &mut fill, max, text,

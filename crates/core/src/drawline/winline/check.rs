@@ -171,7 +171,8 @@ pub(super) unsafe fn kernel_check(
                 state.word_end = v + length;
                 let position = field::<crate::value::mbyte::Position>(w, windows.win_cursor);
                 if kind != SPELL_COUNT
-                    && *cursor.state & 0x10 != 0
+                    && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 0x10
+                        != 0
                     && (*position).line == line.line
                     && (*position).col >= state.previous.offset_from(state.text) as i32
                     && (*position).col < state.word_end
@@ -240,7 +241,7 @@ pub(super) unsafe fn kernel_check(
             let offset = crate::value::mbyte::reovim_utf_head_off(
                 state.text,
                 state.position.sub(1),
-                cursor.mbyte,
+                crate::host_tables::mbyte(),
             );
             let character = state.position.sub(offset as usize + 1);
             let kind = cursor.init_size(size_context, w, 0, state.text);

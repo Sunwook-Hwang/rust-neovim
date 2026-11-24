@@ -119,7 +119,7 @@ unsafe fn finish(tabs: &DiffTabs) {
         if *update.pending {
             reovim_ex_diffupdate(false);
         }
-        cursor::reovim_check_cursor(*w.current_win, (*tabs.view).cursor);
+        cursor::reovim_check_cursor(*w.current_win, crate::host_tables::cursor());
         viewport::reovim_changed_line_abv_curs(tabs.view);
         if tabs.current_head().is_null() {
             let mut win = *w.first_win;

@@ -647,25 +647,16 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 impl PathHost {
     #[inline]
     pub(crate) unsafe fn split_window(&self) -> bool {
-        unsafe {
-            let v = &crate::cursor::viewport::retired::reovim_viewport_host;
-            crate::value::window::reovim_win_split(0, 0, v.windows) != 0
-        }
+        unsafe { crate::value::window::reovim_win_split(0, 0, crate::host_tables::window()) != 0 }
     }
     #[inline]
     pub(crate) unsafe fn valid_window(&self, a0: *mut c_void) -> bool {
-        unsafe {
-            crate::value::window::control::valid_window(
-                &*crate::cursor::viewport::retired::reovim_viewport_host.windows,
-                a0,
-            )
-        }
+        unsafe { crate::value::window::control::valid_window(&*crate::host_tables::window(), a0) }
     }
     #[inline]
     pub(crate) unsafe fn enter_window(&self, a0: *mut c_void) {
         unsafe {
-            let v = &crate::cursor::viewport::retired::reovim_viewport_host;
-            crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16, v.windows)
+            crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16, crate::host_tables::window())
         }
     }
 }

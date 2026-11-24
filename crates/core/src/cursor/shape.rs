@@ -19,19 +19,51 @@ pub struct Entry {
     pub used_for: u8,
 }
 #[repr(C)]
-pub struct Host {
-    pub table: *mut Entry,
-    pub option: *const *mut u8,
-    pub state: *const i32,
-    pub finish_operator: *const bool,
-    pub visual: *const bool,
-    pub selection: *const *mut u8,
-    pub text: *const crate::value::expression::text::TextHost,
-    pub groups: *const crate::highlight_group::GroupHost,
-    pub commandline: *const crate::completion::boundary::BoundaryHost,
-    pub ui: *const crate::ui::UiHost,
-    pub decorations: *const crate::decoration::DecorationHost,
-    pub options: *const crate::options::OptionHost,
+pub struct Host(pub u8);
+#[inline]
+fn table_ptr() -> *mut Entry {
+    (&raw mut super::shape_retired::shape_table).cast()
+}
+#[inline]
+fn option_ptr() -> *const *mut u8 {
+    (&raw const crate::startup::globals_retired::p_guicursor).cast()
+}
+#[inline]
+fn state_ptr() -> *const i32 {
+    (&raw const crate::startup::globals_retired::State).cast()
+}
+#[inline]
+fn finish_operator_ptr() -> *const bool {
+    (&raw const crate::startup::globals_retired::finish_op).cast()
+}
+#[inline]
+fn visual_ptr() -> *const bool {
+    (&raw const crate::startup::globals_retired::VIsual_active).cast()
+}
+#[inline]
+fn selection_ptr() -> *const *mut u8 {
+    (&raw const crate::startup::globals_retired::p_sel).cast()
+}
+#[inline]
+fn text_host() -> *const crate::value::expression::text::TextHost {
+    (&raw const crate::value::expression::text::retired::reovim_text_host).cast()
+}
+#[inline]
+fn groups_host() -> *const crate::highlight_group::GroupHost {
+    (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
+}
+#[inline]
+fn commandline_host() -> *const crate::completion::boundary::BoundaryHost {
+    (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
+}
+#[inline]
+fn ui_host() -> *const crate::ui::UiHost {
+    (&raw const crate::ui::retired::reovim_ui_host).cast()
+}
+#[inline]
+fn options_host() -> *const crate::options::OptionHost {
+    (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
+        .cast()
 }
 macro_rules! shape {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
@@ -40,10 +72,10 @@ macro_rules! shape {
  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{let $h=&*host;$body}}
  };
 }
-unsafe fn clear(h: &Host) {
+unsafe fn clear(_h: &Host) {
     unsafe {
         for i in 0..18 {
-            let p = h.table.add(i);
+            let p = table_ptr().add(i);
             (*p).shape = 0;
             (*p).blinkwait = 0;
             (*p).blinkon = 0;
@@ -60,14 +92,14 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
     unsafe {
         let mut found_visual_exclusive = false;
         for round in 1..=2 {
-            if round == 2 || **h.option == 0 {
+            if round == 2 || **option_ptr() == 0 {
                 clear(h);
-                if **h.option == 0 {
-                    crate::ui::reovim_ui_mode_info_set(h.ui);
+                if **option_ptr() == 0 {
+                    crate::ui::reovim_ui_mode_info_set(ui_host());
                     return ptr::null();
                 }
             }
-            let mut mode = *h.option;
+            let mut mode = *option_ptr();
             while !mode.is_null() && *mode != 0 {
                 let colon = crate::text_unicode::reovim_text_strchr(mode, 58);
                 let comma = crate::text_unicode::reovim_text_strchr(mode, 44);
@@ -96,7 +128,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                             for i in 0..18 {
                                 if crate::text::reovim_vim_strnicmp(
                                     mode,
-                                    (*h.table.add(i)).name,
+                                    (*table_ptr().add(i)).name,
                                     len,
                                 ) == 0
                                 {
@@ -104,7 +136,8 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                     break;
                                 }
                             }
-                            if found == 18 || i32::from((*h.table.add(found)).used_for) & what == 0
+                            if found == 18
+                                || i32::from((*table_ptr().add(found)).used_for) & what == 0
                             {
                                 return c"E546: Illegal mode".as_ptr().cast();
                             }
@@ -138,23 +171,26 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                 return c"E548: Digit expected".as_ptr().cast();
                             }
                             let n = crate::value::expression::text::reovim_getdigits_int(
-                                h.text, &mut p, false, 0,
+                                text_host(),
+                                &mut p,
+                                false,
+                                0,
                             );
                             if length == 3 {
                                 if n == 0 {
                                     return c"E549: Illegal percentage".as_ptr().cast();
                                 }
                                 if round == 2 {
-                                    (*h.table.add(idx)).shape =
+                                    (*table_ptr().add(idx)).shape =
                                         if initial.eq_ignore_ascii_case(&b'v') {
                                             2
                                         } else {
                                             1
                                         };
-                                    (*h.table.add(idx)).percentage = n;
+                                    (*table_ptr().add(idx)).percentage = n;
                                 }
                             } else if round == 2 {
-                                let entry = h.table.add(idx);
+                                let entry = table_ptr().add(idx);
                                 match length {
                                     9 => (*entry).blinkwait = n,
                                     7 => (*entry).blinkon = n,
@@ -163,7 +199,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                             }
                         } else if prefix(p, c"block") {
                             if round == 2 {
-                                (*h.table.add(idx)).shape = 0;
+                                (*table_ptr().add(idx)).shape = 0;
                             }
                             p = p.add(5);
                         } else {
@@ -181,7 +217,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                 first = crate::highlight_group::reovim_syn_check_group(
                                     p,
                                     slash.offset_from(p) as usize,
-                                    h.groups,
+                                    groups_host(),
                                 );
                                 p = slash.add(1);
                             }
@@ -189,12 +225,12 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                                 let id = crate::highlight_group::reovim_syn_check_group(
                                     p,
                                     end.offset_from(p) as usize,
-                                    h.groups,
+                                    groups_host(),
                                 );
-                                (*h.table.add(idx)).id = id;
-                                (*h.table.add(idx)).language_id = id;
+                                (*table_ptr().add(idx)).id = id;
+                                (*table_ptr().add(idx)).language_id = id;
                                 if !slash.is_null() && slash < end {
-                                    (*h.table.add(idx)).id = first;
+                                    (*table_ptr().add(idx)).id = first;
                                 }
                             }
                             p = end;
@@ -211,8 +247,8 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
             }
         }
         if !found_visual_exclusive {
-            let source = h.table.add(1);
-            let dest = h.table.add(8);
+            let source = table_ptr().add(1);
+            let dest = table_ptr().add(8);
             (*dest).shape = (*source).shape;
             (*dest).percentage = (*source).percentage;
             (*dest).blinkwait = (*source).blinkwait;
@@ -221,7 +257,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
             (*dest).id = (*source).id;
             (*dest).language_id = (*source).language_id;
         }
-        crate::ui::reovim_ui_mode_info_set(h.ui);
+        crate::ui::reovim_ui_mode_info_set(ui_host());
         ptr::null()
     }
 }
@@ -258,13 +294,13 @@ unsafe fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
         dict.size += 1;
     }
 }
-unsafe fn styles(h: &Host, arena: *mut c_void) -> ApiArray {
+unsafe fn styles(_h: &Host, arena: *mut c_void) -> ApiArray {
     unsafe {
         let mut all = crate::api::incoming::reovim_api_direct_arena_array(arena.cast(), 18);
         for i in 0..18 {
-            let p = h.table.add(i);
+            let p = table_ptr().add(i);
             let mut d =
-                (*h.options).arena_dict(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
+                (*options_host()).arena_dict(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
             put(&mut d, c"name", string((*p).full_name));
             put(&mut d, c"short_name", string((*p).name));
             if (*p).used_for & 1 != 0 {
@@ -313,33 +349,19 @@ unsafe fn styles(h: &Host, arena: *mut c_void) -> ApiArray {
 shape!(reovim_clear_shape_table,()->(),h,{clear(h)});
 shape!(reovim_parse_shape_opt,(what:i32)->*const u8,h,{parse(h,what)});
 shape!(reovim_mode_style_array,(arena:*mut c_void)->ApiArray,h,{styles(h,arena)});
-shape!(reovim_cursor_is_block_during_visual,(exclusive:bool)->bool,h,{let p=h.table.add(if exclusive{8}else{1});(*p).shape==0&&(*p).blinkon==0});
-shape!(reovim_cursor_mode_str2int,(mode:*const u8)->i32,h,{for i in 0..18{if CStr::from_ptr((*h.table.add(i)).full_name.cast())==CStr::from_ptr(mode.cast()){return i as i32;}}super::shape_retired::unknown_mode(mode);-1});
-shape!(reovim_cursor_mode_uses_syn_id,(id:i32)->bool,h,{if **h.option==0{return false;}for i in 0..18{let p=h.table.add(i);if (*p).id==id||(*p).language_id==id{return true;}}false});
-shape!(reovim_cursor_get_mode_idx,()->i32,h,{
- let state=*h.state;if state==0x6010{16}else if state==0x80{17}else if state&(0x200|0x100)!=0{3}else if state&0x10!=0{2}else if state&8!=0{
-  if crate::completion::boundary::reovim_cmdline_at_end(h.commandline){4}else if crate::completion::boundary::reovim_cmdline_overstrike(h.commandline){6}else{5}
- }else if *h.finish_operator{7}else if *h.visual{if **h.selection==b'e'{8}else{1}}else{0}
+shape!(reovim_cursor_is_block_during_visual,(exclusive:bool)->bool,_h,{let p=table_ptr().add(if exclusive{8}else{1});(*p).shape==0&&(*p).blinkon==0});
+shape!(reovim_cursor_mode_str2int,(mode:*const u8)->i32,_h,{for i in 0..18{if CStr::from_ptr((*table_ptr().add(i)).full_name.cast())==CStr::from_ptr(mode.cast()){return i as i32;}}super::shape_retired::unknown_mode(mode);-1});
+shape!(reovim_cursor_mode_uses_syn_id,(id:i32)->bool,_h,{if **option_ptr()==0{return false;}for i in 0..18{let p=table_ptr().add(i);if (*p).id==id||(*p).language_id==id{return true;}}false});
+shape!(reovim_cursor_get_mode_idx,()->i32,_h,{
+ let state=*state_ptr();if state==0x6010{16}else if state==0x80{17}else if state&(0x200|0x100)!=0{3}else if state&0x10!=0{2}else if state&8!=0{
+  if crate::completion::boundary::reovim_cmdline_at_end(commandline_host()){4}else if crate::completion::boundary::reovim_cmdline_overstrike(commandline_host()){6}else{5}
+ }else if *finish_operator_ptr(){7}else if *visual_ptr(){if **selection_ptr()==b'e'{8}else{1}}else{0}
 });
 
 /// # Safety
 /// `out` points to `capacity` writable size values.
 pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
-        core::mem::size_of::<Host>(),
-        core::mem::align_of::<Host>(),
-        core::mem::offset_of!(Host, table),
-        core::mem::offset_of!(Host, option),
-        core::mem::offset_of!(Host, state),
-        core::mem::offset_of!(Host, finish_operator),
-        core::mem::offset_of!(Host, visual),
-        core::mem::offset_of!(Host, selection),
-        core::mem::offset_of!(Host, text),
-        core::mem::offset_of!(Host, groups),
-        core::mem::offset_of!(Host, commandline),
-        core::mem::offset_of!(Host, ui),
-        core::mem::offset_of!(Host, decorations),
-        core::mem::offset_of!(Host, options),
         core::mem::size_of::<Entry>(),
         core::mem::align_of::<Entry>(),
         core::mem::offset_of!(Entry, full_name),

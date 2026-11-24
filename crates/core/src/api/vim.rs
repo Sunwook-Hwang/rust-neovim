@@ -2677,7 +2677,10 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         let mut options = ptr::read(vim_hf::terminal_callbacks());
         options.data = ch;
         options.width = (read::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
-            - crate::cursor::viewport::reovim_win_col_off(win, (*w.mouse).viewport))
+            - crate::cursor::viewport::reovim_win_col_off(
+                win,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            ))
         .max(0) as u16;
         options.height = read::<i32>(win, crate::value::window::WIN_VIEW_HEIGHT) as u16;
         options.force_crlf =
@@ -2904,7 +2907,10 @@ unsafe fn eval_statusline(
         let maximum = if opts.present & vim_hf::statusline_bits()[2] != 0 {
             opts.max_width as i32
         } else if line != 0 {
-            crate::cursor::viewport::reovim_win_col_off(win, (*w.mouse).viewport)
+            crate::cursor::viewport::reovim_win_col_off(
+                win,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            )
         } else if opts.tabline
             || (!opts.winbar && window::reovim_global_stl_height(vim_hf::windows()) > 0)
         {

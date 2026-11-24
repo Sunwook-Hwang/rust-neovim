@@ -114,22 +114,25 @@ fn text_alloc() -> crate::text::Alloc {
 #[inline]
 unsafe fn validate_height(a0: *mut c_void) {
     unsafe {
-        let v = (*mouse_host()).viewport;
-        crate::cursor::viewport::reovim_validate_cheight(a0, v)
+        crate::cursor::viewport::reovim_validate_cheight(
+            a0,
+            &raw const crate::cursor::viewport::retired::reovim_viewport_host,
+        )
     }
 }
 #[inline]
 unsafe fn validate_column(a0: *mut c_void) {
     unsafe {
-        let v = (*mouse_host()).viewport;
-        crate::cursor::viewport::reovim_validate_cursor_col(a0, v)
+        crate::cursor::viewport::reovim_validate_cursor_col(
+            a0,
+            &raw const crate::cursor::viewport::retired::reovim_viewport_host,
+        )
     }
 }
 #[inline]
 unsafe fn line_height(a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
     unsafe {
-        let v = (*mouse_host()).viewport;
-        crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text)
+        crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, crate::host_tables::plines())
     }
 }
 const EXARG_SIZE: usize = 192;
@@ -1686,7 +1689,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             }
                             crate::cursor::viewport::reovim_validate_cursor(
                                 *w.current_win,
-                                (*w.mouse).viewport,
+                                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                             );
                             crate::screen::reovim_redraw_later(
                                 *w.current_win,

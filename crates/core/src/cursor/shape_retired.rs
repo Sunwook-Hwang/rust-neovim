@@ -9,7 +9,6 @@ use super::shape::{
     reovim_parse_shape_opt,
 };
 use crate::decoration::ApiArray;
-use crate::startup::globals_retired;
 use core::{ffi::c_void, ptr};
 
 /// One `shape_table` row: `{ full_name, 0, 0, 0, blinkwait, blinkon, blinkoff, 0, 0, name, used_for }`.
@@ -77,28 +76,9 @@ pub(super) unsafe extern "C" fn unknown_mode(mode: *const u8) {
     }
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for Host {}
-
 /// `reovim_cursor_shape_host` of the retired `cursor_shape.c`.
 #[unsafe(no_mangle)]
-pub static reovim_cursor_shape_host: Host = Host {
-    table: (&raw mut shape_table).cast(),
-    option: (&raw const globals_retired::p_guicursor).cast(),
-    state: (&raw const globals_retired::State).cast(),
-    finish_operator: (&raw const globals_retired::finish_op).cast(),
-    visual: (&raw const globals_retired::VIsual_active).cast(),
-    selection: (&raw const globals_retired::p_sel).cast(),
-    text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
-    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
-    commandline: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host)
-        .cast(),
-    ui: (&raw const crate::ui::retired::reovim_ui_host).cast(),
-    decorations: (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
-    options:
-        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
-            .cast(),
-};
+pub static reovim_cursor_shape_host: Host = Host(0);
 
 const HOST: *const Host = &raw const reovim_cursor_shape_host;
 

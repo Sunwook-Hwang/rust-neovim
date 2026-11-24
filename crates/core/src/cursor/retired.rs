@@ -3,24 +3,19 @@
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/display_retired_cursor_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{CursorHost, plines};
-use crate::{
-    input::edit::text::CharacterSizeContext, startup::globals_retired, value::mbyte::Position,
-};
+use super::CursorHost;
+use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
 use core::{
     ffi::{c_char, c_void},
     mem::MaybeUninit,
 };
 
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
-
 unsafe extern "C" {
-    fn get_ve_flags(window: *mut c_void) -> u32;
+    pub(crate) fn get_ve_flags(window: *mut c_void) -> u32;
 }
-use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
+use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
 pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
 use crate::screen::retired::redraw_later;
-use crate::value::marks::retired::entry_mark_mb_adjustpos as mark_mb_adjustpos;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =
@@ -37,46 +32,9 @@ pub(crate) unsafe extern "C" fn redraw(window: *mut c_void) {
     unsafe { redraw_later(window, 40) }
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for CursorHost {}
-
 /// `reovim_cursor_host` of the retired `cursor.c`.
 #[unsafe(no_mangle)]
-pub static reovim_cursor_host: CursorHost = CursorHost {
-    values: (&raw const crate::value::typval_retired::reovim_value_host).cast(),
-    memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
-    plines: &raw const plines::retired::reovim_plines_host,
-    mbyte: (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast(),
-    current_win: (&raw mut globals_retired::curwin).cast(),
-    current_buf: (&raw mut globals_retired::curbuf).cast(),
-    state: (&raw const globals_retired::State).cast(),
-    restart: (&raw const globals_retired::restart_edit).cast(),
-    visual_active: (&raw const globals_retired::VIsual_active).cast(),
-    selection: (&raw const globals_retired::p_sel).cast(),
-    visual: (&raw mut globals_retired::VIsual).cast(),
-    // offsetof(win_T, w_virtcol / w_set_curswant)
-    win_virtcol: 596,
-    win_set_curswant: 152,
-    // offsetof(buf_T, b_ml.ml_line_count)
-    buf_lines: super::BUF_LINES,
-    ve_flags: get_ve_flags,
-    virtual_active: crate::foundations::state_retired::entry_virtual_active,
-    breaks: utf8proc_grapheme_break_stateful,
-    // `ml_replace` is exported from Rust as "C-unwind"; same function, C host field type.
-    replace: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C-unwind" fn(i32, *mut u8, bool) -> i32,
-            unsafe extern "C" fn(i32, *mut u8, bool) -> i32,
-        >(crate::storage::memline::native::ml_replace)
-    },
-    adjust: mark_mb_adjustpos,
-    fold: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C-unwind" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-            unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-        >(hasFolding)
-    },
-};
+pub static reovim_cursor_host: CursorHost = CursorHost(0);
 
 const HOST: &CursorHost = &reovim_cursor_host;
 

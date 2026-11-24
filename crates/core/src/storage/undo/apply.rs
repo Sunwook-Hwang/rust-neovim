@@ -243,7 +243,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         }
         crate::cursor::reovim_check_cursor(
             *(*u.window()).current_win,
-            (*(*(*u.window()).mouse).viewport).cursor,
+            crate::host_tables::cursor(),
         );
         *field::<i32>(current(u), save::B_U_SEQ_CUR) = (*header).sequence;
         if undo {

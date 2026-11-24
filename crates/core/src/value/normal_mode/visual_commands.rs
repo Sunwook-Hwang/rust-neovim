@@ -41,7 +41,7 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
         let ops = &*h.ops();
         if (*cap).count > 0 && *ops.resel_visual_mode() != 0 {
             let screen = &*(*h.messages()).screen;
-            let view = (*(*screen.windows).mouse).viewport;
+            let view = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             *h.visual() = *cursor(h);
             *h.visual_active() = true;
             *h.visual_reselect() = 1;
@@ -197,8 +197,8 @@ pub(super) unsafe fn nv_object(h: &NormalHost, cap: *mut Command) {
         if !ok {
             clearopbeep(h, op);
         }
-        let view = (*(*(*(*h.messages()).screen).windows).mouse).viewport;
-        crate::cursor::reovim_adjust_cursor_col((*view).cursor);
+        let _view = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        crate::cursor::reovim_adjust_cursor_col(crate::host_tables::cursor());
         set_curswant_later(h, true);
     }
 }

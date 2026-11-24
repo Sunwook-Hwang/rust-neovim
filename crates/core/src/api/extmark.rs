@@ -950,7 +950,7 @@ unsafe fn changed_window(win: *mut c_void) {
     unsafe {
         crate::cursor::viewport::reovim_changed_window_setting(
             win,
-            (*(*(&raw const reovim_window_host).cast::<WindowHost>()).mouse).viewport,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
         );
     }
 }

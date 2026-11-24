@@ -2063,7 +2063,7 @@ unsafe fn do_search(
         if options & 1 != 0 {
             dir = if dir == 47 { 63 } else { 47 };
         }
-        let fold = (*(*h.regex()).cursor_host).fold;
+        let fold = crate::fold::retired::entry_hasFolding;
         if dir == 47 {
             if fold(*h.current_win(), pos.line, ptr::null_mut(), &mut pos.line) {
                 pos.col = i32::MAX - 2;
@@ -2340,7 +2340,7 @@ unsafe fn do_search(
                 *cursor() = pos;
                 *(*h.current_win())
                     .cast::<u8>()
-                    .add((*(*h.regex()).cursor_host).win_set_curswant)
+                    .add(crate::cursor::WIN_SET_CURSWANT)
                     .cast::<i32>() = 1;
                 break 'command result;
             }
@@ -2902,11 +2902,7 @@ export_abi!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Valu
 impl SearchHost {
     #[inline]
     pub(crate) unsafe fn setmouse(&self) {
-        unsafe {
-            crate::cursor::mouse::reovim_setmouse(
-                (*crate::cursor::viewport::retired::reovim_viewport_host.windows).mouse,
-            )
-        }
+        unsafe { crate::cursor::mouse::reovim_setmouse(crate::host_tables::mouse()) }
     }
 }
 
@@ -2914,15 +2910,14 @@ impl SearchHost {
     #[inline]
     pub(crate) unsafe fn match_col(&self, a0: *mut crate::value::mbyte::Position) -> i32 {
         unsafe {
-            let v = &crate::cursor::viewport::retired::reovim_viewport_host;
             let mut column = 0;
             crate::cursor::plines::reovim_getvcol(
-                *(*v.windows).current_win,
+                *(*crate::host_tables::window()).current_win,
                 a0,
                 core::ptr::null_mut(),
                 &mut column,
                 core::ptr::null_mut(),
-                v.text,
+                crate::host_tables::plines(),
             );
             column
         }

@@ -501,8 +501,8 @@ unsafe fn get_text(
 unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
     unsafe {
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let viewport = (*w.mouse).viewport;
-        let cur = (*viewport).cursor;
+        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        let cur = crate::host_tables::cursor();
         let p = field::<Position>(win, w.win_cursor);
         if (*p).line >= lo {
             if (*p).line >= hi {
@@ -513,7 +513,7 @@ unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
             cursor::reovim_check_cursor_col(win, cur);
             cursor::viewport::reovim_changed_cline_bef_curs(win, viewport);
             *field::<i32>(win, crate::value::window::WIN_VALID) &= !64i32;
-            cursor::viewport::scroll::reovim_update_topline(win, (*viewport).scroll);
+            cursor::viewport::scroll::reovim_update_topline(win, crate::host_tables::scroll());
         } else {
             cursor::viewport::reovim_invalidate_botline_win(win, viewport);
         }
@@ -581,9 +581,11 @@ unsafe fn fix_columns(
 ) {
     unsafe {
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let viewport = (*w.mouse).viewport;
-        let cur = (*viewport).cursor;
-        let mode = if win == *w.current_win && *(*cur).state & 16i32 != 0 {
+        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        let cur = crate::host_tables::cursor();
+        let mode = if win == *w.current_win
+            && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 16i32 != 0
+        {
             0
         } else {
             1
@@ -791,15 +793,16 @@ unsafe fn set_lines(
                     (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
                 );
                 let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-                let cur = (*(*w.mouse).viewport).cursor;
-                if *(*cur).visual_active
+                let visual = (&raw mut crate::startup::globals_retired::VIsual)
+                    .cast::<crate::value::mbyte::Position>();
+                if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
                     && b == *w.current_buf
-                    && (*(*cur).visual).line >= start as i32
+                    && (*visual).line >= start as i32
                 {
-                    if (*(*cur).visual).line >= end as i32 {
-                        (*(*cur).visual).line += extra;
+                    if (*visual).line >= end as i32 {
+                        (*visual).line += extra;
                     }
-                    cursor::reovim_check_visual_pos(cur);
+                    cursor::reovim_check_visual_pos(crate::host_tables::cursor());
                 }
                 extmark::extmark_splice(
                     b,
@@ -1067,14 +1070,14 @@ unsafe fn set_text(
                 0i32,
                 (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
             );
-            let cur = (*(*w.mouse).viewport).cursor;
-            if *(*cur).visual_active
+            if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
                 && b == *w.current_buf
                 && *(&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>() != 22
             {
                 fix_position(
                     b,
-                    (*cur).visual,
+                    (&raw mut crate::startup::globals_retired::VIsual)
+                        .cast::<crate::value::mbyte::Position>(),
                     sr as i32,
                     sc as i32,
                     er as i32,
@@ -1083,7 +1086,7 @@ unsafe fn set_text(
                     last_item.size as i32,
                     1,
                 );
-                cursor::reovim_check_visual_pos(cur);
+                cursor::reovim_check_visual_pos(crate::host_tables::cursor());
             }
             extmark::extmark_splice(
                 b,

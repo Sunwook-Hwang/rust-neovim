@@ -4,7 +4,6 @@
 //! `tests/display_retired_plines_move_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::*;
-use crate::startup::globals_retired;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
@@ -13,7 +12,6 @@ unsafe extern "C" {
 pub(super) use crate::diff::retired::{diff_check_fill, diffopt_filler};
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
-use crate::value::mbyte::retired::{reovim_unicode_property, reovim_width_options};
 
 /// Port of the static `reovim_plines_fold` callback: `hasFoldingWin(w, n, first, last,
 /// cache, NULL)`. The other static callbacks of `plines.c` only forwarded to a C
@@ -36,18 +34,8 @@ unsafe impl Sync for Callback {}
 pub static reovim_plines_native_callbacks: [Callback; 1] =
     [Callback(reovim_plines_native_fold as *const ())];
 
-// SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
-pub static reovim_plines_host: Host = Host {
-    cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
-    windows: (&raw const crate::value::window::reovim_window_host).cast(),
-    decorations: (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
-    text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
-    width_options: reovim_width_options,
-    property: reovim_unicode_property,
-    breakat: (&raw const globals_retired::breakat_flags).cast(),
-};
+pub static reovim_plines_host: Host = Host(0);
 
 // C entry points of the retired file.
 const HOST: *const Host = &raw const reovim_plines_host;

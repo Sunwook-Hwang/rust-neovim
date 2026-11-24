@@ -1205,11 +1205,7 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
 impl MbyteHost {
     #[inline]
     pub(crate) unsafe fn cursor_text(&self) -> *mut u8 {
-        unsafe {
-            crate::cursor::reovim_get_cursor_pos_ptr(
-                crate::cursor::viewport::retired::reovim_viewport_host.cursor,
-            )
-        }
+        unsafe { crate::cursor::reovim_get_cursor_pos_ptr(crate::host_tables::cursor()) }
     }
     #[inline]
     pub(crate) unsafe fn changed_windows(&self) {

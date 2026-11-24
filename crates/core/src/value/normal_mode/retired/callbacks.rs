@@ -422,9 +422,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn back_word(
     unsafe { bck_word(count, bigword, false) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_onemore() -> bool {
-    unsafe {
-        ((crate::cursor::retired::reovim_cursor_host.ve_flags)(curwin()) & VE_FLAG_ONEMORE) != 0
-    }
+    unsafe { (crate::cursor::retired::get_ve_flags(curwin()) & VE_FLAG_ONEMORE) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_left() -> bool {
     unsafe { oneleft() != 0 }
@@ -485,7 +483,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn handle_k_event() {
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_all() -> bool {
-    unsafe { (crate::cursor::retired::reovim_cursor_host.ve_flags)(curwin()) == VE_FLAG_ALL }
+    unsafe { crate::cursor::retired::get_ve_flags(curwin()) == VE_FLAG_ALL }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_changedtick_i() {
     unsafe { *at::<i64>(curbuf(), B_LAST_CHANGEDTICK_I) = *at::<i64>(curbuf(), B_CHANGEDTICK) }
@@ -608,9 +606,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn can_insert() -> bo
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_block() -> bool {
-    unsafe {
-        ((crate::cursor::retired::reovim_cursor_host.ve_flags)(curwin()) & VE_FLAG_BLOCK) != 0
-    }
+    unsafe { (crate::cursor::retired::get_ve_flags(curwin()) & VE_FLAG_BLOCK) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_virtcol() {
     unsafe {
@@ -671,10 +667,10 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn selectmode_has(c: 
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn adjust_pos(pos: *mut Pos) {
-    unsafe { (crate::cursor::retired::reovim_cursor_host.adjust)(curbuf(), pos) }
+    unsafe { crate::value::marks::retired::entry_mark_mb_adjustpos(curbuf(), pos) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn virtual_is_active() -> bool {
-    unsafe { (crate::cursor::retired::reovim_cursor_host.virtual_active)(curwin()) }
+    unsafe { crate::foundations::state_retired::entry_virtual_active(curwin()) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_cells_minus_one(
     pos: *mut Pos,

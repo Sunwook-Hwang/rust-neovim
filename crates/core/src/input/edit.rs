@@ -182,5 +182,5 @@ pub mod backspace;
 pub(crate) mod retired;
 
 pub(crate) unsafe fn viewport(_e: &EditHost) -> *const crate::cursor::viewport::Host {
-    unsafe { (*crate::input::buffer::buffer_hf::mouse()).viewport }
+    &raw const crate::cursor::viewport::retired::reovim_viewport_host
 }

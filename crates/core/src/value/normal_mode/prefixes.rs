@@ -10,8 +10,8 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
         let oa = (*cap).operator;
         let raw = cap.cast();
         let m = &*h.messages();
-        let v = screen_motion::viewport(h);
-        let w = &*v.windows;
+        let _v = screen_motion::viewport(h);
+        let w = &*crate::host_tables::window();
         let key = (*cap).next;
         // Normalize only for dispatch. Helpers still see the original keypad key.
         let dispatch = if key == *h.keys().add(K_BS) {
@@ -93,8 +93,11 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             Some(b'M') => {
                 (*oa).motion = MT_CHAR_WISE;
                 (*oa).inclusive = false;
-                let length =
-                    plines::reovim_linetabsize(*h.current_win(), (*cursor(h)).line, v.text);
+                let length = plines::reovim_linetabsize(
+                    *h.current_win(),
+                    (*cursor(h)).line,
+                    crate::host_tables::plines(),
+                );
                 let count = (*cap).count;
                 crate::value::normal_mode::retired::callbacks::col_advance(
                     if (1..=100).contains(&count) {
@@ -232,7 +235,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         let oa = (*cap).operator;
         let m = &*h.messages();
         let v = screen_motion::viewport(h);
-        let w = &*v.windows;
+        let w = &*crate::host_tables::window();
         let q = &crate::fold::retired::reovim_fold_query_host;
         let control = &*q.control();
         let tree = &*control.tree();
@@ -291,7 +294,12 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                         load::<i32>(win(), crate::value::window::WIN_BOTLINE).min(line_count(h));
                 } else if key == Some(b'^') {
                     if (*cap).count != 0 {
-                        viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true, v.scroll);
+                        viewport::scroll::reovim_scroll_cursor_bot(
+                            win(),
+                            0,
+                            true,
+                            crate::host_tables::scroll(),
+                        );
                         (*cursor(h)).line = load(win(), crate::value::window::WIN_TOPLINE);
                     } else {
                         (*cursor(h)).line =
@@ -302,13 +310,24 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
                 }
                 match dispatch {
-                    Some(b'.' | b'z') => {
-                        viewport::scroll::reovim_scroll_cursor_halfway(win(), true, false, v.scroll)
-                    }
-                    Some(b'^' | b'-' | b'b') => {
-                        viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true, v.scroll)
-                    }
-                    _ => viewport::scroll::reovim_scroll_cursor_top(win(), 0, 1, v.scroll),
+                    Some(b'.' | b'z') => viewport::scroll::reovim_scroll_cursor_halfway(
+                        win(),
+                        true,
+                        false,
+                        crate::host_tables::scroll(),
+                    ),
+                    Some(b'^' | b'-' | b'b') => viewport::scroll::reovim_scroll_cursor_bot(
+                        win(),
+                        0,
+                        true,
+                        crate::host_tables::scroll(),
+                    ),
+                    _ => viewport::scroll::reovim_scroll_cursor_top(
+                        win(),
+                        0,
+                        1,
+                        crate::host_tables::scroll(),
+                    ),
                 }
                 crate::screen::reovim_redraw_later(win(), 10, m.screen);
                 crate::value::window::reovim_set_fraction(win(), w);
@@ -345,7 +364,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                             if start { out } else { ptr::null_mut() },
                             ptr::null_mut(),
                             if start { ptr::null_mut() } else { out },
-                            v.text,
+                            crate::host_tables::plines(),
                         );
                     }
                     let col = if start {

@@ -265,10 +265,9 @@ unsafe fn next(info: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
         if *p < 128 {
             crate::render::char_info(p)
         } else {
-            let c = &crate::cursor::retired::reovim_cursor_host;
             crate::render::reovim_utfc_next_direct(
                 info,
-                c.breaks,
+                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                 crate::value::mbyte::MbyteHost::arabic_shaping(),
             )
         }
@@ -1009,7 +1008,7 @@ pub unsafe extern "C" fn reovim_do_put(
             more_lines(added);
             *window()
                 .cast::<u8>()
-                .add(crate::cursor::retired::reovim_cursor_host.win_set_curswant)
+                .add(crate::cursor::WIN_SET_CURSWANT)
                 .cast::<bool>() = true;
             let len = length((*cursor()).line);
             if (*cursor()).col > len {
@@ -1040,21 +1039,27 @@ pub(crate) unsafe fn virtual_position(a0: *mut c_void, a1: *mut Position, a2: i3
     unsafe {
         let mut scratch =
             core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
-        crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast(), (*v).cursor)
+        let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        crate::cursor::reovim_getvpos(
+            a0,
+            a1,
+            a2,
+            scratch.as_mut_ptr().cast(),
+            crate::host_tables::cursor(),
+        )
     }
 }
 #[inline]
 pub(crate) unsafe fn before_cursor(a0: *mut c_void) {
     unsafe {
-        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
+        let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
     }
 }
 #[inline]
 pub(crate) unsafe fn invalidate_bottom(a0: *mut c_void) {
     unsafe {
-        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
+        let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         crate::cursor::viewport::reovim_invalidate_botline_win(a0, v)
     }
 }

@@ -168,30 +168,20 @@ impl IndentEditOps for IndentEditHost {
     }
     #[inline]
     unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 {
-        unsafe {
-            let v = (*self.cursor()).plines;
-            crate::cursor::plines::reovim_getvcol_nolist(a0, v)
-        }
+        unsafe { crate::cursor::plines::reovim_getvcol_nolist(a0, crate::host_tables::plines()) }
     }
     #[inline]
     unsafe fn col_off(&self, a0: *mut c_void) -> i32 {
-        unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::viewport::reovim_win_col_off(a0, v)
-        }
+        unsafe { crate::cursor::viewport::reovim_win_col_off(a0, crate::host_tables::viewport()) }
     }
     #[inline]
     unsafe fn col_off2(&self, a0: *mut c_void) -> i32 {
-        unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::viewport::reovim_win_col_off2(a0, v)
-        }
+        unsafe { crate::cursor::viewport::reovim_win_col_off2(a0, crate::host_tables::viewport()) }
     }
     #[inline]
     unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 {
         unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text)
+            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, crate::host_tables::plines())
         }
     }
     #[inline]
@@ -204,7 +194,7 @@ impl IndentEditOps for IndentEditHost {
                 &mut col,
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
-                (*self.cursor()).plines,
+                crate::host_tables::plines(),
             );
             col
         }
@@ -212,8 +202,10 @@ impl IndentEditOps for IndentEditHost {
     #[inline]
     unsafe fn changed_cline(&self, a0: *mut c_void) {
         unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
+            crate::cursor::viewport::reovim_changed_cline_bef_curs(
+                a0,
+                crate::host_tables::viewport(),
+            )
         }
     }
 }
@@ -763,7 +755,7 @@ unsafe fn copy_indent(h: &IndentEditHost, size: i32, src: *mut u8) -> bool {
             output,
             line_len as usize,
         );
-        ((*h.cursor()).replace)((*cursor(h)).line, line, false);
+        crate::storage::memline::native::ml_replace((*cursor(h)).line, line, false);
         (*cursor(h)).col = indent_len;
         true
     }
@@ -987,7 +979,7 @@ unsafe fn set_indent(h: &IndentEditHost, size: i32, flags: i32) -> bool {
         let result = if flags & 4 == 0 || retired::u_savesub((*cursor(h)).line) == 1 {
             let old_offset = p.offset_from(oldline) as i32;
             let new_offset = output.offset_from(newline) as i32;
-            ((*h.cursor()).replace)((*cursor(h)).line, newline, false);
+            crate::storage::memline::native::ml_replace((*cursor(h)).line, newline, false);
             if flags & 8 == 0 {
                 retired::native_edit_splice(
                     (*cursor(h)).line - 1,
@@ -1025,10 +1017,10 @@ unsafe fn next_lisp_char(
         if *next < 0x80 {
             crate::render::char_info(next)
         } else {
-            let host = &*h.cursor();
+            let _host = &*h.cursor();
             crate::render::reovim_utfc_next_direct(
                 ci,
-                host.breaks,
+                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
                 crate::value::mbyte::MbyteHost::arabic_shaping(),
             )
         }
@@ -1398,7 +1390,7 @@ unsafe fn change_indent(
             );
             *new_line.add((*cursor(h)).col as usize) = 0;
             let new_col = (*cursor(h)).col;
-            ((*h.cursor()).replace)((*cursor(h)).line, original, false);
+            crate::storage::memline::native::ml_replace((*cursor(h)).line, original, false);
             (*cursor(h)).col = original_col;
             *h.splice_pending() += 1;
             retired::backspace_until_column(0);
@@ -1514,7 +1506,9 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
                             p = new_line.add(start_col as usize);
                             ptr::write_bytes(p, b'\t', tabs as usize);
                             ptr::write_bytes(p.add(tabs as usize), b' ', spaces as usize);
-                            if ((*h.cursor()).replace)(line, new_line, false) == 1 {
+                            if crate::storage::memline::native::ml_replace(line, new_line, false)
+                                == 1
+                            {
                                 new_line = load(*h.current_buf(), retired::B_ML_LINE_PTR);
                                 retired::native_edit_splice(line - 1, 0, old_len, new_len - 1);
                             }

@@ -17,25 +17,21 @@ pub struct Command {
     pub result: i32,
     pub search: *mut u8,
 }
-#[repr(C)]
-pub struct Host {
-    pub mouse: *const super::Host,
-    pub modifiers: *const i32,
-    pub state: *const i32,
-    pub vertical: *const i64,
-    pub horizontal: *const i64,
-    pub arrow: *const crate::input::edit::arrow::ArrowHost,
-    pub navigation: *const crate::command::navigation::NavigationHost,
-    pub tab_clicks: *const *mut crate::statusline::ClickDefinition,
-}
-unsafe fn scroll(h: &Host, cap: *mut Command) {
+#[repr(transparent)]
+pub struct Host(pub u8);
+unsafe fn scroll(cap: *mut Command) {
     unsafe {
-        let m = &*h.mouse;
-        let v = &*m.viewport;
-        let wh = &*v.windows;
-        let shifted = *h.modifiers & 6 != 0;
+        let _v = viewport();
+        let wh = &*crate::host_tables::window();
+        let modifiers = (&raw const crate::startup::globals_retired::mod_mask).cast::<i32>();
+        let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
+        let vertical =
+            (&raw const crate::startup::globals_retired::p_mousescroll_vert).cast::<i64>();
+        let horizontal =
+            (&raw const crate::startup::globals_retired::p_mousescroll_hor).cast::<i64>();
+        let shifted = *modifiers & 6 != 0;
         if (*cap).argument == 1 || (*cap).argument == 0 {
-            if *h.state & 1 != 0 && shifted {
+            if *state & 1 != 0 && shifted {
                 let mut op = core::mem::MaybeUninit::<OperatorArguments>::zeroed();
                 let mut cmd = core::mem::MaybeUninit::<Command>::zeroed();
                 (*cmd.as_mut_ptr()).operator = op.as_mut_ptr();
@@ -45,7 +41,7 @@ unsafe fn scroll(h: &Host, cap: *mut Command) {
                     false,
                     op.as_mut_ptr().cast(),
                     cmd.as_mut_ptr().cast(),
-                    v.scroll,
+                    crate::host_tables::scroll(),
                 );
             } else {
                 let w = *wh.current_win;
@@ -53,7 +49,7 @@ unsafe fn scroll(h: &Host, cap: *mut Command) {
                     load::<i32>(w, crate::value::window::WIN_BOTLINE)
                         - load::<i32>(w, crate::value::window::WIN_TOPLINE)
                 } else {
-                    *h.vertical as i32
+                    *vertical as i32
                 };
                 if (*cap).count_one > 0 {
                     (*cap).count = (*cap).count_one;
@@ -65,21 +61,21 @@ unsafe fn scroll(h: &Host, cap: *mut Command) {
             let step = if shifted {
                 load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH)
             } else {
-                *h.horizontal as i32
+                *horizontal as i32
             };
             let left = load::<i32>(w, crate::value::window::WIN_LEFTCOL)
                 + if (*cap).argument == -2 { -step } else { step };
-            super::horizontal(m, left.max(0));
+            super::horizontal(left.max(0));
         }
     }
 }
-unsafe fn select_window(m: &super::Host, old: *mut c_void) -> bool {
+unsafe fn select_window(old: *mut c_void) -> bool {
     unsafe {
-        let v = &*m.viewport;
-        let wh = &*v.windows;
-        if *m.row >= 0 && *m.col >= 0 {
-            let (mut g, mut r, mut c) = (*m.grid, *m.row, *m.col);
-            *wh.current_win = inner(m, &mut g, &mut r, &mut c);
+        let v = viewport();
+        let wh = &*crate::host_tables::window();
+        if *mouse_row() >= 0 && *mouse_col() >= 0 {
+            let (mut g, mut r, mut c) = (*mouse_grid(), *mouse_row(), *mouse_col());
+            *wh.current_win = inner(&mut g, &mut r, &mut c);
             if (*wh.current_win).is_null() {
                 *wh.current_win = old;
                 return false;
@@ -89,10 +85,10 @@ unsafe fn select_window(m: &super::Host, old: *mut c_void) -> bool {
         true
     }
 }
-unsafe fn restore(m: &super::Host, old: *mut c_void) {
+unsafe fn restore(old: *mut c_void) {
     unsafe {
-        let v = &*m.viewport;
-        let wh = &*v.windows;
+        let v = viewport();
+        let wh = &*crate::host_tables::window();
         *field::<bool>(*wh.current_win, crate::value::window::WIN_REDR_STATUS) = true;
         *wh.current_win = old;
         *wh.current_buf = buffer(v, old);
@@ -100,48 +96,44 @@ unsafe fn restore(m: &super::Host, old: *mut c_void) {
 }
 /// # Safety
 /// Command arguments and live mouse/editor globals obey the Native scroll contract.
-pub unsafe extern "C" fn reovim_do_mousescroll(cap: *mut Command, host: *const Host) {
-    unsafe { scroll(&*host, cap) }
+pub unsafe extern "C" fn reovim_do_mousescroll(cap: *mut Command, _host: *const Host) {
+    unsafe { scroll(cap) }
 }
 /// # Safety
 /// Current window/buffer are restored in the same order as the Native controller.
-pub unsafe extern "C" fn reovim_nv_mousescroll(cap: *mut Command, host: *const Host) {
+pub unsafe extern "C" fn reovim_nv_mousescroll(cap: *mut Command, _host: *const Host) {
     unsafe {
-        let h = &*host;
-        let m = &*h.mouse;
-        let wh = &*(*m.viewport).windows;
+        let wh = &*crate::host_tables::window();
         let old = *wh.current_win;
-        if !select_window(m, old) {
+        if !select_window(old) {
             return;
         }
-        scroll(h, cap);
-        restore(m, old);
+        scroll(cap);
+        restore(old);
     }
 }
 /// # Safety
 /// Insert arrow state and command/operator scratch retain the Native invocation lifetime.
-pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
+pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, _host: *const Host) {
     unsafe {
-        let h = &*host;
-        let m = &*h.mouse;
-        let v = &*m.viewport;
-        let wh = &*v.windows;
+        let v = viewport();
+        let wh = &*crate::host_tables::window();
         let mut cap = core::mem::MaybeUninit::<Command>::zeroed().assume_init();
         let mut op = core::mem::MaybeUninit::<OperatorArguments>::zeroed();
         cap.operator = op.as_mut_ptr();
         cap.argument = dir;
         cap.character = match dir {
-            1 => (*m.keys)[13],
-            0 => (*m.keys)[12],
-            -1 => (*m.keys)[14],
-            -2 => (*m.keys)[15],
+            1 => super::retired::reovim_mouse_keys[13],
+            0 => super::retired::reovim_mouse_keys[12],
+            -1 => super::retired::reovim_mouse_keys[14],
+            -2 => super::retired::reovim_mouse_keys[15],
             _ => {
                 super::retired::reovim_mouse_invalid_direction(dir);
                 0
             }
         };
         let old = *wh.current_win;
-        if !select_window(m, old) {
+        if !select_window(old) {
             return;
         }
         if *wh.current_win == old {
@@ -153,12 +145,15 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
             );
         }
         let original = *position(v, *wh.current_win);
-        scroll(h, &mut cap);
-        restore(m, old);
+        scroll(&mut cap);
+        restore(old);
         let now = *position(v, *wh.current_win);
         if now.line != original.line || now.col != original.col || now.extra != original.extra {
             let mut original = original;
-            crate::input::edit::arrow::reovim_start_arrow(&mut original, h.arrow);
+            crate::input::edit::arrow::reovim_start_arrow(
+                &mut original,
+                &raw const crate::input::edit::retired::reovim_insert_arrow_host,
+            );
             crate::input::edit::reovim_set_can_cindent(
                 true,
                 &raw const crate::input::edit::retired::reovim_edit_host,
@@ -168,11 +163,10 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
 }
 /// # Safety
 /// Tab lifetimes may change during Native autocommands and canonical close controllers.
-pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32, host: *const Host) {
+pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32, _host: *const Host) {
     unsafe {
-        let h = &*host;
-        let wh = &*(*h.mouse).viewport;
-        let wh = &*wh.windows;
+        let wh = &*crate::host_tables::window();
+        let navigation = &raw const crate::command::ex_docmd_retired::reovim_ex_navigation_host;
         let tab = if number == 999 {
             *wh.current_tab
         } else {
@@ -180,21 +174,21 @@ pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32, host: *const Host) 
         };
         if tab == *wh.current_tab {
             if !load::<*mut c_void>(*wh.first_tab, crate::value::window::TAB_NEXT).is_null() {
-                crate::command::navigation::reovim_ex_close_tab(0, h.navigation);
+                crate::command::navigation::reovim_ex_close_tab(0, navigation);
             }
         } else if !tab.is_null() {
-            crate::command::navigation::reovim_ex_close_other_tab(tab, 0, h.navigation);
+            crate::command::navigation::reovim_ex_close_other_tab(tab, 0, navigation);
         }
     }
 }
 /// # Safety
 /// Mouse column indexes the live tab-page click definition array.
-pub unsafe extern "C" fn reovim_move_tab_to_mouse(host: *const Host) {
+pub unsafe extern "C" fn reovim_move_tab_to_mouse(_host: *const Host) {
     unsafe {
-        let h = &*host;
-        let m = &*h.mouse;
-        let wh = &*(*m.viewport).windows;
-        let n = (*(*h.tab_clicks).add(*m.col as usize)).tab;
+        let wh = &*crate::host_tables::window();
+        let tab_clicks = (&raw const crate::startup::globals_retired::tab_page_click_defs)
+            .cast::<*mut crate::statusline::ClickDefinition>();
+        let n = (*(*tab_clicks).add(*mouse_col() as usize)).tab;
         crate::value::window::reovim_tabpage_move(
             if n <= 0 {
                 9999
@@ -206,44 +200,6 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse(host: *const Host) {
             wh,
         );
     }
-}
-
-/// # Safety
-/// `out` points to `capacity` writable size values.
-pub unsafe extern "C" fn reovim_mouse_control_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<Host>(),
-        core::mem::align_of::<Host>(),
-        core::mem::offset_of!(Host, mouse),
-        core::mem::offset_of!(Host, modifiers),
-        core::mem::offset_of!(Host, state),
-        core::mem::offset_of!(Host, vertical),
-        core::mem::offset_of!(Host, horizontal),
-        core::mem::offset_of!(Host, arrow),
-        core::mem::offset_of!(Host, navigation),
-        core::mem::offset_of!(Host, tab_clicks),
-        core::mem::size_of::<Command>(),
-        core::mem::align_of::<Command>(),
-        core::mem::offset_of!(Command, operator),
-        core::mem::offset_of!(Command, prefix),
-        core::mem::offset_of!(Command, character),
-        core::mem::offset_of!(Command, next),
-        core::mem::offset_of!(Command, composing),
-        core::mem::offset_of!(Command, composing_length),
-        core::mem::offset_of!(Command, extra),
-        core::mem::offset_of!(Command, operator_count),
-        core::mem::offset_of!(Command, count),
-        core::mem::offset_of!(Command, count_one),
-        core::mem::offset_of!(Command, argument),
-        core::mem::offset_of!(Command, result),
-        core::mem::offset_of!(Command, search),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
 }
 
 pub(crate) unsafe fn do_mousescroll(cap: *mut Command) {

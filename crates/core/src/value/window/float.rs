@@ -91,7 +91,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         *field::<i32>(window, crate::value::window::WIN_HEIGHT) = load::<i32>(config, crate::value::window::CONFIG_HEIGHT).max(1);
         let relative = load::<i32>(config, super::CONFIG_RELATIVE);
         if relative == super::RELATIVE_CURSOR {
-            crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
+            crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (&raw const crate::cursor::viewport::retired::reovim_viewport_host));
             *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
             *field::<f64>(config, crate::value::window::CONFIG_ROW) +=
                 f64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WROW));

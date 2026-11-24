@@ -22,13 +22,13 @@ static mut PREVIOUS: PreviousView = PreviousView {
 
 unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
     unsafe {
-        let windows = &*(*(*h.messages()).screen).windows;
-        let viewport = &*(*windows.mouse).viewport;
+        let _windows = &*(*(*h.messages()).screen).windows;
+        let _viewport = &*(&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         plines::reovim_plines_m_win_fill(
             win,
             1,
             load(win, crate::value::window::WIN_TOPLINE),
-            viewport.text,
+            crate::host_tables::plines(),
         ) - load::<i32>(win, crate::value::window::WIN_TOPFILL)
     }
 }
@@ -38,7 +38,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
     unsafe {
         let screen = &*(*h.messages()).screen;
         let windows = &*screen.windows;
-        let view = &*(*windows.mouse).viewport;
+        let _view = &*(&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
         let original = *h.current_win();
         let original_buf = *h.current_buf();
@@ -67,19 +67,24 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                                 win,
                                 load::<i32>(win, crate::value::window::WIN_TOPLINE) + 1,
                                 line_count(h),
-                                view.text,
+                                crate::host_tables::plines(),
                             );
                         let delta = load::<i32>(win, bind_pos).min(max).max(1) - current;
                         if delta > 0 {
-                            scroll::reovim_scrollup(win, delta, false, view.scroll);
+                            scroll::reovim_scrollup(
+                                win,
+                                delta,
+                                false,
+                                crate::host_tables::scroll(),
+                            );
                         } else {
-                            scroll::reovim_scrolldown(win, -delta, 0, view.scroll);
+                            scroll::reovim_scrolldown(win, -delta, 0, crate::host_tables::scroll());
                         }
                     }
                     // diff_set_topline may update diffs and run editor callbacks.
                     let current = *h.current_win();
                     crate::screen::reovim_redraw_later(current, 10, screen);
-                    scroll::reovim_cursor_correct(current, view.scroll);
+                    scroll::reovim_cursor_correct(current, crate::host_tables::scroll());
                     *field::<bool>(*h.current_win(), 700_usize) = true;
                 }
                 if sync_h {
@@ -89,7 +94,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                     crate::cursor::reovim_set_leftcol(
                         left,
                         context.as_mut_ptr().cast(),
-                        view.cursor,
+                        crate::host_tables::cursor(),
                     );
                 }
             }

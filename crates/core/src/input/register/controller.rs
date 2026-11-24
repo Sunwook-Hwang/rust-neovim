@@ -672,7 +672,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
 #[inline]
 pub(crate) unsafe fn update_top(a0: *mut c_void) {
     unsafe {
-        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
-        crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
+        let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
+        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
     }
 }

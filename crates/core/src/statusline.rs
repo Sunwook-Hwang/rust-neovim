@@ -2620,7 +2620,7 @@ impl StatusHost {
                 core::ptr::null_mut(),
                 a1,
                 core::ptr::null_mut(),
-                (*(*(*self.windows()).mouse).viewport).text,
+                crate::host_tables::plines(),
             )
         }
     }

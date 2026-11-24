@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     drawline::{
-        ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, cursor_host,
-        decoration_state, grid_host, highlight_host, retired, screen_host, windows_host,
+        ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, decoration_state,
+        grid_host, highlight_host, retired, screen_host, windows_host,
     },
     value::mbyte::Position,
 };
@@ -85,7 +85,7 @@ pub(super) unsafe fn kernel_paint(
         if !in_visual && search == 0 && area == 0 && line.filler_todo <= 0 {
             let cursor = *field::<Position>(w, windows.win_cursor);
             let highlight = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
-                && column == *field::<i32>(w, (*cursor_host()).win_virtcol)
+                && column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
                 && line.line != cursor.line
             {
                 Some(CURSORCOLUMN_ATTRIBUTE)
@@ -266,7 +266,7 @@ pub(super) unsafe fn kernel_prefix(
 ) {
     unsafe {
         let grid = &*grid_host();
-        let cursor_column = *field::<i32>(w, (*cursor_host()).win_virtcol);
+        let cursor_column = *field::<i32>(w, crate::cursor::WIN_VIRTCOL);
         if !out.cursor_done
             && line.filler_todo <= 0
             && in_current

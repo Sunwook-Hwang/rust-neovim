@@ -40,10 +40,9 @@ unsafe fn word(c: i32) -> bool {
 }
 unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     unsafe {
-        let c = &crate::cursor::retired::reovim_cursor_host;
         crate::render::reovim_utfc_next_direct(
             ci,
-            c.breaks,
+            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
             crate::value::mbyte::MbyteHost::arabic_shaping(),
         )
     }
@@ -459,7 +458,14 @@ pub(crate) unsafe fn nowrap(
 ) -> i32 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4, (*v).text)
+        let _v = super::viewport(e);
+        crate::cursor::plines::reovim_charsize_nowrap(
+            a0,
+            a1,
+            a2,
+            a3,
+            a4,
+            crate::host_tables::plines(),
+        )
     }
 }

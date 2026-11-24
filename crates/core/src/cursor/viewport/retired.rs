@@ -8,7 +8,7 @@ use super::{
     Host,
     scroll::{self, LineOffset, ScrollHost},
 };
-use crate::{cursor::plines, startup::globals_retired, value::mbyte::Position};
+use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 
 pub(super) use crate::diff::retired::diff_get_corresponding_line;
@@ -17,13 +17,10 @@ pub(super) use crate::value::normal_mode::retired::{
     entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
 };
 
-// `win_T` field offsets of the original initializers still exposed on `Host` / `ScrollHost`.
-const W_BOTFILL: usize = 380;
-
 // File-scope state of the retired C file: the window and cursor position
 // `do_check_cursorbind` saw last.
-static mut reovim_cursorbind_previous_window: *mut c_void = ptr::null_mut();
-static mut reovim_cursorbind_previous_position: Position = Position {
+pub(super) static mut reovim_cursorbind_previous_window: *mut c_void = ptr::null_mut();
+pub(super) static mut reovim_cursorbind_previous_position: Position = Position {
     line: 0,
     col: 0,
     extra: 0,
@@ -69,37 +66,8 @@ pub static reovim_move_scratch_layout: [usize; 5] = [
     core::mem::offset_of!(CommandScratch, operator),
 ];
 
-// SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
-unsafe impl Sync for ScrollHost {}
-pub static reovim_viewport_host: Host = Host {
-    win_valid: 540,
-    win_cline_folded: 588,
-    win_empty_rows: 612,
-    windows: (&raw const crate::value::window::reovim_window_host).cast(),
-    cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
-    text: &raw const plines::retired::reovim_plines_host,
-    screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
-    options:
-        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
-            .cast(),
-    scrolljump: (&raw const globals_retired::p_sj).cast(),
-    scroll: &raw const reovim_scroll_host,
-};
-pub static reovim_scroll_host: ScrollHost = ScrollHost {
-    viewport: &raw const reovim_viewport_host,
-    motion: (&raw const crate::input::edit::retired::reovim_insert_motion_host).cast(),
-    win_botfill: W_BOTFILL,
-    dollar_column: (&raw mut globals_retired::dollar_vcol).cast(),
-    side_scroll: (&raw const globals_retired::p_ss).cast(),
-    expression: (&raw const crate::input::edit::reovim_expression_host).cast(),
-    mouse: (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast(),
-    invalid_line_error: (&raw const globals_retired::e_invalid_line_number_nr).cast(),
-    mouse_dragging: (&raw const globals_retired::mouse_dragging).cast(),
-    cursorbind_previous_window: &raw mut reovim_cursorbind_previous_window,
-    cursorbind_previous_position: &raw mut reovim_cursorbind_previous_position,
-    visual_select: (&raw mut globals_retired::VIsual_select).cast(),
-};
+pub static reovim_viewport_host: Host = Host(0);
+pub static reovim_scroll_host: ScrollHost = ScrollHost(0);
 
 // C entry points of the retired file.
 const VIEW: *const Host = &raw const reovim_viewport_host;

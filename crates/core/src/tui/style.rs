@@ -77,7 +77,10 @@ unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
 }
 unsafe fn decode_cursor_entry(args: ApiDict) -> Entry {
     unsafe {
-        let mut r = ptr::read((*crate::host_tables::cursor_shape()).table);
+        let mut r = ptr::read(
+            (&raw mut crate::cursor::shape_retired::shape_table)
+                .cast::<crate::cursor::shape::Entry>(),
+        );
         for i in 0..args.size {
             let pair = *args.items.add(i);
             match CStr::from_ptr(pair.key.data.cast()).to_bytes() {

@@ -4051,10 +4051,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn parse_cursor_shape(&self, a0: i32) -> *const u8 {
         unsafe {
-            crate::cursor::shape::reovim_parse_shape_opt(
-                a0,
-                (*(*(*(*(*(*self.windows).mouse).viewport).screen).messages).ui).shape,
-            )
+            crate::cursor::shape::reovim_parse_shape_opt(a0, crate::host_tables::cursor_shape())
         }
     }
     #[inline]
@@ -4071,13 +4068,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn search_cursor_character(&self) -> i32 {
-        unsafe { crate::cursor::reovim_gchar_cursor((*(*(*self.windows).mouse).viewport).cursor) }
+        unsafe { crate::cursor::reovim_gchar_cursor(crate::host_tables::cursor()) }
     }
     #[inline]
     pub(crate) unsafe fn search_cursor_text(&self) -> *mut u8 {
-        unsafe {
-            crate::cursor::reovim_get_cursor_pos_ptr((*(*(*self.windows).mouse).viewport).cursor)
-        }
+        unsafe { crate::cursor::reovim_get_cursor_pos_ptr(crate::host_tables::cursor()) }
     }
     #[inline]
     pub(crate) unsafe fn equalize_window(&self, a0: *mut c_void) {
@@ -4091,7 +4086,7 @@ impl OptionHost {
                 a0,
                 a1,
                 scratch.as_mut_ptr().cast(),
-                (*(*(*self.windows).mouse).viewport).cursor,
+                crate::host_tables::cursor(),
             ) != 0
         }
     }
@@ -4104,7 +4099,7 @@ impl OptionHost {
         unsafe {
             crate::cursor::viewport::reovim_changed_cline_bef_curs(
                 a0,
-                (*(*self.windows).mouse).viewport,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
             )
         }
     }
@@ -4123,7 +4118,7 @@ impl OptionHost {
         unsafe {
             crate::cursor::viewport::reovim_changed_window_setting(
                 a0,
-                (*(*self.windows).mouse).viewport,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
             )
         }
     }
@@ -4139,7 +4134,7 @@ impl OptionHost {
                 a0,
                 a1,
                 scratch.as_mut_ptr().cast(),
-                (*(*(*self.windows).mouse).viewport).cursor,
+                crate::host_tables::cursor(),
             )
         }
     }

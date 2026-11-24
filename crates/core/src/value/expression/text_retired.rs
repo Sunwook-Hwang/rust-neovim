@@ -342,23 +342,23 @@ entry!("char2cells", entry_char2cells, (c: i32) -> i32,
 entry!("ptr2cells", entry_ptr2cells, (p: *const u8) -> i32,
     reovim_ptr2cells(HOST, p));
 entry!("vim_strsize", entry_vim_strsize, (s: *const u8) -> i32, {
-    let options = (reovim_plines_host.width_options)();
+    let options = crate::value::mbyte::retired::reovim_width_options();
     crate::text::reovim_text_screen_size(
         s,
         MAXCOL,
         &raw const options,
-        reovim_plines_host.property,
+        crate::value::mbyte::retired::reovim_unicode_property,
         utf8proc_grapheme_break_stateful,
         (*p_arshape()) != 0 && (*p_tbidi()) == 0,
     )
 });
 entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
-    let options = (reovim_plines_host.width_options)();
+    let options = crate::value::mbyte::retired::reovim_width_options();
     crate::text::reovim_text_screen_size(
         s,
         len,
         &raw const options,
-        reovim_plines_host.property,
+        crate::value::mbyte::retired::reovim_unicode_property,
         utf8proc_grapheme_break_stateful,
         (*p_arshape()) != 0 && (*p_tbidi()) == 0,
     )
@@ -369,19 +369,19 @@ entry!("vim_iswordc", entry_vim_iswordc, (c: i32) -> bool,
 crate::unicode::reovim_isword(
     c,
     (*curbuf()).add(BUF_B_CHARTAB).cast(),
-    reovim_plines_host.property,
+    crate::value::mbyte::retired::reovim_unicode_property,
 ));
 entry!("vim_iswordc_tab", entry_vim_iswordc_tab, (c: i32, chartab: *const u64) -> bool, {
     if c < 0x100 {
         return c > 0 && (*chartab.add((c as usize) >> 6) & (1u64 << (c & 0x3f))) != 0;
     }
-    crate::unicode::reovim_isword(c, chartab, reovim_plines_host.property)
+    crate::unicode::reovim_isword(c, chartab, crate::value::mbyte::retired::reovim_unicode_property)
 });
 entry!("vim_iswordc_buf", entry_vim_iswordc_buf, (c: i32, buf: *mut c_void) -> bool,
 crate::unicode::reovim_isword(
     c,
     buf.cast::<u8>().add(BUF_B_CHARTAB).cast(),
-    reovim_plines_host.property,
+    crate::value::mbyte::retired::reovim_unicode_property,
 ));
 entry!("vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
     reovim_vim_iswordp_buf(HOST, p, (*curbuf()).cast()));

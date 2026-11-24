@@ -141,14 +141,14 @@ unsafe fn status_host() -> *const crate::statusline::StatusHost {
 #[inline]
 pub(crate) unsafe fn column_offset(a0: *mut c_void) -> i32 {
     unsafe {
-        let v = (*(*windows_host()).mouse).viewport;
+        let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         crate::cursor::viewport::reovim_win_col_off(a0, v)
     }
 }
 #[inline]
 unsafe fn column_offset2(a0: *mut c_void) -> i32 {
     unsafe {
-        let v = (*(*windows_host()).mouse).viewport;
+        let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         crate::cursor::viewport::reovim_win_col_off2(a0, v)
     }
 }
@@ -882,7 +882,7 @@ pub(crate) unsafe fn reovim_invoke_range_next(
             end + crate::value::mbyte::reovim_mb_off_next(
                 text,
                 text.add(end as usize),
-                (*cursor_host()).mbyte,
+                crate::host_tables::mbyte(),
             )
         } else {
             i32::MAX

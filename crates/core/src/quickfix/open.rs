@@ -346,7 +346,7 @@ unsafe fn open(e: *mut Exarg) {
         let p = field::<Position>(*w.current_win, w.win_cursor);
         (*p).line = line;
         (*p).col = 0;
-        crate::cursor::reovim_check_cursor(*w.current_win, (*(*w.mouse).viewport).cursor);
+        crate::cursor::reovim_check_cursor(*w.current_win, crate::host_tables::cursor());
         crate::cursor::viewport::scroll::update_topline(*w.current_win);
     }
 }

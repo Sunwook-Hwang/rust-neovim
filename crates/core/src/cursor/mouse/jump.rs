@@ -12,46 +12,45 @@ pub struct State {
     pub previous_col: i32,
     pub dragged: i32,
 }
-#[repr(C)]
-pub struct Host {
-    pub mouse: *const super::Host,
-    pub state: *mut State,
-    pub window_control: *const crate::value::window::control::ControlHost,
-    pub past_bottom: *mut bool,
-    pub past_eol: *mut bool,
-    pub dragging: *const i32,
-    pub showmode: *const i32,
-    pub redraw_commandline: *mut bool,
-}
-unsafe fn no_move(h: &Host, flags: i32) -> i32 {
+#[repr(transparent)]
+pub struct Host(pub u8);
+unsafe fn no_move(flags: i32) -> i32 {
     unsafe {
-        let m = &*h.mouse;
-        let v = &*m.viewport;
-        if (*h.state).status_offset != 0 {
+        let _v = viewport();
+        let st = &raw mut super::retired::reovim_mouse_jump_state;
+        if (*st).status_offset != 0 {
             return 2;
         }
-        if (*h.state).separator_offset != 0 {
+        if (*st).separator_offset != 0 {
             return 4;
         }
-        if (*h.state).winbar {
+        if (*st).winbar {
             return 8 | 0x800;
         }
-        if (*h.state).statuscolumn {
+        if (*st).statuscolumn {
             return 8 | 0x1000;
         }
         if flags & 0x10 != 0 {
             crate::value::window::eval_retired::end_visual_mode();
-            crate::screen::reovim_redraw_curbuf_later(20, v.screen);
+            crate::screen::reovim_redraw_curbuf_later(
+                20,
+                (&raw const crate::screen::retired::reovim_screen_host),
+            );
         }
         1
     }
 }
 #[inline(never)]
-pub(super) unsafe fn advance(v: &ViewportHost, w: *mut c_void, col: i32) -> i32 {
+pub(super) unsafe fn advance(_v: &ViewportHost, w: *mut c_void, col: i32) -> i32 {
     unsafe {
         let mut scratch =
             core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        crate::cursor::reovim_coladvance(w, col, scratch.as_mut_ptr().cast(), v.cursor)
+        crate::cursor::reovim_coladvance(
+            w,
+            col,
+            scratch.as_mut_ptr().cast(),
+            crate::host_tables::cursor(),
+        )
     }
 }
 /// # Safety
@@ -60,37 +59,47 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     mut flags: i32,
     inclusive: *mut bool,
     button: i32,
-    host: *const Host,
+    _host: *const Host,
 ) -> i32 {
     unsafe {
-        let h = &*host;
-        let m = &*h.mouse;
-        let v = &*m.viewport;
-        let wh = &*v.windows;
-        let st = h.state;
-        let (mut row, mut col, mut grid) = (*m.row, *m.col, *m.grid);
+        let v = viewport();
+        let wh = &*crate::host_tables::window();
+        let st = &raw mut super::retired::reovim_mouse_jump_state;
+        let drag_window = &raw mut super::retired::dragwin;
+        let past_bottom =
+            (&raw mut crate::startup::globals_retired::mouse_past_bottom).cast::<bool>();
+        let past_eol = (&raw mut crate::startup::globals_retired::mouse_past_eol).cast::<bool>();
+        let dragging = (&raw const crate::startup::globals_retired::mouse_dragging).cast::<i32>();
+        let showmode = (&raw const crate::startup::globals_retired::p_smd).cast::<i32>();
+        let redraw_commandline =
+            (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>();
+        let window_control = &raw const crate::value::window::retired::reovim_window_control_host;
+        let (mut row, mut col, mut grid) = (*mouse_row(), *mouse_col(), *mouse_grid());
         let keep = flags & 1 != 0;
-        *h.past_bottom = false;
-        *h.past_eol = false;
+        *past_bottom = false;
+        *past_eol = false;
         if flags & 0x20 != 0 {
-            if !(*m.drag_window).is_null() && (*st).dragged == 0 {
+            if !(*drag_window).is_null() && (*st).dragged == 0 {
                 flags &= !(1 | 4);
             }
-            *m.drag_window = ptr::null_mut();
+            *drag_window = ptr::null_mut();
             (*st).dragged = 0;
         }
-        if flags & 4 != 0 && (*st).previous_row == *m.row && (*st).previous_col == *m.col {
-            return no_move(h, flags);
+        if flags & 4 != 0
+            && (*st).previous_row == *mouse_row()
+            && (*st).previous_col == *mouse_col()
+        {
+            return no_move(flags);
         }
-        (*st).previous_row = *m.row;
-        (*st).previous_col = *m.col;
+        (*st).previous_row = *mouse_row();
+        (*st).previous_col = *mouse_col();
         if flags & 8 != 0 {
-            return no_move(h, flags);
+            return no_move(flags);
         }
         if row < 0 || col < 0 {
             return 0;
         }
-        let mut wp = inner(m, &mut grid, &mut row, &mut col);
+        let mut wp = inner(&mut grid, &mut row, &mut col);
         if wp.is_null() {
             return 0;
         }
@@ -117,16 +126,19 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 col < col_off(v, wp)
             });
         if (*st).status && (*st).separator {
-            if crate::statusline::reovim_stl_connected(wp, (*v.screen).status) {
+            if crate::statusline::reovim_stl_connected(
+                wp,
+                (*(&raw const crate::screen::retired::reovim_screen_host)).status,
+            ) {
                 (*st).separator = false;
             } else {
                 (*st).status = false;
             }
         }
         if keep {
-            row = *m.row;
-            col = *m.col;
-            grid = *m.grid;
+            row = *mouse_row();
+            col = *mouse_col();
+            grid = *mouse_grid();
         }
         let old = *wh.current_win;
         let old_cursor = *position(v, old);
@@ -137,25 +149,28 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             }
             if !foldclick {
                 let fdc = crate::value::window::reovim_win_fdccol_count(wp, wh);
-                *m.drag_window = ptr::null_mut();
+                *drag_window = ptr::null_mut();
                 if below {
                     (*st).status_offset = row
                         + load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
                         - load::<i32>(wp, crate::value::window::WIN_HEIGHT)
                         + 1;
-                    *m.drag_window = wp;
+                    *drag_window = wp;
                 } else {
                     (*st).status_offset = 0;
                 }
                 if grid == 1 && col >= load::<i32>(wp, crate::value::window::WIN_WIDTH) {
                     (*st).separator_offset =
                         col - load::<i32>(wp, crate::value::window::WIN_WIDTH) + 1;
-                    *m.drag_window = wp;
+                    *drag_window = wp;
                 } else {
                     (*st).separator_offset = 0;
                 }
                 if (*st).status_offset != 0 && (*st).separator_offset != 0 {
-                    if crate::statusline::reovim_stl_connected(wp, (*v.screen).status) {
+                    if crate::statusline::reovim_stl_connected(
+                        wp,
+                        (*(&raw const crate::screen::retired::reovim_screen_host)).status,
+                    ) {
                         (*st).separator_offset = 0;
                     } else {
                         (*st).status_offset = 0;
@@ -173,7 +188,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                             && flags & 0x10 != 0))
                 {
                     crate::value::window::eval_retired::end_visual_mode();
-                    crate::screen::reovim_redraw_curbuf_later(20, v.screen);
+                    crate::screen::reovim_redraw_curbuf_later(
+                        20,
+                        (&raw const crate::screen::retired::reovim_screen_host),
+                    );
                 }
                 if *wh.cmdwin_type != 0 && wp != *wh.command_win {
                     (*st).separator_offset = 0;
@@ -181,11 +199,14 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     col += load::<i32>(wp, crate::value::window::WIN_COL);
                     wp = *wh.command_win;
                 }
-                if (*m.drag_window).is_null() || flags & 0x20 != 0 {
-                    crate::value::window::control::reovim_win_enter(wp, true, h.window_control);
+                if (*drag_window).is_null() || flags & 0x20 != 0 {
+                    crate::value::window::control::reovim_win_enter(wp, true, window_control);
                 }
                 if *wh.current_win != old {
-                    super::reovim_set_mouse_topline(*wh.current_win, m);
+                    super::reovim_set_mouse_topline(
+                        *wh.current_win,
+                        &raw const super::retired::reovim_mouse_host,
+                    );
                 }
                 if (*st).status_offset != 0 {
                     return 2 | if *wh.current_win == old { 0 } else { 0x100 };
@@ -197,8 +218,8 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     load(*wh.current_win, crate::value::window::WIN_TOPLINE);
             }
         } else if (*st).status_offset != 0 {
-            if button == 0 && !(*m.drag_window).is_null() {
-                let d = *m.drag_window;
+            if button == 0 && !(*drag_window).is_null() {
+                let d = *drag_window;
                 let count = row
                     - load::<i32>(d, crate::value::window::WIN_ROW)
                     - load::<i32>(d, crate::value::window::WIN_HEIGHT)
@@ -209,8 +230,8 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             }
             return 2;
         } else if (*st).separator_offset != 0 && button == 0 {
-            if !(*m.drag_window).is_null() {
-                let d = *m.drag_window;
+            if !(*drag_window).is_null() {
+                let d = *drag_window;
                 let count = col
                     - load::<i32>(d, crate::value::window::WIN_COL)
                     - load::<i32>(d, crate::value::window::WIN_WIDTH)
@@ -229,7 +250,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         } else {
             if flags & 0x10 != 0 {
                 crate::value::window::eval_retired::end_visual_mode();
-                crate::screen::reovim_redraw_curbuf_later(20, v.screen);
+                crate::screen::reovim_redraw_curbuf_later(
+                    20,
+                    (&raw const crate::screen::retired::reovim_screen_host),
+                );
             }
             let w = *wh.current_win;
             let view =
@@ -249,11 +273,11 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     let w = *wh.current_win;
                     let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
                     count += if load::<i32>(w, crate::value::window::WIN_TOPFILL)
-                        < plines::reovim_win_get_fill(w, top, v.text)
+                        < plines::reovim_win_get_fill(w, top, crate::host_tables::plines())
                     {
                         1
                     } else {
-                        plines::reovim_plines_win(w, top - 1, true, v.text)
+                        plines::reovim_plines_win(w, top - 1, true, crate::host_tables::plines())
                     };
                     if !first && count > -row {
                         break;
@@ -267,7 +291,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     );
                     let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
                     if load::<i32>(w, crate::value::window::WIN_TOPFILL)
-                        < plines::reovim_win_get_fill(w, top, v.text)
+                        < plines::reovim_win_get_fill(w, top, crate::host_tables::plines())
                     {
                         *field::<i32>(w, crate::value::window::WIN_TOPFILL) += 1;
                     } else {
@@ -277,21 +301,25 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 }
                 let w = *wh.current_win;
                 super::super::viewport::reovim_check_topfill(w, false, v);
-                *field::<i32>(w, v.win_valid) &= !(1 | 0x10 | 0x20 | 0x40);
-                crate::screen::reovim_redraw_later(w, 10, v.screen);
+                *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !(1 | 0x10 | 0x20 | 0x40);
+                crate::screen::reovim_redraw_later(
+                    w,
+                    10,
+                    (&raw const crate::screen::retired::reovim_screen_host),
+                );
                 row = 0;
             } else if row >= load::<i32>(*wh.current_win, crate::value::window::WIN_VIEW_HEIGHT) {
                 let mut count = 0;
                 let mut first = true;
                 while load::<i32>(*wh.current_win, crate::value::window::WIN_TOPLINE)
-                    < load::<i32>(*wh.current_buf, (*v.cursor).buf_lines)
+                    < load::<i32>(*wh.current_buf, crate::cursor::BUF_LINES)
                 {
                     let w = *wh.current_win;
                     let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
                     count += if load::<i32>(w, crate::value::window::WIN_TOPFILL) > 0 {
                         1
                     } else {
-                        plines::reovim_plines_win(w, top, true, v.text)
+                        plines::reovim_plines_win(w, top, true, crate::host_tables::plines())
                     };
                     if !first
                         && count > row - load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) + 1
@@ -308,7 +336,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                             ptr::null_mut(),
                             field(w, crate::value::window::WIN_TOPLINE),
                         ) && load::<i32>(w, crate::value::window::WIN_TOPLINE)
-                            == load::<i32>(*wh.current_buf, (*v.cursor).buf_lines)
+                            == load::<i32>(*wh.current_buf, crate::cursor::BUF_LINES)
                         {
                             break;
                         }
@@ -317,40 +345,44 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                             plines::reovim_win_get_fill(
                                 w,
                                 load(w, crate::value::window::WIN_TOPLINE),
-                                v.text,
+                                crate::host_tables::plines(),
                             );
                     }
                 }
                 let w = *wh.current_win;
                 super::super::viewport::reovim_check_topfill(w, false, v);
-                crate::screen::reovim_redraw_later(w, 10, v.screen);
-                *field::<i32>(w, v.win_valid) &= !(1 | 0x10 | 0x20 | 0x40);
+                crate::screen::reovim_redraw_later(
+                    w,
+                    10,
+                    (&raw const crate::screen::retired::reovim_screen_host),
+                );
+                *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !(1 | 0x10 | 0x20 | 0x40);
                 row = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) - 1;
             } else if row == 0 {
                 let w = *wh.current_win;
                 let n = (*position(v, w)).line;
-                if *h.dragging > 0
-                    && n == load::<i32>(buffer(v, w), (*v.cursor).buf_lines)
+                if *dragging > 0
+                    && n == load::<i32>(buffer(v, w), crate::cursor::BUF_LINES)
                     && n == load::<i32>(w, crate::value::window::WIN_TOPLINE)
                 {
-                    *field::<i32>(w, v.win_valid) &= !0x80;
+                    *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !0x80;
                 }
             }
         }
         let (mut screen_col, mut fold_flags) = (-1, 0);
-        check_grid(m, &mut screen_col, &mut fold_flags);
+        check_grid(&mut screen_col, &mut fold_flags);
         let w = *wh.current_win;
         if compose(v, w, &mut row, &mut col, &mut (*position(v, w)).line) {
-            *h.past_bottom = true;
+            *past_bottom = true;
         }
         if flags & 2 != 0 && !*wh.visual_active {
             *wh.visual = old_cursor;
             *wh.visual_active = true;
             *wh.visual_reselect = 1;
             super::retired::may_start_select(i32::from(b'o'));
-            super::reovim_setmouse(m);
-            if *h.showmode != 0 && *wh.message_silent == 0 {
-                *h.redraw_commandline = true;
+            super::reovim_setmouse(&raw const super::retired::reovim_mouse_host);
+            if *showmode != 0 && *wh.message_silent == 0 {
+                *redraw_commandline = true;
             }
         }
         if screen_col >= 0 {
@@ -363,7 +395,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             if !inclusive.is_null() {
                 *inclusive = true;
             }
-            *h.past_eol = true;
+            *past_eol = true;
         } else if !inclusive.is_null() {
             *inclusive = false;
         }
@@ -374,38 +406,4 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         }
         count | fold_flags
     }
-}
-
-/// # Safety
-/// `out` points to `capacity` writable size values.
-pub unsafe extern "C" fn reovim_mouse_jump_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<Host>(),
-        core::mem::align_of::<Host>(),
-        core::mem::offset_of!(Host, mouse),
-        core::mem::offset_of!(Host, state),
-        core::mem::offset_of!(Host, window_control),
-        core::mem::offset_of!(Host, past_bottom),
-        core::mem::offset_of!(Host, past_eol),
-        core::mem::offset_of!(Host, dragging),
-        core::mem::offset_of!(Host, showmode),
-        core::mem::offset_of!(Host, redraw_commandline),
-        core::mem::size_of::<State>(),
-        core::mem::align_of::<State>(),
-        core::mem::offset_of!(State, status_offset),
-        core::mem::offset_of!(State, separator_offset),
-        core::mem::offset_of!(State, status),
-        core::mem::offset_of!(State, separator),
-        core::mem::offset_of!(State, winbar),
-        core::mem::offset_of!(State, statuscolumn),
-        core::mem::offset_of!(State, previous_row),
-        core::mem::offset_of!(State, previous_col),
-        core::mem::offset_of!(State, dragged),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
 }

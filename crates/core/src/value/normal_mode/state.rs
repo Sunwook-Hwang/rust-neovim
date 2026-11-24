@@ -422,10 +422,10 @@ export!(reovim_normal_redraw_mode_message,normal_redraw_mode_message,(s:*mut Nor
 
 unsafe fn update_normal_cursor(h: &NormalHost) {
     unsafe {
-        let viewport = (*(*(*(*h.messages()).screen).windows).mouse).viewport;
+        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         crate::cursor::viewport::scroll::reovim_update_topline(
             *h.current_win(),
-            (*viewport).scroll,
+            crate::host_tables::scroll(),
         );
         crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
     }
@@ -507,7 +507,9 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             crate::value::window::reovim_may_make_initial_scroll_size_snapshot(w);
         }
         *h.may_garbage_collect() = !(*s).cmdwin && !(*s).noexmode;
-        crate::cursor::viewport::reovim_update_curswant((*w.mouse).viewport);
+        crate::cursor::viewport::reovim_update_curswant(
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         if *h.exmode() {
             if (*s).noexmode {
                 return 0;

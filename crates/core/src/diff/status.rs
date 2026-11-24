@@ -144,8 +144,12 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
             ptr::null_mut(),
             ptr::null_mut(),
             &raw const reovim_fold_query_host,
-        ) || reovim_decor_conceal_line(win, line - 1, false, (*(*tabs.view).text).decorations)
-        {
+        ) || reovim_decor_conceal_line(
+            win,
+            line - 1,
+            false,
+            (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
+        ) {
             return 0;
         }
         let tab = *w.current_tab;
@@ -234,7 +238,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
             if load::<i32>(win, crate::value::window::WIN_DIFF) != 0
                 && reovim_buf_valid(load(win, crate::value::window::WIN_BUFFER), windows)
             {
-                reovim_redraw_later(win, 35, (*tabs.view).screen);
+                reovim_redraw_later(win, 35, crate::host_tables::screen());
                 if win != *windows.current_win {
                     other = win;
                 }

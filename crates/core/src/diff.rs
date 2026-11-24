@@ -311,7 +311,7 @@ extern "C" fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32
 unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
     unsafe {
         let view = &*tabs.view;
-        let windows = &*view.windows;
+        let windows = &*crate::host_tables::window();
         let from_buffer = load(from, crate::value::window::WIN_BUFFER);
         let tab = *windows.current_tab;
         let src = reovim_diff_buf_idx(from_buffer, &*field(tab, tabs.buffers));
@@ -358,7 +358,7 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
         } else {
             *to_line = last - (load::<i32>(from_buffer, crate::value::window::BUF_LINES) - line);
         }
-        let botfill = field::<bool>(to, (*view.scroll).win_botfill);
+        let botfill = field::<bool>(to, crate::cursor::viewport::scroll::W_BOTFILL);
         *botfill = *to_line > last;
         if *botfill {
             *to_line = last;
@@ -405,7 +405,7 @@ use status::reovim_diff_redraw as diff_redraw;
 
 impl DiffTabs {
     unsafe fn windows(&self) -> &crate::value::window::WindowHost {
-        unsafe { &*(*self.view).windows }
+        unsafe { &*crate::host_tables::window() }
     }
 
     unsafe fn slot(&self, tab: *mut c_void, buffer: *mut c_void) -> Option<usize> {
@@ -490,7 +490,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
                     crate::screen::reovim_redraw_later(
                         *windows.current_win,
                         valid,
-                        (*tabs.view).screen,
+                        crate::host_tables::screen(),
                     );
                 }
             }

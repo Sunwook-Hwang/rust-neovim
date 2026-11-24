@@ -312,15 +312,15 @@ movement!(reovim_ins_pagedown, (), _h, {
 pub(crate) unsafe fn start_column(a0: *mut Position) -> i32 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::plines::reovim_getvcol_nolist(a0, (*v).text)
+        let _v = super::viewport(e);
+        crate::cursor::plines::reovim_getvcol_nolist(a0, crate::host_tables::plines())
     }
 }
 #[inline]
 pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
+        let _v = super::viewport(e);
         let mut op = core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed();
         let mut cmd = core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed();
         (*cmd.as_mut_ptr()).operator = op.as_mut_ptr();
@@ -330,7 +330,7 @@ pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
             a2,
             op.as_mut_ptr().cast(),
             cmd.as_mut_ptr().cast(),
-            (*v).scroll,
+            crate::host_tables::scroll(),
         )
     }
 }

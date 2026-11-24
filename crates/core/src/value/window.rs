@@ -519,7 +519,10 @@ unsafe fn dict_nr(h: &WindowHost, d: *mut Dict, key: &CStr, value: i64) {
 unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *mut Dict {
     unsafe {
         let d = reovim_tv_dict_alloc(h.values);
-        crate::cursor::viewport::reovim_validate_botline_win(wp, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_validate_botline_win(
+            wp,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         dict_nr(h, d, c"tabnr", i64::from(tab));
         dict_nr(h, d, c"winnr", i64::from(win));
         for (key, off, add) in [
@@ -550,7 +553,7 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
             c"textoff",
             i64::from(crate::cursor::viewport::reovim_win_col_off(
                 wp,
-                (*h.mouse).viewport,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
             )),
         );
         dict_nr(h, d, c"terminal", i64::from(h.buffer_type(buf, true)));
@@ -853,7 +856,10 @@ unsafe fn f_winwidth(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_vo
 export!(reovim_f_winwidth,f_winwidth,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_wincol(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_validate_cursor(
+            *h.current_win,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         (*r).data.number =
             i64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WCOL) + 1)
     }
@@ -861,7 +867,10 @@ unsafe fn f_wincol(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_voi
 export!(reovim_f_wincol,f_wincol,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winline(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_validate_cursor(
+            *h.current_win,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         (*r).data.number =
             i64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WROW) + 1)
     }
@@ -937,7 +946,9 @@ unsafe fn f_winsaveview(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut 
         dict_nr(h, d, c"lnum", i64::from(p.line));
         dict_nr(h, d, c"col", i64::from(p.col));
         dict_nr(h, d, c"coladd", i64::from(p.extra));
-        crate::cursor::viewport::reovim_update_curswant((*h.mouse).viewport);
+        crate::cursor::viewport::reovim_update_curswant(
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         for (key, o) in [
             (c"curswant", crate::value::window::WIN_CURSWANT),
             (c"topline", crate::value::window::WIN_TOPLINE),
@@ -982,7 +993,11 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
             if !item.is_null() {
                 let n = number(h, ptr::addr_of_mut!((*item).value)) as i32;
                 if key == c"topline" {
-                    crate::cursor::viewport::reovim_set_topline(w, n, (*h.mouse).viewport)
+                    crate::cursor::viewport::reovim_set_topline(
+                        w,
+                        n,
+                        (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+                    )
                 } else {
                     *field::<i32>(w, o) = n;
                     if key == c"curswant" {
@@ -991,7 +1006,7 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
                 }
             }
         }
-        crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
+        crate::cursor::reovim_check_cursor(*h.current_win, crate::host_tables::cursor());
         win_new_height(
             h,
             *h.current_win,
@@ -1002,7 +1017,10 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
             *h.current_win,
             load(*h.current_win, crate::value::window::WIN_WIDTH),
         );
-        crate::cursor::viewport::reovim_changed_window_setting(*h.current_win, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_changed_window_setting(
+            *h.current_win,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
         let max = load::<i32>(*h.current_buf, crate::value::window::BUF_LINES);
         let top = field::<i32>(*h.current_win, crate::value::window::WIN_TOPLINE);
         if *top <= 0 {
@@ -1011,7 +1029,11 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
         if *top > max {
             *top = max
         }
-        crate::cursor::viewport::reovim_check_topfill(*h.current_win, true, (*h.mouse).viewport);
+        crate::cursor::viewport::reovim_check_topfill(
+            *h.current_win,
+            true,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
     }
 }
 export!(reovim_f_winrestview,f_winrestview,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
@@ -1153,7 +1175,7 @@ unsafe fn win_execute_before(
             }
         }
         if switch_win_noblock(h, field(args, EXEC_SWITCH), wp, tp, true) == 1 {
-            crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
+            crate::cursor::reovim_check_cursor(*h.current_win, crate::host_tables::cursor());
             true
         } else {
             false
@@ -1187,9 +1209,9 @@ unsafe fn win_execute_after(h: &WindowHost, args: *mut c_void) {
                 *field::<bool>(wp, crate::value::window::WIN_REDR_STATUS) = true;
             }
         }
-        crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
+        crate::cursor::reovim_check_cursor(*h.current_win, crate::host_tables::cursor());
         if *h.visual_active {
-            crate::cursor::reovim_check_pos(*h.current_buf, h.visual, (*(*h.mouse).viewport).cursor)
+            crate::cursor::reovim_check_pos(*h.current_buf, h.visual, crate::host_tables::cursor())
         }
     }
 }
@@ -2451,13 +2473,11 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn check_cursor_col(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::reovim_check_cursor_col(a0, (*(*self.mouse).viewport).cursor) }
+        unsafe { crate::cursor::reovim_check_cursor_col(a0, crate::host_tables::cursor()) }
     }
     #[inline]
     pub(crate) unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 {
-        unsafe {
-            crate::cursor::plines::reovim_win_get_fill(a0, a1, (*(*self.mouse).viewport).text)
-        }
+        unsafe { crate::cursor::plines::reovim_win_get_fill(a0, a1, crate::host_tables::plines()) }
     }
     #[inline]
     pub(crate) unsafe fn scroll_halfway(&self, a0: *mut c_void) {
@@ -2466,13 +2486,18 @@ impl WindowHost {
                 a0,
                 false,
                 false,
-                (*(*self.mouse).viewport).scroll,
+                crate::host_tables::scroll(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_validate_virtcol(a0, (*self.mouse).viewport) }
+        unsafe {
+            crate::cursor::viewport::reovim_validate_virtcol(
+                a0,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            )
+        }
     }
 }
 

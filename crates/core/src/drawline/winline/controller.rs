@@ -60,7 +60,7 @@ pub(crate) unsafe fn reovim_win_line(
         vars.previous_number_attribute = -1;
         let line = ptr::addr_of_mut!(vars);
         let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        let draw_text = !concealed && n != *field::<i32>(buffer, (*cursor_host()).buf_lines) + 1;
+        let draw_text = !concealed && n != *field::<i32>(buffer, crate::cursor::BUF_LINES) + 1;
         let mut preparation = prepare::State {
             extra: false,
             syntax: false,
@@ -319,7 +319,7 @@ pub(crate) unsafe fn reovim_win_line(
                 }
                 if *screen.dollar_column >= 0
                     && current
-                    && (*line).virtual_column >= *field::<i32>(w, (*cursor_host()).win_virtcol)
+                    && (*line).virtual_column >= *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
                 {
                     crate::drawline::reovim_draw_virt_text(
                         w,

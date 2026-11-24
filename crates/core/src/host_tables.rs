@@ -23,8 +23,16 @@ pub(crate) fn autocmd_dispatch() -> *const crate::autocmd::dispatch::DispatchHos
     &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host
 }
 
+pub(crate) fn cursor() -> *const crate::cursor::CursorHost {
+    &raw const crate::cursor::retired::reovim_cursor_host
+}
+
 pub(crate) fn cursor_shape() -> *const crate::cursor::shape::Host {
     &raw const reovim_cursor_shape_host
+}
+
+pub(crate) fn plines() -> *const crate::cursor::plines::Host {
+    &raw const crate::cursor::plines::retired::reovim_plines_host
 }
 
 pub(crate) fn evaluator() -> *const crate::value::expression::evaluator::EvaluatorHost {
@@ -185,7 +193,7 @@ pub(crate) unsafe fn mouse() -> *const crate::cursor::mouse::Host {
 }
 
 pub(crate) unsafe fn mouse_control() -> *const crate::cursor::mouse::control::Host {
-    unsafe { (*(*normal_mode()).mouse_click()).control }
+    &raw const crate::cursor::mouse::retired::reovim_mouse_control_host
 }
 
 pub(crate) unsafe fn ops() -> *const crate::value::operators::OpsHost {
@@ -194,7 +202,7 @@ pub(crate) unsafe fn ops() -> *const crate::value::operators::OpsHost {
 
 pub(crate) unsafe fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost
 {
-    unsafe { (*(*normal_mode()).mouse_click()).provider }
+    &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host
 }
 
 pub(crate) unsafe fn register() -> *const crate::input::register::RegisterHost {
@@ -219,5 +227,5 @@ pub(crate) unsafe fn user_function()
 }
 
 pub(crate) unsafe fn viewport() -> *const crate::cursor::viewport::Host {
-    unsafe { (*scroll()).viewport }
+    &raw const crate::cursor::viewport::retired::reovim_viewport_host
 }

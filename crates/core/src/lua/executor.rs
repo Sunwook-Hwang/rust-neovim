@@ -2197,9 +2197,7 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
 pub(crate) unsafe fn check_cursor() {
     unsafe {
         crate::cursor::reovim_check_cursor(
-            *(*(&raw const crate::cursor::retired::reovim_cursor_host)
-                .cast::<crate::cursor::CursorHost>())
-            .current_win,
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             (&raw const crate::cursor::retired::reovim_cursor_host)
                 .cast::<crate::cursor::CursorHost>(),
         )

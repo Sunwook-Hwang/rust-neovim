@@ -1205,13 +1205,16 @@ unsafe fn configure_float(win: *mut c_void, c: &Config) {
 }
 unsafe fn minimal_style(win: *mut c_void) {
     unsafe {
-        let w = windows();
+        let _w = windows();
         window::reovim_win_set_minimal_style(
             win,
             (&raw const crate::api::window::reovim_window_host).cast(),
         );
         crate::value::window::eval_retired::reovim_buffer_didset_options(win, true);
-        crate::cursor::viewport::reovim_changed_window_setting(win, (*w.mouse).viewport);
+        crate::cursor::viewport::reovim_changed_window_setting(
+            win,
+            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+        );
     }
 }
 unsafe fn open_window(bid: i32, enter: bool, o: *const Options, e: *mut Error) -> i32 {

@@ -861,9 +861,11 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             } else {
                 *(&raw mut crate::ui::retired::ui_mode_idx).cast::<i32>()
             };
-            let name = (*(*h.shape).table.add(index as usize))
-                .full_name
-                .cast_const();
+            let name = (*(&raw mut crate::cursor::shape_retired::shape_table)
+                .cast::<crate::cursor::shape::Entry>()
+                .add(index as usize))
+            .full_name
+            .cast_const();
             retired::reovim_ui_mode_event(string(name), index);
             *(&raw mut crate::ui::retired::pending_mode_update).cast::<bool>() = false;
             *(&raw mut crate::ui::retired::reovim_flush_cursor_obscured).cast::<bool>() = obscured;

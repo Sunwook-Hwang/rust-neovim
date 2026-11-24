@@ -313,7 +313,7 @@ text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{
   // The fast Native path has no decoration/wrapping head for non-tab ASCII.
   // Read its live character table directly instead of a Rust -> C -> Rust round trip.
   column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab.add(*ci.ptr as usize)&7)}else{cursor.char_size(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
-  let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,cursor.breaks,crate::value::mbyte::MbyteHost::arabic_shaping())};
+  let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,crate::value::mbyte::MbyteHost::arabic_shaping())};
  }
  }
  let character=if ci.chr.value<0{*ci.ptr as i32}else{ci.chr.value};if character==0{crate::input::edit::movement::beep(COPY_BEEP);}character
@@ -349,15 +349,15 @@ text!(reovim_ins_shift,(character:i32,last:i32)->(),_h,{
 pub(crate) unsafe fn scroll_down() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_scrolldown_clamp((*v).scroll)
+        let _v = super::viewport(e);
+        crate::cursor::viewport::scroll::reovim_scrolldown_clamp(crate::host_tables::scroll())
     }
 }
 #[inline]
 pub(crate) unsafe fn scroll_up() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_scrollup_clamp((*v).scroll)
+        let _v = super::viewport(e);
+        crate::cursor::viewport::scroll::reovim_scrollup_clamp(crate::host_tables::scroll())
     }
 }

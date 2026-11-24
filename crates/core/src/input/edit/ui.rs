@@ -126,8 +126,8 @@ ui!(reovim_get_nolist_virtcol,()->i32,_h,{
 pub(crate) unsafe fn update_top(a0: *mut c_void) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
+        let _v = super::viewport(e);
+        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
     }
 }
 #[inline]
@@ -142,8 +142,8 @@ pub(crate) unsafe fn validate_cursor(a0: *mut c_void) {
 pub(crate) unsafe fn columns(a0: *mut c_void, a1: i32) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, (*v).scroll)
+        let _v = super::viewport(e);
+        crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, crate::host_tables::scroll())
     }
 }
 #[inline]
