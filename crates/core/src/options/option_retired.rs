@@ -153,7 +153,7 @@ static mut EXPAND_OPTION_APPEND: bool = false;
 #[unsafe(no_mangle)]
 pub static mut p_vfile: *mut u8 = (&raw mut empty_string_option).cast();
 
-#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
 pub static reovim_option_lifecycle_host: lifecycle::LifecycleHost = lifecycle::LifecycleHost {
     table: (&raw mut table::OPTIONS).cast(),
     base: &raw const REOVIM_OPTION_HOST.0,
@@ -168,7 +168,7 @@ pub static reovim_option_lifecycle_host: lifecycle::LifecycleHost = lifecycle::L
     command_height: (&raw mut p_ch).cast(),
 };
 
-#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
 pub static reovim_option_initial_host: initial::InitialHost = initial::InitialHost {
     base: &raw const REOVIM_OPTION_HOST.0,
     shell: (&raw mut p_sh).cast(),
@@ -223,6 +223,7 @@ static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
 
 /// # Safety
 /// No preconditions; returns the static completion state.
+#[unsafe(export_name = "reovim_option_completion_state")]
 pub unsafe extern "C" fn c_reovim_option_completion_state() -> *const OptionCompletionState {
     &raw const COMPLETION_STATE
 }
@@ -245,6 +246,7 @@ const fn dep(
 
 /// # Safety
 /// No preconditions; `kind` 0 selects the 'binary' fields, anything else the 'paste' ones.
+#[unsafe(export_name = "reovim_dependent_option_fields")]
 pub unsafe extern "C" fn c_reovim_dependent_option_fields(
     kind: i32,
 ) -> *const DependentOptionField {
@@ -257,6 +259,7 @@ pub unsafe extern "C" fn c_reovim_dependent_option_fields(
 
 /// # Safety
 /// No preconditions; `kind` 0 selects `p_bin_dep_opts`, anything else `p_paste_dep_opts`.
+#[unsafe(export_name = "reovim_dependent_option_indices")]
 pub unsafe extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i32 {
     if kind == 0 {
         (&raw mut P_BIN_DEP_OPTS).cast()
@@ -267,6 +270,7 @@ pub unsafe extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i3
 
 /// # Safety
 /// No preconditions.
+#[unsafe(export_name = "reovim_paste_strings")]
 pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
     if saved != 0 {
         &raw mut P_VSTS_NOPASTE
@@ -277,6 +281,7 @@ pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
 
 /// # Safety
 /// No preconditions; `kind` 0 selects 'term', anything else 'ttytype'.
+#[unsafe(export_name = "reovim_option_terminal_name")]
 pub unsafe extern "C" fn c_reovim_option_terminal_name(kind: i32) -> *mut *mut u8 {
     if kind == 0 {
         &raw mut P_TERM
@@ -305,6 +310,7 @@ const fn op(
 
 /// # Safety
 /// `length` is writable.
+#[unsafe(export_name = "reovim_buffer_option_operations")]
 pub unsafe extern "C" fn c_reovim_buffer_option_operations(
     length: *mut usize,
 ) -> *const BufferOptionOperation {
@@ -317,6 +323,7 @@ const BUFFER_SYNBLOCK: usize = 11264;
 
 /// # Safety
 /// `buffer` is a live `buf_T`.
+#[unsafe(export_name = "reovim_buffer_option_callback")]
 pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut c_void) {
     unsafe {
         match kind {
@@ -552,6 +559,14 @@ static PASTE_FIELDS: [DependentOptionField; 5] = [
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_init_tablocal")]
+pub unsafe extern "C" fn c_set_init_tablocal() {
+    unsafe { lifecycle::reovim_set_init_tablocal(&raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_init_1")]
 pub unsafe extern "C" fn c_set_init_1(clean: bool) {
     unsafe { startup::reovim_set_init_1(clean, &raw const reovim_option_startup_host) }
 }
@@ -566,30 +581,56 @@ pub unsafe extern "C" fn c_free_all_options() {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_init_2")]
 pub unsafe extern "C" fn c_set_init_2(headless: bool) {
     unsafe { startup::reovim_set_init_2(headless, &raw const reovim_option_startup_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_init_3")]
 pub unsafe extern "C" fn c_set_init_3() {
     unsafe { startup::reovim_set_init_3(&raw const reovim_option_startup_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_helplang_default")]
 pub unsafe extern "C" fn c_set_helplang_default(language: *const u8) {
     unsafe { initial::reovim_set_helplang_default(language, &raw const reovim_option_initial_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn ex_set(command: *mut c_void) {
+#[unsafe(export_name = "set_title_defaults")]
+pub unsafe extern "C" fn c_set_title_defaults() {
+    unsafe { lifecycle::reovim_set_title_defaults(&raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "ex_set")]
+pub unsafe extern "C" fn c_ex_set(command: *mut c_void) {
     unsafe { reovim_ex_set(command, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "do_set")]
+pub unsafe extern "C" fn c_do_set(argument: *mut u8, flags: i32) -> i32 {
+    unsafe { reovim_do_set(argument, flags, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "did_set_title")]
+pub unsafe extern "C" fn c_did_set_title() {
+    unsafe { lifecycle::reovim_did_set_title(&raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_options_bin")]
 pub unsafe extern "C" fn c_set_options_bin(old: i32, new: i32, flags: i32) {
     unsafe { reovim_set_options_bin(old, new, flags, option_host()) }
 }
@@ -603,6 +644,27 @@ pub unsafe extern "C" fn c_was_set_insecurely(window: *mut c_void, index: i32, f
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "redraw_titles")]
+pub unsafe extern "C" fn c_redraw_titles() {
+    unsafe { lifecycle::reovim_redraw_titles(&raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "valid_name")]
+pub unsafe extern "C" fn c_valid_name(value: *const u8, allowed: *const u8) -> bool {
+    unsafe { reovim_valid_name(value, allowed, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "check_blending")]
+pub unsafe extern "C" fn c_check_blending(window: *mut c_void) {
+    unsafe { lifecycle::reovim_check_blending(window, &raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
 #[unsafe(export_name = "get_option_sctx")]
 pub unsafe extern "C" fn c_get_option_sctx(index: i32) -> *mut OptionContext {
     unsafe { lifecycle::reovim_get_option_sctx(index, &raw const reovim_option_lifecycle_host) }
@@ -610,43 +672,50 @@ pub unsafe extern "C" fn c_get_option_sctx(index: i32) -> *mut OptionContext {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_arabic(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_arabic")]
+pub unsafe extern "C" fn c_did_set_arabic(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_arabic(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_autochdir(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_autochdir")]
+pub unsafe extern "C" fn c_did_set_autochdir(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_autochdir(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_binary(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_binary")]
+pub unsafe extern "C" fn c_did_set_binary(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_binary(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_buflisted(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_buflisted")]
+pub unsafe extern "C" fn c_did_set_buflisted(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_buflisted(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_cmdheight(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_cmdheight")]
+pub unsafe extern "C" fn c_did_set_cmdheight(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_cmdheight(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_diff(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_diff")]
+pub unsafe extern "C" fn c_did_set_diff(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_diff(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_eof_eol_fixeol_bomb(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_eof_eol_fixeol_bomb")]
+pub unsafe extern "C" fn c_did_set_eof_eol_fixeol_bomb(args: *mut OptionSet) -> *const u8 {
     unsafe {
         lifecycle::reovim_did_set_eof_eol_fixeol_bomb(args, &raw const reovim_option_lifecycle_host)
     }
@@ -654,248 +723,296 @@ pub unsafe extern "C" fn did_set_eof_eol_fixeol_bomb(args: *mut OptionSet) -> *c
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_equalalways(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_equalalways")]
+pub unsafe extern "C" fn c_did_set_equalalways(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_equalalways(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_foldlevel(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_foldlevel")]
+pub unsafe extern "C" fn c_did_set_foldlevel(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_foldlevel(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_foldminlines(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_foldminlines")]
+pub unsafe extern "C" fn c_did_set_foldminlines(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_foldminlines(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_foldnestmax(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_foldnestmax")]
+pub unsafe extern "C" fn c_did_set_foldnestmax(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_foldnestmax(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_helpheight(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_helpheight")]
+pub unsafe extern "C" fn c_did_set_helpheight(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_helpheight(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_hlsearch(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_hlsearch")]
+pub unsafe extern "C" fn c_did_set_hlsearch(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_hlsearch(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_ignorecase(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_ignorecase")]
+pub unsafe extern "C" fn c_did_set_ignorecase(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_ignorecase(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_iminsert(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_iminsert")]
+pub unsafe extern "C" fn c_did_set_iminsert(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_iminsert(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_langnoremap(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_langnoremap")]
+pub unsafe extern "C" fn c_did_set_langnoremap(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_langnoremap(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_langremap(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_langremap")]
+pub unsafe extern "C" fn c_did_set_langremap(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_langremap(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_laststatus(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_laststatus")]
+pub unsafe extern "C" fn c_did_set_laststatus(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_laststatus(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_lines_or_columns(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_lines_or_columns")]
+pub unsafe extern "C" fn c_did_set_lines_or_columns(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_lines_or_columns(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_lisp(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_lisp")]
+pub unsafe extern "C" fn c_did_set_lisp(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_lisp(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_modifiable(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_modifiable")]
+pub unsafe extern "C" fn c_did_set_modifiable(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_modifiable(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_modified(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_modified")]
+pub unsafe extern "C" fn c_did_set_modified(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_modified(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_number_relativenumber(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_number_relativenumber")]
+pub unsafe extern "C" fn c_did_set_number_relativenumber(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_number_relativenumber(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_numberwidth(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_numberwidth")]
+pub unsafe extern "C" fn c_did_set_numberwidth(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_numberwidth(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_paste(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_paste")]
+pub unsafe extern "C" fn c_did_set_paste(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_paste(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_previewwindow(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_previewwindow")]
+pub unsafe extern "C" fn c_did_set_previewwindow(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_previewwindow(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_pumblend(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_pumblend")]
+pub unsafe extern "C" fn c_did_set_pumblend(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_pumblend(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_readonly(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_readonly")]
+pub unsafe extern "C" fn c_did_set_readonly(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_readonly(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_scrollback(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_scrollback")]
+pub unsafe extern "C" fn c_did_set_scrollback(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_scrollback(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_scrollbind(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_scrollbind")]
+pub unsafe extern "C" fn c_did_set_scrollbind(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_scrollbind(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_shiftwidth_tabstop(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_shiftwidth_tabstop")]
+pub unsafe extern "C" fn c_did_set_shiftwidth_tabstop(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_shiftwidth_tabstop(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_showtabline(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_showtabline")]
+pub unsafe extern "C" fn c_did_set_showtabline(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_showtabline(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_smoothscroll(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_smoothscroll")]
+pub unsafe extern "C" fn c_did_set_smoothscroll(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_smoothscroll(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_spell(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_spell")]
+pub unsafe extern "C" fn c_did_set_spell(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_spell(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_swapfile(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_swapfile")]
+pub unsafe extern "C" fn c_did_set_swapfile(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_swapfile(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_textwidth(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_textwidth")]
+pub unsafe extern "C" fn c_did_set_textwidth(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_textwidth(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_title_icon(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_title_icon")]
+pub unsafe extern "C" fn c_did_set_title_icon(args: *mut OptionSet) -> *const u8 {
     unsafe { lifecycle::reovim_did_set_title_icon(args, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_titlelen(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_titlelen")]
+pub unsafe extern "C" fn c_did_set_titlelen(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_titlelen(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_undofile(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_undofile")]
+pub unsafe extern "C" fn c_did_set_undofile(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_undofile(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_undolevels(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_undolevels")]
+pub unsafe extern "C" fn c_did_set_undolevels(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_undolevels(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_updatecount(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_updatecount")]
+pub unsafe extern "C" fn c_did_set_updatecount(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_updatecount(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_wildchar(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_wildchar")]
+pub unsafe extern "C" fn c_did_set_wildchar(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_wildchar(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_winblend(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_winblend")]
+pub unsafe extern "C" fn c_did_set_winblend(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_winblend(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_window(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_window")]
+pub unsafe extern "C" fn c_did_set_window(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_window(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_winheight(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_winheight")]
+pub unsafe extern "C" fn c_did_set_winheight(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_winheight(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_winwidth(_args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_winwidth")]
+pub unsafe extern "C" fn c_did_set_winwidth(_args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_winwidth(_args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_wrap(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_wrap")]
+pub unsafe extern "C" fn c_did_set_wrap(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_wrap(args, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-pub unsafe extern "C" fn did_set_xhistory(args: *mut OptionSet) -> *const u8 {
+#[unsafe(export_name = "did_set_xhistory")]
+pub unsafe extern "C" fn c_did_set_xhistory(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_xhistory(args, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "check_redraw")]
+pub unsafe extern "C" fn c_check_redraw(flags: u32) {
+    unsafe { lifecycle::reovim_check_redraw(flags, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
@@ -907,8 +1024,16 @@ pub unsafe extern "C" fn c_is_tty_option(name: *const u8) -> bool {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "find_option_len")]
 pub unsafe extern "C" fn c_find_option_len(name: *const u8, length: usize) -> i32 {
     unsafe { lookup::reovim_find_option_len(name, length) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "find_option")]
+pub unsafe extern "C" fn c_find_option(name: *const u8) -> i32 {
+    unsafe { lookup::reovim_find_option(name) }
 }
 
 /// # Safety
@@ -916,6 +1041,27 @@ pub unsafe extern "C" fn c_find_option_len(name: *const u8, length: usize) -> i3
 #[unsafe(export_name = "optval_free")]
 pub unsafe extern "C" fn c_optval_free(value: OptionValue) {
     unsafe { reovim_optval_free(value, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "optval_copy")]
+pub unsafe extern "C" fn c_optval_copy(value: OptionValue) -> OptionValue {
+    unsafe { reovim_optval_copy(value, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "optval_equal")]
+pub unsafe extern "C" fn c_optval_equal(left: OptionValue, right: OptionValue) -> bool {
+    unsafe { reovim_optval_equal(left, right, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "optval_from_varp")]
+pub unsafe extern "C" fn c_optval_from_varp(index: i32, variable: *mut c_void) -> OptionValue {
+    unsafe { reovim_optval_from_varp(index, variable, option_host()) }
 }
 
 /// # Safety
@@ -932,6 +1078,29 @@ pub unsafe extern "C" fn c_option_has_type(index: i32, kind: i32) -> bool {
     unsafe {
         lifecycle::reovim_option_has_type(index, kind, &raw const reovim_option_lifecycle_host)
     }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "option_has_scope")]
+pub unsafe extern "C" fn c_option_has_scope(index: i32, scope: i32) -> bool {
+    unsafe { reovim_option_has_scope(index, scope, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "option_scope_idx")]
+pub unsafe extern "C" fn c_option_scope_idx(index: i32, scope: i32) -> isize {
+    unsafe {
+        lifecycle::reovim_option_scope_idx(index, scope, &raw const reovim_option_lifecycle_host)
+    }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_option_flags")]
+pub unsafe extern "C" fn c_get_option_flags(index: i32) -> u32 {
+    unsafe { lifecycle::reovim_get_option_flags(index, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
@@ -980,6 +1149,72 @@ pub unsafe extern "C" fn c_set_option_value_give_err(index: i32, value: OptionVa
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "makeset")]
+pub unsafe extern "C" fn c_makeset(stream: *mut c_void, flags: i32, local_only: i32) -> i32 {
+    unsafe { reovim_makeset(stream, flags, local_only, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "makefoldset")]
+pub unsafe extern "C" fn c_makefoldset(stream: *mut c_void) -> i32 {
+    unsafe { reovim_makefoldset(stream, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_varp_scope_from")]
+pub unsafe extern "C" fn c_get_varp_scope_from(
+    option: *mut c_void,
+    flags: i32,
+    buffer: *mut c_void,
+    window: *mut c_void,
+) -> *mut c_void {
+    unsafe { reovim_get_varp_scope_from(option, flags, buffer, window, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_varp_scope")]
+pub unsafe extern "C" fn c_get_varp_scope(option: *mut c_void, flags: i32) -> *mut c_void {
+    unsafe {
+        lifecycle::reovim_get_varp_scope(option, flags, &raw const reovim_option_lifecycle_host)
+    }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_option_varp_scope_from")]
+pub unsafe extern "C" fn c_get_option_varp_scope_from(
+    index: i32,
+    flags: i32,
+    buffer: *mut c_void,
+    window: *mut c_void,
+) -> *mut c_void {
+    unsafe {
+        lifecycle::reovim_get_option_varp_scope_from(
+            index,
+            flags,
+            buffer,
+            window,
+            &raw const reovim_option_lifecycle_host,
+        )
+    }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_varp_from")]
+pub unsafe extern "C" fn c_get_varp_from(
+    option: *mut c_void,
+    buffer: *mut c_void,
+    window: *mut c_void,
+) -> *mut c_void {
+    unsafe { reovim_get_varp_from(option, buffer, window, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
 #[unsafe(export_name = "get_equalprg")]
 pub unsafe extern "C" fn c_get_equalprg() -> *mut u8 {
     unsafe { reovim_get_equalprg(option_host()) }
@@ -987,32 +1222,85 @@ pub unsafe extern "C" fn c_get_equalprg() -> *mut u8 {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_findfunc")]
 pub unsafe extern "C" fn c_get_findfunc() -> *mut u8 {
     unsafe { reovim_get_findfunc(option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "win_copy_options")]
+pub unsafe extern "C" fn c_win_copy_options(from: *mut c_void, to: *mut c_void) {
+    unsafe { lifecycle::reovim_win_copy_options(from, to, &raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "didset_window_options")]
 pub unsafe extern "C" fn c_didset_window_options(window: *mut c_void, valid_cursor: bool) {
     unsafe { reovim_didset_window_options(window, valid_cursor, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "buf_copy_options")]
 pub unsafe extern "C" fn c_buf_copy_options(buffer: *mut c_void, flags: i32) {
     unsafe { reovim_buf_copy_options(buffer, flags, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "reset_modifiable")]
 pub unsafe extern "C" fn c_reset_modifiable() {
     unsafe { lifecycle::reovim_reset_modifiable(&raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_iminsert_global")]
+pub unsafe extern "C" fn c_set_iminsert_global(buffer: *mut c_void) {
+    unsafe {
+        lifecycle::reovim_set_iminsert_global(buffer, &raw const reovim_option_lifecycle_host)
+    }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_imsearch_global")]
+pub unsafe extern "C" fn c_set_imsearch_global(buffer: *mut c_void) {
+    unsafe {
+        lifecycle::reovim_set_imsearch_global(buffer, &raw const reovim_option_lifecycle_host)
+    }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "shortmess")]
 pub unsafe extern "C" fn c_shortmess(character: i32) -> bool {
     unsafe { reovim_shortmess(character, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "option_was_set")]
+pub unsafe extern "C" fn c_option_was_set(index: i32) -> bool {
+    unsafe { lifecycle::reovim_option_was_set(index, &raw const reovim_option_lifecycle_host) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "reset_option_was_set")]
+pub unsafe extern "C" fn c_reset_option_was_set(index: i32) {
+    unsafe {
+        lifecycle::reovim_reset_option_was_set(index, &raw const reovim_option_lifecycle_host)
+    }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "magic_isset")]
+pub unsafe extern "C" fn c_magic_isset() -> bool {
+    unsafe { reovim_magic_isset(option_host()) }
 }
 
 /// # Safety
@@ -1023,6 +1311,13 @@ pub unsafe extern "C" fn c_option_set_callback_func(
     callback: *mut crate::value::Callback,
 ) -> i32 {
     unsafe { reovim_option_set_callback_func(value, callback, option_host()) }
+}
+
+/// # Safety
+/// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_bkc_flags")]
+pub unsafe extern "C" fn c_get_bkc_flags(buffer: *mut c_void) -> u32 {
+    unsafe { lifecycle::reovim_get_bkc_flags(buffer, &raw const reovim_option_lifecycle_host) }
 }
 
 /// # Safety
@@ -1055,6 +1350,7 @@ pub unsafe extern "C" fn c_get_fileformat(buffer: *const c_void) -> i32 {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "set_fileformat")]
 pub unsafe extern "C" fn c_set_fileformat(style: i32, flags: i32) {
     unsafe { reovim_set_fileformat(style, flags, option_host()) }
 }
@@ -1094,12 +1390,14 @@ pub unsafe extern "C" fn c_fish_like_shell() -> bool {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_scrolloff_value")]
 pub unsafe extern "C" fn c_get_scrolloff_value(window: *mut c_void) -> i64 {
     unsafe { reovim_get_scrolloff_value(window, option_host()) }
 }
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
+#[unsafe(export_name = "get_sidescrolloff_value")]
 pub unsafe extern "C" fn c_get_sidescrolloff_value(window: *mut c_void) -> i64 {
     unsafe {
         lifecycle::reovim_get_sidescrolloff_value(window, &raw const reovim_option_lifecycle_host)

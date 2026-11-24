@@ -24,19 +24,6 @@ use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
 use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST;
 use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
-// Module declarations stay at file depth 0 so the build-time symbol resolver
-// (`build_codegen/symbol_resolver.rs`) reaches these submodules.
-mod consts;
-mod direct;
-pub mod initial;
-pub mod lifecycle;
-pub mod lookup;
-pub(crate) mod option_retired;
-mod refs;
-pub(crate) mod retired;
-pub mod startup;
-pub mod strings;
-
 #[repr(C)]
 pub struct OptionHost {
     pub windows: *const crate::value::window::WindowHost,
@@ -206,7 +193,7 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Native arguments and host storage obey the original option contract.
-        #[allow(non_snake_case)]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)* host:*const OptionHost) -> $ret {
             unsafe {
                 #[allow(unused_variables)]
@@ -4019,6 +4006,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), h, {
     if did_keyword { h.buffer_chartab(buffer,false); }
 });
 
+pub mod lifecycle;
 #[inline]
 unsafe fn option_ptr(h: &OptionHost, index: i32) -> *mut c_void {
     unsafe {
@@ -4030,7 +4018,21 @@ unsafe fn option_ptr(h: &OptionHost, index: i32) -> *mut c_void {
     }
 }
 
+pub mod strings;
+
+pub mod initial;
+
+pub mod lookup;
+
+pub mod startup;
+
+mod direct;
+
+mod consts;
+pub(crate) mod option_retired;
+pub(crate) mod retired;
 pub(crate) use consts::*;
+mod refs;
 pub(crate) use refs::*;
 
 impl OptionHost {

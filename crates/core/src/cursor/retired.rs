@@ -14,9 +14,9 @@ use core::{
 
 use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 
-pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
 unsafe extern "C" {
     fn get_ve_flags(window: *mut c_void) -> u32;
+    pub(super) fn get_sidescrolloff_value(window: *mut c_void) -> i64;
 }
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
 use crate::screen::retired::redraw_later;

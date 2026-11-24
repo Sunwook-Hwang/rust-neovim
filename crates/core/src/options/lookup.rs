@@ -23,6 +23,7 @@ fn find_fixed<const LENGTH: usize>(name: &[u8], range: core::ops::Range<usize>) 
 }
 /// # Safety
 /// `name` points to `length` readable bytes, including for a non-NUL-terminated name.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_option_len(name: *const u8, length: usize) -> i32 {
     // The original hash rejects these lengths without reading input bytes.
     if !(2..=19).contains(&length) || length == 18 {
@@ -32,6 +33,7 @@ pub unsafe extern "C" fn reovim_find_option_len(name: *const u8, length: usize) 
 }
 /// # Safety
 /// `name` is a readable NUL-terminated Native string.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_option(name: *const u8) -> i32 {
     find(unsafe { CStr::from_ptr(name.cast()) }.to_bytes())
 }

@@ -108,6 +108,7 @@ use crate::ffi::libc_ext::LocaleRefGetPartString;
 use crate::ffi::libc_ext::setlocale;
 
 unsafe extern "C" {
+    fn set_helplang_default(name: *const u8);
     fn time_msg(mesg: *const u8, start: *const c_void);
 }
 
@@ -298,7 +299,7 @@ pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
             }
             if selection != Some(1) {
                 set(c"LC_MESSAGES", name);
-                crate::options::option_retired::c_set_helplang_default(name);
+                set_helplang_default(name);
             }
         }
         set_lang_var();
