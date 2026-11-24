@@ -3,10 +3,9 @@ use super::{
     characters::{self, OFF_B_P_SPL, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB, OFF_W_P_SPELL},
     models::*,
     retired::{
-        BUF_SIZE, first_lang, firstbuf, firstwin, int_wordlist, p_arshape, p_tbidi,
-        reovim_allocation_host, reovim_hash_host, reovim_regex_boundary_host,
-        reovim_storage_lifecycle_host, reovim_value_host, repl_from, repl_to,
-        utf8proc_grapheme_break_stateful,
+        BUF_SIZE, first_lang, firstbuf_ptr, firstwin_ptr, hash_host, int_wordlist, p_arshape_ptr,
+        p_tbidi_ptr, reovim_allocation_host, reovim_regex_boundary_host, reovim_value_host,
+        repl_from, repl_to, storage_lifecycle_host, utf8proc_grapheme_break_stateful,
     },
 };
 use crate::{
@@ -34,7 +33,7 @@ unsafe fn character_length(p: *const u8) -> (i32, usize) {
             usize::MAX,
             decoded,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
         );
         (decoded.1, length)
     }
@@ -106,7 +105,7 @@ unsafe fn close_buffer(b: *mut c_void) {
         if b.is_null() {
             return;
         }
-        lifecycle::reovim_storage_close(b, 1, &raw const reovim_storage_lifecycle_host);
+        lifecycle::reovim_storage_close(b, 1, storage_lifecycle_host() as *const _);
         (reovim_value_host.free)(b);
     }
 }
@@ -158,9 +157,9 @@ unsafe fn clear(p: *mut Slang) {
         free_slot(&mut (*p).sl_syllable);
         garray::reovim_ga_clear(reovim_value_host.array, &mut (*p).sl_syl_items);
         garray::reovim_ga_clear_strings(reovim_value_host.array, &mut (*p).sl_comppat);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, &raw const reovim_hash_host);
+        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, hash_host() as *const _);
         hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, &raw const reovim_hash_host);
+        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, hash_host() as *const _);
         clear_suggestion(p);
         (*p).sl_compmax = 254;
         (*p).sl_compminlen = 0;
@@ -197,9 +196,9 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
             key,
             size,
             hash,
-            &raw const reovim_hash_host,
+            hash_host() as *const _,
         );
-        if (*item).key.is_null() || (*item).key == reovim_hash_host.removed {
+        if (*item).key.is_null() || (*item).key == hash_host().removed {
             let record =
                 allocation::reovim_xmalloc(2 + size + 1, &raw const reovim_allocation_host)
                     .cast::<u8>();
@@ -210,7 +209,7 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
                 item,
                 record.add(2),
                 hash,
-                &raw const reovim_hash_host,
+                hash_host() as *const _,
             );
         } else {
             let c = (*item).key.sub(2).cast_mut().cast::<u16>();
@@ -495,7 +494,7 @@ unsafe fn open_buffer() -> *mut c_void {
         let b = allocation::reovim_xcalloc(1, BUF_SIZE, &raw const reovim_allocation_host);
         *field::<bool>(b, OFF_B_SPELL) = true;
         *field::<i32>(b, OFF_B_P_SWF) = 1;
-        if lifecycle::reovim_storage_open(b, &raw const reovim_storage_lifecycle_host) == 0 {
+        if lifecycle::reovim_storage_open(b, storage_lifecycle_host() as *const _) == 0 {
             crate::logging::log_cstr(
                 4,
                 ptr::null(),
@@ -505,7 +504,7 @@ unsafe fn open_buffer() -> *mut c_void {
                 c"Error opening a new memline",
             );
         }
-        lifecycle::reovim_storage_open_file(b, &raw const reovim_storage_lifecycle_host);
+        lifecycle::reovim_storage_open_file(b, storage_lifecycle_host() as *const _);
         b
     }
 }
@@ -541,7 +540,7 @@ unsafe fn delete_wordlist() {
 }
 unsafe fn free_all() {
     unsafe {
-        let mut b = firstbuf;
+        let mut b = *firstbuf_ptr();
         while !b.is_null() {
             garray::reovim_ga_clear(reovim_value_host.array, field(b, OFF_BUF_LANGP));
             b = *field(b, OFF_B_NEXT);
@@ -560,7 +559,7 @@ unsafe fn reload() {
     unsafe {
         characters::reovim_spell_table_init();
         free_all();
-        let mut w = firstwin;
+        let mut w = *firstwin_ptr();
         while !w.is_null() {
             let s = characters::syntax(w);
             if **field::<*const u8>(s, OFF_B_P_SPL) != 0 && *field::<i32>(w, OFF_W_P_SPELL) != 0 {

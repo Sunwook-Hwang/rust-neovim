@@ -12,7 +12,7 @@ pub(super) unsafe fn translate(text: *const u8) -> *const u8 {
 unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
     unsafe {
         let cap = super::retired::reovim_message_core_host.io_capacity;
-        let io = &raw mut super::retired::IObuff;
+        let io = super::retired::iobuff_ptr();
         let arg = if name.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
@@ -39,12 +39,12 @@ unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i3
 }
 pub(crate) unsafe fn reovim_tag_show_stack() {
     unsafe {
-        let w = super::retired::curwin.cast::<u8>();
+        let w = (*super::retired::curwin_ptr()).cast::<u8>();
         let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
         let index = *w.add(super::function::WINDOW_INDEX).cast::<i32>();
         let len = *w.add(super::function::WINDOW_LENGTH).cast::<i32>();
         let message = &raw const super::retired::reovim_message_core_host;
-        let io = &raw mut super::retired::IObuff;
+        let io = super::retired::iobuff_ptr();
         crate::message::reovim_msg_puts_title(
             translate(
                 c"\n  # TO tag         FROM line  in file/text"
@@ -74,7 +74,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
                     if i == index { 62 } else { 32 },
                 );
                 crate::message::reovim_msg_outtrans(io, 0, false, message);
-                let number = *super::retired::curbuf
+                let number = *(*super::retired::curbuf_ptr())
                     .cast::<u8>()
                     .add(BUFFER_NUMBER)
                     .cast::<i32>();
@@ -110,8 +110,8 @@ pub(crate) unsafe fn reovim_tag_print_matches(
     unsafe {
         let m = &super::retired::reovim_message_core_host;
         let message = &raw const super::retired::reovim_message_core_host;
-        let io = &raw mut super::retired::IObuff;
-        let w = super::retired::curwin.cast::<u8>();
+        let io = super::retired::iobuff_ptr();
+        let w = (*super::retired::curwin_ptr()).cast::<u8>();
         let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
         let index = *w.add(super::function::WINDOW_INDEX).cast::<i32>();
         let mut t = MaybeUninit::<Pointers>::uninit();
@@ -145,7 +145,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             let record = *matches.add(i as usize);
             super::parse_match(record, t);
             let selected = !new_tag
-                && ((super::retired::g_do_tagpreview != 0
+                && ((*super::retired::g_do_tagpreview_ptr() != 0
                     && i == super::retired::ptag_entry.current)
                     || (use_stack && i == (*entries.add(index as usize)).current));
             let priority = super::retired::MT_NAMES[usize::from(*record) & PRIORITY_MASK]
@@ -381,10 +381,10 @@ pub(crate) unsafe fn reovim_tag_location_list(
         }
         format(2, 0, 0, tag, 0, 0);
         crate::quickfix::lifecycle::reovim_qf_set_errors(
-            super::retired::curwin,
+            *super::retired::curwin_ptr(),
             list,
             i32::from(b' '),
-            &raw mut super::retired::IObuff,
+            super::retired::iobuff_ptr(),
             ptr::null_mut(),
         );
         value::reovim_tv_list_free(v, list);

@@ -92,32 +92,26 @@ unsafe fn empty_option(h: &SyntaxHost) -> *mut u8 {
 }
 #[inline]
 unsafe fn include_link_ptr(h: &SyntaxHost) -> *mut i32 {
-    unsafe {
-        if h.include_link.is_null() {
-            reovim_highlight_group_host.include_link.cast_mut()
-        } else {
-            h.include_link
-        }
+    if h.include_link.is_null() {
+        reovim_highlight_group_host.include_link.cast_mut()
+    } else {
+        h.include_link
     }
 }
 #[inline]
 unsafe fn include_default_ptr(h: &SyntaxHost) -> *mut i32 {
-    unsafe {
-        if h.include_default.is_null() {
-            reovim_highlight_group_host.include_default.cast_mut()
-        } else {
-            h.include_default
-        }
+    if h.include_default.is_null() {
+        reovim_highlight_group_host.include_default.cast_mut()
+    } else {
+        h.include_default
     }
 }
 #[inline]
 unsafe fn include_none_ptr(h: &SyntaxHost) -> *mut i32 {
-    unsafe {
-        if h.include_none.is_null() {
-            reovim_highlight_group_host.include_none.cast_mut()
-        } else {
-            h.include_none
-        }
+    if h.include_none.is_null() {
+        reovim_highlight_group_host.include_none.cast_mut()
+    } else {
+        h.include_none
     }
 }
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
@@ -2356,40 +2350,31 @@ unsafe extern "C" {
         boundclass: *mut i32,
     ) -> isize;
     fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    static reovim_memline_host: crate::storage::memline::Host;
-    static reovim_fold_host: crate::fold::Host;
-    static reovim_fold_mutation_host: crate::fold::MutationHost;
-    static reovim_os_input_host: crate::input::os::OsHost;
-    static reovim_message_core_host: crate::message::Host;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_text_host: crate::value::expression::text::TextHost;
-    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_ex_service_host: crate::command::services::ServiceHost;
-    static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    static reovim_window_host: crate::value::window::WindowHost;
-    static reovim_var_runtime_host: crate::value::expression::evaluator::vars::VarRuntimeHost;
     static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_value_host: crate::value::ValueHost;
-    static reovim_regex_host: crate::regex::RegexHost;
-    static reovim_highlight_group_host: crate::highlight_group::GroupHost;
-    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
-    static reovim_filename_host: crate::command::filename::FilenameHost;
-    static reovim_screen_host: crate::screen::ScreenHost;
-    static display_tick: u64;
-    static Rows: i32;
-    static mut curwin: *mut c_void;
-    static mut curbuf: *mut c_void;
-    static mut curtab: *mut c_void;
-    static mut firstwin: *mut c_void;
-    static got_int: bool;
+    static reovim_option_host: crate::options::OptionHost;
     static hash_removed: u8;
-    static msg_col: i32;
-    static Columns: i32;
-    static mut emsg_skip: i32;
-    static mut p_cpo: *mut u8;
 }
+use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_filename_host};
+use crate::decoration_provider::reovim_message_core_host;
+use crate::fold::retired::{reovim_fold_host, reovim_fold_mutation_host};
+use crate::highlight_group::retired::{
+    reovim_highlight_group_boundary_host, reovim_highlight_group_host,
+};
+use crate::input::os::retired::reovim_os_input_host;
+use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
+use crate::screen::retired::reovim_screen_host;
+use crate::startup::globals_retired;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
+use crate::value::{
+    expression::{
+        evaluator::vars::retired::{reovim_evaluator_host, reovim_var_runtime_host},
+        text::retired::reovim_text_host,
+    },
+    mbyte::retired::reovim_mbyte_host,
+    typval_retired::reovim_value_host,
+    window::eval_retired::REOVIM_WINDOW_HOST,
+};
 
 static mut SYN_TM: *mut u64 = ptr::null_mut();
 static mut CURRENT_SYN_INC_TAG: i32 = 0;
@@ -2646,28 +2631,28 @@ pub static reovim_syntax_host: SyntaxHost = SyntaxHost {
     running_syn_inc_tag: &raw mut RUNNING_SYN_INC_TAG,
     syn_time_on: &raw mut SYN_TIME_ON,
     did_syntax_onoff: &raw mut DID_SYNTAX_ONOFF,
-    display_tick: &raw const display_tick,
-    rows: &raw const Rows,
+    display_tick: (&raw const globals_retired::display_tick).cast(),
+    rows: (&raw const globals_retired::Rows).cast(),
     empty_option: ptr::null_mut(),
     changedtick: &raw mut REOVIM_SYNTAX_CHANGEDTICK,
-    curwin: &raw mut curwin,
-    curbuf: &raw mut curbuf,
-    curtab: &raw mut curtab,
-    first_win: &raw mut firstwin,
-    got_int: &raw const got_int,
+    curwin: (&raw mut globals_retired::curwin).cast(),
+    curbuf: (&raw mut globals_retired::curbuf).cast(),
+    curtab: (&raw mut globals_retired::curtab).cast(),
+    first_win: (&raw mut globals_retired::firstwin).cast(),
+    got_int: (&raw const globals_retired::got_int).cast(),
     depth: &raw mut REOVIM_SYNTAX_DEPTH,
     hash_removed: &raw const hash_removed,
     last_matchgroup: &raw mut LAST_MATCHGROUP,
-    msg_col: &raw const msg_col,
-    columns: &raw const Columns,
+    msg_col: (&raw const globals_retired::msg_col).cast(),
+    columns: (&raw const globals_retired::Columns).cast(),
     syntax_fname: c"$VIMRUNTIME/syntax/%s.vim".as_ptr().cast(),
     syn_cmdlinep: &raw mut SYN_CMDLINEP,
-    emsg_skip: &raw mut emsg_skip,
+    emsg_skip: (&raw mut globals_retired::emsg_skip).cast(),
     expand_what: &raw mut EXPAND_WHAT,
     include_link: ptr::null_mut(),
     include_default: ptr::null_mut(),
     include_none: ptr::null_mut(),
-    cpo: &raw mut p_cpo,
+    cpo: (&raw mut globals_retired::p_cpo).cast(),
     try_next_column: &raw mut REOVIM_SYNTAX_TRY_NEXT_COLUMN,
     buf_mod_xlines: 284,
     xp_buf: 120,
@@ -6057,13 +6042,17 @@ impl SyntaxHost {
     #[inline]
     unsafe fn line(&self, buf: *mut c_void, lnum: i32) -> *mut u8 {
         unsafe {
-            crate::storage::memline::reovim_ml_get_buf(buf, lnum, &raw const reovim_memline_host)
+            crate::storage::memline::reovim_ml_get_buf(buf, lnum, &raw const REOVIM_MEMLINE_HOST.0)
         }
     }
     #[inline]
     unsafe fn line_len(&self, buf: *mut c_void, lnum: i32) -> i32 {
         unsafe {
-            crate::storage::memline::reovim_ml_get_length(buf, lnum, &raw const reovim_memline_host)
+            crate::storage::memline::reovim_ml_get_length(
+                buf,
+                lnum,
+                &raw const REOVIM_MEMLINE_HOST.0,
+            )
         }
     }
     #[inline]
@@ -6359,7 +6348,7 @@ impl SyntaxHost {
         unsafe {
             let fname = *buffer
                 .cast::<u8>()
-                .add(reovim_window_host.buf_fname)
+                .add(REOVIM_WINDOW_HOST.0.buf_fname)
                 .cast::<*mut u8>();
             crate::autocmd::dispatch::reovim_autocmd_apply(
                 110,

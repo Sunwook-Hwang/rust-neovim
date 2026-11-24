@@ -3,11 +3,11 @@ use super::{
     characters,
     lookup::{self, OFF_B_CAP_PROG},
     retired::{
-        HLF_COUNT, HLF_SPB, HLF_SPR, OPT_SPO_FLAG_NOPLAINBUFFER, curwin, entry_spell_suggest_list,
-        got_int, p_ws, reovim_allocation_host, reovim_mbyte_host, reovim_memline_host,
-        reovim_option_host, reovim_os_input_host, reovim_regex_boundary_host,
-        reovim_spell_navigation_warning, reovim_syntax_host, reovim_text_host,
-        spell_expand_need_cap,
+        HLF_COUNT, HLF_SPB, HLF_SPR, OPT_SPO_FLAG_NOPLAINBUFFER, curwin_ptr,
+        entry_spell_suggest_list, got_int_ptr, memline_host, option_host, p_ws_ptr,
+        reovim_allocation_host, reovim_mbyte_host, reovim_os_input_host,
+        reovim_regex_boundary_host, reovim_spell_navigation_warning, reovim_syntax_host,
+        reovim_text_host, spell_expand_need_cap,
     },
 };
 use crate::{
@@ -48,7 +48,7 @@ unsafe fn lines(w: *mut c_void) -> i32 {
     unsafe { *field(buffer(w), OFF_B_ML_LINE_COUNT) }
 }
 unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
-    unsafe { memline::reovim_ml_get_buf(buffer(w), n, &raw const reovim_memline_host) }
+    unsafe { memline::reovim_ml_get_buf(buffer(w), n, memline_host() as *const _) }
 }
 unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
     unsafe {
@@ -174,12 +174,12 @@ unsafe fn move_to(
         ptr::write(state, mem::zeroed());
         let result = 'search: {
             loop {
-                if got_int {
+                if *got_int_ptr() {
                     break;
                 }
                 let mut input = line(w, n);
                 let mut length =
-                    memline::reovim_ml_get_length(buffer(w), n, &raw const reovim_memline_host)
+                    memline::reovim_ml_get_length(buffer(w), n, memline_host() as *const _)
                         as usize;
                 if capacity < length + 256 {
                     allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
@@ -192,9 +192,9 @@ unsafe fn move_to(
                 }
                 if capcol == 0 {
                     capcol = text::reovim_text_white_columns(input) as i32;
-                } else if current_line && w == curwin {
+                } else if current_line && w == *curwin_ptr() {
                     let column = text::reovim_text_white_columns(input) as i32;
-                    if needs_cap(curwin, n, column) {
+                    if needs_cap(*curwin_ptr(), n, column) {
                         capcol = column;
                     }
                     input = line(w, n);
@@ -286,12 +286,12 @@ unsafe fn move_to(
                 if dir == -1 {
                     if n > 1 {
                         n -= 1;
-                    } else if p_ws == 0 {
+                    } else if *p_ws_ptr() == 0 {
                         break;
                     } else {
                         n = lines(w);
                         wrapped = true;
-                        if !options::reovim_shortmess(b's'.into(), &raw const reovim_option_host) {
+                        if !options::reovim_shortmess(b's'.into(), option_host() as *const _) {
                             reovim_spell_navigation_warning(true);
                         }
                     }
@@ -299,12 +299,12 @@ unsafe fn move_to(
                 } else {
                     if n < lines(w) {
                         n += 1;
-                    } else if p_ws == 0 {
+                    } else if *p_ws_ptr() == 0 {
                         break;
                     } else {
                         n = 1;
                         wrapped = true;
-                        if !options::reovim_shortmess(b's'.into(), &raw const reovim_option_host) {
+                        if !options::reovim_shortmess(b's'.into(), option_host() as *const _) {
                             reovim_spell_navigation_warning(false);
                         }
                     }
@@ -336,7 +336,7 @@ unsafe fn move_to(
 }
 unsafe fn word_start(start: i32) -> i32 {
     unsafe {
-        let w = curwin;
+        let w = *curwin_ptr();
         if characters::reovim_spell_no_check(w) {
             return start;
         }
@@ -362,7 +362,7 @@ unsafe fn word_start(start: i32) -> i32 {
 }
 unsafe fn expand_cap(col: i32) {
     unsafe {
-        let w = curwin;
+        let w = *curwin_ptr();
         spell_expand_need_cap = needs_cap(w, (*cursor(w)).line, col);
     }
 }

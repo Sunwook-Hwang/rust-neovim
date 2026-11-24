@@ -53,7 +53,7 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
         let mut s = *o.global;
         assert!(!s.is_null());
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
-            let w = *retired::reovim_window_host.current_win;
+            let w = *retired::window_host().current_win;
             s = *field(
                 w,
                 if properties::ll_window(w) {
@@ -76,7 +76,7 @@ unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
     unsafe {
         let mut s = *owner().global;
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
-            let wh = &retired::reovim_window_host;
+            let wh = retired::window_host();
             s = lifecycle::reovim_qf_location(*wh.current_win);
             *w = *wh.current_win;
         }
@@ -105,7 +105,7 @@ unsafe fn valid_size(e: *const Exarg) -> usize {
         let mut total = 0;
         let mut eidx = 1;
         let mut item = (*l).first;
-        while !retired::got_int && eidx <= (*l).count && !item.is_null() {
+        while !*retired::got_int_ptr() && eidx <= (*l).count && !item.is_null() {
             if (*item).valid != 0 {
                 if (*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1] {
                     total += 1;
@@ -252,7 +252,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
 }
 unsafe fn get_location(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let w = window::reovim_find_win_by_nr_or_id(args, &raw const retired::reovim_window_host);
+        let w = window::reovim_find_win_by_nr_or_id(args, retired::window_host() as *const _);
         get(false, w, args.add(1), ret);
     }
 }
@@ -262,7 +262,7 @@ unsafe fn get_quick(args: *mut Value, ret: *mut Value) {
 unsafe fn set_location(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).data.number = -1;
-        let w = window::reovim_find_win_by_nr_or_id(args, &raw const retired::reovim_window_host);
+        let w = window::reovim_find_win_by_nr_or_id(args, retired::window_host() as *const _);
         if !w.is_null() {
             set(w, args.add(1), ret);
         }
@@ -286,9 +286,9 @@ unsafe fn busy() {
 unsafe fn option(_args: *mut c_void) -> *const u8 {
     unsafe {
         if crate::options::reovim_option_set_callback_func(
-            retired::p_qftf,
+            *retired::p_qftf_ptr(),
             (&raw mut retired::qftf_cb).cast(),
-            &raw const retired::reovim_option_host,
+            retired::option_host() as *const _,
         ) == 0
         {
             c"E474: Invalid argument".as_ptr().cast()
@@ -317,7 +317,7 @@ unsafe fn initialize(
             s,
             (*s).current,
             file,
-            *retired::reovim_window_host.current_buf,
+            *retired::window_host().current_buf,
             ptr::null_mut(),
             format,
             new != 0,
@@ -352,13 +352,11 @@ unsafe fn bottom(e: *mut Exarg) {
         }
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
-            let wh = &retired::reovim_window_host;
+            let wh = retired::window_host();
             let b = *field::<*mut c_void>(w, wh.win_buffer);
-            let n = (*field::<crate::storage::memline::Lines>(
-                b,
-                retired::reovim_memline_host.lines_offset,
-            ))
-            .count;
+            let n =
+                (*field::<crate::storage::memline::Lines>(b, retired::memline_host().lines_offset))
+                    .count;
             if (*field::<value::mbyte::Position>(w, wh.win_cursor)).line != n {
                 buffer::reovim_qf_buffer_goto(w, n);
             }
@@ -373,7 +371,7 @@ unsafe fn close(e: *mut Exarg) {
         }
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
-            window::reovim_win_close(w, false, false, &raw const retired::reovim_window_host);
+            window::reovim_win_close(w, false, false, retired::window_host() as *const _);
         }
     }
 }

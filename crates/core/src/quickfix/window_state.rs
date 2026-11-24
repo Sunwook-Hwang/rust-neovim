@@ -21,14 +21,14 @@ unsafe fn sync_reference(p: *mut c_void) {
         if s.is_null() {
             return;
         }
-        let windows = &retired::reovim_window_host;
+        let windows = retired::window_host();
         let mut w = *windows.first_win;
         while !w.is_null() {
             if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
                 && crate::storage::buffer::reovim_buffer_type(
                     *field(w, windows.win_buffer),
                     2,
-                    &raw const retired::reovim_storage_buffer_host,
+                    retired::storage_buffer_host(),
                 )
             {
                 *field::<i64>(w, WINDOW_HISTORY) = *field(p, WINDOW_HISTORY);
@@ -40,7 +40,7 @@ unsafe fn sync_reference(p: *mut c_void) {
 }
 unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
     unsafe {
-        let windows = &retired::reovim_window_host;
+        let windows = retired::window_host();
         if (*s).buffer != 0 {
             let b = window::reovim_buflist_findnr((*s).buffer, windows);
             if !b.is_null() {
@@ -82,7 +82,7 @@ unsafe fn valid(w: *mut c_void, id: u32) -> bool {
         let owner = &retired::reovim_quickfix_host;
         let mut s = *owner.global;
         if !w.is_null() {
-            let windows = &retired::reovim_window_host;
+            let windows = retired::window_host();
             if !window::reovim_tabpage_win_valid(*windows.current_tab, w, windows) {
                 return false;
             }
@@ -130,8 +130,8 @@ unsafe fn adjust(
             if l.count > 0 {
                 let mut e = l.first;
                 let mut n = 1;
-                while !retired::got_int && n <= l.count && !e.is_null() {
-                    if (*e).buffer == *field::<i32>(b, retired::reovim_window_host.buf_number) {
+                while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
+                    if (*e).buffer == *field::<i32>(b, retired::window_host().buf_number) {
                         found = true;
                         if (*e).line >= first && (*e).line <= last {
                             if amount == i32::MAX {

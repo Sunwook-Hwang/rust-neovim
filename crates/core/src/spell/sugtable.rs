@@ -1,6 +1,6 @@
 //! Word-count indexes and the word-number table used for sound-folded suggestions.
 //! All state lives in Native-visible trees and buffers; nothing is cached across calls.
-use super::retired::{got_int, reovim_allocation_host, reovim_spell_sugtable_append};
+use super::retired::{got_int_ptr, reovim_allocation_host, reovim_spell_sugtable_append};
 use super::wordtree::{Node, OFF_SI_FOLDROOT, at};
 use crate::{allocation, garray::GArray};
 use core::{ffi::c_void, ptr};
@@ -19,7 +19,7 @@ pub(super) unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32)
         let mut wordcount = [0i32; MAXWLEN];
         curi[0] = 1;
         let mut depth = 0isize;
-        while depth >= 0 && !got_int {
+        while depth >= 0 && !*got_int_ptr() {
             let d = depth as usize;
             if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
                 // Done all bytes at this node, go up one level.

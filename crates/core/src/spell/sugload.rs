@@ -1,7 +1,7 @@
 //! Loader of the suggestion (.sug) files that go with the languages of the current window.
 use super::characters::OFF_B_LANGP;
 use super::models::Slang;
-use super::retired::{curwin, reovim_spell_sugtable_append};
+use super::retired::{curwin_ptr, reovim_spell_sugtable_append};
 use super::sugtable;
 use core::{ffi::c_void, ptr};
 
@@ -89,7 +89,7 @@ unsafe fn read(slang: *mut Slang, fd: *mut c_void) -> Option<i32> {
 }
 unsafe fn load() {
     unsafe {
-        let syn = super::characters::syntax(curwin);
+        let syn = super::characters::syntax(*curwin_ptr());
         let langp = &*syn
             .cast::<u8>()
             .add(OFF_B_LANGP)

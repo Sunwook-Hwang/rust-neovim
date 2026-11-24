@@ -155,7 +155,7 @@ pub(crate) unsafe extern "C" fn reovim_os_file_settime(
     unsafe { with_request(|r| uv_fs_utime(ptr::null_mut(), r, path, atime, mtime, None)) }
 }
 #[unsafe(export_name = "os_rename")]
-pub(super) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
     unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
 }
 #[unsafe(export_name = "os_mkdir")]
@@ -286,11 +286,11 @@ pub(super) unsafe extern "C" fn reovim_os_mkdtemp(
     }
 }
 #[unsafe(export_name = "os_rmdir")]
-pub(super) unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
     unsafe { with_request(|r| uv_fs_rmdir(ptr::null_mut(), r, path, None)) }
 }
 #[unsafe(export_name = "os_scandir")]
-pub(super) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
     unsafe {
         let status = uv_fs_scandir(ptr::null_mut(), req, path, 0, None);
         if status < 0 {
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn os_scandir_next(dir: *mut c_void) -> *const u8 {
     }
 }
 #[unsafe(export_name = "os_closedir")]
-pub(super) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
     unsafe {
         uv_fs_req_cleanup(req);
     }

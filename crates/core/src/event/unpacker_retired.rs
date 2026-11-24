@@ -10,22 +10,45 @@ use super::unpacker::{
     reovim_unpacker_init, reovim_unpacker_parse_header, reovim_unpacker_parse_redraw,
     reovim_unpacker_push_additional_data, reovim_unpacker_teardown,
 };
-use crate::allocation::{AllocationHost, Arena};
-use crate::decoration::{
-    ApiArray as Array, ApiError as Error, ApiObject as Object, ApiString as String,
-};
+use crate::allocation::Arena;
+use crate::decoration::{ApiError as Error, ApiObject as Object, ApiString as String};
 use crate::grid::controller::Host as GridHost;
+use crate::startup::globals_retired;
 use crate::value::decode::msgpack::{Node as DecodeNode, Parser as DecodeParser};
 use core::ffi::c_void;
 use core::mem::transmute;
 
-unsafe extern "C" {
-    pub(super) static reovim_allocation_host: AllocationHost;
-    pub(super) static reovim_grid_host: GridHost;
-    pub(super) static grid_line_buf_size: usize;
-    pub(super) static mut grid_line_buf_char: *mut u32;
-    pub(super) static mut grid_line_buf_attr: *mut i32;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::ui_client::retired::{handle_ui_client_redraw, ui_client_event_grid_line};
 
+#[inline]
+pub(super) unsafe fn grid_line_buf_size() -> usize {
+    unsafe { *(&raw const globals_retired::grid_line_buf_size).cast::<usize>() }
+}
+
+#[inline]
+pub(super) unsafe fn grid_line_buf_char() -> *mut u32 {
+    unsafe { *(&raw const globals_retired::grid_line_buf_char).cast::<*mut u32>() }
+}
+
+#[inline]
+pub(super) unsafe fn grid_line_buf_attr() -> *mut i32 {
+    unsafe { *(&raw const globals_retired::grid_line_buf_attr).cast::<*mut i32>() }
+}
+
+#[inline]
+pub(super) unsafe fn ui_client_get_redraw_handler(
+    name: *const u8,
+    size: usize,
+    error: *mut Error,
+) -> UiHandler {
+    let handler =
+        unsafe { crate::ui_client::retired::ui_client_get_redraw_handler(name, size, error) };
+    unsafe { transmute::<crate::ui_client::Handler, UiHandler>(handler) }
+}
+
+unsafe extern "C" {
+    pub(super) static reovim_grid_host: GridHost;
     pub(super) fn mpack_tokbuf_init(reader: *mut Reader);
     pub(super) fn mpack_read(
         reader: *mut Reader,
@@ -44,18 +67,6 @@ unsafe extern "C" {
         enter: unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
         exit: unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
     ) -> i32;
-    pub(super) fn ui_client_get_redraw_handler(
-        name: *const u8,
-        size: usize,
-        error: *mut Error,
-    ) -> UiHandler;
-    pub(super) fn handle_ui_client_redraw(
-        channel: u64,
-        args: Array,
-        arena: *mut Arena,
-        error: *mut Error,
-    ) -> Object;
-    pub(super) fn ui_client_event_grid_line(args: Array);
 }
 
 pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {

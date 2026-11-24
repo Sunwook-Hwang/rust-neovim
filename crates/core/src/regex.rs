@@ -16,7 +16,25 @@ use core::{
 };
 pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
 
+use crate::command::ex_docmd_retired::reovim_ex_setting_host;
+use crate::cursor::retired::reovim_cursor_host;
+use crate::decoration_provider::reovim_message_core_host;
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::input::os::retired::reovim_os_input_host;
+use crate::startup::globals_retired;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
+use crate::value::{
+    expression::{
+        evaluator::vars::retired::reovim_evaluator_host, text::retired::reovim_text_host,
+    },
+    marks::retired::reovim_mark_host,
+    mbyte::retired::reovim_mbyte_host,
+    typval_retired::reovim_value_host,
+};
+
 unsafe extern "C" {
+    static reovim_array_host: crate::garray::ArrayHost;
+    static reovim_option_host: crate::options::OptionHost;
     fn snprintf(s: *mut u8, n: usize, format: *const u8, ...) -> i32;
     fn strchr(s: *const u8, c: i32) -> *mut u8;
     fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
@@ -36,31 +54,6 @@ unsafe extern "C" {
         options: i32,
         last_boundclass: *mut i32,
     ) -> isize;
-    static reovim_allocation_host: crate::allocation::AllocationHost;
-    static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_cursor_host: crate::cursor::CursorHost;
-    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_ex_setting_host: crate::command::settings::SettingHost;
-    static reovim_mark_host: crate::value::marks::MarkHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static reovim_memline_host: crate::storage::memline::Host;
-    static reovim_message_core_host: crate::message::Host;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_os_input_host: crate::input::os::OsHost;
-    static reovim_text_host: crate::value::expression::text::TextHost;
-    static reovim_value_host: crate::value::ValueHost;
-    static called_emsg: i32;
-    static p_verbose: i64;
-    static got_int: bool;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static VIsual: crate::value::mbyte::Position;
-    static VIsual_active: bool;
-    static VIsual_mode: i32;
-    static p_sel: *mut u8;
-    static p_cpo: *mut u8;
 }
 
 impl RegexHost {
@@ -179,7 +172,7 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn get_line(&self, buf: *mut c_void, line: i32) -> *mut u8 {
         unsafe {
-            crate::storage::memline::reovim_ml_get_buf(buf, line, &raw const reovim_memline_host)
+            crate::storage::memline::reovim_ml_get_buf(buf, line, &raw const REOVIM_MEMLINE_HOST.0)
         }
     }
     #[inline]
@@ -5664,7 +5657,8 @@ pub(crate) unsafe extern "C" fn reovim_regex_escape_backslash(s: *mut u8) -> *mu
             false,
             reovim_regex_rem_backslash,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *(&raw const globals_retired::p_arshape).cast::<i32>() != 0
+                && *(&raw const globals_retired::p_tbidi).cast::<i32>() == 0,
             reovim_regex_alloc_u8,
         )
     }
@@ -5756,15 +5750,15 @@ pub static reovim_regex_host: RegexHost = RegexHost {
     decomp: DECOMP_TABLE.as_ptr(),
     nfa_engine: (&raw const NFA_REGENGINE).cast(),
     maxmem: ptr::null(),
-    got_int: &raw const got_int,
+    got_int: (&raw const globals_retired::got_int).cast(),
     time_limit: &raw mut NFA_TIME_LIMIT,
     timed_out: &raw mut NFA_TIMED_OUT,
     grapheme_break: utf8proc_grapheme_break_stateful,
-    arabic_shape: &raw const p_arshape,
-    terminal_bidi: &raw const p_tbidi,
+    arabic_shape: (&raw const globals_retired::p_arshape).cast(),
+    terminal_bidi: (&raw const globals_retired::p_tbidi).cast(),
     meta_flags: META_FLAGS.as_ptr(),
     breakcheck_count: &raw mut REOVIM_BREAKCHECK_COUNT,
-    current_buf: &raw mut curbuf,
+    current_buf: (&raw mut globals_retired::curbuf).cast(),
     tokens: REOVIM_REGEX_TOKENS.as_ptr(),
     end_position: &raw mut NFA_ENDP,
     add_temp: &raw mut REOVIM_ADDSTATE_TEMP,
@@ -5773,16 +5767,16 @@ pub static reovim_regex_host: RegexHost = RegexHost {
     ext_out: &raw mut RE_EXTMATCH_OUT,
     time_count: &raw mut NFA_TIME_COUNT,
     matched: &raw mut REOVIM_NFA_MATCH,
-    current_win: &raw mut curwin,
+    current_win: (&raw mut globals_retired::curwin).cast(),
     cursor_host: &raw const reovim_cursor_host,
-    visual_pos: &raw const VIsual,
-    visual_active: &raw const VIsual_active,
-    visual_mode: &raw const VIsual_mode,
-    selection: &raw const p_sel,
+    visual_pos: (&raw const globals_retired::VIsual).cast(),
+    visual_active: (&raw const globals_retired::VIsual_active).cast(),
+    visual_mode: (&raw const globals_retired::VIsual_mode).cast(),
+    selection: (&raw const globals_retired::p_sel).cast(),
     option_engine: ptr::null_mut(),
     compiler_engine: &raw mut REGEXP_ENGINE,
-    called_emsg: &raw const called_emsg,
-    verbose: &raw const p_verbose,
+    called_emsg: (&raw const globals_retired::called_emsg).cast(),
+    verbose: (&raw const globals_retired::p_verbose).cast(),
     rex_in_use: &raw mut REX_IN_USE,
     extmatch_flags: &raw mut REG_DO_EXTMATCH,
     values: &raw const reovim_value_host,
@@ -5809,7 +5803,7 @@ pub static reovim_regex_host: RegexHost = RegexHost {
 #[allow(non_upper_case_globals)]
 pub static reovim_regex_boundary_host: boundaries::BoundaryHost = boundaries::BoundaryHost {
     regex: &raw const reovim_regex_host,
-    cpo: &raw const p_cpo,
+    cpo: (&raw const globals_retired::p_cpo).cast(),
 };
 
 /// # Safety

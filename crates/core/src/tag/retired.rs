@@ -13,26 +13,18 @@ use super::{
     stack::{Entry, reovim_tag_stack_free, reovim_tag_stack_get, reovim_tag_stack_set},
 };
 use crate::{
-    autocmd::execution::ExecutionHost,
-    command::{
-        printing::PrintingHost, services::ServiceHost, settings::SettingHost,
-        write_commands::WriteHost,
-    },
-    completion::boundary::BoundaryHost as CommandBoundaryHost,
-    cursor::CursorHost,
     garray::GArray,
     hashtab::HashHost,
-    input::complete::CompleteHost,
-    message::Host as MessageCoreHost,
     options::{OptionHost, OptionSet},
-    regex::{RegexHost, boundaries::BoundaryHost as RegexBoundaryHost},
-    search::patterns::SearchHost,
+    paths::file_search,
+    startup::globals_retired,
     value::{
-        Callback, CallbackPayload, Dict, List, ValueHost,
-        expression::{ExpressionHost, evaluator::EvaluatorHost},
-        marks::{Mark, MarkHost, View},
-        mbyte::{MbyteHost, Position},
-        window::{WindowHost, control::ControlHost},
+        Callback, CallbackPayload, Dict, List,
+        expression::ExpressionHost,
+        marks::{Mark, View},
+        mbyte::Position,
+        typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
+        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
 };
 use core::{
@@ -41,78 +33,124 @@ use core::{
     ptr,
 };
 
+pub(super) use crate::autocmd::retired::reovim_autocmd_execution_host;
+pub(super) use crate::command::ex_cmds_retired::{reovim_printing_host, reovim_write_host};
+pub(super) use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_ex_setting_host};
+pub(super) use crate::completion::ex_getln_retired::reovim_command_boundary_host;
+pub(super) use crate::cursor::retired::reovim_cursor_host;
+pub(super) use crate::decoration_provider::reovim_message_core_host;
+pub(super) use crate::input::complete::retired::reovim_complete_host;
+pub(super) use crate::paths::retired::{
+    entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
+};
+pub(super) use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
+pub(super) use crate::search::patterns::retired::reovim_search_host;
+pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+pub(super) use crate::value::marks::retired::reovim_mark_host;
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
+pub(super) use crate::value::typval_retired::reovim_value_host;
+pub(super) use crate::value::window::retired::reovim_window_control_host;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) fn simplify_filename(filename: *mut u8) -> usize;
-    pub(super) fn path_full_compare(
-        a: *mut u8,
-        b: *mut u8,
-        checkname: bool,
-        expandenv: bool,
-    ) -> i32;
-    pub(super) fn vim_findfile_cleanup(ctx: *mut c_void);
-    pub(super) fn vim_findfile(search_ctx: *mut c_void) -> *mut u8;
-    pub(super) fn vim_findfile_init(
-        path: *mut u8,
-        filename: *mut u8,
-        filename_len: usize,
-        stopdirs: *mut u8,
-        level: i32,
-        free_visited: i32,
-        find_what: i32,
-        search_ctx_arg: *mut c_void,
-        tagfile: i32,
-        rel_fname: *mut u8,
-    ) -> *mut c_void;
+    static reovim_option_host: OptionHost;
+    static reovim_hash_host: HashHost;
+    static reovim_expression_host: ExpressionHost;
+}
 
-    pub(super) static reovim_regex_host: RegexHost;
-    pub(super) static reovim_option_host: OptionHost;
-    pub(super) static reovim_command_boundary_host: CommandBoundaryHost;
-    pub(super) static reovim_regex_boundary_host: RegexBoundaryHost;
-    pub(super) static reovim_mbyte_host: MbyteHost;
-    pub(super) static reovim_hash_host: HashHost;
-    pub(super) static reovim_message_core_host: MessageCoreHost;
-    pub(super) static reovim_complete_host: CompleteHost;
-    pub(super) static reovim_search_host: SearchHost;
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_evaluator_host: EvaluatorHost;
-    pub(super) static reovim_cursor_host: CursorHost;
-    pub(super) static reovim_expression_host: ExpressionHost;
-    pub(super) static reovim_mark_host: MarkHost;
-    pub(super) static reovim_window_host: WindowHost;
-    pub(super) static reovim_window_control_host: ControlHost;
-    pub(super) static reovim_write_host: WriteHost;
-    pub(super) static reovim_printing_host: PrintingHost;
-    pub(super) static reovim_ex_service_host: ServiceHost;
-    pub(super) static reovim_ex_setting_host: SettingHost;
-    pub(super) static reovim_autocmd_execution_host: ExecutionHost;
+#[inline]
+pub(super) unsafe fn vim_findfile_cleanup(ctx: *mut c_void) {
+    unsafe { file_search::vim_findfile_cleanup(ctx.cast()) }
+}
+#[inline]
+pub(super) unsafe fn vim_findfile(search_ctx: *mut c_void) -> *mut u8 {
+    unsafe { file_search::vim_findfile(search_ctx.cast()) }
+}
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn vim_findfile_init(
+    path: *mut u8,
+    filename: *mut u8,
+    filename_len: usize,
+    stopdirs: *mut u8,
+    level: i32,
+    free_visited: i32,
+    find_what: i32,
+    search_ctx_arg: *mut c_void,
+    tagfile: i32,
+    rel_fname: *mut u8,
+) -> *mut c_void {
+    unsafe {
+        file_search::vim_findfile_init(
+            path,
+            filename,
+            filename_len,
+            stopdirs,
+            level,
+            free_visited,
+            find_what,
+            search_ctx_arg.cast(),
+            tagfile,
+            rel_fname,
+        )
+        .cast()
+    }
+}
 
-    pub(super) static p_tl: i64;
-    pub(super) static p_tr: i32;
-    pub(super) static p_hlg: *mut u8;
-    pub(super) static p_enc: *mut u8;
-    pub(super) static mut p_ic: i32;
-    pub(super) static p_sft: i32;
-    pub(super) static p_verbose: i64;
-    pub(super) static p_tags: *mut u8;
-    pub(super) static p_hf: *mut u8;
-    pub(super) static p_tbs: i32;
-    pub(super) static p_tgst: i32;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static mut vim_ignored: i32;
-    pub(super) static State: i32;
-    pub(super) static got_int: bool;
-    pub(super) static tc_flags: u32;
-    pub(super) static mut emsg_off: i32;
-    pub(super) static g_tag_at_cursor: bool;
-    pub(super) static g_do_tagpreview: i32;
-    pub(super) static mut IObuff: u8;
-    pub(super) static mut keep_help_flag: bool;
-    pub(super) static mut magic_overruled: i32;
-    pub(super) static mut sandbox: i32;
-    pub(super) static postponed_split_flags: i32;
-    pub(super) static mut reovim_dictionary_number_buffer: u8;
+#[inline]
+pub(super) fn option_host() -> &'static OptionHost {
+    unsafe { &reovim_option_host }
+}
+#[inline]
+pub(super) fn hash_host() -> &'static HashHost {
+    unsafe { &reovim_hash_host }
+}
+#[inline]
+pub(super) fn window_host() -> &'static WindowHost {
+    &REOVIM_WINDOW_HOST.0
+}
+#[inline]
+pub(super) fn expression_host() -> &'static ExpressionHost {
+    unsafe { &reovim_expression_host }
+}
+
+macro_rules! global_ptr {
+    ($fn_name:ident, $sym:ident, $ty:ty) => {
+        #[inline]
+        pub(super) fn $fn_name() -> *mut $ty {
+            (&raw mut globals_retired::$sym).cast()
+        }
+    };
+}
+global_ptr!(p_tl_ptr, p_tl, i64);
+global_ptr!(p_tr_ptr, p_tr, i32);
+global_ptr!(p_hlg_ptr, p_hlg, *mut u8);
+global_ptr!(p_enc_ptr, p_enc, *mut u8);
+global_ptr!(p_ic_ptr, p_ic, i32);
+global_ptr!(p_sft_ptr, p_sft, i32);
+global_ptr!(p_verbose_ptr, p_verbose, i64);
+global_ptr!(p_tags_ptr, p_tags, *mut u8);
+global_ptr!(p_hf_ptr, p_hf, *mut u8);
+global_ptr!(p_tbs_ptr, p_tbs, i32);
+global_ptr!(p_tgst_ptr, p_tgst, i32);
+global_ptr!(curbuf_ptr, curbuf, *mut c_void);
+global_ptr!(curwin_ptr, curwin, *mut c_void);
+global_ptr!(vim_ignored_ptr, vim_ignored, i32);
+global_ptr!(state_ptr, State, i32);
+global_ptr!(got_int_ptr, got_int, bool);
+global_ptr!(tc_flags_ptr, tc_flags, u32);
+global_ptr!(emsg_off_ptr, emsg_off, i32);
+global_ptr!(g_tag_at_cursor_ptr, g_tag_at_cursor, bool);
+global_ptr!(g_do_tagpreview_ptr, g_do_tagpreview, i32);
+global_ptr!(iobuff_ptr, IObuff, u8);
+global_ptr!(keep_help_flag_ptr, keep_help_flag, bool);
+global_ptr!(magic_overruled_ptr, magic_overruled, i32);
+global_ptr!(sandbox_ptr, sandbox, i32);
+global_ptr!(postponed_split_flags_ptr, postponed_split_flags, i32);
+
+#[inline]
+pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
+    (&raw mut dict_num_buf).cast()
 }
 
 /// `sizeof(expand_T)` (392 bytes, 8-byte aligned).

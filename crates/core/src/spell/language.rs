@@ -4,11 +4,11 @@ use super::{
     dictionary::{self, OFF_W_NEXT},
     models::{Language, Slang},
     retired::{
-        EVENT_SPELLFILEMISSING, UPD_NOT_VALID, UTF8PROC_CASEFOLD, curbuf, curwin, first_lang,
-        firstwin, int_wordlist, reovim_allocation_host, reovim_autocmd_dispatch_host,
-        reovim_ex_service_host, reovim_option_host, reovim_regex_boundary_host, reovim_screen_host,
-        reovim_spell_language_recursive, reovim_storage_buffer_host, reovim_text_host,
-        reovim_value_host, reovim_window_host, starting, utf8proc_decompose_char,
+        EVENT_SPELLFILEMISSING, UPD_NOT_VALID, UTF8PROC_CASEFOLD, curbuf_ptr, curwin_ptr,
+        first_lang, firstwin_ptr, int_wordlist, option_host, reovim_allocation_host,
+        reovim_autocmd_dispatch_host, reovim_ex_service_host, reovim_regex_boundary_host,
+        reovim_screen_host, reovim_spell_language_recursive, reovim_text_host, reovim_value_host,
+        starting_ptr, storage_buffer_host, utf8proc_decompose_char, window_host,
     },
 };
 use crate::{
@@ -65,7 +65,7 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
 unsafe fn current_buffer() -> *mut c_void {
-    unsafe { curbuf }
+    unsafe { *curbuf_ptr() }
 }
 unsafe fn syntax(w: *mut c_void) -> *mut c_void {
     unsafe { characters::syntax(w) }
@@ -227,7 +227,7 @@ unsafe fn load(lang: *mut u8) {
             break;
         }
         if result == 0 {
-            if starting != 0 {
+            if *starting_ptr() != 0 {
                 let mut command = [0u8; 512];
                 join(
                     command.as_mut_ptr(),
@@ -278,7 +278,7 @@ unsafe fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
             out,
             capacity,
             c",".as_ptr().cast_mut().cast(),
-            &raw const reovim_option_host,
+            option_host() as *const _,
         )
     }
 }
@@ -301,7 +301,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
         buffer::reovim_buffer_reference(
             &mut reference,
             *field(w, OFF_W_BUFFER),
-            &raw const reovim_storage_buffer_host,
+            storage_buffer_host(),
         );
         if reovim_spell_language_recursive {
             return ptr::null_mut();
@@ -395,8 +395,8 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         load(name);
                         if !window::reovim_bufref_valid(
                             (&mut reference as *mut buffer::Reference).cast(),
-                            &raw const reovim_window_host,
-                        ) || !window::reovim_win_valid_any_tab(w, &raw const reovim_window_host)
+                            window_host() as *const _,
+                        ) || !window::reovim_win_valid_any_tab(w, window_host() as *const _)
                         {
                             break 'parse c"E797: SpellFileMissing autocommand deleted buffer"
                                 .as_ptr()
@@ -446,8 +446,8 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     language = (*language).sl_next;
                 }
             }
-            // The source is curwin's spellfile, deliberately distinct from wp in Native.
-            let mut spellfile = *field::<*mut u8>(syntax(curwin), OFF_B_P_SPF);
+            // The source is *curwin_ptr()'s spellfile, deliberately distinct from wp in Native.
+            let mut spellfile = *field::<*mut u8>(syntax(*curwin_ptr()), OFF_B_P_SPF);
             let mut round = 0;
             while round == 0 || *spellfile != 0 {
                 let current_round = round;
@@ -573,7 +573,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
 }
 unsafe fn option() -> *const u8 {
     unsafe {
-        let mut w = firstwin;
+        let mut w = *firstwin_ptr();
         while !w.is_null() {
             if *field::<*mut c_void>(w, OFF_W_BUFFER) == current_buffer()
                 && *field::<i32>(w, OFF_W_P_SPELL) != 0

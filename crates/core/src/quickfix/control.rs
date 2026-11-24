@@ -75,7 +75,8 @@ unsafe fn initialize(
                     old = (*list).last;
                 }
             }
-            let format = if format == retired::p_efm && value.is_null() && !buffer.is_null() {
+            let format = if format == *retired::p_efm_ptr() && value.is_null() && !buffer.is_null()
+            {
                 let local = *buffer.add(BUFFER_FORMAT).cast::<*mut u8>();
                 if *local != 0 { local } else { format }
             } else {
@@ -94,8 +95,8 @@ unsafe fn initialize(
             }
             let mut failed = retired::reovim_qf_format_cache.is_null();
             if !failed {
-                ptr::write_volatile(&raw mut retired::got_int, false);
-                while !ptr::read_volatile(&raw const retired::got_int) {
+                ptr::write_volatile(retired::got_int_ptr(), false);
+                while !ptr::read_volatile(retired::got_int_ptr()) {
                     let status = flow::reovim_qf_process_line(
                         list,
                         retired::reovim_qf_format_cache,
@@ -150,9 +151,7 @@ unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
     unsafe {
         let mut i = 1;
         let mut entry = (*from).first;
-        while !ptr::read_volatile(&raw const retired::got_int)
-            && i <= (*from).count
-            && !entry.is_null()
+        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*from).count && !entry.is_null()
         {
             if flow::reovim_qf_add_entry(
                 to,
@@ -232,14 +231,11 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
 unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
     unsafe {
         let buffer = *w
-            .add(retired::reovim_window_host.win_buffer)
+            .add(retired::window_host().win_buffer)
             .cast::<*mut c_void>();
         let reference = *w.add(crate::quickfix::OFF_WIN_LL_REF).cast::<*mut Stack>();
-        if crate::storage::buffer::reovim_buffer_type(
-            buffer,
-            2,
-            &raw const retired::reovim_storage_buffer_host,
-        ) && !reference.is_null()
+        if crate::storage::buffer::reovim_buffer_type(buffer, 2, retired::storage_buffer_host())
+            && !reference.is_null()
         {
             reference
         } else {
@@ -279,8 +275,7 @@ unsafe fn present(list: *mut List, wanted: *mut Entry) -> bool {
     unsafe {
         let mut i = 1;
         let mut e = (*list).first;
-        while !ptr::read_volatile(&raw const retired::got_int) && i <= (*list).count && !e.is_null()
-        {
+        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*list).count && !e.is_null() {
             if e == wanted {
                 break;
             }

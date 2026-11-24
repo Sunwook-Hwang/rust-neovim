@@ -2,8 +2,8 @@
 //! Records live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use super::retired::{
     COMP_CHECKCASE, COMP_CHECKDUP, COMP_CHECKREP, COMP_CHECKTRIPLE, PFX_FLAGS, WFP_COMPFORBID,
-    WFP_COMPPERMIT, WFP_NC, WFP_UP, curwin, got_int, hash_removed, p_enc, reovim_allocation_host,
-    reovim_hash_host, reovim_mbyte_host, reovim_regex_boundary_host,
+    WFP_COMPPERMIT, WFP_NC, WFP_UP, curwin_ptr, got_int_ptr, hash_host, hash_removed, p_enc_ptr,
+    reovim_allocation_host, reovim_mbyte_host, reovim_regex_boundary_host,
     reovim_spell_affix_conv_active, reovim_spell_affix_conv_fail,
     reovim_spell_affix_conv_setup_failed, reovim_spell_affix_convert, reovim_spell_affix_reading,
 };
@@ -235,7 +235,7 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
                     c"Conversion in %s not supported: from %s to %s"
                         .as_ptr()
                         .cast(),
-                    &[s(fname), s(text), s(p_enc)],
+                    &[s(fname), s(text), s(*p_enc_ptr())],
                 );
             }
             M_FLAG_VALUE => {
@@ -687,7 +687,7 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
                         crate::hashtab::reovim_hash_add(
                             &mut (*aff).comp,
                             (*ci).key.as_mut_ptr(),
-                            &raw const reovim_hash_host,
+                            hash_host() as *const _,
                         );
                     }
                     *tp = id as u8;
@@ -707,7 +707,7 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
         let ftp: *mut FromTo =
             crate::garray::ga_append_via_ptr(gap, mem::size_of::<FromTo>()).cast();
         super::characters::reovim_spell_casefold(
-            curwin,
+            *curwin_ptr(),
             from,
             strlen(from) as i32,
             word.as_mut_ptr(),
@@ -715,7 +715,7 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
         );
         (*ftp).from = save(spin, word.as_ptr());
         super::characters::reovim_spell_casefold(
-            curwin,
+            *curwin_ptr(),
             to,
             strlen(to) as i32,
             word.as_mut_ptr(),
@@ -793,7 +793,7 @@ pub(super) unsafe fn free_aff(aff: *mut AffFile) {
                 hi = hi.add(1);
             }
         }
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).pref), hashes);
         crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).suff), hashes);
         crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).comp), hashes);
@@ -844,7 +844,9 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).suff));
         hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).comp));
 
-        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !got_int {
+        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
+            && !*got_int_ptr()
+        {
             crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if rline[0] == b'#' {
@@ -1111,7 +1113,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     crate::hashtab::reovim_hash_add(
                         tp,
                         (*cur).key.as_mut_ptr(),
-                        &raw const reovim_hash_host,
+                        hash_host() as *const _,
                     );
                     (*cur).combine = combine;
                 }
@@ -1366,7 +1368,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         let size = strlen(*item) + 1;
                         let p: *mut u8 = allocation::reovim_xmalloc(size, allocator).cast();
                         ptr::copy_nonoverlapping(*item, p, size);
-                        crate::hashtab::reovim_hash_add(common, p, &raw const reovim_hash_host);
+                        crate::hashtab::reovim_hash_add(common, p, hash_host() as *const _);
                     }
                 }
             } else {

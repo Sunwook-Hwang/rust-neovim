@@ -9,7 +9,7 @@ pub(super) const BUFFER_NAME: usize = 176;
 pub(super) const BUFFER_SHORT_NAME: usize = 168;
 const PATH_FLAGS: u32 = 1;
 unsafe fn values() -> &'static value::ValueHost {
-    unsafe { &retired::reovim_value_host }
+    &retired::reovim_value_host
 }
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
@@ -107,7 +107,7 @@ unsafe fn range(gap: *mut GArray, e: *const Entry) {
                 add(b"-", e.end_column);
             }
         }
-        let io = &raw mut retired::IObuff;
+        let io = retired::iobuff_ptr();
         // Native IOSIZE is larger than the maximum four i32 fields plus separators.
         ptr::copy_nonoverlapping(output.as_ptr(), io, len);
         *io.add(len) = 0;
@@ -170,7 +170,7 @@ unsafe fn line(
             } else if (*e).buffer != 0 {
                 let error_buffer = value::window::reovim_buflist_findnr(
                     (*e).buffer,
-                    &raw const retired::reovim_window_host,
+                    retired::window_host() as *const _,
                 );
                 if !error_buffer.is_null()
                     && !(*field::<*mut u8>(error_buffer, BUFFER_NAME)).is_null()
@@ -187,7 +187,7 @@ unsafe fn line(
                             if *directory == 0 {
                                 crate::filesystem::operations::reovim_os_dirname(directory, 4096);
                             }
-                            retired::shorten_buf_fname(error_buffer, directory, false);
+                            retired::shorten_buf_fname(error_buffer, directory, 0);
                         }
                         let name = if (*e).filename.is_null() {
                             *field(error_buffer, BUFFER_NAME)
@@ -224,7 +224,7 @@ unsafe fn line(
                 (*gap).data,
                 (*gap).len,
                 false,
-                &raw const retired::reovim_memline_host,
+                retired::memline_host() as *const _,
             ) != 0,
         )
     }
@@ -260,7 +260,7 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
                 data: Payload { dict: d },
             };
             let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-            retired::textlock += 1;
+            *retired::textlock_ptr() += 1;
             if value::expression::evaluator::reovim_callback_call(
                 &raw const retired::reovim_evaluator_host,
                 cb,
@@ -276,7 +276,7 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
                 }
                 value::clear_value(v, ret.as_mut_ptr());
             }
-            retired::textlock -= 1;
+            *retired::textlock_ptr() -= 1;
             value::reovim_tv_dict_unref(v, d);
         }
         retired::reovim_qf_render_recursive = false;

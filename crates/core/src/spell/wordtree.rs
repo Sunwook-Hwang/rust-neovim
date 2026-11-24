@@ -1,8 +1,8 @@
 //! Word-tree block storage, insertion and compression for building spell files.
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use super::retired::{
-    compress_added, compress_inc, compress_start, curwin, got_int, hash_removed, p_verbose,
-    reovim_allocation_host, reovim_hash_host, reovim_spell_wordtree_compressed,
+    compress_added, compress_inc, compress_start, curwin_ptr, got_int_ptr, hash_host, hash_removed,
+    p_verbose_ptr, reovim_allocation_host, reovim_spell_wordtree_compressed,
     reovim_spell_wordtree_compressing,
 };
 use crate::{allocation, hashtab, hashtab::HashTable};
@@ -163,7 +163,7 @@ unsafe fn compress_node(
         let mut compressed = 0;
         let mut np = node;
         let removed = &raw const hash_removed;
-        while !np.is_null() && !got_int {
+        while !np.is_null() && !*got_int_ptr() {
             len += 1;
             let child = (*np).child;
             if !child.is_null() {
@@ -195,13 +195,7 @@ unsafe fn compress_node(
                         (*head).next = child;
                     }
                 } else {
-                    hashtab::reovim_hash_add_item_full(
-                        ht,
-                        hi,
-                        key,
-                        hash,
-                        &raw const reovim_hash_host,
-                    );
+                    hashtab::reovim_hash_add_item_full(ht, hi, key, hash, hash_host() as *const _);
                 }
             }
             np = (*np).sibling;
@@ -239,7 +233,7 @@ pub(super) unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u
         hashtab::reovim_hash_init(ht.as_mut_ptr());
         let mut tot = 0;
         let n = compress_node(spin, (*root).sibling, ht.as_mut_ptr(), &mut tot);
-        if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 || p_verbose > 2 {
+        if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 || *p_verbose_ptr() > 2 {
             let perc = if tot > 1_000_000 {
                 (tot - n) / (tot / 100)
             } else if tot == 0 {
@@ -249,7 +243,7 @@ pub(super) unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u
             };
             reovim_spell_wordtree_compressed(spin, name, n, tot, i64::from(perc));
         }
-        hashtab::reovim_hash_clear(ht.as_mut_ptr(), &raw const reovim_hash_host);
+        hashtab::reovim_hash_clear(ht.as_mut_ptr(), hash_host() as *const _);
     }
 }
 pub(super) unsafe fn add_word(
@@ -474,7 +468,7 @@ export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i3
     if !valid_word(word, word.add(len)) {
         return FAIL;
     }
-    super::characters::reovim_spell_casefold(curwin, word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
+    super::characters::reovim_spell_casefold(*curwin_ptr(), word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
     let mut res = add_with_prefixes(spin, fold.as_ptr(), OFF_SI_FOLDROOT, ct | flags, region, pfxlist, need_affix);
     *at::<i32>(spin, OFF_SI_FOLDWCOUNT) += 1;
     if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {

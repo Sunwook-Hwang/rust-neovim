@@ -16,13 +16,7 @@ unsafe fn find(d: *const Dict, key: *const u8) -> *mut DictItem {
 }
 unsafe fn text(d: *const Dict, key: *const u8, save: bool) -> *mut u8 {
     unsafe {
-        value::reovim_tv_dict_get_string(
-            values(),
-            d,
-            key,
-            save,
-            &raw mut retired::reovim_dictionary_number_buffer,
-        )
+        value::reovim_tv_dict_get_string(values(), d, key, save, retired::dict_number_buffer_ptr())
     }
 }
 unsafe fn number(d: *const Dict, key: *const u8) -> i32 {
@@ -86,7 +80,7 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
         value::reovim_tv_dict_get_tv(values(), d, c"user_data".as_ptr().cast(), &mut user);
         let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
         if buffer != 0
-            && value::window::reovim_buflist_findnr(buffer, &raw const retired::reovim_window_host)
+            && value::window::reovim_buflist_findnr(buffer, retired::window_host() as *const _)
                 .is_null()
         {
             if !retired::reovim_qf_buffer_error_seen {
@@ -327,7 +321,7 @@ unsafe fn lines(
     action: i32,
 ) -> i32 {
     unsafe {
-        let mut format = retired::p_efm;
+        let mut format = *retired::p_efm_ptr();
         let efm = find(what, c"efm".as_ptr().cast());
         if !efm.is_null() {
             if (*efm).value.kind != 2 || (*efm).value.data.string.is_null() {

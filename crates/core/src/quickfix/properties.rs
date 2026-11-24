@@ -18,17 +18,14 @@ pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
     unsafe {
         let b = *w
             .cast::<u8>()
-            .add(retired::reovim_window_host.win_buffer)
+            .add(retired::window_host().win_buffer)
             .cast::<*mut c_void>();
-        crate::storage::buffer::reovim_buffer_type(
-            b,
-            2,
-            &raw const retired::reovim_storage_buffer_host,
-        ) && !(*w
-            .cast::<u8>()
-            .add(crate::quickfix::OFF_WIN_LL_REF)
-            .cast::<*mut Stack>())
-        .is_null()
+        crate::storage::buffer::reovim_buffer_type(b, 2, retired::storage_buffer_host())
+            && !(*w
+                .cast::<u8>()
+                .add(crate::quickfix::OFF_WIN_LL_REF)
+                .cast::<*mut Stack>())
+            .is_null()
     }
 }
 unsafe fn stack(w: *const c_void) -> *mut Stack {
@@ -51,14 +48,10 @@ unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
     unsafe {
         let b = *w
             .cast::<u8>()
-            .add(retired::reovim_window_host.win_buffer)
+            .add(retired::window_host().win_buffer)
             .cast::<*mut c_void>();
-        if window::reovim_buf_valid(b, &raw const retired::reovim_window_host)
-            && crate::storage::buffer::reovim_buffer_type(
-                b,
-                2,
-                &raw const retired::reovim_storage_buffer_host,
-            )
+        if window::reovim_buf_valid(b, retired::window_host() as *const _)
+            && crate::storage::buffer::reovim_buffer_type(b, 2, retired::storage_buffer_host())
         {
             let r = *w
                 .cast::<u8>()
@@ -72,7 +65,7 @@ unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
     }
 }
 unsafe fn first_window() -> *mut c_void {
-    unsafe { *retired::reovim_window_host.first_win }
+    unsafe { *retired::window_host().first_win }
 }
 unsafe fn find_window(s: *const Stack) -> *mut c_void {
     unsafe {
@@ -83,7 +76,7 @@ unsafe fn find_window(s: *const Stack) -> *mut c_void {
             }
             w = *w
                 .cast::<u8>()
-                .add(retired::reovim_window_host.win_next)
+                .add(retired::window_host().win_next)
                 .cast::<*mut c_void>();
         }
         ptr::null_mut()
@@ -100,17 +93,17 @@ unsafe fn find_file_window(s: *const Stack) -> *mut c_void {
                 == s
                 && !crate::storage::buffer::reovim_buffer_type(
                     *w.cast::<u8>()
-                        .add(retired::reovim_window_host.win_buffer)
+                        .add(retired::window_host().win_buffer)
                         .cast::<*mut c_void>(),
                     2,
-                    &raw const retired::reovim_storage_buffer_host,
+                    retired::storage_buffer_host(),
                 )
             {
                 return w;
             }
             w = *w
                 .cast::<u8>()
-                .add(retired::reovim_window_host.win_next)
+                .add(retired::window_host().win_next)
                 .cast::<*mut c_void>();
         }
         ptr::null_mut()
@@ -126,7 +119,7 @@ unsafe fn winid(s: *mut Stack) -> i32 {
             0
         } else {
             *w.cast::<u8>()
-                .add(retired::reovim_window_host.win_handle)
+                .add(retired::window_host().win_handle)
                 .cast::<i32>()
         }
     }
@@ -134,8 +127,7 @@ unsafe fn winid(s: *mut Stack) -> i32 {
 unsafe fn entry(e: *mut Entry, list: *mut Values) -> i32 {
     unsafe {
         let mut n = (*e).buffer;
-        if n != 0
-            && window::reovim_buflist_findnr(n, &raw const retired::reovim_window_host).is_null()
+        if n != 0 && window::reovim_buflist_findnr(n, retired::window_host() as *const _).is_null()
         {
             n = 0;
         }
@@ -218,7 +210,7 @@ unsafe fn errors(
         if selected > (*l).count / 2 {
             let mut e = (*l).last;
             for i in (selected..=(*l).count).rev() {
-                if ptr::read_volatile(&raw const retired::got_int) || e.is_null() {
+                if ptr::read_volatile(retired::got_int_ptr()) || e.is_null() {
                     break;
                 }
                 if i == selected {
@@ -230,7 +222,7 @@ unsafe fn errors(
         }
         let mut e = (*l).first;
         let mut i = 1;
-        while !ptr::read_volatile(&raw const retired::got_int) && i <= (*l).count && !e.is_null() {
+        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*l).count && !e.is_null() {
             if selected > 0 {
                 if selected == i {
                     return entry(e, list);
@@ -249,7 +241,7 @@ unsafe fn lines(what: *mut Dict, di: *mut DictItem, out: *mut Dict) -> i32 {
         if (*di).value.kind != 4 || (*di).value.data.list.is_null() {
             return 0;
         }
-        let mut format = retired::p_efm;
+        let mut format = *retired::p_efm_ptr();
         let item = find(what, b"efm\0");
         if !item.is_null() {
             if (*item).value.kind != 2 || (*item).value.data.string.is_null() {
@@ -285,7 +277,7 @@ unsafe fn lines(what: *mut Dict, di: *mut DictItem, out: *mut Dict) -> i32 {
 unsafe fn buffer_number(s: *const Stack, out: *mut Dict) -> i32 {
     unsafe {
         let n = if !s.is_null()
-            && !window::reovim_buflist_findnr((*s).buffer, &raw const retired::reovim_window_host)
+            && !window::reovim_buflist_findnr((*s).buffer, retired::window_host() as *const _)
                 .is_null()
         {
             (*s).buffer
@@ -410,7 +402,7 @@ unsafe fn filewinid(w: *const c_void, s: *const Stack, out: *mut Dict) -> i32 {
             if !other.is_null() {
                 id = *other
                     .cast::<u8>()
-                    .add(retired::reovim_window_host.win_handle)
+                    .add(retired::window_host().win_handle)
                     .cast::<i32>();
             }
         }
@@ -453,7 +445,7 @@ unsafe fn callback(l: *mut List, out: *mut Dict) -> i32 {
         if (*l).callback.kind != 0 {
             let mut v = core::mem::MaybeUninit::<Value>::uninit();
             value::expression::reovim_callback_put(
-                &raw const retired::reovim_expression_host,
+                retired::expression_host() as *const _,
                 &raw mut (*l).callback,
                 v.as_mut_ptr(),
             );

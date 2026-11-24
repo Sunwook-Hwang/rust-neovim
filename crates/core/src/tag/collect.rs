@@ -80,7 +80,7 @@ unsafe fn add(
 ) {
     unsafe {
         let r = &super::retired::reovim_regex_host;
-        let hash_host = &raw const super::retired::reovim_hash_host;
+        let hash_host = super::retired::hash_host() as *const _;
         let current = super::files::reovim_tag_current_file(
             (*t).filename,
             (*t).filename_end,
@@ -148,8 +148,8 @@ unsafe fn add(
                 record = r.alloc(len + 2).cast();
                 ptr::copy_nonoverlapping((*t).name, record, len);
                 *record.add(len) = 0;
-                if super::retired::State & 16 != 0 {
-                    (*s).search_pattern = super::retired::p_sft != 0;
+                if *super::retired::state_ptr() & 16 != 0 {
+                    (*s).search_pattern = *super::retired::p_sft_ptr() != 0;
                 }
             }
         } else {
@@ -208,7 +208,7 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
             if (*s).flags & 64 != 0 {
                 crate::input::complete::reovim_ins_compl_check_keys(30, false, completion);
             }
-            if ptr::read_volatile(&raw const super::retired::got_int)
+            if ptr::read_volatile(super::retired::got_int_ptr())
                 || crate::input::complete::tail::reovim_ins_compl_interrupted(completion)
             {
                 (*s).stop = true;
@@ -244,7 +244,7 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 r.free((*s).line.cast());
                 (*s).line = r.alloc((*s).line_size as usize).cast();
                 if (*s).state == 4 || (*s).state == 1 {
-                    super::retired::vim_ignored =
+                    *super::retired::vim_ignored_ptr() =
                         super::stream::seek_file((*s).file, info.current, 0);
                 }
                 info.current = 0;
@@ -284,7 +284,7 @@ pub(crate) unsafe fn reovim_tag_in_file(
         (*s).sorted = 0;
         (*s).file = ptr::null_mut();
         super::stream::reovim_tag_matchargs(args.as_mut_ptr(), (*s).flags);
-        if *super::retired::curbuf
+        if *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>()
@@ -296,7 +296,7 @@ pub(crate) unsafe fn reovim_tag_in_file(
         if (*s).file.is_null() {
             return;
         }
-        if super::retired::p_verbose >= 5 {
+        if *super::retired::p_verbose_ptr() >= 5 {
             searching(message, (*s).filename);
         }
         (*s).opened = true;

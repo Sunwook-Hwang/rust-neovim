@@ -16,29 +16,41 @@ pub(super) use crate::storage::{
     change::retired::reovim_storage_change_host, undo::retired::reovim_storage_undo_host,
 };
 use crate::{
-    allocation::AllocationHost,
-    autocmd::dispatch::DispatchHost,
-    command::{printing::PrintingHost, ranges::Exarg, services::ServiceHost},
+    arglist::retired::get_arglist_exp,
+    command::ranges::Exarg,
     decoration::ApiString,
+    environment::home::home_replace_c,
+    fileio::retired::c_buf_reload as buf_reload,
     garray::{GArray, string_len},
     hashtab::HashHost,
-    input::{complete::CompleteHost, os::OsHost},
-    message::Host as MessageHost,
+    message::{
+        emsg, reovim_give_warning, reovim_msg, reovim_msg_clr_eos, reovim_msg_outtrans_long,
+        reovim_msg_puts, reovim_msg_start, reovim_verbose_enter, reovim_verbose_leave,
+    },
     options::OptionHost,
-    regex::boundaries::BoundaryHost,
-    screen::ScreenHost,
-    search::patterns::SearchHost,
+    startup::globals_retired,
     storage::{
         buffer::Host as BufferHost,
-        memline::{Host as MemlineHost, lifecycle::LifecycleHost},
+        buffer_retired::{
+            buflist_findname_exp as buffer_findname_exp,
+            reovim_storage_buffer_host as storage_buffer_host_raw,
+        },
+        memline::{
+            Host as MemlineHost,
+            lifecycle::LifecycleHost,
+            native::{
+                REOVIM_MEMLINE_HOST, REOVIM_STORAGE_LIFECYCLE_HOST, ml_get_buf as memline_get_buf,
+                ml_get_buf_len,
+            },
+        },
+        undo::retired::entry_bufIsChanged as bufIsChanged,
     },
-    syntax::SyntaxHost,
     value::{
-        ValueHost,
-        expression::text::TextHost,
-        mbyte::{self, Conversion, MbyteHost},
+        expression::evaluator::vars::retired::{entry_eval_spell_expr, entry_get_spellword},
+        mbyte::{self, Conversion},
         normal_mode::NormalHost,
-        window::WindowHost,
+        typval_retired::entry_tv_list_unref,
+        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
 };
 use core::{
@@ -52,55 +64,149 @@ struct OptVal {
     data: ApiString,
 }
 
+pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+pub(super) use crate::command::ex_cmds_retired::reovim_printing_host;
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
+pub(super) use crate::decoration_provider::reovim_message_core_host;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::input::complete::retired::reovim_complete_host;
+pub(super) use crate::input::os::retired::reovim_os_input_host;
+pub(super) use crate::regex::reovim_regex_boundary_host;
+pub(super) use crate::screen::retired::reovim_screen_host;
+pub(super) use crate::search::patterns::retired::reovim_search_host;
+pub(super) use crate::syntax::reovim_syntax_host;
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
+pub(super) use crate::value::mbyte::retired::{reovim_mbyte_host, reovim_unicode_property};
+pub(super) use crate::value::typval_retired::reovim_value_host;
+
+#[inline]
+pub(super) fn storage_buffer_host() -> *const BufferHost {
+    (&raw const storage_buffer_host_raw).cast()
+}
+#[inline]
+pub(super) fn option_host() -> &'static OptionHost {
+    unsafe { &reovim_option_host }
+}
+#[inline]
+pub(super) fn hash_host() -> &'static HashHost {
+    unsafe { &reovim_hash_host }
+}
+#[inline]
+pub(super) fn storage_lifecycle_host() -> &'static LifecycleHost {
+    &REOVIM_STORAGE_LIFECYCLE_HOST.0
+}
+#[inline]
+pub(super) fn window_host() -> &'static WindowHost {
+    &REOVIM_WINDOW_HOST.0
+}
+#[inline]
+pub(super) fn memline_host() -> &'static MemlineHost {
+    &REOVIM_MEMLINE_HOST.0
+}
+
+macro_rules! global_ptr {
+    ($fn_name:ident, $sym:ident, $ty:ty) => {
+        #[inline]
+        pub(super) fn $fn_name() -> *mut $ty {
+            (&raw mut globals_retired::$sym).cast()
+        }
+    };
+}
+global_ptr!(curwin_ptr, curwin, *mut c_void);
+global_ptr!(curbuf_ptr, curbuf, *mut c_void);
+global_ptr!(firstbuf_ptr, firstbuf, *mut c_void);
+global_ptr!(firstwin_ptr, firstwin, *mut c_void);
+global_ptr!(p_enc_ptr, p_enc, *mut u8);
+global_ptr!(p_arshape_ptr, p_arshape, i32);
+global_ptr!(p_tbidi_ptr, p_tbidi, i32);
+global_ptr!(p_ws_ptr, p_ws, i32);
+global_ptr!(p_verbose_ptr, p_verbose, i64);
+global_ptr!(p_msm_ptr, p_msm, *mut u8);
+global_ptr!(p_sps_ptr, p_sps, *mut u8);
+global_ptr!(starting_ptr, starting, i32);
+global_ptr!(got_int_ptr, got_int, bool);
+global_ptr!(iobuff_ptr, IObuff, u8);
+
+#[inline]
+unsafe fn give_warning(text: *const c_char, highlight: bool, history: bool) {
+    unsafe {
+        reovim_give_warning(
+            text.cast(),
+            highlight,
+            history,
+            &raw const reovim_message_core_host,
+        )
+    }
+}
+#[inline]
+pub(super) unsafe fn verbose_enter() {
+    unsafe { reovim_verbose_enter(&raw const reovim_message_core_host) }
+}
+#[inline]
+pub(super) unsafe fn verbose_leave() {
+    unsafe { reovim_verbose_leave(&raw const reovim_message_core_host) }
+}
+#[inline]
+unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
+    unsafe { reovim_msg(s, hl_id, &raw const reovim_message_core_host) }
+}
+#[inline]
+unsafe fn msg_start() {
+    unsafe { reovim_msg_start(&raw const reovim_message_core_host) }
+}
+#[inline]
+unsafe fn msg_puts(text: *const u8) {
+    unsafe { reovim_msg_puts(text, &raw const reovim_message_core_host) }
+}
+#[inline]
+unsafe fn msg_clr_eos() {
+    unsafe { reovim_msg_clr_eos(&raw const reovim_message_core_host) }
+}
+#[inline]
+unsafe fn msg_outtrans_long(text: *const u8, attr: i32) {
+    unsafe { reovim_msg_outtrans_long(text, attr, &raw const reovim_message_core_host) }
+}
+#[inline]
+unsafe fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *const u8 {
+    unsafe { memline_get_buf(buf, lnum).cast_const() }
+}
+#[inline]
+unsafe fn eval_spell_expr(badword: *mut u8, expr: *mut u8) -> *mut c_void {
+    unsafe { entry_eval_spell_expr(badword.cast_const(), expr).cast() }
+}
+#[inline]
+unsafe fn get_spellword(list: *mut c_void, pp: *mut *const u8) -> i32 {
+    unsafe { entry_get_spellword(list.cast(), pp) }
+}
+#[inline]
+unsafe fn tv_list_unref(list: *mut c_void) {
+    unsafe { entry_tv_list_unref(list.cast()) }
+}
+#[inline]
+unsafe fn buflist_findname_exp(fname: *const u8) -> *mut c_void {
+    unsafe { buffer_findname_exp(fname.cast_mut()) }
+}
+#[inline]
+unsafe fn home_replace(
+    buf: *mut c_void,
+    src: *const u8,
+    dst: *mut u8,
+    len: usize,
+    one: bool,
+) -> usize {
+    unsafe { home_replace_c(buf.cast_const(), src, dst, len, one) }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    // External host tables still defined in C (already declared elsewhere in crate).
-    pub(super) static reovim_mbyte_host: MbyteHost;
-    pub(super) static reovim_option_host: OptionHost;
-    pub(super) static reovim_text_host: TextHost;
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_allocation_host: AllocationHost;
-    pub(super) static reovim_hash_host: HashHost;
-    pub(super) static reovim_regex_boundary_host: BoundaryHost;
-    pub(super) static reovim_storage_lifecycle_host: LifecycleHost;
-    pub(super) static reovim_storage_buffer_host: BufferHost;
-    pub(super) static reovim_window_host: WindowHost;
-    pub(super) static reovim_autocmd_dispatch_host: DispatchHost;
-    pub(super) static reovim_ex_service_host: ServiceHost;
-    pub(super) static reovim_screen_host: ScreenHost;
-    pub(super) static reovim_memline_host: MemlineHost;
-    pub(super) static reovim_syntax_host: SyntaxHost;
-    pub(super) static reovim_os_input_host: OsHost;
-    pub(super) static reovim_message_core_host: MessageHost;
-    pub(super) static reovim_complete_host: CompleteHost;
-    pub(super) static reovim_search_host: SearchHost;
-    pub(super) static reovim_printing_host: PrintingHost;
+    static reovim_option_host: OptionHost;
+    static reovim_hash_host: HashHost;
     pub(super) static reovim_normal_mode_host: NormalHost;
-
-    // External C globals.
     pub(crate) static mut curwin: *mut c_void;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut firstbuf: *mut c_void;
-    pub(super) static mut firstwin: *mut c_void;
-    pub(super) static mut p_enc: *mut u8;
-    pub(super) static p_arshape: i32;
-    pub(super) static p_tbidi: i32;
-    pub(super) static mut p_ws: i32;
-    pub(super) static p_verbose: i64;
-    pub(super) static p_msm: *mut u8;
-    pub(super) static p_sps: *mut u8;
-    pub(super) static starting: i32;
-    pub(super) static mut got_int: bool;
-    pub(super) static mut IObuff: u8;
-    static mut NameBuff: u8;
-    static cmdmsg_rl: bool;
-    static mut msg_didout: bool;
-    static mut msg_col: i32;
     pub(super) static hash_removed: u8;
-
-    // External utf8proc / unicode callbacks.
+    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
+    // External utf8proc / libc callbacks.
     pub(super) fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    pub(super) fn reovim_unicode_property(c: i32) -> u32;
     pub(super) fn utf8proc_decompose_char(
         codepoint: i32,
         dst: *mut i32,
@@ -108,35 +214,7 @@ unsafe extern "C" {
         options: i32,
         last_boundclass: *mut i32,
     ) -> isize;
-
-    // External C functions used by spell callbacks.
-    fn give_warning(text: *const c_char, highlight: bool, history: bool);
-    pub(super) fn verbose_enter();
-    pub(super) fn verbose_leave();
-    fn msg(s: *const u8, hl_id: i32) -> bool;
-    fn msg_start();
-    fn msg_puts(text: *const u8);
-    fn msg_clr_eos();
-    fn msg_outtrans_long(text: *const u8, attr: i32);
-    fn emsg(text: *const u8) -> bool;
     fn strerror(errnum: c_int) -> *const c_char;
-    fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *const u8;
-    fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    fn get_arglist_exp(
-        str: *mut u8,
-        fcountp: *mut i32,
-        fnamesp: *mut *mut *mut u8,
-        wig: bool,
-    ) -> i32;
-    fn eval_spell_expr(badword: *mut u8, expr: *mut u8) -> *mut c_void;
-    fn get_spellword(list: *mut c_void, pp: *mut *const u8) -> i32;
-    fn tv_list_unref(list: *mut c_void);
-    fn buflist_findname_exp(fname: *const u8) -> *mut c_void;
-    fn bufIsChanged(buf: *mut c_void) -> bool;
-    fn buf_reload(buf: *mut c_void, orig_mode: i32, reload_lnum: bool);
-    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
-    fn home_replace(buf: *mut c_void, src: *const u8, dst: *mut u8, len: usize, one: bool)
-    -> usize;
 }
 
 // Constants verified against macOS arm64 Neovim C headers.
@@ -271,8 +349,8 @@ pub(super) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
         msg_start();
         msg_puts(s(c"Compressing word tree..."));
         msg_clr_eos();
-        msg_didout = false;
-        msg_col = 0;
+        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
+        *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
         crate::ui::ui_flush();
     }
 }
@@ -285,7 +363,7 @@ pub(super) unsafe extern "C" fn reovim_spell_wordtree_compressed(
     perc: i64,
 ) {
     unsafe {
-        let io = &raw mut IObuff;
+        let io = iobuff_ptr();
         crate::message::format_to_buf(
             io,
             IOSIZE,
@@ -307,7 +385,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
     fname: *const u8,
 ) {
     unsafe {
-        let io = &raw mut IObuff;
+        let io = iobuff_ptr();
         crate::message::format_to_buf(
             io,
             IOSIZE,
@@ -338,7 +416,7 @@ pub(super) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
 ) -> bool {
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
-        mbyte::convert_setup(conv, enc, p_enc) == FAIL
+        mbyte::convert_setup(conv, enc, *p_enc_ptr()) == FAIL
     }
 }
 
@@ -353,7 +431,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
     fname: *const u8,
 ) {
     unsafe {
-        let io = &raw mut IObuff;
+        let io = iobuff_ptr();
         crate::message::format_to_buf(
             io,
             IOSIZE,
@@ -369,7 +447,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
     fname: *const u8,
 ) {
     unsafe {
-        let io = &raw mut IObuff;
+        let io = iobuff_ptr();
         crate::message::format_to_buf(
             io,
             IOSIZE,
@@ -400,8 +478,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
         msg_start();
         msg_outtrans_long(message.as_ptr(), 0);
         msg_clr_eos();
-        msg_didout = false;
-        msg_col = 0;
+        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
+        *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
         crate::ui::ui_flush();
     }
 }
@@ -411,7 +489,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
     count: i32,
 ) {
     unsafe {
-        let io = &raw mut IObuff;
+        let io = iobuff_ptr();
         let mut buf = [0u8; 64];
         let n = crate::message::format_into_stack_buf(
             &mut buf,
@@ -540,7 +618,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
                 emsg(s(c"E139: File is loaded in another buffer"));
             }
             5 => {
-                let nb = &raw mut NameBuff;
+                let nb = (&raw mut globals_retired::NameBuff).cast::<u8>();
                 home_replace(ptr::null_mut(), fname, nb, MAXPATHL, true);
                 let mut out = b"Word '".to_vec();
                 out.extend_from_slice(cstr_prefix(word, len));
@@ -565,7 +643,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
                 );
             }
             8 => {
-                let nb = &raw mut NameBuff;
+                let nb = (&raw mut globals_retired::NameBuff).cast::<u8>();
                 home_replace(ptr::null_mut(), fname, nb, MAXPATHL, true);
                 let mut out = b"Word '".to_vec();
                 out.extend_from_slice(cstr_prefix(word, len));
@@ -680,9 +758,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
                 crate::message::smsg_bytes(0, &buf[..written]);
             }
             4 => {
-                let io = &raw mut IObuff;
+                let io = iobuff_ptr();
                 let mut out = Vec::new();
-                if cmdmsg_rl {
+                if *(&raw const globals_retired::cmdmsg_rl).cast::<bool>() {
                     out.extend_from_slice(b":ot \"");
                     out.extend_from_slice(cstr_prefix(text, n));
                     out.extend_from_slice(b"\" egnahC");
@@ -695,7 +773,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
                 msg_puts(io);
             }
             5 => {
-                let io = &raw mut IObuff;
+                let io = iobuff_ptr();
                 let mut out = b" < \"".to_vec();
                 out.extend_from_slice(cstr_prefix(text, n));
                 out.push(b'"');

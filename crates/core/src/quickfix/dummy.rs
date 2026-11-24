@@ -25,7 +25,7 @@ unsafe fn restore(start: *mut u8) {
         let now = (values.malloc)(d.capacity).cast();
         (d.dirname)(now, d.capacity);
         if !equal(start, now) {
-            let w = &retired::reovim_window_host;
+            let w = retired::window_host();
             let mut e: Exarg = mem::zeroed();
             e.arg = start;
             e.cmdidx =
@@ -51,7 +51,7 @@ pub(super) unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
 }
 pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let nw = jump::BUFFER_WINDOWS;
         while *field::<i32>(b, nw) > 0 {
             let mut did = false;
@@ -91,7 +91,7 @@ pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
 }
 pub(super) unsafe fn unload(b: *mut c_void, start: *mut u8) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         if *w.current_buf == b {
             return;
         }
@@ -101,7 +101,7 @@ pub(super) unsafe fn unload(b: *mut c_void, start: *mut u8) {
 }
 pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_void {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let ctx = &raw const retired::reovim_autocmd_context_host;
         let mut b = window::reovim_buflist_new(
             ptr::null_mut(),
@@ -116,7 +116,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
         let mut failed = true;
         let mut original: BufferReference = mem::zeroed();
         (retired::reovim_autocmd_context_host.set_reference)(&mut original, b);
-        options::reovim_buf_copy_options(b, FLAGS[2], &raw const retired::reovim_option_host);
+        options::reovim_buf_copy_options(b, FLAGS[2], retired::option_host() as *const _);
         if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
             *field::<i32>(b, w.buffer_locked) += 1;
             let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
@@ -137,7 +137,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
             );
             *field::<i32>(b, w.buffer_locked) -= 1;
             if read == 1
-                && !retired::got_int
+                && !*retired::got_int_ptr()
                 && *field::<i32>(*w.current_buf, w.buffer_flags) & FLAGS[1] == 0
             {
                 failed = false;
@@ -171,7 +171,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
 }
 pub(super) unsafe fn swap(b: *const c_void) -> bool {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let m = *field::<*mut MemFile>(b.cast_mut(), w.buffer_memfile);
         if !m.is_null() && !(*m).name.is_null() {
             let name = (*m).name;
@@ -186,7 +186,7 @@ unsafe fn wipe_stack(s: *mut Stack) {
         if (*s).buffer == 0 {
             return;
         }
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let b = window::reovim_buflist_findnr((*s).buffer, w);
         if !b.is_null() && *field::<i32>(b, jump::BUFFER_WINDOWS) == 0 {
             let null = (*field::<*mut c_void>(*w.current_win, w.win_buffer)).is_null();
@@ -204,7 +204,7 @@ unsafe fn wipe_stack(s: *mut Stack) {
 unsafe fn free_all() {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         super::reovim_qf_free_all(ptr::null_mut(), owner);
         let mut tab = *w.first_tab;
         while !tab.is_null() {
@@ -246,7 +246,7 @@ static SHELL_REF: ShellRef = ShellRef {
     shell: &raw const retired::reovim_shell_controller_host,
 };
 pub(crate) unsafe fn substitution_host() -> *const crate::command::substitution::SubstitutionHost {
-    unsafe { retired::reovim_shell_controller_host.substitution }
+    retired::reovim_shell_controller_host.substitution
 }
 pub(crate) unsafe fn host() -> *const ShellRef {
     &raw const SHELL_REF

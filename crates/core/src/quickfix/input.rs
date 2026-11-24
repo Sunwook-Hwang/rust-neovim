@@ -41,7 +41,7 @@ unsafe fn select(s: *mut State, n: usize) {
         if n > retired::IOSIZE - 2 {
             (*s).line = grow(s, n);
         } else {
-            (*s).line = &raw mut retired::IObuff;
+            (*s).line = retired::iobuff_ptr();
             (*s).length = n;
         }
     }
@@ -93,7 +93,7 @@ unsafe fn buffer(s: *mut State) -> i32 {
         if (*s).number > (*s).last {
             return 2;
         }
-        let ml = &raw const retired::reovim_memline_host;
+        let ml = retired::memline_host() as *const _;
         let p = memline::reovim_ml_get_buf((*s).buffer, (*s).number, ml);
         let n = memline::reovim_ml_get_length((*s).buffer, (*s).number, ml) as usize;
         (*s).number = (*s).number.wrapping_add(1);
@@ -128,7 +128,7 @@ unsafe fn buffer(s: *mut State) -> i32 {
 }
 unsafe fn file(s: *mut State) -> i32 {
     unsafe {
-        let io = &raw mut retired::IObuff;
+        let io = retired::iobuff_ptr();
         loop {
             *retired::reovim_qf_input_errno() = 0;
             if !retired::fgets(io, retired::IOSIZE as i32, (*s).file).is_null() {

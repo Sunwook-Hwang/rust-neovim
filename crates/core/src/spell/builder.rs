@@ -7,7 +7,7 @@ use super::affix::{
 };
 use super::commands;
 use super::retired::{
-    SPELLINFO_SIZE, got_int, reovim_hash_host, reovim_spell_builder_conv_none,
+    SPELLINFO_SIZE, got_int_ptr, hash_host, reovim_spell_builder_conv_none,
     reovim_spell_builder_conv_reset,
 };
 use super::sugfile;
@@ -203,7 +203,7 @@ pub(super) unsafe fn build(
                 crate::message::smsg_bytes(0, b"Warning: both compounding and NOBREAK specified");
             }
 
-            if !error && !got_int {
+            if !error && !*got_int_ptr() {
                 // Combine tails in the tree.
                 sugfile::say(spin, c"Compressing word tree...".as_ptr().cast());
                 for (root, label) in [
@@ -215,7 +215,7 @@ pub(super) unsafe fn build(
                 }
             }
 
-            if !error && !got_int {
+            if !error && !*got_int_ptr() {
                 // Write the info in the spell file.
                 let mut msg = b"Writing spell file ".to_vec();
                 msg.extend_from_slice(CStr::from_ptr(wf.cast()).to_bytes());
@@ -244,7 +244,7 @@ pub(super) unsafe fn build(
             crate::hashtab::reovim_hash_clear_all(
                 at(spin, OFF_SI_COMMONWORDS),
                 0,
-                &raw const reovim_hash_host,
+                hash_host() as *const _,
             );
             // Free the .aff file structures.
             for slot in afile.iter().take(incount) {
@@ -257,7 +257,7 @@ pub(super) unsafe fn build(
 
             // If there is soundfolding info and no NOSUGFILE item create the .sug file with
             // the soundfolded word trie.
-            if *at::<i64>(spin, OFF_SI_SUGTIME) != 0 && !error && !got_int {
+            if *at::<i64>(spin, OFF_SI_SUGTIME) != 0 && !error && !*got_int_ptr() {
                 sugfile::make(spin, wf);
             }
         }

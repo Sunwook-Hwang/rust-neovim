@@ -3,7 +3,7 @@
 use super::characters;
 use super::models::Slang;
 use super::phonetic;
-use super::retired::{reovim_hash_host, reovim_memline_host, reovim_message_core_host, sps_flags};
+use super::retired::{hash_host, memline_host, reovim_message_core_host, sps_flags};
 use super::suggest_list::{self, SugInfo};
 use super::suggest_score;
 use super::suggest_walk;
@@ -80,7 +80,7 @@ pub(super) unsafe fn try_soundalike(su: *mut SugInfo) {
 /// Finish up after calling `try_soundalike`.
 pub(super) unsafe fn finish() {
     unsafe {
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         let langs = suggest_list::win_langs();
         for lpi in 0..(*langs).len {
             let slang = (*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
@@ -90,7 +90,7 @@ pub(super) unsafe fn finish() {
                 let mut todo = (*table).used as i32;
                 let mut hi = (*table).array;
                 while todo > 0 {
-                    if !(*hi).key.is_null() && (*hi).key != reovim_hash_host.removed {
+                    if !(*hi).key.is_null() && (*hi).key != hash_host().removed {
                         allocation::xfree((*hi).key.cast_mut().sub(SFT_WORD).cast());
                         todo -= 1;
                     }
@@ -277,7 +277,7 @@ pub(super) unsafe fn add_sound_suggest(
     lp: *mut LangP,
 ) {
     unsafe {
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         let slang = (*lp).slang;
         let mut theword = [0u8; MAXWLEN];
 
@@ -292,7 +292,7 @@ pub(super) unsafe fn add_sound_suggest(
             hash,
             hashes,
         );
-        if (*hi).key.is_null() || (*hi).key == reovim_hash_host.removed {
+        if (*hi).key.is_null() || (*hi).key == hash_host().removed {
             let sft = allocation::xmalloc(SFT_WORD + goodword_len + 1).cast::<u8>();
             sft.cast::<i16>().write(score as i16);
             ptr::copy_nonoverlapping(goodword, sft.add(SFT_WORD), goodword_len + 1);
@@ -319,7 +319,7 @@ pub(super) unsafe fn add_sound_suggest(
         let mut nrline = memline::reovim_ml_get_buf(
             (*slang).sl_sugbuf,
             sfwordnr + 1,
-            &raw const reovim_memline_host,
+            memline_host() as *const _,
         );
         let mut orgnr = 0;
         while *nrline != 0 {

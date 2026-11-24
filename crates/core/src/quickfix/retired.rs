@@ -7,25 +7,25 @@ use super::{
     navigation, open, parser::Format, vimgrep, window_state,
 };
 use crate::{
-    autocmd::{context::ContextHost, dispatch::DispatchHost},
-    command::{
-        buffer_commands::BufferCommandHost, directories::DirectoryHost, file_edit::FileEditHost,
-        help::HelpHost, lookup::LookupHost, ranges::Exarg, shell_controller::ShellControllerHost,
-    },
+    command::ranges::Exarg,
     decoration::ApiString,
-    ex_eval::cleanup::CleanupHost,
+    extmark::native::extmark_splice,
+    filesystem::reovim_os_fileinfo_link,
     garray::GArray,
-    input::edit::motion::MotionHost,
-    message,
+    message::reovim_internal_error,
     options::OptionHost,
-    regex::boundaries::BoundaryHost,
-    search::patterns::{SearchHost, state::StateHost},
-    storage::{buffer, memline},
+    startup::globals_retired,
+    storage::{
+        buffer,
+        buffer_retired::reovim_storage_buffer_host as storage_buffer_host_raw,
+        memline::{self, native::REOVIM_MEMLINE_HOST},
+    },
     value::{
-        Callback, Dict, List as Values, Value, ValueHost,
-        expression::{EvalFuncData, ExpressionHost, evaluator::EvaluatorHost, text::TextHost},
-        mbyte::MbyteHost,
-        window::WindowHost,
+        Callback, Dict, List as Values, Value,
+        expression::{EvalFuncData, ExpressionHost},
+        operators::retired::get_region_bytecount as operators_get_region_bytecount,
+        typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
+        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
 };
 use core::{
@@ -34,8 +34,112 @@ use core::{
     ptr,
 };
 
+pub(super) use crate::arglist::retired::get_arglist_exp;
+pub(super) use crate::autocmd::retired::{
+    reovim_autocmd_context_host, reovim_autocmd_dispatch_host,
+};
+pub(super) use crate::command::ex_cmds_retired::{
+    reovim_buffer_command_host, reovim_file_edit_host, reovim_shell_controller_host,
+    retired_check_secure as check_secure,
+};
+pub(super) use crate::command::ex_docmd_retired::{reovim_directory_host, reovim_ex_lookup_host};
+pub(super) use crate::command::help::retired::reovim_help_host;
+pub(super) use crate::cursor::retired::entry_coladvance as coladvance;
+pub(super) use crate::decoration_provider::reovim_message_core_host;
+pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
+pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
+pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
+pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
+pub(super) use crate::regex::reovim_regex_boundary_host;
+pub(super) use crate::screen::retired::{redraw_buf_later, redraw_curbuf_later};
+pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
+pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
+pub(super) use crate::value::expression::evaluator::vars::retired::{
+    entry_set_internal_string_var as set_internal_string_var, reovim_evaluator_host,
+};
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
+pub(super) use crate::value::typval_retired::{
+    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
+};
+pub(super) use crate::value::window::retired::check_lnums;
+
+#[inline]
+pub(super) unsafe fn internal_error(where_: *const u8) {
+    unsafe { reovim_internal_error(where_, &raw const reovim_message_core_host) }
+}
+#[inline]
+pub(super) unsafe fn get_region_bytecount(
+    buf: *mut c_void,
+    start_row: i32,
+    end_row: i32,
+    start_col: i32,
+    end_col: i32,
+) -> isize {
+    unsafe { operators_get_region_bytecount(buf, start_row, end_row, start_col, end_col) as isize }
+}
+
+#[inline]
+pub(super) fn storage_buffer_host() -> *const buffer::Host {
+    (&raw const storage_buffer_host_raw).cast()
+}
+#[inline]
+pub(super) fn option_host() -> &'static OptionHost {
+    unsafe { &reovim_option_host }
+}
+#[inline]
+pub(super) fn memline_host() -> &'static memline::Host {
+    &REOVIM_MEMLINE_HOST.0
+}
+#[inline]
+pub(super) fn window_host() -> &'static WindowHost {
+    &REOVIM_WINDOW_HOST.0
+}
+#[inline]
+pub(super) fn expression_host() -> &'static ExpressionHost {
+    unsafe { &reovim_expression_host }
+}
+
+macro_rules! global_ptr {
+    ($fn_name:ident, $sym:ident, $ty:ty) => {
+        #[inline]
+        pub(super) fn $fn_name() -> *mut $ty {
+            (&raw mut globals_retired::$sym).cast()
+        }
+    };
+}
+global_ptr!(iobuff_ptr, IObuff, u8);
+global_ptr!(key_typed_ptr, KeyTyped, bool);
+global_ptr!(got_int_ptr, got_int, bool);
+global_ptr!(textlock_ptr, textlock, i32);
+global_ptr!(p_efm_ptr, p_efm, *mut u8);
+global_ptr!(p_qftf_ptr, p_qftf, *mut u8);
+global_ptr!(p_swb_ptr, p_swb, *mut u8);
+global_ptr!(swb_flags_ptr, swb_flags, u32);
+global_ptr!(p_hh_ptr, p_hh, i64);
+global_ptr!(fdo_flags_ptr, fdo_flags, u32);
+global_ptr!(must_redraw_ptr, must_redraw, i32);
+global_ptr!(p_ef_ptr, p_ef, *mut u8);
+global_ptr!(p_menc_ptr, p_menc, *mut u8);
+global_ptr!(p_shq_ptr, p_shq, *mut u8);
+global_ptr!(p_sp_ptr, p_sp, *mut u8);
+global_ptr!(p_mef_ptr, p_mef, *mut u8);
+global_ptr!(p_gp_ptr, p_gp, *mut u8);
+global_ptr!(p_gefm_ptr, p_gefm, *mut u8);
+global_ptr!(p_cpo_ptr, p_cpo, *mut u8);
+global_ptr!(p_mls_ptr, p_mls, i64);
+global_ptr!(p_ic_ptr, p_ic, i32);
+
+#[inline]
+pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
+    (&raw mut dict_num_buf).cast()
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
+    static reovim_expression_host: ExpressionHost;
+    static reovim_option_host: OptionHost;
+    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
     #[cfg(target_os = "macos")]
     fn __error() -> *mut i32;
     #[cfg(not(target_os = "macos"))]
@@ -44,97 +148,11 @@ unsafe extern "C" {
     pub(super) fn fclose(file: *mut c_void) -> i32;
     pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
     pub(super) fn ferror(file: *mut c_void) -> i32;
-    pub(super) fn os_open_stdin_fd() -> i32;
-    pub(super) fn check_secure() -> bool;
-    pub(super) fn shorten_buf_fname(buf: *mut c_void, dir: *mut u8, force: bool);
-    pub(super) fn redraw_buf_later(buf: *mut c_void, kind: i32);
-    pub(super) fn redraw_curbuf_later(kind: i32);
-    pub(super) fn set_internal_string_var(name: *const u8, value: *mut u8);
-    pub(super) fn u_clearallandblockfree(buf: *mut c_void);
-    pub(super) fn internal_error(where_: *const u8);
-    pub(super) fn check_lnums(do_curwin: bool);
-    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
-    pub(super) fn tv_get_string_chk(tv: *const Value) -> *const u8;
-    pub(super) fn get_region_bytecount(
-        buf: *mut c_void,
-        start_row: i32,
-        end_row: i32,
-        start_col: i32,
-        end_col: i32,
-    ) -> isize;
-    pub(super) fn coladvance(win: *mut c_void, col: i32) -> i32;
-    fn os_fileinfo_link(path: *const u8, info: *mut crate::filesystem::Stat) -> bool;
-
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_expression_host: ExpressionHost;
-    pub(super) static reovim_regex_boundary_host: BoundaryHost;
-    pub(super) static reovim_option_host: OptionHost;
-    pub(super) static reovim_mbyte_host: MbyteHost;
-    pub(super) static reovim_memline_host: memline::Host;
-    pub(super) static reovim_window_host: WindowHost;
-    pub(super) static reovim_storage_buffer_host: buffer::Host;
-    pub(super) static reovim_text_host: TextHost;
-    pub(super) static reovim_evaluator_host: EvaluatorHost;
-    pub(super) static reovim_ex_lookup_host: LookupHost;
-    pub(super) static reovim_file_edit_host: FileEditHost;
-    pub(super) static reovim_search_host: SearchHost;
-    pub(super) static reovim_insert_motion_host: MotionHost;
-    pub(super) static reovim_message_core_host: message::Host;
-    pub(super) static reovim_autocmd_dispatch_host: DispatchHost;
-    pub(super) static reovim_shell_controller_host: ShellControllerHost;
-    pub(super) static reovim_buffer_command_host: BufferCommandHost;
-    pub(super) static reovim_help_host: HelpHost;
-    pub(super) static reovim_autocmd_context_host: ContextHost;
-    pub(super) static reovim_directory_host: DirectoryHost;
-    pub(super) static reovim_ex_cleanup_host: CleanupHost;
-    pub(super) static reovim_search_state_host: StateHost;
-
-    pub(super) static mut reovim_dictionary_number_buffer: u8;
-    pub(super) static mut IObuff: u8;
-    pub(super) static mut KeyTyped: bool;
-    pub(super) static mut got_int: bool;
-    pub(super) static mut textlock: i32;
-    static p_chi: i64;
-    pub(super) static p_efm: *mut u8;
-    pub(super) static p_qftf: *mut u8;
-    pub(super) static mut p_swb: *mut u8;
-    pub(super) static mut swb_flags: u32;
-    pub(super) static p_hh: i64;
-    pub(super) static fdo_flags: u32;
-    pub(super) static must_redraw: i32;
-    pub(super) static p_ef: *mut u8;
-    pub(super) static p_menc: *mut u8;
-    pub(super) static p_shq: *mut u8;
-    pub(super) static p_sp: *mut u8;
-    pub(super) static p_mef: *mut u8;
-    pub(super) static p_gp: *mut u8;
-    pub(super) static p_gefm: *mut u8;
-    pub(super) static mut p_cpo: *mut u8;
-    pub(super) static mut p_mls: i64;
-    pub(super) static p_ic: i32;
 }
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn extmark_splice(
-        buf: *mut c_void,
-        row: i32,
-        col: i32,
-        old_row: i32,
-        old_col: i32,
-        old_bytes: i64,
-        new_row: i32,
-        new_col: i32,
-        new_bytes: i64,
-        op: i32,
-    );
     pub(super) fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value;
-    pub(super) fn get_arglist_exp(
-        str_: *mut u8,
-        fcountp: *mut i32,
-        fnamesp: *mut *mut *mut u8,
-        wig: bool,
-    ) -> i32;
 }
 
 pub(super) const IOSIZE: usize = 1025;
@@ -241,10 +259,10 @@ pub(super) unsafe fn reovim_qf_buffer_splice(
             col,
             old_row,
             old_col,
-            old_bytes as i64,
+            old_bytes,
             new_row,
             new_col,
-            new_bytes as i64,
+            new_bytes,
             K_EXTMARK_NO_UNDO,
         )
     }
@@ -252,7 +270,7 @@ pub(super) unsafe fn reovim_qf_buffer_splice(
 
 pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
     let mut info = MaybeUninit::<crate::filesystem::Stat>::uninit();
-    unsafe { os_fileinfo_link(name, info.as_mut_ptr()) }
+    unsafe { reovim_os_fileinfo_link(name, info.as_mut_ptr()) }
 }
 
 // SAFETY: `reovim_quickfix_host` is immutable and its pointers name process-lifetime objects.
@@ -564,7 +582,12 @@ pub unsafe extern "C" fn qf_init(
 /// Runs once during editor startup.
 #[unsafe(export_name = "qf_init_stack")]
 pub unsafe extern "C" fn qf_init_stack() {
-    unsafe { super::reovim_qf_init_stack(p_chi as i32, &raw const reovim_quickfix_host) }
+    unsafe {
+        super::reovim_qf_init_stack(
+            *(&raw const globals_retired::p_chi).cast::<i64>() as i32,
+            &raw const reovim_quickfix_host,
+        )
+    }
 }
 
 /// `void qf_jump(qf_info_T *qi, int dir, int errornr, int forceit)`

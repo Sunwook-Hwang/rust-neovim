@@ -36,8 +36,8 @@ unsafe fn separator() {
 }
 unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
     unsafe {
-        let w = &retired::reovim_window_host;
-        let io = &raw mut retired::IObuff;
+        let w = retired::window_host();
+        let io = retired::iobuff_ptr();
         let m = messages();
         let mut fname = ptr::null_mut();
         let module = !(*e).module.is_null() && *(*e).module != 0;
@@ -206,7 +206,7 @@ unsafe fn list(e: *mut Exarg) {
         message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), messages());
         let mut item = (*l).first;
         let mut i = 1;
-        while !retired::got_int && i <= (*l).count && !item.is_null() {
+        while !*retired::got_int_ptr() && i <= (*l).count && !item.is_null() {
             if ((*item).valid != 0 || all) && first <= i && i <= last {
                 list_entry(item, i, i == (*l).index);
             }
@@ -219,16 +219,16 @@ unsafe fn list(e: *mut Exarg) {
 }
 unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_void, line: i32) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let m = messages();
         let a = render::reovim_qf_render_get();
         if *(*m).scrolled == 0 {
             crate::cursor::viewport::scroll::update_topline(*w.current_win);
-            if retired::must_redraw != 0 {
+            if *retired::must_redraw_ptr() != 0 {
                 crate::screen::update_screen();
             }
         }
-        let io = &raw mut retired::IObuff;
+        let io = retired::iobuff_ptr();
         let deleted: *const u8 = if (*e).cleared != 0 {
             c" (line deleted)".as_ptr().cast()
         } else {

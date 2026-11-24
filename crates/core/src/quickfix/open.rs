@@ -13,18 +13,18 @@ unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(o).cast() }
 }
 pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
-    unsafe { reovim_buffer_type(b, t, &raw const retired::reovim_storage_buffer_host) }
+    unsafe { reovim_buffer_type(b, t, retired::storage_buffer_host()) }
 }
 unsafe fn reset() {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         *field::<i32>(*w.current_win, w.win_scrollbind) = 0;
         *field::<i32>(*w.current_win, w.win_cursorbind) = 0;
     }
 }
 unsafe fn find_help() -> *mut c_void {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let mut p = *w.first_win;
         while !p.is_null() {
             if is_type(*field(p, w.win_buffer), 0)
@@ -40,7 +40,7 @@ unsafe fn find_help() -> *mut c_void {
 }
 unsafe fn find_normal() -> *mut c_void {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let mut p = *w.first_win;
         while !p.is_null() {
             if is_type(*field(p, w.win_buffer), 1) {
@@ -57,7 +57,7 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
         if p.is_null() {
             return 0;
         }
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         window::reovim_win_goto(p, w);
         if resize {
             if vertical {
@@ -79,7 +79,7 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
 }
 unsafe fn goto_tab_file(number: i32) -> bool {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let mut t = *w.first_tab;
         while !t.is_null() {
             let mut p = if t == *w.current_tab {
@@ -101,7 +101,7 @@ unsafe fn goto_tab_file(number: i32) -> bool {
 }
 unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut Stack) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         if p.is_null() {
             let mut candidate = *w.first_win;
             while !candidate.is_null() {
@@ -138,7 +138,7 @@ unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut St
 }
 unsafe fn goto_quick_file(number: i32) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let mut p = *w.current_win;
         let mut alternate: *mut c_void = ptr::null_mut();
         loop {
@@ -155,7 +155,7 @@ unsafe fn goto_quick_file(number: i32) {
                 && (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL_REF)).is_null()
             {
                 let previous = *w.prev_win;
-                if retired::swb_flags & USE_LAST != 0
+                if *retired::swb_flags_ptr() & USE_LAST != 0
                     && window::reovim_tabpage_win_valid(*w.current_tab, previous, w)
                     && *field::<i32>(previous, w.win_fixbuf) == 0
                 {
@@ -185,13 +185,13 @@ unsafe fn goto_quick_file(number: i32) {
 }
 unsafe fn open_file(reference: *mut Stack) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
         if window::reovim_win_split(0, flags, w) == 0 {
             return 0;
         }
-        retired::p_swb = w.empty_option;
-        retired::swb_flags = 0;
+        *retired::p_swb_ptr() = w.empty_option;
+        *retired::swb_flags_ptr() = 0;
         reset();
         if !reference.is_null() {
             lifecycle::reovim_qf_set_location(*w.current_win, reference);
@@ -221,7 +221,7 @@ unsafe fn option(slot: usize, text: Option<&'static [u8]>) {
             OPTION_IDS[slot],
             value,
             retired::OPT_LOCAL,
-            &raw const retired::reovim_option_host,
+            retired::option_host() as *const _,
         );
     }
 }
@@ -232,15 +232,15 @@ unsafe fn set_options() {
         option(2, Some(b"hide\0"));
         reset();
         *field::<i32>(
-            *retired::reovim_window_host.current_win,
-            retired::reovim_window_host.win_diff,
+            *retired::window_host().current_win,
+            retired::window_host().win_diff,
         ) = 0;
         option(3, Some(b"manual\0"));
     }
 }
 unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let mut old = *w.current_win;
         let tab = *w.current_tab;
         let b = window_state::reovim_qf_find_buffer(s);
@@ -308,7 +308,7 @@ unsafe fn open(e: *mut Exarg) {
         let owner = &raw const retired::reovim_quickfix_host;
         super::reovim_qf_increment_busy(owner);
         let height = if (*e).addr_count != 0 { (*e).line2 } else { 10 };
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         (w.reset_visual)();
         let mut status = 0;
         if *w.tab_modifier == 0 {

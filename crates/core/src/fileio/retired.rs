@@ -3,26 +3,36 @@ use super::{
     encoding, messages, names, patterns::PatternHost, read, read_support::ReadHost, reload, stdio,
     timestamps,
 };
+pub(super) use crate::decoration_provider::reovim_message_core_host;
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
-    autocmd::dispatch::DispatchHost,
+    autocmd::retired::reovim_autocmd_dispatch_host,
     command::ranges::Exarg,
-    ex_eval::ExceptionHost,
+    ex_eval::retired::reovim_ex_exception_host,
     filesystem::{
         Stat,
-        operations::{reovim_os_copy, reovim_os_remove},
+        operations::{
+            reovim_os_closedir as os_closedir, reovim_os_copy, reovim_os_remove,
+            reovim_os_rename as os_rename, reovim_os_rmdir as os_rmdir,
+            reovim_os_scandir as os_scandir,
+        },
         reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
         reovim_os_fileinfo_link,
         tempdir::TempHost,
     },
+    foundations::memory_retired::reovim_allocation_host,
     garray::{ArrayHost, GArray, reovim_ga_grow, reovim_ga_init},
-    message::{FormatArg, Host as MessageCoreHost, emsg, semsg_fmt, smsg_fmt},
+    message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     options::OptionHost,
-    paths::NativePathHost,
-    screen::ScreenHost,
-    storage::{memfile::Host as MemfileHost, memline::Host as MemlineHost},
+    paths::{NativePathHost, retired::reovim_native_path_host},
+    screen::{ScreenHost, retired::reovim_screen_host},
+    startup::globals_retired,
+    storage::{
+        memfile::{Host as MemfileHost, reovim_memfile_host},
+        memline::native::REOVIM_MEMLINE_HOST,
+    },
     value::{
-        mbyte::{MbyteHost, Position},
+        mbyte::{MbyteHost, Position, retired::reovim_mbyte_host},
         window::reovim_window_host,
     },
 };
@@ -164,38 +174,36 @@ struct Request {
     data: [u8; 512],
 }
 
+#[inline]
+pub(super) unsafe fn p_fencs() -> *mut u8 {
+    unsafe { *(&raw const globals_retired::p_fencs).cast::<*mut u8>() }
+}
+#[inline]
+pub(super) unsafe fn p_ccv() -> *mut u8 {
+    unsafe { *(&raw const globals_retired::p_ccv).cast::<*mut u8>() }
+}
+#[inline]
+pub(super) unsafe fn msg_listdo_overwrite() -> i32 {
+    unsafe { *(&raw const globals_retired::msg_listdo_overwrite).cast::<i32>() }
+}
+#[inline]
+pub(super) unsafe fn stdin_fd() -> i32 {
+    unsafe { *(&raw const globals_retired::stdin_fd).cast::<i32>() }
+}
+#[inline]
+pub(super) unsafe fn recoverymode() -> bool {
+    unsafe { *(&raw const globals_retired::recoverymode).cast::<bool>() }
+}
+#[inline]
+pub(super) unsafe fn cmdmod() -> i32 {
+    unsafe { *(&raw const globals_retired::cmdmod).cast::<i32>() }
+}
+
 unsafe extern "C" {
-    static reovim_native_path_host: NativePathHost;
     static reovim_option_host: OptionHost;
-    static reovim_allocation_host: AllocationHost;
     static reovim_array_host: ArrayHost;
-    static reovim_memfile_host: MemfileHost;
-    static reovim_memline_host: MemlineHost;
-    static reovim_mbyte_host: MbyteHost;
-    static reovim_screen_host: ScreenHost;
-    pub(super) static reovim_message_core_host: MessageCoreHost;
-    static reovim_autocmd_dispatch_host: DispatchHost;
-    static reovim_ex_exception_host: ExceptionHost;
-    static mut NameBuff: u8;
-    pub(super) static p_fencs: *mut u8;
-    pub(super) static p_ccv: *mut u8;
-    static p_fic: i32;
-    static p_ar: i32;
-    static p_ur: i64;
-    pub(super) static msg_listdo_overwrite: i32;
-    pub(super) static stdin_fd: i32;
-    pub(super) static recoverymode: bool;
-    pub(super) static cmdmod: i32;
-    static no_check_timestamps: i32;
-    static mut did_check_timestamps: bool;
-    static mut need_check_timestamps: bool;
-    static mut allbuf_lock: i32;
     fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     fn uv_strerror(err: i32) -> *const u8;
-    fn os_scandir(dir: *mut c_void, path: *const u8) -> bool;
-    fn os_closedir(dir: *mut c_void);
-    fn os_rename(from: *const u8, to: *const u8) -> i32;
-    fn os_rmdir(name: *const u8) -> i32;
     #[cfg(unix)]
     fn dup(fd: i32) -> i32;
     #[cfg(unix)]
@@ -544,7 +552,7 @@ unsafe impl Sync for ReadHost {}
 static DIRECTORY_HOST: DirectoryHostInit = DirectoryHostInit {
     arrays: &raw const reovim_array_host,
     allocation: &raw const reovim_allocation_host,
-    name_buffer: &raw mut NameBuff,
+    name_buffer: (&raw mut globals_retired::NameBuff).cast(),
     capacity: NAMEBUFF_SIZE,
     eof: UV_EOF,
     not_open: directory_error,
@@ -582,7 +590,7 @@ pub(super) unsafe fn windows() -> &'static crate::value::window::WindowHost {
 }
 
 pub(super) unsafe fn paths() -> &'static NativePathHost {
-    unsafe { &reovim_native_path_host }
+    &reovim_native_path_host
 }
 
 pub(super) fn allocation() -> *const AllocationHost {
@@ -606,7 +614,7 @@ pub(super) fn read_host() -> &'static ReadHost {
 }
 
 pub(super) unsafe fn undo_limit() -> i64 {
-    unsafe { p_ur }
+    unsafe { *(&raw const globals_retired::p_ur).cast::<i64>() }
 }
 
 pub(super) unsafe fn bad_char_offset() -> usize {
@@ -626,15 +634,15 @@ pub(super) unsafe fn ro_locked_offset() -> usize {
 }
 
 pub(super) fn no_check_timestamps_ptr() -> *const i32 {
-    &raw const no_check_timestamps
+    (&raw const globals_retired::no_check_timestamps).cast()
 }
 
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
-    &raw mut did_check_timestamps
+    (&raw mut globals_retired::did_check_timestamps).cast()
 }
 
 pub(super) fn need_check_timestamps_ptr() -> *mut bool {
-    &raw mut need_check_timestamps
+    (&raw mut globals_retired::need_check_timestamps).cast()
 }
 
 pub(super) fn already_warned_ptr() -> *mut bool {
@@ -642,18 +650,18 @@ pub(super) fn already_warned_ptr() -> *mut bool {
 }
 
 pub(super) fn allbuf_lock_ptr() -> *mut i32 {
-    &raw mut allbuf_lock
+    (&raw mut globals_retired::allbuf_lock).cast()
 }
 
 pub(super) fn autoread_ptr() -> *const i32 {
-    &raw const p_ar
+    (&raw const globals_retired::p_ar).cast()
 }
 
 static READ_HOST: ReadHost = ReadHost {
     messages: &raw const reovim_message_core_host,
     dispatch: &raw const reovim_autocmd_dispatch_host,
     exceptions: &raw const reovim_ex_exception_host,
-    lines: &raw const reovim_memline_host,
+    lines: &raw const REOVIM_MEMLINE_HOST.0,
     temp: (&raw const TEMP_HOST).cast(),
     events: [
         EVENT_BUFDELETE,
@@ -678,16 +686,14 @@ pub(super) const INPUT_EVENTS: [i32; 11] = [
 ];
 
 pub(super) unsafe fn deleted_offsets() -> [usize; 4] {
-    unsafe {
-        let del0 = reovim_memline_host.deleted_bytes;
-        let del1 = reovim_memline_host.deleted_bytes2;
-        [
-            del0,
-            del1,
-            del1 + size_of::<usize>(),
-            del1 + 2 * size_of::<usize>(),
-        ]
-    }
+    let del0 = REOVIM_MEMLINE_HOST.0.deleted_bytes;
+    let del1 = REOVIM_MEMLINE_HOST.0.deleted_bytes2;
+    [
+        del0,
+        del1,
+        del1 + size_of::<usize>(),
+        del1 + 2 * size_of::<usize>(),
+    ]
 }
 
 unsafe fn remove_recursive(name: *const u8) -> i32 {
@@ -1082,7 +1088,7 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
         let paths = &reovim_native_path_host;
         let mut use_tmp = false;
         if paths.fnamecmp(from, to) == 0 {
-            if p_fic == 0
+            if *(&raw const globals_retired::p_fic).cast::<i32>() == 0
                 || CStr::from_ptr(paths.tail(from).cast()) == CStr::from_ptr(paths.tail(to).cast())
             {
                 return 0;

@@ -46,7 +46,7 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
         reovim_text_strlcat(h.io_buffer, text, h.io_capacity);
         let scroll = *h.scroll;
         if reovim_shortmess(b'O'.into(), h.options)
-            && msg_listdo_overwrite == 0
+            && msg_listdo_overwrite() == 0
             && !*h.exiting
             && *h.verbose_level == 0
         {

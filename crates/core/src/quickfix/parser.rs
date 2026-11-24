@@ -330,7 +330,7 @@ unsafe fn parse(mut input: *mut u8) -> *mut Format {
             }
             input = crate::options::reovim_skip_to_option_part(
                 input.add(len as usize),
-                &raw const retired::reovim_option_host,
+                retired::option_host() as *const _,
             );
         }
         // The empty-pattern error only applies to an initially empty option, not parse failures.
@@ -435,11 +435,8 @@ unsafe fn field(
             }
             1 => {
                 let n = atol(p) as i32;
-                if crate::value::window::reovim_buflist_findnr(
-                    n,
-                    retired::reovim_option_host.windows,
-                )
-                .is_null()
+                if crate::value::window::reovim_buflist_findnr(n, retired::option_host().windows)
+                    .is_null()
                 {
                     return 0;
                 }

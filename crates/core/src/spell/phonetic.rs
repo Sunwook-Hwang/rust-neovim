@@ -2,7 +2,7 @@
 use super::{
     characters::{self, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
     models::{Language, SalItem, Slang},
-    retired::{curwin, reovim_allocation_host},
+    retired::{curwin_ptr, reovim_allocation_host},
 };
 use crate::{allocation, text, text_unicode, unicode};
 use core::{ffi::c_void, ptr};
@@ -10,7 +10,7 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
 unsafe fn window() -> *mut c_void {
-    unsafe { curwin }
+    unsafe { *curwin_ptr() }
 }
 unsafe fn class(c: i32) -> i32 {
     unsafe { characters::class(c) }

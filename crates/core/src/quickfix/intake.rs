@@ -77,7 +77,7 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
         if n.is_null() {
             return false;
         }
-        let b = *retired::reovim_window_host.current_buf;
+        let b = *retired::window_host().current_buf;
         dispatch::reovim_autocmd_apply(
             EVENTS[usize::from(post)],
             n,
@@ -105,7 +105,7 @@ fn jumps(cmd: i32, group: usize) -> bool {
 }
 unsafe fn file(e: *mut Exarg) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         let mut s = *owner.global;
         assert!(!s.is_null());
@@ -126,11 +126,15 @@ unsafe fn file(e: *mut Exarg) {
                 },
                 0,
                 0,
-                &raw const retired::reovim_option_host,
+                retired::option_host() as *const _,
             );
         }
         let local = *field::<*mut u8>(*w.current_buf, BUFFER_ENCODING);
-        let encoding = if *local != 0 { local } else { retired::p_menc };
+        let encoding = if *local != 0 {
+            local
+        } else {
+            *retired::p_menc_ptr()
+        };
         let win = if lookup::reovim_cmd_is_loclist(
             (*e).cmdidx,
             &raw const retired::reovim_ex_lookup_host,
@@ -142,8 +146,8 @@ unsafe fn file(e: *mut Exarg) {
         super::reovim_qf_increment_busy(owner);
         let result = command::reovim_qf_command_initialize(
             win,
-            retired::p_ef,
-            retired::p_efm,
+            *retired::p_ef_ptr(),
+            *retired::p_efm_ptr(),
             i32::from(new_list((*e).cmdidx, 0)),
             command::reovim_qf_command_title(*(*e).cmdlinep),
             encoding,
@@ -180,7 +184,7 @@ unsafe fn buffer_args(
     last: *mut i32,
 ) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let mut b = ptr::null_mut();
         if *(*e).arg == 0 {
             b = *w.current_buf;
@@ -191,7 +195,7 @@ unsafe fn buffer_args(
             intake_error(0);
             return 0;
         }
-        let lines = &*field::<Lines>(b, retired::reovim_memline_host.lines_offset);
+        let lines = &*field::<Lines>(b, retired::memline_host().lines_offset);
         if lines.file.is_null() {
             intake_error(1);
             return 0;
@@ -216,7 +220,7 @@ unsafe fn buffer(e: *mut Exarg) {
         if !pre((*e).cmdidx, 1, true) {
             return;
         }
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         let mut win = ptr::null_mut();
         let s = command::reovim_qf_command_allocate(e, &mut win);
@@ -228,7 +232,7 @@ unsafe fn buffer(e: *mut Exarg) {
         let mut title = command::reovim_qf_command_title(*(*e).cmdlinep);
         let short = *field::<*mut u8>(b, render::BUFFER_SHORT_NAME);
         if !short.is_null() {
-            let io = &raw mut retired::IObuff;
+            let io = retired::iobuff_ptr();
             snprintf(
                 io,
                 retired::IOSIZE,
@@ -245,7 +249,7 @@ unsafe fn buffer(e: *mut Exarg) {
             ptr::null(),
             b,
             ptr::null_mut(),
-            retired::p_efm,
+            *retired::p_efm_ptr(),
             new_list((*e).cmdidx, 1),
             (*e).line1,
             (*e).line2,
@@ -292,7 +296,7 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
             ptr::null(),
             ptr::null_mut(),
             tv,
-            retired::p_efm,
+            *retired::p_efm_ptr(),
             new_list((*e).cmdidx, 2),
             0,
             0,

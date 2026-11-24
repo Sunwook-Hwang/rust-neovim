@@ -203,7 +203,7 @@ unsafe fn nearby(e: *mut Exarg) {
             navigation_error(2);
             return;
         }
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let flags = if command_in(&*e, 22..26) { 1 } else { 2 };
         if *field::<i32>(*w.current_buf, BUFFER_FLAGS) & flags == 0 {
             navigation_error(0);
@@ -242,7 +242,7 @@ unsafe fn nearby(e: *mut Exarg) {
 }
 unsafe fn view(split: bool) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         let mut s = *owner.global;
         assert!(!s.is_null());

@@ -5,7 +5,7 @@ use super::dictionary::OFF_BUF_LANGP;
 use super::lookup;
 use super::phonetic;
 use super::retired::{
-    HLF_COUNT, curbuf, curwin, got_int, p_sps, reovim_option_host, reovim_os_input_host,
+    HLF_COUNT, curbuf_ptr, curwin_ptr, got_int_ptr, option_host, p_sps_ptr, reovim_os_input_host,
     reovim_spell_sugdrive_expr_each, reovim_spell_sugdrive_notopen, reovim_text_host,
     spell_suggest_timeout, sps_flags, sps_limit,
 };
@@ -55,14 +55,14 @@ unsafe fn check_sps() -> i32 {
         let mut buf = vec![0u8; MAXPATHL];
         sps_flags = 0;
         sps_limit = 9999;
-        let mut p = p_sps;
+        let mut p = *p_sps_ptr();
         while *p != 0 {
             options::reovim_copy_option_part(
                 &mut p,
                 buf.as_mut_ptr(),
                 MAXPATHL,
                 c",".as_ptr().cast_mut().cast(),
-                &raw const reovim_option_host,
+                option_host() as *const _,
             );
             let item = bytes(buf.as_ptr());
             let digit = |i: usize| item.get(i).is_some_and(u8::is_ascii_digit);
@@ -148,7 +148,7 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
             return;
         }
         // Read it line by line.
-        while !fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !got_int {
+        while !fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*got_int_ptr() {
             input_os::reovim_line_breakcheck(&raw const reovim_os_input_host);
             let Some(slash) = bytes(line.as_ptr()).iter().position(|b| *b == b'/') else {
                 continue; // No Tab found, just skip the line.
@@ -232,7 +232,7 @@ unsafe fn try_change(su: *mut SugInfo) {
         fword[..n].copy_from_slice(folded);
         let p = (*su).badptr.add((*su).badlen as usize);
         characters::reovim_spell_casefold(
-            curwin,
+            *curwin_ptr(),
             p,
             bytes(p).len() as i32,
             fword.as_mut_ptr().add(n),
@@ -291,12 +291,12 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
             suggest_sound::finish();
         }
 
-        // When CTRL-C was hit while searching do show the results. Only clear got_int when
+        // When CTRL-C was hit while searching do show the results. Only clear *got_int_ptr() when
         // using a command, not for spellsuggest().
         input_os::reovim_os_breakcheck(&raw const reovim_os_input_host);
-        if interactive && got_int {
+        if interactive && *got_int_ptr() {
             input_buffer::reovim_plain_vgetc(reovim_os_input_host.buffers);
-            got_int = false;
+            *got_int_ptr() = false;
         }
 
         if flags & SPS_DOUBLE == 0 && (*su).ga.len != 0 {
@@ -402,7 +402,7 @@ pub(super) unsafe fn find_suggest(
         } else {
             let mut attr = HLF_COUNT;
             let len = lookup::reovim_spell_lookup_check(
-                curwin,
+                *curwin_ptr(),
                 badptr,
                 &mut attr,
                 ptr::null_mut(),
@@ -418,7 +418,7 @@ pub(super) unsafe fn find_suggest(
         ptr::copy_nonoverlapping(badptr, (*su).badword.as_mut_ptr(), len);
         (*su).badword[len] = 0;
         characters::reovim_spell_casefold(
-            curwin,
+            *curwin_ptr(),
             badptr,
             (*su).badlen,
             (*su).fbadword.as_mut_ptr(),
@@ -434,7 +434,10 @@ pub(super) unsafe fn find_suggest(
         }
 
         // Find the default language for sound folding.
-        let buf_langs = curbuf.cast::<u8>().add(OFF_BUF_LANGP).cast::<GArray>();
+        let buf_langs = (*curbuf_ptr())
+            .cast::<u8>()
+            .add(OFF_BUF_LANGP)
+            .cast::<GArray>();
         for i in 0..(*buf_langs).len {
             let lp = (*buf_langs).data.cast::<LangP>().add(i as usize);
             if !(*lp).sallang.is_null() {
@@ -479,7 +482,7 @@ pub(super) unsafe fn find_suggest(
         }
 
         // Make a copy of 'spellsuggest', because the expression may change it.
-        let sps_copy = bytes(p_sps).to_vec();
+        let sps_copy = bytes(*p_sps_ptr()).to_vec();
         let mut sps_copy = [sps_copy, vec![0]].concat();
         // Loop over the items in 'spellsuggest'.
         let mut p = sps_copy.as_mut_ptr();
@@ -489,7 +492,7 @@ pub(super) unsafe fn find_suggest(
                 buf.as_mut_ptr(),
                 MAXPATHL,
                 c",".as_ptr().cast_mut().cast(),
-                &raw const reovim_option_host,
+                option_host() as *const _,
             );
             let item = bytes(buf.as_ptr());
             if item.starts_with(b"expr:") {

@@ -3,7 +3,7 @@ use crate::{options::OptionSet, value::Callback};
 use core::ptr;
 pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     unsafe {
-        let expr = &raw const super::retired::reovim_expression_host;
+        let expr = super::retired::expression_host() as *const _;
         let global = &raw mut super::retired::tfu_cb;
         let cb = buffer
             .cast::<u8>()
@@ -17,7 +17,7 @@ pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
 }
 pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
     unsafe {
-        let options = &raw const super::retired::reovim_option_host;
+        let options = super::retired::option_host() as *const _;
         let buffer = (*args).buffer;
         let result;
         if (*args).flags & 2 != 0 {
@@ -50,7 +50,7 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
 pub(crate) unsafe fn reovim_tag_option_free() {
     unsafe {
         crate::value::expression::reovim_callback_free(
-            &raw const super::retired::reovim_expression_host,
+            super::retired::expression_host() as *const _,
             &raw mut super::retired::tfu_cb,
         );
     }
@@ -74,7 +74,7 @@ pub(crate) unsafe fn reovim_tag_free_all() {
             (*r.values).array,
             &raw mut super::retired::tag_fnames,
         );
-        if !super::retired::curwin.is_null() {
+        if !(*super::retired::curwin_ptr()).is_null() {
             super::controller::free_cache();
         }
         super::files::reovim_tag_free_match();

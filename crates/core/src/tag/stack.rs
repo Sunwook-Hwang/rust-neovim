@@ -190,7 +190,7 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
     unsafe {
         let v = &raw const super::retired::reovim_value_host;
         let eval = &raw const super::retired::reovim_evaluator_host;
-        let num_buf = &raw mut super::retired::reovim_dictionary_number_buffer;
+        let num_buf = super::retired::dict_number_buffer_ptr();
         let mut item = if list.is_null() {
             ptr::null_mut()
         } else {

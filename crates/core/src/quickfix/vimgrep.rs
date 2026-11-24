@@ -98,7 +98,7 @@ unsafe fn initialize(m: *mut MultiMatch, s: *mut u8) {
         }
         (*m).prog =
             regex::reovim_vim_regcomp(pattern, FLAGS[5], retired::reovim_regex_boundary_host.regex);
-        (*m).ic = retired::p_ic;
+        (*m).ic = *retired::p_ic_ptr();
         (*m).maxcol = 0;
     }
 }
@@ -123,10 +123,10 @@ unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {
         let au = &raw const retired::reovim_autocmd_dispatch_host;
         let saved =
             dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast(), au);
-        let modelines = retired::p_mls;
-        retired::p_mls = 0;
+        let modelines = *retired::p_mls_ptr();
+        *retired::p_mls_ptr() = 0;
         let b = dummy::load(name, start, now);
-        retired::p_mls = modelines;
+        *retired::p_mls_ptr() = modelines;
         dispatch::reovim_autocmd_restore_event(saved, au);
         b
     }
@@ -156,8 +156,8 @@ unsafe fn matches(
     flags: i32,
 ) -> bool {
     unsafe {
-        let w = &retired::reovim_window_host;
-        let ml = &raw const retired::reovim_memline_host;
+        let w = retired::window_host();
+        let ml = retired::memline_host() as *const _;
         let pat_len = string_len(pattern).min(1024);
         let mut found = false;
         let mut line = 1i32;
@@ -202,7 +202,7 @@ unsafe fn matches(
                         1,
                     ) == 0
                     {
-                        retired::got_int = true;
+                        *retired::got_int_ptr() = true;
                         break;
                     }
                     found = true;
@@ -256,7 +256,7 @@ unsafe fn matches(
                         1,
                     ) == 0
                     {
-                        retired::got_int = true;
+                        *retired::got_int_ptr() = true;
                         break;
                     }
                     found = true;
@@ -273,7 +273,7 @@ unsafe fn matches(
                 }
             }
             crate::command::help::retired::line_breakcheck();
-            if retired::got_int {
+            if *retired::got_int_ptr() {
                 break;
             }
             line = line.wrapping_add(1);
@@ -289,7 +289,7 @@ unsafe fn jump_match(
     dir: *mut u8,
 ) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let before = *w.current_buf;
         jump::reovim_qf_jump(s, 0, 0, force);
         if before != *w.current_buf {
@@ -353,7 +353,7 @@ unsafe fn files(
     target: *mut *mut u8,
 ) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let v = &retired::reovim_value_host;
         let d = &retired::reovim_directory_host;
         let mut id = (*super::reovim_qf_current_list(s)).id;
@@ -364,7 +364,7 @@ unsafe fn files(
         let mut seconds = 0i64;
         let mut status = 1;
         for i in 0..(*a).count {
-            if retired::got_int || (*a).maximum <= 0 {
+            if *retired::got_int_ptr() || (*a).maximum <= 0 {
                 break;
             }
             let fname = super::try_shorten_fname(*(*a).names.add(i as usize));
@@ -386,7 +386,7 @@ unsafe fn files(
             }
             id = (*super::reovim_qf_current_list(s)).id;
             if b.is_null() {
-                if !retired::got_int {
+                if !*retired::got_int_ptr() {
                     vgr_error(5, fname);
                 }
             } else {
@@ -452,7 +452,7 @@ unsafe fn files(
 }
 unsafe fn execute(e: *mut Exarg) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         if !window::reovim_check_can_set_curbuf_forceit((*e).forceit, w) {
             return;

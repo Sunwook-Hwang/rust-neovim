@@ -8,32 +8,26 @@ use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
-    cursor::{CursorHost, reovim_check_cursor_lnum},
+    cursor::{reovim_check_cursor_lnum, retired::reovim_cursor_host},
     diff::reovim_diff_invalidate,
     ex_eval::reovim_aborting,
     filesystem::operations::reovim_os_remove,
-    fold::{MutationHost, reovim_fold_update_all},
-    input::edit::motion::{MotionHost, reovim_beginline},
+    fold::{reovim_fold_update_all, retired::reovim_fold_mutation_host},
+    input::edit::{motion::reovim_beginline, retired::reovim_insert_motion_host},
     options::{OptionData, OptionString, OptionValue, field, reovim_set_option_direct},
     screen::reovim_redraw_curbuf_later,
     storage::{
         change::{reovim_change_line_marks, reovim_change_save_format},
         memline::{reovim_ml_append_current, reovim_ml_delete_current},
         undo::{
-            UndoHost, file::reovim_undo_read_file, reovim_undo_clear_line,
-            reovim_undo_first_changed,
+            file::reovim_undo_read_file, reovim_undo_clear_line, reovim_undo_first_changed,
+            retired::reovim_storage_undo_host,
         },
     },
     text::length,
     value::mbyte::Position,
 };
 use core::ptr;
-unsafe extern "C" {
-    static reovim_storage_undo_host: UndoHost;
-    static reovim_cursor_host: CursorHost;
-    static reovim_insert_motion_host: MotionHost;
-    static reovim_fold_mutation_host: MutationHost;
-}
 impl Reader {
     pub(super) unsafe fn finish(&self, mut s: Output) -> i32 {
         unsafe {
@@ -106,7 +100,7 @@ impl Reader {
             reovim_xfree(s.buffer.cast(), m.allocation);
             if i.stdin() {
                 close(s.fd);
-                if super::retired::stdin_fd < 0 {
+                if super::retired::stdin_fd() < 0 {
                     super::retired::file_restore_stdin();
                 }
             }
@@ -115,7 +109,7 @@ impl Reader {
                 reovim_xfree(s.temp.cast(), m.allocation);
             }
             *w.no_wait_return -= 1;
-            if !super::retired::recoverymode {
+            if !super::retired::recoverymode() {
                 let mut before = i.lines_before;
                 if i.newfile()
                     && self.was_empty
@@ -178,7 +172,7 @@ impl Reader {
                     i.from + if *m.exmode { lines } else { 1 };
                 reovim_check_cursor_lnum(*w.current_win, &raw const reovim_cursor_host);
                 reovim_beginline(5, &raw const reovim_insert_motion_host);
-                if super::retired::cmdmod & w.lock_marks_flag == 0 {
+                if super::retired::cmdmod() & w.lock_marks_flag == 0 {
                     let b = *w.current_buf;
                     for (offset, lnum) in [
                         (w.buffer_operation_start, i.from + 1),
@@ -237,7 +231,7 @@ impl Reader {
                     return 0;
                 }
             }
-            self.end(i32::from(!(super::retired::recoverymode && s.error)))
+            self.end(i32::from(!(super::retired::recoverymode() && s.error)))
         }
     }
 }

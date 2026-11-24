@@ -77,7 +77,7 @@ pub(crate) unsafe fn reovim_tag_function(
     unsafe {
         let vh = &raw const super::retired::reovim_value_host;
         let v = &super::retired::reovim_value_host;
-        let win = super::retired::curwin.cast::<u8>();
+        let win = (*super::retired::curwin_ptr()).cast::<u8>();
         let len = *win.add(WINDOW_LENGTH).cast::<i32>();
         let mut tag = ptr::null_mut();
         if len > 0 {
@@ -86,7 +86,7 @@ pub(crate) unsafe fn reovim_tag_function(
                 .add(WINDOW_STACK)
                 .add((if index == len { index - 1 } else { index }) as usize * STACK_SIZE);
         }
-        let buffer = super::retired::curbuf.cast::<u8>();
+        let buffer = (*super::retired::curbuf_ptr()).cast::<u8>();
         if **buffer.add(BUFFER_OPTION).cast::<*mut u8>() == 0
             || (*buffer.add(BUFFER_CALLBACK).cast::<Callback>()).kind == 0
         {
@@ -127,7 +127,7 @@ pub(crate) unsafe fn reovim_tag_function(
         (*argv.add(2)).data.dict = dict;
         (*argv.add(3)).kind = 0;
         let mut n = 0;
-        if super::retired::g_tag_at_cursor {
+        if *super::retired::g_tag_at_cursor_ptr() {
             flags_string[n] = b'c';
             n += 1;
         }
@@ -139,7 +139,7 @@ pub(crate) unsafe fn reovim_tag_function(
             flags_string[n] = b'r';
         }
         (*argv.add(1)).data.string = flags_string.as_mut_ptr();
-        let saved = *super::retired::curwin
+        let saved = *(*super::retired::curwin_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>();
@@ -147,7 +147,7 @@ pub(crate) unsafe fn reovim_tag_function(
         let ret = returned.as_mut_ptr();
         let called = value::expression::evaluator::reovim_callback_call(
             &raw const super::retired::reovim_evaluator_host,
-            super::retired::curbuf
+            (*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_CALLBACK)
                 .cast(),
@@ -155,12 +155,12 @@ pub(crate) unsafe fn reovim_tag_function(
             argv,
             ret,
         );
-        *super::retired::curwin
+        *(*super::retired::curwin_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>() = saved;
         crate::cursor::reovim_check_cursor(
-            super::retired::curwin,
+            *super::retired::curwin_ptr(),
             &raw const super::retired::reovim_cursor_host,
         );
         (*dict).refs -= 1;

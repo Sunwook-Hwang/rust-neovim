@@ -14,7 +14,7 @@ mod read_report;
 mod read_stream;
 mod read_support;
 mod reload;
-mod retired;
+pub(crate) mod retired;
 pub(crate) use retired::{c_modname, c_vim_rename};
 pub(crate) mod stdio;
 mod timestamps;

@@ -36,7 +36,7 @@ unsafe fn current(s: *mut Stack) -> *mut List {
 }
 unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let p = if *w.tab_modifier != 0 || new {
             ptr::null_mut()
         } else {
@@ -59,8 +59,8 @@ unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
                 return 0;
             }
             *opened = true;
-            if i64::from(*field::<i32>(*w.current_win, w.win_height)) < retired::p_hh {
-                window::reovim_win_setheight_win(retired::p_hh as i32, *w.current_win, w);
+            if i64::from(*field::<i32>(*w.current_win, w.win_height)) < *retired::p_hh_ptr() {
+                window::reovim_win_setheight_win(*retired::p_hh_ptr() as i32, *w.current_win, w);
             }
             if (*s).kind == 1 && !new {
                 lifecycle::reovim_qf_set_location(*w.current_win, s);
@@ -72,7 +72,7 @@ unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
 }
 unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let reference: *mut Stack = if new {
             ptr::null_mut()
         } else {
@@ -87,7 +87,7 @@ unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
         if !usable {
             usable = !open::reovim_qf_open_find_normal().is_null();
         }
-        if !usable && retired::swb_flags & w.switchbuf_usetab != 0 {
+        if !usable && *retired::swb_flags_ptr() & w.switchbuf_usetab != 0 {
             usable = open::reovim_qf_open_tab_file(number);
         }
         if (*w.first_win == *w.last_win && open::is_type(*w.current_buf, 2)) || !usable || new {
@@ -106,12 +106,11 @@ unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
 }
 unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let cursor = (*(*w.mouse).viewport).cursor;
         if pattern.is_null() {
             if line > 0 {
-                let lines =
-                    field::<Lines>(*w.current_buf, retired::reovim_memline_host.lines_offset);
+                let lines = field::<Lines>(*w.current_buf, retired::memline_host().lines_offset);
                 (*field::<Position>(*w.current_win, w.win_cursor)).line = line.min((*lines).count);
             }
             if column > 0 {
@@ -159,7 +158,7 @@ unsafe fn edit_buffer(
     opened: *mut bool,
 ) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let l = current(s);
         let tick = (*l).changed;
         let old = (*s).current;
@@ -169,7 +168,7 @@ unsafe fn edit_buffer(
         if (*e).kind == 1 {
             let buffers = (*(*(*retired::reovim_file_edit_host.editing).normal).lifecycle).buffers;
             if !buffer_commands::reovim_cmd_can_abandon(*w.current_buf, force != 0, buffers) {
-                reovim_buffer_current_no_write(&raw const retired::reovim_storage_buffer_host);
+                reovim_buffer_current_no_write(retired::storage_buffer_host());
                 return 0;
             }
             result = file_edit::reovim_do_ecmd(
@@ -249,7 +248,7 @@ unsafe fn to_buffer(
     print: bool,
 ) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let old = *w.current_buf;
         let line = (*field::<Position>(*w.current_win, w.win_cursor)).line;
         let mut result = 1;
@@ -263,7 +262,7 @@ unsafe fn to_buffer(
             crate::value::marks::reovim_setpcmark(w.marks_host);
         }
         goto_line((*e).line, (*e).column, (*e).visual, (*e).pattern);
-        if retired::fdo_flags & FOLD_QUICKFIX != 0 && openfold != 0 {
+        if *retired::fdo_flags_ptr() & FOLD_QUICKFIX != 0 && openfold != 0 {
             fold::reovim_fold_open_cursor(&raw const crate::fold::retired::reovim_fold_query_host);
         }
         if print {
@@ -274,7 +273,7 @@ unsafe fn to_buffer(
 }
 unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let l = current(s);
         let tick = (*l).changed;
         let old = (*s).current;
@@ -306,11 +305,11 @@ unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool
 }
 unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, new: bool) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
-        let old_switch = retired::p_swb;
-        let old_flags = retired::swb_flags;
-        let key = retired::KeyTyped;
+        let old_switch = *retired::p_swb_ptr();
+        let old_flags = *retired::swb_flags_ptr();
+        let key = *retired::key_typed_ptr();
         if s.is_null() {
             s = *owner.global;
             assert!(!s.is_null());
@@ -371,9 +370,9 @@ unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, n
             (*l).current = e;
             (*l).index = index;
         }
-        if retired::p_swb != old_switch && retired::p_swb == w.empty_option {
-            retired::p_swb = old_switch;
-            retired::swb_flags = old_flags;
+        if *retired::p_swb_ptr() != old_switch && *retired::p_swb_ptr() == w.empty_option {
+            *retired::p_swb_ptr() = old_switch;
+            *retired::swb_flags_ptr() = old_flags;
         }
         super::reovim_qf_decrement_busy(owner);
     }
@@ -386,7 +385,7 @@ unsafe fn first(s: *mut Stack, id: u32, force: i32) {
         if super::reovim_qf_restore(s, id) == 0
             || !window::reovim_check_can_set_curbuf_forceit(
                 force,
-                &raw const retired::reovim_window_host,
+                retired::window_host() as *const _,
             )
         {
             return;

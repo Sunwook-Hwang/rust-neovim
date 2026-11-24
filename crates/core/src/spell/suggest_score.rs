@@ -4,7 +4,7 @@ use super::characters;
 use super::dictionary;
 use super::models::Slang;
 use super::retired::{
-    UTF8PROC_CASEFOLD, p_arshape, p_tbidi, reovim_hash_host, spelltab, utf8proc_decompose_char,
+    UTF8PROC_CASEFOLD, hash_host, p_arshape_ptr, p_tbidi_ptr, spelltab, utf8proc_decompose_char,
     utf8proc_grapheme_break_stateful,
 };
 use super::suggest_list::Suggest;
@@ -53,7 +53,7 @@ pub(super) unsafe fn char_len(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
         )
     }
 }
@@ -118,13 +118,13 @@ pub(super) unsafe fn wordcount_adj(
     split: bool,
 ) -> i32 {
     unsafe {
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         let table = &(*slang).sl_wordcount;
         let wlen = CStr::from_ptr(word.cast()).count_bytes();
         let hash = crate::reovim_hash_hash(word);
         let hi =
             hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash, hashes);
-        if (*hi).key.is_null() || (*hi).key == reovim_hash_host.removed {
+        if (*hi).key.is_null() || (*hi).key == hash_host().removed {
             return score;
         }
         let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
@@ -215,7 +215,7 @@ pub(super) unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
 /// Whether `c1` and `c2` are in the same MAP class.
 pub(super) unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
     unsafe {
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         let class = |c: i32| {
             if c >= 256 {
                 let mut buf = [0u8; 7];
@@ -231,7 +231,7 @@ pub(super) unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool 
                     hash,
                     hashes,
                 );
-                if (*hi).key.is_null() || (*hi).key == reovim_hash_host.removed {
+                if (*hi).key.is_null() || (*hi).key == hash_host().removed {
                     0
                 } else {
                     let klen = CStr::from_ptr((*hi).key.cast()).count_bytes();

@@ -146,7 +146,7 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         } else {
             name
         };
-        let windows = &raw const retired::reovim_window_host;
+        let windows = retired::window_host() as *const _;
         let cache_ref = (&raw mut retired::qf_last_bufref).cast::<buffer::Reference>();
         let b;
         if !retired::qf_last_bufname.is_null()
@@ -163,17 +163,13 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
             } else {
                 duplicate(text)
             };
-            buffer::reovim_buffer_reference(
-                cache_ref.cast(),
-                b,
-                &raw const retired::reovim_storage_buffer_host,
-            );
+            buffer::reovim_buffer_reference(cache_ref.cast(), b, retired::storage_buffer_host());
         }
         if b.is_null() {
             return 0;
         }
         *b.add(BUFFER_ENTRY).cast::<i32>() = if (*list).kind == 0 { 1 } else { 2 };
-        *b.add(retired::reovim_window_host.buf_number).cast::<i32>()
+        *b.add(retired::window_host().buf_number).cast::<i32>()
     }
 }
 unsafe fn directory_prefix(code: i32, f: *mut Fields, list: *mut List) -> i32 {
@@ -377,7 +373,7 @@ unsafe fn add(
     valid: i8,
 ) -> i32 {
     unsafe {
-        let windows = &raw const retired::reovim_window_host;
+        let windows = retired::window_host() as *const _;
         let e = (retired::reovim_value_host.malloc)(core::mem::size_of::<Entry>()).cast::<Entry>();
         let b;
         if number != 0 {
@@ -398,7 +394,7 @@ unsafe fn add(
         (*e).filename = ptr::null_mut();
         if !b.is_null() {
             let bname = *b
-                .add(retired::reovim_window_host.buffer_full_name)
+                .add(retired::window_host().buffer_full_name)
                 .cast::<*mut u8>();
             if !bname.is_null()
                 && !full.is_null()

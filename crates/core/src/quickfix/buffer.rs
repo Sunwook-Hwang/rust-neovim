@@ -15,7 +15,7 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
 }
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
-    unsafe { field(b, retired::reovim_memline_host.lines_offset) }
+    unsafe { field(b, retired::memline_host().lines_offset) }
 }
 unsafe fn current_list(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }
@@ -29,7 +29,7 @@ unsafe fn set_title(l: *const List) {
 }
 unsafe fn goto(w: *mut c_void, n: i32) {
     unsafe {
-        let wh = &retired::reovim_window_host;
+        let wh = retired::window_host();
         let old = *wh.current_win;
         *wh.current_win = w;
         *wh.current_buf = *field(w, wh.win_buffer);
@@ -50,7 +50,7 @@ unsafe fn position(s: *mut Stack, old: i32) -> bool {
         let n = (*current_list(s)).index;
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
-            let wh = &retired::reovim_window_host;
+            let wh = retired::window_host();
             if n <= (*lines(*field(w, wh.win_buffer))).count && old != n {
                 *field::<i32>(w, WIN_REDRAW_TOP) = old.min(n);
                 *field::<i32>(w, WIN_REDRAW_BOT) = old.max(n);
@@ -63,7 +63,7 @@ unsafe fn position(s: *mut Stack, old: i32) -> bool {
 unsafe fn titles(s: *mut Stack) {
     unsafe {
         let l = current_list(s);
-        let wh = &retired::reovim_window_host;
+        let wh = retired::window_host();
         let saved = *wh.current_win;
         let mut tab = *wh.first_tab;
         while !tab.is_null() {
@@ -86,9 +86,9 @@ unsafe fn titles(s: *mut Stack) {
 }
 unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
     unsafe {
-        let wh = &retired::reovim_window_host;
-        let ml = &raw const retired::reovim_memline_host;
-        let key = retired::KeyTyped;
+        let wh = retired::window_host();
+        let ml = retired::memline_host() as *const _;
+        let key = *retired::key_typed_ptr();
         if old.is_null() {
             if b != *wh.current_buf {
                 retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
@@ -186,17 +186,17 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
             *field::<i32>(*wh.current_buf, BUF_RO_LOCKED) -= 1;
             retired::redraw_curbuf_later(40);
         }
-        retired::KeyTyped = key;
+        *retired::key_typed_ptr() = key;
     }
 }
 unsafe fn update(s: *mut Stack, old: *mut Entry) {
     unsafe {
-        let wh = &retired::reovim_window_host;
+        let wh = retired::window_host();
         let b = window_state::reovim_qf_find_buffer(s);
         if b.is_null() {
             return;
         }
-        let ml = &raw const retired::reovim_memline_host;
+        let ml = retired::memline_host() as *const _;
         let old_count = (*lines(b)).count;
         let old_end = crate::storage::memline::reovim_ml_get_length(b, old_count, ml);
         let old_bytes = retired::get_region_bytecount(b, 1, old_count, 0, old_end);

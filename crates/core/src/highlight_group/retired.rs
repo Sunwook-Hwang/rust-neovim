@@ -22,16 +22,21 @@ use super::{
     reovim_syn_ns_id2attr,
 };
 use crate::{
-    allocation::{AllocationHost, Arena},
-    decoration::{ApiDict, ApiError, ApiString, ProviderHost},
+    allocation::Arena,
+    api::incoming::{reovim_api_direct_arena_dict, reovim_api_indirect_reovim_highlight_id_error},
+    autocmd::apply_autocmds,
+    decoration::{ApiDict, ApiError, ApiString},
+    decoration_provider::{REOVIM_DECOR_PROVIDER_HOST, reovim_message_core_host},
+    foundations::memory_retired::reovim_allocation_host,
     garray::{ArrayHost, GArray},
     highlight::{HlAttrs, core::Host as HighlightCoreHost},
     maps::{Map, MapHash, Set},
-    message::Host as MessageCoreHost,
-    ui::Arena as UiArena,
+    runtime::retired::{c_source_runtime_vim_lua, exestack},
+    startup::globals_retired,
+    ui::{Arena as UiArena, retired::ui_call_hl_group_set},
     value::{
         expression::evaluator::{message::MessageHost, parser::ScriptContext},
-        window::WindowHost,
+        window::eval_retired::REOVIM_WINDOW_HOST,
     },
 };
 use core::{
@@ -40,64 +45,17 @@ use core::{
     ptr,
 };
 
+pub(super) use crate::os_time::entry_os_delay as os_delay;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_message_host: MessageHost;
     static reovim_array_host: ArrayHost;
     static reovim_highlight_core_host: HighlightCoreHost;
-    static reovim_window_host: WindowHost;
-    static reovim_decor_provider_host: ProviderHost;
-    static reovim_message_core_host: MessageCoreHost;
-    static reovim_allocation_host: AllocationHost;
-
-    static mut normal_fg: i32;
-    static mut normal_bg: i32;
-    static mut normal_sp: i32;
-    static mut cterm_normal_fg_color: i32;
-    static mut cterm_normal_bg_color: i32;
-    static include_none: i32;
-    static include_default: i32;
-    static include_link: i32;
-    static t_colors: i32;
-    static highlight_attr: i32;
-    static current_sctx: ScriptContext;
-    static updating_screen: bool;
-    static mut need_highlight_changed: bool;
-    static p_bg: *mut u8;
-    static hlf_names: *const u8;
-    static mut highlight_attr_last: i32;
-    static mut highlight_user: i32;
-    static mut highlight_stlnc: i32;
-    static mut clear_cmdline: bool;
-    static mut msg_grid: u8;
-    static got_int: bool;
-    static p_verbose: i64;
-    static mut msg_col: i32;
-    static msg_silent: i32;
-    static Columns: i32;
-    static starting: i32;
-    static exestack: GArray;
-
-    static e_highlight_group_name_invalid_char: u8;
-    static e_highlight_group_name_too_long: u8;
-    static e_invarg2: u8;
-
     fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     fn strncasecmp(left: *const u8, right: *const u8, count: usize) -> i32;
     fn atoi(arg: *const u8) -> i32;
     fn strtol(arg: *const u8, endptr: *mut *mut u8, base: i32) -> c_long;
-    fn apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-    fn source_runtime_vim_lua(pat: *mut u8, flags: i32) -> i32;
-    fn ui_call_hl_group_set(name: ApiString, hl_id: i32);
-    fn reovim_api_direct_arena_dict(arena: *mut UiArena, size: usize) -> ApiDict;
-    fn reovim_api_indirect_reovim_highlight_id_error(err: *mut ApiError);
-    pub(super) fn os_delay(ms: u64, ignoreinput: bool);
 }
 
 // Verified offsets and constants (from C build headers).
@@ -3706,9 +3664,9 @@ static highlight_init_dark: [SyncConstPtr; 71] = [
 
 static reovim_highlight_error_texts: [SyncConstPtr; 4] = [
     SyncConstPtr(s(c"E669: Unprintable character in group name")),
-    SyncConstPtr(&raw const e_highlight_group_name_invalid_char),
+    SyncConstPtr((&raw const globals_retired::e_highlight_group_name_invalid_char).cast()),
     SyncConstPtr(s(c"E849: Too many highlight and syntax groups")),
-    SyncConstPtr(&raw const e_highlight_group_name_too_long),
+    SyncConstPtr((&raw const globals_retired::e_highlight_group_name_too_long).cast()),
 ];
 
 static reovim_highlight_command_error_texts: [SyncConstPtr; 14] = [
@@ -3719,7 +3677,7 @@ static reovim_highlight_command_error_texts: [SyncConstPtr; 14] = [
     SyncConstPtr(s(c"E415: Unexpected equal sign: %s")),
     SyncConstPtr(s(c"E423: Illegal argument")),
     SyncConstPtr(s(c"E416: Missing equal sign: %s")),
-    SyncConstPtr(&raw const e_invarg2),
+    SyncConstPtr((&raw const globals_retired::e_invarg2).cast()),
     SyncConstPtr(s(c"E417: Missing argument: %s")),
     SyncConstPtr(s(c"E418: Illegal value: %s")),
     SyncConstPtr(s(c"E419: FG color unknown")),
@@ -3810,9 +3768,10 @@ unsafe extern "C" fn reovim_highlight_format_number(buffer: *mut u8, color: i32)
 
 unsafe extern "C" fn reovim_highlight_source_line() -> i32 {
     unsafe {
-        exestack
+        let es = &raw const exestack;
+        (*es)
             .data
-            .add((exestack.len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
+            .add(((*es).len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
             .cast::<i32>()
             .read()
     }
@@ -3820,9 +3779,10 @@ unsafe extern "C" fn reovim_highlight_source_line() -> i32 {
 
 unsafe extern "C" fn reovim_highlight_sourcing_named() -> bool {
     unsafe {
-        !exestack
+        let es = &raw const exestack;
+        !(*es)
             .data
-            .add((exestack.len as usize - 1) * ESTACK_SIZE + ESTACK_NAME)
+            .add(((*es).len as usize - 1) * ESTACK_SIZE + ESTACK_NAME)
             .cast::<*const u8>()
             .read()
             .is_null()
@@ -3842,8 +3802,8 @@ unsafe extern "C" fn reovim_highlight_colors_autocmd(
             } else {
                 EVENT_COLORSCHEME
             },
-            name,
-            file,
+            name.cast_const(),
+            file.cast_const(),
             false,
             buffer,
         )
@@ -3851,7 +3811,7 @@ unsafe extern "C" fn reovim_highlight_colors_autocmd(
 }
 
 unsafe extern "C" fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
-    unsafe { source_runtime_vim_lua(pattern, DIP_START + DIP_OPT) }
+    unsafe { c_source_runtime_vim_lua(pattern.cast(), DIP_START + DIP_OPT) }
 }
 
 unsafe extern "C" fn reovim_highlight_parse_long(arg: *const u8) -> c_long {
@@ -3859,7 +3819,7 @@ unsafe extern "C" fn reovim_highlight_parse_long(arg: *const u8) -> c_long {
 }
 
 unsafe extern "C" fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
-    unsafe { ui_call_hl_group_set(name, attribute) };
+    unsafe { ui_call_hl_group_set(name, i64::from(attribute)) };
 }
 
 // SAFETY: both host tables are immutable and their pointers name process-lifetime objects.
@@ -3869,20 +3829,20 @@ unsafe impl Sync for BoundaryHost {}
 #[unsafe(no_mangle)]
 pub static reovim_highlight_group_host: GroupHost = GroupHost {
     groups: &raw mut highlight_ga,
-    normal_fg: (&raw mut normal_fg).cast_const(),
-    normal_bg: (&raw mut normal_bg).cast_const(),
+    normal_fg: (&raw mut globals_retired::normal_fg).cast_const().cast(),
+    normal_bg: (&raw mut globals_retired::normal_bg).cast_const().cast(),
     colors: (&raw mut color_name_table).cast::<ColorName>().cast_const(),
     colors_count: 708,
-    include_none: &raw const include_none,
-    include_default: &raw const include_default,
-    include_link: &raw const include_link,
+    include_none: (&raw const globals_retired::include_none).cast(),
+    include_default: (&raw const globals_retired::include_default).cast(),
+    include_link: (&raw const globals_retired::include_link).cast(),
     compare: strcasecmp,
-    normal_sp: &raw mut normal_sp,
-    normal_cterm_bg: &raw mut cterm_normal_bg_color,
-    need_changed: &raw mut need_highlight_changed,
-    background: &raw const p_bg,
-    user_attributes: &raw mut highlight_user,
-    inactive_attributes: &raw mut highlight_stlnc,
+    normal_sp: (&raw mut globals_retired::normal_sp).cast(),
+    normal_cterm_bg: (&raw mut globals_retired::cterm_normal_bg_color).cast(),
+    need_changed: (&raw mut globals_retired::need_highlight_changed).cast(),
+    background: (&raw const globals_retired::p_bg).cast(),
+    user_attributes: (&raw mut globals_retired::highlight_user).cast(),
+    inactive_attributes: (&raw mut globals_retired::highlight_stlnc).cast(),
     core: &raw const reovim_highlight_core_host,
     messages: &raw const reovim_message_core_host,
 };
@@ -3914,7 +3874,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn terminal_colors(&self) -> *const i32 {
-        &raw const t_colors
+        (&raw const globals_retired::t_colors).cast()
     }
     #[inline(always)]
     pub(crate) fn numbers_8(&self) -> *const i32 {
@@ -3942,7 +3902,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn highlight_attrs(&self) -> *const i32 {
-        &raw const highlight_attr
+        (&raw const globals_retired::highlight_attr).cast()
     }
     #[inline(always)]
     pub(crate) fn dict_fields(&self) -> [usize; 8] {
@@ -3958,7 +3918,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn script_context(&self) -> *const ScriptContext {
-        &raw const current_sctx
+        (&raw const globals_retired::current_sctx).cast()
     }
     #[inline(always)]
     pub(crate) fn script_line(&self) -> usize {
@@ -3970,23 +3930,23 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn normal_fg_mut(&self) -> *mut i32 {
-        &raw mut normal_fg
+        (&raw mut globals_retired::normal_fg).cast()
     }
     #[inline(always)]
     pub(crate) fn normal_bg_mut(&self) -> *mut i32 {
-        &raw mut normal_bg
+        (&raw mut globals_retired::normal_bg).cast()
     }
     #[inline(always)]
     pub(crate) fn normal_cterm_fg(&self) -> *mut i32 {
-        &raw mut cterm_normal_fg_color
+        (&raw mut globals_retired::cterm_normal_fg_color).cast()
     }
     #[inline(always)]
     pub(crate) fn updating_screen(&self) -> *const bool {
-        &raw const updating_screen
+        (&raw const globals_retired::updating_screen).cast()
     }
     #[inline(always)]
     pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        &raw const reovim_window_host
+        &raw const REOVIM_WINDOW_HOST.0
     }
     #[inline(always)]
     pub(crate) fn buffer_name(&self) -> usize {
@@ -4028,11 +3988,11 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn builtin_names(&self) -> *const *const u8 {
-        &raw const hlf_names
+        (&raw const globals_retired::hlf_names).cast()
     }
     #[inline(always)]
     pub(crate) fn previous_attributes(&self) -> *mut i32 {
-        &raw mut highlight_attr_last
+        (&raw mut globals_retired::highlight_attr_last).cast()
     }
     #[inline(always)]
     pub(crate) fn builtin_count(&self) -> i32 {
@@ -4056,11 +4016,14 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn clear_commandline(&self) -> *mut bool {
-        &raw mut clear_cmdline
+        (&raw mut globals_retired::clear_cmdline).cast()
     }
     #[inline(always)]
     pub(crate) fn message_blending(&self) -> *mut bool {
-        (&raw mut msg_grid).wrapping_add(MSG_GRID_BLENDING).cast()
+        (&raw mut globals_retired::msg_grid)
+            .cast::<u8>()
+            .wrapping_add(MSG_GRID_BLENDING)
+            .cast()
     }
     #[inline(always)]
     pub(crate) unsafe fn group_event(&self, a0: crate::decoration::ApiString, a1: i32) {
@@ -4068,7 +4031,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn providers(&self) -> *const crate::decoration::ProviderHost {
-        &raw const reovim_decor_provider_host
+        &raw const REOVIM_DECOR_PROVIDER_HOST.0
     }
     #[inline(always)]
     pub(crate) fn completion_context(&self) -> usize {
@@ -4092,23 +4055,23 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn interrupted(&self) -> *const bool {
-        &raw const got_int
+        (&raw const globals_retired::got_int).cast()
     }
     #[inline(always)]
     pub(crate) fn verbose(&self) -> *const i64 {
-        &raw const p_verbose
+        (&raw const globals_retired::p_verbose).cast()
     }
     #[inline(always)]
     pub(crate) fn message_column(&self) -> *mut i32 {
-        &raw mut msg_col
+        (&raw mut globals_retired::msg_col).cast()
     }
     #[inline(always)]
     pub(crate) fn message_silent(&self) -> *const i32 {
-        &raw const msg_silent
+        (&raw const globals_retired::msg_silent).cast()
     }
     #[inline(always)]
     pub(crate) fn columns(&self) -> *const i32 {
-        &raw const Columns
+        (&raw const globals_retired::Columns).cast()
     }
     #[inline(always)]
     pub(crate) fn attribute_flags(&self) -> *const i32 {
@@ -4144,7 +4107,7 @@ impl GroupHost {
         a0: *mut crate::ui::Arena,
         a1: usize,
     ) -> crate::decoration::ApiDict {
-        unsafe { reovim_api_direct_arena_dict(a0, a1) }
+        unsafe { reovim_api_direct_arena_dict(a0.cast(), a1) }
     }
     #[inline(always)]
     pub(crate) unsafe fn id_error(&self, a0: *mut crate::decoration::ApiError) {
@@ -4180,7 +4143,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn starting(&self) -> *const i32 {
-        &raw const starting
+        (&raw const globals_retired::starting).cast()
     }
     #[inline(always)]
     pub(crate) fn name_arena(&self) -> *mut crate::allocation::Arena {
@@ -4190,7 +4153,7 @@ impl GroupHost {
     pub(crate) fn source_messages(
         &self,
     ) -> *const crate::value::expression::evaluator::message::MessageHost {
-        &raw const reovim_message_host
+        (&raw const reovim_message_host).cast()
     }
     #[inline(always)]
     pub(crate) fn error_texts(&self) -> *const *const u8 {

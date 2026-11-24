@@ -5,7 +5,7 @@ use super::characters::{OFF_B_LANGP, OFF_B_P_SPL};
 use super::dictionary::OFF_BUF_LANGP;
 use super::language::OFF_B_P_SPF;
 use super::retired::{
-    SPELL_ADD_BAD, SPELL_ADD_RARE, curbuf, curwin, int_wordlist, reovim_option_host,
+    SPELL_ADD_BAD, SPELL_ADD_RARE, curbuf_ptr, curwin_ptr, int_wordlist, option_host,
     reovim_screen_host, reovim_spell_wordlist_changed, reovim_spell_wordlist_find_buffer,
     reovim_spell_wordlist_message, reovim_spell_wordlist_reload, reovim_spell_wordlist_set,
 };
@@ -39,9 +39,9 @@ unsafe extern "C" {
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile() {
     unsafe {
-        let win_syn = super::characters::syntax(curwin);
+        let win_syn = super::characters::syntax(*curwin_ptr());
         let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
-        let buffer_lang = *curbuf
+        let buffer_lang = *(*curbuf_ptr())
             .cast::<u8>()
             .add(buf_syn_offset + OFF_B_P_SPL)
             .cast::<*mut u8>();
@@ -130,7 +130,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
             return;
         }
         let get_spellfile = || -> *mut u8 {
-            let syn = super::characters::syntax(curwin);
+            let syn = super::characters::syntax(*curwin_ptr());
             *syn.cast::<u8>().add(OFF_B_P_SPF).cast::<*mut u8>()
         };
         let mut buffer: *mut c_void = ptr::null_mut();
@@ -164,7 +164,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
                     fnamebuf.as_mut_ptr(),
                     MAXPATHL,
                     c",".as_ptr().cast_mut().cast(),
-                    &raw const reovim_option_host,
+                    option_host() as *const _,
                 );
                 if i == idx {
                     break;

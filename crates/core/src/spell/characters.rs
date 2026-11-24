@@ -1,7 +1,7 @@
 //! Word characters, capitalization and spelling copies retain dictionary case tables.
 use super::retired::{
-    UTF8PROC_CASEFOLD, curbuf, curwin, did_set_spelltab, p_arshape, p_enc, p_tbidi,
-    reovim_mbyte_host, reovim_option_host, reovim_text_host, reovim_unicode_property, spelltab,
+    UTF8PROC_CASEFOLD, curbuf_ptr, curwin_ptr, did_set_spelltab, option_host, p_arshape_ptr,
+    p_enc_ptr, p_tbidi_ptr, reovim_mbyte_host, reovim_text_host, reovim_unicode_property, spelltab,
     utf8proc_decompose_char, utf8proc_grapheme_break_stateful,
 };
 use crate::{garray::GArray, grapheme, options, text, text_unicode, unicode, utf8, value::mbyte};
@@ -36,7 +36,7 @@ pub(super) unsafe fn advance(p: *const u8) -> *const u8 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
         ) as usize)
     }
 }
@@ -88,7 +88,13 @@ unsafe fn word_class(class: i32, w: *const c_void) -> bool {
     }
 }
 pub(super) unsafe fn class(c: i32) -> i32 {
-    unsafe { unicode::reovim_utf_class(c, field(curbuf, OFF_B_CHARTAB), reovim_unicode_property) }
+    unsafe {
+        unicode::reovim_utf_class(
+            c,
+            field(*curbuf_ptr(), OFF_B_CHARTAB),
+            reovim_unicode_property,
+        )
+    }
 }
 unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
     unsafe {
@@ -106,7 +112,7 @@ unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
                 usize::MAX,
                 decoded,
                 utf8proc_grapheme_break_stateful,
-                p_arshape != 0 && p_tbidi == 0,
+                *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
             )
         };
         let mut next = p;
@@ -250,7 +256,7 @@ unsafe fn cat_line(buf: *mut u8, line: *mut u8, max: i32) {
 }
 pub(super) unsafe fn encoding() -> *mut u8 {
     unsafe {
-        let p = p_enc;
+        let p = *p_enc_ptr();
         if text::length(p) < 60 && core::ffi::CStr::from_ptr(p.cast()).to_bytes() != b"iso-8859-15"
         {
             p
@@ -348,7 +354,7 @@ unsafe fn casefold(w: *const c_void, str: *const u8, len: i32, buf: *mut u8, cap
 unsafe fn caps(word: *const u8, end: *const u8) -> i32 {
     unsafe {
         let mut p = word;
-        while !is_word_without_mid(p, curwin) {
+        while !is_word_without_mid(p, *curwin_ptr()) {
             if if end.is_null() { *p == 0 } else { p >= end } {
                 return 0;
             }
@@ -360,7 +366,7 @@ unsafe fn caps(word: *const u8, end: *const u8) -> i32 {
         let mut all = first;
         let mut second = false;
         while if end.is_null() { *p != 0 } else { p < end } {
-            if is_word_without_mid(p, curwin) {
+            if is_word_without_mid(p, *curwin_ptr()) {
                 if !upper(utf8::reovim_utf_ptr2char(p)) {
                     if second && all {
                         return 0x80;
@@ -479,11 +485,7 @@ unsafe fn word_end(start: *mut u8, w: *mut c_void) -> *mut u8 {
 }
 unsafe fn valid_language(value: *const u8) -> bool {
     unsafe {
-        options::reovim_valid_name(
-            value,
-            c".-_,@".as_ptr().cast(),
-            &raw const reovim_option_host,
-        )
+        options::reovim_valid_name(value, c".-_,@".as_ptr().cast(), option_host() as *const _)
     }
 }
 unsafe fn valid_file(value: *const u8) -> bool {
@@ -496,7 +498,7 @@ unsafe fn valid_file(value: *const u8) -> bool {
                 name.as_mut_ptr(),
                 4096,
                 c",".as_ptr().cast_mut().cast(),
-                &raw const reovim_option_host,
+                option_host() as *const _,
             );
             if !(4..4092).contains(&n) || &name[n - 4..n] != b".add" {
                 return false;

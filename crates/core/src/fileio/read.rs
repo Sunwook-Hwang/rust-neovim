@@ -6,6 +6,7 @@ use super::{
     read_support::ReadHost,
     retired::{self, read_host},
 };
+pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
     command::ranges::Exarg,
@@ -16,9 +17,12 @@ use crate::{
     message::{reovim_emsg, reovim_msg_end},
     options::{field, reovim_shortmess},
     storage::{
-        change::{ChangeHost, reovim_change_save_format},
+        change::reovim_change_save_format,
         memfile::MemFile,
-        memline::lifecycle::{LifecycleHost, reovim_storage_check_swap},
+        memline::{
+            lifecycle::{LifecycleHost, reovim_storage_check_swap},
+            native::REOVIM_STORAGE_LIFECYCLE_HOST,
+        },
     },
     text::length,
     value::{
@@ -31,14 +35,12 @@ use core::{
     ptr,
 };
 unsafe extern "C" {
-    pub(super) static reovim_storage_change_host: ChangeHost;
-    static reovim_storage_lifecycle_host: LifecycleHost;
     #[cfg_attr(windows, link_name = "_close")]
     pub(super) fn close(fd: i32) -> i32;
 }
 
 pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
-    &raw const reovim_storage_lifecycle_host
+    &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0
 }
 
 pub(crate) unsafe fn temp_host() -> *const crate::filesystem::tempdir::TempHost {
@@ -188,7 +190,7 @@ impl Reader {
                 }
             }
             *m.scroll = i32::from(
-                !((reovim_shortmess(b'o'.into(), o) && retired::msg_listdo_overwrite == 0
+                !((reovim_shortmess(b'o'.into(), o) && retired::msg_listdo_overwrite() == 0
                     || *field::<bool>(*w.current_buf, w.buffer_help))
                     && *m.verbose_level == 0),
             );
@@ -283,7 +285,7 @@ impl Reader {
                 }
                 *field::<i32>(b, w.buffer_flags) |= w.buffer_new_flag;
                 if !reovim_bt_dontwrite(b, w) {
-                    reovim_storage_check_swap(true, &raw const reovim_storage_lifecycle_host);
+                    reovim_storage_check_swap(true, &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0);
                     if names.changed(w) {
                         super::retired::read_changed_error();
                         return Err(0);
@@ -328,7 +330,7 @@ impl Reader {
             if !reovim_bt_dontwrite(b, w) {
                 reovim_storage_check_swap(
                     self.i.newfile(),
-                    &raw const reovim_storage_lifecycle_host,
+                    &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
                 );
                 if !self.i.stdin() && names.changed(w) {
                     super::retired::read_changed_error();
@@ -415,7 +417,7 @@ impl Reader {
                 }
             }
             self.was_empty = *field::<i32>(*w.current_buf, w.buffer_mlflags) & w.empty_ml_flag != 0;
-            if !retired::recoverymode
+            if !retired::recoverymode()
                 && !self.i.filter()
                 && self.i.flags & 0x10 == 0
                 && !self.silent
@@ -448,7 +450,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
             skip,
             count,
             flags,
-            fd: retired::stdin_fd.max(0),
+            fd: retired::stdin_fd().max(0),
             lines_before: 0,
             formats: Formats {
                 unix: 0,

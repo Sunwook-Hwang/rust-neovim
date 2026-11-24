@@ -4,7 +4,7 @@ use super::characters::{self, OFF_B_P_SPL, OFF_W_P_SPELL};
 use super::language;
 use super::navigation;
 use super::retired::{
-    curwin, reovim_mbyte_host, reovim_normal_mode_host, reovim_option_host, reovim_os_input_host,
+    curwin_ptr, option_host, reovim_mbyte_host, reovim_normal_mode_host, reovim_os_input_host,
     reovim_spell_navigation_host, reovim_spell_sugcommand_message, reovim_storage_change_host,
     reovim_storage_undo_host, repl_from, repl_to, spell_suggest_timeout, sps_flags, sps_limit,
 };
@@ -54,9 +54,9 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
         let prompt_host = &*msg.prompt_input;
         let flags = sps_flags;
         // When 'rightleft' is set the list is drawn right-left.
-        let rl = *curwin
+        let rl = *(*curwin_ptr())
             .cast::<u8>()
-            .add(reovim_option_host.rightleft_window)
+            .add(option_host().rightleft_window)
             .cast::<i32>()
             != 0;
         *msg.command_rightleft.cast_mut() = rl;
@@ -152,8 +152,13 @@ unsafe fn suggest(count: i32) {
     unsafe {
         let normal = &reovim_normal_mode_host;
         let msg = &*normal.messages;
-        let cursor = || curwin.cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
-        let spell_slot = || curwin.cast::<u8>().add(OFF_W_P_SPELL).cast::<i32>();
+        let cursor = || (*curwin_ptr()).cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
+        let spell_slot = || {
+            (*curwin_ptr())
+                .cast::<u8>()
+                .add(OFF_W_P_SPELL)
+                .cast::<i32>()
+        };
         let prev_cursor = *cursor();
         let mut badlen = 0;
         let msg_scroll_save = *msg.scroll;
@@ -161,10 +166,10 @@ unsafe fn suggest(count: i32) {
 
         'skip: {
             if wo_spell_save == 0 {
-                language::reovim_spell_language_parse_direct(curwin);
+                language::reovim_spell_language_parse_direct(*curwin_ptr());
                 *spell_slot() = 1;
             }
-            let spl = *characters::syntax(curwin)
+            let spl = *characters::syntax(*curwin_ptr())
                 .cast::<u8>()
                 .add(OFF_B_P_SPL)
                 .cast::<*const u8>();
@@ -192,7 +197,7 @@ unsafe fn suggest(count: i32) {
                 // make sure we don't include the NUL at the end of the line
                 badlen = badlen.min((normal.cursor_line_len)() - (*cursor()).col);
             } else if navigation::reovim_spell_navigation_move(
-                curwin,
+                *curwin_ptr(),
                 FORWARD,
                 SMT_ALL,
                 true,
@@ -207,7 +212,7 @@ unsafe fn suggest(count: i32) {
                 let curline = (normal.cursor_line_ptr)().cast::<u8>();
                 let mut p = curline.add((*cursor()).col as usize);
                 // Backup to before start of word.
-                while p > curline && characters::reovim_spell_isword_nmw(p, curwin) {
+                while p > curline && characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
                     p = p.sub(
                         mbyte::reovim_utf_head_off(curline, p.sub(1), &raw const reovim_mbyte_host)
                             as usize
@@ -215,10 +220,10 @@ unsafe fn suggest(count: i32) {
                     );
                 }
                 // Forward to start of word.
-                while *p != 0 && !characters::reovim_spell_isword_nmw(p, curwin) {
+                while *p != 0 && !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
                     p = p.add(suggest_score::char_len(p) as usize);
                 }
-                if !characters::reovim_spell_isword_nmw(p, curwin) {
+                if !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
                     // No word found.
                     (normal.beep_flush)();
                     break 'skip;
@@ -228,7 +233,7 @@ unsafe fn suggest(count: i32) {
 
             // Get the word and its length. Figure out if the word should be capitalised.
             let need_cap = navigation::reovim_spell_navigation_cap(
-                curwin,
+                *curwin_ptr(),
                 (*cursor()).lnum,
                 (*cursor()).col,
                 &raw const reovim_spell_navigation_host,

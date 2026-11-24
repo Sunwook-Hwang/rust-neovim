@@ -264,7 +264,7 @@ unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
                 while *(*p).head.offset((*p).head_len as isize) != 0 {
                     // Keep the original repeated magic query: it is a Native option accessor.
                     let magic =
-                        crate::options::reovim_magic_isset(&raw const retired::reovim_option_host);
+                        crate::options::reovim_magic_isset(retired::option_host() as *const _);
                     let byte = *(*p).head.offset((*p).head_len as isize);
                     if matches!(byte, b'\\' | b'$')
                         || magic && matches!(byte, b'.' | b'[' | b'~' | b'*')
@@ -274,15 +274,15 @@ unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
                     (*p).head_len += 1;
                 }
             }
-            if retired::p_tl != 0 && i64::from((*p).head_len) > retired::p_tl {
-                (*p).head_len = retired::p_tl as i32;
+            if *retired::p_tl_ptr() != 0 && i64::from((*p).head_len) > *retired::p_tl_ptr() {
+                (*p).head_len = *retired::p_tl_ptr() as i32;
             }
         }
         (*p).matched.prog = if has_regex {
             crate::regex::reovim_vim_regcomp(
                 (*p).pattern,
                 i32::from(crate::options::reovim_magic_isset(
-                    &raw const retired::reovim_option_host,
+                    retired::option_host() as *const _
                 )),
                 &raw const retired::reovim_regex_host,
             )

@@ -4,7 +4,7 @@ use super::characters::{self, OFF_B_LANGP};
 use super::lookup;
 use super::models::{Language, Slang};
 use super::phonetic;
-use super::retired::{HLF_COUNT, curwin, reovim_hash_host, reovim_mbyte_host, reovim_value_host};
+use super::retired::{HLF_COUNT, curwin_ptr, hash_host, reovim_mbyte_host, reovim_value_host};
 use super::suggest_score;
 use super::suggest_walk::TryState;
 use crate::allocation;
@@ -62,7 +62,7 @@ const _: () = assert!(
 #[inline]
 pub(super) unsafe fn win_langs() -> *mut GArray {
     unsafe {
-        characters::syntax(curwin)
+        characters::syntax(*curwin_ptr())
             .cast::<u8>()
             .add(OFF_B_LANGP)
             .cast::<GArray>()
@@ -129,7 +129,7 @@ unsafe fn sal_score(
         } else {
             // soundfold the bad word with more characters following
             characters::reovim_spell_casefold(
-                curwin,
+                *curwin_ptr(),
                 badptr,
                 (*stp).orglen,
                 fword.as_mut_ptr(),
@@ -402,7 +402,7 @@ pub(super) unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
             );
             let mut attr = HLF_COUNT;
             lookup::reovim_spell_lookup_check(
-                curwin,
+                *curwin_ptr(),
                 longword.as_mut_ptr(),
                 &mut attr,
                 ptr::null_mut(),
@@ -423,7 +423,7 @@ pub(super) unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
 /// Add a word to the table of banned words.
 pub(super) unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
     unsafe {
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         let hash = crate::reovim_hash_hash(word);
         let word_len = strlen(word);
         let table = ptr::addr_of_mut!((*su).banned);
@@ -435,7 +435,7 @@ pub(super) unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
             hash,
             hashes,
         );
-        if !(*hi).key.is_null() && (*hi).key != reovim_hash_host.removed {
+        if !(*hi).key.is_null() && (*hi).key != hash_host().removed {
             // already present
             return;
         }
@@ -456,11 +456,7 @@ pub(super) unsafe fn find_cleanup(su: *mut SugInfo) {
             garray::reovim_ga_clear(array, gap);
         }
         // Free the banned words.
-        hashtab::reovim_hash_clear_all(
-            ptr::addr_of_mut!((*su).banned),
-            0,
-            &raw const reovim_hash_host,
-        );
+        hashtab::reovim_hash_clear_all(ptr::addr_of_mut!((*su).banned), 0, hash_host() as *const _);
     }
 }
 /// For the 'spellsuggest' "double" method: add sound-alike scores for the suggestions

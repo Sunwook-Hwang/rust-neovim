@@ -78,8 +78,8 @@ pub(super) unsafe fn expand(
             }
         }
         let result;
-        if (super::retired::p_tr != 0
-            || *super::retired::curbuf
+        if (*super::retired::p_tr_ptr() != 0
+            || *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_HELP)
                 .cast::<bool>())

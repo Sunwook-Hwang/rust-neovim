@@ -3,8 +3,8 @@
 use super::affix::strlen;
 use super::models::Slang;
 use super::retired::{
-    first_lang, got_int, p_verbose, reovim_spell_sugfile_line, reovim_spell_sugfile_line_count,
-    reovim_spell_sugfile_show, verbose_enter, verbose_leave,
+    first_lang, got_int_ptr, p_verbose_ptr, reovim_spell_sugfile_line,
+    reovim_spell_sugfile_line_count, reovim_spell_sugfile_show, verbose_enter, verbose_leave,
 };
 use super::sugtable::{self, OFF_SI_SPELLBUF};
 use super::wordtree::{
@@ -30,7 +30,7 @@ unsafe extern "C" {
 pub(super) unsafe fn say(spin: *const c_void, text: *const u8) {
     unsafe {
         let verbose = *at::<i32>(spin.cast_mut(), OFF_SI_VERBOSE) != 0;
-        if verbose || p_verbose > 2 {
+        if verbose || *p_verbose_ptr() > 2 {
             if !verbose {
                 verbose_enter();
             }
@@ -65,7 +65,7 @@ unsafe fn fill_tree(spin: *mut c_void, slang: *mut Slang) -> i32 {
         }
         curi[0] = 1;
         let mut depth = 0isize;
-        while depth >= 0 && !got_int {
+        while depth >= 0 && !*got_int_ptr() {
             let d = depth as usize;
             if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
                 // Done all bytes at this node, go up one level.

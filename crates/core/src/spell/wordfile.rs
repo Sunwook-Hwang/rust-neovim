@@ -5,7 +5,7 @@ use super::affix::{
     OFF_SI_ASCII, OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
 };
 use super::retired::{
-    got_int, hash_removed, p_enc, p_verbose, reovim_allocation_host, reovim_hash_host,
+    got_int_ptr, hash_host, hash_removed, p_enc_ptr, p_verbose_ptr, reovim_allocation_host,
     reovim_mbyte_host, reovim_regex_boundary_host, reovim_spell_affix_conv_active,
     reovim_spell_affix_conv_fail, reovim_spell_affix_conv_setup_failed, reovim_spell_affix_convert,
     reovim_spell_wordfile_ignored, reovim_spell_wordfile_progress,
@@ -147,7 +147,7 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count
                     c"Conversion in %s not supported: from %s to %s"
                         .as_ptr()
                         .cast(),
-                    &[s(fname), s(text), s(p_enc)],
+                    &[s(fname), s(text), s(*p_enc_ptr())],
                 );
             }
             M_REGIONS_DUPLICATE => {
@@ -602,7 +602,8 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
         }
 
         // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-        while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !got_int {
+        while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr()
+        {
             crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if line[0] == b'#' || line[0] == b'/' {
@@ -675,9 +676,9 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
                 &raw const hash_removed,
             );
             if affix::empty(hi) {
-                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash, &raw const reovim_hash_host);
+                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash, hash_host() as *const _);
             } else {
-                if p_verbose > 0 {
+                if *p_verbose_ptr() > 0 {
                     message(M_DUPLICATE, fname, lnum, dw, 0);
                 } else if duplicate == 0 {
                     message(M_FIRST_DUPLICATE, fname, lnum, dw, 0);
@@ -750,7 +751,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
         if ascii && non_ascii > 0 {
             message(M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
         }
-        hashtab::reovim_hash_clear(ht, &raw const reovim_hash_host);
+        hashtab::reovim_hash_clear(ht, hash_host() as *const _);
         super::file_read::close_file(fd);
         retval
     }
@@ -781,7 +782,9 @@ pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
         }
         reovim_spell_wordfile_reading_words(spin, fname);
 
-        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !got_int {
+        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
+            && !*got_int_ptr()
+        {
             crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if rline[0] == b'#' {

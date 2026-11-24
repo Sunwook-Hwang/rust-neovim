@@ -40,8 +40,8 @@ pub(crate) unsafe fn reovim_tag_jump(
 ) -> i32 {
     unsafe {
         let m = &raw const super::retired::reovim_message_core_host;
-        let w = &super::retired::reovim_window_host;
-        let wp = &raw const super::retired::reovim_window_host;
+        let w = super::retired::window_host();
+        let wp = super::retired::window_host() as *const _;
         if *w.postponed_split == 0
             && !crate::value::window::reovim_check_can_set_curbuf_forceit(force, wp)
         {
@@ -134,7 +134,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
                 if crate::value::window::reovim_win_split(
                     (*w.postponed_split).max(0),
-                    super::retired::postponed_split_flags,
+                    *super::retired::postponed_split_flags_ptr(),
                     wp,
                 ) == 0
                 {
@@ -145,7 +145,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 *slot::<bool>(*w.current_win, w.win_cursorbind) = false;
             }
             if keep_help {
-                super::retired::keep_help_flag = if preview != 0 {
+                *super::retired::keep_help_flag_ptr() = if preview != 0 {
                     crate::value::window::eval_retired::reovim_window_help_buffer(*slot::<
                         *mut c_void,
                     >(
@@ -167,12 +167,12 @@ pub(crate) unsafe fn reovim_tag_jump(
                     &raw const super::retired::reovim_write_host,
                 );
             }
-            super::retired::keep_help_flag = false;
+            *super::retired::keep_help_flag_ptr() = false;
             if getfile <= 0 {
                 *slot::<bool>(*w.current_win, w.win_set_curswant) = true;
                 *w.postponed_split = 0;
-                let old_magic = super::retired::magic_overruled;
-                super::retired::magic_overruled = MAGIC_OFF;
+                let old_magic = *super::retired::magic_overruled_ptr();
+                *super::retired::magic_overruled_ptr() = MAGIC_OFF;
                 let old_highlight = *s.no_highlight;
                 let flags =
                     if crate::text_unicode::entry_vim_strchr(*s.cpo, i32::from(b't')).is_null() {
@@ -279,7 +279,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     let secure = super::retired::reovim_write_host.secure;
                     let old_secure = *secure;
                     *secure = 1;
-                    super::retired::sandbox += 1;
+                    *super::retired::sandbox_ptr() += 1;
                     let cursor = slot::<Position>(*w.current_win, super::function::WINDOW_CURSOR);
                     (*cursor).line = 1;
                     (*cursor).col = 0;
@@ -293,9 +293,9 @@ pub(crate) unsafe fn reovim_tag_jump(
                         crate::message::reovim_wait_return(1, m);
                     }
                     *secure = old_secure;
-                    super::retired::sandbox -= 1;
+                    *super::retired::sandbox_ptr() -= 1;
                 }
-                super::retired::magic_overruled = old_magic;
+                *super::retired::magic_overruled_ptr() = old_magic;
                 if flags != 0 {
                     crate::command::settings::reovim_set_no_hlsearch(
                         old_highlight,

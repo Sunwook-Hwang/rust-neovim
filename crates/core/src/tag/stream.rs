@@ -177,7 +177,7 @@ pub(crate) unsafe fn reovim_tag_help_init(s: *mut State) -> bool {
             return false;
         }
         if (*s).flags & 128 != 0 && wanted.is_null() {
-            let buffer_name = *super::retired::curbuf
+            let buffer_name = *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_NAME)
                 .cast::<*mut u8>();
@@ -194,7 +194,7 @@ pub(crate) unsafe fn reovim_tag_help_init(s: *mut State) -> bool {
             }
         }
         (*s).priority = 1;
-        let mut p = super::retired::p_hlg;
+        let mut p = *super::retired::p_hlg_ptr();
         while *p != 0 {
             if crate::text::reovim_vim_strnicmp(p, lang, 2) == 0 {
                 break;
@@ -234,7 +234,7 @@ unsafe fn header(s: *mut State) -> bool {
                 ptr::addr_of_mut!((*s).conversion).cast(),
                 line.add(20),
                 true,
-                super::retired::p_enc,
+                *super::retired::p_enc_ptr(),
                 true,
                 &raw const super::retired::reovim_mbyte_host,
             );
@@ -261,7 +261,8 @@ pub(crate) unsafe fn reovim_tag_stream_start(
                 0 | 49 => 2,
                 50 => {
                     *sort_case = true;
-                    (*(*s).pattern).matched.ic = super::retired::p_ic != 0 || (*s).flags & 8 == 0;
+                    (*(*s).pattern).matched.ic =
+                        *super::retired::p_ic_ptr() != 0 || (*s).flags & 8 == 0;
                     2
                 }
                 _ => 1,
@@ -276,7 +277,7 @@ pub(crate) unsafe fn reovim_tag_stream_start(
                 (*s).state = 1;
             } else {
                 let size = tell_file((*s).file);
-                super::retired::vim_ignored = seek_file((*s).file, 0, 0);
+                *super::retired::vim_ignored_ptr() = seek_file((*s).file, 0, 0);
                 (*info).low = 0;
                 (*info).low_char = 0;
                 (*info).high = size;
@@ -317,12 +318,12 @@ pub(crate) unsafe fn reovim_tag_next_line(s: *mut State, i: *mut SearchInfo) -> 
         let mut eof;
         if (*s).state == 2 || (*s).state == 3 {
             (*i).used = (*i).current;
-            super::retired::vim_ignored = seek_file((*s).file, (*i).current, 0);
+            *super::retired::vim_ignored_ptr() = seek_file((*s).file, (*i).current, 0);
             eof = read_line((*s).line, (*s).line_size, (*s).file);
             if !eof && (*i).current != 0 {
                 (*i).current = tell_file((*s).file);
                 if (*i).current == (*i).high {
-                    super::retired::vim_ignored = seek_file((*s).file, (*i).low, 0);
+                    *super::retired::vim_ignored_ptr() = seek_file((*s).file, (*i).low, 0);
                     (*i).current = (*i).low;
                 }
                 eof = read_line((*s).line, (*s).line_size, (*s).file);

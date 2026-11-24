@@ -35,7 +35,7 @@ unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
 #[inline]
 unsafe fn clamp(n: i32) -> i32 {
     unsafe {
-        let length = super::retired::p_tl;
+        let length = *super::retired::p_tl_ptr();
         if length != 0 && i64::from(n) > length {
             length as i32
         } else {
@@ -233,7 +233,7 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
             crate::garray::clear((*r.values).array, ptr::addr_of_mut!((*s).arrays[bucket]));
             crate::hashtab::reovim_hash_clear(
                 ptr::addr_of_mut!((*s).tables[bucket]),
-                &raw const super::retired::reovim_hash_host,
+                super::retired::hash_host() as *const _,
             );
         }
         *out = results;

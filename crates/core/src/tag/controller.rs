@@ -88,7 +88,7 @@ unsafe fn formatted(m: *const crate::message::Host, code: i32, name: *const u8) 
 unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
     unsafe {
         let cap = super::retired::reovim_message_core_host.io_capacity;
-        let io = &raw mut super::retired::IObuff;
+        let io = super::retired::iobuff_ptr();
         let fmt = super::display::translate(c"tag %d of %d%s".as_ptr().cast());
         let suffix = if more {
             super::display::translate(c" or more".as_ptr().cast())
@@ -108,7 +108,7 @@ unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
 unsafe fn swap_message(name: *const u8) -> usize {
     unsafe {
         let cap = super::retired::reovim_message_core_host.io_capacity;
-        let io = &raw mut super::retired::IObuff;
+        let io = super::retired::iobuff_ptr();
         if cap == 0 {
             return 0;
         }
@@ -146,15 +146,15 @@ pub(crate) unsafe fn reovim_tag_control(
     frame: *mut c_void,
 ) {
     unsafe {
-        let w = &super::retired::reovim_window_host;
-        let wp = &raw const super::retired::reovim_window_host;
+        let w = super::retired::window_host();
+        let wp = super::retired::window_host() as *const _;
         let message = &raw const super::retired::reovim_message_core_host;
         let options = (*message).options;
         let values = &super::retired::reovim_value_host;
         let marks = &raw const super::retired::reovim_mark_host;
         let cache = &raw mut CACHE;
         let preview = &raw mut super::retired::ptag_entry;
-        let io = &raw mut super::retired::IObuff;
+        let io = super::retired::iobuff_ptr();
         let entries = field::<Entry>(*w.current_win, super::function::WINDOW_STACK);
         let mut index = *field::<i32>(*w.current_win, super::function::WINDOW_INDEX);
         let mut length = *field::<i32>(*w.current_win, super::function::WINDOW_LENGTH);
@@ -204,7 +204,7 @@ pub(crate) unsafe fn reovim_tag_control(
         assert!(!tag.is_null());
         let use_stack;
         'done: {
-            if super::retired::p_tgst == 0 && *tag != 0 {
+            if *super::retired::p_tgst_ptr() == 0 && *tag != 0 {
                 use_stack = false;
                 new_tag = true;
                 if *w.tag_preview != 0 {

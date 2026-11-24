@@ -32,7 +32,7 @@ unsafe fn set_location(w: *mut c_void, s: *mut Stack) {
 unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
     unsafe {
         let o = owner();
-        let windows = &retired::reovim_window_host;
+        let windows = retired::window_host();
         let qfwin = properties::reovim_qf_find_window(s);
         if !qfwin.is_null() {
             if (*s).current < (*s).count {
@@ -135,7 +135,7 @@ unsafe fn mark_users(s: *mut Stack, id: i32) -> bool {
             if l.has_user {
                 let mut e = l.first;
                 let mut n = 1;
-                while !retired::got_int && n <= l.count && !e.is_null() {
+                while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
                     if complex(&raw const (*e).user) {
                         abort = abort || mark_value(&raw mut (*e).user, id)
                     }
@@ -174,7 +174,7 @@ unsafe fn mark(id: i32) -> bool {
         {
             return true;
         }
-        let windows = &retired::reovim_window_host;
+        let windows = retired::window_host();
         let mut tab = *windows.first_tab;
         while !tab.is_null() {
             let mut w = if tab == *windows.current_tab {

@@ -135,10 +135,10 @@ impl<'a> Stream<'a> {
             } else if *field::<bool>(current, w.buffer_help) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
-            } else if *p_fencs == 0 {
+            } else if *p_fencs() == 0 {
                 state.encoding = *field::<*mut u8>(current, o.buffer_encoding);
             } else {
-                next = p_fencs;
+                next = p_fencs();
                 state.encoding = reovim_fileio_next_encoding(
                     &mut next,
                     &mut state.owned,
@@ -255,7 +255,7 @@ impl<'a> Stream<'a> {
                 if self.fio == 0 && s.iconv == NO_ICONV {
                     if !self.input.stdin()
                         && !self.input.buffer()
-                        && *p_ccv != 0
+                        && *p_ccv() != 0
                         && !self.input.fifo()
                     {
                         self.tried_iconv = false;
@@ -484,7 +484,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn retry_encoding(&mut self) {
         unsafe {
-            if *p_ccv != 0 && self.state.iconv != NO_ICONV {
+            if *p_ccv() != 0 && self.state.iconv != NO_ICONV {
                 self.tried_iconv = true;
             } else {
                 self.advance = true;

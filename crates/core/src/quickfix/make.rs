@@ -15,7 +15,7 @@ const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &retired::reovim_value_host }
+    &retired::reovim_value_host
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -35,24 +35,24 @@ fn name(cmd: i32) -> *mut u8 {
 }
 unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
     unsafe {
-        let mut len = string_len(retired::p_shq) * 2 + string_len(command) + 1;
-        if *retired::p_sp != 0 {
-            len += string_len(retired::p_sp) + string_len(file) + 3;
+        let mut len = string_len(*retired::p_shq_ptr()) * 2 + string_len(command) + 1;
+        if **retired::p_sp_ptr() != 0 {
+            len += string_len(*retired::p_sp_ptr()) + string_len(file) + 3;
         }
         let out = (values().malloc)(len).cast();
         snprintf(
             out,
             len,
             c"%s%s%s".as_ptr().cast(),
-            retired::p_shq,
+            *retired::p_shq_ptr(),
             command,
-            retired::p_shq,
+            *retired::p_shq_ptr(),
         );
-        if *retired::p_sp != 0 {
+        if **retired::p_sp_ptr() != 0 {
             substitution::reovim_filter_append_redir(
                 out,
                 len,
-                retired::p_sp,
+                *retired::p_sp_ptr(),
                 file,
                 retired::reovim_shell_controller_host.substitution,
             );
@@ -69,14 +69,14 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
 }
 unsafe fn errorfile() -> *mut u8 {
     unsafe {
-        if *retired::p_mef == 0 {
+        if **retired::p_mef_ptr() == 0 {
             let p = crate::command::ex_cmds_retired::vim_tempname();
             if p.is_null() {
                 crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
             }
             return p;
         }
-        let mut marker = retired::p_mef;
+        let mut marker = *retired::p_mef_ptr();
         while *marker != 0 {
             if *marker == b'#' && *marker.add(1) == b'#' {
                 break;
@@ -84,9 +84,9 @@ unsafe fn errorfile() -> *mut u8 {
             marker = marker.add(1);
         }
         if *marker == 0 {
-            let len = string_len(retired::p_mef) + 1;
+            let len = string_len(*retired::p_mef_ptr()) + 1;
             let p = (values().malloc)(len).cast();
-            ptr::copy_nonoverlapping(retired::p_mef, p, len);
+            ptr::copy_nonoverlapping(*retired::p_mef_ptr(), p, len);
             return p;
         }
         loop {
@@ -96,9 +96,13 @@ unsafe fn errorfile() -> *mut u8 {
             } else {
                 retired::reovim_qf_make_offset = retired::reovim_qf_make_offset.wrapping_add(19);
             }
-            let p = (values().malloc)(string_len(retired::p_mef) + 30).cast::<u8>();
-            ptr::copy_nonoverlapping(retired::p_mef, p, string_len(retired::p_mef) + 1);
-            let index = marker.offset_from(retired::p_mef) as usize;
+            let p = (values().malloc)(string_len(*retired::p_mef_ptr()) + 30).cast::<u8>();
+            ptr::copy_nonoverlapping(
+                *retired::p_mef_ptr(),
+                p,
+                string_len(*retired::p_mef_ptr()) + 1,
+            );
+            let index = marker.offset_from(*retired::p_mef_ptr()) as usize;
             // The original capacity is the full copied pattern length, not the suffix capacity.
             snprintf(
                 p.add(index),
@@ -121,9 +125,13 @@ unsafe fn internal(cmd: i32) -> i32 {
         if !IDS[2..].contains(&cmd) {
             return 0;
         }
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let local = *field::<*mut u8>(*w.current_buf, LOCAL_GREP);
-        let p = if *local == 0 { retired::p_gp } else { local };
+        let p = if *local == 0 {
+            *retired::p_gp_ptr()
+        } else {
+            local
+        };
         let expected = b"internal\0";
         for (i, &b) in expected.iter().enumerate() {
             if *p.add(i) != b {
@@ -135,10 +143,14 @@ unsafe fn internal(cmd: i32) -> i32 {
 }
 unsafe fn run(e: *mut Exarg) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         let local = *field::<*mut u8>(*w.current_buf, intake::BUFFER_ENCODING);
-        let encoding = if *local != 0 { local } else { retired::p_menc };
+        let encoding = if *local != 0 {
+            local
+        } else {
+            *retired::p_menc_ptr()
+        };
         if internal((*e).cmdidx) != 0 {
             super::vimgrep::reovim_qf_vimgrep_native(e);
             return;
@@ -176,10 +188,14 @@ unsafe fn run(e: *mut Exarg) {
         shell_controller::reovim_do_shell(cmd, 0, &raw const retired::reovim_shell_controller_host);
         super::reovim_qf_increment_busy(owner);
         let format = if IDS[..2].contains(&(*e).cmdidx) {
-            retired::p_efm
+            *retired::p_efm_ptr()
         } else {
             let local = *field::<*mut u8>(*w.current_buf, LOCAL_GREPFORMAT);
-            if *local != 0 { local } else { retired::p_gefm }
+            if *local != 0 {
+                local
+            } else {
+                *retired::p_gefm_ptr()
+            }
         };
         let result = command::reovim_qf_command_initialize(
             win,

@@ -4,9 +4,9 @@ use super::{
     dictionary,
     models::{FromTo, SalItem, Slang},
     retired::{
-        did_set_spelltab, first_lang, p_arshape, p_tbidi, p_verbose, reovim_allocation_host,
-        reovim_hash_host, reovim_regex_boundary_host, reovim_spell_file_reading, reovim_value_host,
-        spelltab, utf8proc_grapheme_break_stateful,
+        did_set_spelltab, first_lang, hash_host, p_arshape_ptr, p_tbidi_ptr, p_verbose_ptr,
+        reovim_allocation_host, reovim_regex_boundary_host, reovim_spell_file_reading,
+        reovim_value_host, spelltab, utf8proc_grapheme_break_stateful,
     },
 };
 use crate::{
@@ -77,14 +77,14 @@ unsafe fn free<T>(p: *mut T) {
     unsafe { allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
 }
 unsafe fn array() -> *const garray::ArrayHost {
-    unsafe { reovim_value_host.array }
+    reovim_value_host.array
 }
 unsafe fn cluster(p: &mut *const u8) -> i32 {
     unsafe {
         text_unicode::reovim_text_cluster_adv(
             p,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
         )
     }
 }
@@ -95,7 +95,7 @@ unsafe fn count(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
         )
     }
 }
@@ -725,15 +725,15 @@ unsafe fn map(p: *mut Slang, input: *const u8) {
                     b,
                     text::length(b),
                     hash,
-                    &raw const reovim_hash_host,
+                    hash_host() as *const _,
                 );
-                if (*item).key.is_null() || (*item).key == reovim_hash_host.removed {
+                if (*item).key.is_null() || (*item).key == hash_host().removed {
                     hashtab::reovim_hash_add_item_full(
                         table,
                         item,
                         b,
                         hash,
-                        &raw const reovim_hash_host,
+                        hash_host() as *const _,
                     );
                 } else {
                     crate::message::emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
@@ -1050,12 +1050,12 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
                     c"E484: Can't open file %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(name)],
                 );
-            } else if p_verbose > 2 {
+            } else if *p_verbose_ptr() > 2 {
                 reovim_spell_file_reading(true, name);
             }
             false
         } else {
-            if p_verbose > 2 {
+            if *p_verbose_ptr() > 2 {
                 reovim_spell_file_reading(false, name);
             }
             p = if old.is_null() {

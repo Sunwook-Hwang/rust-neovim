@@ -4,8 +4,8 @@ use super::characters;
 use super::dictionary;
 use super::models::FromTo;
 use super::retired::{
-    curwin, got_int, p_arshape, p_tbidi, reovim_hash_host, reovim_mbyte_host, reovim_os_input_host,
-    spell_suggest_timeout, utf8proc_grapheme_break_stateful,
+    curwin_ptr, got_int_ptr, hash_host, p_arshape_ptr, p_tbidi_ptr, reovim_mbyte_host,
+    reovim_os_input_host, spell_suggest_timeout, utf8proc_grapheme_break_stateful,
 };
 use super::suggest_list::{self, SugInfo};
 use super::suggest_score;
@@ -237,17 +237,17 @@ unsafe fn trie_walk(
         let ptr2char = utf8::reovim_utf_ptr2char;
         let utfc_ptr2len = |p: *const u8| suggest_score::char_len(p);
         let utf_ptr2len = utf8::reovim_utf_ptr2len;
-        let got_int_ptr = &raw mut got_int;
+        let got_int_ptr = got_int_ptr();
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
-        let iswordp = |p: *const u8| characters::reovim_spell_isword(p, curwin);
-        let iswordp_nmw = |p: *const u8| characters::reovim_spell_isword_nmw(p, curwin);
+        let iswordp = |p: *const u8| characters::reovim_spell_isword(p, *curwin_ptr());
+        let iswordp_nmw = |p: *const u8| characters::reovim_spell_isword_nmw(p, *curwin_ptr());
         let mb_charlen = |p: *const u8| {
             text_unicode::reovim_text_clusters(
                 p,
                 0,
                 false,
                 utf8proc_grapheme_break_stateful,
-                p_arshape != 0 && p_tbidi == 0,
+                *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
             )
         };
         let iscomposing = |c: i32| (reovim_mbyte_host.iscomposing)(c);
@@ -260,7 +260,7 @@ unsafe fn trie_walk(
         };
         // True if a word appears in the list of banned words.
         let table = ptr::addr_of_mut!((*su).banned);
-        let hashes = &raw const reovim_hash_host;
+        let hashes = hash_host() as *const _;
         let was_banned = |word: *const u8| -> bool {
             let hi = hashtab::reovim_hash_lookup_host(
                 (*table).array,
@@ -270,7 +270,7 @@ unsafe fn trie_walk(
                 crate::reovim_hash_hash(word),
                 hashes,
             );
-            !(*hi).key.is_null() && (*hi).key != reovim_hash_host.removed
+            !(*hi).key.is_null() && (*hi).key != hash_host().removed
         };
 
         let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far

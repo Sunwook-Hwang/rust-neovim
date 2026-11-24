@@ -10,7 +10,11 @@ use crate::{
     options::field,
     storage::{
         buffer,
-        undo::{self, UndoHost, file::reovim_undo_write_file, metadata::reovim_undo_hash},
+        buffer_retired::reovim_storage_buffer_host,
+        undo::{
+            self, file::reovim_undo_write_file, metadata::reovim_undo_hash,
+            retired::reovim_storage_undo_host,
+        },
     },
     text::length,
     ui,
@@ -25,8 +29,6 @@ use core::{
     ptr,
 };
 unsafe extern "C" {
-    static reovim_storage_buffer_host: buffer::Host;
-    static reovim_storage_undo_host: UndoHost;
     fn snprintf(dst: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
 }
 static mut BUSY: bool = false;
@@ -89,7 +91,7 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
                 buffer::reovim_buffer_reference(
                     saved.as_mut_ptr().cast(),
                     b,
-                    &raw const reovim_storage_buffer_host,
+                    ((&raw const reovim_storage_buffer_host).cast::<buffer::Host>()).cast(),
                 );
                 let result = buffer(b);
                 did = did.max(result);
@@ -198,13 +200,17 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         buffer::reovim_buffer_reference(
             saved.as_mut_ptr().cast(),
             b,
-            &raw const reovim_storage_buffer_host,
+            (&raw const reovim_storage_buffer_host).cast::<buffer::Host>(),
         );
         let full = *field::<*mut u8>(b, w.buffer_full_name);
         if !(*field::<*mut c_void>(b, w.buf_terminal)).is_null()
             || full.is_null()
             || (*field::<*mut c_void>(b, w.buffer_memfile)).is_null()
-            || !buffer::reovim_buffer_type(b, 1, &raw const reovim_storage_buffer_host)
+            || !buffer::reovim_buffer_type(
+                b,
+                1,
+                (&raw const reovim_storage_buffer_host).cast::<buffer::Host>(),
+            )
             || *field::<bool>(b, w.buffer_saving)
             || BUSY
         {

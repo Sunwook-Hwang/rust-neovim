@@ -75,7 +75,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
         if first != 0 {
             n.write_bytes(0, 1);
         }
-        if *super::retired::curbuf
+        if *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>()
@@ -91,13 +91,13 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 );
             }
             if (*n).help_index >= (*names).len {
-                if (*n).help_index > (*names).len || *super::retired::p_hf == 0 {
+                if (*n).help_index > (*names).len || **super::retired::p_hf_ptr() == 0 {
                     return 0;
                 }
                 (*n).help_index += 1;
                 crate::text::reovim_text_strlcpy(
                     buf,
-                    super::retired::p_hf,
+                    *super::retired::p_hf_ptr(),
                     super::files::MAX_PATH - 4,
                 );
                 let tail = crate::paths::path_tail(buf);
@@ -128,14 +128,14 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             return 1;
         }
         if first != 0 {
-            let local = *super::retired::curbuf
+            let local = *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_TAGS)
                 .cast::<*mut u8>();
             let src = if *local != 0 {
                 local
             } else {
-                super::retired::p_tags
+                *super::retired::p_tags_ptr()
             };
             let len = crate::text::length(src) + 1;
             (*n).tags = r.alloc(len).cast();
@@ -163,7 +163,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     buf,
                     super::files::MAX_PATH - 1,
                     c" ,".as_ptr().cast_mut().cast(),
-                    &raw const super::retired::reovim_option_host,
+                    super::retired::option_host() as *const _,
                 );
                 let mut stop = split_stopdir(buf);
                 let mut filename = crate::paths::path_tail(buf);
@@ -174,7 +174,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 shift(filename);
                 *filename = 0;
                 filename = filename.add(1);
-                let relative = *super::retired::curbuf
+                let relative = *(*super::retired::curbuf_ptr())
                     .cast::<u8>()
                     .add(BUFFER_FILENAME)
                     .cast::<*mut u8>();

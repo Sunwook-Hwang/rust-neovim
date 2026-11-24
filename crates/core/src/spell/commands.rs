@@ -3,8 +3,9 @@
 use super::affix::strlen;
 use super::retired::{
     CMD_SPELLRARE, CMD_SPELLUNDO, CMD_SPELLWRONG, SPELL_ADD_BAD, SPELL_ADD_GOOD, SPELL_ADD_RARE,
-    compress_added, compress_inc, compress_start, curwin, first_lang, p_msm, reovim_screen_host,
-    reovim_spell_command_add_word, reovim_spell_command_arglist, reovim_spell_command_mkspell,
+    compress_added, compress_inc, compress_start, curwin_ptr, first_lang, p_msm_ptr,
+    reovim_screen_host, reovim_spell_command_add_word, reovim_spell_command_arglist,
+    reovim_spell_command_mkspell,
 };
 use core::{ffi::c_void, ptr};
 
@@ -20,7 +21,7 @@ const OFF_EA_LINE2: usize = 88;
 /// Check the 'mkspellmem' value "start,increment,added" and store its three limits.
 unsafe fn check_msm() -> i32 {
     unsafe {
-        let mut p = p_msm;
+        let mut p = *p_msm_ptr();
         // start value: number of blocks, given in Kbyte
         if !(*p).is_ascii_digit() {
             return FAIL;
@@ -82,7 +83,7 @@ pub(super) unsafe fn reload_one(fname: *const u8, added_word: bool) {
         }
         // When a word was added to a new file, 'spelllang' needs to find it.
         if added_word && !didit {
-            super::language::reovim_spell_language_parse_direct(curwin);
+            super::language::reovim_spell_language_parse_direct(*curwin_ptr());
         }
     }
 }

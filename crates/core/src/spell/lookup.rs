@@ -4,7 +4,7 @@ use super::{
     dictionary,
     models::Language,
     retired::{
-        HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, OPT_SPO_FLAG_CAMEL, p_arshape, p_tbidi,
+        HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, OPT_SPO_FLAG_CAMEL, p_arshape_ptr, p_tbidi_ptr,
         reovim_mbyte_host, reovim_regex_boundary_host, utf8proc_grapheme_break_stateful,
     },
 };
@@ -366,7 +366,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                             length - (*m).mi_compoff,
                             true,
                             utf8proc_grapheme_break_stateful,
-                            p_arshape != 0 && p_tbidi == 0,
+                            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
                         );
                         if count < (*p).sl_compminlen {
                             continue;

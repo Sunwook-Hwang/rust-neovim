@@ -40,7 +40,7 @@ pub(crate) unsafe fn reovim_tag_expand(
         let mut buffer = r.alloc(size).cast::<u8>();
         let slash = *pat == b'/';
         let flags = 4 | 32 | 256 | if names { 2 } else { 0 } | if slash { 0 } else { 8 };
-        let filename = *super::retired::curbuf
+        let filename = *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::enumerate::BUFFER_FILENAME)
             .cast::<*mut u8>();
@@ -92,7 +92,7 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const 
         let r = &super::retired::reovim_regex_host;
         let v = r.values;
         if !value::reovim_tv_dict_find(v, d, key, -1).is_null() {
-            if super::retired::p_verbose > 0 {
+            if *super::retired::p_verbose_ptr() > 0 {
                 duplicate(&raw const super::retired::reovim_message_core_host, key);
             }
             return 0;

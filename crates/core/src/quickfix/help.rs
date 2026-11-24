@@ -19,7 +19,7 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         let p = if open::is_type(*field(*w.current_win, w.win_buffer), 0) {
             *w.current_win
@@ -47,7 +47,7 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
         }
         let mut line = 1i32;
         while !crate::command::help::retired::vim_fgets(help.io, help.io_size as i32, fd)
-            && !retired::got_int
+            && !*retired::got_int_ptr()
         {
             if regex::reovim_vim_regexec_string(
                 m,
@@ -81,7 +81,7 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                     1,
                 ) == 0
                 {
-                    retired::got_int = true;
+                    *retired::got_int_ptr() = true;
                     break;
                 }
             }
@@ -109,7 +109,7 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
             && count > 0
         {
             for i in 0..count {
-                if retired::got_int {
+                if *retired::got_int_ptr() {
                     break;
                 }
                 let name = *names.add(i as usize);
@@ -133,13 +133,13 @@ unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
     unsafe {
         let help = &retired::reovim_help_host;
         let mut p = *help.runtime;
-        while *p != 0 && !retired::got_int {
+        while *p != 0 && !*retired::got_int_ptr() {
             options::reovim_copy_option_part(
                 &mut p,
                 help.name,
                 help.path_size,
                 c",".as_ptr().cast_mut().cast(),
-                &raw const retired::reovim_option_host,
+                retired::option_host() as *const _,
             );
             directory(list, help.name, m, lang);
         }
@@ -147,7 +147,7 @@ unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
 }
 unsafe fn execute(e: *mut Exarg) {
     unsafe {
-        let w = &retired::reovim_window_host;
+        let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
         let mut s = *owner.global;
         assert!(!s.is_null());
@@ -172,8 +172,8 @@ unsafe fn execute(e: *mut Exarg) {
         if !name.is_null() && event(false) && (retired::reovim_autocmd_dispatch_host.aborting)() {
             return;
         }
-        let saved = retired::p_cpo;
-        retired::p_cpo = retired::reovim_option_host.empty;
+        let saved = *retired::p_cpo_ptr();
+        *retired::p_cpo_ptr() = retired::option_host().empty;
         let mut new = false;
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
             s = location(&mut new);
@@ -200,10 +200,10 @@ unsafe fn execute(e: *mut Exarg) {
             (*list).index = 1;
             super::reovim_qf_changed(list);
         }
-        if retired::p_cpo == retired::reovim_option_host.empty {
-            retired::p_cpo = saved;
+        if *retired::p_cpo_ptr() == retired::option_host().empty {
+            *retired::p_cpo_ptr() = saved;
         } else {
-            if *retired::p_cpo == 0 {
+            if **retired::p_cpo_ptr() == 0 {
                 options::reovim_set_option_value_give_err(
                     CPO_OPTION,
                     OptionValue {
@@ -216,10 +216,10 @@ unsafe fn execute(e: *mut Exarg) {
                         },
                     },
                     0,
-                    &raw const retired::reovim_option_host,
+                    retired::option_host() as *const _,
                 );
             }
-            options::free_option(&retired::reovim_option_host, saved);
+            options::free_option(retired::option_host(), saved);
         }
         if updated {
             buffer::reovim_qf_buffer_update(s, ptr::null_mut());

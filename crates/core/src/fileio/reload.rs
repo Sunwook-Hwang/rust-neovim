@@ -2,23 +2,25 @@
 use super::retired;
 use crate::{
     allocation::reovim_xfree,
-    autocmd::context::{self, ContextHost},
+    autocmd::{context, retired::reovim_autocmd_context_host},
     command::ranges::Exarg,
     cursor::{
-        self, CursorHost,
-        viewport::scroll::{self, ScrollHost},
+        self,
+        retired::reovim_cursor_host,
+        viewport::{retired::reovim_scroll_host, scroll},
     },
     diff,
-    fold::{self, MutationHost},
+    fold::{
+        self,
+        retired::{reovim_fold_host, reovim_fold_mutation_host},
+    },
     options::{field, reovim_shortmess},
     storage::{
         buffer,
-        change::{self, ChangeHost},
-        memline::{
-            self,
-            lifecycle::{self, LifecycleHost},
-        },
-        undo::{self, UndoHost, save},
+        buffer_retired::reovim_storage_buffer_host,
+        change::{self, retired::reovim_storage_change_host},
+        memline::{self, lifecycle, native::REOVIM_STORAGE_LIFECYCLE_HOST},
+        undo::{self, retired::reovim_storage_undo_host, save},
         updates,
     },
     value::{
@@ -28,18 +30,6 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-
-unsafe extern "C" {
-    static reovim_autocmd_context_host: ContextHost;
-    static reovim_storage_buffer_host: buffer::Host;
-    static reovim_storage_change_host: ChangeHost;
-    static reovim_storage_undo_host: UndoHost;
-    static reovim_storage_lifecycle_host: LifecycleHost;
-    static reovim_cursor_host: CursorHost;
-    static reovim_scroll_host: ScrollHost;
-    static reovim_fold_host: fold::Host;
-    static reovim_fold_mutation_host: MutationHost;
-}
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
     unsafe {
         let read = retired::read_host();
@@ -84,7 +74,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             );
             flags |= 0x20; // READ_KEEP_UNDO
         }
-        let empty = |b| buffer::reovim_buffer_empty(b, &raw const reovim_storage_buffer_host);
+        let empty =
+            |b| buffer::reovim_buffer_empty(b, (&raw const reovim_storage_buffer_host).cast());
         let mut saved_ref = MaybeUninit::<BufferRef>::uninit();
         let mut backup = ptr::null_mut();
         if !empty(*current) && saved != 0 {
@@ -92,14 +83,14 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             buffer::reovim_buffer_reference(
                 saved_ref.as_mut_ptr().cast(),
                 backup,
-                &raw const reovim_storage_buffer_host,
+                (&raw const reovim_storage_buffer_host).cast(),
             );
             if !backup.is_null() && buf == *current {
                 *current = backup;
                 *field::<*mut c_void>(*win, w.win_buffer) = backup;
                 saved = lifecycle::reovim_storage_open(
                     *current,
-                    &raw const reovim_storage_lifecycle_host,
+                    &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
                 );
                 *current = buf;
                 *field::<*mut c_void>(*win, w.win_buffer) = buf;

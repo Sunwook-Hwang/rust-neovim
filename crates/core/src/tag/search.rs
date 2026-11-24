@@ -8,7 +8,7 @@ unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
     unsafe {
         if (*s).flags & 256 != 0
             || super::retired::tfu_in_use
-            || **super::retired::curbuf
+            || **(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_TAGFUNC)
                 .cast::<*mut u8>()
@@ -42,31 +42,31 @@ pub(crate) unsafe fn reovim_tag_find(
 ) -> i32 {
     unsafe {
         let r = &super::retired::reovim_regex_host;
-        let saved_ic = super::retired::p_ic;
-        let local_case = *super::retired::curbuf
+        let saved_ic = *super::retired::p_ic_ptr();
+        let local_case = *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(BUFFER_TAG_CASE)
             .cast::<u32>();
         let case = if local_case != 0 {
             local_case
         } else {
-            super::retired::tc_flags
+            *super::retired::tc_flags_ptr()
         };
         if case == 1 {
         } else if case == 2 {
-            super::retired::p_ic = 1;
+            *super::retired::p_ic_ptr() = 1;
         } else if case == 4 {
-            super::retired::p_ic = 0;
+            *super::retired::p_ic_ptr() = 0;
         } else if case == 8 {
             let search = &super::retired::reovim_search_host;
-            super::retired::p_ic = crate::search::patterns::reovim_ignorecase_opt(
+            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
                 pat,
                 *search.ignorecase,
                 *search.smartcase,
                 &raw const super::retired::reovim_search_host,
             );
         } else if case == 16 {
-            super::retired::p_ic = crate::search::patterns::reovim_ignorecase_opt(
+            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
                 pat,
                 1,
                 1,
@@ -75,7 +75,7 @@ pub(crate) unsafe fn reovim_tag_find(
         } else {
             std::process::abort();
         }
-        let saved_help = *super::retired::curbuf
+        let saved_help = *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>();
@@ -83,13 +83,13 @@ pub(crate) unsafe fn reovim_tag_find(
         let s = state.as_mut_ptr();
         super::stream::reovim_tag_state_init(s, pat, flags, minimum);
         if (*s).help_only {
-            *super::retired::curbuf
+            *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(super::files::BUFFER_HELP)
                 .cast::<bool>() = true;
         }
         let mut saved_pat = ptr::null_mut();
-        if *super::retired::curbuf
+        if *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>()
@@ -109,13 +109,15 @@ pub(crate) unsafe fn reovim_tag_find(
                 (*(*s).pattern).len -= 3;
             }
         }
-        if super::retired::p_tl != 0 && i64::from((*(*s).pattern).len) > super::retired::p_tl {
-            (*(*s).pattern).len = super::retired::p_tl as i32;
+        if *super::retired::p_tl_ptr() != 0
+            && i64::from((*(*s).pattern).len) > *super::retired::p_tl_ptr()
+        {
+            (*(*s).pattern).len = *super::retired::p_tl_ptr() as i32;
         }
-        let saved_errors = super::retired::emsg_off;
-        super::retired::emsg_off = 1;
+        let saved_errors = *super::retired::emsg_off_ptr();
+        *super::retired::emsg_off_ptr() = 1;
         super::prepare((*s).pattern, flags & 4 != 0);
-        super::retired::emsg_off = saved_errors;
+        *super::retired::emsg_off_ptr() = saved_errors;
         let result = (|| {
             if flags & 4 != 0 && (*(*s).pattern).matched.prog.is_null() {
                 return 0;
@@ -125,7 +127,7 @@ pub(crate) unsafe fn reovim_tag_find(
                 return callback;
             }
             if flags & 128 != 0 && (*s).language_find.is_null() {
-                let name = *super::retired::curbuf
+                let name = *(*super::retired::curbuf_ptr())
                     .cast::<u8>()
                     .add(super::stream::BUFFER_NAME)
                     .cast::<*mut u8>();
@@ -144,12 +146,13 @@ pub(crate) unsafe fn reovim_tag_find(
             }
             let all = minimum == i32::MAX || minimum == MANY;
             let noic = flags & 8 != 0;
-            (*(*s).pattern).matched.ic = (super::retired::p_ic != 0 || !noic)
-                && (all || (*(*s).pattern).head_len == 0 || super::retired::p_tbs == 0);
+            (*(*s).pattern).matched.ic = (*super::retired::p_ic_ptr() != 0 || !noic)
+                && (all || (*(*s).pattern).head_len == 0 || *super::retired::p_tbs_ptr() == 0);
             let mut result = 0;
             for round in 1..=2 {
-                (*s).linear =
-                    (*(*s).pattern).head_len == 0 || super::retired::p_tbs == 0 || round == 2;
+                (*s).linear = (*(*s).pattern).head_len == 0
+                    || *super::retired::p_tbs_ptr() == 0
+                    || round == 2;
                 let mut name = MaybeUninit::<NameState>::uninit();
                 let n = name.as_mut_ptr();
                 let mut first = 1;
@@ -164,7 +167,7 @@ pub(crate) unsafe fn reovim_tag_find(
                 super::files::reovim_tag_free_name(n);
                 if (*s).stop
                     || (*s).linear
-                    || (super::retired::p_ic == 0 && noic)
+                    || (*super::retired::p_ic_ptr() == 0 && noic)
                     || (*(*s).pattern).matched.ic
                 {
                     break;
@@ -188,12 +191,12 @@ pub(crate) unsafe fn reovim_tag_find(
             (*s).count = 0;
         }
         *count = super::matching::reovim_tag_copy_matches(s, output);
-        *super::retired::curbuf
+        *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>() = saved_help;
         r.free(saved_pat.cast());
-        super::retired::p_ic = saved_ic;
+        *super::retired::p_ic_ptr() = saved_ic;
         result
     }
 }

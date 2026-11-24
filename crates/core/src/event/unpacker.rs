@@ -163,11 +163,8 @@ pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
 pub struct Host {
     pub grid: *const GridHost,
 }
-unsafe extern "C" {
-    static reovim_unpacker_host: Host;
-}
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_unpacker_host }
+    &super::unpacker_retired::reovim_unpacker_host
 }
 fn nil() -> Object {
     Object {
@@ -774,11 +771,11 @@ unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
                         } else {
                             let sc = schar_from_buf(cell, len, &reovim_grid_host);
                             for _ in 0..repeat {
-                                if (*g).column >= grid_line_buf_size as i32 {
+                                if (*g).column >= grid_line_buf_size() as i32 {
                                     return Err(2);
                                 }
-                                grid_line_buf_char.add((*g).column as usize).write(sc);
-                                grid_line_buf_attr
+                                grid_line_buf_char().add((*g).column as usize).write(sc);
+                                grid_line_buf_attr()
                                     .add((*g).column as usize)
                                     .write((*g).attr);
                                 (*g).column += 1;

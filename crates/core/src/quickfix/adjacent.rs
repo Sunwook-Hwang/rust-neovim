@@ -42,7 +42,7 @@ unsafe fn first_buffer(l: *mut List, number: i32, index: *mut i32) -> *mut Entry
     unsafe {
         let mut e = (*l).first;
         let mut i = 1;
-        while !retired::got_int && i <= (*l).count && !e.is_null() {
+        while !*retired::got_int_ptr() && i <= (*l).count && !e.is_null() {
             if (*e).buffer == number {
                 break;
             }
@@ -55,7 +55,7 @@ unsafe fn first_buffer(l: *mut List, number: i32, index: *mut i32) -> *mut Entry
 }
 unsafe fn first_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
     unsafe {
-        while !retired::got_int
+        while !*retired::got_int_ptr()
             && !(*e).previous.is_null()
             && (*e).buffer == (*(*e).previous).buffer
             && (*e).line == (*(*e).previous).line
@@ -68,7 +68,7 @@ unsafe fn first_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
 }
 unsafe fn last_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
     unsafe {
-        while !retired::got_int
+        while !*retired::got_int_ptr()
             && !(*e).next.is_null()
             && (*e).buffer == (*(*e).next).buffer
             && (*e).line == (*(*e).next).line
@@ -155,7 +155,7 @@ unsafe fn below(mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) 
         loop {
             let positive = n > 0;
             n = n.wrapping_sub(1);
-            if !positive || retired::got_int {
+            if !positive || *retired::got_int_ptr() {
                 break;
             }
             let saved = *index;
@@ -178,7 +178,7 @@ unsafe fn above(mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) 
         loop {
             let positive = n > 0;
             n = n.wrapping_sub(1);
-            if !positive || retired::got_int {
+            if !positive || *retired::got_int_ptr() {
                 break;
             }
             if (*e).previous.is_null() || (*(*e).previous).buffer != (*e).buffer {
@@ -227,7 +227,7 @@ unsafe fn nth_valid(l: *mut List, n: usize, files: bool) -> usize {
         let mut valid = 0;
         let mut i = 1;
         let mut e = (*l).first;
-        while !retired::got_int && i <= (*l).count && !e.is_null() {
+        while !*retired::got_int_ptr() && i <= (*l).count && !e.is_null() {
             if (*e).valid != 0 {
                 if files {
                     if (*e).buffer > 0 && (*e).buffer != previous {

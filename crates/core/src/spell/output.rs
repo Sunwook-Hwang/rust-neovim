@@ -4,13 +4,12 @@ use super::{
     dictionary, language,
     models::{Language, Slang},
     retired::{
-        BUF_ML_LINE_COUNT, IOSIZE, IObuff, OPT_SPELL, OPT_SPELLLANG, UPD_NOT_VALID,
-        UTF8PROC_CASEFOLD, curbuf, curwin, got_int, p_ws, reovim_allocation_host,
-        reovim_complete_host, reovim_ex_service_host, reovim_hash_host, reovim_memline_host,
-        reovim_message_core_host, reovim_option_host, reovim_os_input_host, reovim_printing_host,
-        reovim_screen_host, reovim_search_host, reovim_storage_buffer_host,
-        reovim_storage_change_host, reovim_storage_undo_host, repl_from, repl_to,
-        utf8proc_decompose_char,
+        BUF_ML_LINE_COUNT, IOSIZE, OPT_SPELL, OPT_SPELLLANG, UPD_NOT_VALID, UTF8PROC_CASEFOLD,
+        curbuf_ptr, curwin_ptr, got_int_ptr, hash_host, iobuff_ptr, memline_host, option_host,
+        p_ws_ptr, reovim_allocation_host, reovim_complete_host, reovim_ex_service_host,
+        reovim_message_core_host, reovim_os_input_host, reovim_printing_host, reovim_screen_host,
+        reovim_search_host, reovim_storage_change_host, reovim_storage_undo_host, repl_from,
+        repl_to, storage_buffer_host, utf8proc_decompose_char,
     },
 };
 use crate::{
@@ -47,13 +46,13 @@ unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(off).cast() }
 }
 unsafe fn window() -> *mut c_void {
-    unsafe { curwin }
+    unsafe { *curwin_ptr() }
 }
 unsafe fn cursor() -> *mut Position {
     unsafe { field(window(), OFF_W_CURSOR) }
 }
 unsafe fn buffer() -> *mut c_void {
-    unsafe { curbuf }
+    unsafe { *curbuf_ptr() }
 }
 unsafe fn line_count() -> i32 {
     unsafe { *field(buffer(), BUF_ML_LINE_COUNT) }
@@ -78,12 +77,12 @@ unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
 }
 unsafe fn append(n: i32, p: *mut u8) {
     unsafe {
-        memline::reovim_ml_append_current(n, p, 0, 0, &raw const reovim_memline_host);
+        memline::reovim_ml_append_current(n, p, 0, 0, memline_host() as *const _);
     }
 }
 unsafe fn format(parts: &[*const u8]) {
     unsafe {
-        language::join(&raw mut IObuff, IOSIZE, parts);
+        language::join(iobuff_ptr(), IOSIZE, parts);
     }
 }
 // Keep the Native argument boundary without an extra one-use context type.
@@ -155,10 +154,10 @@ unsafe fn word(
                     table.array,
                     table.mask,
                     untagged,
-                    reovim_hash_host.removed,
+                    hash_host().removed,
                 );
                 let key = (*item).key;
-                if !key.is_null() && key != reovim_hash_host.removed {
+                if !key.is_null() && key != hash_host().removed {
                     let count = *key.sub(2).cast::<u16>();
                     let mut digits = [0u8; 6];
                     let mut at = 5;
@@ -172,7 +171,7 @@ unsafe fn word(
                         }
                     }
                     format(&[untagged, c"\t".as_ptr().cast(), digits.as_ptr().add(at)]);
-                    p = &raw mut IObuff;
+                    p = iobuff_ptr();
                 }
             }
             append(n, p);
@@ -226,7 +225,7 @@ unsafe fn prefixes(
         if !bytes.is_null() {
             let mut depth: i32 = 0;
             current[0] = 1;
-            while depth >= 0 && !got_int {
+            while depth >= 0 && !*got_int_ptr() {
                 let d = depth as usize;
                 let mut node = indices[d];
                 let length = i32::from(*bytes.add(node as usize));
@@ -352,7 +351,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
         }
         if do_region && !regions.is_null() && pattern.is_null() {
             format(&[c"/regions=".as_ptr().cast(), regions]);
-            append(n, &raw mut IObuff);
+            append(n, iobuff_ptr());
             n += 1;
         } else {
             do_region = false;
@@ -367,7 +366,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             }
             if pattern.is_null() {
                 format(&[c"# file: ".as_ptr().cast(), (*lang).sl_fname]);
-                append(n, &raw mut IObuff);
+                append(n, iobuff_ptr());
                 n += 1;
             }
             let patlen = if !pattern.is_null() && (*lang).sl_pbyts.is_null() {
@@ -390,7 +389,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
                 indices[0] = 0;
                 current[0] = 1;
                 while depth >= 0
-                    && !got_int
+                    && !*got_int_ptr()
                     && (pattern.is_null()
                         || !complete::tail::reovim_ins_compl_interrupted(
                             &raw const reovim_complete_host,
@@ -476,7 +475,7 @@ unsafe fn info(_e: *mut Exarg) {
         );
         message::reovim_msg_start(&raw const reovim_message_core_host);
         let mut i = 0;
-        while i < (*languages()).len && !got_int {
+        while i < (*languages()).len && !*got_int_ptr() {
             let lp = entry(i);
             message::reovim_msg_puts(
                 c"file: ".as_ptr().cast(),
@@ -506,7 +505,7 @@ unsafe fn ex_dump(e: *mut Exarg) {
         if characters::reovim_spell_no_check(window()) {
             return;
         }
-        let opts = &raw const reovim_option_host;
+        let opts = option_host() as *const _;
         let language = options::reovim_get_option_value(OPT_SPELLLANG, 2, opts);
         services::reovim_do_cmdline_cmd(c"new".as_ptr().cast(), &raw const reovim_ex_service_host);
         options::reovim_set_option_value_give_err(
@@ -520,7 +519,7 @@ unsafe fn ex_dump(e: *mut Exarg) {
         );
         options::reovim_set_option_value_give_err(OPT_SPELLLANG, language, 2, opts);
         options::reovim_optval_free(language, opts);
-        if !buffer::reovim_buffer_empty(buffer(), &raw const reovim_storage_buffer_host) {
+        if !buffer::reovim_buffer_empty(buffer(), storage_buffer_host()) {
             return;
         }
         dump(
@@ -530,7 +529,7 @@ unsafe fn ex_dump(e: *mut Exarg) {
             if (*e).forceit != 0 { COUNT } else { 0 },
         );
         if line_count() > 1 {
-            memline::reovim_ml_delete_current(line_count(), 0, &raw const reovim_memline_host);
+            memline::reovim_ml_delete_current(line_count(), 0, memline_host() as *const _);
         }
         screen::reovim_redraw_later(window(), UPD_NOT_VALID, &raw const reovim_screen_host);
     }
@@ -538,7 +537,7 @@ unsafe fn ex_dump(e: *mut Exarg) {
 unsafe fn replace(_e: *mut Exarg) {
     unsafe {
         let saved = *cursor();
-        let wrap = p_ws != 0;
+        let wrap = *p_ws_ptr() != 0;
         let mut previous = 0;
         let from = repl_from;
         let to = repl_to;
@@ -557,12 +556,12 @@ unsafe fn replace(_e: *mut Exarg) {
             &[c"\\V\\<".as_ptr().cast(), from, c"\\>".as_ptr().cast()],
         );
         let length = text::length(pattern);
-        p_ws = 0;
+        *p_ws_ptr() = 0;
         *reovim_printing_host.substitutions = 0;
         *reovim_printing_host.sub_lines = 0;
         (*cursor()).line = 0;
         loop {
-            if got_int
+            if *got_int_ptr()
                 || patterns::reovim_do_search(
                     ptr::null_mut(),
                     47,
@@ -578,11 +577,8 @@ unsafe fn replace(_e: *mut Exarg) {
             {
                 break;
             }
-            let old = memline::reovim_ml_get_buf(
-                buffer(),
-                (*cursor()).line,
-                &raw const reovim_memline_host,
-            );
+            let old =
+                memline::reovim_ml_get_buf(buffer(), (*cursor()).line, memline_host() as *const _);
             if difference <= 0
                 || strncmp(
                     old.add((*cursor()).col as usize).cast(),
@@ -593,7 +589,7 @@ unsafe fn replace(_e: *mut Exarg) {
                 let size = (i64::from(memline::reovim_ml_get_length(
                     buffer(),
                     (*cursor()).line,
-                    &raw const reovim_memline_host,
+                    memline_host() as *const _,
                 )) + difference) as usize;
                 let new = allocation::reovim_xmalloc(size + 1, &raw const reovim_allocation_host)
                     .cast::<u8>();
@@ -610,7 +606,7 @@ unsafe fn replace(_e: *mut Exarg) {
                     (*cursor()).line,
                     new,
                     false,
-                    &raw const reovim_memline_host,
+                    memline_host() as *const _,
                 );
                 change::reovim_change_inserted(
                     (*cursor()).line,
@@ -627,7 +623,7 @@ unsafe fn replace(_e: *mut Exarg) {
             }
             (*cursor()).col += tolen as i32;
         }
-        p_ws = i32::from(wrap);
+        *p_ws_ptr() = i32::from(wrap);
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast(), &raw const reovim_allocation_host);
         if *reovim_printing_host.substitutions == 0 {
