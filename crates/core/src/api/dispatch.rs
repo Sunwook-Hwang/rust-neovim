@@ -1,29 +1,24 @@
 //! Generated readonly length/discriminator buckets are interpreted directly in Rust.
-use super::helpers::{self, Host as HelpersHost};
+use super::helpers;
 use crate::decoration::ApiError as Error;
 use crate::event::unpacker::Handler;
 use core::ptr;
-#[repr(C)]
-pub struct Host {
-    pub helpers: *const HelpersHost,
-    pub methods: *const Handler,
-    pub method_count: usize,
-    pub positions: *const u8,
-    pub ranges: *const [[u16; 2]; 128],
-    pub lengths: usize,
-}
-unsafe fn lookup(h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handler {
+pub type Host = u8;
+unsafe fn lookup(_h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handler {
     unsafe {
-        if n > 0 && n < h.lengths {
-            let pos = *h.positions.add(n) as usize;
+        let positions = &super::dispatch_retired::REOVIM_API_METHOD_POSITIONS;
+        let ranges = &super::dispatch_retired::REOVIM_API_METHOD_RANGES;
+        let methods = &super::dispatch_retired::method_handlers.0;
+        if n > 0 && n < positions.len() {
+            let pos = positions[n] as usize;
             assert!(pos < n);
             let character = *name.add(pos) as usize;
             if character < 128 {
-                let [low, high] = (*h.ranges.add(n))[character];
-                assert!(high as usize <= h.method_count);
+                let [low, high] = ranges[n][character];
+                assert!(high as usize <= methods.len());
                 let query = core::slice::from_raw_parts(name, n);
                 for i in low..high {
-                    let method = *h.methods.add(i as usize);
+                    let method = methods[i as usize];
                     if query == core::slice::from_raw_parts(method.name, n) {
                         return method;
                     }
@@ -39,7 +34,7 @@ unsafe fn lookup(h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handle
         let mut message = Vec::with_capacity(b"Invalid method: ".len() + text.len());
         message.extend_from_slice(b"Invalid method: ");
         message.extend_from_slice(text);
-        helpers::set_error(&*h.helpers, err, 0, &message);
+        helpers::set_error(&super::helpers::reovim_api_helpers_host, err, 0, &message);
         Handler {
             name: ptr::null(),
             function: None,

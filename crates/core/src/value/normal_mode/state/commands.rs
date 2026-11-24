@@ -222,7 +222,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         }
         if (*s).oa.operation == OP_NOP
             && (*s).oa.register == 0
-            && (*s).ca.character != (*h.input_state).event_key
+            && (*s).ca.character != crate::input::state::EVENT_KEY
         {
             showcmd::clear_showcmd(h);
         }
@@ -294,7 +294,7 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
             crate::ui::reovim_ui_flush(m.ui);
         }
         if (*s).ca.character != *h.keys.add(K_IGNORE)
-            && (*s).ca.character != (*h.input_state).event_key
+            && (*s).ca.character != crate::input::state::EVENT_KEY
         {
             *h.did_cursorhold = false;
         }
@@ -371,7 +371,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
         (*s).need_flushbuf = showcmd::add_to_showcmd(h, (*s).c);
         while normal_get_command_count(h, s) {}
         let ca = &mut (*s).ca;
-        if (*s).c == (*h.input_state).event_key {
+        if (*s).c == crate::input::state::EVENT_KEY {
             (*s).oa.previous_operator_count = ca.operator_count;
             (*s).oa.previous_count = ca.count;
         } else if ca.operator_count != 0 {

@@ -939,7 +939,7 @@ stdlib!(reovim_lua_std_iconv,(h,state:*mut State)->i32,{
         true,
         h.mbyte(),
     );
-    let allocator = (*h.converter()).allocator;
+    let allocator = super::allocator_host();
     ((*allocator).free)(from.cast());
     ((*allocator).free)(to.cast());
     if output.is_null() {

@@ -622,7 +622,7 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     let pos_len = model.method_positions.len();
     write!(
         code,
-        "static REOVIM_API_METHOD_POSITIONS: [u8; {pos_len}] = ["
+        "pub(super) static REOVIM_API_METHOD_POSITIONS: [u8; {pos_len}] = ["
     )
     .unwrap();
     for p in &model.method_positions {
@@ -631,7 +631,7 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     code.push_str("];\n");
     writeln!(
         code,
-        "static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; {pos_len}] = ["
+        "pub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; {pos_len}] = ["
     )
     .unwrap();
     for table in &model.method_ranges {
@@ -645,14 +645,7 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     writeln!(
         code,
         "#[unsafe(no_mangle)]\n\
-         pub static reovim_api_dispatch_host: Host = Host {{\n\
-         \x20   helpers: &raw const reovim_api_helpers_host,\n\
-         \x20   methods: method_handlers.0.as_ptr(),\n\
-         \x20   method_count: {mh_len},\n\
-         \x20   positions: REOVIM_API_METHOD_POSITIONS.as_ptr(),\n\
-         \x20   ranges: REOVIM_API_METHOD_RANGES.as_ptr(),\n\
-         \x20   lengths: {pos_len},\n\
-         }};"
+         pub static reovim_api_dispatch_host: Host = 0;"
     )
     .unwrap();
 

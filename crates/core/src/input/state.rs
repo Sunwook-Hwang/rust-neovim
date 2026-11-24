@@ -16,6 +16,13 @@ pub struct Event {
     pub handler: Option<unsafe extern "C" fn(*mut *mut c_void)>,
     pub arguments: [*mut c_void; 10],
 }
+pub(crate) const TERMINAL_OFFSET: usize = 12480;
+pub(crate) const EVENT_KEY: i32 = -26365;
+pub(crate) const MODE_CHANGED_EVENT: i32 = 84;
+pub(crate) const SAFE_STATE_EVENT: i32 = 95;
+pub(crate) const VIRTUAL_ALL: u32 = 4;
+pub(crate) const VIRTUAL_BLOCK: u32 = 5;
+pub(crate) const VIRTUAL_INSERT: u32 = 6;
 #[repr(C)]
 pub struct StateHost {
     pub buffers: *const super::buffer::BufferHost,
@@ -38,20 +45,10 @@ pub struct StateHost {
     pub motion_force: *const i32,
     pub restart_edit: *const i32,
     pub buffer: *const *mut c_void,
-    pub terminal_offset: usize,
     pub previous_mode: *mut u8,
     pub global_busy: *const i32,
     pub debug_mode: *const bool,
     pub was_safe: *mut bool,
-    pub event_key: i32,
-    pub mode_changed_event: i32,
-    pub safe_state_event: i32,
-    pub virtual_all: u32,
-    pub virtual_block: u32,
-    pub virtual_insert: u32,
-    pub log_safe_transition: unsafe extern "C" fn(bool),
-    pub log_safe_reset: unsafe extern "C" fn(*const u8),
-    pub log_key_name: Option<unsafe extern "C" fn(*const u8)>,
 }
 impl StateHost {
     #[inline]
@@ -110,23 +107,7 @@ impl StateHost {
     }
     #[inline]
     pub(crate) unsafe fn log_key(&self, key: i32) {
-        unsafe {
-            let Some(log) = self.log_key_name else {
-                return;
-            };
-            let _b = &*self.buffers;
-            let name = if key == self.event_key {
-                c"K_EVENT".as_ptr().cast()
-            } else {
-                crate::keycodes::reovim_get_special_key_name(
-                    key,
-                    *crate::input::buffer::buffer_hf::modifiers(),
-                    crate::input::buffer::buffer_hf::keys(),
-                )
-                .cast_const()
-            };
-            log(name)
-        }
+        let _ = (self, key);
     }
 
     #[inline]
@@ -194,7 +175,7 @@ export!(reovim_state_enter,(state:*mut VimState)->(),h,{
                 if super::buffer::reovim_vpeekc(h.buffers)!=0 || *h.typeahead_length > 0 { break super::buffer::reovim_safe_vgetc(h.buffers); }
                 if !h.queue_empty(*h.events) {
                     h.flush();
-                    break h.event_key;
+                    break EVENT_KEY;
                 }
                 if *h.redraw != 0 && !*h.wait_return && *h.mode & 0x08 == 0 {
                     h.update_screen();
@@ -202,9 +183,9 @@ export!(reovim_state_enter,(state:*mut VimState)->(),h,{
                 }
                 h.flush();
                 super::os::reovim_input_get(ptr::null_mut(),0,-1,*h.typeahead_change,*h.events,super::reader::rh_hf::os());
-                if super::os::reovim_input_available(super::reader::rh_hf::os())==0 && !h.queue_empty(*h.events) { break h.event_key; }
+                if super::os::reovim_input_available(super::reader::rh_hf::os())==0 && !h.queue_empty(*h.events) { break EVENT_KEY; }
             };
-            if key == h.event_key { super::buffer::reovim_check_end_reg_executing(true,h.buffers);super::buffer::reovim_may_sync_undo(h.buffers); }
+            if key == EVENT_KEY { super::buffer::reovim_check_end_reg_executing(true,h.buffers);super::buffer::reovim_may_sync_undo(h.buffers); }
             h.log_key(key);
             let result = ((*state).execute)(state,key);
             if result == 0 { break 'check; }
@@ -225,8 +206,8 @@ export!(reovim_virtual_active,(window:*mut c_void)->bool,h,{
     if *h.virtual_operation != -1 { return *h.virtual_operation != 0; }
     if *h.mode & 0x80 != 0 { return true; }
     let flags = h.virtual_flags(window);
-    flags == h.virtual_all || (flags & h.virtual_block != 0 && *h.visual_active && *h.visual_mode==22)
-        || (flags & h.virtual_insert != 0 && *h.mode & 0x10 != 0)
+    flags == VIRTUAL_ALL || (flags & VIRTUAL_BLOCK != 0 && *h.visual_active && *h.visual_mode==22)
+        || (flags & VIRTUAL_INSERT != 0 && *h.mode & 0x10 != 0)
 });
 export!(reovim_get_real_state,()->i32,h,{
     if *h.mode & 1 != 0 {
@@ -297,7 +278,7 @@ unsafe fn mode_string(buffer: *mut u8, h: &StateHost) {
                 push(*h.motion_force as u8);
             } else if !(*(*h.buffer)
                 .cast::<u8>()
-                .add(h.terminal_offset)
+                .add(TERMINAL_OFFSET)
                 .cast::<*mut c_void>())
             .is_null()
             {
@@ -315,7 +296,7 @@ unsafe fn mode_string(buffer: *mut u8, h: &StateHost) {
 }
 export!(reovim_get_mode,(buffer:*mut u8)->(),h,{mode_string(buffer,h);});
 export!(reovim_may_trigger_modechanged,()->(),h,{
-    if !h.has_event(h.mode_changed_event) || *h.interrupted { return; }
+    if !h.has_event(MODE_CHANGED_EVENT) || *h.interrupted { return; }
     let mut mode = [0u8;4];
     mode_string(mode.as_mut_ptr(),h);
     let current = CStr::from_ptr(mode.as_ptr().cast()).to_bytes();
@@ -330,7 +311,7 @@ export!(reovim_may_trigger_modechanged,()->(),h,{
     ptr::copy_nonoverlapping(h.previous_mode,pattern.as_mut_ptr(),previous.len());
     pattern[previous.len()]=b':';
     ptr::copy_nonoverlapping(mode.as_ptr(),pattern.as_mut_ptr().add(previous.len()+1),current.len());
-    h.apply_event(h.mode_changed_event,pattern.as_mut_ptr(),ptr::null_mut(),false,*h.buffer);
+    h.apply_event(MODE_CHANGED_EVENT,pattern.as_mut_ptr(),ptr::null_mut(),false,*h.buffer);
     ptr::copy_nonoverlapping(mode.as_ptr(),h.previous_mode,current.len()+1);
     reovim_restore_v_event(h.evaluator,event,&mut saved);
 });
@@ -346,12 +327,12 @@ unsafe fn safe_now(h: &StateHost) -> bool {
 export!(reovim_is_safe_now,()->bool,h,{safe_now(h)});
 export!(reovim_may_trigger_safestate,(safe:bool)->(),h,{
     let is_safe = safe && safe_now(h);
-    if *h.was_safe != is_safe { (h.log_safe_transition)(is_safe); }
-    if is_safe { h.apply_event(h.safe_state_event,ptr::null_mut(),ptr::null_mut(),false,*h.buffer); }
+    if *h.was_safe != is_safe { crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe); }
+    if is_safe { h.apply_event(SAFE_STATE_EVENT,ptr::null_mut(),ptr::null_mut(),false,*h.buffer); }
     *h.was_safe = is_safe;
 });
 export!(reovim_state_no_longer_safe,(reason:*const u8)->(),h,{
-    if *h.was_safe && !reason.is_null() { (h.log_safe_reset)(reason); }
+    if *h.was_safe && !reason.is_null() { crate::foundations::state_retired::reovim_state_native_log_safe_reset(reason); }
     *h.was_safe = false;
 });
 export!(reovim_get_was_safe_state,()->bool,h,{*h.was_safe});

@@ -19,10 +19,7 @@ const IOSIZE: usize = 1024 + 1;
 // HIST_COUNT
 const HIST_COUNT: usize = 5;
 
-use crate::command::ex_cmds_retired::reovim_write_host;
 use crate::ffi::libc_ext::snprintf;
-use crate::os_time::entry_os_time as os_time;
-use crate::regex::entry_vim_regfree as vim_regfree;
 use crate::startup::globals_retired::{
     Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, maptick, p_hi,
 };
@@ -77,24 +74,16 @@ pub static reovim_input_host: InputHost = InputHost {
     command_flags: (&raw const cmdmod).cast(),
     history_names: (&raw const history_names).cast(),
     // offsetof(expand_T, xp_buf)
-    expansion_buffer: 120,
-    time: os_time,
     // reovim_input_compare_folded was STRNICMP: strncasecmp (_strnicmp on Windows).
-    compare_folded: crate::text::case_compare::strncasecmp,
-    free_regex: vim_regfree,
     // offsetof(exarg_T, arg)
-    ex_argument: 0,
     interrupted: (&raw const got_int).cast(),
     columns: (&raw const Columns).cast(),
     io_buffer: (&raw mut IObuff).cast(),
-    io_capacity: IOSIZE,
     // N_("'history' option is zero")
     zero_history_message: c"'history' option is zero".as_ptr().cast(),
     trailing_error: (&raw const e_trailing_arg).cast(),
     large_value_error: (&raw const e_val_too_large).cast(),
-    history_row: reovim_input_native_history_row,
     messages: &raw const reovim_message_core_host,
-    security: &raw const reovim_write_host,
 };
 
 const HOST: *const InputHost = &raw const reovim_input_host;

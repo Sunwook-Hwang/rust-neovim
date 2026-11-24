@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
 use super::stack::Stack;
 use crate::allocation::{self, AllocationHost, Arena};
@@ -70,13 +71,22 @@ pub(crate) const ERROR_EXCEPTION: i32 = 0;
 pub(crate) const ERROR_NONE: i32 = -1;
 pub(crate) const SPECIAL_NULL: i32 = 0;
 
-#[repr(C)]
-pub struct ConverterHost {
-    allocator: *const AllocationHost,
-    decode: *const DecodeHost,
-    user: *const UserFunctionHost,
-    evaluator: *const crate::value::expression::evaluator::EvaluatorHost,
-    special: *mut bool,
+pub type ConverterHost = u8;
+#[inline]
+pub(super) fn allocator_host() -> *const AllocationHost {
+    &raw const crate::foundations::memory_retired::reovim_allocation_host
+}
+#[inline]
+pub(super) fn decode_host() -> *const DecodeHost {
+    &raw const crate::value::decode::json::retired::reovim_decode_host
+}
+#[inline]
+pub(super) fn user_host() -> *const UserFunctionHost {
+    &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
+}
+#[inline]
+pub(super) fn evaluator_host() -> *const crate::value::expression::evaluator::EvaluatorHost {
+    &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
 }
 #[inline]
 unsafe fn pop(state: *mut State, count: i32) {
@@ -309,7 +319,7 @@ convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError;host)
         }
         let mut size = 0;
         let text = lua_tolstring(state, -1, &mut size);
-        let data = allocation::reovim_arena_memdupz(arena, text, size, h.allocator);
+        let data = allocation::reovim_arena_memdupz(arena, text, size, allocator_host());
         pop(state, 1);
         ApiString { data, size }
     }
@@ -417,13 +427,6 @@ convert!(reovim_lua_pop_handle,(state,arena:*mut Arena,error:*mut ApiError;host)
 });
 crate::foundations::layout!(
     reovim_lua_converter_layout,
-    ConverterHost {
-        allocator,
-        decode,
-        user,
-        evaluator,
-        special
-    },
     TableProps {
         max_index,
         string_keys,
@@ -522,7 +525,7 @@ unsafe fn array(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiAr
                 arena,
                 length * core::mem::size_of::<ApiObject>(),
                 true,
-                host.allocator,
+                allocator_host(),
             )
             .cast(),
         }
@@ -537,7 +540,7 @@ unsafe fn dict(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiDic
                 arena,
                 length * core::mem::size_of::<ApiPair>(),
                 true,
-                host.allocator,
+                allocator_host(),
             )
             .cast(),
         }
@@ -563,7 +566,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 object: &mut result,
                 container: false,
             },
-            host.allocator,
+            allocator_host(),
         );
         while (*error).kind == ERROR_NONE && stack.len() != 0 {
             let mut current = stack.pop();
@@ -601,11 +604,11 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                                 arena,
                                 text,
                                 length,
-                                host.allocator,
+                                allocator_host(),
                             ),
                             size: length,
                         };
-                        stack.push(current, host.allocator);
+                        stack.push(current, allocator_host());
                         current = ObjectItem {
                             object: ptr::addr_of_mut!((*pair).value),
                             container: false,
@@ -623,7 +626,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     let index = (*container).size;
                     (*container).size += 1;
                     lua_rawgeti(state, -1, (index as i32).wrapping_add(1));
-                    stack.push(current, host.allocator);
+                    stack.push(current, allocator_host());
                     current = ObjectItem {
                         object: (*container).items.add(index),
                         container: false,
@@ -642,7 +645,12 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     let text = lua_tolstring(state, -1, &mut length);
                     (*current.object).kind = 4;
                     (*current.object).data.string = ApiString {
-                        data: allocation::reovim_arena_memdupz(arena, text, length, host.allocator),
+                        data: allocation::reovim_arena_memdupz(
+                            arena,
+                            text,
+                            length,
+                            allocator_host(),
+                        ),
                         size: length,
                     };
                 }
@@ -672,7 +680,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                             if props.max_index != 0 {
                                 (*current.object).data.array = array(arena, props.max_index, host);
                                 current.container = true;
-                                stack.push(current, host.allocator);
+                                stack.push(current, allocator_host());
                             }
                         }
                         DICT_OBJECT => {
@@ -685,7 +693,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                             if props.string_keys != 0 {
                                 (*current.object).data.dict = dict(arena, props.string_keys, host);
                                 current.container = true;
-                                stack.push(current, host.allocator);
+                                stack.push(current, allocator_host());
                                 lua_pushnil(state);
                             }
                         }
@@ -741,7 +749,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 pop(state, 1);
             }
         }
-        stack.destroy(host.allocator);
+        stack.destroy(allocator_host());
         if (*error).kind != ERROR_NONE {
             if arena.is_null() {
                 crate::api::incoming::reovim_api_direct_api_free_object(result);
@@ -953,7 +961,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
         let mut success = true;
         let initial = lua_gettop(state);
         let mut stack = Stack::new();
-        stack.push(ValueItem::leaf(output), host.allocator);
+        stack.push(ValueItem::leaf(output), allocator_host());
         while success && stack.len() != 0 {
             if lua_checkstack(state, lua_gettop(state) + 3) == 0 {
                 converter_retired::reovim_lua_stack_error(lua_gettop(state) + 3);
@@ -977,7 +985,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                         if current.special {
                             let pair = value::reovim_tv_list_alloc(v, 2);
                             let key = decode::reovim_decode_string(
-                                host.decode,
+                                decode_host(),
                                 text,
                                 length,
                                 true,
@@ -993,7 +1001,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                     data: Payload { number: 0 },
                                 },
                             );
-                            stack.push(current, host.allocator);
+                            stack.push(current, allocator_host());
                             value::reovim_tv_list_append_list(v, (*current.value).data.list, pair);
                             current = ValueItem::leaf(slot);
                         } else {
@@ -1001,7 +1009,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                             if value::reovim_tv_dict_add(v, (*current.value).data.dict, item) == 0 {
                                 std::process::abort();
                             }
-                            stack.push(current, host.allocator);
+                            stack.push(current, allocator_host());
                             current = ValueItem::leaf(ptr::addr_of_mut!((*item).value));
                         }
                     } else {
@@ -1024,7 +1032,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                             data: Payload { number: 0 },
                         },
                     );
-                    stack.push(current, host.allocator);
+                    stack.push(current, allocator_host());
                     current = ValueItem::leaf(slot);
                 }
             }
@@ -1046,7 +1054,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                     let mut length = 0;
                     let text = lua_tolstring(state, -1, &mut length);
                     *current.value =
-                        decode::reovim_decode_string(host.decode, text, length, false, false);
+                        decode::reovim_decode_string(decode_host(), text, length, false, false);
                 }
                 NUMBER => {
                     let number = lua_tonumber(state, -1);
@@ -1092,7 +1100,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                 if props.max_index != 0 {
                                     current.container = true;
                                     current.index = lua_gettop(state);
-                                    stack.push(current, host.allocator);
+                                    stack.push(current, allocator_host());
                                 }
                             }
                             DICT_OBJECT => {
@@ -1109,7 +1117,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                     current.special = props.string_with_nul;
                                     if current.special {
                                         decode::reovim_decode_map(
-                                            host.decode,
+                                            decode_host(),
                                             current.value,
                                             props.string_keys as isize,
                                         );
@@ -1134,7 +1142,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                     }
                                     current.container = true;
                                     current.index = lua_gettop(state);
-                                    stack.push(current, host.allocator);
+                                    stack.push(current, allocator_host());
                                     lua_pushnil(state);
                                 }
                             }
@@ -1152,7 +1160,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                 }
                 6 => {
                     let reference = executor::retired::nlua_ref_global(state, -1);
-                    let name = userfunc::reovim_user_register_luafunc(host.user, reference);
+                    let name = userfunc::reovim_user_register_luafunc(user_host(), reference);
                     let size = crate::garray::string_len(name) + 1;
                     let copy = (v.malloc)(size).cast::<u8>();
                     ptr::copy_nonoverlapping(name, copy, size);
@@ -1187,7 +1195,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                 pop(state, 1);
             }
         }
-        stack.destroy(host.allocator);
+        stack.destroy(allocator_host());
         if !success {
             (v.clear)(output);
             *output = Value {

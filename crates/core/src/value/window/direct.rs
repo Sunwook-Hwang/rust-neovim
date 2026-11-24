@@ -1993,7 +1993,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_flush(&self) {
-        unsafe { crate::popupmenu::reovim_pum_ui_flush((*crate::host_tables::api_vim()).popup) }
+        unsafe { crate::popupmenu::reovim_pum_ui_flush(crate::api::vim::vim_hf::popup()) }
     }
     #[inline]
     pub(crate) unsafe fn layout_error(&self, err: *mut c_void, kind: i32) {
@@ -2054,7 +2054,7 @@ impl WindowHost {
         unsafe {
             crate::matches::abi::reovim_match_clear_matches(
                 p,
-                (*(*crate::host_tables::api_vim()).screen).matches,
+                (*crate::api::vim::vim_hf::screen()).matches,
             );
         }
     }

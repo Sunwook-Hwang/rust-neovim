@@ -502,17 +502,10 @@ fn api_dispatch_wrappers(
         let stub = "\
 #[unsafe(no_mangle)]\n\
 pub static method_handlers: SyncHandlers<0> = SyncHandlers([]);\n\
-static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\n\
-static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n\
+pub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\n\
+pub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n\
 #[unsafe(no_mangle)]\n\
-pub static reovim_api_dispatch_host: Host = Host {\n\
-    helpers: &raw const reovim_api_helpers_host,\n\
-    methods: method_handlers.0.as_ptr(),\n\
-    method_count: 0,\n\
-    positions: REOVIM_API_METHOD_POSITIONS.as_ptr(),\n\
-    ranges: REOVIM_API_METHOD_RANGES.as_ptr(),\n\
-    lengths: 1,\n\
-};\n";
+pub static reovim_api_dispatch_host: Host = 0;\n";
         fs::write(out_dir.join("api_dispatch_wrappers.rs"), stub)
             .expect("write api_dispatch_wrappers.rs");
         return;
@@ -752,14 +745,7 @@ pub static reovim_api_dispatch_host: Host = Host {\n\
     writeln!(
         code,
         "#[unsafe(no_mangle)]\n\
-         pub static reovim_api_dispatch_host: Host = Host {{\n\
-         \x20   helpers: &raw const reovim_api_helpers_host,\n\
-         \x20   methods: method_handlers.0.as_ptr(),\n\
-         \x20   method_count: {mh_len},\n\
-         \x20   positions: REOVIM_API_METHOD_POSITIONS.as_ptr(),\n\
-         \x20   ranges: REOVIM_API_METHOD_RANGES.as_ptr(),\n\
-         \x20   lengths: {pos_len},\n\
-         }};"
+         pub static reovim_api_dispatch_host: Host = 0;"
     )
     .unwrap();
 

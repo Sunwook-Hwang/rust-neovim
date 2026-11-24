@@ -63,23 +63,13 @@ pub static reovim_state_host: StateHost = StateHost {
     restart_edit: (&raw const restart_edit).cast(),
     buffer: (&raw const curbuf).cast(),
     // offsetof(buf_T, terminal)
-    terminal_offset: 12480,
     previous_mode: (&raw mut last_mode).cast(),
     global_busy: (&raw const global_busy).cast(),
     debug_mode: (&raw const debug_mode).cast(),
     was_safe: &raw mut was_safe,
     // K_EVENT, EVENT_MODECHANGED, EVENT_SAFESTATE
-    event_key: -26365,
-    mode_changed_event: 84,
-    safe_state_event: 95,
     // kOptVeFlagAll, kOptVeFlagBlock, kOptVeFlagInsert
-    virtual_all: 4,
-    virtual_block: 5,
-    virtual_insert: 6,
-    log_safe_transition: reovim_state_native_log_safe_transition,
-    log_safe_reset: reovim_state_native_log_safe_reset,
     // NVIM_LOG_DEBUG is not defined: `.log_key_name = NULL`.
-    log_key_name: None,
 };
 
 const HOST: *const StateHost = &raw const reovim_state_host;

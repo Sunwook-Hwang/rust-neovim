@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! Lua specialization of the iterative Vimscript encoder, including native copy IDs.
 use super::*;
 use crate::hashtab::HashItem;
@@ -16,7 +17,7 @@ struct Frame {
 }
 unsafe fn nil(state: *mut State, h: &ConverterHost) {
     unsafe {
-        if *h.special {
+        if super::converter_retired::typval_conv_special {
             lua_pushnil(state);
         } else {
             super::executor::retired::nlua_pushref(
@@ -28,7 +29,7 @@ unsafe fn nil(state: *mut State, h: &ConverterHost) {
 }
 unsafe fn empty_dict(state: *mut State, h: &ConverterHost) {
     unsafe {
-        if *h.special {
+        if super::converter_retired::typval_conv_special {
             reovim_lua_create_typed_table(state, 0, 0, DICT_OBJECT, h);
         } else {
             lua_createtable(state, 0, 0);
@@ -78,7 +79,7 @@ unsafe fn start(
         } else {
             lua_createtable(state, 0, length as i32);
         }
-        frames.push(frame, h.allocator);
+        frames.push(frame, super::allocator_host());
         true
     }
 }
@@ -201,7 +202,7 @@ unsafe fn special_dict(
                 let mut length = 0;
                 let mut buffer = ptr::null_mut();
                 if !parser::reovim_encode_vim_list_to_buf(
-                    h.evaluator,
+                    super::evaluator_host(),
                     tv.data.list,
                     &mut length,
                     &mut buffer,
@@ -209,7 +210,7 @@ unsafe fn special_dict(
                     return None;
                 }
                 lua_pushlstring(state, buffer, length);
-                ((*h.allocator).free)(buffer.cast());
+                ((*super::allocator_host()).free)(buffer.cast());
             }
             5 if tv.kind == 4 => return Some(list(state, h, frames, tv.data.list, copy_id, false)),
             6 if tv.kind == 4 => {
@@ -237,7 +238,7 @@ unsafe fn special_dict(
                 let mut length = 0;
                 let mut buffer = ptr::null_mut();
                 if !parser::reovim_encode_vim_list_to_buf(
-                    h.evaluator,
+                    super::evaluator_host(),
                     (*last).value.data.list,
                     &mut length,
                     &mut buffer,
@@ -245,7 +246,7 @@ unsafe fn special_dict(
                     return None;
                 }
                 nil(state, h);
-                ((*h.allocator).free)(buffer.cast());
+                ((*super::allocator_host()).free)(buffer.cast());
             }
             _ => return None,
         }
@@ -278,12 +279,12 @@ unsafe fn one(
                 let name = if tv.kind == 3 {
                     tv.data.string
                 } else {
-                    evaluator::reovim_partial_name(h.evaluator, tv.data.pointer.cast())
+                    evaluator::reovim_partial_name(super::evaluator_host(), tv.data.pointer.cast())
                 };
                 let function = if name.is_null() {
                     ptr::null_mut()
                 } else {
-                    userfunc::reovim_user_find_func(h.user, name)
+                    userfunc::reovim_user_find_func(super::user_host(), name)
                 };
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
                     super::executor::retired::nlua_pushref(state, (*function).lua_ref);
@@ -337,7 +338,7 @@ unsafe fn one(
 }
 unsafe fn encode(state: *mut State, h: &ConverterHost, input: Value) -> bool {
     unsafe {
-        let copy_id = evaluator::reovim_get_copyID(h.evaluator);
+        let copy_id = evaluator::reovim_get_copyID(super::evaluator_host());
         let mut frames = Stack::<Frame>::new();
         let mut okay = one(state, h, &mut frames, input, copy_id);
         let values = value::decode::value_host();
@@ -400,7 +401,7 @@ unsafe fn encode(state: *mut State, h: &ConverterHost, input: Value) -> bool {
             okay = one(state, h, &mut frames, child, copy_id);
         }
         // As in Native, failed conversion retains the active containers' copy IDs.
-        frames.destroy(h.allocator);
+        frames.destroy(super::allocator_host());
         okay
     }
 }
@@ -414,7 +415,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_push_value(
 ) -> bool {
     unsafe {
         let h = &*host;
-        *h.special = flags & 1 != 0;
+        super::converter_retired::typval_conv_special = flags & 1 != 0;
         let initial = lua_gettop(state);
         if lua_checkstack(state, initial + 2) == 0 {
             super::converter_retired::reovim_lua_stack_error(initial + 4);

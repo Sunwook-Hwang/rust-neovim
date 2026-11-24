@@ -371,7 +371,7 @@ impl MappingHost {
             ];
             self.format(
                 m.io_buffer,
-                m.io_capacity,
+                crate::input::IO_CAPACITY,
                 c"'langmap': Mapping from %.*s to %.*s will not work properly"
                     .as_ptr()
                     .cast(),
@@ -1536,7 +1536,7 @@ export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
     let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
     let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<bool>();let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0),h);
     let map_type=match *text {b'n'=>2,b'u'=>1,_=>0};let mut args:MapArguments=core::mem::zeroed();
-    let argument= *command.cast::<u8>().add((*h.input()).ex_argument).cast::<*mut u8>();
+    let argument= *command.cast::<u8>().add(crate::input::EX_ARGUMENT).cast::<*mut u8>();
     let parsed=reovim_str_to_mapargs(argument,map_type==1,&mut args,h);
     if parsed==0 {
         match reovim_buf_do_map(map_type,&mut args,mode,abbreviation!=0,*h.current_buffer(),h) {

@@ -1,6 +1,6 @@
 //! Autocommand API controllers retain the separate editor autocmd service owner.
 #![allow(clippy::too_many_arguments)]
-use super::{helpers, vim};
+use super::helpers;
 use crate::{
     allocation::Arena,
     decoration::{
@@ -112,7 +112,7 @@ const EXEC_BITS: [u64; 6] = [1 << 4, 1 << 1, 1 << 3, 1 << 6, 1 << 5, 1 << 2];
 const GET_BITS: [u64; 6] = [1 << 3, 1 << 4, 1 << 6, 1 << 5, 1 << 2, 1 << 1];
 const GROUP_CLEAR: u64 = 1 << 1;
 unsafe fn helper() -> &'static helpers::Host {
-    unsafe { &*vim::reovim_api_vim_host.helpers }
+    unsafe { &*crate::api::vim::vim_hf::helpers() }
 }
 unsafe fn expect(e: *mut Error, key: &CStr, want: &CStr, kind: i32) {
     unsafe {
@@ -131,7 +131,7 @@ unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
 unsafe fn conflict(e: *mut Error, a: &CStr, b: &CStr) {
     unsafe {
         helpers::reovim_api_api_err_conflict(
-            vim::reovim_api_vim_host.helpers,
+            crate::api::vim::vim_hf::helpers(),
             e,
             a.as_ptr().cast(),
             b.as_ptr().cast(),
@@ -141,7 +141,7 @@ unsafe fn conflict(e: *mut Error, a: &CStr, b: &CStr) {
 unsafe fn required(e: *mut Error, key: &CStr) {
     unsafe {
         helpers::reovim_api_api_err_required(
-            vim::reovim_api_vim_host.helpers,
+            crate::api::vim::vim_hf::helpers(),
             e,
             key.as_ptr().cast(),
         )
@@ -205,7 +205,7 @@ unsafe fn unpack(
             4 => array_from(a, &[v]),
             5 => {
                 if helpers::reovim_api_check_string_array(
-                    vim::reovim_api_vim_host.helpers,
+                    crate::api::vim::vim_hf::helpers(),
                     v.data.array,
                     k,
                     true,
@@ -274,7 +274,8 @@ unsafe fn event(v: Object, e: *mut Error) -> i32 {
 }
 unsafe fn local_pattern(a: *mut Arena, buf: i32, e: *mut Error) -> Object {
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(vim::reovim_api_vim_host.helpers, buf, e);
+        let b =
+            helpers::reovim_api_find_buffer_by_handle(crate::api::vim::vim_hf::helpers(), buf, e);
         if (*e).kind != -1 {
             return helpers::nil();
         }
@@ -346,7 +347,7 @@ unsafe fn patterns(
                 }
             } else if pattern.kind == 5 {
                 if !helpers::reovim_api_check_string_array(
-                    vim::reovim_api_vim_host.helpers,
+                    crate::api::vim::vim_hf::helpers(),
                     pattern.data.array,
                     c"pattern".as_ptr().cast(),
                     true,
@@ -416,28 +417,28 @@ unsafe fn del(id: i64, e: *mut Error) {
 unsafe fn group_del_name(name: String, e: *mut Error) {
     unsafe {
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(vim::reovim_api_vim_host.helpers, &mut saved);
+        helpers::reovim_api_try_enter(crate::api::vim::vim_hf::helpers(), &mut saved);
         augroup_del(name.data, false);
-        helpers::reovim_api_try_leave(vim::reovim_api_vim_host.helpers, &saved, e);
+        helpers::reovim_api_try_leave(crate::api::vim::vim_hf::helpers(), &saved, e);
     }
 }
 unsafe fn group_del_id(id: i64, e: *mut Error) {
     unsafe {
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(vim::reovim_api_vim_host.helpers, &mut saved);
+        helpers::reovim_api_try_enter(crate::api::vim::vim_hf::helpers(), &mut saved);
         let name = if id == 0 {
             ptr::null_mut()
         } else {
             augroup_name(id as i32)
         };
         augroup_del(name, false);
-        helpers::reovim_api_try_leave(vim::reovim_api_vim_host.helpers, &saved, e);
+        helpers::reovim_api_try_leave(crate::api::vim::vim_hf::helpers(), &saved, e);
     }
 }
 unsafe fn group_create(channel: u64, name: String, o: *const GroupOptions, e: *mut Error) -> i64 {
     unsafe {
         let clear = (*o).present & GROUP_CLEAR == 0 || (*o).clear;
-        let old = helpers::reovim_api_api_set_sctx(vim::reovim_api_vim_host.helpers, channel);
+        let old = helpers::reovim_api_api_set_sctx(crate::api::vim::vim_hf::helpers(), channel);
         let id = augroup_add(name.data);
         if id == AUGROUP_ERROR {
             fail(e, b"Failed to set augroup");
@@ -489,7 +490,7 @@ unsafe fn create(
                         }
                         if !executor::reovim_lua_ref_is_function(
                             reference,
-                            vim::reovim_api_vim_host.lua,
+                            crate::api::vim::vim_hf::lua(),
                         ) {
                             invalid(e, c"callback", c"<not a function>".as_ptr().cast(), 0);
                             break 'create;
@@ -501,7 +502,7 @@ unsafe fn create(
                     4 => {
                         callback.kind = 1;
                         callback.data.pointer = helpers::reovim_api_string_to_cstr(
-                            vim::reovim_api_vim_host.helpers,
+                            crate::api::vim::vim_hf::helpers(),
                             o.callback.data.string,
                         )
                         .cast();
@@ -517,8 +518,10 @@ unsafe fn create(
                     }
                 }
             } else if has(3) {
-                command =
-                    helpers::reovim_api_string_to_cstr(vim::reovim_api_vim_host.helpers, o.command);
+                command = helpers::reovim_api_string_to_cstr(
+                    crate::api::vim::vim_hf::helpers(),
+                    o.command,
+                );
             } else {
                 required(e, c"'command' or 'callback'");
                 break 'create;
@@ -556,8 +559,10 @@ unsafe fn create(
                 }
                 for j in 0..pats.size {
                     let pat = (*pats.items.add(j)).data.string;
-                    let old =
-                        helpers::reovim_api_api_set_sctx(vim::reovim_api_vim_host.helpers, channel);
+                    let old = helpers::reovim_api_api_set_sctx(
+                        crate::api::vim::vim_hf::helpers(),
+                        channel,
+                    );
                     let result = autocmd_register(
                         id,
                         event,
@@ -666,7 +671,11 @@ unsafe fn execute(ev: Object, o: *mut ExecOptions, a: *mut Arena, e: *mut Error)
                 conflict(e, c"pattern", c"buf");
                 return;
             }
-            b = helpers::reovim_api_find_buffer_by_handle(vim::reovim_api_vim_host.helpers, buf, e);
+            b = helpers::reovim_api_find_buffer_by_handle(
+                crate::api::vim::vim_hf::helpers(),
+                buf,
+                e,
+            );
             if (*e).kind != -1 {
                 return;
             }
@@ -932,7 +941,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                             3 => {
                                 if executor::reovim_lua_ref_is_function(
                                     ac.callback.data.lua_ref,
-                                    vim::reovim_api_vim_host.lua,
+                                    crate::api::vim::vim_hf::lua(),
                                 ) {
                                     put(
                                         &mut info,
@@ -942,7 +951,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                                             data: ApiData {
                                                 lua_ref: executor::reovim_lua_copy_ref(
                                                     ac.callback.data.lua_ref,
-                                                    vim::reovim_api_vim_host.lua,
+                                                    crate::api::vim::vim_hf::lua(),
                                                 ),
                                             },
                                         },

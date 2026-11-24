@@ -216,13 +216,15 @@ pub(crate) unsafe fn line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i
             s,
             len,
             attr,
-            (*crate::api::incoming::ui_host()).grids,
+            &raw const crate::grid::retired::reovim_grid_host,
         )
     }
 }
 
 pub(crate) unsafe fn line_flush() {
     unsafe {
-        controller::abi::reovim_grid_grid_line_flush((*crate::api::incoming::ui_host()).grids);
+        controller::abi::reovim_grid_grid_line_flush(
+            &raw const crate::grid::retired::reovim_grid_host,
+        );
     }
 }

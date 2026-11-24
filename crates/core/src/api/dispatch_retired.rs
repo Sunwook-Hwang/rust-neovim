@@ -38,8 +38,6 @@ unsafe impl<const N: usize> Sync for SyncKeyTable<N> {}
 pub struct SyncHandlers<const N: usize>(pub [Handler; N]);
 unsafe impl<const N: usize> Sync for SyncHandlers<N> {}
 
-unsafe impl Sync for Host {}
-
 #[inline(always)]
 fn nil_object() -> ApiObject {
     ApiObject {

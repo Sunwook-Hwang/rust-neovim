@@ -419,7 +419,7 @@ unsafe fn format_error(
         let fmt = (crate::input::prompt::prompt_hf::translate)(fmt);
         crate::format::output::reovim_vsnprintf_typval(
             (*m).error_buffer,
-            (*m).io_capacity,
+            crate::input::IO_CAPACITY,
             fmt,
             ptr::null_mut(),
             args,

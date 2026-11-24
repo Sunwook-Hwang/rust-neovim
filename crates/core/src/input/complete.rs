@@ -958,7 +958,7 @@ macro_rules! export {
         /// Native completion state and arguments satisfy the original function contract.
         #[allow(non_snake_case)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const CompleteHost)->$ret {
-            unsafe {let $h=&*host;$body}
+            unsafe {let $h=&*host;let _=$h;$body}
         }
     };
 }
@@ -968,7 +968,7 @@ macro_rules! export_c {
         /// Native completion state and arguments satisfy the original function contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const CompleteHost)->$ret {
-            unsafe {let $h=&*host;$body}
+            unsafe {let $h=&*host;let _=$h;$body}
         }
     };
 }
@@ -1001,7 +1001,7 @@ export!(reovim_ins_compl_equal,(entry:*mut Match,text:*mut u8,length:usize)->boo
     if (*entry).flags & 8!=0 {return true;}
     // Identity and an empty prefix are equal without calling a comparison service.
     if length==0 || (*entry).text.data==text {return true;}
-    if (*entry).flags & 16!=0 {((*h.input()).compare_folded)((*entry).text.data,text,length)==0}
+    if (*entry).flags & 16!=0 {crate::text::case_compare::strncasecmp((*entry).text.data,text,length)==0}
     else {strncmp((*entry).text.data.cast(),text.cast(),length)==0}
 });
 export!(reovim_prepend_startcol_text,(destination:*mut ApiString,source:*mut ApiString,start:i32)->(),h,{
@@ -2308,7 +2308,7 @@ export!(reovim_ins_compl_dictionaries,(start:*mut u8,pattern:*mut u8,flags:i32,t
             if flags!=0 {break;}
         }
     }
-    *h.smart_case()=old_case;((*h.input()).free_regex)(expression.prog);(*h.input()).free(buffer.cast());
+    *h.smart_case()=old_case;crate::regex::entry_vim_regfree(expression.prog);(*h.input()).free(buffer.cast());
 });
 
 export!(reovim_may_advance_cpt_index,(source:*const u8)->bool,h,{
@@ -2787,7 +2787,7 @@ export!(reovim_get_register_completion,()->(),h,{
             let size=core::ffi::CStr::from_ptr(text.cast()).to_bytes().len();
             if adding {
                 if size==0 {continue;}
-                let original= *h.original();let equal=original.data.is_null() || if *h.ignore_case()!=0 {((*h.input()).compare_folded)(text,original.data,original.size)==0} else {strncmp(text.cast(),original.data.cast(),original.size)==0};
+                let original= *h.original();let equal=original.data.is_null() || if *h.ignore_case()!=0 {crate::text::case_compare::strncasecmp(text, original.data, original.size)==0} else {strncmp(text.cast(),original.data.cast(),original.size)==0};
                 if equal && reovim_ins_compl_add_infercase(text,size as i32,*h.ignore_case()!=0,ptr::null_mut(),direction,false,i32::MIN,h)==1 {direction=1;}
             } else {
                 let end=text.add(size);let mut p=text;
@@ -2796,7 +2796,7 @@ export!(reovim_get_register_completion,()->(),h,{
                     let mut word_end=reovim_find_word_end(p,h);if word_end<=p {word_end=p.add(crate::grapheme::reovim_utfc_ptr2len(p,compose) as usize);}
     if word_end>end {word_end=end;}
                     let length=word_end.offset_from(p) as i32;let original= *h.original();
-                    let equal=original.data.is_null() || if *h.ignore_case()!=0 {((*h.input()).compare_folded)(p,original.data,original.size)==0} else {strncmp(p.cast(),original.data.cast(),original.size)==0};
+                    let equal=original.data.is_null() || if *h.ignore_case()!=0 {crate::text::case_compare::strncasecmp(p, original.data, original.size)==0} else {strncmp(p.cast(),original.data.cast(),original.size)==0};
                     if length>0 && equal && reovim_ins_compl_add_infercase(p,length,*h.ignore_case()!=0,ptr::null_mut(),direction,false,i32::MIN,h)==1 {direction=1;}
                     p=word_end;if p<=old {p=old.add(crate::grapheme::reovim_utfc_ptr2len(old,compose) as usize);}
                 }

@@ -77,7 +77,7 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
                 .cast::<*mut u8>();
             let argument = *command
                 .cast::<u8>()
-                .add((*h.input()).ex_argument)
+                .add(crate::input::EX_ARGUMENT)
                 .cast::<*mut u8>();
             let force = if kind == 1 {
                 1

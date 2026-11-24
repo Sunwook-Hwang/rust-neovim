@@ -1,6 +1,6 @@
 //! Legacy API adapters retain old indexing, option scope and partial-result contracts.
 #![allow(clippy::too_many_arguments)]
-use super::{buffer, dispatch, extmark, helpers, vim, vimscript};
+use super::{buffer, dispatch, extmark, helpers, vimscript};
 use crate::{
     allocation::{self, Arena},
     decoration::{
@@ -39,13 +39,13 @@ fn array(a: Array) -> Object {
     }
 }
 unsafe fn helper() -> &'static helpers::Host {
-    unsafe { &*vim::reovim_api_vim_host.helpers }
+    unsafe { &*crate::api::vim::vim_hf::helpers() }
 }
 unsafe fn fields<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { p.byte_add(o).cast::<T>().read() }
 }
 unsafe fn options() -> *const options::OptionHost {
-    unsafe { (*vim::reovim_api_vim_host.grids).options }
+    unsafe { (*crate::api::vim::vim_hf::grids()).options }
 }
 unsafe fn fail(e: *mut Error, text: &[u8]) {
     unsafe { helpers::set_error(helper(), e, 1, text) }
@@ -71,10 +71,10 @@ unsafe fn add(a: &mut Array, o: Object) {
     }
 }
 unsafe fn buffer(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_buffer_by_handle(vim::reovim_api_vim_host.helpers, id, e) }
+    unsafe { helpers::reovim_api_find_buffer_by_handle(crate::api::vim::vim_hf::helpers(), id, e) }
 }
 unsafe fn window(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_window_by_handle(vim::reovim_api_vim_host.helpers, id, e) }
+    unsafe { helpers::reovim_api_find_window_by_handle(crate::api::vim::vim_hf::helpers(), id, e) }
 }
 unsafe fn exec(id: u64, src: String, output: bool, e: *mut Error) -> String {
     unsafe {
@@ -93,7 +93,7 @@ unsafe fn lua(code: String, args: Array, a: *mut Arena, e: *mut Error) -> Object
             0,
             a,
             e,
-            vim::reovim_api_vim_host.lua,
+            crate::api::vim::vim_hf::lua(),
         )
     }
 }
@@ -160,7 +160,7 @@ unsafe fn highlight(
         let group = highlight_group::reovim_syn_check_group(
             name.data,
             name.size,
-            vim::reovim_api_vim_host.highlights,
+            crate::api::vim::vim_hf::highlights(),
         );
         let mut end_line = line as i32;
         if end == crate::api::helpers::helpers_hf::max_column() {
@@ -293,7 +293,7 @@ unsafe fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: *mut Error) -> Dict {
             rgb,
             a,
             e,
-            vim::reovim_api_vim_host.highlight_core,
+            crate::api::vim::vim_hf::highlight_core(),
         )
     }
 }
@@ -303,7 +303,7 @@ unsafe fn hl_name(name: String, rgb: bool, a: *mut Arena, e: *mut Error) -> Dict
         let id = highlight_group::reovim_syn_name2id_len(
             name.data,
             length,
-            vim::reovim_api_vim_host.highlights,
+            crate::api::vim::vim_hf::highlights(),
         );
         if id == 0 {
             invalid(e, c"highlight name", name.data, 0, true);
@@ -397,8 +397,11 @@ unsafe fn vars(
                 fields::<*mut VimDict>(p, crate::value::window::WIN_VARS)
             }
             2 => {
-                let p =
-                    helpers::reovim_api_find_tab_by_handle(vim::reovim_api_vim_host.helpers, id, e);
+                let p = helpers::reovim_api_find_tab_by_handle(
+                    crate::api::vim::vim_hf::helpers(),
+                    id,
+                    e,
+                );
                 if p.is_null() {
                     return NIL;
                 }
@@ -407,7 +410,7 @@ unsafe fn vars(
             _ => (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
         };
         helpers::reovim_api_dict_set_var(
-            vim::reovim_api_vim_host.helpers,
+            crate::api::vim::vim_hf::helpers(),
             d,
             name,
             value,
@@ -532,7 +535,7 @@ unsafe fn set_option(
         } else {
             2
         };
-        let context = helpers::reovim_api_api_set_sctx(vim::reovim_api_vim_host.helpers, id);
+        let context = helpers::reovim_api_api_set_sctx(crate::api::vim::vim_hf::helpers(), id);
         options::reovim_set_option_value_for(name.data, idx, value_, flags, scope, to, e, o);
         *crate::api::helpers::helpers_hf::script() = context;
     }
@@ -637,7 +640,7 @@ unsafe fn atomic(id: u64, calls: Array, a: *mut Arena, e: *mut Error) -> Array {
             }
             add(
                 &mut results,
-                helpers::reovim_api_copy_object(vim::reovim_api_vim_host.helpers, result, a),
+                helpers::reovim_api_copy_object(crate::api::vim::vim_hf::helpers(), result, a),
             );
             if handler.allocated {
                 helpers::free_object(helper(), result);
@@ -707,11 +710,11 @@ unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
         if c == b'\n' {
             push(v, 0);
             if error {
-                crate::message::reovim_emsg((*v).items, vim::reovim_api_vim_host.messages);
+                crate::message::reovim_emsg((*v).items, crate::api::vim::vim_hf::messages());
             } else {
-                crate::message::reovim_msg((*v).items, 0, vim::reovim_api_vim_host.messages);
+                crate::message::reovim_msg((*v).items, 0, crate::api::vim::vim_hf::messages());
             }
-            if *(*vim::reovim_api_vim_host.messages).silent == 0 {
+            if *(*crate::api::vim::vim_hf::messages()).silent == 0 {
                 *(&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>() = true;
             }
             (*v).size = 0;
@@ -731,10 +734,10 @@ unsafe fn write(message: String, error: bool, writeln: bool) {
         } else {
             (&raw mut OUTPUT)
         };
-        *vim::reovim_api_vim_host.no_wait_return += 1;
+        *crate::api::vim::vim_hf::no_wait_return() += 1;
         let mut i = 0u32;
         while (i as usize) < message.size {
-            if *(*vim::reovim_api_vim_host.messages).interrupt {
+            if *(*crate::api::vim::vim_hf::messages()).interrupt {
                 break;
             }
             write_char(v, *message.data.add(i as usize), error);
@@ -743,8 +746,8 @@ unsafe fn write(message: String, error: bool, writeln: bool) {
         if writeln {
             write_char(v, b'\n', error);
         }
-        *vim::reovim_api_vim_host.no_wait_return -= 1;
-        crate::message::reovim_msg_end(vim::reovim_api_vim_host.messages);
+        *crate::api::vim::vim_hf::no_wait_return() -= 1;
+        crate::message::reovim_msg_end(crate::api::vim::vim_hf::messages());
     }
 }
 unsafe fn out(s: String) {

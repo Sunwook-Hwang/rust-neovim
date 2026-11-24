@@ -384,11 +384,7 @@ impl RegisterHost {
     }
     #[inline]
     pub(crate) unsafe fn check_filename(&self) -> i32 {
-        unsafe {
-            crate::command::buffer_commands::reovim_cmd_check_filename(
-                (*(*reg_hf::input()).security).buffers,
-            )
-        }
+        unsafe { crate::command::ex_cmds_retired::retired_check_fname() }
     }
     #[inline]
     pub(crate) unsafe fn alternate_filename(&self, message: bool) -> *mut u8 {
@@ -700,7 +696,7 @@ export!(reovim_stuff_yank,(name:i32,text:*mut u8)->i32,h,{
         (*register).lines=(*reg_hf::input()).allocate(core::mem::size_of::<ApiString>()).cast();
         *(*register).lines=ApiString {data:text,size:length};(*register).count=1;(*register).motion=0;
     }
-    (*register).timestamp=((*reg_hf::input()).time)();1
+    (*register).timestamp=crate::os_time::entry_os_time();1
 });
 export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:bool)->*mut YankRegister,h,{
     if !reovim_valid_yank_reg(name,true,h) {h.invalid_register(name);return ptr::null_mut();}
@@ -759,7 +755,7 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
     }
     (*register).motion=motion;(*register).count=line_number;
     (*reg_hf::input()).free((*register).additional);(*register).additional=ptr::null_mut();
-    (*register).timestamp=((*reg_hf::input()).time)();
+    (*register).timestamp=crate::os_time::entry_os_time();
     (*register).width=if motion==2 {if block_width== -1 {max_width as i32-1} else {block_width}} else {0};
 });
 

@@ -92,7 +92,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
         let saved = *mode;
         *prompt_hf::no_wait() += 1;
         let format = prompt_hf::translate(c"%s (y/n)?".as_ptr().cast());
-        snprintf(input.io_buffer, input.io_capacity, format, question);
+        snprintf(input.io_buffer, crate::input::IO_CAPACITY, format, question);
         let prompt = allocation::reovim_xstrdup(
             input.io_buffer,
             (&raw const crate::foundations::memory_retired::reovim_allocation_host)

@@ -16,14 +16,6 @@ pub(crate) fn api_helpers() -> *const crate::api::helpers::Host {
     &raw const crate::api::helpers::reovim_api_helpers_host
 }
 
-pub(crate) fn api_ui() -> *const crate::api::ui::Host {
-    &raw const crate::api::ui::reovim_api_ui_host
-}
-
-pub(crate) fn api_vim() -> *const crate::api::vim::Host {
-    &raw const crate::api::vim::reovim_api_vim_host
-}
-
 pub(crate) fn autocmd_context() -> *const crate::autocmd::context::ContextHost {
     &raw const crate::autocmd::retired::reovim_autocmd_context_host
 }
@@ -170,11 +162,11 @@ pub(crate) unsafe fn ex_exception() -> *const crate::ex_eval::ExceptionHost {
 }
 
 pub(crate) unsafe fn ex_setting() -> *const crate::command::settings::SettingHost {
-    unsafe { (*(*(*api_vim()).screen).matches).settings }
+    unsafe { (*(*crate::api::vim::vim_hf::screen()).matches).settings }
 }
 
 pub(crate) unsafe fn file_edit() -> *const crate::command::file_edit::FileEditHost {
-    unsafe { (*(*api_vim()).popup).file_edit }
+    unsafe { (*crate::api::vim::vim_hf::popup()).file_edit }
 }
 
 pub(crate) unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
@@ -182,11 +174,11 @@ pub(crate) unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcH
 }
 
 pub(crate) unsafe fn grid() -> *const crate::grid::controller::Host {
-    unsafe { (*api_ui()).grids }
+    &raw const crate::grid::retired::reovim_grid_host
 }
 
 pub(crate) unsafe fn highlight_core() -> *const crate::highlight::core::Host {
-    unsafe { (*api_ui()).highlights }
+    &raw const crate::highlight::core::retired::reovim_highlight_core_host
 }
 
 pub(crate) unsafe fn highlight_group() -> *const crate::highlight_group::GroupHost {
@@ -215,7 +207,7 @@ pub(crate) unsafe fn provider() -> *const crate::value::expression::evaluator::p
 }
 
 pub(crate) unsafe fn register() -> *const crate::input::register::RegisterHost {
-    unsafe { (*api_vim()).registers }
+    crate::api::vim::vim_hf::registers()
 }
 
 pub(crate) unsafe fn screen() -> *const crate::screen::ScreenHost {

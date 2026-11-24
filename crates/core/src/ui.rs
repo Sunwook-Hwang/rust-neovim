@@ -1256,15 +1256,15 @@ core_export!(reovim_ui_can_attach_more,()->bool,h,{*h.count<MAX_UI_COUNT});
 core_export!(reovim_ui_has,(extension:i32)->bool,h,{*h.extensions.add(extension as usize)});
 
 pub(crate) unsafe fn has(extension: i32) -> bool {
-    unsafe { reovim_ui_has(extension, (*crate::api::incoming::ui_host()).ui) }
+    unsafe { reovim_ui_has(extension, &raw const crate::ui::retired::reovim_ui_host) }
 }
 
 pub(crate) unsafe fn init() {
-    unsafe { reovim_ui_init((*crate::api::incoming::ui_host()).ui) }
+    unsafe { reovim_ui_init(&raw const crate::ui::retired::reovim_ui_host) }
 }
 
 pub(crate) unsafe fn flush() {
-    unsafe { reovim_ui_flush((*crate::api::incoming::ui_host()).ui) }
+    unsafe { reovim_ui_flush(&raw const crate::ui::retired::reovim_ui_host) }
 }
 core_export!(reovim_ui_check_cursor_grid,(grid:i32)->(),_h,{if *(&raw mut crate::ui::retired::cursor_grid_handle).cast::<i32>()==grid {*(&raw mut crate::ui::retired::pending_cursor_update).cast::<bool>()=true;}});
 core_export!(reovim_ui_current_col,()->i32,_h,{*(&raw mut crate::ui::retired::cursor_col).cast::<i32>()});

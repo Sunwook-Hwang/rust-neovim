@@ -7,9 +7,6 @@
 #![allow(non_upper_case_globals)]
 use super::encode::reovim_lua_push_value;
 use super::*;
-use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 
 pub(super) use crate::highlight_group::retired::syn_check_group;
 
@@ -31,7 +28,7 @@ pub struct RefState {
 }
 
 /// `static bool typval_conv_special = false;`
-static mut typval_conv_special: bool = false;
+pub(super) static mut typval_conv_special: bool = false;
 
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
@@ -65,16 +62,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
     }
 }
 
-unsafe impl Sync for ConverterHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_lua_converter_host: ConverterHost = ConverterHost {
-    allocator: &raw const reovim_allocation_host,
-    decode: &raw const crate::value::decode::json::retired::reovim_decode_host,
-    user: &raw const reovim_user_function_host,
-    evaluator: &raw const reovim_evaluator_host,
-    special: &raw mut typval_conv_special,
-};
+pub static reovim_lua_converter_host: ConverterHost = 0;
 
 #[repr(transparent)]
 pub struct Address(*const ());

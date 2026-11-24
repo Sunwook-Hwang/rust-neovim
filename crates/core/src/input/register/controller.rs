@@ -109,7 +109,13 @@ pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
             string_value(suffix.as_ptr()),
             end_value(),
         ];
-        format((*m).io_buffer, (*m).io_capacity, fmt, args.as_mut_ptr(), m);
+        format(
+            (*m).io_buffer,
+            crate::input::IO_CAPACITY,
+            fmt,
+            args.as_mut_ptr(),
+            m,
+        );
         crate::message::reovim_smsg(0, m);
     }
 }
@@ -292,7 +298,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
             .cast();
         ptr::write_bytes((*reg).lines, 0, line_count);
         (*reg).additional = ptr::null_mut();
-        (*reg).timestamp = (alloc.time)();
+        (*reg).timestamp = crate::os_time::entry_os_time();
         if motion == 2 {
             (*reg).width = (*o).end_column - (*o).start_column;
             if *(*super::reg_hf::current_window() as *mut u8)
@@ -516,7 +522,10 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
         let r = &*(&raw const crate::input::register::retired::reovim_register_host)
             .cast::<crate::input::register::RegisterHost>();
         let input = &*super::reg_hf::input();
-        let mut argument = *(ex.cast::<u8>().add(input.ex_argument).cast::<*mut u8>());
+        let mut argument = *(ex
+            .cast::<u8>()
+            .add(crate::input::EX_ARGUMENT)
+            .cast::<*mut u8>());
         if !argument.is_null() && *argument == 0 {
             argument = ptr::null_mut();
         }
