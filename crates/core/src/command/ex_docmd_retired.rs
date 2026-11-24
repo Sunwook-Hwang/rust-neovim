@@ -495,27 +495,19 @@ pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_option_host: crate::options::OptionHost;
     static reovim_array_host: ArrayHost;
     // External globals.
-    static utf8len_tab: [u8; 256];
     static mut exestack: GArray;
     // External C functions.
     fn reovim_text_gettext(message: *const u8) -> *const u8;
-    pub(super) fn valid_yank_reg(regname: i32, writing: bool) -> bool;
     fn setpcmark();
     fn beginline(flags: i32);
-    pub(super) fn end_visual_mode();
-    pub(super) fn u_clearline(buf: *mut c_void);
-    pub(super) fn u_compute_hash(buf: *mut c_void, hash: *mut u8);
     fn set_cursor_for_append_to_line();
     pub(super) fn clearmode();
     pub(super) fn redraw_curbuf_later(type_: i32);
     pub(super) fn status_redraw_curbuf();
     fn check_cursor(wp: *mut c_void);
-    pub(super) fn update_curswant();
     pub(super) fn check_nomodeline(argp: *mut *mut u8) -> bool;
-    pub(super) fn foldManualAllowed(create: bool) -> i32;
     pub(super) fn hasFolding(
         win: *mut c_void,
         lnum: i32,
@@ -524,28 +516,16 @@ unsafe extern "C" {
     ) -> bool;
     pub(super) fn ml_setmarked(lnum: i32);
     pub(super) fn ml_clearmarked();
-    pub(super) fn u_save(top: i32, bot: i32) -> i32;
     fn ml_get(lnum: i32) -> *mut u8;
-    pub(super) fn u_savedel(lnum: i32, nlines: i32) -> i32;
     pub(super) fn ml_delete(lnum: i32) -> i32;
-    pub(super) fn deleted_lines_mark(lnum: i32, count: i32);
-    pub(super) fn path_fnamecmp(fname1: *const u8, fname2: *const u8) -> i32;
     pub(super) fn bt_prompt(buf: *mut c_void) -> bool;
     fn goto_byte(cnt: i32);
-    pub(super) fn pathcmp(p: *const u8, q: *const u8, maxlen: i32) -> i32;
     pub(super) fn os_mkdir(path: *const u8, mode: i32) -> i32;
     pub(super) fn get_vim_var_str(index: i32) -> *mut u8;
-    fn cursor_valid(wp: *mut c_void) -> i32;
     fn setcursor_mayforce(wp: *mut c_void, force: bool);
     fn multiqueue_empty(q: *mut c_void) -> bool;
     fn get_fileformat_name(xp: *mut c_void, idx: i32) -> *mut u8;
     pub(super) fn msg_make(arg: *const u8);
-    pub(super) fn find_ident_under_cursor(
-        text: *mut *mut u8,
-        find_type: i32,
-        col: *mut i32,
-    ) -> usize;
-    pub(super) fn path_try_shorten_fname(full_path: *mut u8) -> *mut u8;
     fn estack_sfile(which: i32) -> *mut u8;
     fn modify_fname(
         src: *const u8,
@@ -555,10 +535,6 @@ unsafe extern "C" {
         bufp: *mut *mut u8,
         fnamelen: *mut usize,
     ) -> i32;
-    pub(super) fn path_has_wildcard(p: *const u8) -> bool;
-    pub(super) fn backslash_halve(p: *mut u8);
-    pub(super) fn get_option_sctx(opt_idx: i32) -> *mut ScriptContext;
-    pub(super) fn get_copyID() -> i32;
     fn option_set_callback_func(optval: *mut u8, optcb: *mut Callback) -> i32;
     fn callback_free(callback: *mut Callback);
     pub(super) fn get_scriptlocal_funcname(funcname: *mut u8) -> *mut u8;
@@ -568,14 +544,6 @@ unsafe extern "C" {
         ht_stack: *mut c_void,
         list_stack: *mut c_void,
     ) -> bool;
-    pub(super) fn check_cursor_moved(wp: *mut c_void);
-    pub(super) fn get_vtopline(wp: *mut c_void) -> i32;
-    pub(super) fn plines_m_win_fill(wp: *mut c_void, first: i32, last: i32) -> i32;
-    pub(super) fn get_scrolloff_value(wp: *mut c_void) -> i64;
-    pub(super) fn scrollup(line_count: *mut c_void, byfold: i32, set_cur: bool) -> bool;
-    pub(super) fn scrolldown(line_count: *mut c_void, byfold: i32, set_cur: i32) -> bool;
-    pub(super) fn cursor_correct(wp: *mut c_void);
-    pub(super) fn checkpcmark();
     pub(super) fn verbose_enter_scroll();
     pub(super) fn verbose_leave_scroll();
     pub(super) fn msg_puts(s: *const u8);
@@ -588,11 +556,9 @@ unsafe extern "C" {
     pub(super) fn msg_start();
     pub(super) fn msg_outtrans(str: *const u8, hl_id: i32, hist: bool) -> i32;
     fn redirecting() -> i32;
-    pub(super) fn mark_get_visual(buf: *mut c_void, name: i32) -> *mut c_void;
     fn mark_check(fm: *mut c_void, errormsg: *mut *const u8) -> bool;
     pub(super) fn save_last_search_pattern();
     pub(super) fn restore_last_search_pattern();
-    pub(super) fn get_findfunc() -> *mut u8;
     pub(super) fn tv_dict_add_str(
         d: *mut c_void,
         key: *const u8,
@@ -610,7 +576,6 @@ unsafe extern "C" {
     pub(super) fn func_has_ended(cookie: *mut c_void) -> i32;
     pub(super) fn func_line_end(cookie: *mut c_void);
     pub(super) fn func_line_start(cookie: *mut c_void);
-    fn dbg_find_breakpoint(file: bool, fname: *mut u8, after: i32) -> i32;
     fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32);
     fn tv_get_string(varp: *const Value) -> *const u8;
     fn shorten_fnames(force: i32);
@@ -660,21 +625,13 @@ unsafe extern "C-unwind" {
     fn maketitle();
     fn getexline(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
     fn win_split(size: i32, flags: i32) -> i32;
-    pub(super) fn set_expr_line(new_line: *mut u8);
     fn msg_ext_set_kind(kind: *const u8);
     fn getsourceline(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
     fn dbg_breakpoint(name: *mut u8, lnum: i32);
     fn getout(exitval: i32) -> !;
     fn op_delete(oap: *mut Operator) -> i32;
-    pub(super) fn op_yank(oap: *mut Operator, message: bool) -> bool;
-    pub(super) fn op_shift(oap: *mut Operator, curs_top: bool, amount: i32);
-    pub(super) fn do_put(regname: i32, reg: *mut c_void, dir: i32, count: i32, flags: i32);
-    pub(super) fn setmark(c: i32) -> i32;
     fn u_undo(count: i32);
-    pub(super) fn u_undo_and_forget(count: i32, clear: bool) -> bool;
-    pub(super) fn undo_time(step: i32, sec: bool, file: bool, absolute: bool);
     fn u_write_undo(name: *const u8, forceit: bool, buf: *mut c_void, hash: *mut u8);
-    pub(super) fn u_read_undo(name: *mut u8, hash: *const u8, orig_name: *const u8);
     fn goto_buffer(eap: *mut Exarg, start: i32, dir: i32, count: i32);
     fn screen_resize(width: i32, height: i32);
     fn source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
@@ -682,17 +639,8 @@ unsafe extern "C-unwind" {
     pub(super) fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8;
     pub(super) fn msg(s: *const u8, hl_id: i32) -> bool;
     fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32);
-    pub(super) fn draw_tabline();
     fn do_autocmd(eap: *mut Exarg, arg: *mut u8, forceit: i32);
     pub(super) fn do_augroup(arg: *mut u8, del_group: bool);
-    pub(super) fn foldCreate(wp: *mut c_void, start: Position, end: Position);
-    pub(super) fn opFoldRange(
-        first: Position,
-        last: Position,
-        opening: i32,
-        recurse: i32,
-        had_visual: bool,
-    );
     pub(super) fn putdigraph(str: *mut u8);
     pub(super) fn listdigraphs(use_headers: bool);
     fn find_pattern_in_path(
@@ -716,10 +664,8 @@ unsafe extern "C-unwind" {
     pub(super) fn ml_preserve(buf: *mut c_void, message: bool, delay_timestamp: bool);
     pub(super) fn var_redir_start(name: *mut u8, append: bool) -> i32;
     pub(super) fn var_redir_stop();
-    pub(super) fn write_reg_contents(name: i32, str: *const u8, maxlen: isize, must_append: i32);
     fn vim_dialog_yesno(type_: i32, title: *const u8, message: *const u8, dflt: i32) -> i32;
     pub(super) fn vpeekc() -> i32;
-    pub(super) fn multiqueue_process_events(q: *mut c_void);
     pub(super) fn loop_poll_events(loop_: *mut c_void, ms: i64) -> bool;
     pub(super) fn ExpandGeneric(
         pat: *const u8,
@@ -730,26 +676,16 @@ unsafe extern "C-unwind" {
         func: Option<CompleteGetter>,
         escaped: bool,
     );
-    fn ExpandOne(
-        xp: *mut c_void,
-        str: *mut u8,
-        orig: *const u8,
-        options: i32,
-        mode: i32,
-    ) -> *mut u8;
     fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: bool) -> bool;
-    pub(super) fn skip_expr(arg: *mut *mut u8, evalcookie: *mut c_void) -> i32;
     fn callback_call(
         callback: *mut Callback,
         argcount: i32,
         argvars: *mut Value,
         rettv: *mut Value,
     ) -> bool;
-    pub(super) fn do_execreg(regname: i32, colon: i32, addcr: i32, silent: i32) -> i32;
     fn normal_cmd(oap: *mut Operator, toplevel: bool);
     pub(super) fn reovim_channel_close_native(id: u64, part: i32, error: *mut *const u8) -> bool;
     fn do_ucmd(eap: *mut Exarg, preview: bool) -> i32;
-    pub(super) fn vim_regcomp(expr_arg: *mut u8, re_flags: i32) -> *mut Prog;
     fn mark_get(
         win: *mut c_void,
         buf: *mut c_void,
@@ -757,7 +693,6 @@ unsafe extern "C-unwind" {
         flags: i32,
         name: i32,
     ) -> *mut c_void;
-    pub(super) fn mark_move_to(fm: *mut c_void, flags: i32) -> i32;
     pub(super) fn do_search(
         oap: *mut c_void,
         dirc: i32,
@@ -784,25 +719,8 @@ unsafe extern "C-unwind" {
     pub(super) fn may_trigger_modechanged();
     pub(super) fn msg_scroll_flush();
     pub(super) fn msg_clr_eos();
-    pub(super) fn find_file_in_path(
-        ptr: *mut u8,
-        len: usize,
-        options: i32,
-        first: i32,
-        rel_fname: *mut u8,
-        ff_ctx: *mut *mut u8,
-        search_ctx: *mut *mut u8,
-    ) -> *mut u8;
-    pub(super) fn normal_enter(cmdwin: bool, noexmode: bool);
     fn enter_cleanup(csp: *mut crate::ex_eval::cleanup::Cleanup);
     fn leave_cleanup(csp: *mut crate::ex_eval::cleanup::Cleanup);
-    pub(super) fn win_new_tabpage(
-        after: i32,
-        filename: *mut u8,
-        tab_local: bool,
-        new_tp: *mut *mut c_void,
-    ) -> *mut c_void;
-    pub(super) fn do_check_scrollbind(check: bool);
     fn server_stop(endpoint: *const u8, silent: bool) -> bool;
     fn server_start(endpoint: *const u8) -> i32;
     fn channel_job_start(
@@ -822,13 +740,6 @@ unsafe extern "C-unwind" {
         env: *mut c_void,
         status_out: *mut i64,
     ) -> *mut c_void;
-    pub(super) fn rpc_send_call(
-        chan_id: u64,
-        method_name: *const u8,
-        args: ApiArray,
-        mem: *mut *mut c_void,
-        err: *mut ApiError,
-    ) -> ApiObject;
     pub(super) fn ui_call_restart(arg: ApiString);
     pub(super) fn proc_wait(proc: *mut c_void, timeout: i32, mut_events: *mut c_void) -> i32;
     fn dbg_check_breakpoint(eap: *mut Exarg);
@@ -840,16 +751,7 @@ unsafe extern "C-unwind" {
         is_cmd: bool,
         rettv: *mut c_void,
     ) -> bool;
-    fn do_debug(cmd: *mut u8);
     fn wait_return(redraw: i32);
-    fn nlua_exec(
-        code: ApiString,
-        name: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut c_void,
-        err: *mut ApiError,
-    ) -> ApiObject;
 }
 
 // ---------------------------------------------------------------------------
@@ -1359,7 +1261,6 @@ unsafe extern "C-unwind" {
     fn ex_mapclear(eap: *mut c_void);
     fn ex_abbreviate(eap: *mut c_void);
     fn ex_abclear(eap: *mut c_void);
-    pub(super) fn ex_lua(eap: *mut Exarg);
 }
 
 static reovim_ex_lookup_functions: SyncPtrs<7> = SyncPtrs([
@@ -1412,7 +1313,7 @@ pub static reovim_ex_argument_host: ArgumentHost = ArgumentHost {
     ids: reovim_ex_argument_ids.as_ptr(),
     allocation: &raw const reovim_allocation_host,
     dollar: (&raw mut dollar_command).cast(),
-    byte_lengths: (&raw const utf8len_tab).cast(),
+    byte_lengths: ((&raw const utf8len_tab).cast::<[u8; 256]>()).cast(),
 };
 
 #[unsafe(no_mangle)]
@@ -1529,7 +1430,7 @@ pub static reovim_ex_navigation_host: NavigationHost = NavigationHost {
 pub static reovim_ex_setting_host: SettingHost = SettingHost {
     evaluate: eval_to_string,
     range: &raw const reovim_ex_range_host,
-    options: &raw const reovim_option_host,
+    options: (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
     did_filetype_offset: 7742,
     detect: &raw mut filetype_detect,
     plugin: &raw mut filetype_plugin,
@@ -2008,7 +1909,360 @@ use crate::command::ranges::{
     reovim_cmd_set_address, reovim_cmd_set_count,
 };
 use crate::command::redirection::reovim_cmd_dialog_message;
+use crate::completion::retired::ExpandOne as dn_ExpandOne;
 use crate::completion::user::reovim_ends_excmd;
+pub(super) use crate::cursor::plines::retired::entry_plines_m_win_fill as plines_m_win_fill;
+use crate::cursor::viewport::retired::entry_check_cursor_moved as dn_check_cursor_moved;
+use crate::cursor::viewport::retired::entry_cursor_correct as dn_cursor_correct;
+use crate::cursor::viewport::retired::entry_cursor_valid as cursor_valid;
+pub(super) use crate::cursor::viewport::retired::entry_scrolldown as scrolldown;
+pub(super) use crate::cursor::viewport::retired::entry_scrollup as scrollup;
+use crate::cursor::viewport::retired::entry_update_curswant as dn_update_curswant;
+use crate::event::multiqueue::entry_multiqueue_process_events as dn_multiqueue_process_events;
+use crate::event::rpc_channel::retired::rpc_send_call as dn_rpc_send_call;
+use crate::fold::retired::entry_foldCreate as dn_foldCreate;
+pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
+use crate::fold::retired::entry_opFoldRange as dn_opFoldRange;
+use crate::input::register::retired::entry_do_execreg as dn_do_execreg;
+use crate::input::register::retired::entry_do_put as dn_do_put;
+use crate::input::register::retired::entry_op_yank as dn_op_yank;
+use crate::input::register::retired::entry_set_expr_line as dn_set_expr_line;
+pub(super) use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
+use crate::input::register::retired::entry_write_reg_contents as dn_write_reg_contents;
+use crate::lua::converter::executor::retired::ex_lua as dn_ex_lua;
+use crate::lua::converter::executor::retired::nlua_exec as dn_nlua_exec;
+use crate::options::option_retired::c_get_option_sctx as dn_get_option_sctx;
+use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+use crate::paths::file_search::find_file_in_path as dn_find_file_in_path;
+pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
+pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
+pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
+pub(super) use crate::paths::retired::entry_pathcmp as pathcmp;
+use crate::regex::entry_vim_regcomp as dn_vim_regcomp;
+use crate::statusline::retired::draw_tabline as dn_draw_tabline;
+pub(super) use crate::storage::change::retired::deleted_lines_mark;
+use crate::storage::undo::retired::entry_u_clearline as dn_u_clearline;
+use crate::storage::undo::retired::entry_u_compute_hash as dn_u_compute_hash;
+use crate::storage::undo::retired::entry_u_read_undo as dn_u_read_undo;
+pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
+pub(super) use crate::storage::undo::retired::entry_u_savedel as u_savedel;
+use crate::storage::undo::retired::entry_u_undo_and_forget as dn_u_undo_and_forget;
+use crate::storage::undo::retired::entry_undo_time as dn_undo_time;
+use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
+use crate::value::expression::evaluator::debugger::retired::entry_do_debug as dn_do_debug;
+pub(super) use crate::value::expression::evaluator::retired::get_copyID;
+use crate::value::expression::evaluator::retired::skip_expr as dn_skip_expr;
+use crate::value::expression::text::retired::entry_backslash_halve as dn_backslash_halve;
+use crate::value::marks::retired::entry_checkpcmark as dn_checkpcmark;
+use crate::value::marks::retired::entry_mark_get_visual as dn_mark_get_visual;
+use crate::value::marks::retired::entry_mark_move_to as dn_mark_move_to;
+use crate::value::marks::retired::entry_setmark as dn_setmark;
+use crate::value::mbyte::retired::utf8len_tab;
+use crate::value::normal_mode::retired::entry_do_check_scrollbind as dn_do_check_scrollbind;
+use crate::value::normal_mode::retired::entry_end_visual_mode as dn_end_visual_mode;
+use crate::value::normal_mode::retired::entry_find_ident_under_cursor as dn_find_ident_under_cursor;
+pub(super) use crate::value::normal_mode::retired::entry_get_vtopline as get_vtopline;
+use crate::value::normal_mode::retired::entry_normal_enter as dn_normal_enter;
+use crate::value::operators::retired::op_shift as dn_op_shift;
+use crate::value::window::retired::win_new_tabpage as dn_win_new_tabpage;
+// passb-adapter:checkpcmark
+#[inline]
+pub(super) unsafe fn checkpcmark() {
+    unsafe { dn_checkpcmark() }
+}
+
+// passb-adapter:mark_get_visual
+#[inline]
+pub(super) unsafe fn mark_get_visual(buf: *mut c_void, name: i32) -> *mut c_void {
+    unsafe { dn_mark_get_visual(buf as _, name as _) as _ }
+}
+
+// passb-adapter:setmark
+#[inline]
+pub(super) unsafe fn setmark(c: i32) -> i32 {
+    unsafe { dn_setmark(c as _) as _ }
+}
+
+// passb-adapter:multiqueue_process_events
+#[inline]
+pub(super) unsafe fn multiqueue_process_events(q: *mut c_void) {
+    unsafe { dn_multiqueue_process_events(q as _) }
+}
+
+// passb-adapter:mark_move_to
+#[inline]
+pub(super) unsafe fn mark_move_to(fm: *mut c_void, flags: i32) -> i32 {
+    unsafe { dn_mark_move_to(fm as _, flags as _) as _ }
+}
+// passb-adapter:end_visual_mode
+#[inline]
+pub(super) unsafe fn end_visual_mode() {
+    unsafe { dn_end_visual_mode() }
+}
+
+// passb-adapter:u_clearline
+#[inline]
+pub(super) unsafe fn u_clearline(buf: *mut c_void) {
+    unsafe { dn_u_clearline(buf as _) }
+}
+
+// passb-adapter:u_compute_hash
+#[inline]
+pub(super) unsafe fn u_compute_hash(buf: *mut c_void, hash: *mut u8) {
+    unsafe { dn_u_compute_hash(buf as _, hash as _) }
+}
+
+// passb-adapter:update_curswant
+#[inline]
+pub(super) unsafe fn update_curswant() {
+    unsafe { dn_update_curswant() }
+}
+
+// passb-adapter:find_ident_under_cursor
+#[inline]
+pub(super) unsafe fn find_ident_under_cursor(
+    text: *mut *mut u8,
+    find_type: i32,
+    col: *mut i32,
+) -> usize {
+    unsafe { dn_find_ident_under_cursor(text as _, find_type as _, col as _) as _ }
+}
+
+// passb-adapter:backslash_halve
+#[inline]
+pub(super) unsafe fn backslash_halve(p: *mut u8) {
+    unsafe { dn_backslash_halve(p as _) }
+}
+
+// passb-adapter:check_cursor_moved
+#[inline]
+pub(super) unsafe fn check_cursor_moved(wp: *mut c_void) {
+    unsafe { dn_check_cursor_moved(wp as _) }
+}
+
+// passb-adapter:cursor_correct
+#[inline]
+pub(super) unsafe fn cursor_correct(wp: *mut c_void) {
+    unsafe { dn_cursor_correct(wp as _) }
+}
+
+// passb-adapter:set_expr_line
+#[inline]
+pub(super) unsafe fn set_expr_line(new_line: *mut u8) {
+    unsafe { dn_set_expr_line(new_line as _) }
+}
+
+// passb-adapter:op_yank
+#[inline]
+pub(super) unsafe fn op_yank(oap: *mut Operator, message: bool) -> bool {
+    unsafe { dn_op_yank(oap as _, message as _) as _ }
+}
+
+// passb-adapter:do_put
+#[inline]
+pub(super) unsafe fn do_put(regname: i32, reg: *mut c_void, dir: i32, count: i32, flags: i32) {
+    unsafe { dn_do_put(regname as _, reg as _, dir as _, count as _, flags as _) }
+}
+
+// passb-adapter:u_undo_and_forget
+#[inline]
+pub(super) unsafe fn u_undo_and_forget(count: i32, clear: bool) -> bool {
+    unsafe { dn_u_undo_and_forget(count as _, clear as _) as _ }
+}
+
+// passb-adapter:undo_time
+#[inline]
+pub(super) unsafe fn undo_time(step: i32, sec: bool, file: bool, absolute: bool) {
+    unsafe { dn_undo_time(step as _, sec as _, file as _, absolute as _) }
+}
+
+// passb-adapter:u_read_undo
+#[inline]
+pub(super) unsafe fn u_read_undo(name: *mut u8, hash: *const u8, orig_name: *const u8) {
+    unsafe { dn_u_read_undo(name as _, hash as _, orig_name as _) }
+}
+
+// passb-adapter:draw_tabline
+#[inline]
+pub(super) unsafe fn draw_tabline() {
+    unsafe { dn_draw_tabline() }
+}
+
+// passb-adapter:foldCreate
+#[inline]
+pub(super) unsafe fn foldCreate(wp: *mut c_void, start: Position, end: Position) {
+    unsafe { dn_foldCreate(wp as _, start as _, end as _) }
+}
+
+// passb-adapter:opFoldRange
+#[inline]
+pub(super) unsafe fn opFoldRange(
+    first: Position,
+    last: Position,
+    opening: i32,
+    recurse: i32,
+    had_visual: bool,
+) {
+    unsafe {
+        dn_opFoldRange(
+            first as _,
+            last as _,
+            opening as _,
+            recurse as _,
+            had_visual as _,
+        )
+    }
+}
+
+// passb-adapter:write_reg_contents
+#[inline]
+pub(super) unsafe fn write_reg_contents(
+    name: i32,
+    str: *const u8,
+    maxlen: isize,
+    must_append: i32,
+) {
+    unsafe { dn_write_reg_contents(name as _, str as _, maxlen as _, must_append as _) }
+}
+
+// passb-adapter:skip_expr
+#[inline]
+pub(super) unsafe fn skip_expr(arg: *mut *mut u8, evalcookie: *mut c_void) -> i32 {
+    unsafe { dn_skip_expr(arg as _, evalcookie as _) as _ }
+}
+
+// passb-adapter:do_execreg
+#[inline]
+pub(super) unsafe fn do_execreg(regname: i32, colon: i32, addcr: i32, silent: i32) -> i32 {
+    unsafe { dn_do_execreg(regname as _, colon as _, addcr as _, silent as _) as _ }
+}
+
+// passb-adapter:normal_enter
+#[inline]
+pub(super) unsafe fn normal_enter(cmdwin: bool, noexmode: bool) {
+    unsafe { dn_normal_enter(cmdwin as _, noexmode as _) }
+}
+
+// passb-adapter:do_check_scrollbind
+#[inline]
+pub(super) unsafe fn do_check_scrollbind(check: bool) {
+    unsafe { dn_do_check_scrollbind(check as _) }
+}
+
+// passb-adapter:do_debug
+#[inline]
+unsafe fn do_debug(cmd: *mut u8) {
+    unsafe { dn_do_debug(cmd as _) }
+}
+// passb-adapter:get_option_sctx
+#[inline]
+pub(super) unsafe fn get_option_sctx(opt_idx: i32) -> *mut ScriptContext {
+    unsafe { dn_get_option_sctx(opt_idx as _) as _ }
+}
+
+// passb-adapter:op_shift
+#[inline]
+pub(super) unsafe fn op_shift(oap: *mut Operator, curs_top: bool, amount: i32) {
+    unsafe { dn_op_shift(oap as _, curs_top as _, amount as _) }
+}
+
+// passb-adapter:ExpandOne
+#[inline]
+unsafe fn ExpandOne(
+    xp: *mut c_void,
+    str: *mut u8,
+    orig: *const u8,
+    options: i32,
+    mode: i32,
+) -> *mut u8 {
+    unsafe { dn_ExpandOne(xp as _, str as _, orig as _, options as _, mode as _) as _ }
+}
+
+// passb-adapter:vim_regcomp
+#[inline]
+pub(super) unsafe fn vim_regcomp(expr_arg: *mut u8, re_flags: i32) -> *mut Prog {
+    unsafe { dn_vim_regcomp(expr_arg as _, re_flags as _) as _ }
+}
+
+// passb-adapter:find_file_in_path
+#[inline]
+pub(super) unsafe fn find_file_in_path(
+    ptr: *mut u8,
+    len: usize,
+    options: i32,
+    first: i32,
+    rel_fname: *mut u8,
+    ff_ctx: *mut *mut u8,
+    search_ctx: *mut *mut u8,
+) -> *mut u8 {
+    unsafe {
+        dn_find_file_in_path(
+            ptr as _,
+            len as _,
+            options as _,
+            first as _,
+            rel_fname as _,
+            ff_ctx as _,
+            search_ctx as _,
+        ) as _
+    }
+}
+
+// passb-adapter:win_new_tabpage
+#[inline]
+pub(super) unsafe fn win_new_tabpage(
+    after: i32,
+    filename: *mut u8,
+    tab_local: bool,
+    new_tp: *mut *mut c_void,
+) -> *mut c_void {
+    unsafe { dn_win_new_tabpage(after as _, filename as _, tab_local as _, new_tp as _) as _ }
+}
+
+// passb-adapter:rpc_send_call
+#[inline]
+pub(super) unsafe fn rpc_send_call(
+    chan_id: u64,
+    method_name: *const u8,
+    args: ApiArray,
+    mem: *mut *mut c_void,
+    err: *mut ApiError,
+) -> ApiObject {
+    unsafe {
+        dn_rpc_send_call(
+            chan_id as _,
+            method_name as _,
+            args as _,
+            mem as _,
+            err as _,
+        ) as _
+    }
+}
+
+// passb-adapter:nlua_exec
+#[inline]
+unsafe fn nlua_exec(
+    code: ApiString,
+    name: *const u8,
+    args: ApiArray,
+    mode: i32,
+    arena: *mut c_void,
+    err: *mut ApiError,
+) -> ApiObject {
+    unsafe {
+        dn_nlua_exec(
+            code as _, name as _, args as _, mode as _, arena as _, err as _,
+        ) as _
+    }
+}
+
+// passb-adapter:ex_lua
+#[inline]
+pub(super) unsafe fn ex_lua(eap: *mut Exarg) {
+    unsafe { dn_ex_lua(eap as _) }
+}
+pub(super) use crate::options::option_retired::c_get_findfunc as get_findfunc;
+pub(super) use crate::options::option_retired::c_get_scrolloff_value as get_scrolloff_value;
 
 // ---------------------------------------------------------------------------
 // Exported C entry points (79 global functions + static-referenced helpers)

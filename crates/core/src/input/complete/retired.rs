@@ -36,13 +36,20 @@ use super::{
     },
 };
 use crate::cursor::retired::reovim_cursor_host;
+use crate::extmark::native::REOVIM_EXTMARK_HOST as reovim_extmark_host;
 use crate::fileio::retired::c_vim_fgets as vim_fgets;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::input::register::retired::reovim_register_host;
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+use crate::popupmenu::retired::reovim_pum_host;
+use crate::search::patterns::retired::reovim_search_path_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
 use crate::tag::retired::find_tags;
 use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
+use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::value::typval_retired::reovim_value_host;
 use crate::{
     decoration::ApiString,
@@ -79,13 +86,7 @@ const _: () = {
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
 
-    static reovim_pum_host: PumHost;
-    static reovim_option_host: OptionHost;
     static reovim_expression_host: ExpressionHost;
-    static reovim_memline_host: MemlineHost;
-    static reovim_lua_runtime_host: LuaRuntimeHost;
-    static reovim_extmark_host: ExtmarkHost;
-    static reovim_search_path_host: SearchPathHost;
 
     static pum_want: PumWant;
     static curbuf: *mut c_void;
@@ -132,7 +133,6 @@ unsafe extern "C" {
     static p_act: i64;
     static p_fic: i32;
     static p_wic: i32;
-    static mut reovim_dictionary_number_buffer: u8;
 }
 
 const EXPAND_SIZE: usize = 392;
@@ -318,7 +318,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn lua_owner(&self) -> *const crate::lua::converter::executor::RuntimeHost {
-        &raw const reovim_lua_runtime_host
+        (&raw const reovim_lua_runtime_host).cast::<LuaRuntimeHost>()
     }
     #[inline(always)]
     pub(crate) fn user_owner(
@@ -328,11 +328,11 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn extmark_owner(&self) -> *const crate::extmark::Host {
-        &raw const reovim_extmark_host
+        (&raw const reovim_extmark_host).cast::<ExtmarkHost>()
     }
     #[inline(always)]
     pub(crate) fn path_owner(&self) -> *const crate::search::patterns::PathHost {
-        &raw const reovim_search_path_host
+        (&raw const reovim_search_path_host).cast::<SearchPathHost>()
     }
     #[inline(always)]
     pub(crate) fn search_options(&self) -> i32 {
@@ -371,11 +371,11 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn popup_owner(&self) -> *const crate::popupmenu::Host {
-        &raw const reovim_pum_host
+        (&raw const reovim_pum_host).cast::<PumHost>()
     }
     #[inline(always)]
     pub(crate) fn memline_owner(&self) -> *const crate::storage::memline::Host {
-        &raw const reovim_memline_host
+        (&raw const reovim_memline_host).cast::<MemlineHost>()
     }
     #[inline(always)]
     pub(crate) fn mbyte_owner(&self) -> *const crate::value::mbyte::MbyteHost {
@@ -383,7 +383,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn dictionary_number_buffer(&self) -> *mut u8 {
-        &raw mut reovim_dictionary_number_buffer
+        (&raw mut reovim_dictionary_number_buffer).cast::<u8>()
     }
     #[inline(always)]
     pub(crate) fn completed_item_index(&self) -> i32 {
@@ -407,7 +407,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn options(&self) -> *const OptionHost {
-        &raw const reovim_option_host
+        (&raw const reovim_option_host).cast::<OptionHost>()
     }
     #[inline(always)]
     pub(crate) fn values(&self) -> *const ValueHost {

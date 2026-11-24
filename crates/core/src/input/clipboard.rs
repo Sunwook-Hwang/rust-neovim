@@ -2,12 +2,30 @@
 use super::register::{self, YankRegister};
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::register::retired::reovim_register_host;
+use crate::value::expression::evaluator::retired::eval_call_provider as dn_eval_call_provider;
+use crate::value::expression::evaluator::retired::eval_has_provider as dn_eval_has_provider;
 use crate::{
     allocation::{self},
     decoration::ApiString,
     value::{self, List, Value},
 };
 use core::{ffi::CStr, ptr};
+// passb-adapter:eval_has_provider
+#[inline]
+unsafe fn eval_has_provider(name: *const core::ffi::c_char, fast: bool) -> bool {
+    unsafe { dn_eval_has_provider(name as _, fast as _) as _ }
+}
+
+// passb-adapter:eval_call_provider
+#[inline]
+unsafe fn eval_call_provider(
+    name: *const u8,
+    method: *const u8,
+    args: *mut core::ffi::c_void,
+    discard: bool,
+) -> Value {
+    unsafe { dn_eval_call_provider(name as _, method as _, args as _, discard as _) as _ }
+}
 static mut BATCH_CHANGE_COUNT: i32 = 0;
 static mut CLIPBOARD_DELAY_UPDATE: bool = false;
 static mut CLIPBOARD_NEEDS_UPDATE: bool = false;
@@ -24,13 +42,6 @@ unsafe extern "C" {
 
     static mut cb_flags: u32;
     fn redirecting() -> i32;
-    fn eval_has_provider(name: *const core::ffi::c_char, fast: bool) -> bool;
-    fn eval_call_provider(
-        name: *const u8,
-        method: *const u8,
-        args: *mut core::ffi::c_void,
-        discard: bool,
-    ) -> Value;
     #[allow(clashing_extern_declarations)]
     fn msg(s: *const u8, hl_id: i32) -> bool;
 }

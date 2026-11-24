@@ -15,6 +15,7 @@ use super::{
 pub(super) use crate::storage::{
     change::retired::reovim_storage_change_host, undo::retired::reovim_storage_undo_host,
 };
+pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
 use crate::{
     arglist::retired::get_arglist_exp,
     command::ranges::Exarg,
@@ -47,7 +48,6 @@ use crate::{
     value::{
         expression::evaluator::vars::retired::{entry_eval_spell_expr, entry_get_spellword},
         mbyte::{self, Conversion},
-        normal_mode::NormalHost,
         typval_retired::entry_tv_list_unref,
         window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
@@ -195,10 +195,9 @@ pub(super) use crate::ffi::utf8proc::{utf8proc_decompose_char, utf8proc_grapheme
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_hash_host: HashHost;
-    pub(super) static reovim_normal_mode_host: NormalHost;
     pub(crate) static mut curwin: *mut c_void;
-    pub(super) static hash_removed: u8;
     fn strerror(errnum: c_int) -> *const c_char;
+    pub(super) static hash_removed: u8;
 }
 
 // Constants verified against macOS arm64 Neovim C headers.

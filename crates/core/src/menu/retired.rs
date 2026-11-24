@@ -18,8 +18,14 @@ use super::translation::ex_menutranslate_impl;
 use super::tree::reovim_menu_find;
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::GArray;
+use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::startup::globals_retired;
 use crate::value::{List, Value};
+// passb-adapter:pum_show_popupmenu
+#[inline]
+pub(super) unsafe fn pum_show_popupmenu(menu: *mut Menu) {
+    unsafe { dn_pum_show_popupmenu(menu as _) }
+}
 use core::{
     ffi::{CStr, c_void},
     mem::{align_of, size_of},
@@ -45,7 +51,6 @@ unsafe extern "C-unwind" {
         replace_spaces: bool,
         replace_lt: bool,
     ) -> *mut u8;
-    pub(super) fn pum_show_popupmenu(menu: *mut Menu);
     pub(super) fn get_real_state() -> i32;
 }
 pub(super) use crate::autocmd::retired::apply_autocmds;

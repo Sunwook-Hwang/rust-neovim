@@ -8,9 +8,12 @@ mod platform;
 mod query;
 
 use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
+use crate::fileio::retired::reovim_file_pattern_host;
+use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::{ArrayHost, GArray, clear, grow, reovim_ga_init};
 use crate::input::os::{OsHost, reovim_os_breakcheck};
 use crate::options::{field, load};
+use crate::paths::retired::entry_path_full_compare as path_full_compare;
 use crate::value::window::{
     WindowHost, reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr,
 };
@@ -299,9 +302,7 @@ pub(crate) mod retired {
     }
 
     unsafe extern "C" {
-        static reovim_array_host: ArrayHost;
-        static reovim_file_pattern_host: crate::fileio::patterns::PatternHost;
-        fn path_full_compare(s1: *mut u8, s2: *mut u8, checkname: bool, expandenv: bool) -> i32;
+
         #[cfg(windows)]
         fn slash_adjust(p: *mut u8);
     }

@@ -6,6 +6,10 @@ use super::{
     converter,
     helpers::{self, Host as HelpersHost},
 };
+use crate::grid::retired::reovim_grid_host;
+use crate::highlight::core::retired::reovim_highlight_core_host;
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::popupmenu::retired::reovim_pum_host;
 use crate::{
     allocation::{self, Arena},
     command::normal::{self, NormalCommandHost},
@@ -815,6 +819,7 @@ unsafe fn proc_info(h: &Host, pid: i64, arena: *mut Arena, err: *mut Error) -> O
 macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Host layouts and arguments follow the original editor API ownership contract.
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret { unsafe {$kernel(&*h,$($arg),*)} }
 }}
 macro_rules! export_c {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
@@ -2723,14 +2728,11 @@ export_c!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*m
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
 unsafe extern "C" {
-    static reovim_lua_runtime_host: executor::RuntimeHost;
-    static reovim_highlight_core_host: hlcore::Host;
-    static reovim_grid_host: crate::grid::controller::Host;
-    static reovim_pum_host: crate::popupmenu::Host;
-    static reovim_message_core_host: crate::message::Host;
+
     fn script_autoload(name: *const u8, len: usize, reload: bool) -> bool;
     fn xmalloc(size: usize) -> *mut c_void;
     fn do_source(path: *mut u8, check_other: bool, is_vimrc: i32, sid: *mut i32) -> i32;
+    static reovim_message_core_host: crate::message::Host;
 }
 use crate::fold::retired::entry_fold_info as fold_info;
 use crate::os_proc::os_proc_children;

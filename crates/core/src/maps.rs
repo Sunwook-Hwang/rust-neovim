@@ -1,4 +1,5 @@
 //! Native map layouts with probing, ownership and rehashing performed in Rust.
+use crate::foundations::garray_retired::reovim_array_host;
 use crate::{decoration::ApiString, garray::ArrayHost};
 use core::{
     ffi::{CStr, c_void},
@@ -28,7 +29,6 @@ pub struct Map {
 
 unsafe extern "C" {
     fn abort() -> !;
-    static reovim_array_host: ArrayHost;
 }
 /// Copies one key or value slot. Integer and pointer slots are copied inline instead of
 /// through an out-of-line `memmove`; the full slot is read before it is written.

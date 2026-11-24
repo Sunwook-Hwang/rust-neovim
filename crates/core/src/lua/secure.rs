@@ -1,16 +1,14 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
 use super::*;
 use crate::ffi::luajit::{lua_getfield, lua_settable};
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::value::expression::evaluator::userfunc::ExCommand;
+use crate::value::typval_retired::reovim_value_host;
 use core::ffi::CStr;
 
 const INVALID_ARG: *const u8 = c"E475: Invalid argument: %s".as_ptr().cast();
 const TRUST_ERROR: *const u8 = c"E5570: Cannot update trust file: %s".as_ptr().cast();
 
-unsafe extern "C-unwind" {
-    static reovim_value_host: value::ValueHost;
-    static reovim_lua_runtime_host: executor::RuntimeHost;
-}
 unsafe fn secure_function(state: *mut State, name: *const u8) {
     unsafe {
         lua_getfield(state, -10002, c"vim".as_ptr().cast());

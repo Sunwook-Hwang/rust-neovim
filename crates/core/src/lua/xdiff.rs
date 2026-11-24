@@ -6,6 +6,7 @@ use crate::ffi::luajit::{
     luaL_where,
 };
 use crate::linematch::File;
+use crate::lua::converter::executor::retired::api_free_luaref;
 use core::ffi::{CStr, c_long};
 #[repr(C)]
 pub struct Hunk {
@@ -534,7 +535,6 @@ struct LuaLBufferStorage {
 unsafe extern "C-unwind" {
     static reovim_lua_converter_host: ConverterHost;
     fn KeyDict_xdl_diff_get_field(str_: *const u8, len: usize) -> *mut KeyField;
-    fn api_free_luaref(reference: i32);
 }
 
 /// # Safety

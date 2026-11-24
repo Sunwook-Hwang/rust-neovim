@@ -12,6 +12,7 @@ pub(super) use crate::foundations::garray_retired::reovim_array_host;
 pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;
 pub(crate) use crate::input::mapping::retired::reovim_mapping_host;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
+pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
 use core::{ffi::c_void, ptr};
@@ -35,7 +36,6 @@ unsafe extern "C" {
     pub(super) static mut p_cpo: *mut u8;
     pub(super) static mut curwin: *mut c_void;
     pub(super) static mut emsg_skip: i32;
-    pub(super) fn add_to_showcmd(c: i32) -> bool;
     pub(super) fn utf8proc_grapheme_break(first: i32, second: i32) -> bool;
 }
 // Only its address is taken (`source_getter_identity`); spelled like the other declarations.

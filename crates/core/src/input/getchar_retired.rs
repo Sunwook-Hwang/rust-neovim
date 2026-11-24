@@ -23,12 +23,14 @@ use super::{
     reovim_vpeekc_any, reovim_vungetc,
 };
 use crate::command::ex_docmd_retired::reovim_ex_display_host;
+use crate::cursor::mouse::retired::reovim_mouse_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::state_retired::reovim_state_host;
 use crate::input::edit::retired::reovim_insert_ui_host;
 use crate::input::mapping::retired::reovim_mapping_host;
 use crate::input::os::retired::reovim_os_input_host;
 use crate::keycodes::retired::reovim_key_host;
+use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 use crate::{
     allocation::{xfree, xmalloc, xrealloc},
     cursor::mouse::Host as MouseHost,
@@ -55,9 +57,6 @@ unsafe extern "C" {
     static stderr: *mut c_void;
     fn fprintf(stream: *mut c_void, fmt: *const u8, ...) -> i32;
     fn uv_strerror(err: i32) -> *const u8;
-
-    static reovim_mouse_host: MouseHost;
-    static reovim_storage_lifecycle_host: StorageLifecycleHost;
 
     static mut restart_edit: i32;
     static mut cmd_silent: bool;
@@ -296,7 +295,7 @@ unsafe impl Sync for ReaderHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_input_buffer_host: BufferHost = BufferHost {
-    mouse: &raw const reovim_mouse_host,
+    mouse: (&raw const reovim_mouse_host).cast::<MouseHost>(),
     prompt: &raw const reovim_prompt_input_host,
     input: &raw const reovim_input_host,
     state: &raw const reovim_state_host,
@@ -428,7 +427,7 @@ pub static reovim_input_buffer_host: BufferHost = BufferHost {
     message_position: [(&raw mut msg_row).cast_const(), &raw const msg_col],
     mouse_variables: [51, 52, 53, 54],
     window_mouse_offsets: [112, 0],
-    storage_lifecycle: &raw const reovim_storage_lifecycle_host,
+    storage_lifecycle: (&raw const reovim_storage_lifecycle_host).cast::<StorageLifecycleHost>(),
     display_owner: &raw const reovim_ex_display_host,
     system_error: uv_strerror,
     open_error_format: s(c"E484: Can't open file %s: %s"),

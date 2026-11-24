@@ -1049,10 +1049,6 @@ pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: us
     unsafe { crate::text::reovim_text_upper(dst, src, n, false) }
 }
 
-unsafe extern "C" {
-    static reovim_message_core_host: crate::message::Host;
-}
-
 unsafe extern "C" fn escape_alloc(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
@@ -1176,4 +1172,9 @@ mod wrapper_tests {
             );
         }
     }
+}
+
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    static reovim_message_core_host: crate::message::Host;
 }

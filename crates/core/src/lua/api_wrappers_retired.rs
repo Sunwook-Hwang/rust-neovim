@@ -27,6 +27,7 @@ use crate::ffi::luajit::{
     lua_concat, lua_createtable, lua_error, lua_gettop, lua_pushcclosure, lua_pushstring,
     lua_setfield, luaL_error, luaL_where,
 };
+use crate::lua::converter::executor::retired::active_lstate;
 use crate::{
     allocation::Arena,
     api::{
@@ -52,7 +53,7 @@ const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static mut active_lstate: *mut State;
+
     static textlock: i32;
 }
 

@@ -3,6 +3,7 @@
 //! live here. Every scalar host field is the value of the original C initializer on
 //! the build target (checked by `tests/storage_retired_undo_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
+pub(super) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg;
 use super::{codec::Extmark, save::SaveHost, *};
 use crate::value::Value;
 
@@ -80,10 +81,7 @@ pub(super) unsafe fn verbose_leave() {
 unsafe extern "C" {
     pub(super) fn redrawWinline(w: *mut c_void, line: i32);
 }
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn get_buf_arg(value: *mut Value) -> *mut c_void;
-}
+
 use crate::allocation::xfree;
 pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
 pub(super) use crate::completion::ex_getln_retired::{

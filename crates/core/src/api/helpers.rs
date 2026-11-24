@@ -1,6 +1,8 @@
 //! API ownership, keysets, error state and borrowed editor handles.
 pub(crate) const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::{
     allocation::{self, AllocationHost, Arena},
     decoration::{
@@ -1463,6 +1465,7 @@ macro_rules! export {
         /// # Safety
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
             unsafe { $kernel(&*h, $($arg),*) }
         }
@@ -1642,11 +1645,10 @@ static mut API_METADATA: Object = Object {
 };
 static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
 unsafe extern "C" {
-    static reovim_decode_host: DecodeHost;
-    static reovim_unpacker_host: unpacker::Host;
-    static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
-    fn script_is_lua(sid: i32) -> bool;
+
     fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
+    static reovim_unpacker_host: unpacker::Host;
+    static reovim_decode_host: DecodeHost;
 }
 unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]

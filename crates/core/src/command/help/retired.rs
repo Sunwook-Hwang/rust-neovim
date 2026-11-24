@@ -16,6 +16,7 @@ use crate::command::{
     services::{ServiceHost, reovim_do_cmdline_cmd},
 };
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::{ArrayHost, string_len};
 use core::{
     ffi::{CStr, c_void},
@@ -29,6 +30,48 @@ use crate::command::ex_docmd_retired::reovim_ex_range_host;
 use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::completion::retired::ExpandInit;
 use crate::completion::retired::ExpandOne;
+use crate::lua::converter::executor::retired::nlua_exec as dn_nlua_exec;
+pub(crate) use crate::paths::retired::entry_add_pathsep as add_pathsep;
+use crate::paths::retired::entry_free_wild as dn_FreeWild;
+pub(crate) use crate::paths::retired::entry_gen_expand_wildcards as gen_expand_wildcards;
+use crate::paths::retired::entry_path_full_compare as dn_path_full_compare;
+// passb-adapter:FreeWild
+#[inline]
+pub(crate) unsafe fn FreeWild(count: i32, files: *mut *mut u8) {
+    unsafe { dn_FreeWild(count as _, files as _) }
+}
+
+// passb-adapter:path_full_compare
+#[inline]
+pub(super) unsafe fn path_full_compare(
+    a: *const u8,
+    b: *const u8,
+    checkname: bool,
+    expandenv: bool,
+) -> i32 {
+    unsafe { dn_path_full_compare(a as _, b as _, checkname as _, expandenv as _) as _ }
+}
+// passb-adapter:nlua_exec
+#[inline]
+unsafe fn nlua_exec(
+    script: ApiString,
+    name: *const u8,
+    args: ApiArray,
+    mode: i32,
+    arena: *mut c_void,
+    err: *mut ApiError,
+) -> ApiObject {
+    unsafe {
+        dn_nlua_exec(
+            script as _,
+            name as _,
+            args as _,
+            mode as _,
+            arena as _,
+            err as _,
+        ) as _
+    }
+}
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::input::os::retired::line_breakcheck;
@@ -38,25 +81,8 @@ pub(crate) use crate::ffi::libc_ext::strcmp;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(crate) fn FreeWild(count: i32, files: *mut *mut u8);
     pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
-    pub(crate) fn add_pathsep(path: *mut u8) -> bool;
-    pub(super) fn path_full_compare(
-        a: *const u8,
-        b: *const u8,
-        checkname: bool,
-        expandenv: bool,
-    ) -> i32;
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
-    fn nlua_exec(
-        script: ApiString,
-        name: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut c_void,
-        err: *mut ApiError,
-    ) -> ApiObject;
-    static reovim_array_host: ArrayHost;
 }
 pub(super) use crate::tag::retired::do_tag;
 pub(super) use crate::tag::retired::find_tags;
@@ -64,13 +90,6 @@ pub(crate) use crate::value::window::retired::win_split;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(crate) fn gen_expand_wildcards(
-        count: i32,
-        patterns: *mut *mut u8,
-        num_file: *mut i32,
-        files: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32;
     pub(super) fn do_in_path(
         path: *mut u8,
         prefix: *const u8,

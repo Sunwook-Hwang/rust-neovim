@@ -152,6 +152,7 @@ macro_rules! export {
         /// # Safety
         /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
         #[allow(clippy::too_many_arguments)]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const SearchHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }
@@ -2025,6 +2026,8 @@ use crate::ffi::libc_ext::strncmp;
 use crate::ffi::utf8proc::utf8proc_decompose_char;
 use crate::ffi::utf8proc::utf8proc_grapheme_break;
 use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
 
 unsafe extern "C" {
     fn atol(source: *const u8) -> i64;
@@ -2034,8 +2037,6 @@ unsafe extern "C" {
     fn __errno_location() -> *mut i32;
     #[cfg(windows)]
     fn _errno() -> *mut i32;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_memline_host: crate::storage::memline::Host;
     static reovim_expression_host: crate::value::expression::ExpressionHost;
 }
 #[allow(clippy::too_many_arguments)]
@@ -2998,7 +2999,11 @@ impl SearchHost {
     }
     #[inline]
     pub(crate) unsafe fn magic_set(&self) -> bool {
-        unsafe { crate::options::reovim_magic_isset(&raw const reovim_option_host) }
+        unsafe {
+            crate::options::reovim_magic_isset(
+                (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn history(&self, pat: *mut u8, len: usize) {
@@ -3119,21 +3124,24 @@ impl SearchHost {
                 if skipnul {
                     crate::storage::memline::reovim_ml_increment_skip(
                         pos,
-                        &raw const reovim_memline_host,
+                        (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
                     );
                 } else {
                     crate::storage::memline::reovim_ml_increment(
                         pos,
-                        &raw const reovim_memline_host,
+                        (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
                     );
                 }
             } else if skipnul {
                 crate::storage::memline::reovim_ml_decrement_skip(
                     pos,
-                    &raw const reovim_memline_host,
+                    (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
                 );
             } else {
-                crate::storage::memline::reovim_ml_decrement(pos, &raw const reovim_memline_host);
+                crate::storage::memline::reovim_ml_decrement(
+                    pos,
+                    (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
+                );
             }
         }
     }
@@ -3205,7 +3213,12 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn goto_cmdline(&self, clr: bool) {
-        unsafe { crate::completion::reovim_gotocmdline(clr, &raw const reovim_option_host) }
+        unsafe {
+            crate::completion::reovim_gotocmdline(
+                clr,
+                (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
+            )
+        }
     }
     #[inline]
     unsafe fn path_numbers(&self, count: i32, lnum: i32) {
@@ -3238,7 +3251,12 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn short_message(&self, flag: u8) -> bool {
-        unsafe { crate::options::reovim_shortmess(i32::from(flag), &raw const reovim_option_host) }
+        unsafe {
+            crate::options::reovim_shortmess(
+                i32::from(flag),
+                (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
+            )
+        }
     }
     #[inline]
     unsafe fn search_error(&self, kind: i32, pattern: *const u8) {
@@ -3298,7 +3316,10 @@ impl SearchHost {
                     );
                     crate::message::reovim_msg_clr_eos(&raw const reovim_message_core_host);
                     crate::message::reovim_msg_check(&raw const reovim_message_core_host);
-                    crate::completion::reovim_gotocmdline(false, &raw const reovim_option_host);
+                    crate::completion::reovim_gotocmdline(
+                        false,
+                        (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
+                    );
                     crate::ui::reovim_ui_flush(&raw const reovim_ui_host);
                     crate::ui::reovim_ui_busy_stop(&raw const reovim_ui_host);
                     *reovim_message_core_host.nowait = true;
@@ -3352,12 +3373,12 @@ impl SearchHost {
             if forward {
                 crate::storage::memline::reovim_ml_increment_skip(
                     pos,
-                    &raw const reovim_memline_host,
+                    (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
                 )
             } else {
                 crate::storage::memline::reovim_ml_decrement_skip(
                     pos,
-                    &raw const reovim_memline_host,
+                    (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
                 )
             }
         }

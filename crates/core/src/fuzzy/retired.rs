@@ -4,6 +4,7 @@
 //! object or function (checked by `tests/misc_retired_fuzzy_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{FuzzyHost, Item, StringMatch};
+use crate::foundations::garray_retired::reovim_array_host;
 use crate::{
     codec::REOVIM_BINARY_CODEC_HOST,
     garray::GArray,
@@ -27,7 +28,6 @@ unsafe extern "C" {
     ) -> bool;
     fn callback_free(callback: *mut Callback);
     fn xstrdup(string: *const u8) -> *mut u8;
-    static reovim_array_host: crate::garray::ArrayHost;
 }
 use crate::value::expression::text::retired::entry_vim_iswordc as vim_iswordc;
 use crate::value::mbyte::retired::{mb_islower, mb_isupper, reovim_unicode_property};

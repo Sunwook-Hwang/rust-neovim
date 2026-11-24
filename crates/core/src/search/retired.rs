@@ -5,8 +5,14 @@
 use super::path::PathHost;
 use super::state::StateHost;
 use super::*;
+use crate::cursor::retired::entry_check_cursor as dn_check_cursor;
 use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
+// passb-adapter:check_cursor
+#[inline]
+unsafe fn check_cursor(wp: *mut c_void) {
+    unsafe { dn_check_cursor(wp as _) }
+}
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
@@ -19,7 +25,6 @@ unsafe extern "C" {
     fn verbose_leave();
     fn msg(s: *const u8, hl_id: i32) -> bool;
     fn msg_end() -> bool;
-    fn check_cursor(wp: *mut c_void);
 }
 
 const IOSIZE: usize = 1025;

@@ -12,26 +12,25 @@ use crate::api::incoming::{
     reovim_api_direct_api_free_object, reovim_api_indirect_reovim_lua_conversion_error,
     reovim_api_indirect_reovim_lua_key_error, reovim_api_indirect_reovim_lua_type_error,
 };
-use crate::value::expression::evaluator::EvaluatorHost;
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::lua::converter::executor::retired::api_free_luaref;
+use crate::lua::converter::executor::retired::nlua_pushref;
+use crate::lua::converter::executor::retired::nlua_ref_global;
+use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 
 // C functions and globals the table and the callbacks name.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn nlua_pushref(state: *mut State, reference: i32);
-    fn nlua_ref_global(state: *mut State, index: i32) -> i32;
-    fn api_free_luaref(reference: i32);
     fn syn_check_group(name: *const u8, length: usize) -> i32;
     fn internal_error(name: *const u8);
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     fn reovim_text_gettext(message: *const u8) -> *const u8;
-    static reovim_allocation_host: AllocationHost;
-    static reovim_decode_host: DecodeHost;
-    static reovim_user_function_host: UserFunctionHost;
-    static reovim_evaluator_host: EvaluatorHost;
     /// `nlua_ref_state_t *nlua_global_refs` (lua/executor.h).
     static nlua_global_refs: *const RefState;
+    static reovim_decode_host: DecodeHost;
 }
 
 /// The leading fields of `nlua_ref_state_t`.

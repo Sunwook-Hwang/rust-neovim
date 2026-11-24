@@ -8,11 +8,11 @@ use super::{
     open,
     views::{self, ViewHost},
 };
+pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use core::{ffi::c_void, mem, ptr};
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) fn get_ve_flags(window: *mut c_void) -> u32;
     pub(super) fn get_lisp_indent() -> i32;
 }
 
@@ -269,6 +269,7 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
 };
 
 /// `reovim_storage_view_host` of the retired `change.c`.
+#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_view_host: ViewHost = ViewHost {
     redraw: redraw_later,

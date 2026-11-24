@@ -1,6 +1,9 @@
 //! Remote redraw serialization owns event grouping and buffer lifetime in Rust.
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::grid::retired::reovim_grid_host;
+use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::{
     allocation::{self, Arena},
     decoration::{
@@ -85,12 +88,6 @@ unsafe impl Sync for Host {}
 static mut CONNECTED_UIS: crate::maps::Map = unsafe { mem::zeroed() };
 use crate::ffi::libc_ext::strcmp;
 
-unsafe extern "C" {
-    static reovim_packer_host: packer::Host;
-    static reovim_highlight_core_host: highlight::Host;
-    static reovim_grid_host: grid::Host;
-    static reovim_array_host: crate::garray::ArrayHost;
-}
 use crate::autocmd::retired::do_autocmd_focusgained;
 pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;
 use crate::value::mbyte::retired::reovim_unicode_property;
@@ -1538,3 +1535,8 @@ event!(remote_ui_msg_set_pos,c"msg_set_pos",(grid:i64=>integer(grid),row:i64=>in
 event!(remote_ui_win_viewport,c"win_viewport",(grid:i64=>integer(grid),win:i32=>window_object(win),topline:i64=>integer(topline),botline:i64=>integer(botline),curline:i64=>integer(curline),curcol:i64=>integer(curcol),line_count:i64=>integer(line_count),scroll_delta:i64=>integer(scroll_delta)));
 event!(remote_ui_win_viewport_margins,c"win_viewport_margins",(grid:i64=>integer(grid),win:i32=>window_object(win),top:i64=>integer(top),bottom:i64=>integer(bottom),left:i64=>integer(left),right:i64=>integer(right)));
 event!(remote_ui_error_exit,c"error_exit",(status:i64=>integer(status)));
+
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    static reovim_packer_host: packer::Host;
+}

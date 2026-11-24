@@ -48,7 +48,16 @@ use crate::command::{
         WriteControllerHost, reovim_check_overwrite, reovim_do_wqall, reovim_do_write,
     },
 };
+use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
+pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
+pub(crate) use crate::fileio::retired::c_readfile as readfile;
+pub(super) use crate::fileio::retired::c_set_file_options as set_file_options;
+pub(super) use crate::fileio::retired::c_set_forced_fenc as set_forced_fenc;
+pub(crate) use crate::fileio::retired::c_vim_tempname as vim_tempname;
+pub(super) use crate::fileio::retired::c_write_lnum_adjust as write_lnum_adjust;
+pub(super) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
 use crate::value::mbyte::Position;
+pub(super) use crate::value::window::eval_retired::fix_fname;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -77,10 +86,218 @@ use crate::command::ex_docmd_retired::reovim_ex_setting_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_filename_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_normal_command_host;
 use crate::command::help::retired::reovim_help_host;
+use crate::cursor::plines::retired::entry_getvcol as dn_getvcol;
+pub(super) use crate::cursor::plines::retired::entry_plines_m_win_fill as plines_m_win_fill;
+use crate::cursor::retired::entry_check_cursor as dn_check_cursor;
+use crate::cursor::retired::entry_check_cursor_col as dn_check_cursor_col;
+use crate::cursor::retired::entry_check_cursor_lnum as dn_check_cursor_lnum;
+use crate::cursor::retired::entry_check_pos as dn_check_pos;
+pub(super) use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
+pub(super) use crate::cursor::retired::entry_get_cursor_pos_ptr as get_cursor_pos_ptr;
+use crate::cursor::viewport::retired::entry_changed_line_abv_curs as dn_changed_line_abv_curs;
+use crate::cursor::viewport::retired::entry_changed_window_setting as dn_changed_window_setting;
+use crate::cursor::viewport::retired::entry_do_check_cursorbind as dn_do_check_cursorbind;
+use crate::cursor::viewport::retired::entry_invalidate_botline_win as dn_invalidate_botline_win;
+use crate::cursor::viewport::retired::entry_scrolldown_clamp as dn_scrolldown_clamp;
+use crate::cursor::viewport::retired::entry_scrollup_clamp as dn_scrollup_clamp;
 use crate::filesystem::operations::os_file_mkdir;
+use crate::fold::retired::entry_foldMoveRange as dn_foldMoveRange;
+use crate::fold::retired::entry_foldUpdate as dn_foldUpdate;
+use crate::fold::retired::entry_foldUpdateAll as dn_foldUpdateAll;
+pub(super) use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
+use crate::paths::retired::entry_invocation_path_tail as dn_invocation_path_tail;
+use crate::paths::retired::entry_vim_full_name as dn_vim_FullName;
+use crate::storage::buffer_retired::bt_dontwrite_msg as dn_bt_dontwrite_msg;
+pub(super) use crate::storage::undo::retired::entry_bufIsChanged as bufIsChanged;
+pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
+use crate::value::expression::text::retired::entry_transchar_nonprint as dn_transchar_nonprint;
+pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
+pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+pub(super) use crate::value::indent::retired::entry_set_indent as set_indent;
+use crate::value::marks::retired::entry_mark_adjust as dn_mark_adjust;
+use crate::value::marks::retired::entry_mark_adjust_nofold as dn_mark_adjust_nofold;
+use crate::value::marks::retired::entry_setpcmark as dn_setpcmark;
+use crate::value::normal_mode::retired::entry_reset_VIsual as dn_reset_VIsual;
+// passb-adapter:setpcmark
+#[inline]
+pub(super) unsafe fn setpcmark() {
+    unsafe { dn_setpcmark() }
+}
+
+// passb-adapter:mark_adjust
+#[inline]
+pub(super) unsafe fn mark_adjust(
+    line1: i32,
+    line2: i32,
+    amount: i32,
+    amount_after: i32,
+    set_op: i32,
+) {
+    unsafe {
+        dn_mark_adjust(
+            line1 as _,
+            line2 as _,
+            amount as _,
+            amount_after as _,
+            set_op as _,
+        )
+    }
+}
+
+// passb-adapter:mark_adjust_nofold
+#[inline]
+pub(super) unsafe fn mark_adjust_nofold(
+    line1: i32,
+    line2: i32,
+    amount: i32,
+    amount_after: i32,
+    set_op: i32,
+) {
+    unsafe {
+        dn_mark_adjust_nofold(
+            line1 as _,
+            line2 as _,
+            amount as _,
+            amount_after as _,
+            set_op as _,
+        )
+    }
+}
+// passb-adapter:invocation_path_tail
+#[inline]
+pub(super) unsafe fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8 {
+    unsafe { dn_invocation_path_tail(invocation as _, len as _) as _ }
+}
+
+// passb-adapter:check_pos
+#[inline]
+pub(super) unsafe fn check_pos(buf: *mut c_void, pos: *mut Position) {
+    unsafe { dn_check_pos(buf as _, pos as _) }
+}
+
+// passb-adapter:check_cursor
+#[inline]
+pub(super) unsafe fn check_cursor(win: *mut c_void) {
+    unsafe { dn_check_cursor(win as _) }
+}
+
+// passb-adapter:changed_line_abv_curs
+#[inline]
+pub(super) unsafe fn changed_line_abv_curs() {
+    unsafe { dn_changed_line_abv_curs() }
+}
+
+// passb-adapter:check_cursor_lnum
+#[inline]
+pub(super) unsafe fn check_cursor_lnum(win: *mut c_void) {
+    unsafe { dn_check_cursor_lnum(win as _) }
+}
+
+// passb-adapter:invalidate_botline_win
+#[inline]
+pub(super) unsafe fn invalidate_botline_win(wp: *mut c_void) {
+    unsafe { dn_invalidate_botline_win(wp as _) }
+}
+
+// passb-adapter:foldUpdateAll
+#[inline]
+pub(super) unsafe fn foldUpdateAll(win: *mut c_void) {
+    unsafe { dn_foldUpdateAll(win as _) }
+}
+
+// passb-adapter:check_cursor_col
+#[inline]
+pub(super) unsafe fn check_cursor_col(win: *mut c_void) {
+    unsafe { dn_check_cursor_col(win as _) }
+}
+
+// passb-adapter:vim_FullName
+#[inline]
+unsafe fn vim_FullName(
+    fname: *const core::ffi::c_char,
+    buf: *mut core::ffi::c_char,
+    len: usize,
+    force: bool,
+) -> i32 {
+    unsafe { dn_vim_FullName(fname as _, buf as _, len as _, force as _) as _ }
+}
+
+// passb-adapter:transchar_nonprint
+#[inline]
+pub(super) unsafe fn transchar_nonprint(buf: *const c_void, charbuf: *mut u8, c: i32) {
+    unsafe { dn_transchar_nonprint(buf as _, charbuf as _, c as _) }
+}
+
+// passb-adapter:do_check_cursorbind
+#[inline]
+pub(super) unsafe fn do_check_cursorbind() {
+    unsafe { dn_do_check_cursorbind() }
+}
+
+// passb-adapter:getvcol
+#[inline]
+pub(super) unsafe fn getvcol(
+    wp: *mut c_void,
+    pos: *mut Position,
+    start: *mut i32,
+    cursor: *mut i32,
+    end: *mut i32,
+) {
+    unsafe { dn_getvcol(wp as _, pos as _, start as _, cursor as _, end as _) }
+}
+
+// passb-adapter:scrollup_clamp
+#[inline]
+pub(super) unsafe fn scrollup_clamp() {
+    unsafe { dn_scrollup_clamp() }
+}
+
+// passb-adapter:scrolldown_clamp
+#[inline]
+pub(super) unsafe fn scrolldown_clamp() {
+    unsafe { dn_scrolldown_clamp() }
+}
+
+// passb-adapter:changed_window_setting
+#[inline]
+pub(super) unsafe fn changed_window_setting(wp: *mut c_void) {
+    unsafe { dn_changed_window_setting(wp as _) }
+}
+
+// passb-adapter:foldMoveRange
+#[inline]
+pub(super) unsafe fn foldMoveRange(
+    wp: *mut c_void,
+    gap: *mut c_void,
+    line1: i32,
+    line2: i32,
+    dest: i32,
+) {
+    unsafe { dn_foldMoveRange(wp as _, gap as _, line1 as _, line2 as _, dest as _) }
+}
+
+// passb-adapter:reset_VIsual
+#[inline]
+pub(super) unsafe fn reset_VIsual() {
+    unsafe { dn_reset_VIsual() }
+}
+
+// passb-adapter:foldUpdate
+#[inline]
+pub(super) unsafe fn foldUpdate(wp: *mut c_void, top: i32, bot: i32) {
+    unsafe { dn_foldUpdate(wp as _, top as _, bot as _) }
+}
+// passb-adapter:bt_dontwrite_msg
+#[inline]
+pub(super) unsafe fn bt_dontwrite_msg(buf: *const c_void) -> bool {
+    unsafe { dn_bt_dontwrite_msg(buf as _) as _ }
+}
 pub(crate) use crate::filesystem::operations::reovim_os_remove as os_remove;
 pub(super) use crate::input::buffer::retired::AppendToRedobuff;
 pub(super) use crate::input::buffer::retired::AppendToRedobuffLit;
+pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
+pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
+pub(super) use crate::options::option_retired::c_shortmess as shortmess;
 pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::storage::buffer_retired::buflist_findname;
 pub(super) use crate::storage::buffer_retired::fileinfo;
@@ -160,16 +377,7 @@ pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     // C functions referenced by the host tables and static callbacks.
-    pub(super) fn vim_isIDc(c: i32) -> bool;
-    pub(super) fn rem_backslash(str: *const u8) -> bool;
-    pub(super) fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8;
-    pub(super) fn get_cursor_line_ptr() -> *mut u8;
-    pub(super) fn set_indent(size: i32, flags: i32) -> bool;
-    pub(super) fn check_pos(buf: *mut c_void, pos: *mut Position);
-    pub(super) fn check_cursor(win: *mut c_void);
-    pub(super) fn changed_line_abv_curs();
     pub(super) fn get_vim_var_str(index: i32) -> *mut u8;
-    pub(super) fn check_cursor_lnum(win: *mut c_void);
     pub(super) fn save_re_pat(idx: i32, pat: *mut u8, patlen: usize, magic: i32);
     pub(super) fn add_to_history(
         histype: i32,
@@ -178,8 +386,6 @@ unsafe extern "C" {
         in_map: bool,
         sep: i32,
     );
-    pub(super) fn shortmess(x: i32) -> bool;
-    pub(super) fn fix_fname(fname: *const u8) -> *mut u8;
     pub(super) fn makeswapname(
         fname: *mut u8,
         ffname: *mut u8,
@@ -187,35 +393,12 @@ unsafe extern "C" {
         dir_name: *mut u8,
     ) -> *mut u8;
     pub(super) fn augroup_exists(name: *const u8) -> bool;
-    pub(crate) fn vim_tempname() -> *mut u8;
-    pub(super) fn invalidate_botline_win(wp: *mut c_void);
-    pub(super) fn write_lnum_adjust(offset: i32);
     pub(super) fn shell_build_argv(cmd: *const u8, extra_args: *const u8) -> *mut *mut u8;
-    pub(super) fn shell_free_argv(args: *mut *mut u8);
     #[cfg(any(target_os = "macos", windows))]
     fn path_fix_case(name: *mut u8);
-    pub(super) fn buf_copy_options(buf: *mut c_void, flags: i32);
-    pub(super) fn set_file_options(set_options: bool, eap: *mut Exarg);
-    pub(super) fn set_forced_fenc(eap: *mut Exarg);
     pub(super) fn bt_help(buf: *const c_void) -> bool;
-    pub(super) fn foldUpdateAll(win: *mut c_void);
-    pub(super) fn check_cursor_col(win: *mut c_void);
-    pub(super) fn plines_m_win_fill(wp: *mut c_void, first: i32, last: i32) -> i32;
-    pub(super) fn bufIsChanged(buf: *mut c_void) -> bool;
-    pub(super) fn setpcmark();
-    fn buf_check_timestamp(buf: *mut c_void) -> i32;
     pub(super) fn set_vim_var_string(nr: i32, val: *const u8, len: isize);
-    fn vim_FullName(
-        fname: *const core::ffi::c_char,
-        buf: *mut core::ffi::c_char,
-        len: usize,
-        force: bool,
-    ) -> i32;
     pub(super) fn tv_get_string(varp: *const crate::value::Value) -> *const u8;
-    pub(super) fn get_cursor_pos_ptr() -> *mut u8;
-    pub(super) fn get_fileformat(buf: *const c_void) -> i32;
-    pub(super) fn vim_isprintc(c: i32) -> bool;
-    pub(super) fn transchar_nonprint(buf: *const c_void, charbuf: *mut u8, c: i32);
     pub(super) fn get_digraph_for_char(val: i32) -> *mut u8;
     pub(super) fn last_search_pat() -> *mut u8;
     pub(super) fn strtod(p: *const u8, end: *mut *mut u8) -> f64;
@@ -225,19 +408,7 @@ unsafe extern "C" {
         flags: i32,
         sid: i32,
     );
-    pub(super) fn do_check_cursorbind();
-    pub(super) fn getvcol(
-        wp: *mut c_void,
-        pos: *mut Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
-    pub(super) fn scrollup_clamp();
-    pub(super) fn scrolldown_clamp();
     pub(super) fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    pub(super) fn hasAnyFolding(win: *mut c_void) -> i32;
-    pub(super) fn changed_window_setting(wp: *mut c_void);
     pub(super) fn get_search_pat() -> *mut u8;
 }
 
@@ -256,7 +427,6 @@ pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(super) fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, set_op: i32);
     pub(super) fn search_regcomp(
         pat: *mut u8,
         patlen: usize,
@@ -266,20 +436,6 @@ unsafe extern "C-unwind" {
         options: i32,
         regmatch: *mut crate::regex::MultiMatch,
     ) -> i32;
-    pub(super) fn mark_adjust_nofold(
-        line1: i32,
-        line2: i32,
-        amount: i32,
-        amount_after: i32,
-        set_op: i32,
-    );
-    pub(super) fn foldMoveRange(
-        wp: *mut c_void,
-        gap: *mut c_void,
-        line1: i32,
-        line2: i32,
-        dest: i32,
-    );
     pub(super) fn getcmdline_prompt(
         firstc: i32,
         prompt: *mut u8,
@@ -290,26 +446,7 @@ unsafe extern "C-unwind" {
         one_key: bool,
         mouse_used: *mut bool,
     ) -> *mut u8;
-    pub(super) fn prompt_for_input(
-        prompt: *mut u8,
-        hl_id: i32,
-        cancel_on_ctrl_c: bool,
-        mouse_used: *mut bool,
-    ) -> i32;
-    pub(super) fn bt_dontwrite_msg(buf: *const c_void) -> bool;
     pub(super) fn do_doautocmd(arg: *mut u8, do_msg: bool, did_something: *mut bool) -> i32;
-    pub(crate) fn readfile(
-        fname: *mut u8,
-        sfname: *mut u8,
-        from: i32,
-        lines_to_skip: i32,
-        lines_to_read: i32,
-        eap: *mut Exarg,
-        flags: i32,
-        silent: bool,
-    ) -> i32;
-    pub(super) fn foldUpdate(wp: *mut c_void, top: i32, bot: i32);
-    pub(super) fn reset_VIsual();
     fn apply_autocmds_retval(
         event: i32,
         fname: *mut u8,
@@ -337,7 +474,12 @@ unsafe extern "C-unwind" {
     pub(super) fn set_arglist(str: *mut u8);
     pub(super) fn ex_all(eap: *mut Exarg);
     pub(super) fn ex_rewind(eap: *mut Exarg);
-    pub(super) fn check_timestamps(focus: i32) -> i32;
+    pub(super) fn prompt_for_input(
+        prompt: *mut u8,
+        hl_id: i32,
+        cancel_on_ctrl_c: bool,
+        mouse_used: *mut bool,
+    ) -> i32;
 }
 
 // ============================================================================

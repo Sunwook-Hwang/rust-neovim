@@ -1,6 +1,7 @@
 //! Buffer notification membership, argument assembly and callback compaction.
 //! Native buffers/arenas own the POD state; no Rust destructors cross Lua calls.
 use super::memline::{Host as MemlineHost, Lines, reovim_ml_flush_deleted};
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::{
     allocation::{self, AllocationHost, Arena},
     decoration::{ApiArray, ApiData, ApiObject},
@@ -607,9 +608,6 @@ pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void, host: *const 
     }
 }
 
-unsafe extern "C" {
-    static reovim_lua_runtime_host: RuntimeHost;
-}
 use crate::event::rpc_channel::retired::rpc_send_event;
 unsafe extern "C" fn dead_channel(channel: u64) {
     // ELOG(...) of the retired reovim_update_dead_channel (LOGLVL_ERR == 4).

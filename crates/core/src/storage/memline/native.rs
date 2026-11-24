@@ -28,6 +28,7 @@ use super::{
     reovim_ml_replace, reovim_ml_replace_buf, reovim_ml_replace_current,
     reovim_ml_replace_current_len, report, selection,
 };
+use crate::input::buffer::retired::flush_buffers;
 use crate::{
     allocation::{AllocationHost, xfree, xrealloc},
     decoration::ApiString,
@@ -207,20 +208,29 @@ pub(super) unsafe fn os_ctime_r(
 ) -> *mut u8 {
     unsafe { crate::os_time::entry_os_ctime_r(clock.cast(), out, len, newline) }
 }
+use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
+use crate::statusline::retired::get_trans_bufname as dn_get_trans_bufname;
 use crate::storage::buffer_retired::open_buffer;
+// passb-adapter:get_trans_bufname
+#[inline]
+unsafe fn get_trans_bufname(buf: *mut c_void) {
+    unsafe { dn_get_trans_bufname(buf as _) }
+}
+// passb-adapter:set_fileformat
+#[inline]
+unsafe fn set_fileformat(format: i32, flags: i32) {
+    unsafe { dn_set_fileformat(format as _, flags as _) }
+}
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn get_trans_bufname(buf: *mut c_void);
     fn has_autocmd(event: i32, name: *mut u8, buffer: *mut c_void) -> bool;
-    fn flush_buffers(kind: i32);
     fn prompt_for_input(
         prompt: *const c_char,
         highlight: i32,
         one_key: bool,
         mouse: *mut bool,
     ) -> i32;
-    fn set_fileformat(format: i32, flags: i32);
     fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
     fn redraw_curbuf_later(kind: i32);
 }
