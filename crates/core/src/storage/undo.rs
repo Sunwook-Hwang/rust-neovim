@@ -60,6 +60,22 @@ pub struct Header {
     pub time: i64,
     pub save_number: i32,
 }
+// `buf_T` field offsets (buffer_defs.h).
+const B_MODIFIED_WAS_SET: usize = 7741;
+pub(super) const B_U_OLDHEAD: usize = 7752;
+pub(super) const B_U_NEWHEAD: usize = 7760;
+pub(super) const B_U_CURHEAD: usize = 7768;
+pub(super) const B_U_NUMHEAD: usize = 7776;
+pub(super) const B_U_SYNCED: usize = 7780;
+pub(super) const B_U_SAVE_NR_LAST: usize = 7788;
+pub(super) const B_U_SAVE_NR_CUR: usize = 7808;
+pub(super) const B_U_LINE_PTR: usize = 7816;
+pub(super) const B_U_LINE_LNUM: usize = 7824;
+pub(super) const B_U_LINE_COLNR: usize = 7828;
+const B_P_MA: usize = 10584;
+const B_P_UL: usize = 10928;
+pub(crate) const B_DID_WARN: usize = 11169;
+
 #[repr(C)]
 pub struct UndoHost {
     pub memline: *const MemlineHost,
@@ -67,22 +83,6 @@ pub struct UndoHost {
     pub change: *const ChangeHost,
     pub window: *const WindowHost,
     pub allocation: *const AllocationHost,
-    pub oldest: usize,
-    pub newest: usize,
-    pub current: usize,
-    pub count: usize,
-    pub synced: usize,
-    pub saved_line: usize,
-    pub saved_number: usize,
-    pub saved_column: usize,
-    pub save_last: usize,
-    pub save_current: usize,
-    pub undolevel: usize,
-    pub modifiable: usize,
-    pub modified_set: usize,
-    pub warned: usize,
-    pub entry_magic: usize,
-    pub header_magic: usize,
     pub global_level: *const i64,
     pub no_local: i64,
     pub no_sync: *const i32,
@@ -105,20 +105,13 @@ unsafe fn state(b: *mut c_void, h: &UndoHost) -> *mut Lines {
 unsafe fn cursor(h: &UndoHost) -> *mut Position {
     unsafe { field(*(*h.window).current_win, (*h.window).win_cursor) }
 }
-unsafe fn clear_magic(p: *mut c_void, offset: usize) {
-    unsafe {
-        if offset != usize::MAX {
-            *field::<i32>(p, offset) = 0;
-        }
-    }
-}
 /// # Safety
 /// Buffer option fields and the Native global undolevel are initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_undo_level(b: *mut c_void, host: *const UndoHost) -> i64 {
     unsafe {
         let h = &*host;
-        let level = *field::<i64>(b, h.undolevel);
+        let level = *field::<i64>(b, B_P_UL);
         if level == h.no_local {
             *h.global_level
         } else {
@@ -132,7 +125,7 @@ pub unsafe extern "C" fn reovim_undo_level(b: *mut c_void, host: *const UndoHost
 pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void, host: *const UndoHost) -> bool {
     unsafe {
         let h = &*host;
-        let failure = if *field::<i32>(b, h.modifiable) == 0 {
+        let failure = if *field::<i32>(b, B_P_MA) == 0 {
             Some(0)
         } else if *h.sandbox != 0 {
             Some(1)
@@ -164,7 +157,6 @@ pub unsafe extern "C" fn reovim_undo_free_entry(
             allocation::reovim_xfree((*(*entry).lines.add(n as usize)).cast(), h.allocation);
         }
         allocation::reovim_xfree((*entry).lines.cast(), h.allocation);
-        clear_magic(entry.cast(), h.entry_magic);
         allocation::reovim_xfree(entry.cast(), h.allocation);
     }
 }
@@ -194,11 +186,11 @@ pub unsafe extern "C" fn reovim_undo_free_entries(
 ) {
     unsafe {
         let h = &*host;
-        if *field::<*mut Header>(b, h.current) == header {
-            *field::<*mut Header>(b, h.current) = ptr::null_mut();
+        if *field::<*mut Header>(b, B_U_CURHEAD) == header {
+            *field::<*mut Header>(b, B_U_CURHEAD) = ptr::null_mut();
         }
-        if *field::<*mut Header>(b, h.newest) == header {
-            *field::<*mut Header>(b, h.newest) = ptr::null_mut();
+        if *field::<*mut Header>(b, B_U_NEWHEAD) == header {
+            *field::<*mut Header>(b, B_U_NEWHEAD) = ptr::null_mut();
         }
         if !reference.is_null() && *reference == header {
             *reference = ptr::null_mut();
@@ -215,9 +207,8 @@ pub unsafe extern "C" fn reovim_undo_free_entries(
             capacity: 0,
             items: ptr::null_mut(),
         };
-        clear_magic(header.cast(), h.header_magic);
         allocation::reovim_xfree(header.cast(), h.allocation);
-        *field::<i32>(b, h.count) -= 1;
+        *field::<i32>(b, B_U_NUMHEAD) -= 1;
     }
 }
 /// # Safety
@@ -238,12 +229,12 @@ pub unsafe extern "C" fn reovim_undo_free_header(
             (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
         }
         if (*header).next.pointer.is_null() {
-            *field::<*mut Header>(b, h.oldest) = (*header).previous.pointer;
+            *field::<*mut Header>(b, B_U_OLDHEAD) = (*header).previous.pointer;
         } else {
             (*(*header).next.pointer).previous.pointer = (*header).previous.pointer;
         }
         if (*header).previous.pointer.is_null() {
-            *field::<*mut Header>(b, h.newest) = (*header).next.pointer;
+            *field::<*mut Header>(b, B_U_NEWHEAD) = (*header).next.pointer;
         } else {
             let mut alternate = (*header).previous.pointer;
             while !alternate.is_null() {
@@ -265,9 +256,9 @@ pub unsafe extern "C" fn reovim_undo_free_branch(
 ) {
     unsafe {
         let h = &*host;
-        if header == *field::<*mut Header>(b, h.oldest) {
-            while !(*field::<*mut Header>(b, h.oldest)).is_null() {
-                reovim_undo_free_header(b, *field(b, h.oldest), reference, h);
+        if header == *field::<*mut Header>(b, B_U_OLDHEAD) {
+            while !(*field::<*mut Header>(b, B_U_OLDHEAD)).is_null() {
+                reovim_undo_free_header(b, *field(b, B_U_OLDHEAD), reference, h);
             }
             return;
         }
@@ -290,14 +281,14 @@ pub unsafe extern "C" fn reovim_undo_free_branch(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_undo_clear(b: *mut c_void, host: *const UndoHost) {
     unsafe {
-        let h = &*host;
-        *field::<*mut Header>(b, h.newest) = ptr::null_mut();
-        *field::<*mut Header>(b, h.oldest) = ptr::null_mut();
-        *field::<*mut Header>(b, h.current) = ptr::null_mut();
-        *field::<bool>(b, h.synced) = true;
-        *field::<i32>(b, h.count) = 0;
-        *field::<*mut u8>(b, h.saved_line) = ptr::null_mut();
-        *field::<i32>(b, h.saved_number) = 0;
+        let _h = &*host;
+        *field::<*mut Header>(b, B_U_NEWHEAD) = ptr::null_mut();
+        *field::<*mut Header>(b, B_U_OLDHEAD) = ptr::null_mut();
+        *field::<*mut Header>(b, B_U_CURHEAD) = ptr::null_mut();
+        *field::<bool>(b, B_U_SYNCED) = true;
+        *field::<i32>(b, B_U_NUMHEAD) = 0;
+        *field::<*mut u8>(b, B_U_LINE_PTR) = ptr::null_mut();
+        *field::<i32>(b, B_U_LINE_LNUM) = 0;
     }
 }
 /// # Safety
@@ -306,12 +297,12 @@ pub unsafe extern "C" fn reovim_undo_clear(b: *mut c_void, host: *const UndoHost
 pub unsafe extern "C" fn reovim_undo_block_free(b: *mut c_void, host: *const UndoHost) {
     unsafe {
         let h = &*host;
-        while !(*field::<*mut Header>(b, h.oldest)).is_null() {
-            let previous = *field::<*mut Header>(b, h.oldest);
+        while !(*field::<*mut Header>(b, B_U_OLDHEAD)).is_null() {
+            let previous = *field::<*mut Header>(b, B_U_OLDHEAD);
             reovim_undo_free_header(b, previous, ptr::null_mut(), h);
-            debug_assert!(*field::<*mut Header>(b, h.oldest) != previous);
+            debug_assert!(*field::<*mut Header>(b, B_U_OLDHEAD) != previous);
         }
-        allocation::reovim_xfree((*field::<*mut u8>(b, h.saved_line)).cast(), h.allocation);
+        allocation::reovim_xfree((*field::<*mut u8>(b, B_U_LINE_PTR)).cast(), h.allocation);
     }
 }
 /// # Safety
@@ -329,13 +320,13 @@ pub unsafe extern "C" fn reovim_undo_clear_and_free(b: *mut c_void, host: *const
 pub unsafe extern "C" fn reovim_undo_clear_line(b: *mut c_void, host: *const UndoHost) {
     unsafe {
         let h = &*host;
-        let p = field::<*mut u8>(b, h.saved_line);
+        let p = field::<*mut u8>(b, B_U_LINE_PTR);
         if (*p).is_null() {
             return;
         }
         allocation::reovim_xfree((*p).cast(), h.allocation);
         *p = ptr::null_mut();
-        *field::<i32>(b, h.saved_number) = 0;
+        *field::<i32>(b, B_U_LINE_LNUM) = 0;
     }
 }
 /// # Safety
@@ -364,12 +355,12 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_line(
 ) {
     unsafe {
         let h = &*host;
-        if line == *field::<i32>(b, h.saved_number) || line < 1 || line > (*state(b, h)).count {
+        if line == *field::<i32>(b, B_U_LINE_LNUM) || line < 1 || line > (*state(b, h)).count {
             return;
         }
         reovim_undo_clear_line(b, h);
-        *field::<i32>(b, h.saved_number) = line;
-        *field::<i32>(b, h.saved_column) =
+        *field::<i32>(b, B_U_LINE_LNUM) = line;
+        *field::<i32>(b, B_U_LINE_COLNR) =
             if *field::<*mut c_void>(*(*h.window).current_win, (*h.window).win_buffer) == b
                 && (*cursor(h)).line == line
             {
@@ -377,7 +368,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_line(
             } else {
                 0
             };
-        *field::<*mut u8>(b, h.saved_line) = reovim_undo_copy_line(b, line, h);
+        *field::<*mut u8>(b, B_U_LINE_PTR) = reovim_undo_copy_line(b, line, h);
     }
 }
 /// # Safety
@@ -459,7 +450,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_head_entry(
 ) -> *mut Entry {
     unsafe {
         let h = &*host;
-        let newest = *field::<*mut Header>(b, h.newest);
+        let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
         if newest.is_null() || (*newest).entry.is_null() {
             (h.error)(3);
             ptr::null_mut()
@@ -477,7 +468,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void, host: *const 
         if reovim_undo_head_entry(b, h).is_null() {
             return;
         }
-        let newest = *field::<*mut Header>(b, h.newest);
+        let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
         let e = (*newest).bottom_entry;
         if !e.is_null() {
             let extra = (*state(b, h)).count - (*e).line_count;
@@ -486,9 +477,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void, host: *const 
                 (h.error)(4);
                 (*e).bottom = (*e).top + 1;
             }
-            (*(*field::<*mut Header>(b, h.newest))).bottom_entry = ptr::null_mut();
+            (*(*field::<*mut Header>(b, B_U_NEWHEAD))).bottom_entry = ptr::null_mut();
         }
-        *field::<bool>(b, h.synced) = true;
+        *field::<bool>(b, B_U_SYNCED) = true;
     }
 }
 /// # Safety
@@ -497,14 +488,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void, host: *const 
 pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool, host: *const UndoHost) {
     unsafe {
         let h = &*host;
-        if *field::<bool>(current(h), h.synced) || (!force && *h.no_sync > 0) {
+        if *field::<bool>(current(h), B_U_SYNCED) || (!force && *h.no_sync > 0) {
             return;
         }
         if reovim_undo_level(current(h), h) < 0 {
-            *field::<bool>(current(h), h.synced) = true;
+            *field::<bool>(current(h), B_U_SYNCED) = true;
         } else {
             reovim_undo_bottom(current(h), h);
-            *field::<*mut Header>(current(h), h.current) = ptr::null_mut();
+            *field::<*mut Header>(current(h), B_U_CURHEAD) = ptr::null_mut();
         }
     }
 }
@@ -513,17 +504,17 @@ pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool, host: *const UndoH
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_undo_save_number(b: *mut c_void, host: *const UndoHost) {
     unsafe {
-        let h = &*host;
-        *field::<i32>(b, h.save_last) += 1;
-        *field::<i32>(b, h.save_current) = *field::<i32>(b, h.save_last);
-        let mut header = *field::<*mut Header>(b, h.current);
+        let _h = &*host;
+        *field::<i32>(b, B_U_SAVE_NR_LAST) += 1;
+        *field::<i32>(b, B_U_SAVE_NR_CUR) = *field::<i32>(b, B_U_SAVE_NR_LAST);
+        let mut header = *field::<*mut Header>(b, B_U_CURHEAD);
         header = if !header.is_null() {
             (*header).next.pointer
         } else {
-            *field(b, h.newest)
+            *field(b, B_U_NEWHEAD)
         };
         if !header.is_null() {
-            (*header).save_number = *field::<i32>(b, h.save_last);
+            (*header).save_number = *field::<i32>(b, B_U_SAVE_NR_LAST);
         }
     }
 }
@@ -546,9 +537,9 @@ pub unsafe extern "C" fn reovim_undo_unchanged_branch(mut header: *mut Header) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void, host: *const UndoHost) {
     unsafe {
-        let h = &*host;
-        reovim_undo_unchanged_branch(*field(b, h.oldest));
-        *field::<bool>(b, h.warned) = false;
+        let _h = &*host;
+        reovim_undo_unchanged_branch(*field(b, B_U_OLDHEAD));
+        *field::<bool>(b, B_DID_WARN) = false;
     }
 }
 /// # Safety
@@ -574,10 +565,10 @@ pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(
     unsafe {
         let h = &*host;
         if buffer::reovim_buffer_type(b, 4, h.buffer) {
-            *field::<bool>(b, h.modified_set)
+            *field::<bool>(b, B_MODIFIED_WAS_SET)
         } else {
             !window::reovim_bt_dontwrite(b, h.window)
-                && (*field::<i32>(b, (*(*h.change).lifecycle).changed) != 0
+                && (*field::<i32>(b, super::memline::lifecycle::B_CHANGED) != 0
                     || change::reovim_change_format_differs(b, true, h.change))
         }
     }
@@ -610,8 +601,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_current_changed(host: *const UndoHos
 pub unsafe extern "C-unwind" fn reovim_undo_first_changed(host: *const UndoHost) {
     unsafe {
         let h = &*host;
-        let header = *field::<*mut Header>(current(h), h.newest);
-        if !(*field::<*mut Header>(current(h), h.current)).is_null() || header.is_null() {
+        let header = *field::<*mut Header>(current(h), B_U_NEWHEAD);
+        if !(*field::<*mut Header>(current(h), B_U_CURHEAD)).is_null() || header.is_null() {
             return;
         }
         let e = (*header).entry;
@@ -648,44 +639,44 @@ pub unsafe extern "C-unwind" fn reovim_undo_first_changed(host: *const UndoHost)
 pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
     unsafe {
         let h = &*host;
-        if (*field::<*mut u8>(current(h), h.saved_line)).is_null()
-            || *field::<i32>(current(h), h.saved_number) > (*state(current(h), h)).count
+        if (*field::<*mut u8>(current(h), B_U_LINE_PTR)).is_null()
+            || *field::<i32>(current(h), B_U_LINE_LNUM) > (*state(current(h), h)).count
         {
             (h.beep)();
             return;
         }
-        let line = *field::<i32>(current(h), h.saved_number);
+        let line = *field::<i32>(current(h), B_U_LINE_LNUM);
         if save::reovim_undo_save_common(current(h), line - 1, line + 1, 0, false, h.save) == 0 {
             return;
         }
-        let old = reovim_undo_copy_line(current(h), *field(current(h), h.saved_number), h);
+        let old = reovim_undo_copy_line(current(h), *field(current(h), B_U_LINE_LNUM), h);
         memline::reovim_ml_replace_current(
-            *field(current(h), h.saved_number),
-            *field(current(h), h.saved_line),
+            *field(current(h), B_U_LINE_LNUM),
+            *field(current(h), B_U_LINE_PTR),
             true,
             h.memline,
         );
         let c = &*h.change;
         (c.splice_cols)(
             current(h),
-            *field::<i32>(current(h), h.saved_number) - 1,
+            *field::<i32>(current(h), B_U_LINE_LNUM) - 1,
             0,
             string_len(old) as i32,
-            string_len(*field::<*mut u8>(current(h), h.saved_line)) as i32,
+            string_len(*field::<*mut u8>(current(h), B_U_LINE_PTR)) as i32,
             1,
         );
-        change::views::reovim_change_bytes(*field(current(h), h.saved_number), 0, c.views);
+        change::views::reovim_change_bytes(*field(current(h), B_U_LINE_LNUM), 0, c.views);
         allocation::reovim_xfree(
-            (*field::<*mut u8>(current(h), h.saved_line)).cast(),
+            (*field::<*mut u8>(current(h), B_U_LINE_PTR)).cast(),
             h.allocation,
         );
-        *field::<*mut u8>(current(h), h.saved_line) = old;
-        let col = *field::<i32>(current(h), h.saved_column);
-        if (*cursor(h)).line == *field::<i32>(current(h), h.saved_number) {
-            *field::<i32>(current(h), h.saved_column) = (*cursor(h)).col;
+        *field::<*mut u8>(current(h), B_U_LINE_PTR) = old;
+        let col = *field::<i32>(current(h), B_U_LINE_COLNR);
+        if (*cursor(h)).line == *field::<i32>(current(h), B_U_LINE_LNUM) {
+            *field::<i32>(current(h), B_U_LINE_COLNR) = (*cursor(h)).col;
         }
         (*cursor(h)).col = col;
-        (*cursor(h)).line = *field(current(h), h.saved_number);
+        (*cursor(h)).line = *field(current(h), B_U_LINE_LNUM);
         (*h.window).check_cursor_col(*(*h.window).current_win);
     }
 }
@@ -698,15 +689,15 @@ pub unsafe extern "C-unwind" fn reovim_undo_force_header(
 ) -> *mut Header {
     unsafe {
         let h = &*host;
-        let mut header = *field::<*mut Header>(b, h.current);
+        let mut header = *field::<*mut Header>(b, B_U_CURHEAD);
         if header.is_null() {
-            header = *field(b, h.newest);
+            header = *field(b, B_U_NEWHEAD);
         }
         if header.is_null() {
             save::reovim_undo_save_common(b, 0, 1, 1, true, h.save);
-            header = *field(b, h.current);
+            header = *field(b, B_U_CURHEAD);
             if header.is_null() {
-                header = *field(b, h.newest);
+                header = *field(b, B_U_NEWHEAD);
                 if reovim_undo_level(b, h) > 0 && header.is_null() {
                     std::process::abort();
                 }

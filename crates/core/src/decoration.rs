@@ -56,6 +56,21 @@ pub struct ProviderVec {
     pub capacity: usize,
     pub items: *mut Provider,
 }
+/// `LUA_NOREF`.
+const LUA_NOREF: i32 = -2;
+// `win_T`, `buf_T`, and `MarkTree` field offsets.
+const WIN_HANDLE: usize = 0;
+const WIN_BUFFER: usize = 8;
+const WIN_TOPLINE: usize = 364;
+const WIN_BOTLINE: usize = 608;
+const WIN_SIGN_WIDTH: usize = 672;
+const WIN_NRWIDTH_LINE_COUNT: usize = 10912;
+const WIN_NRWIDTH_WIDTH: usize = 10920;
+const BUF_HANDLE: usize = 0;
+const BUF_LINES: usize = 8;
+const BUF_MARKTREE: usize = 12504;
+const TREE_KEYS: usize = 32;
+
 #[repr(C)]
 pub struct ProviderHost {
     pub providers: *mut ProviderVec,
@@ -67,14 +82,7 @@ pub struct ProviderHost {
     pub ranges_size: *const usize,
     pub active_namespace: *mut i32,
     pub no_ref: i32,
-    pub win_handle: usize,
-    pub win_buffer: usize,
-    pub win_topline: usize,
-    pub win_botline: usize,
     pub buf_handle: usize,
-    pub buf_lines: usize,
-    pub buf_marktree: usize,
-    pub tree_keys: usize,
     pub to_bool: unsafe extern "C" fn(ApiObject, bool, *mut ApiError) -> bool,
     pub free_object: unsafe extern "C" fn(ApiObject),
     pub free_array: unsafe extern "C" fn(ApiArray),
@@ -212,16 +220,16 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).spell != h.no_ref {
-                let buffer = load::<*mut c_void>(window, h.win_buffer);
+            if (*p).state != DISABLED && (*p).spell != LUA_NOREF {
+                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
                 call(
                     h,
                     i,
                     c"spell",
                     (*p).spell,
                     [
-                        integer(2, load::<i32>(window, h.win_handle) as i64),
-                        integer(2, load::<i32>(buffer, h.buf_handle) as i64),
+                        integer(2, load::<i32>(window, WIN_HANDLE) as i64),
+                        integer(2, load::<i32>(buffer, BUF_HANDLE) as i64),
                         integer(2, start_row as i64),
                         integer(2, start_col as i64),
                         integer(2, end_row as i64),
@@ -234,10 +242,10 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
         }
     }
 }
-unsafe fn key_count(h: &ProviderHost, window: *mut c_void) -> usize {
+unsafe fn key_count(_h: &ProviderHost, window: *mut c_void) -> usize {
     unsafe {
-        let buffer = load::<*mut c_void>(window, h.win_buffer);
-        load(field::<c_void>(buffer, h.buf_marktree), h.tree_keys)
+        let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+        load(field::<c_void>(buffer, BUF_MARKTREE), TREE_KEYS)
     }
 }
 /// # Safety
@@ -253,16 +261,16 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).conceal != h.no_ref {
-                let buffer = load::<*mut c_void>(window, h.win_buffer);
+            if (*p).state != DISABLED && (*p).conceal != LUA_NOREF {
+                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
                 call(
                     h,
                     i,
                     c"conceal_line",
                     (*p).conceal,
                     [
-                        integer(2, load::<i32>(window, h.win_handle) as i64),
-                        integer(2, load::<i32>(buffer, h.buf_handle) as i64),
+                        integer(2, load::<i32>(window, WIN_HANDLE) as i64),
+                        integer(2, load::<i32>(buffer, BUF_HANDLE) as i64),
                         integer(2, row as i64),
                     ],
                     ptr::null_mut(),
@@ -281,7 +289,7 @@ pub unsafe extern "C" fn reovim_decor_providers_start(host: *const ProviderHost)
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).start != h.no_ref {
+            if (*p).state != DISABLED && (*p).start != LUA_NOREF {
                 let active = call(
                     h,
                     i,
@@ -310,8 +318,8 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
         if (*h.providers).size > 0 {
             h.validate_botline(window);
         }
-        let buffer = load::<*mut c_void>(window, h.win_buffer);
-        let bottom = load::<i32>(window, h.win_botline).min(load::<i32>(buffer, h.buf_lines));
+        let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+        let bottom = load::<i32>(window, WIN_BOTLINE).min(load::<i32>(buffer, BUF_LINES));
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
@@ -320,17 +328,17 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
             }
             (*p).skip_row = 0;
             (*p).skip_col = 0;
-            if (*p).state == ACTIVE && (*p).window != h.no_ref {
-                let buffer = load::<*mut c_void>(window, h.win_buffer);
+            if (*p).state == ACTIVE && (*p).window != LUA_NOREF {
+                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
                 if !call(
                     h,
                     i,
                     c"win",
                     (*p).window,
                     [
-                        integer(9, load::<i32>(window, h.win_handle) as i64),
-                        integer(8, load::<i32>(buffer, h.buf_handle) as i64),
-                        integer(2, (load::<i32>(window, h.win_topline) - 1) as i64),
+                        integer(9, load::<i32>(window, WIN_HANDLE) as i64),
+                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
+                        integer(2, (load::<i32>(window, WIN_TOPLINE) - 1) as i64),
                         integer(2, (bottom - 1) as i64),
                     ],
                     ptr::null_mut(),
@@ -355,16 +363,16 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state == ACTIVE && (*p).line != h.no_ref {
-                let buffer = load::<*mut c_void>(window, h.win_buffer);
+            if (*p).state == ACTIVE && (*p).line != LUA_NOREF {
+                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
                 if !call(
                     h,
                     i,
                     c"line",
                     (*p).line,
                     [
-                        integer(9, load::<i32>(window, h.win_handle) as i64),
-                        integer(8, load::<i32>(buffer, h.buf_handle) as i64),
+                        integer(9, load::<i32>(window, WIN_HANDLE) as i64),
+                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
                         integer(2, row as i64),
                     ],
                     ptr::null_mut(),
@@ -394,13 +402,13 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state == ACTIVE && (*p).range != h.no_ref {
+            if (*p).state == ACTIVE && (*p).range != LUA_NOREF {
                 if (*p).skip_row > end_row || ((*p).skip_row == end_row && (*p).skip_col >= end_col)
                 {
                     i += 1;
                     continue;
                 }
-                let buffer = load::<*mut c_void>(window, h.win_buffer);
+                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
                 let mut result = empty_array();
                 let status = call(
                     h,
@@ -408,8 +416,8 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     c"range",
                     (*p).range,
                     [
-                        integer(9, load::<i32>(window, h.win_handle) as i64),
-                        integer(8, load::<i32>(buffer, h.buf_handle) as i64),
+                        integer(9, load::<i32>(window, WIN_HANDLE) as i64),
+                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
                         integer(2, start_row as i64),
                         integer(2, start_col as i64),
                         integer(2, end_row as i64),
@@ -457,14 +465,14 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state == ACTIVE && (*p).buffer != h.no_ref {
+            if (*p).state == ACTIVE && (*p).buffer != LUA_NOREF {
                 call(
                     h,
                     i,
                     c"buf",
                     (*p).buffer,
                     [
-                        integer(8, load::<i32>(buffer, h.buf_handle) as i64),
+                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
                         integer(2, *h.display_tick as i64),
                     ],
                     ptr::null_mut(),
@@ -482,7 +490,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end(host: *const Provider
         let mut i = 0;
         while i < (*h.providers).size {
             let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).end != h.no_ref {
+            if (*p).state != DISABLED && (*p).end != LUA_NOREF {
                 call(
                     h,
                     i,
@@ -532,7 +540,7 @@ pub unsafe extern "C" fn reovim_get_decor_provider(
             return ptr::null_mut();
         }
         let p = (h.reserve)(length);
-        let no_ref = h.no_ref;
+        let no_ref = LUA_NOREF;
         p.write(Provider {
             namespace,
             state: DISABLED,
@@ -572,12 +580,12 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             ptr::addr_of_mut!((*p).spell),
             ptr::addr_of_mut!((*p).conceal),
         ] {
-            if *reference != h.no_ref {
+            if *reference != LUA_NOREF {
                 crate::lua::converter::executor::reovim_lua_free_ref(
                     *reference,
                     (*(*(*(*h.decorations).screen).messages).ui).lua_runtime,
                 );
-                *reference = h.no_ref;
+                *reference = LUA_NOREF;
             }
         }
         (*p).state = DISABLED;
@@ -691,8 +699,6 @@ pub struct DecorationHost {
     pub windows: *const crate::value::window::WindowHost,
     pub sign_add_id: *mut i32,
     pub win_min_sign_width: usize,
-    pub win_nrwidth_width: usize,
-    pub win_nrwidth_line_count: usize,
     pub buf_sign_count: usize,
     pub buf_sign_max: usize,
     pub views: *const crate::storage::change::views::ViewHost,
@@ -700,7 +706,6 @@ pub struct DecorationHost {
     pub sign_meta: unsafe extern "C" fn(*mut c_void) -> u32,
     pub buf_marktree: usize,
     pub win_conceallevel: usize,
-    pub win_sign_width: usize,
     pub buf_sign_auto: usize,
     pub reserve_slot: unsafe extern "C" fn(*mut DecorState) -> *mut RangeSlot,
     pub reserve_index: unsafe extern "C" fn(*mut DecorState),
@@ -1129,9 +1134,9 @@ unsafe fn recompute_number_width(h: &DecorationHost, buffer: *mut c_void, unplac
                     && load::<i32>(window, h.win_min_sign_width) == -2
                     && (load::<i32>(window, w.win_number) != 0
                         || load::<i32>(window, w.win_relativenumber) != 0)
-                    && (unplace || load::<i32>(window, h.win_nrwidth_width) < 2)
+                    && (unplace || load::<i32>(window, WIN_NRWIDTH_WIDTH) < 2)
                 {
-                    *field::<i32>(window, h.win_nrwidth_line_count) = 0;
+                    *field::<i32>(window, WIN_NRWIDTH_LINE_COUNT) = 0;
                 }
                 window = load(window, w.win_next);
             }
@@ -1735,7 +1740,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         (*state).future_begin = 0;
         (*state).new_ordering = 0;
         let buffer = load::<*mut c_void>(window, (*h.windows).win_buffer);
-        load::<usize>(tree(h, buffer), (*h.provider_host).tree_keys) != 0
+        load::<usize>(tree(h, buffer), TREE_KEYS) != 0
     }
 }
 unsafe fn pack_state(state: *mut DecorState) {
@@ -2427,7 +2432,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             let width = if load::<i32>(window, h.win_min_sign_width) == -2 {
                 1
             } else {
-                load::<i32>(window, h.win_sign_width)
+                load::<i32>(window, WIN_SIGN_WIDTH)
             };
             let length = width.min(num_text);
             let mut index = 0;
@@ -2943,14 +2948,7 @@ pub unsafe extern "C" fn reovim_render_layout_providerhost(
         core::mem::offset_of!(ProviderHost, ranges_size),
         core::mem::offset_of!(ProviderHost, active_namespace),
         core::mem::offset_of!(ProviderHost, no_ref),
-        core::mem::offset_of!(ProviderHost, win_handle),
-        core::mem::offset_of!(ProviderHost, win_buffer),
-        core::mem::offset_of!(ProviderHost, win_topline),
-        core::mem::offset_of!(ProviderHost, win_botline),
         core::mem::offset_of!(ProviderHost, buf_handle),
-        core::mem::offset_of!(ProviderHost, buf_lines),
-        core::mem::offset_of!(ProviderHost, buf_marktree),
-        core::mem::offset_of!(ProviderHost, tree_keys),
         core::mem::offset_of!(ProviderHost, to_bool),
         core::mem::offset_of!(ProviderHost, free_object),
         core::mem::offset_of!(ProviderHost, free_array),
@@ -2988,15 +2986,12 @@ pub unsafe extern "C" fn reovim_render_layout_decorationhost(
         core::mem::offset_of!(DecorationHost, windows),
         core::mem::offset_of!(DecorationHost, sign_add_id),
         core::mem::offset_of!(DecorationHost, win_min_sign_width),
-        core::mem::offset_of!(DecorationHost, win_nrwidth_width),
-        core::mem::offset_of!(DecorationHost, win_nrwidth_line_count),
         core::mem::offset_of!(DecorationHost, buf_sign_count),
         core::mem::offset_of!(DecorationHost, buf_sign_max),
         core::mem::offset_of!(DecorationHost, views),
         core::mem::offset_of!(DecorationHost, sign_meta),
         core::mem::offset_of!(DecorationHost, buf_marktree),
         core::mem::offset_of!(DecorationHost, win_conceallevel),
-        core::mem::offset_of!(DecorationHost, win_sign_width),
         core::mem::offset_of!(DecorationHost, buf_sign_auto),
         core::mem::offset_of!(DecorationHost, reserve_slot),
         core::mem::offset_of!(DecorationHost, reserve_index),

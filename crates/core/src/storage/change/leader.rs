@@ -44,7 +44,7 @@ pub unsafe extern "C" fn reovim_change_leader_length(
         }
         while *line.add(i) != 0 {
             let mut found = false;
-            let mut list = *field::<*mut u8>(current(h), h.comments);
+            let mut list = *field::<*mut u8>(current(h), B_P_COM);
             while *list != 0 {
                 if !got && !flags.is_null() {
                     *flags = list;
@@ -147,7 +147,7 @@ pub unsafe extern "C" fn reovim_change_last_leader(
             let mut found = false;
             let mut leader = ptr::null_mut();
             let mut matched_flags = ptr::null_mut();
-            let mut list = *field::<*mut u8>(current(h), h.comments);
+            let mut list = *field::<*mut u8>(current(h), B_P_COM);
             while *list != 0 {
                 let previous = list;
                 part(&mut list, buffer.as_mut_ptr(), h);
@@ -208,7 +208,7 @@ pub unsafe extern "C" fn reovim_change_last_leader(
                 let first = CStr::from_ptr(leader.cast()).to_bytes();
                 let len1 = first.len() as i32;
                 let mut other = [0u8; 50];
-                let mut list = *field::<*mut u8>(current(h), h.comments);
+                let mut list = *field::<*mut u8>(current(h), B_P_COM);
                 while *list != 0 {
                     let previous = list;
                     part(&mut list, other.as_mut_ptr(), h);

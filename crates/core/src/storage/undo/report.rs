@@ -56,7 +56,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
                 if retired::u_newcount == 1 { 4 } else { 5 }
             }
         };
-        let cur = *field::<*mut Header>(current(u), u.current);
+        let cur = *field::<*mut Header>(current(u), B_U_CURHEAD);
         let header = if !cur.is_null() {
             if absolute && !(*cur).next.pointer.is_null() {
                 did_undo = false;
@@ -67,7 +67,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
                 (*cur).next.pointer
             }
         } else {
-            *field::<*mut Header>(current(u), u.newest)
+            *field::<*mut Header>(current(u), B_U_NEWHEAD)
         };
         let mut text = [0u8; 80];
         if !header.is_null() {
@@ -114,7 +114,7 @@ pub unsafe fn undo_list() {
         let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
         garray::reovim_ga_init(array, storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
         let mut storage = storage.assume_init();
-        let mut header = *field::<*mut Header>(current(u), u.oldest);
+        let mut header = *field::<*mut Header>(current(u), B_U_OLDHEAD);
         while !header.is_null() {
             if (*header).previous.pointer.is_null()
                 && (*header).walk != mark

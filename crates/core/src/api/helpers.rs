@@ -56,6 +56,18 @@ pub struct Builder {
     pub array: Array,
     pub initial: [Object; 16],
 }
+// `buf_T` / `except_T` field offsets and API constants.
+const B_ML_LINE_COUNT: usize = 8;
+const B_HANDLE: usize = 0;
+/// `HLF_E` (highlight_defs.h).
+const HLF_E: i32 = 6;
+const EXCEPT_THROW_NAME: usize = 24;
+const EXCEPT_THROW_LNUM: usize = 32;
+const EXCEPT_VALUE: usize = 8;
+/// `SID_LUA` and `SID_API_CLIENT`.
+const SID_LUA: i32 = -8;
+const SID_API_CLIENT: i32 = -9;
+
 #[repr(C)]
 pub struct Host {
     pub allocation: *const AllocationHost,
@@ -79,7 +91,6 @@ pub struct Host {
     pub buffer_handles: *mut Map,
     pub window_handles: *mut Map,
     pub tabpage_handles: *mut Map,
-    pub error_highlight: i32,
     pub exception: *mut *mut c_void,
     pub messages: *mut *mut *mut c_void,
     pub interrupted: *mut bool,
@@ -88,22 +99,15 @@ pub struct Host {
     pub emsg: *mut i32,
     pub force_abort: *mut bool,
     pub try_level: *mut i32,
-    pub exception_name: usize,
-    pub exception_line: usize,
-    pub exception_value: usize,
     pub script: *mut ScriptContext,
     pub internal_vim: u64,
     pub internal_lua: u64,
-    pub sid_lua: i32,
-    pub sid_api: i32,
     pub script_is_lua: unsafe extern "C" fn(i32) -> bool,
     pub packed: *const u8,
-    pub packed_size: usize,
     pub metadata: *mut Object,
     pub metadata_memory: *mut *mut c_void,
     pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *mut c_void) -> i32,
     pub scratch: *mut u8,
-    pub scratch_size: usize,
 }
 
 pub(crate) fn nil() -> Object {
@@ -312,8 +316,8 @@ unsafe fn check_strings(
                 label.push(b'\'');
                 label.extend_from_slice(name_bytes);
                 label.extend_from_slice(b"' item");
-                assert!(h.scratch_size > 0);
-                let n = label.len().min(h.scratch_size - 1);
+                const { assert!(IOSIZE > 0) };
+                let n = label.len().min(IOSIZE - 1);
                 ptr::copy_nonoverlapping(label.as_ptr(), h.scratch, n);
                 *h.scratch.add(n) = 0;
                 expected(h, err, h.scratch, typename(4), typename(item.kind));
@@ -549,9 +553,9 @@ unsafe fn lines(h: &Host, s: String, crlf: bool, arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn normalize(h: &Host, buf: *mut c_void, mut index: i64, end: bool, oob: *mut bool) -> i64 {
+unsafe fn normalize(_h: &Host, buf: *mut c_void, mut index: i64, end: bool, oob: *mut bool) -> i64 {
     unsafe {
-        let count = buf.byte_add(h.buffer_lines).cast::<i32>().read() as i64;
+        let count = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
         assert!(count > 0);
         let max = count + i64::from(end) - 1;
         if index < 0 {
@@ -1037,14 +1041,11 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
         } else if *h.throwing || *h.rethrow {
             let exception = *h.exception;
             let name = exception
-                .byte_add(h.exception_name)
+                .byte_add(EXCEPT_THROW_NAME)
                 .cast::<*const u8>()
                 .read();
-            let line = exception.byte_add(h.exception_line).cast::<i32>().read();
-            let value = exception
-                .byte_add(h.exception_value)
-                .cast::<*const u8>()
-                .read();
+            let line = exception.byte_add(EXCEPT_THROW_LNUM).cast::<i32>().read();
+            let value = exception.byte_add(EXCEPT_VALUE).cast::<*const u8>().read();
             let mut out = Vec::new();
             if *name != 0 {
                 out.extend_from_slice(bytes(name));
@@ -1259,8 +1260,13 @@ unsafe fn metadata(h: &Host) -> Object {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            *h.metadata =
-                unpacker::reovim_unpack(h.packed, h.packed_size, &mut arena, &mut err, h.unpacker);
+            *h.metadata = unpacker::reovim_unpack(
+                h.packed,
+                PACKED_API_METADATA.len(),
+                &mut arena,
+                &mut err,
+                h.unpacker,
+            );
             if err.kind != -1 || (*h.metadata).kind != 6 {
                 std::process::abort();
             }
@@ -1315,7 +1321,7 @@ unsafe fn parse_message(h: &Host, chunks: Array, is_err: bool, err: *mut Error) 
             let highlight = if a.size == 2 {
                 hl_id(h, *a.items.add(1), c"text highlight".as_ptr().cast(), err)
             } else if is_err {
-                h.error_highlight
+                HLF_E
             } else {
                 0
             };
@@ -1365,7 +1371,7 @@ unsafe fn mark(
                 );
                 return false;
             }
-            let lines = buf.byte_add(h.buffer_lines).cast::<i32>().read() as i64;
+            let lines = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
             if line < 1 || line > lines {
                 invalid(
                     h,
@@ -1387,7 +1393,7 @@ unsafe fn mark(
         let ok = crate::value::marks::reovim_setmark_pos(
             *name.data as i32,
             &mut position,
-            buf.byte_add(h.buffer_handle).cast::<i32>().read(),
+            buf.byte_add(B_HANDLE).cast::<i32>().read(),
             ptr::null_mut(),
             h.marks,
         ) != 0;
@@ -1429,10 +1435,10 @@ unsafe fn sctx(h: &Host, id: u64) -> ScriptContext {
             (*h.script).line = 0;
             if id == h.internal_lua {
                 if !(h.script_is_lua)((*h.script).id) {
-                    (*h.script).id = h.sid_lua;
+                    (*h.script).id = SID_LUA;
                 }
             } else {
-                (*h.script).id = h.sid_api;
+                (*h.script).id = SID_API_CLIENT;
                 (*h.script).channel = id;
             }
         }
@@ -1660,7 +1666,6 @@ crate::foundations::layout!(
         buffer_handles,
         window_handles,
         tabpage_handles,
-        error_highlight,
         exception,
         messages,
         interrupted,
@@ -1669,22 +1674,15 @@ crate::foundations::layout!(
         emsg,
         force_abort,
         try_level,
-        exception_name,
-        exception_line,
-        exception_value,
         script,
         internal_vim,
         internal_lua,
-        sid_lua,
-        sid_api,
         script_is_lua,
         packed,
-        packed_size,
         metadata,
         metadata_memory,
         format,
-        scratch,
-        scratch_size
+        scratch
     }
 );
 
@@ -1741,8 +1739,6 @@ pub static reovim_api_helpers_host: Host = Host {
     buffer_handles: (&raw mut crate::startup::globals_retired::buffer_handles).cast(),
     window_handles: (&raw mut crate::startup::globals_retired::window_handles).cast(),
     tabpage_handles: (&raw mut crate::startup::globals_retired::tabpage_handles).cast(),
-    // HLF_E
-    error_highlight: 6,
     exception: (&raw mut crate::startup::globals_retired::current_exception).cast(),
     messages: (&raw mut crate::startup::globals_retired::msg_list).cast(),
     interrupted: (&raw mut crate::startup::globals_retired::got_int).cast(),
@@ -1751,25 +1747,16 @@ pub static reovim_api_helpers_host: Host = Host {
     emsg: (&raw mut crate::startup::globals_retired::did_emsg).cast(),
     force_abort: (&raw mut crate::startup::globals_retired::force_abort).cast(),
     try_level: (&raw mut crate::startup::globals_retired::trylevel).cast(),
-    // offsetof(except_T, throw_name), offsetof(except_T, throw_lnum), offsetof(except_T, value)
-    exception_name: 24,
-    exception_line: 32,
-    exception_value: 8,
     script: (&raw mut crate::startup::globals_retired::current_sctx).cast(),
     // VIML_INTERNAL_CALL (INTERNAL_CALL_MASK), LUA_INTERNAL_CALL
     internal_vim: 1 << 63,
     internal_lua: (1 << 63) + 1,
-    // SID_LUA, SID_API_CLIENT
-    sid_lua: -8,
-    sid_api: -9,
     script_is_lua,
     packed: PACKED_API_METADATA.as_ptr(),
-    packed_size: PACKED_API_METADATA.len(),
     metadata: &raw mut API_METADATA,
     metadata_memory: &raw mut API_METADATA_MEMORY,
     format: format_va_list,
     scratch: (&raw mut crate::startup::globals_retired::IObuff).cast(),
-    scratch_size: IOSIZE,
 };
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety

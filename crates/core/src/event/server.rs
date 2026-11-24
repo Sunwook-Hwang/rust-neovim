@@ -45,8 +45,8 @@ unsafe fn equal(a: *const u8, b: *const u8) -> bool {
 unsafe fn item(g: *mut GArray, i: i32) -> *mut c_void {
     unsafe { (*g).data.cast::<*mut c_void>().add(i as usize).read() }
 }
-unsafe fn address(w: *mut c_void, h: &Host) -> *const u8 {
-    unsafe { w.cast::<u8>().add((*h.socket).address) }
+unsafe fn address(w: *mut c_void, _h: &Host) -> *const u8 {
+    unsafe { w.cast::<u8>().add(socket_host::ADDRESS) }
 }
 unsafe fn set_primary(g: *mut GArray, h: &Host) {
     unsafe {
@@ -207,10 +207,23 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
         while i < (*h.watchers).len {
             if equal(address(w, h), address(item(h.watchers, i), h)) {
                 (h.log)(1, address(w, h), 0);
-                let stream = w.cast::<u8>().add(sh.stream).cast::<*mut c_void>().read();
-                if stream.cast::<u8>().add(sh.handle_type).cast::<i32>().read() == sh.tcp_type {
+                let stream = w
+                    .cast::<u8>()
+                    .add(socket_host::STREAM)
+                    .cast::<*mut c_void>()
+                    .read();
+                if stream
+                    .cast::<u8>()
+                    .add(socket_host::HANDLE_TYPE)
+                    .cast::<i32>()
+                    .read()
+                    == socket_host::TCP_TYPE
+                {
                     socket_host::uv_freeaddrinfo(
-                        w.cast::<u8>().add(sh.addrinfo).cast::<*mut c_void>().read(),
+                        w.cast::<u8>()
+                            .add(socket_host::ADDRINFO)
+                            .cast::<*mut c_void>()
+                            .read(),
                     );
                 }
                 socket::reovim_event_socket_socket_watcher_close(w, Some(free_native), h.socket);

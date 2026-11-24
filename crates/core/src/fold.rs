@@ -9,19 +9,31 @@ pub struct Fold {
     pub flags: i8,
     pub small: i32,
 }
+/// `MODE_INSERT` (state_defs.h) and `UPD_INVERTED` (drawscreen.h).
+const MODE_INSERT: i32 = 0x10;
+const UPD_INVERTED: i32 = 20;
+// `win_T` and `buf_T` field offsets.
+pub(super) const W_BUFFER: usize = 8;
+const W_NEXT: usize = 112;
+const W_LINES_VALID: usize = 620;
+const W_LINES: usize = 624;
+pub(super) const W_FOLDS: usize = 640;
+pub(super) const W_FOLD_MANUAL: usize = 664;
+pub(super) const W_FOLDINVALID: usize = 665;
+pub(super) const W_P_FEN: usize = 856;
+pub(super) const W_P_FDM: usize = 888;
+const W_P_SCB: usize = 1096;
+pub(super) const B_ML_LINE_COUNT: usize = 8;
+const B_TERMINAL: usize = 12480;
+
 #[repr(C)]
 pub struct Host {
     pub arrays: *const ArrayHost,
     pub changed: *mut bool,
     pub state: *const i32,
-    pub insert_mode: i32,
-    pub folds: usize,
-    pub manual: usize,
     pub invalid: usize,
     pub method: usize,
     pub enabled: usize,
-    pub buffer: usize,
-    pub terminal: usize,
 }
 const OPEN: i8 = 0;
 const LEVEL: i8 = 2;
@@ -96,9 +108,9 @@ unsafe fn find(array: *const GArray, line: i32, result: *mut *mut Fold) -> bool 
         false
     }
 }
-unsafe fn level(h: &Host, window: *mut c_void, mut line: i32) -> i32 {
+unsafe fn level(_h: &Host, window: *mut c_void, mut line: i32) -> i32 {
     unsafe {
-        let mut array = field::<GArray>(window, h.folds);
+        let mut array = field::<GArray>(window, W_FOLDS);
         let mut count = 0;
         let mut fold = ptr::null_mut();
         while find(array, line, &mut fold) {
@@ -245,7 +257,7 @@ unsafe fn adjust(h: &Host, array: *mut GArray, line1: i32, line2: i32, amount: i
         if (*array).len == 0 {
             return;
         }
-        let top = if *h.state & h.insert_mode != 0 && amount == 1 && line2 == i32::MAX {
+        let top = if *h.state & MODE_INSERT != 0 && amount == 1 && line2 == i32::MAX {
             line1 + 1
         } else {
             line1
@@ -428,9 +440,9 @@ unsafe fn close_recursive(array: *mut GArray, line: i32, level: i32) -> bool {
         changed
     }
 }
-unsafe fn method(h: &Host, window: *mut c_void, index: usize, character: u8) -> bool {
+unsafe fn method(_h: &Host, window: *mut c_void, index: usize, character: u8) -> bool {
     unsafe {
-        let name = *field::<*const u8>(window, h.method);
+        let name = *field::<*const u8>(window, W_P_FDM);
         *name != 0 && *name.add(index) == character
     }
 }
@@ -454,12 +466,12 @@ export!(reovim_fold_reverse,(array:*mut GArray,start:i32,end:i32)->(),_h,{let mu
 export!(reovim_fold_truncate,(window:*mut c_void,fold:*mut Fold,end:i32)->(),h,{let _=window;let end=end+1;remove(h,ptr::addr_of_mut!((*fold).nested),end-(*fold).top,i32::MAX);(*fold).len=end-(*fold).top;});
 export!(reovim_fold_merge,(window:*mut c_void,first:*mut Fold,array:*mut GArray,second:*mut Fold)->(),h,{let _=window;merge(h,first,array,second)});
 export!(reovim_fold_adjust_tree,(window:*mut c_void,array:*mut GArray,line1:i32,line2:i32,amount:i32,after:i32)->(),h,{let _=window;adjust(h,array,line1,line2,amount,after)});
-export!(reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),h,{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);if *h.state&h.insert_mode!=0&&amount==1&&line2==i32::MAX{line1-=1;}adjust(h,field(window,h.folds),line1,line2,amount,after)});
+export!(reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),h,{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);if *h.state&MODE_INSERT!=0&&amount==1&&line2==i32::MAX{line1-=1;}adjust(h,field(window,W_FOLDS),line1,line2,amount,after)});
 export!(reovim_fold_close_tree,(array:*mut GArray,line:i32,level:i32)->bool,_h,{close_recursive(array,line,level)});
-export!(reovim_fold_copy_state,(from:*mut c_void,to:*mut c_void)->(),h,{*field::<bool>(to,h.manual)= *field::<bool>(from,h.manual);*field::<bool>(to,h.invalid)= *field::<bool>(from,h.invalid);clone_tree(h,field(from,h.folds),field(to,h.folds));});
-export!(reovim_fold_clear,(window:*mut c_void)->(),h,{delete_tree(h,field(window,h.folds));*field::<bool>(window,h.invalid)=false;});
-export!(reovim_fold_init,(window:*mut c_void)->(),h,{init(field(window,h.folds),mem::size_of::<Fold>() as i32,10)});
-export!(reovim_fold_any,(window:*mut c_void)->i32,h,{let buffer= *field::<*mut c_void>(window,h.buffer);i32::from((*field::<*mut c_void>(buffer,h.terminal)).is_null()&&(*field::<i32>(window,h.enabled)!=0)&&(!method(h,window,3,b'u')||(*field::<GArray>(window,h.folds)).len!=0))});
+export!(reovim_fold_copy_state,(from:*mut c_void,to:*mut c_void)->(),h,{*field::<bool>(to,W_FOLD_MANUAL)= *field::<bool>(from,W_FOLD_MANUAL);*field::<bool>(to,W_FOLDINVALID)= *field::<bool>(from,W_FOLDINVALID);clone_tree(h,field(from,W_FOLDS),field(to,W_FOLDS));});
+export!(reovim_fold_clear,(window:*mut c_void)->(),h,{delete_tree(h,field(window,W_FOLDS));*field::<bool>(window,W_FOLDINVALID)=false;});
+export!(reovim_fold_init,(window:*mut c_void)->(),_h,{init(field(window,W_FOLDS),mem::size_of::<Fold>() as i32,10)});
+export!(reovim_fold_any,(window:*mut c_void)->i32,h,{let buffer= *field::<*mut c_void>(window,W_BUFFER);i32::from((*field::<*mut c_void>(buffer,B_TERMINAL)).is_null()&&(*field::<i32>(window,W_P_FEN)!=0)&&(!method(h,window,3,b'u')||(*field::<GArray>(window,W_FOLDS)).len!=0))});
 export!(reovim_fold_method_manual,(window:*mut c_void)->bool,h,{method(h,window,3,b'u')});
 export!(reovim_fold_method_indent,(window:*mut c_void)->bool,h,{method(h,window,0,b'i')});
 export!(reovim_fold_method_expr,(window:*mut c_void)->bool,h,{method(h,window,1,b'x')});
@@ -479,14 +491,9 @@ crate::foundations::layout!(
         arrays,
         changed,
         state,
-        insert_mode,
-        folds,
-        manual,
         invalid,
         method,
-        enabled,
-        buffer,
-        terminal
+        enabled
     }
 );
 
@@ -510,10 +517,9 @@ pub struct ControlHost {
 }
 unsafe fn check_update(h: &ControlHost, window: *mut c_void) {
     unsafe {
-        let tree = &*h.tree;
-        if *field::<bool>(window, tree.invalid) {
+        if *field::<bool>(window, W_FOLDINVALID) {
             (h.update)(window, 1, i32::MAX);
-            *field::<bool>(window, tree.invalid) = false;
+            *field::<bool>(window, W_FOLDINVALID) = false;
         }
     }
 }
@@ -579,7 +585,6 @@ unsafe fn manual_window(
     done_out: *mut i32,
 ) -> i32 {
     unsafe {
-        let tree = &*h.tree;
         let mut found = ptr::null_mut::<Fold>();
         let mut level = 0;
         let mut use_level = false;
@@ -588,7 +593,7 @@ unsafe fn manual_window(
         let mut offset = 0;
         let mut done = 0;
         check_update(h, window);
-        let mut array = field::<GArray>(window, tree.folds);
+        let mut array = field::<GArray>(window, W_FOLDS);
         loop {
             let mut fold = ptr::null_mut();
             if !find(array, line, &mut fold) {
@@ -639,7 +644,7 @@ unsafe fn manual_window(
                 (*found).flags = 1;
                 done |= 1;
             }
-            *field::<bool>(window, tree.manual) = true;
+            *field::<bool>(window, W_FOLD_MANUAL) = true;
             if done & 1 != 0 {
                 (h.changed_window)(window);
             }
@@ -662,9 +667,9 @@ control_export!(reovim_fold_check_update,(window:*mut c_void)->(),h,{check_updat
 control_export!(reovim_fold_check_small,(window:*mut c_void,fold:*mut Fold,offset:i32)->(),h,{check_small(h,window,fold,offset)});
 control_export!(reovim_fold_check_closed,(window:*mut c_void,fold:*mut Fold,use_level:*mut bool,level:i32,maybe_small:*mut bool,offset:i32)->bool,h,{check_closed(h,window,fold,use_level,level,maybe_small,offset)});
 control_export!(reovim_fold_manual_window,(window:*mut c_void,line:i32,opening:bool,recursive:bool,done:*mut i32)->i32,h,{manual_window(h,window,line,opening,recursive,done)});
-control_export!(reovim_fold_new_level_window,(window:*mut c_void)->(),h,{check_update(h,window);let tree=&*h.tree;if *field::<bool>(window,tree.manual){let array=field::<GArray>(window,tree.folds);for i in 0..(*array).len as usize{(*(*array).data.cast::<Fold>().add(i)).flags=LEVEL;}*field::<bool>(window,tree.manual)=false;}(h.changed_window)(window);});
-control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,h,{check_update(h,window);deepest(field::<GArray>(window,(*h.tree).folds))});
-control_export!(reovim_fold_check_close,()->(),h,{if **h.foldclose!=0{let window=*h.current;check_update(h,window);if close_recursive(field(window,(*h.tree).folds),*field(window,h.cursor_line),*field::<i64>(window,h.foldlevel) as i32){(h.changed_window)(window);}}});
+control_export!(reovim_fold_new_level_window,(window:*mut c_void)->(),h,{check_update(h,window);if *field::<bool>(window,W_FOLD_MANUAL){let array=field::<GArray>(window,W_FOLDS);for i in 0..(*array).len as usize{(*(*array).data.cast::<Fold>().add(i)).flags=LEVEL;}*field::<bool>(window,W_FOLD_MANUAL)=false;}(h.changed_window)(window);});
+control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,h,{check_update(h,window);deepest(field::<GArray>(window,W_FOLDS))});
+control_export!(reovim_fold_check_close,()->(),h,{if **h.foldclose!=0{let window=*h.current;check_update(h,window);if close_recursive(field(window,W_FOLDS),*field(window,h.cursor_line),*field::<i64>(window,h.foldlevel) as i32){(h.changed_window)(window);}}});
 control_export!(reovim_fold_level,(line:i32)->i32,h,{let window=*h.current;if *h.invalid_top==0{check_update(h,window);}else if line==*h.previous_line&&*h.previous_level>=0{return *h.previous_level;}else if line>=*h.invalid_top&&line<=*h.invalid_bottom{return -1;}
 if reovim_fold_any(window,h.tree)==0{0}else{level(&*h.tree,window,line)}});
 crate::foundations::layout!(
@@ -709,19 +714,13 @@ pub struct FoldInfo {
 pub struct QueryHost {
     pub control: *const ControlHost,
     pub first_window: *const *mut c_void,
-    pub lines: usize,
-    pub lines_valid: usize,
-    pub line_count: usize,
-    pub next_window: usize,
-    pub scrollbind: usize,
     pub diff_line: unsafe extern "C-unwind" fn(i32, *mut c_void) -> i32,
     pub redraw: unsafe extern "C-unwind" fn(i32),
-    pub inverted: i32,
 }
-unsafe fn cached_line(h: &QueryHost, window: *mut c_void, line: i32) -> i32 {
+unsafe fn cached_line(_h: &QueryHost, window: *mut c_void, line: i32) -> i32 {
     unsafe {
-        let entries = *field::<*const WindowLine>(window, h.lines);
-        for i in 0..*field::<i32>(window, h.lines_valid) {
+        let entries = *field::<*const WindowLine>(window, W_LINES);
+        for i in 0..*field::<i32>(window, W_LINES_VALID) {
             let entry = &*entries.add(i as usize);
             if entry.valid {
                 if line < entry.line {
@@ -749,9 +748,7 @@ unsafe fn has_fold(
 ) -> bool {
     unsafe {
         let control = &*h.control;
-        if !*field::<bool>(window, (*control.tree).invalid)
-            && reovim_fold_any(window, control.tree) == 0
-        {
+        if !*field::<bool>(window, W_FOLDINVALID) && reovim_fold_any(window, control.tree) == 0 {
             if !info.is_null() {
                 (*info).level = 0;
             }
@@ -772,7 +769,6 @@ unsafe fn find_fold(
 ) -> bool {
     unsafe {
         let control = &*h.control;
-        let tree = &*control.tree;
         check_update(control, window);
         if reovim_fold_any(window, control.tree) == 0 {
             if !info.is_null() {
@@ -786,7 +782,7 @@ unsafe fn find_fold(
         if cache {
             let index = cached_line(h, window, line);
             if index >= 0 {
-                let entry = &*(*field::<*const WindowLine>(window, h.lines)).add(index as usize);
+                let entry = &*(*field::<*const WindowLine>(window, W_LINES)).add(index as usize);
                 first = entry.line;
                 last = entry.fold_end;
                 folded = entry.folded;
@@ -798,7 +794,7 @@ unsafe fn find_fold(
         let mut maybe_small = false;
         let mut use_level = false;
         if first == 0 {
-            let mut array = field::<GArray>(window, tree.folds);
+            let mut array = field::<GArray>(window, W_FOLDS);
             loop {
                 let mut fold = ptr::null_mut();
                 if !find(array, relative, &mut fold) {
@@ -835,8 +831,8 @@ unsafe fn find_fold(
             }
             return false;
         }
-        let buffer = *field::<*mut c_void>(window, tree.buffer);
-        last = last.min(*field::<i32>(buffer, h.line_count));
+        let buffer = *field::<*mut c_void>(window, W_BUFFER);
+        last = last.min(*field::<i32>(buffer, B_ML_LINE_COUNT));
         if !last_out.is_null() {
             *last_out = last;
         }
@@ -880,20 +876,20 @@ unsafe fn manual(
         let control = &*h.control;
         let tree = &*control.tree;
         let current = *control.current;
-        if method(tree, current, 0, b'd') && *field::<i32>(current, h.scrollbind) != 0 {
+        if method(tree, current, 0, b'd') && *field::<i32>(current, W_P_SCB) != 0 {
             let mut window = *h.first_window;
             while !window.is_null() {
                 let current = *control.current;
                 if window != current
                     && method(tree, window, 0, b'd')
-                    && *field::<i32>(window, h.scrollbind) != 0
+                    && *field::<i32>(window, W_P_SCB) != 0
                 {
                     let line = (h.diff_line)(*field(current, control.cursor_line), window);
                     if line != 0 {
                         manual_window(control, window, line, opening, recursive, ptr::null_mut());
                     }
                 }
-                window = *field::<*mut c_void>(window, h.next_window);
+                window = *field::<*mut c_void>(window, W_NEXT);
             }
         }
         manual_window(
@@ -938,7 +934,7 @@ query_export!(reovim_fold_close,(position:Position,count:i32)->(),h,{repeat(h,po
 query_export!(reovim_fold_open_recursive,(position:Position)->(),h,{manual(h,position,true,true,ptr::null_mut());});
 query_export!(reovim_fold_close_recursive,(position:Position)->(),h,{manual(h,position,false,true,ptr::null_mut());});
 query_export!(reovim_fold_open_cursor,()->(),h,{let control=&*h.control;check_update(control,*control.current);if reovim_fold_any(*control.current,control.tree)!=0{loop{let mut done=0;let pos=*field::<Position>(*control.current,control.cursor_line);manual(h,pos,true,false,&mut done);if done&1==0{break;}}}});
-query_export!(reovim_fold_new_level,()->(),h,{let control=&*h.control;let tree=&*control.tree;reovim_fold_new_level_window(*control.current,h.control);let current=*control.current;if method(tree,current,0,b'd')&&*field::<i32>(current,h.scrollbind)!=0{let mut window=*h.first_window;while !window.is_null(){let current=*control.current;if window!=current&&method(tree,window,0,b'd')&&*field::<i32>(window,h.scrollbind)!=0{*field::<i64>(window,control.foldlevel)= *field::<i64>(current,control.foldlevel);reovim_fold_new_level_window(window,h.control);}window= *field::<*mut c_void>(window,h.next_window);}}});
+query_export!(reovim_fold_new_level,()->(),h,{let control=&*h.control;let tree=&*control.tree;reovim_fold_new_level_window(*control.current,h.control);let current=*control.current;if method(tree,current,0,b'd')&&*field::<i32>(current,W_P_SCB)!=0{let mut window=*h.first_window;while !window.is_null(){let current=*control.current;if window!=current&&method(tree,window,0,b'd')&&*field::<i32>(window,W_P_SCB)!=0{*field::<i64>(window,control.foldlevel)= *field::<i64>(current,control.foldlevel);reovim_fold_new_level_window(window,h.control);}window= *field::<*mut c_void>(window,W_NEXT);}}});
 query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recursive:i32,visual:bool)->(),h,{
     let mut done=0;
     let mut line=first.line;
@@ -955,7 +951,7 @@ query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recurs
         line=next+1;
     }
     if done==0 { ((*h.control).nofold_error)(); }
-    if visual { (h.redraw)(h.inverted); }
+    if visual { (h.redraw)(UPD_INVERTED); }
 });
 
 crate::foundations::layout!(
@@ -978,14 +974,8 @@ crate::foundations::layout!(
     QueryHost {
         control,
         first_window,
-        lines,
-        lines_valid,
-        line_count,
-        next_window,
-        scrollbind,
         diff_line,
-        redraw,
-        inverted
+        redraw
     }
 );
 
@@ -1032,7 +1022,7 @@ unsafe fn create_fold(
         let mut closed = false;
         let mut depth = 0;
         check_update(control, window);
-        let mut array = field::<GArray>(window, tree.folds);
+        let mut array = field::<GArray>(window, W_FOLDS);
         let mut index = 0;
         if (*array).len != 0 {
             let mut fold = ptr::null_mut();
@@ -1097,7 +1087,7 @@ unsafe fn create_fold(
             repeat(query, start, 1, false);
         }
         if !use_level {
-            *field::<bool>(window, tree.manual) = true;
+            *field::<bool>(window, W_FOLD_MANUAL) = true;
         }
         (*fold).flags = 1;
         (*fold).small = NONE;
@@ -1124,7 +1114,7 @@ unsafe fn delete_fold(
         let mut last_line = 0;
         check_update(control, window);
         while line <= end {
-            let mut array = field::<GArray>(window, tree.folds);
+            let mut array = field::<GArray>(window, W_FOLDS);
             let mut found_array = ptr::null_mut();
             let mut found = ptr::null_mut::<Fold>();
             let mut found_offset = 0;
@@ -1179,22 +1169,15 @@ unsafe fn delete_fold(
         if !did_one {
             (control.nofold_error)();
             if visual {
-                (h.redraw_buffer)(*field(window, tree.buffer), query.inverted);
+                (h.redraw_buffer)(*field(window, W_BUFFER), UPD_INVERTED);
             }
         } else {
             (h.cursor_column)(window);
         }
         if last_line > 0 {
-            (h.changed_lines)(
-                *field(window, tree.buffer),
-                first_line,
-                0,
-                last_line,
-                0,
-                false,
-            );
+            (h.changed_lines)(*field(window, W_BUFFER), first_line, 0, last_line, 0, false);
             let count = i64::from(last_line - first_line);
-            (h.notify_lines)(*field(window, tree.buffer), first_line, count, count);
+            (h.notify_lines)(*field(window, W_BUFFER), first_line, count, count);
         }
     }
 }
@@ -1320,12 +1303,11 @@ unsafe fn move_to(h: &MutationHost, updown: bool, direction: i32, count: i32) ->
     unsafe {
         let query = &*h.query;
         let control = &*query.control;
-        let tree = &*control.tree;
         let mut result = 0;
         check_update(control, *control.current);
         for _ in 0..count {
             let mut offset = 0;
-            let mut array = field::<GArray>(*control.current, tree.folds);
+            let mut array = field::<GArray>(*control.current, W_FOLDS);
             if (*array).len == 0 {
                 break;
             }
@@ -1431,12 +1413,12 @@ unsafe fn update_folds(h: &MutationHost, window: *mut c_void, top: i32, bottom: 
         let control = &*(*h.query).control;
         let tree = &*control.tree;
         if *h.disabled != 0
-            || (*tree.state & tree.insert_mode != 0 && !method(tree, window, 0, b'i'))
+            || (*tree.state & MODE_INSERT != 0 && !method(tree, window, 0, b'i'))
             || *h.diff_redraw
         {
             return;
         }
-        let array = field::<GArray>(window, tree.folds);
+        let array = field::<GArray>(window, W_FOLDS);
         if (*array).len > 0 {
             let mut fold = ptr::null_mut();
             find(array, top.min(bottom), &mut fold);
@@ -1469,7 +1451,7 @@ mutation_export!(reovim_fold_delete,(window:*mut c_void,start:i32,end:i32,recurs
 mutation_export!(reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),h,{let _=window;move_range(&*(*(*h.query).control).tree,array,first,last,destination)});
 mutation_export!(reovim_fold_move_to,(updown:bool,direction:i32,count:i32)->i32,h,{move_to(h,updown,direction,count)});
 mutation_export!(reovim_fold_update,(window:*mut c_void,top:i32,bottom:i32)->(),h,{update_folds(h,window,top,bottom)});
-mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),h,{*field::<bool>(window,(*(*(*h.query).control).tree).invalid)=true;(h.redraw_window)(window,h.not_valid);});
+mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),h,{*field::<bool>(window,W_FOLDINVALID)=true;(h.redraw_window)(window,h.not_valid);});
 mutation_export!(reovim_fold_update_after_insert,()->(),h,{let query=&*h.query;let control=&*query.control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,0,b's')||method(tree,window,1,b'x'){return;}reovim_fold_update_all(*control.current,h as *const MutationHost);reovim_fold_open_cursor(h.query);});
 mutation_export!(reovim_fold_manual_allowed,(create:bool)->i32,h,{let control=&*(*h.query).control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,2,b'r'){1}else{(h.manual_error)(create);0}});
 crate::foundations::layout!(
@@ -1588,7 +1570,7 @@ unsafe fn delete_marker(
 ) {
     unsafe {
         let query = &retired::reovim_fold_query_host;
-        if line_number > *field::<i32>(buffer, query.line_count) {
+        if line_number > *field::<i32>(buffer, B_ML_LINE_COUNT) {
             return;
         }
         let comment = *field::<*mut u8>(buffer, retired::B_P_CMS);
@@ -1650,8 +1632,8 @@ unsafe fn delete_marker(
 unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
     unsafe {
         let mutation = &retired::reovim_fold_mutation_host;
-        let tree = &*(*(*mutation.query).control).tree;
-        let buffer = *field::<*mut c_void>(window, tree.buffer);
+        let _tree = &*(*(*mutation.query).control).tree;
+        let buffer = *field::<*mut c_void>(window, W_BUFFER);
         if *field::<i32>(buffer, retired::B_P_MA) == 0 {
             retired::reovim_fold_native_marker_error();
             return;
@@ -1686,15 +1668,15 @@ unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, 
                 );
             }
         }
-        let tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
+        let _tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
         delete_marker(
-            *field(window, tree.buffer),
+            *field(window, W_BUFFER),
             (*fold).top + offset,
             *field(window, retired::W_P_FMR),
             retired::foldstartmarkerlen,
         );
         delete_marker(
-            *field(window, tree.buffer),
+            *field(window, W_BUFFER),
             (*fold).top + offset + (*fold).len - 1,
             retired::foldendmarker,
             retired::foldendmarkerlen,
@@ -1710,8 +1692,8 @@ unsafe fn marker_level(info: *mut FoldLine) {
         let end_byte = *end_marker;
         (*info).start = 0;
         (*info).next_level = (*info).level;
-        let tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
-        let buffer = *field::<*mut c_void>((*info).window, tree.buffer);
+        let _tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
+        let buffer = *field::<*mut c_void>((*info).window, W_BUFFER);
         let mut position = retired::ml_get_buf(buffer, (*info).line + (*info).offset);
         while *position != 0 {
             if *position == start_byte

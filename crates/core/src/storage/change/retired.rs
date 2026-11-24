@@ -132,7 +132,7 @@ pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
 pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
     unsafe {
-        let offset = reovim_storage_view_host.marktree;
+        let offset = views::B_MARKTREE;
         let tree = buffer.cast::<u8>().add(offset);
         let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
         *meta.add(if kind == 0 {
@@ -226,28 +226,17 @@ unsafe impl Sync for NotifyHost {}
 pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     views: &raw const reovim_storage_view_host,
     options: (&raw const reovim_option_host).cast(),
-    comments: 10224,
     memline: (&raw const reovim_memline_host).cast(),
     lifecycle: (&raw const reovim_storage_lifecycle_host).cast(),
     buffer: (&raw const reovim_storage_buffer_host).cast(),
     window: (&raw const reovim_window_host).cast(),
     mbyte: (&raw const reovim_mbyte_host).cast(),
     allocation: (&raw const reovim_allocation_host).cast(),
-    invalid: 212,
-    format: 10408,
-    eof: 10376,
-    bomb: 10140,
-    start_format: 11112,
-    start_eof: 11104,
-    start_eol: 11108,
-    start_bomb: 11132,
-    start_encoding: 11120,
     redraw_tab: (&raw mut redraw_tabline).cast(),
     title: (&raw mut need_maketitle).cast(),
     splice_pending: (&raw const curbuf_splice_pending).cast(),
     delcombine: (&raw const p_deco).cast(),
     restart: (&raw const restart_edit).cast(),
-    onemore: 8,
     status: redraw_buf_status_later,
     splice_cols: unsafe {
         mem::transmute::<
@@ -276,10 +265,6 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     undo: (&raw const reovim_storage_undo_host).cast(),
     invalid_count,
     state: (&raw const State).cast(),
-    list: 948,
-    replace_flag: 256,
-    virtual_replace_flag: 512,
-    insert_flag: 16,
     showmatch: (&raw const p_sm).cast(),
     rightleft: (&raw const p_ri).cast(),
     silent: (&raw const msg_silent).cast(),
@@ -300,13 +285,6 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
 pub static reovim_storage_view_host: ViewHost = ViewHost {
     change: &raw const reovim_storage_change_host,
     updates: (&raw const reovim_storage_update_host).cast(),
-    marktree: 12504,
-    tree_keys: 32,
-    modified: 273,
-    top: 276,
-    bottom: 280,
-    extra: 284,
-    valid_code: 10,
     metadata,
     find_entry: unsafe {
         mem::transmute::<

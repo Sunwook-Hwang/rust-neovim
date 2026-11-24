@@ -14,7 +14,7 @@ pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u
         }
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
         let a = (*(*l.lines).memfile).allocation;
-        let cap = l.path_capacity;
+        let cap = lifecycle::PATH_CAPACITY;
         let tmp = allocation::reovim_xmalloc(cap, a).cast::<u8>();
         crate::text::reovim_text_strlcpy(tmp, name, cap);
         let mut result = 0;
@@ -56,7 +56,7 @@ pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8)
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
         let a = (*(*l.lines).memfile).allocation;
-        let temp = allocation::reovim_xmalloc(l.path_capacity, a).cast::<u8>();
+        let temp = allocation::reovim_xmalloc(lifecycle::PATH_CAPACITY, a).cast::<u8>();
         let resolved = if cfg!(unix) && reovim_storage_resolve_symlink(name, temp) == 1 {
             temp
         } else {
@@ -244,7 +244,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
         let m = &*l.lines;
         let a = (*m.memfile).allocation;
-        let temp = allocation::reovim_xmalloc(l.path_capacity, a).cast::<u8>();
+        let temp = allocation::reovim_xmalloc(lifecycle::PATH_CAPACITY, a).cast::<u8>();
         let name = if !filename.is_null()
             && cfg!(unix)
             && reovim_storage_resolve_symlink(filename, temp) == 1

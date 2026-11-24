@@ -18,32 +18,38 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+// `buf_T` / `win_T` field offsets and editing mode flags.
+pub(super) const B_P_COM: usize = 10224;
+const B_CHANGED_INVALID: usize = 212;
+const B_P_FF: usize = 10408;
+const B_P_EOF: usize = 10376;
+const B_P_BOMB: usize = 10140;
+const B_START_FF: usize = 11112;
+const B_START_EOF: usize = 11104;
+const B_START_EOL: usize = 11108;
+const B_START_BOMB: usize = 11132;
+const B_START_FENC: usize = 11120;
+const VE_ONEMORE: u32 = 8;
+const W_P_LIST: usize = 948;
+pub(super) const MODE_REPLACE_FLAG: i32 = 256;
+pub(super) const MODE_VREPLACE_FLAG: i32 = 512;
+pub(super) const MODE_INSERT: i32 = 16;
+
 #[repr(C)]
 pub struct ChangeHost {
     pub views: *const views::ViewHost,
     pub options: *const crate::options::OptionHost,
-    pub comments: usize,
     pub memline: *const MemlineHost,
     pub lifecycle: *const LifecycleHost,
     pub buffer: *const BufferHost,
     pub window: *const WindowHost,
     pub mbyte: *const MbyteHost,
     pub allocation: *const AllocationHost,
-    pub invalid: usize,
-    pub format: usize,
-    pub eof: usize,
-    pub bomb: usize,
-    pub start_format: usize,
-    pub start_eof: usize,
-    pub start_eol: usize,
-    pub start_bomb: usize,
-    pub start_encoding: usize,
     pub redraw_tab: *mut bool,
     pub title: *mut bool,
     pub splice_pending: *const i32,
     pub delcombine: *const i32,
     pub restart: *const i32,
-    pub onemore: u32,
     pub status: unsafe extern "C" fn(*mut c_void),
     pub splice_cols: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
     pub mark_adjust: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32),
@@ -57,10 +63,6 @@ pub struct ChangeHost {
     pub undo: *const super::undo::UndoHost,
     pub invalid_count: unsafe extern "C-unwind" fn(i32),
     pub state: *const i32,
-    pub list: usize,
-    pub replace_flag: i32,
-    pub virtual_replace_flag: i32,
-    pub insert_flag: i32,
     pub showmatch: *const i32,
     pub rightleft: *const i32,
     pub silent: *const i32,
@@ -103,12 +105,12 @@ unsafe fn visual(h: &ChangeHost) {
 pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void, host: *const ChangeHost) {
     unsafe {
         let h = &*host;
-        *field::<i32>(b, h.start_format) = i32::from(**field::<*const u8>(b, h.format));
-        *field::<i32>(b, h.start_eof) = *field::<i32>(b, h.eof);
-        *field::<i32>(b, h.start_eol) = *field::<i32>(b, (*h.memline).eol);
-        *field::<i32>(b, h.start_bomb) = *field::<i32>(b, h.bomb);
-        let old = field::<*mut u8>(b, h.start_encoding);
-        let encoding = *field::<*const u8>(b, (*h.lifecycle).encoding);
+        *field::<i32>(b, B_START_FF) = i32::from(**field::<*const u8>(b, B_P_FF));
+        *field::<i32>(b, B_START_EOF) = *field::<i32>(b, B_P_EOF);
+        *field::<i32>(b, B_START_EOL) = *field::<i32>(b, memline::B_P_EOL);
+        *field::<i32>(b, B_START_BOMB) = *field::<i32>(b, B_P_BOMB);
+        let old = field::<*mut u8>(b, B_START_FENC);
+        let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
         if (*old).is_null() || differing(*old, encoding) {
             allocation::reovim_xfree((*old).cast(), h.allocation);
             *old = allocation::reovim_xstrdup(encoding, h.allocation);
@@ -124,7 +126,7 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let flags = *field::<i32>(b, (*h.lifecycle).flags);
+        let flags = *field::<i32>(b, lifecycle::B_FLAGS);
         if flags & 4 != 0 {
             return false;
         }
@@ -135,21 +137,21 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
         {
             return false;
         }
-        if *field::<i32>(b, h.start_format) != i32::from(**field::<*const u8>(b, h.format)) {
+        if *field::<i32>(b, B_START_FF) != i32::from(**field::<*const u8>(b, B_P_FF)) {
             return true;
         }
-        let binary = *field::<i32>(b, (*h.memline).binary) != 0;
-        if (binary || *field::<i32>(b, (*h.memline).fixeol) == 0)
-            && (*field::<i32>(b, h.start_eof) != *field::<i32>(b, h.eof)
-                || *field::<i32>(b, h.start_eol) != *field::<i32>(b, (*h.memline).eol))
+        let binary = *field::<i32>(b, memline::B_P_BIN) != 0;
+        if (binary || *field::<i32>(b, memline::B_P_FIXEOL) == 0)
+            && (*field::<i32>(b, B_START_EOF) != *field::<i32>(b, B_P_EOF)
+                || *field::<i32>(b, B_START_EOL) != *field::<i32>(b, memline::B_P_EOL))
         {
             return true;
         }
-        if !binary && *field::<i32>(b, h.start_bomb) != *field::<i32>(b, h.bomb) {
+        if !binary && *field::<i32>(b, B_START_BOMB) != *field::<i32>(b, B_P_BOMB) {
             return true;
         }
-        let old = *field::<*const u8>(b, h.start_encoding);
-        let encoding = *field::<*const u8>(b, (*h.lifecycle).encoding);
+        let old = *field::<*const u8>(b, B_START_FENC);
+        let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
         if old.is_null() {
             *encoding != 0
         } else {
@@ -162,8 +164,8 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
 pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void, host: *const ChangeHost) {
     unsafe {
         let h = &*host;
-        *field::<i32>(b, (*h.lifecycle).changed) = 1;
-        *field::<bool>(b, h.invalid) = true;
+        *field::<i32>(b, lifecycle::B_CHANGED) = 1;
+        *field::<bool>(b, B_CHANGED_INVALID) = true;
         lifecycle::reovim_storage_set_flags(b, h.lifecycle);
         (h.status)(b);
         *h.redraw_tab = true;
@@ -180,11 +182,11 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
 ) {
     unsafe {
         let h = &*host;
-        if *field::<i32>(b, (*h.lifecycle).changed) != 0
+        if *field::<i32>(b, lifecycle::B_CHANGED) != 0
             || (format && reovim_change_format_differs(b, false, h))
         {
-            *field::<i32>(b, (*h.lifecycle).changed) = 0;
-            *field::<bool>(b, h.invalid) = true;
+            *field::<i32>(b, lifecycle::B_CHANGED) = 0;
+            *field::<bool>(b, B_CHANGED_INVALID) = true;
             lifecycle::reovim_storage_set_flags(b, h.lifecycle);
             if format {
                 reovim_change_save_format(b, h);
@@ -397,7 +399,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             if col > 0
                 && fix
                 && *h.restart == 0
-                && (h.virtual_flags)(*(*h.window).current_win) & h.onemore == 0
+                && (h.virtual_flags)(*(*h.window).current_win) & VE_ONEMORE == 0
             {
                 (*cursor(h)).col -= 1;
                 (*cursor(h)).extra = 0;
@@ -543,11 +545,11 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         let line_len = memline::reovim_ml_get_length(current(h), line, h.memline) as usize + 1;
         let mut old_len = 0usize;
         let mut new_len = char_len;
-        if *h.state & h.replace_flag != 0 {
-            if *h.state & h.virtual_replace_flag != 0 {
-                let old_list = *field::<i32>(*w.current_win, h.list);
+        if *h.state & MODE_REPLACE_FLAG != 0 {
+            if *h.state & MODE_VREPLACE_FLAG != 0 {
+                let old_list = *field::<i32>(*w.current_win, W_P_LIST);
                 if old_list != 0 && !CStr::from_ptr((*h.cpo).cast()).to_bytes().contains(&b'L') {
-                    *field::<i32>(*w.current_win, h.list) = 0;
+                    *field::<i32>(*w.current_win, W_P_LIST) = 0;
                 }
                 let mut column = 0;
                 (h.virtual_column)(
@@ -570,7 +572,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                         new_len += (column - target) as usize;
                     }
                 }
-                *field::<i32>(*w.current_win, h.list) = old_list;
+                *field::<i32>(*w.current_win, W_P_LIST) = old_list;
             } else if *old.add(col) != 0 {
                 old_len = crate::grapheme::reovim_utfc_ptr2len(old.add(col), h.compose) as usize;
             }
@@ -597,13 +599,13 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         memline::reovim_ml_replace_current(line, new, false, h.memline);
         reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32, h);
         if *h.showmatch != 0
-            && *h.state & h.insert_flag != 0
+            && *h.state & MODE_INSERT != 0
             && *h.silent == 0
             && !(h.completion_active)()
         {
             (h.match_character)(crate::utf8::reovim_utf_ptr2char(text));
         }
-        if *h.rightleft == 0 || *h.state & h.replace_flag != 0 {
+        if *h.rightleft == 0 || *h.state & MODE_REPLACE_FLAG != 0 {
             (*cursor(h)).col += char_len as i32;
         }
     }

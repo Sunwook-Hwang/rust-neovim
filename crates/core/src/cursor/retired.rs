@@ -54,17 +54,9 @@ pub static reovim_cursor_host: CursorHost = CursorHost {
     visual_active: (&raw const globals_retired::VIsual_active).cast(),
     selection: (&raw const globals_retired::p_sel).cast(),
     visual: (&raw mut globals_retired::VIsual).cast(),
-    // offsetof(win_T, w_cursor / w_buffer / w_valid / w_virtcol / w_curswant /
-    // w_set_curswant / w_view_width / w_p_wrap / w_leftcol), offsetof(buf_T, b_ml.ml_line_count)
-    win_cursor: 136,
-    win_buffer: 8,
-    win_valid: 540,
+    // offsetof(win_T, w_virtcol / w_set_curswant), offsetof(buf_T, b_ml.ml_line_count)
     win_virtcol: 596,
-    win_curswant: 148,
     win_set_curswant: 152,
-    win_view_width: 504,
-    win_wrap: 1108,
-    win_leftcol: 384,
     buf_lines: 8,
     ve_flags: get_ve_flags,
     virtual_active: crate::foundations::state_retired::entry_virtual_active,

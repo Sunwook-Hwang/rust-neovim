@@ -1,32 +1,32 @@
 //! Native Stream metadata; libuv primitives remain external services.
 use super::runtime;
 use core::ffi::c_void;
+pub(super) const UVSTREAM: usize = 288;
+pub(super) const FPOS: usize = 304;
+pub(super) const CB_DATA: usize = 312;
+pub(super) const CLOSE_CB: usize = 328;
+pub(super) const CLOSE_CB_DATA: usize = 344;
+pub(super) const PENDING_REQS: usize = 360;
+pub(super) const EVENTS: usize = 368;
+pub(super) const WRITE_CB: usize = 376;
+pub(super) const CURMEM: usize = 384;
+pub(super) const MAXMEM: usize = 392;
+pub(super) const FILE_TYPE: i32 = 17;
+pub(super) const PIPE_TYPE: i32 = 7;
+pub(super) const TTY_TYPE: i32 = 14;
 #[repr(C)]
 pub struct Host {
     pub runtime: *const runtime::Host,
     pub uv: usize,
-    pub uvstream: usize,
     pub fd: usize,
-    pub fpos: usize,
-    pub cb_data: usize,
     pub before_close_cb: usize,
-    pub close_cb: usize,
     pub internal_close_cb: usize,
-    pub close_cb_data: usize,
     pub internal_data: usize,
-    pub pending_reqs: usize,
-    pub events: usize,
-    pub write_cb: usize,
-    pub curmem: usize,
-    pub maxmem: usize,
     pub closed: usize,
     pub tty_init: unsafe extern "C" fn(*mut c_void, *mut c_void, i32),
     pub tty_restore: unsafe extern "C" fn(*mut c_void),
     pub log_closing: unsafe extern "C" fn(*mut c_void),
     pub log_unwritten: unsafe extern "C" fn(*mut c_void, usize),
-    pub file_type: i32,
-    pub pipe_type: i32,
-    pub tty_type: i32,
     pub windows: bool,
 }
 unsafe extern "C" {
@@ -48,28 +48,15 @@ crate::foundations::layout!(
     Host {
         runtime,
         uv,
-        uvstream,
         fd,
-        fpos,
-        cb_data,
         before_close_cb,
-        close_cb,
         internal_close_cb,
-        close_cb_data,
         internal_data,
-        pending_reqs,
-        events,
-        write_cb,
-        curmem,
-        maxmem,
         closed,
         tty_init,
         tty_restore,
         log_closing,
         log_unwritten,
-        file_type,
-        pipe_type,
-        tty_type,
         windows
     }
 );

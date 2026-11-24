@@ -1,26 +1,26 @@
 //! Native read watcher metadata and primitive IO services.
 use super::stream_host;
 use core::ffi::c_void;
+pub(super) const WANT_READ: usize = 401;
+pub(super) const PENDING_READ: usize = 402;
+pub(super) const PAUSED_FULL: usize = 403;
+pub(super) const BUFFER: usize = 408;
+pub(super) const WRITE_POS: usize = 424;
+pub(super) const UVBUF: usize = 432;
+pub(super) const READ_CB: usize = 448;
+pub(super) const HANDLE_TYPE: usize = 16;
+pub(super) const BLOCK_SIZE: usize = 4096;
+pub(super) const NO_BUFFERS: i32 = -55;
+pub(super) const EOF: i32 = -4095;
 #[repr(C)]
 pub struct Host {
     pub stream: *const stream_host::Host,
     pub did_eof: usize,
-    pub want_read: usize,
-    pub pending_read: usize,
-    pub paused_full: usize,
-    pub buffer: usize,
     pub read_pos: usize,
-    pub write_pos: usize,
-    pub uvbuf: usize,
-    pub read_cb: usize,
     pub num_bytes: usize,
-    pub handle_type: usize,
-    pub block_size: usize,
     pub fill_buf: unsafe extern "C" fn(*mut c_void, *mut u8, usize),
     pub file_read: unsafe extern "C" fn(*mut c_void, i32, *mut c_void, i64) -> isize,
     pub log_error: unsafe extern "C" fn(*mut c_void, i32),
-    pub no_buffers: i32,
-    pub eof: i32,
 }
 unsafe extern "C" {
     static reovim_rstream_host: Host;
@@ -41,21 +41,10 @@ crate::foundations::layout!(
     Host {
         stream,
         did_eof,
-        want_read,
-        pending_read,
-        paused_full,
-        buffer,
         read_pos,
-        write_pos,
-        uvbuf,
-        read_cb,
         num_bytes,
-        handle_type,
-        block_size,
         fill_buf,
         file_read,
-        log_error,
-        no_buffers,
-        eof
+        log_error
     }
 );

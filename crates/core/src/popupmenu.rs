@@ -40,13 +40,10 @@ pub struct Host {
     pub mouse: *const crate::cursor::mouse::Host,
     pub state: *mut State,
     pub menu_execution: *const c_void,
-    pub exarg_size: usize,
     pub completion: *const crate::input::complete::CompleteHost,
     pub command: *const crate::completion::boundary::BoundaryHost,
     pub fuzzy: *const crate::fuzzy::FuzzyHost,
     pub text_highlights: [i32; 4],
-    pub fuzzy_flag: u32,
-    pub case_fold: i32,
     pub decompose: crate::text_unicode::Decompose,
     pub want: *mut Want,
     pub grid: *mut Grid,
@@ -74,7 +71,6 @@ pub struct Host {
     pub minimum_width: *const i64,
     pub maximum_width: *const i64,
     pub mode: *const i32,
-    pub command_mode: i32,
     pub command_row: *const i32,
     pub columns: *const i32,
     pub window_cline: [usize; 2],
@@ -109,8 +105,6 @@ pub struct Host {
     pub block_autocmds: unsafe extern "C" fn(),
     pub unblock_autocmds: unsafe extern "C" fn(),
     pub no_undo_sync: *mut i32,
-    pub window_fixed_buffer: usize,
-    pub redraw_not_valid: i32,
     pub visual_select: *const bool,
     pub finish_operator: *const bool,
     pub mouse_events: *const i32,
@@ -124,15 +118,21 @@ pub struct Host {
     pub preview_height: *const i64,
     pub printing: *const crate::command::printing::PrintingHost,
     pub scratch_options: [i32; 5],
-    pub local_option: i32,
-    pub redraw_some_valid: i32,
     pub render_highlights: [i32; 9],
     pub truncation: [usize; 2],
-    pub border_shadow: usize,
-    pub border_attributes: usize,
     pub popup_blend: *const i64,
     pub text_alloc: crate::text::Alloc,
 }
+const EXARG_SIZE: usize = 192;
+const FUZZY_FLAG: u32 = 128;
+const CASE_FOLD: i32 = 1 << 10;
+const COMMAND_MODE: i32 = 8;
+const WINDOW_FIXED_BUFFER: usize = 984;
+const REDRAW_NOT_VALID: i32 = 40;
+const LOCAL_OPTION: i32 = 2;
+const REDRAW_SOME_VALID: i32 = 35;
+const BORDER_SHADOW: usize = 65;
+const BORDER_ATTRIBUTES: usize = 356;
 unsafe fn load<T: Copy>(w: *mut c_void, offset: usize) -> T {
     unsafe { w.cast::<u8>().add(offset).cast::<T>().read() }
 }
@@ -209,7 +209,7 @@ unsafe fn vertical(
         }
         if cursor + 2 + border >= below - (*s).height && cursor - above > (below - above) / 2 {
             (*s).above = true;
-            let context = if *h.mode & h.command_mode != 0 && target.is_null() {
+            let context = if *h.mode & COMMAND_MODE != 0 && target.is_null() {
                 0
             } else {
                 2.min(load::<i32>(target, w.win_wrow) - load::<i32>(target, h.window_cline[0]))
@@ -234,7 +234,7 @@ unsafe fn vertical(
             }
         } else {
             (*s).above = false;
-            let context = if *h.mode & h.command_mode != 0 && target.is_null() {
+            let context = if *h.mode & COMMAND_MODE != 0 && target.is_null() {
                 0
             } else {
                 // The callback may change editor state; borrow only after it returns.
@@ -365,7 +365,7 @@ unsafe fn text_attrs(h: &Host, text: *mut u8, kind: i32, user: i32) -> *mut i32 
         {
             return ptr::null_mut();
         }
-        let command = *h.mode & h.command_mode != 0;
+        let command = *h.mode & COMMAND_MODE != 0;
         let leader = if command {
             crate::completion::boundary::reovim_cmdline_compl_pattern(h.command)
         } else {
@@ -379,10 +379,10 @@ unsafe fn text_attrs(h: &Host, text: *mut u8, kind: i32, user: i32) -> *mut i32 
             (*h.grids).allocation,
         )
         .cast::<i32>();
-        let in_fuzzy = if *h.mode & h.command_mode != 0 {
+        let in_fuzzy = if *h.mode & COMMAND_MODE != 0 {
             crate::completion::boundary::reovim_cmdline_compl_is_fuzzy(h.command)
         } else {
-            crate::input::complete::tail::reovim_get_cot_flags(h.completion) & h.fuzzy_flag != 0
+            crate::input::complete::tail::reovim_get_cot_flags(h.completion) & FUZZY_FLAG != 0
         };
         let leader_length = crate::garray::string_len(leader);
         let mut matches = ptr::null_mut();
@@ -423,7 +423,7 @@ unsafe fn text_attrs(h: &Host, text: *mut u8, kind: i32, user: i32) -> *mut i32 
                         leader,
                         leader_length,
                         leader_length,
-                        h.case_fold,
+                        CASE_FOLD,
                         h.decompose,
                     ) == 0
                 {
@@ -813,7 +813,7 @@ unsafe fn execute_menu(
                 let current = index;
                 index += 1;
                 if current == (*h.state).selected {
-                    ptr::write_bytes(eap.cast::<u8>(), 0, h.exarg_size);
+                    ptr::write_bytes(eap.cast::<u8>(), 0, EXARG_SIZE);
                     crate::menu::execution::reovim_execute_menu(eap, entry, -1, saved);
                     break;
                 }
@@ -894,9 +894,9 @@ unsafe fn display(
         let w = &*grids.windows;
         if !(*state).visible {
             (*state).external = *(*h.ui).extensions.add(1)
-                || (*h.mode & h.command_mode != 0 && *(*h.ui).extensions.add(3));
+                || (*h.mode & COMMAND_MODE != 0 && *(*h.ui).extensions.add(3));
         }
-        (*state).rightleft = *h.mode & h.command_mode == 0
+        (*state).rightleft = *h.mode & COMMAND_MODE == 0
             && load::<i32>(*w.current_win, (*h.screen).win_rightleft) != 0;
         let border = border_width(h);
         let mut repeat = 0;
@@ -905,7 +905,7 @@ unsafe fn display(
             (*state).drawn = true;
             h.validate_column(*w.current_win);
             let current = *w.current_win;
-            let command = *h.mode & h.command_mode != 0;
+            let command = *h.mode & COMMAND_MODE != 0;
             let mut above = 0;
             let mut below = (*h.command_row)
                 .max(load::<i32>(current, w.win_row) + load::<i32>(current, w.win_view_height));
@@ -1015,7 +1015,7 @@ unsafe fn display(
                 break;
             }
         }
-        (*h.grid).zindex = h.popup_zindex[usize::from(*h.mode & h.command_mode != 0)];
+        (*h.grid).zindex = h.popup_zindex[usize::from(*h.mode & COMMAND_MODE != 0)];
         redraw(h, scratch);
     }
 }
@@ -1180,7 +1180,7 @@ unsafe fn set_info(h: &Host, selected: i32, info: *mut u8, scratch: *mut c_void)
                 .write(1);
             window
                 .cast::<u8>()
-                .add(h.window_fixed_buffer)
+                .add(WINDOW_FIXED_BUFFER)
                 .cast::<i32>()
                 .write(1);
         }
@@ -1189,7 +1189,7 @@ unsafe fn set_info(h: &Host, selected: i32, info: *mut u8, scratch: *mut c_void)
         preview_text(h, window, info, &mut line, &mut width);
         *h.no_undo_sync -= 1;
         *w.redrawing_disabled -= 1;
-        crate::screen::reovim_redraw_later(window, h.redraw_not_valid, h.screen);
+        crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID, h.screen);
         if !adjust_info(h, window, width, scratch) {
             window = ptr::null_mut();
         }
@@ -1516,7 +1516,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                                 crate::options::reovim_set_option_value_give_err(
                                     index,
                                     value,
-                                    h.local_option,
+                                    LOCAL_OPTION,
                                     options,
                                 );
                             }
@@ -1599,7 +1599,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                             );
                             crate::screen::reovim_redraw_later(
                                 *w.current_win,
-                                h.redraw_some_valid,
+                                REDRAW_SOME_VALID,
                                 h.screen,
                             );
                             if resized && valid_window(h, saved_window) {
@@ -1735,7 +1735,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
             if equal(*options.popup_border, *h.border_names.add(3)) {
                 config
                     .cast::<u8>()
-                    .add(h.border_shadow)
+                    .add(BORDER_SHADOW)
                     .cast::<bool>()
                     .write(true);
                 let blend = crate::highlight_group::reovim_syn_check_group(
@@ -1760,7 +1760,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 }
             }
             let ids = config.cast::<u8>().add(w.config_border_hl).cast::<i32>();
-            let attrs = config.cast::<u8>().add(h.border_attributes).cast::<i32>();
+            let attrs = config.cast::<u8>().add(BORDER_ATTRIBUTES).cast::<i32>();
             for i in 0..8 {
                 let mut attr = (*(*g.highlight).active_attributes)
                     .add(highlights[8] as usize)
@@ -1787,7 +1787,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 border_attr = attrs.add(3).read();
             }
         }
-        let shadow = load::<bool>(config, h.border_shadow);
+        let shadow = load::<bool>(config, BORDER_SHADOW);
         let bordered = load::<bool>(config, w.config_border);
         if (*s).scrollbar > 0 && (!bordered || shadow) {
             grid_width += 1;

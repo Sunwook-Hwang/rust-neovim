@@ -22,15 +22,16 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
             (s.warning)(current(u), 0);
             let b = current(u);
             if *s.undo_undoes {
-                let current_header = *field::<*mut Header>(b, u.current);
+                let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
                 if current_header.is_null() {
-                    *field::<*mut Header>(b, u.current) = *field::<*mut Header>(b, u.newest);
+                    *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_NEWHEAD);
                 } else if reovim_undo_level(b, u) > 0 {
-                    *field::<*mut Header>(b, u.current) = (*current_header).next.pointer;
+                    *field::<*mut Header>(b, B_U_CURHEAD) = (*current_header).next.pointer;
                 }
-                if *field::<i32>(b, u.count) == 0 || (*field::<*mut Header>(b, u.current)).is_null()
+                if *field::<i32>(b, B_U_NUMHEAD) == 0
+                    || (*field::<*mut Header>(b, B_U_CURHEAD)).is_null()
                 {
-                    *field::<*mut Header>(b, u.current) = *field::<*mut Header>(b, u.oldest);
+                    *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_OLDHEAD);
                     (u.beep)();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(0);
@@ -40,7 +41,8 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(true, event);
             } else {
-                if (*field::<*mut Header>(b, u.current)).is_null() || reovim_undo_level(b, u) <= 0 {
+                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b, u) <= 0
+                {
                     (u.beep)();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(1);
@@ -50,11 +52,11 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(false, event);
                 let b = current(u);
-                let header = *field::<*mut Header>(b, u.current);
+                let header = *field::<*mut Header>(b, B_U_CURHEAD);
                 if (*header).previous.pointer.is_null() {
-                    *field::<*mut Header>(b, u.newest) = header;
+                    *field::<*mut Header>(b, B_U_NEWHEAD) = header;
                 }
-                *field::<*mut Header>(b, u.current) = (*header).previous.pointer;
+                *field::<*mut Header>(b, B_U_CURHEAD) = (*header).previous.pointer;
             }
         }
         super::report::undo_end(*s.undo_undoes, false, quiet);
@@ -66,7 +68,7 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
         let flag = (*u.save).undo_undoes;
-        if !redo && !*field::<bool>(current(u), u.synced) {
+        if !redo && !*field::<bool>(current(u), B_U_SYNCED) {
             reovim_undo_sync(true, u);
             count = 1;
         }
@@ -91,39 +93,40 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
         let s = &*u.save;
-        if !*field::<bool>(current(u), u.synced) {
+        if !*field::<bool>(current(u), B_U_SYNCED) {
             reovim_undo_sync(true, u);
             count = 1;
         }
         *s.undo_undoes = true;
         undo_do(count, true, event);
         let b = current(u);
-        let forget = *field::<*mut Header>(b, u.current);
+        let forget = *field::<*mut Header>(b, B_U_CURHEAD);
         if forget.is_null() {
             return false;
         }
-        *field::<*mut Header>(b, u.newest) = (*forget).next.pointer;
-        *field::<*mut Header>(b, u.current) = (*forget).alternate.pointer;
-        let current_header = *field::<*mut Header>(b, u.current);
+        *field::<*mut Header>(b, B_U_NEWHEAD) = (*forget).next.pointer;
+        *field::<*mut Header>(b, B_U_CURHEAD) = (*forget).alternate.pointer;
+        let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
         if !current_header.is_null() {
             (*forget).alternate.pointer = ptr::null_mut();
             (*current_header).alternate_previous.pointer = (*forget).alternate_previous.pointer;
-            *field::<i32>(b, s.sequence_current) = if (*current_header).next.pointer.is_null() {
+            *field::<i32>(b, save::B_U_SEQ_CUR) = if (*current_header).next.pointer.is_null() {
                 0
             } else {
                 (*(*current_header).next.pointer).sequence
             };
-        } else if !(*field::<*mut Header>(b, u.newest)).is_null() {
-            *field::<i32>(b, s.sequence_current) = (*(*field::<*mut Header>(b, u.newest))).sequence;
+        } else if !(*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
+            *field::<i32>(b, save::B_U_SEQ_CUR) =
+                (*(*field::<*mut Header>(b, B_U_NEWHEAD))).sequence;
         }
         if !(*forget).alternate_previous.pointer.is_null() {
             (*(*forget).alternate_previous.pointer).alternate.pointer = current_header;
         }
-        if !(*field::<*mut Header>(b, u.newest)).is_null() {
-            (*(*field::<*mut Header>(b, u.newest))).previous.pointer = current_header;
+        if !(*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
+            (*(*field::<*mut Header>(b, B_U_NEWHEAD))).previous.pointer = current_header;
         }
-        if *field::<i32>(b, s.sequence_last) == (*forget).sequence {
-            *field::<i32>(b, s.sequence_last) -= 1;
+        if *field::<i32>(b, save::B_U_SEQ_LAST) == (*forget).sequence {
+            *field::<i32>(b, save::B_U_SEQ_LAST) -= 1;
         }
         reovim_undo_free_branch(b, forget, ptr::null_mut(), u);
         true
@@ -135,16 +138,16 @@ pub unsafe fn undo_join() {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
         let b = current(u);
-        if (*field::<*mut Header>(b, u.newest)).is_null() {
+        if (*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
             return;
         }
-        if !(*field::<*mut Header>(b, u.current)).is_null() {
+        if !(*field::<*mut Header>(b, B_U_CURHEAD)).is_null() {
             retired::reovim_undo_native_replay_message(2);
             return;
         }
-        if !*field::<bool>(b, u.synced) || reovim_undo_level(b, u) < 0 {
+        if !*field::<bool>(b, B_U_SYNCED) || reovim_undo_level(b, u) < 0 {
             return;
         }
-        *field::<bool>(b, u.synced) = false;
+        *field::<bool>(b, B_U_SYNCED) = false;
     }
 }

@@ -5,7 +5,7 @@ pub(crate) use super::libuv_proc_host::native_host;
 use super::{
     libuv_proc_host::{self, Host},
     loop_state::{read, write},
-    runtime, stream_host,
+    proc_host, runtime, stream_host,
 };
 use crate::environment::reovim_os_free_fullenv;
 use core::{ffi::c_void, ptr};
@@ -23,18 +23,25 @@ unsafe fn stdio(
 ) {
     unsafe {
         let ph = &*h.proc;
-        let slot = p.byte_add(h.stdio).byte_add(index as usize * h.stdio_size);
+        let slot = p
+            .byte_add(libuv_proc_host::STDIO)
+            .byte_add(index as usize * libuv_proc_host::STDIO_SIZE);
         if ph.windows && create {
-            let mut flags = h.create_pipe | if readable { h.readable } else { h.writable };
+            let mut flags = libuv_proc_host::CREATE_PIPE
+                | if readable {
+                    libuv_proc_host::READABLE
+                } else {
+                    libuv_proc_host::WRITABLE
+                };
             if overlapped {
-                flags |= h.overlapped_pipe | h.readable;
+                flags |= libuv_proc_host::OVERLAPPED_PIPE | libuv_proc_host::READABLE;
             }
-            write(slot, h.stdio_flags, flags);
-            write(slot, h.stdio_data, parent);
+            write(slot, libuv_proc_host::STDIO_FLAGS, flags);
+            write(slot, libuv_proc_host::STDIO_DATA, parent);
             return;
         }
         let child_flags = if ph.windows && readable && overlapped {
-            h.nonblock as i32
+            libuv_proc_host::NONBLOCK as i32
         } else {
             0
         };
@@ -44,18 +51,22 @@ unsafe fn stdio(
             if readable {
                 child_flags
             } else {
-                h.nonblock as i32
+                libuv_proc_host::NONBLOCK as i32
             },
             if readable {
-                h.nonblock as i32
+                libuv_proc_host::NONBLOCK as i32
             } else {
                 child_flags
             },
         );
         let child = pair[usize::from(!readable)];
         let parent_fd = pair[usize::from(readable)];
-        write(slot, h.stdio_flags, h.inherit_fd);
-        write(slot, h.stdio_data, child);
+        write(
+            slot,
+            libuv_proc_host::STDIO_FLAGS,
+            libuv_proc_host::INHERIT_FD,
+        );
+        write(slot, libuv_proc_host::STDIO_DATA, child);
         *to_close.add(index as usize) = child;
         stream_host::uv_pipe_open(parent, parent_fd);
     }
@@ -65,54 +76,66 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
         let ph = &*h.proc;
         let sh = &*(*ph.read).stream;
         let r = &*sh.runtime;
-        let options = p.byte_add(h.options);
+        let options = p.byte_add(libuv_proc_host::OPTIONS);
         let exepath = read::<*mut c_void>(p, h.proc_exepath);
         let argv = read::<*mut *mut c_void>(p, ph.argv);
         write(
             options,
-            h.option_file,
+            libuv_proc_host::OPTION_FILE,
             if exepath.is_null() { *argv } else { exepath },
         );
-        write(options, h.option_args, argv);
-        let mut flags = h.hide;
+        write(options, libuv_proc_host::OPTION_ARGS, argv);
+        let mut flags = libuv_proc_host::HIDE;
         if ph.windows {
             if (h.is_cmd)(*argv) {
-                flags |= h.verbatim;
+                flags |= libuv_proc_host::VERBATIM;
             }
-            if read::<bool>(p, ph.detach) {
-                flags |= h.detached;
+            if read::<bool>(p, proc_host::DETACH) {
+                flags |= libuv_proc_host::DETACHED;
             }
         } else {
-            flags |= h.detached;
+            flags |= libuv_proc_host::DETACHED;
         }
-        write(options, h.option_flags, flags);
+        write(options, libuv_proc_host::OPTION_FLAGS, flags);
         write(
             options,
-            h.option_exit,
+            libuv_proc_host::OPTION_EXIT,
             exit_native as unsafe extern "C" fn(*mut c_void, i64, i32),
         );
-        write(options, h.option_cwd, read::<*mut c_void>(p, h.proc_cwd));
-        write(options, h.option_stdio, p.byte_add(h.stdio));
-        write(options, h.option_count, 3i32);
+        write(
+            options,
+            libuv_proc_host::OPTION_CWD,
+            read::<*mut c_void>(p, h.proc_cwd),
+        );
+        write(
+            options,
+            libuv_proc_host::OPTION_STDIO,
+            p.byte_add(libuv_proc_host::STDIO),
+        );
+        write(options, libuv_proc_host::OPTION_COUNT, 3i32);
         for i in 0..3 {
             write(
-                p.byte_add(h.stdio + i * h.stdio_size),
-                h.stdio_flags,
-                h.ignore,
+                p.byte_add(libuv_proc_host::STDIO + i * libuv_proc_host::STDIO_SIZE),
+                libuv_proc_host::STDIO_FLAGS,
+                libuv_proc_host::IGNORE,
             );
         }
         if *h.forward_stdin {
-            write(options, h.option_count, 4i32);
-            let slot = p.byte_add(h.stdio + 3 * h.stdio_size);
-            write(slot, h.stdio_data, 0i32);
-            write(slot, h.stdio_flags, h.inherit_fd);
+            write(options, libuv_proc_host::OPTION_COUNT, 4i32);
+            let slot = p.byte_add(libuv_proc_host::STDIO + 3 * libuv_proc_host::STDIO_SIZE);
+            write(slot, libuv_proc_host::STDIO_DATA, 0i32);
+            write(
+                slot,
+                libuv_proc_host::STDIO_FLAGS,
+                libuv_proc_host::INHERIT_FD,
+            );
         }
-        let handle = p.byte_add(ph.uv_process);
+        let handle = p.byte_add(proc_host::UV_PROCESS);
         write(handle, r.handle_data, p);
         let env = read::<*mut c_void>(p, h.proc_env);
         write(
             options,
-            h.option_env,
+            libuv_proc_host::OPTION_ENV,
             if env.is_null() {
                 ptr::null_mut()
             } else {
@@ -120,8 +143,8 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
             },
         );
         let mut to_close = [-1i32; 3];
-        let overlapped = read::<bool>(p, h.overlapped);
-        let noinherit = read::<bool>(p, h.noinherit);
+        let overlapped = read::<bool>(p, libuv_proc_host::OVERLAPPED);
+        let noinherit = read::<bool>(p, libuv_proc_host::NOINHERIT);
         for (index, offset, readable, create) in [
             (0, ph.input, true, noinherit),
             (1, ph.out, false, true),
@@ -139,22 +162,26 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
                     to_close.as_mut_ptr(),
                     h,
                 );
-            } else if index == 2 && read::<bool>(p, ph.fwd_err) {
-                let slot = p.byte_add(h.stdio + 2 * h.stdio_size);
-                write(slot, h.stdio_flags, h.inherit_fd);
-                write(slot, h.stdio_data, 2i32);
+            } else if index == 2 && read::<bool>(p, proc_host::FWD_ERR) {
+                let slot = p.byte_add(libuv_proc_host::STDIO + 2 * libuv_proc_host::STDIO_SIZE);
+                write(
+                    slot,
+                    libuv_proc_host::STDIO_FLAGS,
+                    libuv_proc_host::INHERIT_FD,
+                );
+                write(slot, libuv_proc_host::STDIO_DATA, 2i32);
             }
         }
         let loop_ = read::<*mut c_void>(p, ph.loop_);
         let status = libuv_proc_host::uv_spawn(loop_.byte_add(r.loop_uv), handle, options);
         if status != 0 {
             (h.log_failure)(p, status);
-            let env = read::<*mut c_void>(options, h.option_env);
+            let env = read::<*mut c_void>(options, libuv_proc_host::OPTION_ENV);
             if !env.is_null() {
                 reovim_os_free_fullenv(env.cast());
             }
         } else {
-            write(p, ph.pid, read::<i32>(handle, h.handle_pid));
+            write(p, ph.pid, read::<i32>(handle, libuv_proc_host::HANDLE_PID));
         }
         for fd in to_close {
             if fd >= 0 {
@@ -164,10 +191,9 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
         status
     }
 }
-pub(crate) unsafe fn close(p: *mut c_void, h: &Host) {
+pub(crate) unsafe fn close(p: *mut c_void, _h: &Host) {
     unsafe {
-        let ph = &*h.proc;
-        runtime::uv_close(p.byte_add(ph.uv_process), Some(close_native));
+        runtime::uv_close(p.byte_add(proc_host::UV_PROCESS), Some(close_native));
     }
 }
 unsafe fn close_callback(handle: *mut c_void, h: &Host) {
@@ -179,7 +205,10 @@ unsafe fn close_callback(handle: *mut c_void, h: &Host) {
         {
             callback(p);
         }
-        let env = read::<*mut c_void>(p.byte_add(h.options), h.option_env);
+        let env = read::<*mut c_void>(
+            p.byte_add(libuv_proc_host::OPTIONS),
+            libuv_proc_host::OPTION_ENV,
+        );
         if !env.is_null() {
             reovim_os_free_fullenv(env.cast());
         }
@@ -216,7 +245,7 @@ pub(crate) unsafe fn init_proc_object(
     unsafe {
         let sh = &*(*ph.read).stream;
         ptr::write_bytes(out.cast::<u8>(), 0, size);
-        write(out, ph.kind, kind);
+        write(out, proc_host::KIND, kind);
         write(out, ph.data, data);
         write(out, ph.loop_, loop_);
         write(out, ph.status, -1i32);
@@ -225,7 +254,16 @@ pub(crate) unsafe fn init_proc_object(
     }
 }
 unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {
-    unsafe { init_proc_object(out, loop_, data, h.object_size, (*h.proc).uv_kind, &*h.proc) }
+    unsafe {
+        init_proc_object(
+            out,
+            loop_,
+            data,
+            h.object_size,
+            proc_host::UV_KIND,
+            &*h.proc,
+        )
+    }
 }
 unsafe extern "C" fn close_native(handle: *mut c_void) {
     unsafe {

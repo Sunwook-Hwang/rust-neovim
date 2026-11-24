@@ -191,7 +191,7 @@ pub(super) unsafe fn get_text(
                 );
                 *current = w;
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-                    *field(w, tree().buffer);
+                    *field(w, W_BUFFER);
                 *(&raw mut crate::startup::globals_retired::current_sctx)
                     .cast::<crate::value::expression::evaluator::parser::ScriptContext>() =
                     *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
@@ -232,7 +232,7 @@ pub(super) unsafe fn get_text(
                 }
                 *current = saved_window;
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-                    *field(*current, tree().buffer);
+                    *field(*current, W_BUFFER);
                 *(&raw mut crate::startup::globals_retired::current_sctx)
                     .cast::<crate::value::expression::evaluator::parser::ScriptContext>() =
                     saved_context;
@@ -303,7 +303,7 @@ pub(super) unsafe fn builtin(result: *mut Value) {
             && last
                 <= *field::<i32>(
                     *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-                    query().line_count,
+                    B_ML_LINE_COUNT,
                 )
         {
             let mut n = first;

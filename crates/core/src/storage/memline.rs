@@ -10,6 +10,16 @@ const MARK: u32 = 1 << 31;
 const MASK: u32 = !MARK;
 const DATA: u16 = 0x6461;
 const POINTER: u16 = 0x7074;
+// `buf_T` field offsets (buffer_defs.h).
+const B_PREV_LINE_COUNT: usize = 12648;
+const B_FLUSH_COUNT: usize = 12744;
+const B_DELETED_CODEPOINTS: usize = 12728;
+const B_DELETED_CODEUNITS: usize = 12736;
+const B_UPDATE_NEED_CODEPOINTS: usize = 12704;
+const B_UPDATE_CALLBACKS_SIZE: usize = 12680;
+pub(crate) const B_P_FIXEOL: usize = 10384;
+pub(crate) const B_P_BIN: usize = 10136;
+pub(crate) const B_P_EOL: usize = 10380;
 #[repr(C)]
 pub struct Stack {
     pub number: i64,
@@ -73,13 +83,8 @@ pub struct Host {
     pub current: *mut *mut c_void,
     pub lines_offset: usize,
     pub previous_lines: usize,
-    pub flush_count: usize,
     pub deleted_bytes: usize,
     pub deleted_bytes2: usize,
-    pub deleted_points: usize,
-    pub deleted_units: usize,
-    pub need_points: usize,
-    pub callbacks_size: usize,
     pub inhibit: *const i32,
     pub recursive: *mut i32,
     pub questions: *mut u8,
@@ -89,9 +94,6 @@ pub struct Host {
     pub last_line: *mut i32,
     pub last_chunk_line: *mut i32,
     pub last_chunk: *mut i32,
-    pub fixeol: usize,
-    pub binary: usize,
-    pub eol: usize,
     pub file_format: unsafe extern "C" fn(*mut c_void) -> i32,
     pub allocate_lines: bool,
     pub error: unsafe extern "C-unwind" fn(i32, *mut c_void, i64),
@@ -259,15 +261,15 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
             (*field::<usize>(b, h.deleted_bytes)).wrapping_add(bytes);
         *field::<usize>(b, h.deleted_bytes2) =
             (*field::<usize>(b, h.deleted_bytes2)).wrapping_add(bytes);
-        if *field::<bool>(b, h.need_points) {
+        if *field::<bool>(b, B_UPDATE_NEED_CODEPOINTS) {
             reovim_text_utflen(
                 text,
                 len as usize,
-                field(b, h.deleted_points),
-                field(b, h.deleted_units),
+                field(b, B_DELETED_CODEPOINTS),
+                field(b, B_DELETED_CODEUNITS),
             );
-            *field::<usize>(b, h.deleted_points) += 1;
-            *field::<usize>(b, h.deleted_units) += 1;
+            *field::<usize>(b, B_DELETED_CODEPOINTS) += 1;
+            *field::<usize>(b, B_DELETED_CODEUNITS) += 1;
         }
     }
 }
@@ -283,11 +285,11 @@ pub unsafe extern "C" fn reovim_ml_flush_deleted(
     unsafe {
         let h = &*host;
         let bytes = *field::<usize>(b, h.deleted_bytes);
-        *points = *field::<usize>(b, h.deleted_points);
-        *units = *field::<usize>(b, h.deleted_units);
+        *points = *field::<usize>(b, B_DELETED_CODEPOINTS);
+        *units = *field::<usize>(b, B_DELETED_CODEUNITS);
         *field::<usize>(b, h.deleted_bytes) = 0;
-        *field::<usize>(b, h.deleted_points) = 0;
-        *field::<usize>(b, h.deleted_units) = 0;
+        *field::<usize>(b, B_DELETED_CODEPOINTS) = 0;
+        *field::<usize>(b, B_DELETED_CODEUNITS) = 0;
         bytes
     }
 }
@@ -499,7 +501,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
                 return;
             }
             *h.flushing = true;
-            *field::<i32>(b, h.flush_count) += 1;
+            *field::<i32>(b, B_FLUSH_COUNT) += 1;
             let n = (*l).number;
             let text = (*l).text;
             let block = reovim_ml_find(b, n, 0x13, h);
@@ -636,7 +638,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         if (*l).number != n {
             reovim_ml_flush(b, false, h);
         }
-        if *field::<usize>(b, h.callbacks_size) != 0 {
+        if *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0 {
             let old = reovim_ml_get_impl(b, n, false, h);
             reovim_ml_deleted_len(b, old, -1, h);
         }
@@ -810,13 +812,8 @@ crate::foundations::layout!(
         current,
         lines_offset,
         previous_lines,
-        flush_count,
         deleted_bytes,
         deleted_bytes2,
-        deleted_points,
-        deleted_units,
-        need_points,
-        callbacks_size,
         inhibit,
         recursive,
         questions,
@@ -826,9 +823,6 @@ crate::foundations::layout!(
         last_line,
         last_chunk_line,
         last_chunk,
-        fixeol,
-        binary,
-        eol,
         file_format,
         allocate_lines,
         error,
@@ -1045,8 +1039,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
             count = (*l).high - (*l).low;
             d = (*block).data.cast();
         }
-        if *field::<i32>(b, h.previous_lines) == 0 {
-            *field::<i32>(b, h.previous_lines) = (*l).count;
+        if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+            *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
         }
         (*l).count += 1;
         if i64::from((*d).free) >= needed {
@@ -1363,8 +1357,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
         let d = (*block).data.cast::<DataBlock>();
         let mut count = (*l).high - (*l).low + 2;
         let mut index = n - (*l).low;
-        if *field::<i32>(b, h.previous_lines) == 0 {
-            *field::<i32>(b, h.previous_lines) = (*l).count;
+        if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+            *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
         }
         (*l).count -= 1;
         let start = (*indices(d).add(index as usize) & MASK) as i32;
@@ -1786,8 +1780,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
             if dos != 0 {
                 size += n - 1;
             }
-            if (*field::<i32>(b, h.fixeol) == 0 || *field::<i32>(b, h.binary) != 0)
-                && *field::<i32>(b, h.eol) == 0
+            if (*field::<i32>(b, B_P_FIXEOL) == 0 || *field::<i32>(b, B_P_BIN) != 0)
+                && *field::<i32>(b, B_P_EOL) == 0
                 && n > (*l).count
             {
                 size -= dos + 1;

@@ -27,33 +27,20 @@ unsafe extern "C" {
 use crate::diff::retired::diff_get_corresponding_line;
 use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
 
-// `win_T` and `buf_T` field offsets of the original initializers.
-const W_P_NU: usize = 952;
-const W_P_RNU: usize = 956;
+// `win_T` field offsets of the original initializers still exposed on `Host` / `ScrollHost`.
 const W_P_STC: usize = 1072;
-const W_SCWIDTH: usize = 672;
 const W_VALID: usize = 540;
 const W_VALID_CURSOR: usize = 544;
 const W_VALID_LEFTCOL: usize = 556;
 const W_VALID_SKIPCOL: usize = 560;
 const W_VIEWPORT_INVALID: usize = 564;
-const W_LINES_VALID: usize = 620;
-const W_LINES: usize = 624;
-const W_TOPLINE_WAS_SET: usize = 368;
 const W_P_SMS: usize = 1032;
-const W_P_LIST: usize = 948;
-const W_P_LCS_PREC: usize = 208;
-const W_P_CUC: usize = 1040;
-const W_P_CUL: usize = 1044;
-const W_P_CULOPT_FLAGS: usize = 4096;
 const W_CLINE_HEIGHT: usize = 584;
 const W_CLINE_FOLDED: usize = 588;
 const W_CLINE_ROW: usize = 592;
 const W_EMPTY_ROWS: usize = 612;
 const W_FILLER_ROWS: usize = 616;
 const W_BOTFILL: usize = 380;
-const B_MOD_SET: usize = 273;
-const B_MOD_TOP: usize = 276;
 
 // File-scope state of the retired C file: the window and cursor position
 // `do_check_cursorbind` saw last.
@@ -120,31 +107,18 @@ pub static reovim_viewport_host: Host = Host {
             .cast(),
     scrolljump: (&raw const globals_retired::p_sj).cast(),
     scroll: &raw const reovim_scroll_host,
-    win_number: W_P_NU,
-    win_relative_number: W_P_RNU,
     win_statuscolumn: W_P_STC,
-    win_sign_width: W_SCWIDTH,
     win_valid: W_VALID,
     win_valid_cursor: W_VALID_CURSOR,
     win_valid_leftcol: W_VALID_LEFTCOL,
     win_valid_skipcol: W_VALID_SKIPCOL,
     win_viewport_invalid: W_VIEWPORT_INVALID,
-    win_lines_valid: W_LINES_VALID,
-    win_lines: W_LINES,
-    win_topline_set: W_TOPLINE_WAS_SET,
     win_smoothscroll: W_P_SMS,
-    win_list: W_P_LIST,
-    win_precedes: W_P_LCS_PREC,
-    win_cursorcolumn: W_P_CUC,
-    win_cursorline: W_P_CUL,
-    win_cursorline_flags: W_P_CULOPT_FLAGS,
     win_cline_height: W_CLINE_HEIGHT,
     win_cline_folded: W_CLINE_FOLDED,
     win_cline_row: W_CLINE_ROW,
     win_empty_rows: W_EMPTY_ROWS,
     win_filler_rows: W_FILLER_ROWS,
-    buf_modified: B_MOD_SET,
-    buf_modified_top: B_MOD_TOP,
 };
 #[unsafe(no_mangle)]
 pub static reovim_scroll_host: ScrollHost = ScrollHost {

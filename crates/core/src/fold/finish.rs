@@ -63,10 +63,10 @@ unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
         );
         let q = &retired::reovim_fold_query_host;
         let c = &*q.control;
-        let tree = &*c.tree;
+        let _tree = &*c.tree;
         let w = *c.current;
         let mut value = -1i64;
-        if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, tree.buffer), q.line_count) {
+        if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
             let (mut first, mut last) = (0, 0);
             if has_fold(q, w, line, &mut first, &mut last, false, ptr::null_mut()) {
                 value = if end { last } else { first } as i64;
@@ -83,9 +83,9 @@ unsafe fn script_level(args: *mut c_void, result: *mut c_void) {
         );
         let q = &retired::reovim_fold_query_host;
         let c = &*q.control;
-        let tree = &*c.tree;
+        let _tree = &*c.tree;
         let w = *c.current;
-        if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, tree.buffer), q.line_count) {
+        if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
             field::<i64>(result, retired::TV_NUMBER)
                 .write(reovim_fold_level(line, q.control) as i64);
         }
@@ -172,13 +172,13 @@ unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
         let tree = &*(*retired::reovim_fold_query_host.control).tree;
         if method(tree, w, 3, b'u')
             && (reovim_put_line(file, c"silent! normal! zE".as_ptr().cast()) == 0
-                || put_tree(file, field(w, tree.folds), 0) == 0
+                || put_tree(file, field(w, W_FOLDS), 0) == 0
                 || reovim_put_line(file, c"let &fdl = &fdl".as_ptr().cast()) == 0)
         {
             return 0;
         }
-        if *field::<bool>(w, tree.manual) {
-            put_open_tree(file, w, field(w, tree.folds), 0)
+        if *field::<bool>(w, W_FOLD_MANUAL) {
+            put_open_tree(file, w, field(w, W_FOLDS), 0)
         } else {
             1
         }

@@ -314,7 +314,7 @@ unsafe fn comment(
                     w.lead_len = 0;
                     break;
                 }
-                let option = *field::<*mut u8>(current(c), c.comments);
+                let option = *field::<*mut u8>(current(c), B_P_COM);
                 while p > option && *p != b',' {
                     p = p.sub(1);
                 }
@@ -550,9 +550,8 @@ unsafe fn comment(
 
 unsafe fn normal_replace() -> bool {
     unsafe {
-        let c = &super::retired::reovim_storage_change_host;
-        *(&raw mut super::retired::State).cast::<i32>() & c.replace_flag != 0
-            && *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag == 0
+        *(&raw mut super::retired::State).cast::<i32>() & MODE_REPLACE_FLAG != 0
+            && *(&raw mut super::retired::State).cast::<i32>() & MODE_VREPLACE_FLAG == 0
     }
 }
 unsafe fn save_line(line: i32) -> *mut u8 {
@@ -597,7 +596,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             truncate: false,
             first_char: 0,
         };
-        if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag != 0 {
+        if *(&raw mut super::retired::State).cast::<i32>() & MODE_VREPLACE_FLAG != 0 {
             w.next = if (*cursor(c)).line
                 < *(&raw const super::retired::orig_line_count).cast::<i32>()
             {
@@ -613,8 +612,8 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             (c.push_replaced)(tail, string_len(tail));
             *tail = 0;
         }
-        if *(&raw mut super::retired::State).cast::<i32>() & c.insert_flag != 0
-            && *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag == 0
+        if *(&raw mut super::retired::State).cast::<i32>() & MODE_INSERT != 0
+            && *(&raw mut super::retired::State).cast::<i32>() & MODE_VREPLACE_FLAG == 0
         {
             w.extra = w.saved.add((*cursor(c)).col as usize);
             if do_si {
@@ -715,7 +714,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 (*cursor(c)).line -= 1;
             }
             let mut appended;
-            if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag == 0
+            if *(&raw mut super::retired::State).cast::<i32>() & MODE_VREPLACE_FLAG == 0
                 || old.line >= *(&raw const super::retired::orig_line_count).cast::<i32>()
             {
                 if memline::reovim_ml_append_current((*cursor(c)).line, w.extra, 0, 0, c.memline)
@@ -787,8 +786,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             *cursor(c) = old;
             if dir == super::retired::FORWARD {
-                if w.truncate
-                    || *(&raw mut super::retired::State).cast::<i32>() & c.insert_flag != 0
+                if w.truncate || *(&raw mut super::retired::State).cast::<i32>() & MODE_INSERT != 0
                 {
                     *w.saved.add((*cursor(c)).col as usize) = 0;
                     if w.truncate && flags & 4 == 0 {
@@ -885,9 +883,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             (*cursor(c)).col = w.new_column;
             (*cursor(c)).extra = 0;
             let virtual_state =
-                if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag != 0 {
+                if *(&raw mut super::retired::State).cast::<i32>() & MODE_VREPLACE_FLAG != 0 {
                     let saved = *(&raw mut super::retired::State).cast::<i32>();
-                    *(&raw mut super::retired::State).cast::<i32>() = c.insert_flag;
+                    *(&raw mut super::retired::State).cast::<i32>() = MODE_INSERT;
                     saved
                 } else {
                     0
@@ -910,7 +908,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if virtual_state != 0 {
                 *(&raw mut super::retired::State).cast::<i32>() = virtual_state;
             }
-            if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag != 0 {
+            if *(&raw mut super::retired::State).cast::<i32>() & MODE_VREPLACE_FLAG != 0 {
                 let text = save_line((*cursor(c)).line);
                 memline::reovim_ml_replace_current((*cursor(c)).line, w.next, false, c.memline);
                 (*cursor(c)).col = 0;

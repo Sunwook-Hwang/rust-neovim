@@ -52,7 +52,7 @@ pub unsafe fn select_swap(
                 && !*(&raw const crate::startup::globals_retired::recoverymode).cast::<bool>()
                 && !buffer_name.is_null()
                 && !*field::<bool>(buffer, BUF_HELP)
-                && *field::<i32>(buffer, l.flags) & DUMMY_FLAG == 0
+                && *field::<i32>(buffer, lifecycle::B_FLAGS) & DUMMY_FLAG == 0
             {
                 let fd = native::os_open(name, 0i32, 0);
                 let mut differ = false;
@@ -70,7 +70,7 @@ pub unsafe fn select_swap(
                             name,
                             &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
                         );
-                        let full = *field::<*mut u8>(buffer, l.full_name);
+                        let full = *field::<*mut u8>(buffer, lifecycle::B_FFNAME);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             super::native::path_fnamecmp(
                                 (l.path_tail)(full),
@@ -82,7 +82,11 @@ pub unsafe fn select_swap(
                         };
                         if compare {
                             let name_buffer = (&raw mut native::NameBuff).cast::<u8>();
-                            native::expand((*z).filename.as_ptr(), name_buffer, l.path_capacity);
+                            native::expand(
+                                (*z).filename.as_ptr(),
+                                name_buffer,
+                                lifecycle::PATH_CAPACITY,
+                            );
                             differ = lifecycle::reovim_storage_compare_inode(
                                 full,
                                 name_buffer,
@@ -94,7 +98,7 @@ pub unsafe fn select_swap(
                     native::close(fd);
                 }
                 if !differ
-                    && *field::<i32>(*m.current, l.flags) & RECOVERED_FLAG == 0
+                    && *field::<i32>(*m.current, lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
                     && !CStr::from_ptr(
                         (*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>())
                             .cast(),
@@ -161,7 +165,7 @@ pub unsafe fn select_swap(
                         allocation::reovim_xfree(display.cast(), a);
                     }
                     match choice {
-                        1 => *field::<i32>(buffer, l.readonly) = 1,
+                        1 => *field::<i32>(buffer, lifecycle::B_P_RO) = 1,
                         3 => {
                             *(&raw mut crate::startup::globals_retired::swap_exists_action)
                                 .cast::<i32>() = ACTIONS[2]

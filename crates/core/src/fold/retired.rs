@@ -83,13 +83,10 @@ pub(super) static mut reovim_fold_text_state: TextState = TextState {
     entered: false,
 };
 
-/// `MODE_INSERT` (state_defs.h).
-const MODE_INSERT: i32 = 0x10;
 /// `kExtmarkUndo` (extmark_defs.h).
 pub(super) const EXTMARK_UNDO: i32 = 1;
-/// `UPD_NOT_VALID` and `UPD_INVERTED` (drawscreen.h).
+/// `UPD_NOT_VALID` (drawscreen.h).
 const UPD_NOT_VALID: i32 = 40;
-const UPD_INVERTED: i32 = 20;
 /// `FORWARD` (vim_defs.h).
 const FORWARD: i32 = 1;
 /// `VV_LNUM`, `VV_FOLDSTART`, `VV_FOLDEND`, `VV_FOLDDASHES` and `VV_FOLDLEVEL` (eval.h).
@@ -100,29 +97,17 @@ pub(super) const VV_FOLDDASHES: i32 = 25;
 pub(super) const VV_FOLDLEVEL: i32 = 26;
 
 // `win_T`, `buf_T` and `typval_T` field offsets of the original initializers.
-const W_BUFFER: usize = 8;
-const W_NEXT: usize = 112;
 pub(super) const W_CURSOR: usize = 136;
-const W_LINES_VALID: usize = 620;
-const W_LINES: usize = 624;
-const W_FOLDS: usize = 640;
-const W_FOLD_MANUAL: usize = 664;
-const W_FOLDINVALID: usize = 665;
-const W_P_FEN: usize = 856;
 pub(super) const W_P_FDI: usize = 864;
 const W_P_FDL: usize = 872;
-const W_P_FDM: usize = 888;
 const W_P_FML: usize = 904;
 pub(super) const W_P_FDN: usize = 912;
 pub(super) const W_P_FDT: usize = 928;
 pub(super) const W_P_FMR: usize = 936;
-const W_P_SCB: usize = 1096;
 /// `w_p_script_ctx[kWinOptFoldtext]`.
 pub(super) const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
-const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_P_CMS: usize = 10232;
 pub(super) const B_P_MA: usize = 10584;
-const B_TERMINAL: usize = 12480;
 pub(super) const TV_NUMBER: usize = 8;
 
 const fn s(text: &CStr) -> *const c_char {
@@ -250,14 +235,8 @@ pub static reovim_fold_mutation_host: MutationHost = MutationHost {
 pub static reovim_fold_query_host: QueryHost = QueryHost {
     control: &raw const reovim_fold_control_host,
     first_window: (&raw const globals_retired::firstwin).cast(),
-    lines: W_LINES,
-    lines_valid: W_LINES_VALID,
-    line_count: B_ML_LINE_COUNT,
-    next_window: W_NEXT,
-    scrollbind: W_P_SCB,
     diff_line: unwind!(diff_lnum_win, fn(i32, *mut c_void) -> i32),
     redraw: unwind!(redraw_curbuf_later, fn(i32)),
-    inverted: UPD_INVERTED,
 };
 #[unsafe(no_mangle)]
 pub static reovim_fold_control_host: ControlHost = ControlHost {
@@ -281,14 +260,9 @@ pub static reovim_fold_host: Host = Host {
     arrays: (&raw const reovim_array_host).cast(),
     changed: &raw mut fold_changed,
     state: (&raw const globals_retired::State).cast(),
-    insert_mode: MODE_INSERT,
-    folds: W_FOLDS,
-    manual: W_FOLD_MANUAL,
     invalid: W_FOLDINVALID,
     method: W_P_FDM,
     enabled: W_P_FEN,
-    buffer: W_BUFFER,
-    terminal: B_TERMINAL,
 };
 
 // C entry points of the retired file.

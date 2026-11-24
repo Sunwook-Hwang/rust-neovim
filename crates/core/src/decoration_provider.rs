@@ -106,16 +106,8 @@ pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(Provide
     active_namespace: (&raw mut globals_retired::ns_hl_active).cast(),
     // LUA_NOREF
     no_ref: -2,
-    // offsetof(win_T, handle / w_buffer / w_topline / w_botline)
-    win_handle: 0,
-    win_buffer: 8,
-    win_topline: 364,
-    win_botline: 608,
-    // offsetof(buf_T, handle / b_ml.ml_line_count / b_marktree), offsetof(MarkTree, n_keys)
+    // offsetof(buf_T, handle)
     buf_handle: 0,
-    buf_lines: 8,
-    buf_marktree: 12504,
-    tree_keys: 32,
     to_bool: TO_BOOL,
     free_object: FREE_OBJECT,
     free_array: FREE_ARRAY,

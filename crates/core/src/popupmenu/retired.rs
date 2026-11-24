@@ -35,17 +35,11 @@ pub static reovim_pum_host: Host = Host {
     mouse: (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast(),
     state: &raw mut PUM_STATE,
     menu_execution: (&raw const crate::menu::retired::reovim_menu_execution_host).cast(),
-    // sizeof(exarg_T)
-    exarg_size: EXARG_SIZE,
     completion: (&raw const crate::input::complete::retired::reovim_complete_host).cast(),
     command: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast(),
     fuzzy: (&raw const crate::fuzzy::retired::reovim_fuzzy_host).cast(),
     // HLF_PSI, HLF_PNI, HLF_PMSI, HLF_PMNI
     text_highlights: [42, 41, 44, 43],
-    // kOptCotFlagFuzzy
-    fuzzy_flag: 128,
-    // UTF8PROC_CASEFOLD
-    case_fold: 1 << 10,
     decompose: utf8proc_decompose_char,
     want: (&raw mut globals_retired::pum_want).cast::<Want>(),
     grid: (&raw mut globals_retired::pum_grid).cast::<Grid>(),
@@ -67,8 +61,6 @@ pub static reovim_pum_host: Host = Host {
     minimum_width: (&raw const globals_retired::p_pw).cast(),
     maximum_width: (&raw const globals_retired::p_pmw).cast(),
     mode: (&raw const globals_retired::State).cast(),
-    // MODE_CMDLINE
-    command_mode: 8,
     command_row: (&raw const globals_retired::cmdline_row).cast(),
     columns: (&raw const globals_retired::Columns).cast(),
     // offsetof(win_T, w_cline_row), offsetof(win_T, w_cline_height)
@@ -125,10 +117,6 @@ pub static reovim_pum_host: Host = Host {
     block_autocmds: crate::autocmd::retired::block_autocmds,
     unblock_autocmds: crate::autocmd::retired::unblock_autocmds,
     no_undo_sync: (&raw mut globals_retired::no_u_sync).cast(),
-    // offsetof(win_T, w_p_wfb)
-    window_fixed_buffer: 984,
-    // UPD_NOT_VALID
-    redraw_not_valid: 40,
     visual_select: (&raw const globals_retired::VIsual_select).cast(),
     finish_operator: (&raw const globals_retired::finish_op).cast(),
     mouse_events: (&raw const globals_retired::p_mousemev).cast(),
@@ -147,17 +135,10 @@ pub static reovim_pum_host: Host = Host {
     printing: (&raw const crate::command::ex_cmds_retired::reovim_printing_host).cast(),
     // kOptSwapfile, kOptBuflisted, kOptBuftype, kOptBufhidden, kOptDiff
     scratch_options: [297, 28, 29, 27, 70],
-    // OPT_LOCAL
-    local_option: 2,
-    // UPD_SOME_VALID
-    redraw_some_valid: 35,
     // HLF_PSB, HLF_PST, HLF_PNI, HLF_PNK, HLF_PNX, HLF_PSI, HLF_PSK, HLF_PSX, HLF_PBR
     render_highlights: [49, 50, 41, 45, 47, 42, 46, 48, 51],
     // offsetof(win_T, w_p_fcs_chars) + offsetof(fcs_chars_T, trunc / truncrl)
     truncation: [356, 360],
-    // offsetof(WinConfig, shadow), offsetof(WinConfig, border_attr)
-    border_shadow: 65,
-    border_attributes: 356,
     popup_blend: (&raw const globals_retired::p_pb).cast(),
     // SAFETY: `(char *(*)(size_t))xmalloc`, the cast of the original initializer.
     text_alloc: unsafe {

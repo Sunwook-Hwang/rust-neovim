@@ -15,7 +15,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         let mut new_line = i32::MAX;
         let mut new_cursor = *cursor(u);
         let mut new_list: *mut Entry = ptr::null_mut();
-        let header = *field::<*mut Header>(current(u), u.current);
+        let header = *field::<*mut Header>(current(u), B_U_CURHEAD);
         retired::block_autocmds();
         (s.check)(false);
         let old_flags = (*header).flags;
@@ -27,12 +27,12 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             }
             | (old_flags & 4);
         crate::storage::memline::native::setpcmark();
-        let marks = field::<Mark>(current(u), s.marks);
+        let marks = field::<Mark>(current(u), save::B_NAMEDM);
         reovim_undo_clear_mark_data(marks, u);
         let mut saved_marks = core::mem::MaybeUninit::<[Mark; 26]>::uninit();
         ptr::copy(marks, saved_marks.as_mut_ptr().cast(), 26);
         let saved_marks = saved_marks.assume_init();
-        let visual = *field::<Visual>(current(u), s.visual);
+        let visual = *field::<Visual>(current(u), save::B_VISUAL);
         (*operator(current(u), retired::B_OP_START)).line = (*state(current(u), u)).count;
         (*operator(current(u), retired::B_OP_START)).col = 0;
         (*operator(current(u), retired::B_OP_END)).line = 0;
@@ -194,7 +194,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         }
         for (i, saved) in saved_marks.into_iter().enumerate() {
             if (*header).marks[i].position.line != 0 {
-                let dest = field::<Mark>(current(u), s.marks).add(i);
+                let dest = field::<Mark>(current(u), save::B_NAMEDM).add(i);
                 allocation::reovim_xfree((*dest).additional.cast(), u.allocation);
                 *dest = (*header).marks[i];
             }
@@ -205,7 +205,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             }
         }
         if (*header).visual.start.line != 0 {
-            *field::<Visual>(current(u), s.visual) = (*header).visual;
+            *field::<Visual>(current(u), save::B_VISUAL) = (*header).visual;
             (*header).visual = visual;
         }
         if (*header).cursor.line + 1 == (*cursor(u)).line && (*cursor(u)).line > 1 {
@@ -235,18 +235,18 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             *(*u.window).current_win,
             (*(*(*u.window).mouse).viewport).cursor,
         );
-        *field::<i32>(current(u), s.sequence_current) = (*header).sequence;
+        *field::<i32>(current(u), save::B_U_SEQ_CUR) = (*header).sequence;
         if undo {
-            *field::<i32>(current(u), s.sequence_current) = if (*header).next.pointer.is_null() {
+            *field::<i32>(current(u), save::B_U_SEQ_CUR) = if (*header).next.pointer.is_null() {
                 0
             } else {
                 (*(*header).next.pointer).sequence
             };
         }
         if (*header).save_number != 0 {
-            *field::<i32>(current(u), u.save_current) = (*header).save_number - i32::from(undo);
+            *field::<i32>(current(u), B_U_SAVE_NR_CUR) = (*header).save_number - i32::from(undo);
         }
-        *field::<i64>(current(u), s.time_current) = (*header).time;
+        *field::<i64>(current(u), save::B_U_TIME_CUR) = (*header).time;
         retired::unblock_autocmds();
         (s.check)(false);
     }

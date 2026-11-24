@@ -25,15 +25,8 @@ pub struct CursorHost {
     pub visual_active: *const bool,
     pub selection: *const *mut u8,
     pub visual: *mut Position,
-    pub win_cursor: usize,
-    pub win_buffer: usize,
-    pub win_valid: usize,
     pub win_virtcol: usize,
-    pub win_curswant: usize,
     pub win_set_curswant: usize,
-    pub win_view_width: usize,
-    pub win_wrap: usize,
-    pub win_leftcol: usize,
     pub buf_lines: usize,
     pub ve_flags: unsafe extern "C" fn(*mut c_void) -> u32,
     pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
@@ -47,6 +40,13 @@ pub struct CursorHost {
     pub redraw: unsafe extern "C" fn(*mut c_void),
 }
 const MAXCOL: i32 = 0x7fffffff;
+const W_CURSOR: usize = 136;
+const W_BUFFER: usize = 8;
+const W_VALID: usize = 540;
+const W_CURSWANT: usize = 148;
+const W_VIEW_WIDTH: usize = 504;
+const W_P_WRAP: usize = 1108;
+const W_LEFTCOL: usize = 384;
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -63,8 +63,8 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
-unsafe fn cursor(h: &CursorHost, w: *mut c_void) -> *mut Position {
-    unsafe { field(w, h.win_cursor) }
+unsafe fn cursor(_h: &CursorHost, w: *mut c_void) -> *mut Position {
+    unsafe { field(w, W_CURSOR) }
 }
 unsafe fn one_more(h: &CursorHost, w: *mut c_void, wcol: i32, flags: u32) -> bool {
     unsafe {
@@ -89,7 +89,7 @@ unsafe fn coladvance2(
         let mut col = 0i32;
         let mut head = 0;
         let more = one_more(h, w, wcol, (h.ve_flags)(w));
-        let b: *mut c_void = load(w, h.win_buffer);
+        let b: *mut c_void = load(w, W_BUFFER);
         let line = crate::storage::memline::reovim_ml_get_buf(b, (*pos).line, h.memline);
         let linelen = crate::storage::memline::reovim_ml_get_length(b, (*pos).line, h.memline);
         let mut idx;
@@ -98,15 +98,15 @@ unsafe fn coladvance2(
             col = wcol;
             if (addspaces || finetune) && !*h.visual_active {
                 let want = plines::reovim_linetabsize(w, (*pos).line, h.plines) + i32::from(more);
-                *field::<i32>(w, h.win_curswant) = if want > 0 { want - 1 } else { want };
+                *field::<i32>(w, W_CURSWANT) = if want > 0 { want - 1 } else { want };
             }
         } else {
-            let width = load::<i32>(w, h.win_view_width)
+            let width = load::<i32>(w, W_VIEW_WIDTH)
                 - viewport::reovim_win_col_off(w, (*(*(*h.plines).windows).mouse).viewport);
             let mut csize = 0;
             if finetune
-                && load::<i32>(w, h.win_wrap) != 0
-                && load::<i32>(w, h.win_view_width) != 0
+                && load::<i32>(w, W_P_WRAP) != 0
+                && load::<i32>(w, W_VIEW_WIDTH) != 0
                 && wcol >= width
                 && width > 0
             {
@@ -190,7 +190,7 @@ unsafe fn coladvance2(
                 }
             } else {
                 let diff = wcol - col;
-                if diff > 0 && diff < MAXCOL - 2 * load::<i32>(w, h.win_view_width) {
+                if diff > 0 && diff < MAXCOL - 2 * load::<i32>(w, W_VIEW_WIDTH) {
                     (*pos).extra = diff;
                 }
                 col += diff;
@@ -206,7 +206,7 @@ unsafe fn coladvance_force(h: &CursorHost, wcol: i32, context: *mut c_void) -> i
         let w = *h.current_win;
         let rc = coladvance2(h, w, cursor(h, w), true, false, wcol, context);
         if wcol == MAXCOL {
-            *field::<i32>(w, h.win_valid) &= !4;
+            *field::<i32>(w, W_VALID) &= !4;
         } else {
             viewport::reovim_set_valid_virtcol(w, wcol, (*(*(*h.plines).windows).mouse).viewport);
         }
@@ -219,9 +219,9 @@ unsafe fn coladvance(h: &CursorHost, w: *mut c_void, wcol: i32, context: *mut c_
         let p = cursor(h, w);
         let rc = coladvance2(h, w, p, false, (h.virtual_active)(w), wcol, context);
         if wcol == MAXCOL || rc == 0 {
-            *field::<i32>(w, h.win_valid) &= !4;
+            *field::<i32>(w, W_VALID) &= !4;
         } else if *crate::storage::memline::reovim_ml_get_buf(
-            load(w, h.win_buffer),
+            load(w, W_BUFFER),
             (*p).line,
             h.memline,
         )
@@ -261,7 +261,7 @@ export!(reovim_get_cursor_rel_lnum,get_cursor_rel_lnum,(w:*mut c_void,line:i32) 
 unsafe fn check_cursor_lnum(h: &CursorHost, w: *mut c_void) {
     unsafe {
         let p = cursor(h, w);
-        let count = load::<i32>(load(w, h.win_buffer), h.buf_lines);
+        let count = load::<i32>(load(w, W_BUFFER), h.buf_lines);
         if (*p).line > count && !(h.fold)(w, count, &raw mut (*p).line, ptr::null_mut()) {
             (*p).line = count;
         }
@@ -277,7 +277,7 @@ unsafe fn check_cursor_col(h: &CursorHost, w: *mut c_void) {
         let oldcol = (*p).col;
         let oldadd = (*p).col.wrapping_add((*p).extra);
         let flags = (h.ve_flags)(w);
-        let b: *mut c_void = load(w, h.win_buffer);
+        let b: *mut c_void = load(w, W_BUFFER);
         let len = crate::storage::memline::reovim_ml_get_length(b, (*p).line, h.memline);
         if len == 0 {
             (*p).col = 0;
@@ -330,13 +330,13 @@ export!(reovim_check_visual_pos,check_visual_pos,() -> ());
 unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
     unsafe {
         let w = *h.current_win;
-        if load::<i32>(w, h.win_leftcol) == left {
+        if load::<i32>(w, W_LEFTCOL) == left {
             return false;
         }
-        *field::<i32>(w, h.win_leftcol) = left;
+        *field::<i32>(w, W_LEFTCOL) = left;
         viewport::reovim_changed_cline_bef_curs(w, (*(*(*h.plines).windows).mouse).viewport);
         let last = i64::from(
-            left + load::<i32>(w, h.win_view_width)
+            left + load::<i32>(w, W_VIEW_WIDTH)
                 - viewport::reovim_win_col_off(w, (*(*(*h.plines).windows).mouse).viewport)
                 - 1,
         );
@@ -347,13 +347,13 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
             moved = true;
             coladvance(h, w, (last - siso) as i32, context);
         } else if i64::from(load::<i32>(w, h.win_virtcol))
-            < i64::from(load::<i32>(w, h.win_leftcol)) + siso
+            < i64::from(load::<i32>(w, W_LEFTCOL)) + siso
         {
             moved = true;
             coladvance(
                 h,
                 w,
-                (i64::from(load::<i32>(w, h.win_leftcol)) + siso) as i32,
+                (i64::from(load::<i32>(w, W_LEFTCOL)) + siso) as i32,
                 context,
             );
         }
@@ -369,10 +369,10 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
         if end > last as i32 {
             moved = true;
             coladvance(h, w, start - 1, context);
-        } else if start < load::<i32>(w, h.win_leftcol) {
+        } else if start < load::<i32>(w, W_LEFTCOL) {
             moved = true;
             if coladvance(h, w, end + 1, context) == 0 {
-                *field::<i32>(w, h.win_leftcol) = start;
+                *field::<i32>(w, W_LEFTCOL) = start;
                 viewport::reovim_changed_cline_bef_curs(
                     w,
                     (*(*(*h.plines).windows).mouse).viewport,
@@ -423,15 +423,8 @@ pub unsafe extern "C" fn reovim_cursor_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(CursorHost, visual_active),
         core::mem::offset_of!(CursorHost, selection),
         core::mem::offset_of!(CursorHost, visual),
-        core::mem::offset_of!(CursorHost, win_cursor),
-        core::mem::offset_of!(CursorHost, win_buffer),
-        core::mem::offset_of!(CursorHost, win_valid),
         core::mem::offset_of!(CursorHost, win_virtcol),
-        core::mem::offset_of!(CursorHost, win_curswant),
         core::mem::offset_of!(CursorHost, win_set_curswant),
-        core::mem::offset_of!(CursorHost, win_view_width),
-        core::mem::offset_of!(CursorHost, win_wrap),
-        core::mem::offset_of!(CursorHost, win_leftcol),
         core::mem::offset_of!(CursorHost, buf_lines),
         core::mem::offset_of!(CursorHost, ve_flags),
         core::mem::offset_of!(CursorHost, virtual_active),

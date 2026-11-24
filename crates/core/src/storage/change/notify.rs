@@ -37,15 +37,15 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(
         let c = &*h.change;
         let u = &*c.undo;
         let l = &*c.lifecycle;
-        if !*field::<bool>(buffer, u.warned)
+        if !*field::<bool>(buffer, super::super::undo::B_DID_WARN)
             && !super::super::undo::reovim_undo_buffer_changed(*(*u.memline).current, c.undo)
             && !*h.autocmd_busy
-            && *field::<i32>(buffer, l.readonly) != 0
+            && *field::<i32>(buffer, lifecycle::B_P_RO) != 0
         {
             *field::<i32>(buffer, h.readonly_lock) += 1;
             (h.readonly_event)(buffer);
             *field::<i32>(buffer, h.readonly_lock) -= 1;
-            if *field::<i32>(buffer, l.readonly) == 0 {
+            if *field::<i32>(buffer, lifecycle::B_P_RO) == 0 {
                 return;
             }
             (h.start)();
@@ -58,7 +58,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(
             if *l.silent == 0 && !*h.silent_mode && (h.active)() {
                 (h.delay)(1002, true);
             }
-            *field::<bool>(buffer, u.warned) = true;
+            *field::<bool>(buffer, super::super::undo::B_DID_WARN) = true;
             *h.redraw_command = false;
             if *h.message_row < *h.rows - 1 {
                 (h.show_mode)();
@@ -76,10 +76,10 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(
         let h = &*host;
         let c = &*h.change;
         let l = &*c.lifecycle;
-        if *field::<i32>(buffer, l.changed) == 0 {
+        if *field::<i32>(buffer, lifecycle::B_CHANGED) == 0 {
             let scroll = *h.message_scroll;
             reovim_change_warning(buffer, 0, host);
-            if *field::<bool>(buffer, l.may_swap)
+            if *field::<bool>(buffer, lifecycle::B_MAY_SWAP)
                 && !crate::value::window::reovim_bt_dontwrite(buffer, c.window)
             {
                 let wait = *l.need_wait;

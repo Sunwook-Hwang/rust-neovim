@@ -139,29 +139,12 @@ pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
 // `buf_T` field offsets of the original initializers.
 pub(super) const B_FFNAME: usize = 160;
-pub(super) const B_NAMEDM: usize = 384;
-pub(super) const B_VISUAL: usize = 1424;
-pub(super) const B_NEW_CHANGE: usize = 5588;
 pub(crate) const B_OP_START: usize = 7704;
 pub(crate) const B_OP_END: usize = 7728;
-const B_MODIFIED_WAS_SET: usize = 7741;
-const B_U_OLDHEAD: usize = 7752;
-const B_U_NEWHEAD: usize = 7760;
-const B_U_CURHEAD: usize = 7768;
-const B_U_NUMHEAD: usize = 7776;
-const B_U_SYNCED: usize = 7780;
 pub(super) const B_U_SEQ_LAST: usize = 7784;
-const B_U_SAVE_NR_LAST: usize = 7788;
 pub(super) const B_U_SEQ_CUR: usize = 7792;
 pub(super) const B_U_TIME_CUR: usize = 7800;
-const B_U_SAVE_NR_CUR: usize = 7808;
-const B_U_LINE_PTR: usize = 7816;
-const B_U_LINE_LNUM: usize = 7824;
-const B_U_LINE_COLNR: usize = 7828;
 pub(super) const B_P_FS: usize = 10532;
-const B_P_MA: usize = 10584;
-const B_P_UL: usize = 10928;
-const B_DID_WARN: usize = 11169;
 
 const fn s(text: &CStr) -> *const c_char {
     text.as_ptr()
@@ -577,23 +560,6 @@ pub static reovim_storage_undo_host: UndoHost = UndoHost {
     change: (&raw const crate::storage::change::retired::reovim_storage_change_host).cast(),
     window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
-    oldest: B_U_OLDHEAD,
-    newest: B_U_NEWHEAD,
-    current: B_U_CURHEAD,
-    count: B_U_NUMHEAD,
-    synced: B_U_SYNCED,
-    saved_line: B_U_LINE_PTR,
-    saved_number: B_U_LINE_LNUM,
-    saved_column: B_U_LINE_COLNR,
-    save_last: B_U_SAVE_NR_LAST,
-    save_current: B_U_SAVE_NR_CUR,
-    undolevel: B_P_UL,
-    modifiable: B_P_MA,
-    modified_set: B_MODIFIED_WAS_SET,
-    warned: B_DID_WARN,
-    // `U_DEBUG` is off: no magic fields.
-    entry_magic: usize::MAX,
-    header_magic: usize::MAX,
     global_level: (&raw const crate::startup::globals_retired::p_ul).cast(),
     no_local: NO_LOCAL_UNDOLEVEL,
     no_sync: (&raw const crate::startup::globals_retired::no_u_sync).cast(),
@@ -611,12 +577,6 @@ pub static reovim_storage_undo_host: UndoHost = UndoHost {
 #[unsafe(no_mangle)]
 pub static reovim_storage_undo_save_host: SaveHost = SaveHost {
     undo: &raw const reovim_storage_undo_host,
-    new_change: B_NEW_CHANGE,
-    marks: B_NAMEDM,
-    visual: B_VISUAL,
-    sequence_last: B_U_SEQ_LAST,
-    sequence_current: B_U_SEQ_CUR,
-    time_current: B_U_TIME_CUR,
     undo_undoes: &raw mut undo_undoes,
     warning: change_warning,
     clock: time,

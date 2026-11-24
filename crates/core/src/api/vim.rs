@@ -104,6 +104,29 @@ pub struct Stats {
     pub redraw: i64,
     pub log_skip: i16,
 }
+// `buf_T`, `win_T`, `memfile_T` offsets and API/UI constants.
+const BUF_HANDLE: usize = 0;
+const MODE_CAPACITY: usize = 4;
+const UPD_NOT_VALID: i32 = 40;
+const BUFFER_ACTION: i32 = 0;
+const BUFFER_FIRST: i32 = 1;
+const SOURCE_NONE: i32 = 0;
+const CD_GLOBAL: i32 = 2;
+const WIN_ALLOCATED_GRID: usize = 10320;
+const MAX_SCHAR: usize = 32;
+const CLEAR_REDRAW: i32 = 50;
+const BUF_TERMINAL: usize = 12480;
+const PUT_END: i32 = 2;
+const UPD_VALID: i32 = 10;
+const COMPLETE_POPUP_FLAG: u32 = 16;
+const COPY_BUFFER_FLAGS: i32 = 5;
+const BUF_SWAP_FILE: usize = 10672;
+const BUF_MODELINE: usize = 10576;
+const MEMFILE_FD: usize = 16;
+const LOCAL_OPTION: i32 = 2;
+const BUFFER_OPTION_SCOPE: i32 = 2;
+const INTERNAL_STREAM_KIND: i32 = 4;
+
 #[repr(C)]
 pub struct Host {
     pub helpers: *const HelpersHost,
@@ -112,11 +135,9 @@ pub struct Host {
     pub input: *const os::OsHost,
     pub state: *const state::StateHost,
     pub lua: *const executor::RuntimeHost,
-    pub buffer_handle: usize,
     pub autoload: unsafe extern "C" fn(*const u8, usize, bool) -> bool,
     pub context_types_bit: u64,
     pub context_all: *const i32,
-    pub mode_capacity: usize,
     pub stats: *const Stats,
     pub arena_alloc_count: *const usize,
     pub query_parse_count: *const u64,
@@ -135,7 +156,6 @@ pub struct Host {
     pub ns_win_bit: u64,
     pub hl_update_bit: u64,
     pub hl_url_bit: u64,
-    pub not_valid: i32,
     pub mouse_codes: [i32; 12],
     pub term_flags: [i32; 3],
     pub remap: [i32; 2],
@@ -147,50 +167,34 @@ pub struct Host {
     pub key_special: [i32; 3],
     pub key_allocate: crate::text::Alloc,
     pub grids: *const crate::grid::controller::Host,
-    pub buffer_action: i32,
-    pub buffer_first: i32,
     pub runtime_flags: [i32; 2],
     pub source: unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
-    pub source_none: i32,
-    pub max_path: usize,
-    pub cd_global: i32,
     pub directory: *const crate::command::directories::DirectoryHost,
     // Temporary cross-API services close when api/buffer.c is ported in this same goal.
     pub ui: *const crate::ui::UiHost,
     pub popup: *const crate::popupmenu::Host,
-    pub allocated_grid: usize,
-    pub max_schar: usize,
     pub screenshot: unsafe extern "C" fn(String),
-    pub clear_redraw: i32,
     pub marks: *const value::marks::MarkHost,
     pub paste_cancelled: *mut bool,
-    pub buffer_terminal: usize,
     pub streamed_paste: unsafe extern "C" fn(*mut c_void, bool),
     pub registers: *const register::RegisterHost,
-    pub put_end: i32,
     pub messages: *const crate::message::Host,
     pub no_wait_return: *mut i32,
     pub textlock: *mut i32,
     pub redraw_bits: [u64; 5],
-    pub valid_redraw: i32,
     pub command_preview: *const bool,
     pub complete_info_bit: u64,
-    pub complete_popup_flag: u32,
     pub storage: *const crate::storage::memline::lifecycle::LifecycleHost,
     pub new_buffer_flags: [i32; 3],
-    pub copy_buffer_flags: i32,
     pub changedticks: [usize; 3],
     pub swap_file: usize,
     pub modeline: usize,
     pub memfile_fd: usize,
     pub scratch_option_ids: [i32; 2],
-    pub local_option: i32,
-    pub buffer_option_scope: i32,
     pub new_buffer_events: [i32; 2],
     pub command_buffer: *const *mut c_void,
     pub command_window_error: *const u8,
     pub terminal_bits: [u64; 2],
-    pub internal_stream_kind: i32,
     pub terminal_callbacks: *const channel::TerminalOptions,
     pub terminal_open: unsafe extern "C" fn(*mut *mut c_void, *mut c_void),
     pub statusline_bits: [u64; 3],
@@ -384,7 +388,7 @@ unsafe fn list_buffers(h: &Host, arena: *mut Arena) -> Array {
                 Object {
                     kind: 8,
                     data: ApiData {
-                        integer: read::<i32>(b, h.buffer_handle) as i64,
+                        integer: read::<i32>(b, BUF_HANDLE) as i64,
                     },
                 },
             );
@@ -463,7 +467,7 @@ unsafe fn list_tabs(h: &Host, arena: *mut Arena) -> Array {
     }
 }
 unsafe fn get_current_buffer(h: &Host) -> i32 {
-    unsafe { read(*(*h.windows).current_buf, h.buffer_handle) }
+    unsafe { read(*(*h.windows).current_buf, BUF_HANDLE) }
 }
 unsafe fn get_current_window(h: &Host) -> i32 {
     unsafe { read(*(*h.windows).current_win, (*h.windows).win_handle) }
@@ -547,7 +551,7 @@ unsafe fn get_mode(h: &Host, arena: *mut Arena) -> Dict {
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(h.helpers, arena, 2);
         let text =
-            allocation::reovim_arena_alloc(arena, h.mode_capacity, false, (*h.helpers).allocation)
+            allocation::reovim_arena_alloc(arena, MODE_CAPACITY, false, (*h.helpers).allocation)
                 .cast::<u8>();
         state::reovim_get_mode(text, h.state);
         let blocking = os::reovim_input_blocking(h.input);
@@ -942,7 +946,7 @@ unsafe fn set_highlight_ns(h: &Host, ns: i64, err: *mut Error) {
         }
         *(*h.highlight_core).ns_global.cast_mut() = ns as i32;
         hlcore::namespace::hl_check_ns(&*h.highlight_core);
-        screen::reovim_redraw_all_later(h.not_valid, h.screen);
+        screen::reovim_redraw_all_later(UPD_NOT_VALID, h.screen);
     }
 }
 unsafe fn set_highlight_ns_fast(h: &Host, ns: i64, _err: *mut Error) {
@@ -1215,8 +1219,8 @@ unsafe fn set_current_buffer(h: &Host, id: i32, err: *mut Error) {
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
         window::reovim_do_buffer_ext(
-            h.buffer_action,
-            h.buffer_first,
+            BUFFER_ACTION,
+            BUFFER_FIRST,
             1,
             read(b, (*h.windows).buf_number),
             0,
@@ -1432,7 +1436,7 @@ unsafe fn runtime_named(
                 (h.source)(
                     (*out.items.add(i)).data.string.data,
                     false,
-                    h.source_none,
+                    SOURCE_NONE,
                     ptr::null_mut(),
                 );
             }
@@ -1442,7 +1446,7 @@ unsafe fn runtime_named(
 }
 unsafe fn current_dir(h: &Host, dir: String, scratch: *mut u8, err: *mut Error) {
     unsafe {
-        if dir.size >= h.max_path {
+        if dir.size >= MAX_PATH_SCRATCH {
             helpers::reovim_api_api_err_invalid(
                 h.helpers,
                 err,
@@ -1461,7 +1465,7 @@ unsafe fn current_dir(h: &Host, dir: String, scratch: *mut u8, err: *mut Error) 
         *p.add(dir.size) = 0;
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
-        crate::command::directories::reovim_cmd_change_directory(p, h.cd_global, h.directory);
+        crate::command::directories::reovim_cmd_change_directory(p, CD_GLOBAL, h.directory);
         helpers::reovim_api_try_leave(h.helpers, &saved, err);
     }
 }
@@ -1521,7 +1525,7 @@ unsafe fn inspect_cell(
                 invalid_integer(h, err, c"grid handle", grid);
                 return out;
             }
-            g = win.byte_add(h.allocated_grid).cast();
+            g = win.byte_add(WIN_ALLOCATED_GRID).cast();
             if (*g).chars.is_null() {
                 invalid_integer(h, err, c"grid handle", grid);
                 return out;
@@ -1532,9 +1536,8 @@ unsafe fn inspect_cell(
         }
         out = helpers::reovim_api_arena_array(h.helpers, arena, 3);
         let off = *(*g).line_offset.add(row as usize) + col as usize;
-        let text =
-            allocation::reovim_arena_alloc(arena, h.max_schar, false, (*h.helpers).allocation)
-                .cast::<u8>();
+        let text = allocation::reovim_arena_alloc(arena, MAX_SCHAR, false, (*h.helpers).allocation)
+            .cast::<u8>();
         crate::grid::controller::abi::reovim_grid_schar_get(text, *(*g).chars.add(off), h.grids);
         append(&mut out, string(cstring(text)));
         let attr = *(*g).attrs.add(off);
@@ -1570,7 +1573,7 @@ unsafe fn screenshot(h: &Host, path: String) {
 unsafe fn invalidate_glyphs(h: &Host) {
     unsafe {
         crate::grid::controller::abi::reovim_grid_schar_cache_clear(h.grids);
-        *(*h.screen).must_redraw = h.clear_redraw;
+        *(*h.screen).must_redraw = CLEAR_REDRAW;
     }
 }
 unsafe fn unpack(h: &Host, text: String, arena: *mut Arena, err: *mut Error) -> Object {
@@ -1679,7 +1682,7 @@ unsafe fn paste(
         }
         if phase == -1 || phase == 1 {
             *h.paste_cancelled = false;
-            let term = read::<*mut c_void>(*(*h.windows).current_buf, h.buffer_terminal);
+            let term = read::<*mut c_void>(*(*h.windows).current_buf, BUF_TERMINAL);
             if !term.is_null() {
                 (h.streamed_paste)(term, true);
             }
@@ -1716,7 +1719,7 @@ unsafe fn paste(
             *h.paste_cancelled = true;
         }
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
-        let term = read::<*mut c_void>(*(*h.windows).current_buf, h.buffer_terminal);
+        let term = read::<*mut c_void>(*(*h.windows).current_buf, BUF_TERMINAL);
         if (phase == -1 || phase == 3 || *h.paste_cancelled) && !term.is_null() {
             (h.streamed_paste)(term, false);
         }
@@ -1796,7 +1799,7 @@ unsafe fn put_text(
             &mut reg,
             if after { 1 } else { -1 },
             1,
-            if follow { h.put_end } else { 0 },
+            if follow { PUT_END } else { 0 },
             (*h.registers).put_host,
         );
         *silent -= 1;
@@ -2091,9 +2094,9 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         let has_range = present & h.redraw_bits[3] != 0;
         if has_valid {
             let kind = if (*opts).valid {
-                h.valid_redraw
+                UPD_VALID
             } else {
-                h.not_valid
+                UPD_NOT_VALID
             };
             if !win.is_null() {
                 screen::reovim_redraw_later(win, kind, h.screen);
@@ -2202,7 +2205,7 @@ unsafe fn complete_set(
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(h.helpers, arena, 2);
         if crate::input::complete::tail::reovim_get_cot_flags((*h.popup).completion)
-            & h.complete_popup_flag
+            & COMPLETE_POPUP_FLAG
             == 0
         {
             helpers::set_error(
@@ -2238,7 +2241,7 @@ unsafe fn complete_set(
                     Object {
                         kind: 8,
                         data: ApiData {
-                            integer: read::<i32>(buf, h.buffer_handle) as i64,
+                            integer: read::<i32>(buf, BUF_HANDLE) as i64,
                         },
                     },
                 );
@@ -2283,7 +2286,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
                 buf.byte_add(offset).cast::<i64>().write(tick);
             }
             let options = (*h.grids).options;
-            crate::options::reovim_buf_copy_options(buf, h.copy_buffer_flags, options);
+            crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS, options);
             if scratch {
                 for (index, text) in [
                     (h.scratch_option_ids[0], c"hide"),
@@ -2301,16 +2304,16 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
                     crate::options::reovim_set_option_direct_for(
                         index,
                         v,
-                        h.local_option,
+                        LOCAL_OPTION,
                         0,
-                        h.buffer_option_scope,
+                        BUFFER_OPTION_SCOPE,
                         buf,
                         options,
                     );
                 }
-                debug_assert!(read::<i32>(read(buf, w.buffer_memfile), h.memfile_fd) < 0);
-                buf.byte_add(h.swap_file).cast::<i32>().write(0);
-                buf.byte_add(h.modeline).cast::<i32>().write(0);
+                debug_assert!(read::<i32>(read(buf, w.buffer_memfile), MEMFILE_FD) < 0);
+                buf.byte_add(BUF_SWAP_FILE).cast::<i32>().write(0);
+                buf.byte_add(BUF_MODELINE).cast::<i32>().write(0);
             }
             (w.block)(false);
             let mut reference = window::BufferRef {
@@ -2352,7 +2355,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
             return 0;
         }
         let mut may_read = true;
-        let terminal = read::<*mut c_void>(b, h.buffer_terminal);
+        let terminal = read::<*mut c_void>(b, BUF_TERMINAL);
         if !terminal.is_null() {
             if (w.terminal_running)(terminal) {
                 helpers::set_error(
@@ -2361,7 +2364,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
                     0,
                     format!(
                         "Terminal already connected to buffer {}",
-                        read::<i32>(b, h.buffer_handle)
+                        read::<i32>(b, BUF_HANDLE)
                     )
                     .as_bytes(),
                 );
@@ -2377,7 +2380,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         } else {
             c.no_ref
         };
-        let ch = channel::reovim_channel_channel_alloc(h.internal_stream_kind, h.channels);
+        let ch = channel::reovim_channel_channel_alloc(INTERNAL_STREAM_KIND, h.channels);
         ch.byte_add(c.internal_cb).cast::<i32>().write(callback);
         ch.byte_add(c.internal_closed).cast::<bool>().write(false);
         let win = *w.current_win;
@@ -2615,7 +2618,7 @@ unsafe fn eval_statusline(
         };
         let mut out = helpers::reovim_api_arena_dict(h.helpers, arena, 3);
         let buffer =
-            allocation::reovim_arena_alloc(arena, h.max_path, false, (*h.helpers).allocation)
+            allocation::reovim_arena_alloc(arena, MAX_PATH_SCRATCH, false, (*h.helpers).allocation)
                 .cast::<u8>();
         let mut records = ptr::null_mut();
         let mut n = 0;
@@ -2625,7 +2628,7 @@ unsafe fn eval_statusline(
         let width = crate::statusline::reovim_build_stl_str_hl(
             win,
             buffer,
-            h.max_path,
+            MAX_PATH_SCRATCH,
             text.data,
             -1,
             0,
@@ -2783,11 +2786,9 @@ pub static reovim_api_vim_host: Host = Host {
     input: &raw const crate::input::os::retired::reovim_os_input_host,
     state: &raw const crate::foundations::state_retired::reovim_state_host,
     lua: &raw const reovim_lua_runtime_host,
-    buffer_handle: 0,
     autoload: script_autoload,
     context_types_bit: 2,
     context_all: &raw const crate::value::context::kCtxAll,
-    mode_capacity: 4,
     stats: (&raw const crate::startup::globals_retired::g_stats).cast(),
     arena_alloc_count: (&raw const crate::startup::globals_retired::arena_alloc_count).cast(),
     query_parse_count: (&raw const crate::startup::globals_retired::tslua_query_parse_count).cast(),
@@ -2806,7 +2807,6 @@ pub static reovim_api_vim_host: Host = Host {
     ns_win_bit: 2,
     hl_update_bit: 8192,
     hl_url_bit: 32,
-    not_valid: 40,
     mouse_codes: [44, 47, 50, 75, 89, 92, 100, 76, 78, 77, 45, 46],
     term_flags: [1, 2, 4],
     remap: [0, -1],
@@ -2825,8 +2825,6 @@ pub static reovim_api_vim_host: Host = Host {
         mem::transmute::<unsafe extern "C" fn(usize) -> *mut c_void, crate::text::Alloc>(xmalloc)
     },
     grids: &raw const reovim_grid_host,
-    buffer_action: 0,
-    buffer_first: 1,
     runtime_flags: [512, 1],
     // SAFETY: do_source never writes through its path argument.
     source: unsafe {
@@ -2835,45 +2833,31 @@ pub static reovim_api_vim_host: Host = Host {
             unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
         >(do_source)
     },
-    source_none: 0,
-    max_path: MAX_PATH_SCRATCH,
-    cd_global: 2,
     directory: &raw const crate::command::ex_docmd_retired::reovim_directory_host,
     ui: &raw const crate::ui::retired::reovim_ui_host,
     popup: &raw const reovim_pum_host,
-    allocated_grid: 10320,
-    max_schar: 32,
     screenshot: ui_call_screenshot,
-    clear_redraw: 50,
     marks: &raw const crate::value::marks::retired::reovim_mark_host,
     paste_cancelled: &raw mut PASTE_CANCELLED,
-    buffer_terminal: 12480,
     streamed_paste: crate::terminal::retired::c_terminal_set_streamed_paste,
     registers: &raw const crate::input::register::retired::reovim_register_host,
-    put_end: 2,
     messages: &raw const reovim_message_core_host,
     no_wait_return: (&raw mut crate::startup::globals_retired::no_wait_return).cast(),
     textlock: (&raw mut crate::startup::globals_retired::textlock).cast(),
     redraw_bits: [4, 2, 32, 16, 8],
-    valid_redraw: 10,
     command_preview: (&raw const crate::startup::globals_retired::cmdpreview).cast(),
     complete_info_bit: 2,
-    complete_popup_flag: 16,
     storage: (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast(),
     new_buffer_flags: [16, 8, 2],
-    copy_buffer_flags: 5,
     changedticks: [248, 256, 264],
     swap_file: 10672,
     modeline: 10576,
     memfile_fd: 16,
     scratch_option_ids: [27, 29],
-    local_option: 2,
-    buffer_option_scope: 2,
     new_buffer_events: [9, 0],
     command_buffer: (&raw const crate::startup::globals_retired::cmdwin_buf).cast(),
     command_window_error: (&raw const crate::startup::globals_retired::e_cmdwin).cast(),
     terminal_bits: [2, 4],
-    internal_stream_kind: 4,
     terminal_callbacks: &raw const TERMINAL_CALLBACKS.0,
     terminal_open: crate::terminal::retired::c_terminal_open,
     statusline_bits: [4, 128, 8],
@@ -3095,11 +3079,9 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, input),
         mem::offset_of!(Host, state),
         mem::offset_of!(Host, lua),
-        mem::offset_of!(Host, buffer_handle),
         mem::offset_of!(Host, autoload),
         mem::offset_of!(Host, context_types_bit),
         mem::offset_of!(Host, context_all),
-        mem::offset_of!(Host, mode_capacity),
         mem::offset_of!(Host, stats),
         mem::offset_of!(Host, arena_alloc_count),
         mem::offset_of!(Host, query_parse_count),
@@ -3118,7 +3100,6 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, ns_win_bit),
         mem::offset_of!(Host, hl_update_bit),
         mem::offset_of!(Host, hl_url_bit),
-        mem::offset_of!(Host, not_valid),
         mem::offset_of!(Host, mouse_codes),
         mem::offset_of!(Host, term_flags),
         mem::offset_of!(Host, remap),
@@ -3130,49 +3111,33 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, key_special),
         mem::offset_of!(Host, key_allocate),
         mem::offset_of!(Host, grids),
-        mem::offset_of!(Host, buffer_action),
-        mem::offset_of!(Host, buffer_first),
         mem::offset_of!(Host, runtime_flags),
         mem::offset_of!(Host, source),
-        mem::offset_of!(Host, source_none),
-        mem::offset_of!(Host, max_path),
-        mem::offset_of!(Host, cd_global),
         mem::offset_of!(Host, directory),
         mem::offset_of!(Host, ui),
         mem::offset_of!(Host, popup),
-        mem::offset_of!(Host, allocated_grid),
-        mem::offset_of!(Host, max_schar),
         mem::offset_of!(Host, screenshot),
-        mem::offset_of!(Host, clear_redraw),
         mem::offset_of!(Host, marks),
         mem::offset_of!(Host, paste_cancelled),
-        mem::offset_of!(Host, buffer_terminal),
         mem::offset_of!(Host, streamed_paste),
         mem::offset_of!(Host, registers),
-        mem::offset_of!(Host, put_end),
         mem::offset_of!(Host, messages),
         mem::offset_of!(Host, no_wait_return),
         mem::offset_of!(Host, textlock),
         mem::offset_of!(Host, redraw_bits),
-        mem::offset_of!(Host, valid_redraw),
         mem::offset_of!(Host, command_preview),
         mem::offset_of!(Host, complete_info_bit),
-        mem::offset_of!(Host, complete_popup_flag),
         mem::offset_of!(Host, storage),
         mem::offset_of!(Host, new_buffer_flags),
-        mem::offset_of!(Host, copy_buffer_flags),
         mem::offset_of!(Host, changedticks),
         mem::offset_of!(Host, swap_file),
         mem::offset_of!(Host, modeline),
         mem::offset_of!(Host, memfile_fd),
         mem::offset_of!(Host, scratch_option_ids),
-        mem::offset_of!(Host, local_option),
-        mem::offset_of!(Host, buffer_option_scope),
         mem::offset_of!(Host, new_buffer_events),
         mem::offset_of!(Host, command_buffer),
         mem::offset_of!(Host, command_window_error),
         mem::offset_of!(Host, terminal_bits),
-        mem::offset_of!(Host, internal_stream_kind),
         mem::offset_of!(Host, terminal_callbacks),
         mem::offset_of!(Host, terminal_open),
         mem::offset_of!(Host, statusline_bits),

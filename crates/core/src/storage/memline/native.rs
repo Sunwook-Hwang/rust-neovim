@@ -355,17 +355,11 @@ pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     memfile: &raw const crate::storage::memfile::reovim_memfile_host,
     allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     current: (&raw mut crate::startup::globals_retired::curbuf).cast(),
-    // offsetof(buf_T, b_ml), b_prev_line_count, flush_count, deleted_bytes, deleted_bytes2,
-    // deleted_codepoints, deleted_codeunits, update_need_codepoints, update_callbacks.size
+    // offsetof(buf_T, b_ml), b_prev_line_count, deleted_bytes, deleted_bytes2
     lines_offset: 8,
     previous_lines: 12648,
-    flush_count: 12744,
     deleted_bytes: 12712,
     deleted_bytes2: 12720,
-    deleted_points: 12728,
-    deleted_units: 12736,
-    need_points: 12704,
-    callbacks_size: 12680,
     inhibit: (&raw const crate::startup::globals_retired::inhibit_delete_count).cast(),
     recursive: &raw mut RECURSIVE,
     questions: (&raw mut QUESTIONS).cast(),
@@ -375,10 +369,6 @@ pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     last_line: &raw mut LAST_LINE,
     last_chunk_line: &raw mut LAST_CHUNK_LINE,
     last_chunk: &raw mut LAST_CHUNK,
-    // offsetof(buf_T, b_p_fixeol), b_p_bin, b_p_eol
-    fixeol: 10384,
-    binary: 10136,
-    eol: 10380,
     file_format: get_fileformat,
     // ML_GET_ALLOC_LINES is only defined for address-sanitizer builds.
     allocate_lines: false,
@@ -461,22 +451,6 @@ pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(Lif
     command_flags: (&raw const crate::startup::globals_retired::cmdmod).cast(),
     update_count: (&raw const crate::startup::globals_retired::p_uc).cast(),
     directory: (&raw mut crate::startup::globals_retired::p_dir).cast(),
-    // offsetof(buf_T, b_spell), b_p_swf, b_may_swap, b_p_ro, b_changed, b_flags, b_ffname,
-    // b_p_fenc, b_mtime, b_mtime_ns, b_mtime_read, b_mtime_read_ns, b_orig_size, b_orig_mode
-    spell: 11171,
-    swapfile: 10672,
-    may_swap: 11168,
-    readonly: 10616,
-    changed: 208,
-    flags: 140,
-    full_name: 160,
-    encoding: 10400,
-    mtime: 328,
-    mtime_ns: 336,
-    read_time: 344,
-    read_ns: 352,
-    original_size: 360,
-    original_mode: 368,
     silent: (&raw mut crate::startup::globals_retired::msg_silent).cast(),
     no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast(),
     need_wait: (&raw mut crate::startup::globals_retired::need_wait_return).cast(),
@@ -484,10 +458,6 @@ pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(Lif
     need_check: (&raw mut crate::startup::globals_retired::need_check_timestamps).cast(),
     // &Versions[0]
     version: (&raw const crate::version::retired::Versions).cast(),
-    // O_RDONLY
-    readonly_flag: 0,
-    // MAXPATHL
-    path_capacity: 4096,
     exists: os_path_exists,
     full_path: vim_FullName,
     path_tail,

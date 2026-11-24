@@ -84,7 +84,8 @@ pub(crate) unsafe fn reovim_undo_write_file(
                 }
                 retired::os_remove(filename);
             }
-            if *field::<i32>(b, u.count) == 0 && (*field::<*mut u8>(b, u.saved_line)).is_null() {
+            if *field::<i32>(b, B_U_NUMHEAD) == 0 && (*field::<*mut u8>(b, B_U_LINE_PTR)).is_null()
+            {
                 if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
                     message(3, filename, false);
                 }
@@ -124,7 +125,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
                 }
                 retired::lastmark += 1;
                 let mark = retired::lastmark;
-                let mut header = *field::<*mut Header>(b, u.oldest);
+                let mut header = *field::<*mut Header>(b, B_U_OLDHEAD);
                 while !header.is_null() {
                     if (*header).walk != mark {
                         (*header).walk = mark;
@@ -375,23 +376,26 @@ pub(crate) unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, origi
             }
             reovim_undo_block_free(current(u), u);
             let b = current(u);
-            for (offset, index) in [u.oldest, u.newest, u.current].into_iter().zip(indices) {
+            for (offset, index) in [B_U_OLDHEAD, B_U_NEWHEAD, B_U_CURHEAD]
+                .into_iter()
+                .zip(indices)
+            {
                 *field::<*mut Header>(b, offset) = if index < 0 {
                     ptr::null_mut()
                 } else {
                     *table.add(index as usize)
                 };
             }
-            *field::<*mut u8>(b, u.saved_line) = line;
-            *field::<i32>(b, u.saved_number) = line_number;
-            *field::<i32>(b, u.saved_column) = column;
-            *field::<i32>(b, u.count) = heads;
+            *field::<*mut u8>(b, B_U_LINE_PTR) = line;
+            *field::<i32>(b, B_U_LINE_LNUM) = line_number;
+            *field::<i32>(b, B_U_LINE_COLNR) = column;
+            *field::<i32>(b, B_U_NUMHEAD) = heads;
             *field::<i32>(b, retired::B_U_SEQ_LAST) = last;
             *field::<i32>(b, retired::B_U_SEQ_CUR) = current_sequence;
             *field::<i64>(b, retired::B_U_TIME_CUR) = time;
-            *field::<i32>(b, u.save_last) = saved;
-            *field::<i32>(b, u.save_current) = saved;
-            *field::<bool>(b, u.synced) = true;
+            *field::<i32>(b, B_U_SAVE_NR_LAST) = saved;
+            *field::<i32>(b, B_U_SAVE_NR_CUR) = saved;
+            *field::<bool>(b, B_U_SYNCED) = true;
             allocation::reovim_xfree(table.cast(), a);
             table = ptr::null_mut();
             if !name.is_null() {

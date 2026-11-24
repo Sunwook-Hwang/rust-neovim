@@ -37,7 +37,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
         let l: &LifecycleHost = &*(&raw const retired::reovim_storage_lifecycle_host).cast();
         let a = retired::reovim_storage_undo_host.allocation;
         // Native's path limit is platform-dependent; allocation avoids assuming MAXPATHL.
-        let cap = l.path_capacity;
+        let cap = crate::storage::memline::lifecycle::PATH_CAPACITY;
         let resolved = allocation::reovim_xmalloc(cap, a).cast::<u8>();
         let name = if retired::reovim_undo_native_resolve(filename, resolved) == 1 {
             resolved.cast_const()
@@ -110,17 +110,16 @@ unsafe fn number(d: *mut Dict, key: &[u8], n: i64) {
 /// Header tree and buffer are live for Native allocation callbacks.
 unsafe fn eval_tree(b: *mut c_void, mut header: *const Header) -> *mut List {
     unsafe {
-        let u = &retired::reovim_storage_undo_host;
         let vh: *const ValueHost = (&raw const retired::reovim_value_host).cast();
         let list = value::reovim_tv_list_alloc(vh, -3);
         while !header.is_null() {
             let d = value::reovim_tv_dict_alloc(vh);
             number(d, b"seq", i64::from((*header).sequence));
             number(d, b"time", (*header).time);
-            if header == (*field::<*mut Header>(b, u.newest)).cast_const() {
+            if header == (*field::<*mut Header>(b, B_U_NEWHEAD)).cast_const() {
                 number(d, b"newhead", 1);
             }
-            if header == (*field::<*mut Header>(b, u.current)).cast_const() {
+            if header == (*field::<*mut Header>(b, B_U_CURHEAD)).cast_const() {
                 number(d, b"curhead", 1);
             }
             if (*header).save_number > 0 {
@@ -169,21 +168,25 @@ pub unsafe fn tree_result(args: *mut Value, result: *mut Value) {
             return;
         }
         let d = (*result).data.dict;
-        number(d, b"synced", i64::from(*field::<bool>(b, u.synced)));
+        number(d, b"synced", i64::from(*field::<bool>(b, B_U_SYNCED)));
         number(
             d,
             b"seq_last",
             i64::from(*field::<i32>(b, retired::B_U_SEQ_LAST)),
         );
-        number(d, b"save_last", i64::from(*field::<i32>(b, u.save_last)));
+        number(
+            d,
+            b"save_last",
+            i64::from(*field::<i32>(b, B_U_SAVE_NR_LAST)),
+        );
         number(
             d,
             b"seq_cur",
             i64::from(*field::<i32>(b, retired::B_U_SEQ_CUR)),
         );
         number(d, b"time_cur", *field::<i64>(b, retired::B_U_TIME_CUR));
-        number(d, b"save_cur", i64::from(*field::<i32>(b, u.save_current)));
-        let tree = eval_tree(b, *field::<*mut Header>(b, u.oldest));
+        number(d, b"save_cur", i64::from(*field::<i32>(b, B_U_SAVE_NR_CUR)));
+        let tree = eval_tree(b, *field::<*mut Header>(b, B_U_OLDHEAD));
         value::reovim_tv_dict_add_list(vh, d, b"entries".as_ptr(), 7, tree);
     }
 }

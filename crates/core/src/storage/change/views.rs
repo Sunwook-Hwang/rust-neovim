@@ -10,17 +10,19 @@ pub struct CachedLine {
     pub fold_end: i32,
     pub last: i32,
 }
+// `buf_T` / `MarkTree` field offsets and `UPD_VALID`.
+pub(super) const B_MARKTREE: usize = 12504;
+const TREE_KEYS: usize = 32;
+const B_MOD_SET: usize = 273;
+const B_MOD_TOP: usize = 276;
+const B_MOD_BOT: usize = 280;
+const B_MOD_XLABLE: usize = 284;
+pub(super) const UPD_VALID: i32 = 10;
+
 #[repr(C)]
 pub struct ViewHost {
     pub change: *const ChangeHost,
     pub updates: *const UpdateHost,
-    pub marktree: usize,
-    pub tree_keys: usize,
-    pub modified: usize,
-    pub top: usize,
-    pub bottom: usize,
-    pub extra: usize,
-    pub valid_code: i32,
     pub metadata: unsafe extern "C" fn(*mut c_void, i32) -> u32,
     pub find_entry: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub changed_above: unsafe extern "C" fn(*mut c_void),
@@ -47,22 +49,22 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
 ) {
     unsafe {
         let h = &*host;
-        if extra != 0 && *field::<usize>(b, h.marktree + h.tree_keys) > 0 {
+        if extra != 0 && *field::<usize>(b, B_MARKTREE + TREE_KEYS) > 0 {
             end += 1 + i32::from(extra < 0 && (h.metadata)(b, 0) != 0);
         }
-        if *field::<bool>(b, h.modified) {
-            *field::<i32>(b, h.top) = (*field::<i32>(b, h.top)).min(line);
-            if line < *field::<i32>(b, h.bottom) {
-                *field::<i32>(b, h.bottom) += extra;
-                *field::<i32>(b, h.bottom) = (*field::<i32>(b, h.bottom)).max(line);
+        if *field::<bool>(b, B_MOD_SET) {
+            *field::<i32>(b, B_MOD_TOP) = (*field::<i32>(b, B_MOD_TOP)).min(line);
+            if line < *field::<i32>(b, B_MOD_BOT) {
+                *field::<i32>(b, B_MOD_BOT) += extra;
+                *field::<i32>(b, B_MOD_BOT) = (*field::<i32>(b, B_MOD_BOT)).max(line);
             }
-            *field::<i32>(b, h.bottom) = (*field::<i32>(b, h.bottom)).max(end + extra);
-            *field::<i32>(b, h.extra) += extra;
+            *field::<i32>(b, B_MOD_BOT) = (*field::<i32>(b, B_MOD_BOT)).max(end + extra);
+            *field::<i32>(b, B_MOD_XLABLE) += extra;
         } else {
-            *field::<bool>(b, h.modified) = true;
-            *field::<i32>(b, h.top) = line;
-            *field::<i32>(b, h.bottom) = end + extra;
-            *field::<i32>(b, h.extra) = extra;
+            *field::<bool>(b, B_MOD_SET) = true;
+            *field::<i32>(b, B_MOD_TOP) = line;
+            *field::<i32>(b, B_MOD_BOT) = end + extra;
+            *field::<i32>(b, B_MOD_XLABLE) = extra;
         }
     }
 }
@@ -165,7 +167,7 @@ unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
         let mut win = *w.first_win;
         while !win.is_null() {
             if *field::<i32>(win, w.win_diff) != 0 && win != *w.current_win {
-                (h.redraw)(win, h.valid_code);
+                (h.redraw)(win, UPD_VALID);
                 let translated = (h.diff_line)(line, win);
                 if translated > 0 {
                     reovim_change_redraw_range(

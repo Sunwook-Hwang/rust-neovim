@@ -67,7 +67,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
             );
             let length = field::<i32>(buffer, marks.buf_changes_len);
             let changes = field::<Mark>(buffer, marks.buf_changes);
-            let new_change = field::<bool>(buffer, (*(*c.undo).save).new_change);
+            let new_change = field::<bool>(buffer, super::super::undo::save::B_NEW_CHANGE);
             if *new_change || *length == 0 {
                 let add = if *length == 0 {
                     true
@@ -146,9 +146,9 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                 if *field::<*mut c_void>(win, w.win_buffer) == buffer {
                     let redraw = field::<i32>(win, w.win_redraw_type);
                     if !*(&raw const retired::redraw_not_allowed).cast::<bool>()
-                        && *redraw < v.valid_code
+                        && *redraw < views::UPD_VALID
                     {
-                        *redraw = v.valid_code;
+                        *redraw = views::UPD_VALID;
                     }
                     if extra != 0 && *field::<i32>(win, REDRAW_TOP) != 0 {
                         (v.redraw)(win, NOT_VALID);
@@ -199,7 +199,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
             }
             tab = *field::<*mut c_void>(tab, w.tab_next);
         }
-        retired::set_must_redraw(v.valid_code);
+        retired::set_must_redraw(views::UPD_VALID);
         let current = *w.current_win;
         let cursor = (*field::<Position>(current, w.win_cursor)).line;
         if *(&raw const retired::last_cursormoved_win).cast::<*mut c_void>() == current

@@ -1,25 +1,31 @@
 //! Socket layout and Native platform primitives/scratch owners.
 use super::stream_host;
 use core::ffi::c_void;
+pub(super) const ADDRESS: usize = 0;
+pub(super) const ADDRESS_SIZE: usize = 256;
+pub(super) const UV: usize = 256;
+pub(super) const ADDRINFO: usize = 520;
+pub(super) const STREAM: usize = 536;
+pub(super) const DATA: usize = 544;
+pub(super) const CALLBACK: usize = 552;
+pub(super) const CLOSE_CALLBACK: usize = 560;
+pub(super) const EVENTS: usize = 568;
+pub(super) const HANDLE_TYPE: usize = 16;
+pub(super) const AI_NEXT: usize = 40;
+pub(super) const AI_ADDRESS: usize = 32;
+pub(super) const REQUEST_DATA: usize = 0;
+pub(super) const REQUEST_HANDLE: usize = 72;
+pub(super) const READ_SIZE: usize = 464;
+pub(super) const TCP_TYPE: i32 = 12;
+pub(super) const INVALID: i32 = -22;
+pub(super) const ACCESS: i32 = -13;
+pub(super) const IN_USE: i32 = -48;
+pub(super) const NO_ENTRY: i32 = -2;
+pub(super) const NO_TRUNCATE: i32 = 1;
 #[repr(C)]
 pub struct Host {
     pub base: *const stream_host::Host,
     pub main_loop: *mut c_void,
-    pub address: usize,
-    pub address_size: usize,
-    pub uv: usize,
-    pub addrinfo: usize,
-    pub stream: usize,
-    pub data: usize,
-    pub callback: usize,
-    pub close_callback: usize,
-    pub events: usize,
-    pub handle_type: usize,
-    pub ai_next: usize,
-    pub ai_address: usize,
-    pub request_data: usize,
-    pub request_handle: usize,
-    pub read_size: usize,
     pub lookup:
         unsafe extern "C" fn(*mut c_void, *const u8, *const u8, bool, *mut *mut c_void) -> i32,
     pub get_port: unsafe extern "C" fn(*mut c_void) -> u16,
@@ -27,12 +33,6 @@ pub struct Host {
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
     pub log: unsafe extern "C" fn(i32, *const u8, i32),
     pub alive_scratch: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
-    pub tcp_type: i32,
-    pub invalid: i32,
-    pub access: i32,
-    pub in_use: i32,
-    pub no_entry: i32,
-    pub no_truncate: i32,
 }
 unsafe extern "C" {
     static reovim_socket_host: Host;
@@ -74,32 +74,11 @@ crate::foundations::layout!(
     Host {
         base,
         main_loop,
-        address,
-        address_size,
-        uv,
-        addrinfo,
-        stream,
-        data,
-        callback,
-        close_callback,
-        events,
-        handle_type,
-        ai_next,
-        ai_address,
-        request_data,
-        request_handle,
-        read_size,
         lookup,
         get_port,
         digits,
         translate,
         log,
-        alive_scratch,
-        tcp_type,
-        invalid,
-        access,
-        in_use,
-        no_entry,
-        no_truncate
+        alive_scratch
     }
 );

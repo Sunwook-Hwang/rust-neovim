@@ -163,7 +163,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 native::expand(
                     (*zero).filename.as_ptr(),
                     (&raw mut native::NameBuff).cast::<u8>(),
-                    l.path_capacity,
+                    lifecycle::PATH_CAPACITY,
                 );
                 if native::recovery_name(*m.current, (&raw mut native::NameBuff).cast::<u8>()) == 0
                 {
@@ -176,7 +176,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 ptr::null(),
                 (*file).name,
                 (&raw mut native::NameBuff).cast::<u8>(),
-                l.path_capacity,
+                lifecycle::PATH_CAPACITY,
                 true,
             );
             native::recovery_message(8, (&raw mut native::NameBuff).cast::<u8>(), ptr::null_mut());
@@ -185,14 +185,14 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 crate::text::reovim_text_strlcpy(
                     (&raw mut native::NameBuff).cast::<u8>(),
                     special,
-                    l.path_capacity,
+                    lifecycle::PATH_CAPACITY,
                 );
             } else {
                 (l.home_replace)(
                     ptr::null(),
-                    *field::<*mut u8>(*m.current, l.full_name),
+                    *field::<*mut u8>(*m.current, lifecycle::B_FFNAME),
                     (&raw mut native::NameBuff).cast::<u8>(),
-                    l.path_capacity,
+                    lifecycle::PATH_CAPACITY,
                     true,
                 );
             }
@@ -200,7 +200,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
             let mut original = lifecycle::FileStat::default();
             let mut swap = lifecycle::FileStat::default();
-            let full = *field::<*mut u8>(*m.current, l.full_name);
+            let full = *field::<*mut u8>(*m.current, lifecycle::B_FFNAME);
             let mtime = reovim_ml_bytes_to_long((*zero).mtime.as_ptr()) as i32;
             if !full.is_null()
                 && (l.stat)(full, &mut original)
@@ -226,7 +226,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             while (*lines(*m.current, m)).flags & 1 == 0 {
                 reovim_ml_delete_current(1, 0, m);
             }
-            let full = *field::<*mut u8>(*m.current, l.full_name);
+            let full = *field::<*mut u8>(*m.current, lifecycle::B_FFNAME);
             let original_status = if full.is_null() {
                 2i32
             } else {
@@ -254,7 +254,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             (*state).top = 0;
             (*state).stack = ptr::null_mut();
             (*state).capacity = 0;
-            let mut cannot_open = (*field::<*mut u8>(*m.current, l.full_name)).is_null();
+            let mut cannot_open = (*field::<*mut u8>(*m.current, lifecycle::B_FFNAME)).is_null();
             serious = false;
             loop {
                 if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
@@ -311,7 +311,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                                     if line_count <= 0
                                         || old < 1
                                         || native::recovery_read(
-                                            *field::<*mut u8>(*m.current, l.full_name),
+                                            *field::<*mut u8>(*m.current, lifecycle::B_FFNAME),
                                             line,
                                             old - 1,
                                             line_count,
@@ -445,7 +445,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             while (*lines(*m.current, m)).count > line && (*lines(*m.current, m)).flags & 1 == 0 {
                 reovim_ml_delete_current((*lines(*m.current, m)).count, 0, m);
             }
-            *field::<i32>(*m.current, l.flags) |= 1i32;
+            *field::<i32>(*m.current, lifecycle::B_FLAGS) |= 1i32;
             native::check_cursor(*(*l.window).current_win);
             let got_int = *(&raw const crate::startup::globals_retired::got_int).cast::<bool>();
             *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() =
@@ -462,7 +462,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             } else {
                 native::recovery_kind(1);
                 native::recovery_message(
-                    if *field::<i32>(*m.current, l.changed) != 0 {
+                    if *field::<i32>(*m.current, lifecycle::B_CHANGED) != 0 {
                         17
                     } else {
                         18
