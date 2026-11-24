@@ -1042,37 +1042,3 @@ export!(reovim_rpc_channel_rpc_free_all_mem,free_all,()->());
 export!(reovim_rpc_channel_log_request,log_request,(dir:*const u8,channel_id:u64,request:u32,name:*const u8)->());
 export!(reovim_rpc_channel_log_response,log_response,(dir:*const u8,channel_id:u64,kind:*const u8,request:u32)->());
 export!(reovim_rpc_channel_log_notify,log_notify,(dir:*const u8,channel_id:u64,name:*const u8)->());
-
-crate::foundations::layout!(
-    reovim_rpc_channel_layout,
-    Frame {
-        request,
-        returned,
-        errored,
-        result,
-        memory
-    },
-    Frames {
-        size,
-        capacity,
-        items
-    },
-    State {
-        closed,
-        unpacker,
-        ui,
-        next_request,
-        frames,
-        info,
-        client
-    },
-    Request {
-        kind,
-        channel,
-        handler,
-        args,
-        request,
-        arena
-    },
-    Host { wstream, main_loop }
-);

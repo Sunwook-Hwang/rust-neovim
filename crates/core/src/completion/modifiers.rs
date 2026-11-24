@@ -192,23 +192,6 @@ pub unsafe extern "C" fn reovim_uc_mods(
         length
     }
 }
-crate::foundations::layout!(
-    reovim_modifiers_layout,
-    CommandModifiers {
-        flags,
-        split,
-        tab,
-        verbose
-    }
-);
-crate::foundations::layout!(
-    reovim_modifier_host_layout,
-    ModifierHost {
-        window_owner,
-        flags,
-        splits
-    }
-);
 
 impl ModifierHost {
     #[inline]

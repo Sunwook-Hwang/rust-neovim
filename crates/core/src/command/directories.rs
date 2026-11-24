@@ -241,25 +241,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg, host: *const Directo
         }
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_directories_host_layout,
-    DirectoryHost {
-        range,
-        offsets,
-        ids,
-        name,
-        capacity,
-        previous,
-        global,
-        reason,
-        home,
-        verbose,
-        key_typed,
-        cpoptions,
-        no_symlinks,
-        backslash,
-        chdir,
-        shorten
-    }
-);

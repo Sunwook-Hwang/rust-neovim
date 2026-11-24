@@ -443,17 +443,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
         }
     }
 }
-
-crate::foundations::layout!(
-    reovim_command_restart_host_layout,
-    RestartHost {
-        ui,
-        offsets,
-        ids,
-        windows,
-        free_object,
-        string,
-        server_stop,
-        server_start
-    }
-);

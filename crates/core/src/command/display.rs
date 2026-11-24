@@ -199,31 +199,3 @@ pub unsafe extern "C" fn reovim_not_exiting(saved: bool, host: *const DisplayHos
         crate::value::expression::evaluator::direct::set_vim_var_string(id(h, 5), ptr::null(), -1);
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_display_host_layout,
-    DisplayHost {
-        range,
-        offsets,
-        ids,
-        state,
-        insert_mode,
-        command_mode,
-        restart,
-        stop_insert,
-        visual,
-        preview,
-        disabled,
-        lazy,
-        must_redraw,
-        redraw_command,
-        need_title,
-        message_output,
-        message_column,
-        wait_return,
-        exiting,
-        append,
-        title,
-        check_cursor
-    }
-);

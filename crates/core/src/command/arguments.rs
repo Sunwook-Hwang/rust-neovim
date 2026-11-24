@@ -405,13 +405,3 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void, host: *const Argum
         1
     }
 }
-crate::foundations::layout!(
-    reovim_ex_argument_host_layout,
-    ArgumentHost {
-        offsets,
-        ids,
-        allocation,
-        dollar,
-        byte_lengths
-    }
-);

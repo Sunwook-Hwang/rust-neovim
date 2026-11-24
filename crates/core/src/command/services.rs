@@ -163,25 +163,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg, host: *const 
     }
 }
 
-crate::foundations::layout!(
-    reovim_ex_services_host_layout,
-    ServiceHost {
-        files,
-        depth,
-        maximum_depth,
-        start,
-        end,
-        command,
-        command_flags,
-        goto_byte,
-        redo,
-        float_remove,
-        popup,
-        error_buffer,
-        error_capacity
-    }
-);
-
 pub(crate) unsafe fn do_cmdline_cmd(command: *const u8) -> i32 {
     unsafe { reovim_do_cmdline_cmd(command, crate::host_tables::ex_service()) }
 }

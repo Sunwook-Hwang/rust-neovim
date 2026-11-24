@@ -200,23 +200,3 @@ pub(crate) unsafe fn reovim_free_menu(link: *mut *mut Menu) {
         ((*allocation).free)(menu.cast());
     }
 }
-crate::foundations::layout!(
-    reovim_menu_layout,
-    Menu {
-        modes,
-        enabled,
-        name,
-        displayed,
-        english,
-        english_displayed,
-        mnemonic,
-        accelerator,
-        priority,
-        strings,
-        noremap,
-        silent,
-        children,
-        parent,
-        next
-    }
-);

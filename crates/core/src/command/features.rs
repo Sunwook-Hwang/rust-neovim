@@ -328,19 +328,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg, host: *const 
         );
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_features_host_layout,
-    FeatureHost {
-        settings,
-        navigation,
-        ids,
-        secure,
-        split_tab,
-        postponed,
-        postponed_flags,
-        postponed_tab,
-        autocmd,
-        find
-    }
-);

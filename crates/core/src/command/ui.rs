@@ -305,30 +305,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
         }
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_ui_uicommandhost_layout,
-    UiCommandHost {
-        range,
-        navigation,
-        buffers,
-        filename,
-        offsets,
-        ids,
-        current_ui,
-        exiting,
-        modifiers,
-        modifier_tab,
-        modifier_split,
-        runtimepath,
-        last_tab,
-        interrupted,
-        scroll,
-        message_col,
-        windows,
-        active,
-        detach,
-        kind,
-        home_replace
-    }
-);

@@ -56,27 +56,3 @@ unsafe extern "C" {
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_proc_host }
 }
-crate::foundations::layout!(
-    reovim_event_proc_layout,
-    Host {
-        read,
-        tearing_down,
-        exit_delay,
-        got_int,
-        exiting,
-        main_loop,
-        ui_channel,
-        ui_status,
-        pty_spawn,
-        pty_close,
-        pty_close_master,
-        pty_flush,
-        pty_teardown,
-        tree_kill,
-        coverage,
-        log,
-        os_exit,
-        preserve_exit,
-        windows
-    }
-);

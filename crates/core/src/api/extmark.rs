@@ -1839,63 +1839,6 @@ pub unsafe extern "C" fn reovim_api_virt_text_to_array_native(
     unsafe { virtual_to_array(vt, hl_name, arena) }
 }
 
-crate::foundations::layout!(
-    reovim_api_extmark_layout,
-    GetOne {
-        present,
-        details,
-        hl_name
-    },
-    GetMany {
-        present,
-        limit,
-        details,
-        hl_name,
-        overlap,
-        filter
-    },
-    NamespaceOptions { present, wins },
-    SetOptions {
-        present,
-        id,
-        end_line,
-        end_row,
-        end_col,
-        hl_group,
-        virt_text,
-        virt_text_pos,
-        virt_text_win_col,
-        virt_text_hide,
-        virt_text_repeat_linebreak,
-        hl_eol,
-        hl_mode,
-        invalidate,
-        ephemeral,
-        priority,
-        right_gravity,
-        end_right_gravity,
-        virt_lines,
-        virt_lines_above,
-        virt_lines_leftcol,
-        virt_lines_overflow,
-        strict,
-        sign_text,
-        sign_hl_group,
-        number_hl_group,
-        line_hl_group,
-        cursorline_hl_group,
-        conceal,
-        conceal_lines,
-        spell,
-        ui_watched,
-        undo_restore,
-        url,
-        scoped,
-        _subpriority
-    },
-    ProviderOptions { present, refs }
-);
-
 // Retired `api/extmark.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// `reovim_api_extmark_host` from the retired `api/extmark.c`; every scalar is the

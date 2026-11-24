@@ -385,15 +385,3 @@ pub unsafe extern "C-unwind" fn reovim_do_intthrow(
         true
     }
 }
-crate::foundations::layout!(
-    reovim_ex_exception_layout,
-    Exception {
-        kind,
-        value,
-        messages,
-        throw_name,
-        throw_line,
-        stacktrace,
-        caught
-    }
-);

@@ -360,27 +360,6 @@ export!(entry "server_owns_pipe_address", entry_server_owns_pipe_address, reovim
 export!(entry "server_start", entry_server_start, reovim_server_start, start, (endpoint: *const u8) -> i32);
 export!(entry "server_stop", entry_server_stop, reovim_server_stop, stop, (endpoint: *const u8, keep: bool) -> bool);
 export!(entry "server_address_list", entry_server_address_list, reovim_server_address_list, list, (size: *mut usize) -> *mut *mut u8);
-crate::foundations::layout!(
-    reovim_server_layout,
-    Host {
-        allocation,
-        array,
-        socket,
-        watchers,
-        count,
-        watcher_size,
-        address_size,
-        name,
-        test_log,
-        runtime_dir,
-        fix_name,
-        get_primary,
-        set_primary,
-        log,
-        init_error,
-        windows
-    }
-);
 
 pub(crate) unsafe fn server_init(endpoint: *const u8) -> bool {
     unsafe { reovim_server_init(endpoint, crate::host_tables::server()) }

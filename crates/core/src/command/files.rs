@@ -232,25 +232,3 @@ pub unsafe extern "C" fn reovim_set_pressedreturn(value: bool, host: *const File
         *(*host).pressed_return = value;
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_files_host_layout,
-    FileHost {
-        range,
-        operations,
-        settings,
-        offsets,
-        ids,
-        shada,
-        recovery,
-        autowrite,
-        exmode,
-        cpoptions,
-        alternate_read,
-        pressed_return,
-        recover,
-        bang,
-        check_name,
-        line
-    }
-);

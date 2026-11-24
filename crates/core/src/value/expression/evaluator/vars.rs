@@ -298,15 +298,6 @@ variable!(reovim_vars_reset_options,(h)->(),{
         reovim_set_vim_var_string(h.evaluator, *h.reset_indices.add(index), ptr::null(), -1);
     }
 });
-crate::foundations::layout!(
-    reovim_vars_runtime_layout,
-    VimVar { name, item, flags },
-    VimItem { value, flags, key },
-    InitSeed { index, kind, value },
-    VarCompletion { done, item },
-    ScopeItem { value, flags, key },
-    ScriptVars { item, dict }
-);
 
 unsafe fn list_scope_vars(h: &VarRuntimeHost, scope: usize, first: *mut i32) {
     unsafe {

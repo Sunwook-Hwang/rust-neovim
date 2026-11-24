@@ -87,11 +87,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(
         ((*registry.allocation).free)(completion_argument.cast());
     }
 }
-crate::foundations::layout!(
-    reovim_definition_host_layout,
-    DefinitionHost {
-        registry,
-        list,
-        error
-    }
-);

@@ -518,33 +518,6 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         result
     }
 }
-crate::foundations::layout!(
-    reovim_commandline_host_layout,
-    CommandlineHost {
-        execution,
-        cleanup,
-        source_getter,
-        loop_getter,
-        recursive,
-        interrupted,
-        did_endif,
-        redraw_disabled,
-        no_wait,
-        need_wait,
-        did_any,
-        debug_tick,
-        debug_level,
-        repeat,
-        last,
-        new_last,
-        func_level,
-        func_name,
-        func_breakpoint,
-        find_breakpoint,
-        breakpoint,
-        wait_return
-    }
-);
 
 pub(crate) unsafe fn do_cmdline(
     cmdline: *mut u8,

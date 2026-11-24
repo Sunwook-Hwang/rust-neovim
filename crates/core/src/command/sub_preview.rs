@@ -221,19 +221,3 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
         if preview { 2 } else { 1 }
     }
 }
-
-crate::foundations::layout!(
-    reovim_sub_result_layout,
-    SubResult {
-        start,
-        end,
-        pre_match
-    }
-);
-crate::foundations::layout!(
-    reovim_preview_lines_layout,
-    PreviewLines {
-        results,
-        lines_needed
-    }
-);

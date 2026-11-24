@@ -179,17 +179,3 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(
         0
     }
 }
-crate::foundations::layout!(
-    reovim_execution_host_layout,
-    ExecutionHost {
-        registry,
-        expansion,
-        offsets,
-        modifiers,
-        modifier_offsets,
-        special,
-        command_flags,
-        lua,
-        execute
-    }
-);

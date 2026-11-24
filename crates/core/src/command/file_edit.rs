@@ -609,30 +609,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
     }
 }
 
-crate::foundations::layout!(
-    reovim_file_edit_host_layout,
-    FileEditHost {
-        editing,
-        write,
-        commandline,
-        offsets,
-        ids,
-        insensitive,
-        scrolloff,
-        startofline,
-        undo_reload,
-        keep_help,
-        swap_action,
-        skip_redraw,
-        message_scrolled_ignore,
-        command_window_type,
-        command_window_buffer,
-        command_window,
-        command_window_old,
-        new_autocmd_buffer
-    }
-);
-
 pub(crate) unsafe fn do_ecmd(
     number: i32,
     full: *mut u8,

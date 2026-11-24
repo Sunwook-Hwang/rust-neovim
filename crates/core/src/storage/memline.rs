@@ -727,92 +727,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked(host: *const Host) {
         *h.lowest = 0;
     }
 }
-crate::foundations::layout!(
-    reovim_memline_layout,
-    Lines {
-        count,
-        file,
-        stack,
-        top,
-        capacity,
-        flags,
-        text_length,
-        number,
-        text,
-        byte_offset,
-        fileformat,
-        locked,
-        low,
-        high,
-        added,
-        chunks,
-        chunk_capacity,
-        chunk_count
-    }
-);
-crate::foundations::layout!(
-    reovim_memline_stack_layout,
-    Stack {
-        number,
-        low,
-        high,
-        index
-    }
-);
-crate::foundations::layout!(
-    reovim_memline_entry_layout,
-    Entry {
-        number,
-        count,
-        old_line,
-        pages
-    }
-);
-crate::foundations::layout!(
-    reovim_memline_data_layout,
-    DataBlock {
-        id,
-        free,
-        start,
-        end,
-        count,
-        indices
-    }
-);
-crate::foundations::layout!(
-    reovim_memline_pointer_layout,
-    PointerBlock {
-        id,
-        count,
-        maximum,
-        entries
-    }
-);
-crate::foundations::layout!(
-    reovim_memline_host_layout,
-    Host {
-        memfile,
-        allocation,
-        current,
-        lines_offset,
-        previous_lines,
-        deleted_bytes,
-        deleted_bytes2,
-        inhibit,
-        recursive,
-        questions,
-        flushing,
-        lowest,
-        last_buffer,
-        last_line,
-        last_chunk_line,
-        last_chunk,
-        file_format,
-        allocate_lines,
-        error,
-        open_buffer
-    }
-);
 #[repr(C)]
 pub struct ZeroBlock {
     pub id: [u8; 2],
@@ -946,24 +860,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
 ) -> i32 {
     unsafe { reovim_ml_replace(*(*host).current, n, text, len, copy, false, host) }
 }
-crate::foundations::layout!(
-    reovim_memline_zero_layout,
-    ZeroBlock {
-        id,
-        version,
-        page_size,
-        mtime,
-        inode,
-        pid,
-        user,
-        hostname,
-        filename,
-        magic_long,
-        magic_int,
-        magic_short,
-        magic_char
-    }
-);
 /// # Safety
 /// Buffer tree/cache ownership and append flags obey Native; input text survives block allocation/flush.
 pub unsafe extern "C-unwind" fn reovim_ml_append_impl(

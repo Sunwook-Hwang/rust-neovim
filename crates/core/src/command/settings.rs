@@ -296,30 +296,6 @@ pub unsafe extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg, _host: *const Se
     }
 }
 
-crate::foundations::layout!(
-    reovim_ex_settings_host_layout,
-    SettingHost {
-        range,
-        options,
-        did_filetype_offset,
-        detect,
-        plugin,
-        indent,
-        files,
-        runtime_flags,
-        source,
-        autocmd,
-        errors_off,
-        kind,
-        message,
-        load_colors,
-        highlight,
-        no_search,
-        search_highlight,
-        ids
-    }
-);
-
 pub(crate) unsafe fn filetype_maybe_enable() {
     unsafe { reovim_filetype_maybe_enable(crate::host_tables::ex_setting()) }
 }

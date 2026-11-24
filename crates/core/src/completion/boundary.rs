@@ -119,27 +119,6 @@ boundary!(reovim_cmdline_compl_use_pum,(need_menu:bool)->bool,s,h,{(need_menu&&*
 boundary!(reovim_get_mapclear_arg,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s,h);if index==0 {c"<buffer>".as_ptr().cast_mut().cast()} else {ptr::null_mut()}});
 boundary!(reovim_get_messages_arg,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s,h);if index==0 {c"clear".as_ptr().cast_mut().cast()} else {ptr::null_mut()}});
 boundary!(reovim_get_retab_arg,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s,h);if index==0 {c"-indentonly".as_ptr().cast_mut().cast()} else {ptr::null_mut()}});
-crate::foundations::layout!(
-    reovim_command_boundary_layout,
-    BoundaryHost {
-        base,
-        line,
-        prompt_sequence,
-        preview_buffer,
-        preview_namespace,
-        lock_error,
-        window_lock_error,
-        was_drawn,
-        hide,
-        block_hide,
-        free_array,
-        apply_event,
-        popup_ui,
-        command_window,
-        wildmenu_popup,
-        expansion_size
-    }
-);
 
 pub(crate) unsafe fn cmdline_init() {
     unsafe { reovim_cmdline_init(crate::host_tables::command_boundary()) }

@@ -638,31 +638,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg, host: *const 
         reovim_xfree(name.cast(), alloc);
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_editing_host_layout,
-    EditingHost {
-        normal,
-        display,
-        offsets,
-        ids,
-        exmode,
-        pressed_return,
-        no_reprint,
-        message_row,
-        command_row,
-        lines_left,
-        ex_getter,
-        error_text,
-        write,
-        can_set_buffer,
-        global_busy,
-        pending_exmode,
-        readonly,
-        leave_cmdline,
-        enter_cleanup,
-        leave_cleanup,
-        check_argument,
-        split
-    }
-);

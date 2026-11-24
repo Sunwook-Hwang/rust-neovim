@@ -126,30 +126,3 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
         reovim_xstrdup((*p).line, h.allocation)
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_loop_cookie_layout,
-    Cookie {
-        lines,
-        current,
-        repeating,
-        getter,
-        cookie
-    }
-);
-
-crate::foundations::layout!(reovim_ex_stored_line_layout, StoredLine { line, number });
-
-crate::foundations::layout!(
-    reovim_ex_lines_host_layout,
-    LineHost {
-        array,
-        allocation,
-        command,
-        stack,
-        stack_entry_size,
-        stack_line_offset,
-        key_typed,
-        loop_getter
-    }
-);

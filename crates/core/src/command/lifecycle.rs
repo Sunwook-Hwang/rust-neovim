@@ -249,24 +249,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg, host: *const Life
         reovim_cmd_sleep(len, (*e).forceit != 0, host);
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_quit_host_layout,
-    LifecycleHost {
-        range,
-        navigation,
-        buffers,
-        offsets,
-        ids,
-        had_last,
-        quit_more,
-        mapping_lock,
-        interrupted,
-        cursor_valid,
-        cursor,
-        peek,
-        loop_,
-        events,
-        empty
-    }
-);

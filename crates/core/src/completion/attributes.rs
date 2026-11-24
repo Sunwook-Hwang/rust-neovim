@@ -252,25 +252,3 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
         1
     }
 }
-crate::foundations::layout!(
-    reovim_address_name_layout,
-    AddressName {
-        kind,
-        name,
-        short_name
-    }
-);
-crate::foundations::layout!(
-    reovim_attribute_host_layout,
-    AttributeHost {
-        user,
-        text,
-        addresses,
-        address_count,
-        masks,
-        buffer_flag,
-        contexts,
-        compare,
-        error
-    }
-);

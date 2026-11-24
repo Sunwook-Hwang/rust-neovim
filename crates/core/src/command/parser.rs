@@ -609,14 +609,6 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
     }
 }
 
-crate::foundations::layout!(
-    reovim_ex_parse_info_layout,
-    ParseInfo {
-        modifiers,
-        file,
-        bar
-    }
-);
 unsafe fn current_address(e: *mut Exarg, domain: i32, h: &ParserHost) -> i32 {
     unsafe {
         let d = &*h.dispatch;
@@ -919,29 +911,6 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
         line
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_parser_host_layout,
-    ParserHost {
-        dispatch,
-        normal,
-        ids,
-        skip_flags,
-        skip_count,
-        pressed_return,
-        message_skip,
-        ex_getter,
-        mark_check,
-        mark_line_offset,
-        check_cursor,
-        mark_get,
-        mark_number_offset,
-        buffer_handle_offset,
-        skip_regexp,
-        search_length,
-        message
-    }
-);
 
 /// # Safety
 /// Command is NUL terminated; message callbacks follow Native display ordering.

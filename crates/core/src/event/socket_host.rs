@@ -70,16 +70,3 @@ unsafe extern "C" {
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_socket_host }
 }
-crate::foundations::layout!(
-    reovim_event_socket_layout,
-    Host {
-        base,
-        main_loop,
-        lookup,
-        get_port,
-        digits,
-        translate,
-        log,
-        alive_scratch
-    }
-);

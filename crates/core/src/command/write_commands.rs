@@ -353,20 +353,3 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
         result
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_write_writehost_layout,
-    WriteHost {
-        range,
-        buffers,
-        operations,
-        offsets,
-        ids,
-        secure,
-        sandbox,
-        new_buffer,
-        redraw_tabline,
-        mkdir,
-        other_file
-    }
-);

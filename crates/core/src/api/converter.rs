@@ -665,16 +665,6 @@ pub unsafe extern "C" fn entry_object_to_vim_take_luaref(
     unsafe { object_to_vim(&helpers::reovim_api_helpers_host, o, tv, take, err) }
 }
 
-crate::foundations::layout!(
-    reovim_api_converter_layout,
-    Encoded {
-        stack,
-        initial,
-        arena,
-        reuse
-    }
-);
-
 pub(crate) mod direct {
     use super::{Arena, Object, Value, reovim_api_vim_to_object};
 

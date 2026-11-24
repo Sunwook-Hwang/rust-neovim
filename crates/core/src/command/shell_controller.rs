@@ -618,24 +618,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(
         ((*p.navigation).command)(command.as_ptr());
     }
 }
-
-crate::foundations::layout!(
-    reovim_shell_controller_host_layout,
-    ShellControllerHost {
-        write,
-        printing,
-        substitution,
-        modifiers,
-        offsets,
-        ids,
-        bang_redo,
-        warning,
-        autocmd_busy,
-        message_silent,
-        message_row,
-        message_col,
-        did_timestamps,
-        need_timestamps,
-        temp_files
-    }
-);

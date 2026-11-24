@@ -367,46 +367,6 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         1
     }
 }
-crate::foundations::layout!(
-    reovim_registry_command_layout,
-    Command {
-        name,
-        flags,
-        replacement,
-        default,
-        completion,
-        address,
-        context,
-        completion_argument,
-        completion_reference,
-        preview_reference,
-        lua_reference
-    }
-);
-crate::foundations::layout!(
-    reovim_registry_host_layout,
-    RegistryHost {
-        window_control,
-        global,
-        current_buffer,
-        buffer_commands,
-        array,
-        allocation,
-        attributes,
-        context,
-        sourcing_line,
-        set_context,
-        lua_free,
-        no_reference,
-        buffer_flag,
-        user,
-        user_buffer,
-        command_size,
-        cpo,
-        termcodes,
-        error
-    }
-);
 
 impl RegistryHost {
     #[inline]

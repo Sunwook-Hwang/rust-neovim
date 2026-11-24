@@ -75,14 +75,3 @@ pub unsafe extern "C" fn reovim_api_dispatch_native(
         )
     }
 }
-crate::foundations::layout!(
-    reovim_api_dispatch_layout,
-    Host {
-        helpers,
-        methods,
-        method_count,
-        positions,
-        ranges,
-        lengths
-    }
-);

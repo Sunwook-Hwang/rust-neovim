@@ -759,63 +759,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
         true
     }
 }
-crate::foundations::layout!(
-    reovim_memfile_block_layout,
-    Block {
-        number,
-        data,
-        pages,
-        flags
-    }
-);
-crate::foundations::layout!(
-    reovim_memfile_layout,
-    MemFile {
-        name,
-        fullname,
-        fd,
-        open_flags,
-        reopen,
-        free,
-        blocks,
-        translations,
-        maximum,
-        minimum,
-        negative,
-        infile,
-        page_size,
-        dirty
-    }
-);
-crate::foundations::layout!(
-    reovim_memfile_host_layout,
-    Host {
-        arrays,
-        allocation,
-        interrupt,
-        write_error,
-        recursive,
-        first_buffer,
-        buffer_next,
-        buffer_memfile,
-        flags,
-        block_size,
-        seek,
-        read,
-        write,
-        close,
-        open,
-        cloexec,
-        link_exists,
-        full_name,
-        error,
-        char_available,
-        breakcheck,
-        fsync,
-        get_line,
-        open_swap
-    }
-);
 
 // The retired memfile.c: its host table and C entry points now live here.
 // `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.

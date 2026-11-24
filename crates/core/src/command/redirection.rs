@@ -202,15 +202,3 @@ pub unsafe extern "C" fn reovim_cmd_dialog_message(
         );
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_redirection_host_layout,
-    RedirectionHost {
-        range,
-        file,
-        register,
-        variable,
-        off,
-        unix
-    }
-);

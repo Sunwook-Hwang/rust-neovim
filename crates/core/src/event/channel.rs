@@ -1643,27 +1643,3 @@ pub unsafe extern "C" fn reovim_channel_from_stdio_native(
 ) -> u64 {
     unsafe { from_stdio(rpc_mode, ptr::addr_of!(out), error, native_host()) }
 }
-
-crate::foundations::layout!(
-    reovim_channel_layout,
-    TerminalOptions {
-        data,
-        width,
-        height,
-        pause,
-        write,
-        resize,
-        resume,
-        close,
-        force_crlf
-    },
-    Reader {
-        callback,
-        dict,
-        buffer,
-        eof,
-        buffered,
-        forward_error,
-        kind
-    }
-);

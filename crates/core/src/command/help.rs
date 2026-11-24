@@ -941,31 +941,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg, host: *const H
         }
     }
 }
-
-crate::foundations::layout!(
-    reovim_ex_help_helphost_layout,
-    HelpHost {
-        range,
-        navigation,
-        services,
-        array,
-        offsets,
-        ids,
-        io,
-        io_size,
-        name,
-        path_size,
-        language,
-        runtime,
-        helpfile,
-        key_typed,
-        restart,
-        modifier_tab,
-        modifier_split,
-        modifier_flags,
-        split_below,
-        columns,
-        height,
-        interrupted
-    }
-);

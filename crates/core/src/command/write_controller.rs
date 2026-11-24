@@ -495,20 +495,3 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(
 unsafe fn matches_command(command: i32, h: &WriteControllerHost, indices: &[usize]) -> bool {
     unsafe { indices.iter().any(|i| command == id(h, *i)) }
 }
-
-crate::foundations::layout!(
-    reovim_write_controller_host_layout,
-    WriteControllerHost {
-        write,
-        normal,
-        display,
-        offsets,
-        ids,
-        unix,
-        write_any,
-        cpoptions,
-        directory,
-        error_silent,
-        path_size
-    }
-);

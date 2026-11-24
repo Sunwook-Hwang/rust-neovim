@@ -44,20 +44,3 @@ unsafe extern "C" {
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_stream_host }
 }
-crate::foundations::layout!(
-    reovim_event_stream_layout,
-    Host {
-        runtime,
-        uv,
-        fd,
-        before_close_cb,
-        internal_close_cb,
-        internal_data,
-        closed,
-        tty_init,
-        tty_restore,
-        log_closing,
-        log_unwritten,
-        windows
-    }
-);

@@ -228,31 +228,6 @@ pub unsafe extern "C" fn reovim_buffer_reset_title(host: *const Host) {
 pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write(host: *const Host) {
     unsafe { reovim_buffer_no_write(*(*(*host).window).current_buf, true, host) }
 }
-crate::foundations::layout!(
-    reovim_storage_buffer_host_layout,
-    Host {
-        window,
-        memline,
-        allocation,
-        top_number,
-        free_count,
-        changedtick,
-        channel,
-        force
-    }
-);
-crate::foundations::layout!(
-    reovim_storage_buffer_reference_layout,
-    Reference {
-        buffer,
-        number,
-        free_count
-    }
-);
-crate::foundations::layout!(
-    reovim_storage_buffer_changedtick_layout,
-    Changedtick { value, flags, key }
-);
 
 pub(crate) unsafe fn bt_quickfix(b: *mut c_void) -> bool {
     unsafe { reovim_buffer_type(b, 2, crate::host_tables::storage_buffer()) }

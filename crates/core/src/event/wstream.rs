@@ -222,18 +222,3 @@ export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_w
 export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
 export!(entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
 export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
-crate::foundations::layout!(
-    reovim_event_wstream_layout,
-    Host {
-        stream,
-        write,
-        file_write
-    },
-    Buffer {
-        size,
-        refcount,
-        data,
-        callback
-    },
-    FileResult { error, result }
-);

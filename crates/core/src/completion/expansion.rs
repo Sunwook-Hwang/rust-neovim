@@ -388,30 +388,3 @@ pub unsafe extern "C" fn reovim_uc_check_code(
         position
     }
 }
-crate::foundations::layout!(
-    reovim_expansion_host_layout,
-    ExpansionHost {
-        user,
-        attributes,
-        modifiers,
-        breaks,
-        arabic
-    }
-);
-crate::foundations::layout!(
-    reovim_expansion_state_layout,
-    ExpansionState {
-        argument,
-        arguments,
-        lengths,
-        count,
-        line1,
-        line2,
-        default,
-        address_count,
-        register,
-        force,
-        single_argument,
-        modifiers
-    }
-);

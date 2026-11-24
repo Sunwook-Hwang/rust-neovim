@@ -432,16 +432,3 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         e.nextcmd
     }
 }
-crate::foundations::layout!(
-    reovim_command_execution_host_layout,
-    ExecutionHost {
-        parser,
-        ids,
-        nesting,
-        syntax_error,
-        exiting,
-        terminal_offset,
-        autocmd_getter,
-        breakpoint
-    }
-);

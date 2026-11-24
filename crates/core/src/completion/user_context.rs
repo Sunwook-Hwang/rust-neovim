@@ -234,23 +234,3 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
         ptr::null()
     }
 }
-crate::foundations::layout!(
-    reovim_user_context_host_layout,
-    ContextHost {
-        registry,
-        command,
-        command_index,
-        flags,
-        user_index,
-        address,
-        expand_context,
-        pattern,
-        lua_reference,
-        argument,
-        script_context,
-        contexts,
-        file_flag,
-        menu,
-        cluster_length
-    }
-);

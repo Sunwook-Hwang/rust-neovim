@@ -36,15 +36,3 @@ unsafe extern "C" {
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_rstream_host }
 }
-crate::foundations::layout!(
-    reovim_event_rstream_layout,
-    Host {
-        stream,
-        did_eof,
-        read_pos,
-        num_bytes,
-        fill_buf,
-        file_read,
-        log_error
-    }
-);

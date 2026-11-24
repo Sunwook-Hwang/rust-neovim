@@ -48,19 +48,3 @@ unsafe extern "C" {
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_libuv_proc_host }
 }
-crate::foundations::layout!(
-    reovim_event_libuv_proc_layout,
-    Host {
-        proc,
-        forward_stdin,
-        object_size,
-        proc_cwd,
-        proc_exepath,
-        proc_env,
-        pipe,
-        close_fd,
-        to_env,
-        is_cmd,
-        log_failure
-    }
-);

@@ -621,36 +621,6 @@ function!(get_current_funccal_dict,reovim_user_get_current_funccal_dict,(h,table
     unsafe {let fc=*h.current;if !fc.is_null() && table==ptr::addr_of_mut!((*fc).locals.table) {ptr::addr_of_mut!((*fc).locals)}else{ptr::null_mut()}}
 });
 
-crate::foundations::layout!(
-    reovim_user_function_layout,
-    Function {
-        varargs, flags, calls, cleared, args, defaults, lines, profiling,
-        profile_initialized, lua_ref, time_count, time_total, time_self,
-        time_children, line_count, line_total, line_self, line_start,
-        line_children, line_wait, line_index, line_executed, script,
-        refs, scoped, expanded_name, name_len, name
-    },
-    Call {
-        function, line, returned, fixed, locals, local_scope, args,
-        arg_scope, varargs, arg_items, result, breakpoint, debug_tick,
-        level, defer, profile_child, caller, refs, copy_id, functions
-    },
-    FixedItem<21> { value, flags, key },
-    FixedItem<1> { value, flags, key },
-    SavedCall { top, next },
-    Deferred { name, args, count },
-    FunctionDict { dict, new_key, item },
-    ExCommand { arg, args, arg_lengths, argc, next, command, command_line, command_line_free, index, argument_flags, skip, force, address_count, firstline, lastline, address_type, flags, edit_command, edit_line, append, filter, amount, register, force_binary, read_edit, mkdir, file_format, encoding, bad_char, user_index, error, getline, cookie, stack },
-    ConditionalStack { flags, pending, values, for_info, line, index, loop_level, try_level, silent_list, loop_flags },
-    parser::ScriptContext { id, sequence, line },
-    BufferBlock { next, length, bytes },
-    BufferHeader { first, current, index, space, new_block },
-    SavedRedo { current, previous },
-    CompletionCursor { done, changed, item },
-    DefinitionHost { command_ui, block_leave, command_row, message_row, number, path_compare, lua_context },
-    ExceptionState { exception, thrown, rethrow, try_level, did_emsg }
-);
-
 function!(make_partial,reovim_user_make_partial,(h,selfdict:*mut Dict,result:*mut Value)->(),{
     unsafe {
         let mut fp=ptr::null_mut();

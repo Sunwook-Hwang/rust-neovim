@@ -104,27 +104,6 @@ export!(reovim_has_loop_cmd,(text:*const u8)->bool,h,{
     }
     (*text==b'w' && *text.add(1)==b'h') || (*text==b'f' && *text.add(1)==b'o' && *text.add(2)==b'r')
 });
-crate::foundations::layout!(
-    reovim_ex_exception_state_layout,
-    ExceptionState {
-        current,
-        thrown,
-        rethrow,
-        try_level,
-        errors
-    }
-);
-crate::foundations::layout!(
-    reovim_ex_message_layout,
-    Message {
-        next,
-        message,
-        throw_message,
-        source,
-        source_line,
-        multiline
-    }
-);
 
 const MODIFIERS: &[(&[u8], usize, bool)] = &[
     (b"aboveleft", 3, false),

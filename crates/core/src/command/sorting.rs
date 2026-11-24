@@ -666,9 +666,3 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
         }
     }
 }
-
-crate::foundations::layout!(reovim_sort_line_key_layout, LineKey { start, end });
-
-crate::foundations::layout!(reovim_sort_number_key_layout, NumberKey { value, present });
-
-crate::foundations::layout!(reovim_sort_record_layout, SortRecord { line, key });

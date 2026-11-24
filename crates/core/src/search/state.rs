@@ -80,34 +80,3 @@ export!(reovim_search_set_substitute,(pat:Pattern)->(),_h,s,{
 });
 export!(reovim_search_set_last_used,(substitute:bool)->(),_h,s,{*s.last_index=i32::from(substitute);});
 export!(reovim_search_used_last,()->bool,_h,s,{*s.last_index==0});
-crate::foundations::layout!(
-    reovim_search_state_layout,
-    StateHost {
-        search,
-        saved_endcol,
-        saved_lines,
-        set_forward,
-        line_capacity
-    }
-);
-crate::foundations::layout!(
-    reovim_search_pattern_layout,
-    Pattern {
-        pattern,
-        len,
-        magic,
-        no_scs,
-        timestamp,
-        offset,
-        additional
-    }
-);
-crate::foundations::layout!(
-    reovim_search_offset_layout,
-    super::Offset {
-        dir,
-        line,
-        end,
-        amount
-    }
-);

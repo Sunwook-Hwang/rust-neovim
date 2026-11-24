@@ -478,24 +478,6 @@ export!(reovim_fold_method_expr,(window:*mut c_void)->bool,h,{method(h,window,1,
 export!(reovim_fold_method_marker,(window:*mut c_void)->bool,h,{method(h,window,2,b'r')});
 export!(reovim_fold_method_syntax,(window:*mut c_void)->bool,h,{method(h,window,0,b's')});
 export!(reovim_fold_method_diff,(window:*mut c_void)->bool,h,{method(h,window,0,b'd')});
-crate::foundations::layout!(
-    reovim_fold_layout,
-    Fold {
-        top,
-        len,
-        nested,
-        flags,
-        small
-    },
-    Host {
-        arrays,
-        changed,
-        state,
-        invalid,
-        method,
-        enabled
-    }
-);
 
 /// Native services surrounding the Rust fold state machine.
 #[repr(C)]
@@ -672,25 +654,6 @@ control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,h,{check_up
 control_export!(reovim_fold_check_close,()->(),h,{if **h.foldclose!=0{let window=*h.current;check_update(h,window);if close_recursive(field(window,W_FOLDS),*field(window,h.cursor_line),*field::<i64>(window,h.foldlevel) as i32){(h.changed_window)(window);}}});
 control_export!(reovim_fold_level,(line:i32)->i32,h,{let window=*h.current;if *h.invalid_top==0{check_update(h,window);}else if line==*h.previous_line&&*h.previous_level>=0{return *h.previous_level;}else if line>=*h.invalid_top&&line<=*h.invalid_bottom{return -1;}
 if reovim_fold_any(window,h.tree)==0{0}else{level(&*h.tree,window,line)}});
-crate::foundations::layout!(
-    reovim_fold_control_layout,
-    ControlHost {
-        tree,
-        current,
-        foldclose,
-        invalid_top,
-        invalid_bottom,
-        previous_line,
-        previous_level,
-        foldlevel,
-        minimum,
-        cursor_line,
-        update,
-        changed_window,
-        screen_lines,
-        nofold_error
-    }
-);
 
 use crate::value::mbyte::Position;
 #[repr(C)]
@@ -953,31 +916,6 @@ query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recurs
     if done==0 { ((*h.control).nofold_error)(); }
     if visual { (h.redraw)(UPD_INVERTED); }
 });
-
-crate::foundations::layout!(
-    reovim_fold_query_layout,
-    WindowLine {
-        line,
-        size,
-        valid,
-        folded,
-        fold_end,
-        last_line
-    },
-    FoldInfo {
-        line,
-        level,
-        low_level,
-        lines
-    },
-    Position { line, col, extra },
-    QueryHost {
-        control,
-        first_window,
-        diff_line,
-        redraw
-    }
-);
 
 #[repr(C)]
 pub struct MutationHost {
@@ -1457,26 +1395,6 @@ mutation_export!(reovim_fold_update,(window:*mut c_void,top:i32,bottom:i32)->(),
 mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),h,{*field::<bool>(window,W_FOLDINVALID)=true;(h.redraw_window)(window,h.not_valid);});
 mutation_export!(reovim_fold_update_after_insert,()->(),h,{let query=&*h.query;let control=&*query.control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,0,b's')||method(tree,window,1,b'x'){return;}reovim_fold_update_all(*control.current,h as *const MutationHost);reovim_fold_open_cursor(h.query);});
 mutation_export!(reovim_fold_manual_allowed,(create:bool)->i32,h,{let control=&*(*h.query).control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,2,b'r'){1}else{self::retired::reovim_fold_native_manual_error(create);0}});
-crate::foundations::layout!(
-    reovim_fold_mutation_layout,
-    MutationHost {
-        query,
-        disabled,
-        diff_redraw,
-        interrupted,
-        create_markers,
-        parse_markers,
-        delete_markers,
-        update_engine,
-        redraw_window,
-        redraw_buffer,
-        cursor_column,
-        changed_lines,
-        mark_cursor,
-        not_valid,
-        forward
-    }
-);
 
 #[repr(C)]
 pub struct FoldLine {
@@ -1753,20 +1671,6 @@ macro_rules! marker_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$host
  pub(super) unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 marker_export!(reovim_fold_marker_level,(info:*mut FoldLine)->(),h,{marker_level(info)});
-crate::foundations::layout!(
-    reovim_fold_marker_layout,
-    FoldLine {
-        window,
-        line,
-        offset,
-        saved_line,
-        level,
-        next_level,
-        start,
-        end,
-        previous_end
-    }
-);
 
 pub mod engine;
 

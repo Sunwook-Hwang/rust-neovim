@@ -255,20 +255,3 @@ pub unsafe extern "C-unwind" fn reovim_do_throw(
         *p.thrown = true;
     }
 }
-crate::foundations::layout!(reovim_ex_cleanup_layout, Cleanup { pending, exception });
-crate::foundations::layout!(reovim_ex_silent_layout, SilentState { saved, next });
-crate::foundations::layout!(
-    reovim_ex_conditional_stack_layout,
-    ConditionalStack {
-        flags,
-        pending,
-        values,
-        for_info,
-        lines,
-        index,
-        loop_level,
-        try_level,
-        silent_states,
-        loop_flags
-    }
-);

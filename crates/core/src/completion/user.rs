@@ -209,15 +209,3 @@ pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(
         h.nothing
     }
 }
-crate::foundations::layout!(
-    reovim_user_command_layout,
-    UserHost {
-        windows,
-        completions,
-        completion_count,
-        lua,
-        custom_list,
-        custom,
-        nothing
-    }
-);
