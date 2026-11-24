@@ -71,7 +71,6 @@ use crate::ffi::{
 };
 unsafe extern "C" {
     static reovim_os_input_host: OsHost;
-    static mut t_colors: i32;
 }
 struct Env(*mut u8);
 impl Env {
@@ -232,7 +231,7 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
             family(b"conemu") || family(b"cygwin") || family(b"win32con") || family(b"interix"),
         );
         write(tui, h.bce, (*ent).bce);
-        t_colors = (*ent).max_colors;
+        *(&raw mut crate::startup::globals_retired::t_colors).cast::<i32>() = (*ent).max_colors;
         for id in [h.enter_ca_mode, h.keypad_xmit, h.clear_screen] {
             ti(tui, id);
         }

@@ -73,22 +73,19 @@ pub(super) struct Refresh {
 }
 use crate::ffi::vterm::vterm_set_size;
 unsafe extern "C" {
-    static mut first_tabpage: Terminal;
-    static mut curtab: Terminal;
-    static mut firstwin: Terminal;
-    static mut curwin: Terminal;
     fn coladvance(win: Terminal, col: i32) -> i32;
 }
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {
         let h = retired::refresh_host();
-        let mut tab = first_tabpage;
+        let mut tab = *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<Terminal>();
         while !tab.is_null() {
-            let mut win = if tab == curtab {
-                firstwin
-            } else {
-                read(tab, h.tp_first)
-            };
+            let mut win =
+                if tab == *(&raw mut crate::startup::globals_retired::curtab).cast::<Terminal>() {
+                    *(&raw mut crate::startup::globals_retired::firstwin).cast::<Terminal>()
+                } else {
+                    read(tab, h.tp_first)
+                };
             while !win.is_null() {
                 action(win);
                 win = read(win, h.win_next);
@@ -273,25 +270,48 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
         let term = current();
         let n: i32 = read(curbuf, h.buf_lines);
         write(
-            curwin,
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
             h.cursor,
             n.min(reovim_terminal_row_to_linenr(term, read(term, h.row))),
         );
-        let top = (n - read::<i32>(curwin, h.view_height) + 1).max(1);
-        if top != read::<i32>(curwin, h.topline) {
-            set_topline(curwin, top);
+        let top = (n - read::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            h.view_height,
+        ) + 1)
+            .max(1);
+        if top
+            != read::<i32>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                h.topline,
+            )
+        {
+            set_topline(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                top,
+            );
         }
         if reovim_terminal_suspended(term) && State & 0x80 != 0 {
-            write(curwin, h.cursor, [n, 0, 0]);
+            write(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                h.cursor,
+                [n, 0, 0],
+            );
         } else {
             let off = if State & 0x80 != 0 {
                 0
-            } else if read::<i32>(curwin, h.win_rl) != 0 {
+            } else if read::<i32>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                h.win_rl,
+            ) != 0
+            {
                 1
             } else {
                 -1
             };
-            coladvance(curwin, (read::<i32>(term, h.col) + off).max(0));
+            coladvance(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                (read::<i32>(term, h.col) + off).max(0),
+            );
         }
     }
 }
@@ -305,7 +325,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
         let n: i32 = read(buf, h.buf_lines);
         windows(|win| {
             if read::<Terminal>(win, h.win_buf) == buf {
-                if win == curwin && reovim_terminal_is_focused(term) {
+                if win == *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>()
+                    && reovim_terminal_is_focused(term)
+                {
                     reovim_terminal_check_cursor();
                 } else {
                     let line: i32 = read(win, h.cursor);

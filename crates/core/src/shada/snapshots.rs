@@ -48,8 +48,6 @@ pub(super) struct Pattern {
     pub(super) extra: Native,
 }
 unsafe extern "C" {
-    static mut firstbuf: Native;
-    static mut curwin: Native;
     static hash_removed: u8;
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
 }
@@ -121,7 +119,7 @@ pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
         .cast::<Native>();
         if created {
             *allocated.cast::<*mut u8>() = xstrdup(filename);
-            let mut buf = firstbuf;
+            let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(filename, path) == 0 {
@@ -189,7 +187,7 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
         let limit = reovim_get_shada_parameter(b'%' as i32);
         let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
         let mut count = 0;
-        let mut buf = firstbuf;
+        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
         while !buf.is_null() {
             if eligible(buf) && (limit < 0 || count < limit as usize) {
                 count += 1
@@ -199,7 +197,7 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
         let stamp = os_time();
         let items = xmalloc(count * size_of::<Buffer>()).cast::<Buffer>();
         let mut index = 0;
-        buf = firstbuf;
+        buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
         while index < count && !buf.is_null() {
             if eligible(buf) {
                 items.add(index).write(Buffer {
@@ -323,7 +321,7 @@ pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
 }
 pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, part: *mut u8) {
     unsafe {
-        let mut buf = firstbuf;
+        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
         while !buf.is_null() {
             let name = read::<*mut u8>(buf, retired::io().fullname);
             if !name.is_null() && reovim_shada_removable(name, part) {
@@ -343,12 +341,19 @@ pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, 
 pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *mut Set) -> usize {
     unsafe {
         setpcmark();
-        cleanup_jumplist(curwin, false);
+        cleanup_jumplist(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            false,
+        );
         let mut count = 0;
         let mut iter = ptr::null();
         loop {
             let mut mark = MaybeUninit::uninit();
-            iter = mark_jumplist_iter(iter, curwin, mark.as_mut_ptr());
+            iter = mark_jumplist_iter(
+                iter,
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                mark.as_mut_ptr(),
+            );
             let fm = mark.assume_init();
             let pos = fm.mark.position;
             if pos.line == 0 {
@@ -359,8 +364,13 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
                     format_args!(
                         "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
                         iter,
-                        curwin.cast::<u8>().add(h.jumplist),
-                        read::<i32>(curwin, h.jump_count),
+                        (*(&raw mut crate::startup::globals_retired::curwin).cast::<Native>())
+                            .cast::<u8>()
+                            .add(h.jumplist),
+                        read::<i32>(
+                            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                            h.jump_count
+                        ),
                     ),
                 );
                 crate::message::siemsg_bytes(&buf[..len]);

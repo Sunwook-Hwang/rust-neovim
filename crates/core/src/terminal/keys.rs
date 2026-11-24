@@ -74,21 +74,20 @@ const KEY_KP_PERIOD: i32 = 526;
 const KEY_KP_DIVIDE: i32 = 527;
 const KEY_KP_ENTER: i32 = 528;
 
-unsafe extern "C" {
-    static mut mod_mask: i32;
-}
 unsafe extern "C" fn reovim_terminal_convert_modifiers(key: *mut i32, modifiers: *mut i32) {
     unsafe {
-        if mod_mask & 2 != 0 {
+        if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 2 != 0 {
             *modifiers |= 1;
         }
-        if mod_mask & 4 != 0 {
+        if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 4 != 0 {
             *modifiers |= 4;
-            if mod_mask & 2 == 0 && (65..=90).contains(&*key) {
+            if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 2 == 0
+                && (65..=90).contains(&*key)
+            {
                 *key += 32;
             }
         }
-        if mod_mask & 8 != 0 {
+        if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 8 != 0 {
             *modifiers |= 2;
         }
         if *key < 0 {
@@ -175,15 +174,7 @@ pub(super) struct Mouse {
 use crate::ffi::vterm::{
     vterm_keyboard_key, vterm_keyboard_unichar, vterm_mouse_button, vterm_mouse_move,
 };
-unsafe extern "C" {
-    static mut curwin: Terminal;
-    static mut mouse_grid: i32;
-    static mut mouse_row: i32;
-    static mut mouse_col: i32;
-    static mut vgetc_char: i32;
-    static mut vgetc_mod_mask: i32;
-    static mut KeyTyped: bool;
-}
+
 pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: i32) {
     unsafe {
         if c == K_ZERO {
@@ -239,7 +230,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
 ) -> bool {
     unsafe {
         let h = retired::mouse();
-        let (mut grid, mut row, mut col) = (mouse_grid, mouse_row, mouse_col);
+        let (mut grid, mut row, mut col) = (
+            *(&raw mut crate::startup::globals_retired::mouse_grid).cast::<i32>(),
+            *(&raw mut crate::startup::globals_retired::mouse_row).cast::<i32>(),
+            *(&raw mut crate::startup::globals_retired::mouse_col).cast::<i32>(),
+        );
         let win = mouse_find_win_inner(&raw mut grid, &raw mut row, &raw mut col);
         if !win.is_null() {
             let win_buf: Terminal = read(win, h.buffer);
@@ -276,8 +271,8 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 _ => None,
             };
             if let Some(dir) = scroll {
-                let save = curwin;
-                curwin = win;
+                let save = *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>() = win;
                 curbuf = win_buf;
                 let mut op: OperatorArguments = core::mem::zeroed();
                 let mut cmd: Command = core::mem::zeroed();
@@ -286,12 +281,20 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 cmd.character = c;
                 cmd.argument = dir;
                 do_mousescroll(&raw mut cmd);
-                write(curwin, h.redraw, true);
-                curwin = save;
-                curbuf = read(curwin, h.buffer);
+                write(
+                    *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                    h.redraw,
+                    true,
+                );
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>() = save;
+                curbuf = read(
+                    *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                    h.buffer,
+                );
                 redraw_later(win, h.invalid);
                 (h.invalidate)(term, -1, -1);
-                return win == curwin;
+                return win
+                    == *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
             }
             if c == K_LEFTRELEASE && own {
                 return false;
@@ -300,8 +303,12 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
         if c == K_MOUSEMOVE {
             return false;
         }
-        let len = ins_char_typebuf(vgetc_char, vgetc_mod_mask, true);
-        if KeyTyped {
+        let len = ins_char_typebuf(
+            *(&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
+            *(&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
+            true,
+        );
+        if *(&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>() {
             ungetchars(len);
         }
         true

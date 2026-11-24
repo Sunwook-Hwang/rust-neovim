@@ -62,18 +62,7 @@ use crate::ffi::{
 unsafe extern "C" {
     static reovim_value_host: ValueHost;
     static reovim_mark_host: MarkHost;
-
-    static curbuf: *mut u8;
-    static curwin: *mut u8;
-    static fenc_default: *const u8;
     static cmp_flags: u32;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    static p_emoji: i32;
-    static p_ambw: *const u8;
-    static p_enc: *mut u8;
-    static mut IObuff: u8;
-
     fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     fn msg(s: *const u8, attr: i32) -> i32;
     fn emsg(s: *const u8) -> bool;
@@ -385,7 +374,10 @@ static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ]
 
 #[inline]
 unsafe fn arabic_shape() -> bool {
-    unsafe { p_arshape != 0 && p_tbidi == 0 }
+    unsafe {
+        *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
+            && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
+    }
 }
 
 #[inline]
@@ -554,14 +546,14 @@ pub static reovim_mbyte_host: MbyteHost = MbyteHost {
     cmp_flags: &raw const cmp_flags,
     compose: utf_composinglike,
     boundclass: reovim_mbyte_boundclass,
-    arabic: &raw const p_arshape,
-    bidi: &raw const p_tbidi,
-    io: &raw mut IObuff,
+    arabic: (&raw const crate::startup::globals_retired::p_arshape).cast::<i32>(),
+    bidi: (&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>(),
+    io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
     io_size: IOSIZE,
     utf8_lengths_zero: utf8len_tab_zero.as_ptr(),
     iscomposing: utf_iscomposing_legacy,
-    current_buf: (&raw const curbuf).cast(),
-    internal_encoding: &raw const p_enc,
+    current_buf: ((&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),
+    internal_encoding: (&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
 };
 
 impl MbyteHost {
@@ -583,7 +575,7 @@ impl MbyteHost {
     }
     #[inline(always)]
     pub(crate) fn default_encoding(&self) -> *const *const u8 {
-        &raw const fenc_default
+        (&raw const crate::startup::globals_retired::fenc_default).cast::<*const u8>()
     }
     #[inline(always)]
     pub(crate) unsafe fn ascii_upper(&self, a0: i32) -> i32 {
@@ -627,7 +619,7 @@ impl MbyteHost {
     }
     #[inline(always)]
     pub(crate) fn current_win(&self) -> *const *mut c_void {
-        (&raw const curwin).cast()
+        ((&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>()).cast()
     }
     #[inline(always)]
     pub(crate) fn window_cursor(&self) -> usize {
@@ -734,7 +726,7 @@ pub unsafe extern "C" fn enc_canon_props(name: *const u8) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bomb_size() -> i32 {
     unsafe {
-        let buf = curbuf;
+        let buf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
         let fenc = *buf.add(BUF_B_P_FENC).cast::<*const u8>();
         let bomb = *buf.add(BUF_B_P_BOMB).cast::<i32>() != 0;
         let bin = *buf.add(BUF_B_P_BIN).cast::<i32>() != 0;
@@ -752,7 +744,9 @@ pub unsafe extern "C" fn remove_bom(s: *mut u8) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
     unsafe {
-        let chartab = curbuf.add(BUF_B_CHARTAB).cast::<u64>();
+        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
+            .add(BUF_B_CHARTAB)
+            .cast::<u64>();
         reovim_mb_class(p, chartab, reovim_unicode_property)
     }
 }
@@ -1092,7 +1086,9 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_class(c: i32) -> i32 {
     unsafe {
-        let chartab = curbuf.add(BUF_B_CHARTAB).cast::<u64>();
+        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
+            .add(BUF_B_CHARTAB)
+            .cast::<u64>();
         reovim_utf_class(c, chartab, reovim_unicode_property)
     }
 }
@@ -1261,8 +1257,14 @@ pub unsafe extern "C" fn utf_valid_string(s: *const u8, end: *const u8) -> bool 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_adjust_cursor() {
     unsafe {
-        let cursor = curwin.add(WIN_W_CURSOR).cast::<Position>();
-        reovim_mark_mb_adjustpos(curbuf.cast(), cursor, &raw const reovim_mark_host);
+        let cursor = (*(&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>())
+            .add(WIN_W_CURSOR)
+            .cast::<Position>();
+        reovim_mark_mb_adjustpos(
+            (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),
+            cursor,
+            &raw const reovim_mark_host,
+        );
     }
 }
 
@@ -1403,8 +1405,9 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
             chartab: reovim_chartab(),
             intervals: CW_TABLE,
             count: CW_TABLE_SIZE,
-            ambiguous: *p_ambw == b'd',
-            emoji: p_emoji != 0,
+            ambiguous: **(&raw const crate::startup::globals_retired::p_ambw).cast::<*const u8>()
+                == b'd',
+            emoji: *(&raw const crate::startup::globals_retired::p_emoji).cast::<i32>() != 0,
         }
     }
 }
@@ -1434,7 +1437,9 @@ pub unsafe extern "C" fn f_getcellwidths(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
     unsafe {
-        let chartab = curbuf.add(BUF_B_CHARTAB).cast::<u64>();
+        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
+            .add(BUF_B_CHARTAB)
+            .cast::<u64>();
         reovim_f_charclass(
             &raw const reovim_text_host,
             argvars,

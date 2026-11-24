@@ -12,9 +12,10 @@ use crate::garray::{
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
+use crate::text::strings_retired::sort_strings;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn sort_strings(files: *mut *mut u8, count: i32);
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
 }
 

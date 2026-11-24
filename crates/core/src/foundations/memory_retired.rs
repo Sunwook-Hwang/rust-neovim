@@ -24,10 +24,6 @@ unsafe extern "C" {
     fn clear_sb_text(all: bool);
     fn mf_release_all() -> bool;
     fn preserve_exit(errmsg: *const u8);
-    static e_outofmem: u8;
-    static mut did_outofmem_msg: bool;
-    static mut emsg_silent: i32;
-    static mut arena_alloc_count: usize;
 }
 
 /// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
@@ -90,16 +86,16 @@ pub static reovim_allocation_host: AllocationHost = AllocationHost {
     release_memfiles: mf_release_all,
     exit: preserve_exit,
     report: reovim_allocation_report,
-    out_of_memory: &raw const e_outofmem,
+    out_of_memory: (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>(),
     too_large: c"Nvim: Data too large to fit into virtual memory space\n"
         .as_ptr()
         .cast(),
     trying: &raw mut reovim_allocation_trying,
-    reported: &raw mut did_outofmem_msg,
-    silent: &raw mut emsg_silent,
+    reported: (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>(),
+    silent: (&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>(),
     reuse: &raw mut arena_reuse_blk,
     reused: &raw mut arena_reuse_blk_count,
-    allocated: &raw mut arena_alloc_count,
+    allocated: (&raw mut crate::startup::globals_retired::arena_alloc_count).cast::<usize>(),
 };
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.

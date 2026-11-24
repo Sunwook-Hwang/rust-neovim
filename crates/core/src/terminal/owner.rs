@@ -79,10 +79,7 @@ use crate::ffi::vterm::{
     vterm_screen_set_unrecognised_fallbacks, vterm_set_utf8, vterm_state_set_palette_color,
     vterm_state_set_selection_callbacks,
 };
-unsafe extern "C" {
-    static mut curwin: Terminal;
-    static mut firstwin: Terminal;
-}
+
 pub(super) unsafe extern "C" fn reovim_terminal_alloc(
     buf: Terminal,
     opts: Terminal,
@@ -201,9 +198,21 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
                 CStr::from_ptr(name.cast()).to_bytes().len(),
             );
         }
-        write(curwin, h.scb, 0i32);
-        write(curwin, h.crb, 0i32);
-        write(curwin, h.cursor, [1i32, 0, 0]);
+        write(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            h.scb,
+            0i32,
+        );
+        write(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            h.crb,
+            0i32,
+        );
+        write(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+            h.cursor,
+            [1i32, 0, 0],
+        );
         crate::autocmd::apply_autocmds(h.open, ptr::null(), ptr::null(), false, buf);
         aucmd_restbuf(aco.cast());
         if (*slot).is_null() || reovim_terminal_buf(term) == 0 {
@@ -329,7 +338,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
                 read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
             }
         } else if !only_destroy {
-            let mut win = firstwin;
+            let mut win = *(&raw mut crate::startup::globals_retired::firstwin).cast::<Terminal>();
             while !win.is_null() {
                 if read::<Terminal>(win, h.win_buf) == buf {
                     write(win, h.status, true);

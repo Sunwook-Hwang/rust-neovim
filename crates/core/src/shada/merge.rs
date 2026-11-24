@@ -35,8 +35,6 @@ pub(super) struct WriterState {
 }
 unsafe extern "C" {
     static mut namedfm: [ExtendedMark; 36];
-    static mut firstbuf: Native;
-    static mut curwin: Native;
     fn search_pattern_cleared(sub: bool) -> bool;
     fn get_search_pattern_timestamp(sub: bool) -> u64;
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
@@ -128,12 +126,18 @@ unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
                 reovim_shada_free_shada_entry(target);
             }
         } else {
-            let mut buf = firstbuf;
+            let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
                     let mut fm = MaybeUninit::uninit();
-                    let found = mark_get(buf, curwin, fm.as_mut_ptr(), 0, i32::from(m.name));
+                    let found = mark_get(
+                        buf,
+                        *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                        fm.as_mut_ptr(),
+                        0,
+                        i32::from(m.name),
+                    );
                     if !found.is_null() && (*found).timestamp >= entry.timestamp {
                         reovim_shada_free_shada_entry(entry);
                         return;

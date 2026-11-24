@@ -14,22 +14,8 @@ unsafe extern "C" {
     static reovim_input_buffer_host: u8;
     static reovim_value_host: u8;
     static reovim_evaluator_host: u8;
-    static main_loop: u8;
-    static typebuf: u8;
-    static must_redraw: i32;
-    static need_wait_return: bool;
-    static State: i32;
-    static got_int: bool;
-    static virtual_op: i32;
-    static VIsual_active: bool;
-    static VIsual_select: bool;
-    static VIsual_mode: i32;
-    static finish_op: bool;
-    static restart_VIsual_select: i32;
-    static exmode_active: bool;
     static motion_force: i32;
     static restart_edit: i32;
-    static curbuf: *mut c_void;
     static mut last_mode: [u8; 4];
     static global_busy: i32;
     static debug_mode: bool;
@@ -59,25 +45,30 @@ pub static reovim_state_host: StateHost = StateHost {
     buffers: (&raw const reovim_input_buffer_host).cast(),
     values: (&raw const reovim_value_host).cast(),
     evaluator: (&raw const reovim_evaluator_host).cast(),
-    events: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
-    typeahead_length: (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast(),
-    typeahead_change: (&raw const typebuf)
+    events: ((&raw const crate::startup::globals_retired::main_loop).cast::<u8>())
+        .wrapping_byte_add(LOOP_EVENTS)
+        .cast(),
+    typeahead_length: ((&raw const crate::startup::globals_retired::typebuf).cast::<u8>())
+        .wrapping_byte_add(TYPEBUF_LEN)
+        .cast(),
+    typeahead_change: ((&raw const crate::startup::globals_retired::typebuf).cast::<u8>())
         .wrapping_byte_add(TYPEBUF_CHANGE)
         .cast(),
-    redraw: &raw const must_redraw,
-    wait_return: &raw const need_wait_return,
-    mode: &raw const State,
-    interrupted: &raw const got_int,
-    virtual_operation: &raw const virtual_op,
-    visual_active: &raw const VIsual_active,
-    visual_select: &raw const VIsual_select,
-    visual_mode: &raw const VIsual_mode,
-    finish_operation: &raw const finish_op,
-    restart_visual_select: &raw const restart_VIsual_select,
-    ex_mode: &raw const exmode_active,
+    redraw: (&raw const crate::startup::globals_retired::must_redraw).cast::<i32>(),
+    wait_return: (&raw const crate::startup::globals_retired::need_wait_return).cast::<bool>(),
+    mode: (&raw const crate::startup::globals_retired::State).cast::<i32>(),
+    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
+    virtual_operation: (&raw const crate::startup::globals_retired::virtual_op).cast::<i32>(),
+    visual_active: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
+    visual_select: (&raw const crate::startup::globals_retired::VIsual_select).cast::<bool>(),
+    visual_mode: (&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>(),
+    finish_operation: (&raw const crate::startup::globals_retired::finish_op).cast::<bool>(),
+    restart_visual_select: (&raw const crate::startup::globals_retired::restart_VIsual_select)
+        .cast::<i32>(),
+    ex_mode: (&raw const crate::startup::globals_retired::exmode_active).cast::<bool>(),
     motion_force: &raw const motion_force,
     restart_edit: &raw const restart_edit,
-    buffer: &raw const curbuf,
+    buffer: (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
     // offsetof(buf_T, terminal)
     terminal_offset: 12480,
     previous_mode: (&raw mut last_mode).cast(),

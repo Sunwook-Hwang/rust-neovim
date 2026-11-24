@@ -10,14 +10,16 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 
-unsafe extern "C" {
-    static default_lib_dir: *const u8;
-}
-
 pub(crate) unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
     unsafe {
-        if *default_lib_dir != 0 && reovim_os_isdir(default_lib_dir) {
-            return xstrdup(default_lib_dir);
+        if **(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>() != 0
+            && reovim_os_isdir(
+                *(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>(),
+            )
+        {
+            return xstrdup(
+                *(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>(),
+            );
         }
         let mut path = vec![0; path_limit()];
         reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());

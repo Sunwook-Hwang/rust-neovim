@@ -16,11 +16,6 @@ pub(super) const OPT: i32 = 16;
 pub(super) const NO_RTP: i32 = 32;
 pub(super) const AFTER: i32 = 128;
 
-unsafe extern "C" {
-    static p_rtp: *const u8;
-    static p_pp: *const u8;
-}
-
 unsafe extern "C" fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize) -> i32 {
     if len == 0 {
         return 0;
@@ -183,7 +178,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path_and_pp(
                         break;
                     }
                     done |= reovim_do_in_path(
-                        p_pp,
+                        *(&raw const crate::startup::globals_retired::p_pp).cast::<*const u8>(),
                         part.as_ptr().cast(),
                         name,
                         search_flags,
@@ -210,7 +205,13 @@ pub(crate) unsafe extern "C" fn reovim_do_in_runtimepath(
             flags = (flags & !START) | NO_RTP;
         }
         if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
-            done |= reovim_do_in_path_and_pp(p_rtp, name, flags, callback, cookie);
+            done |= reovim_do_in_path_and_pp(
+                *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>(),
+                name,
+                flags,
+                callback,
+                cookie,
+            );
         }
         done
     }

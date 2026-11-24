@@ -20,10 +20,11 @@ pub(super) struct Layout {
     pub(super) message: unsafe extern "C" fn(i32) -> *mut u8,
 }
 
+use crate::ffi::libc_ext::snprintf;
+
 unsafe extern "C" {
     static reovim_var_runtime_host: vars::VarRuntimeHost;
     fn profile_reset();
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
     #[cfg(windows)]
     fn slash_adjust(name: *mut u8);
 }

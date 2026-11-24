@@ -54,10 +54,8 @@ use crate::ffi::vterm::{
 };
 unsafe extern "C" {
     static mut curbuf: *mut c_void;
-    static mut tpf_flags: u32;
     static mut State: i32;
     static mut exiting: bool;
-    static mut p_bg: *mut u8;
     static reovim_option_host: crate::options::OptionHost;
     static mut main_loop: [u64; 1];
     static mut shape_table: [crate::cursor::shape::Entry; 18];
@@ -121,7 +119,7 @@ unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
         128..=159 => 64,
         _ => 0,
     };
-    unsafe { tpf_flags & flag != 0 }
+    unsafe { *(&raw mut crate::startup::globals_retired::tpf_flags).cast::<u32>() & flag != 0 }
 }
 unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
     unsafe {
@@ -279,7 +277,7 @@ unsafe extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
 }
 unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
     unsafe {
-        *dark = *p_bg == b'd';
+        *dark = **(&raw mut crate::startup::globals_retired::p_bg).cast::<*mut u8>() == b'd';
     }
     1
 }

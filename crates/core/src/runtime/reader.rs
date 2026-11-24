@@ -28,9 +28,6 @@ pub(super) struct Reader {
 unsafe extern "C" {
     static reovim_os_input_host: OsHost;
     static reovim_mbyte_host: MbyteHost;
-    static mut debug_tick: i32;
-    static mut do_profiling: i32;
-    static mut p_cpo: *mut u8;
     fn dbg_find_breakpoint(file: bool, name: *mut u8, after: i32) -> i32;
 }
 
@@ -182,11 +179,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
         let from_buffer = load::<bool>(cookie, layout.from_buffer);
         let tick = field::<i32>(cookie, layout.tick);
         let breakpoint = field::<i32>(cookie, layout.breakpoint);
-        if *tick < debug_tick && !from_buffer {
+        if *tick < *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>()
+            && !from_buffer
+        {
             *breakpoint = dbg_find_breakpoint(true, load(cookie, reader.name), *source_line());
-            *tick = debug_tick;
+            *tick = *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>();
         }
-        if do_profiling == 1 {
+        if *(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>() == 1 {
             script_line_end();
         }
         let number = field::<i32>(cookie, layout.line);
@@ -202,10 +201,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
             *number += 1;
             next.replace(ptr::null_mut())
         };
-        if !line.is_null() && do_profiling == 1 {
+        if !line.is_null()
+            && *(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>() == 1
+        {
             script_line_start();
         }
-        if !line.is_null() && concat && !CStr::from_ptr(p_cpo.cast()).to_bytes().contains(&b'C') {
+        if !line.is_null()
+            && concat
+            && !CStr::from_ptr(
+                (*(&raw mut crate::startup::globals_retired::p_cpo).cast::<*mut u8>()).cast(),
+            )
+            .to_bytes()
+            .contains(&b'C')
+        {
             *number -= 1;
             *next = reovim_get_one_sourceline(cookie, reader);
             if !(*next).is_null() && continued(*next) {
@@ -245,7 +253,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
             let name = load(cookie, reader.name);
             dbg_breakpoint(name, *source_line());
             *breakpoint = dbg_find_breakpoint(true, name, *source_line());
-            *tick = debug_tick;
+            *tick = *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>();
         }
         line
     }

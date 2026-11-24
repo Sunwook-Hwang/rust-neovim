@@ -49,8 +49,6 @@ pub(super) struct Layout {
     pub(super) oldfiles: i32,
 }
 unsafe extern "C" {
-    static mut p_hi: i64;
-    static mut curwin: Native;
     static reovim_evaluator_host: EvaluatorHost;
     static reovim_value_host: ValueHost;
     fn get_search_pattern(p: *mut Pattern);
@@ -190,8 +188,13 @@ unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
             }
             return;
         }
-        let list = curwin.byte_add(layout.jumps).cast::<ExtendedMark>();
-        let count = read::<i32>(curwin, layout.jump_count);
+        let list = (*(&raw mut crate::startup::globals_retired::curwin).cast::<Native>())
+            .byte_add(layout.jumps)
+            .cast::<ExtendedMark>();
+        let count = read::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            layout.jump_count,
+        );
         let mut i = count;
         while i > 0 {
             let old = *list.add(i as usize - 1);
@@ -220,10 +223,21 @@ unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
         }
         list.add(i as usize).write(fm);
         let count = (count + 1).min(100);
-        write(curwin, layout.jump_count, count);
-        let idx = read::<i32>(curwin, layout.jump_index);
+        write(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            layout.jump_count,
+            count,
+        );
+        let idx = read::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+            layout.jump_index,
+        );
         if idx >= i && idx < count {
-            write(curwin, layout.jump_index, idx + 1);
+            write(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                layout.jump_index,
+                idx + 1,
+            );
         }
     }
 }
@@ -246,7 +260,13 @@ unsafe fn buffers(e: &mut Entry) {
                     view: empty_view(),
                     additional: ptr::null_mut(),
                 });
-                buflist_setfpos(buf, curwin, pos.line, pos.col, false);
+                buflist_setfpos(
+                    buf,
+                    *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                    pos.line,
+                    pos.col,
+                    false,
+                );
                 let offset = retired::snapshots().additional;
                 free(read::<Native>(buf, offset));
                 write(buf, offset, b.extra);
@@ -432,14 +452,20 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
         let mut wanted = 0;
         if flags & 1 != 0 {
             wanted = (1 << 2) | (1 << 3) | (1 << 8) | (1 << 5) | (1 << 7);
-            if p_hi != 0 {
+            if *(&raw mut crate::startup::globals_retired::p_hi).cast::<i64>() != 0 {
                 wanted |= 1 << 4
             }
             if !reovim_find_shada_parameter(i32::from(b'!')).is_null() {
                 wanted |= 1 << 6
             }
             if !reovim_find_shada_parameter(i32::from(b'%')).is_null()
-                && read::<i32>(read::<Native>(curwin, h.args), h.argc) == 0
+                && read::<i32>(
+                    read::<Native>(
+                        *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
+                        h.args,
+                    ),
+                    h.argc,
+                ) == 0
             {
                 wanted |= 1 << 9
             }
@@ -458,7 +484,13 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
             // Each merger borrows entries until all disk records have been read.
             init_history();
             for (idx, h) in state.histories.iter_mut().enumerate() {
-                reovim_shada_hms_init(h, idx as u8, p_hi as usize, true, true);
+                reovim_shada_hms_init(
+                    h,
+                    idx as u8,
+                    (*(&raw mut crate::startup::globals_retired::p_hi).cast::<i64>()) as usize,
+                    true,
+                    true,
+                );
             }
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {

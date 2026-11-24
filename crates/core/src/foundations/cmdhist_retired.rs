@@ -23,17 +23,9 @@ const HIST_COUNT: usize = 5;
 use crate::ffi::libc_ext::snprintf;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static p_hi: i64;
-    static maptick: i32;
-    static cmdmod: u8;
-    static got_int: bool;
-    static Columns: i32;
     static mut IObuff: [u8; IOSIZE];
-    static e_trailing_arg: u8;
-    static e_val_too_large: u8;
     static reovim_message_core_host: crate::message::Host;
     static reovim_write_host: crate::command::write_commands::WriteHost;
-
     fn os_time() -> u64;
     fn vim_regfree(prog: *mut Prog);
 }
@@ -82,11 +74,11 @@ pub static reovim_input_host: InputHost = InputHost {
     indices: (&raw mut hisidx).cast(),
     numbers: (&raw mut hisnum).cast(),
     length: &raw mut hislen,
-    option_length: &raw const p_hi,
+    option_length: (&raw const crate::startup::globals_retired::p_hi).cast::<i64>(),
     last_mapping_tick: &raw mut last_maptick,
-    mapping_tick: &raw const maptick,
-    // &cmdmod.cmod_flags: offsetof(cmdmod_T, cmod_flags) == 0
-    command_flags: (&raw const cmdmod).cast(),
+    mapping_tick: (&raw const crate::startup::globals_retired::maptick).cast::<i32>(),
+    // &*(&raw const crate::startup::globals_retired::cmdmod).cast::<u8>().cmod_flags: offsetof(cmdmod_T, cmod_flags) == 0
+    command_flags: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>()).cast(),
     history_names: (&raw const history_names).cast(),
     // offsetof(expand_T, xp_buf)
     expansion_buffer: 120,
@@ -96,14 +88,14 @@ pub static reovim_input_host: InputHost = InputHost {
     free_regex: vim_regfree,
     // offsetof(exarg_T, arg)
     ex_argument: 0,
-    interrupted: &raw const got_int,
-    columns: &raw const Columns,
+    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
+    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
     io_buffer: (&raw mut IObuff).cast(),
     io_capacity: IOSIZE,
     // N_("'history' option is zero")
     zero_history_message: c"'history' option is zero".as_ptr().cast(),
-    trailing_error: &raw const e_trailing_arg,
-    large_value_error: &raw const e_val_too_large,
+    trailing_error: (&raw const crate::startup::globals_retired::e_trailing_arg).cast::<u8>(),
+    large_value_error: (&raw const crate::startup::globals_retired::e_val_too_large).cast::<u8>(),
     history_row: reovim_input_native_history_row,
     messages: &raw const reovim_message_core_host,
     security: &raw const reovim_write_host,

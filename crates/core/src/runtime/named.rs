@@ -15,9 +15,7 @@ use crate::{
 };
 use core::ptr;
 
-unsafe extern "C" {
-    fn snprintf(buf: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 
 pub(crate) unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     unsafe {

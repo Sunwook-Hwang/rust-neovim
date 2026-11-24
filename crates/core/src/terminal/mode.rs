@@ -80,19 +80,6 @@ pub(super) struct Layout {
     pub(super) nop: i32,
     pub(super) run_cmd: unsafe extern "C" fn(),
 }
-unsafe extern "C" {
-    static mut curwin: Terminal;
-    static mut RedrawingDisabled: i32;
-    static mut mapped_ctrl_c: i32;
-    static mut restart_edit: i32;
-    static mut stop_insert_mode: bool;
-    static mut got_int: bool;
-    static mut mod_mask: i32;
-    static mut must_redraw: i32;
-    static mut clear_cmdline: bool;
-    static mut redraw_cmdline: bool;
-    static mut redraw_mode: bool;
-}
 
 unsafe fn redraw_options(s: &Mode, win: Terminal) {
     unsafe {
@@ -109,7 +96,7 @@ unsafe fn redraw_options(s: &Mode, win: Terminal) {
 unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
     unsafe {
         let h = retired::mode_host();
-        let win = curwin;
+        let win = *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
         let opts = win.byte_add(h.onebuf);
         debug_assert_eq!(s.win_handle, 0);
         s.win_handle = read(win, h.win_handle);
@@ -236,13 +223,13 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
             so: 0,
             siso: 0,
         };
-        stop_insert_mode = false;
+        *(&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>() = false;
         refresh::reovim_terminal_check_size(term);
         let saved = State;
-        s.save_rd = RedrawingDisabled;
+        s.save_rd = *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>();
         State = 0x80;
-        mapped_ctrl_c |= 0x80;
-        RedrawingDisabled = 0;
+        *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() |= 0x80;
+        *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = 0;
         reovim_terminal_set_terminal_winopts(&mut s);
         write(term, h.want_cursor, true);
         refresh::reovim_terminal_adjust_topline_cursor(term, buf, 0);
@@ -259,10 +246,10 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         }
         state_enter((&raw mut s).cast());
         if !s.got_bsl_o {
-            restart_edit = 0;
+            *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 0;
         }
         State = saved;
-        RedrawingDisabled = s.save_rd;
+        *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = s.save_rd;
         if !s.visible {
             ui_busy_stop();
         }
@@ -273,7 +260,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         if current() == s.term && !s.close {
             refresh::reovim_terminal_check_cursor();
         }
-        if restart_edit != 0 {
+        if *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() != 0 {
             showmode();
         } else {
             unshowmode(true);
@@ -300,7 +287,12 @@ unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
         if current().is_null() {
             return false;
         }
-        if s.win_handle != read::<i32>(curwin, h.win_handle) {
+        if s.win_handle
+            != read::<i32>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
+                h.win_handle,
+            )
+        {
             reovim_terminal_unset_terminal_winopts(s);
             reovim_terminal_set_terminal_winopts(s);
         }
@@ -322,12 +314,14 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
     unsafe {
         let s = &mut *state.cast::<Mode>();
         let h = retired::mode_host();
-        if stop_insert_mode || !reovim_terminal_check_focus(s) {
+        if *(&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
+            || !reovim_terminal_check_focus(s)
+        {
             return 0;
         }
         refresh::reovim_terminal_check_refresh();
         refresh::reovim_terminal_check_cursor();
-        validate_cursor(curwin);
+        validate_cursor(*(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>());
         retain(s.term);
         if has_event(h.text) && read::<i64>(curbuf, h.last_i) != read::<i64>(curbuf, h.tick) {
             autocmd(h.text);
@@ -342,13 +336,16 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
             return 0;
         }
         refresh::reovim_terminal_check_cursor();
-        validate_cursor(curwin);
+        validate_cursor(*(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>());
         show_cursor_info_later(false);
-        if must_redraw != 0 {
+        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
             update_screen();
         } else {
             redraw_statuslines();
-            if clear_cmdline || redraw_cmdline || redraw_mode {
+            if *(&raw mut crate::startup::globals_retired::clear_cmdline).cast::<bool>()
+                || *(&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
+                || *(&raw mut crate::startup::globals_retired::redraw_mode).cast::<bool>()
+            {
                 showmode();
             }
         }
@@ -362,7 +359,7 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
     unsafe {
         let s = &mut *state.cast::<Mode>();
         let h = retired::mode_host();
-        let mut mask = mod_mask;
+        let mut mask = *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
         let k = merge_modifiers(key, &raw mut mask);
         if keys::button(k).is_some() {
             return i32::from(!keys::reovim_terminal_send_mouse_event(s.term, key));
@@ -385,10 +382,11 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
                 14 if s.got_bsl => return 0,
                 15 if s.got_bsl => {
                     s.got_bsl_o = true;
-                    restart_edit = i32::from(b'I');
+                    *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() =
+                        i32::from(b'I');
                     return 0;
                 }
-                3 => got_int = false,
+                3 => *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() = false,
                 28 if !s.got_bsl => {
                     s.got_bsl = true;
                     return 1;

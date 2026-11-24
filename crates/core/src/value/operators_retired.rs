@@ -62,59 +62,18 @@ struct Typval {
 }
 const _: () = assert!(size_of::<Typval>() == 16);
 
+use crate::extmark::native::extmark_splice_cols;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static p_sr: i32;
-    static p_report: i64;
-    static mut State: i32;
-    static mut p_ri: i32;
     static mut restart_edit: i32;
     static mut finish_op: bool;
-    static mut VIsual_select: bool;
-    static mut VIsual_reselect: i32;
-    static mut resel_VIsual_mode: i32;
-    static mut resel_VIsual_vcol: i32;
-    static mut resel_VIsual_line_count: i32;
-    static KeyTyped: bool;
-    static p_sol: i32;
     static mut motion_force: i32;
-    static Insstart: Position;
-    static mut VIsual: Position;
-    static p_js: i32;
-    static mut curbuf_splice_pending: i32;
     static mut disable_fold_update: i32;
-    static mut VIsual_active: bool;
-    static p_opfunc: *const u8;
-    static mut VIsual_mode: i32;
-    static mut redo_VIsual_busy: bool;
-    static p_sel: *const u8;
-    static p_fp: *const u8;
     static e_invarg: u8;
     static mut virtual_op: i32;
-
-    static mut IObuff: u8;
-    static cmdmod: u8;
-    static p_cpo: *mut u8;
-    static mut repeat_cmdline: *mut u8;
-    static repeat_luaref: i32;
-    static mut mouse_dragging: i32;
-    static mut bangredo: bool;
-    static e_modifiable: u8;
-    static VIsual_select_reg: i32;
-    static mut did_ai: bool;
-    static mut ai_col: i32;
-    static no_lines_msg: u8;
-    static mut p_sbr: *mut u8;
-    static empty_string_option: *mut u8;
-    static mut p_shm: *mut u8;
-    static p_ch: i64;
-    static mut msg_scroll: bool;
-    static mut can_si: bool;
     static got_int: bool;
     static utf8len_tab: [u8; 256];
-
     fn internal_error(where_: *const u8);
     fn u_save(top: i32, bot: i32) -> i32;
     fn get_cursor_line_ptr() -> *mut u8;
@@ -156,14 +115,6 @@ unsafe extern "C-unwind" {
     fn xmalloc(size: usize) -> *mut c_void;
     fn ml_replace(lnum: i32, line: *mut u8, copy: bool) -> i32;
     fn changed_bytes(lnum: i32, col: i32);
-    fn extmark_splice_cols(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_col: i32,
-        new_col: i32,
-        undo: i32,
-    );
     fn ml_get(lnum: i32) -> *mut u8;
     fn utf_head_off(base: *const u8, p: *const u8) -> i32;
     fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8;
@@ -610,21 +561,50 @@ unsafe extern "C-unwind" fn reovim_ops_shift_message(line_count: i32, right: boo
         ),
     );
     unsafe {
-        crate::message::copy_bytes_to_buf(&raw mut IObuff, IOSIZE, &buf[..n]);
-        msg_keep(&raw const IObuff, 0, true, false);
+        crate::message::copy_bytes_to_buf(
+            (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+            IOSIZE,
+            &buf[..n],
+        );
+        msg_keep(
+            (&raw const crate::startup::globals_retired::IObuff).cast::<u8>(),
+            0,
+            true,
+            false,
+        );
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_lockmarks() -> bool {
-    unsafe { (*(&raw const cmdmod).add(CMOD_FLAGS).cast::<i32>() & CMOD_LOCKMARKS) != 0 }
+    unsafe {
+        (*((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
+            .add(CMOD_FLAGS)
+            .cast::<i32>()
+            & CMOD_LOCKMARKS)
+            != 0
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_changed_lines(lnum: i32, lnume: i32) {
-    unsafe { changed_lines(curbuf, lnum, 0, lnume, 0, true) };
+    unsafe {
+        changed_lines(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            lnum,
+            0,
+            lnume,
+            0,
+            true,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_sw_value_indent(left: bool) -> i32 {
-    unsafe { get_sw_value_indent(curbuf, left) }
+    unsafe {
+        get_sw_value_indent(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            left,
+        )
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_block_prep(
@@ -647,8 +627,17 @@ unsafe extern "C-unwind" fn reovim_ops_white_right(
 ) -> *mut u8 {
     unsafe {
         let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
-        let lnum = (*field::<Position>(curwin, WIN_CURSOR)).line;
-        let cstype = init_charsize_arg(csarg.as_mut_ptr(), curwin, lnum, textstart);
+        let lnum = (*field::<Position>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_CURSOR,
+        ))
+        .line;
+        let cstype = init_charsize_arg(
+            csarg.as_mut_ptr(),
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            lnum,
+            textstart,
+        );
         let mut ci = utf_ptr2_str_char_info(textstart);
         while ascii_iswhite(ci.chr.value) {
             let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
@@ -667,8 +656,17 @@ unsafe extern "C-unwind" fn reovim_ops_white_left(
 ) -> *mut u8 {
     unsafe {
         let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
-        let lnum = (*field::<Position>(curwin, WIN_CURSOR)).line;
-        let cstype = init_charsize_arg(csarg.as_mut_ptr(), curwin, lnum, textstart);
+        let lnum = (*field::<Position>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_CURSOR,
+        ))
+        .line;
+        let cstype = init_charsize_arg(
+            csarg.as_mut_ptr(),
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            lnum,
+            textstart,
+        );
         while ascii_iswhite(i32::from(*non_white)) {
             let incr = win_charsize(
                 cstype,
@@ -692,7 +690,12 @@ unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
 ) -> *mut u8 {
     unsafe {
         let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
-        let cstype = init_charsize_arg(csarg.as_mut_ptr(), curwin, 0, textstart);
+        let cstype = init_charsize_arg(
+            csarg.as_mut_ptr(),
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            0,
+            textstart,
+        );
         let mut ci = utf_ptr2_str_char_info(textstart);
         while *width < destination_col {
             let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
@@ -717,7 +720,16 @@ unsafe extern "C-unwind" fn reovim_ops_ml_replace(lnum: i32, line: *mut u8) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_splice_cols(row: i32, col: i32, old_col: i32, new_col: i32) {
-    unsafe { extmark_splice_cols(curbuf, row, col, old_col, new_col, K_EXTMARK_UNDO) };
+    unsafe {
+        extmark_splice_cols(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            row,
+            col,
+            old_col,
+            new_col,
+            K_EXTMARK_UNDO,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_line(lnum: i32) -> *mut u8 {
@@ -725,11 +737,16 @@ unsafe extern "C-unwind" fn reovim_ops_line(lnum: i32) -> *mut u8 {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_line_mut(lnum: i32) -> *mut u8 {
-    unsafe { ml_get_buf_mut(curbuf, lnum) }
+    unsafe {
+        ml_get_buf_mut(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            lnum,
+        )
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_splice_pending() -> bool {
-    unsafe { curbuf_splice_pending != 0 }
+    unsafe { *(&raw mut crate::startup::globals_retired::curbuf_splice_pending).cast::<i32>() != 0 }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_pos_len(pos: *mut Position) -> i32 {
@@ -741,7 +758,16 @@ unsafe extern "C-unwind" fn reovim_ops_pos_ptr(pos: *mut Position) -> *mut u8 {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_changed_lines_col(lnum: i32, col: i32, lnume: i32) {
-    unsafe { changed_lines(curbuf, lnum, col, lnume, 0, true) };
+    unsafe {
+        changed_lines(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            lnum,
+            col,
+            lnume,
+            0,
+            true,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_redraw_inverted() {
@@ -772,7 +798,9 @@ unsafe extern "C-unwind" fn reovim_ops_char_len(p: *const u8) -> i32 {
 
 unsafe extern "C-unwind" fn reovim_ops_ve_state() -> u32 {
     unsafe {
-        let f = crate::value::mbyte::retired::get_ve_flags(curwin);
+        let f = crate::value::mbyte::retired::get_ve_flags(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+        );
         u32::from((f & K_OPT_VE_FLAG_ONEMORE) != 0)
             | (if (f & K_OPT_VE_FLAG_ALL) != 0 { 2 } else { 0 })
             | (if f == K_OPT_VE_FLAG_ALL { 4 } else { 0 })
@@ -787,25 +815,45 @@ unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void) {
     unsafe {
         let cmdchar = *field::<i32>(p, CAP_CMDCHAR);
         if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
-            if vim_strchr(p_cpo, CPO_REDO).is_null() {
+            if vim_strchr(
+                *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+                CPO_REDO,
+            )
+            .is_null()
+            {
                 AppendToRedobuffLit(*field::<*const u8>(p, CAP_SEARCHBUF), -1);
             }
             AppendToRedobuff(s(c"\n"));
         } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {
-            if repeat_cmdline.is_null() {
+            if (*(&raw mut crate::startup::globals_retired::repeat_cmdline).cast::<*mut u8>())
+                .is_null()
+            {
                 ResetRedobuff();
             } else {
                 if cmdchar == i32::from(b':') {
-                    AppendToRedobuffLit(repeat_cmdline, -1);
+                    AppendToRedobuffLit(
+                        *(&raw mut crate::startup::globals_retired::repeat_cmdline)
+                            .cast::<*mut u8>(),
+                        -1,
+                    );
                 } else {
-                    AppendToRedobuffSpec(repeat_cmdline);
+                    AppendToRedobuffSpec(
+                        *(&raw mut crate::startup::globals_retired::repeat_cmdline)
+                            .cast::<*mut u8>(),
+                    );
                 }
                 AppendToRedobuff(s(c"\n"));
-                xfree(repeat_cmdline.cast());
-                repeat_cmdline = ptr::null_mut();
+                xfree(
+                    (*(&raw mut crate::startup::globals_retired::repeat_cmdline).cast::<*mut u8>())
+                        .cast(),
+                );
+                *(&raw mut crate::startup::globals_retired::repeat_cmdline).cast::<*mut u8>() =
+                    ptr::null_mut();
             }
         } else if cmdchar == K_LUA {
-            AppendNumberToRedobuff(i64::from(repeat_luaref));
+            AppendNumberToRedobuff(i64::from(
+                *(&raw const crate::startup::globals_retired::repeat_luaref).cast::<i32>(),
+            ));
             AppendToRedobuff(s(c"\n"));
         }
     }
@@ -813,19 +861,43 @@ unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void) {
 
 unsafe extern "C-unwind" fn reovim_ops_validated_virtcol() -> i32 {
     unsafe {
-        validate_virtcol(curwin);
-        *field::<i32>(curwin, WIN_VIRTCOL)
+        validate_virtcol(*(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>());
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_VIRTCOL,
+        )
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_save_visual_for_gv() {
     unsafe {
-        *field::<Position>(curbuf, BUF_VISUAL_START) = VIsual;
-        *field::<Position>(curbuf, BUF_VISUAL_END) = *field::<Position>(curwin, WIN_CURSOR);
-        *field::<i32>(curbuf, BUF_VISUAL_MODE) = VIsual_mode;
+        *field::<Position>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_VISUAL_START,
+        ) = *(&raw mut crate::startup::globals_retired::VIsual).cast::<Position>();
+        *field::<Position>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_VISUAL_END,
+        ) = *field::<Position>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_CURSOR,
+        );
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_VISUAL_MODE,
+        ) = *(&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>();
         restore_visual_mode();
-        *field::<i32>(curbuf, BUF_VISUAL_CURSWANT) = *field::<i32>(curwin, WIN_CURSWANT);
-        *field::<i32>(curbuf, BUF_VISUAL_MODE_EVAL) = VIsual_mode;
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_VISUAL_CURSWANT,
+        ) = *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_CURSWANT,
+        );
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_VISUAL_MODE_EVAL,
+        ) = *(&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>();
     }
 }
 
@@ -834,23 +906,41 @@ unsafe extern "C-unwind" fn reovim_ops_has_folding2(
     firstp: *mut i32,
     lastp: *mut i32,
 ) -> bool {
-    unsafe { hasFolding(curwin, lnum, firstp, lastp) }
+    unsafe {
+        hasFolding(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            lnum,
+            firstp,
+            lastp,
+        )
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_invalidate_virtcol() {
     unsafe {
-        *field::<i32>(curwin, WIN_VALID) &= !VALID_VIRTCOL;
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_VALID,
+        ) &= !VALID_VIRTCOL;
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_check_pos_curwin_buf(pos: *mut Position) {
-    unsafe { check_pos(*field::<*mut c_void>(curwin, WIN_BUFFER), pos) };
+    unsafe {
+        check_pos(
+            *field::<*mut c_void>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                WIN_BUFFER,
+            ),
+            pos,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_visual_ended() {
     unsafe {
         setmouse();
-        mouse_dragging = 0;
+        *(&raw mut crate::startup::globals_retired::mouse_dragging).cast::<i32>() = 0;
         may_clear_cmdline();
     }
 }
@@ -870,23 +960,38 @@ unsafe extern "C-unwind" fn reovim_ops_op_yank(oap: *mut c_void, message: bool) 
 
 unsafe extern "C-unwind" fn reovim_ops_record_changedtick_i() {
     unsafe {
-        *field::<i64>(curbuf, BUF_LAST_CHANGEDTICK_I) = *field::<i64>(curbuf, BUF_CHANGEDTICK);
+        *field::<i64>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_LAST_CHANGEDTICK_I,
+        ) = *field::<i64>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_CHANGEDTICK,
+        );
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_filter_redo() {
     unsafe {
-        if !vim_strchr(p_cpo, CPO_FILTER).is_null() {
+        if !vim_strchr(
+            *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+            CPO_FILTER,
+        )
+        .is_null()
+        {
             AppendToRedobuff(s(c"!\r"));
         } else {
-            bangredo = true;
+            *(&raw mut crate::startup::globals_retired::bangredo).cast::<bool>() = true;
         }
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_op_reindent_internal(oap: *mut c_void) {
     unsafe {
-        if *field::<i32>(curbuf, BUF_P_LISP) != 0 {
+        if *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_P_LISP,
+        ) != 0
+        {
             if use_indentexpr_for_lisp() {
                 op_reindent(oap, get_expr_indent);
             } else {
@@ -894,7 +999,10 @@ unsafe extern "C-unwind" fn reovim_ops_op_reindent_internal(oap: *mut c_void) {
             }
             return;
         }
-        let inde = *field::<*const u8>(curbuf, BUF_P_INDE);
+        let inde = *field::<*const u8>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_P_INDE,
+        );
         op_reindent(
             oap,
             if *inde != 0 {
@@ -907,7 +1015,12 @@ unsafe extern "C-unwind" fn reovim_ops_op_reindent_internal(oap: *mut c_void) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_has_formatexpr() -> bool {
-    unsafe { **field::<*const u8>(curbuf, BUF_P_FEX) != 0 }
+    unsafe {
+        **field::<*const u8>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_P_FEX,
+        ) != 0
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_op_formatexpr(oap: *mut c_void) {
@@ -921,7 +1034,13 @@ unsafe extern "C-unwind" fn reovim_ops_op_format(oap: *mut c_void, keep_cursor: 
 }
 
 unsafe extern "C-unwind" fn reovim_ops_fold_create(start: *mut Position, end: *mut Position) {
-    unsafe { foldCreate(curwin, *start, *end) };
+    unsafe {
+        foldCreate(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            *start,
+            *end,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_fold_range(
@@ -940,7 +1059,15 @@ unsafe extern "C-unwind" fn reovim_ops_fold_delete(
     recursive: bool,
     had_visual: bool,
 ) {
-    unsafe { deleteFold(curwin, start, end, recursive, had_visual) };
+    unsafe {
+        deleteFold(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            start,
+            end,
+            recursive,
+            had_visual,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_clearopbeep(oap: *mut c_void) {
@@ -952,25 +1079,39 @@ unsafe extern "C-unwind" fn reovim_ops_clearop(oap: *mut c_void) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_modifiable() -> bool {
-    unsafe { *field::<i32>(curbuf, BUF_P_MA) != 0 }
+    unsafe {
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_P_MA,
+        ) != 0
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_emsg_modifiable() {
     unsafe {
-        emsg(&raw const e_modifiable);
+        emsg((&raw const crate::startup::globals_retired::e_modifiable).cast::<u8>());
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_apply_visual_select_reg(p: *mut c_void) {
     unsafe {
-        if VIsual_select && *field::<bool>(p, OP_IS_VISUAL) {
-            *field::<i32>(p, OP_REGNAME) = VIsual_select_reg;
+        if *(&raw mut crate::startup::globals_retired::VIsual_select).cast::<bool>()
+            && *field::<bool>(p, OP_IS_VISUAL)
+        {
+            *field::<i32>(p, OP_REGNAME) =
+                *(&raw const crate::startup::globals_retired::VIsual_select_reg).cast::<i32>();
         }
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_cpo_has(c: i32) -> bool {
-    unsafe { !vim_strchr(p_cpo, c).is_null() }
+    unsafe {
+        !vim_strchr(
+            *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+            c,
+        )
+        .is_null()
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
@@ -1023,10 +1164,19 @@ unsafe extern "C-unwind" fn reovim_ops_del_lines_undo(nlines: i32) {
 
 unsafe extern "C-unwind" fn reovim_ops_beginline_for_change() {
     unsafe {
-        if *field::<i32>(curbuf, BUF_P_AI) != 0 {
+        if *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_P_AI,
+        ) != 0
+        {
             beginline(BL_WHITE);
-            did_ai = true;
-            ai_col = (*field::<Position>(curwin, WIN_CURSOR)).col;
+            *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>() = true;
+            *(&raw mut crate::startup::globals_retired::ai_col).cast::<i32>() =
+                (*field::<Position>(
+                    *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                    WIN_CURSOR,
+                ))
+                .col;
         } else {
             beginline(0);
         }
@@ -1038,7 +1188,9 @@ unsafe extern "C-unwind" fn reovim_ops_truncate_line(fixpos: bool) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_u_clearline() {
-    unsafe { u_clearline(curbuf) };
+    unsafe {
+        u_clearline(*(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_del_bytes_fix(
@@ -1069,7 +1221,7 @@ unsafe extern "C-unwind" fn reovim_ops_extmark_splice(
 ) {
     unsafe {
         extmark_splice(
-            curbuf,
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
             start_row,
             start_col,
             old_row,
@@ -1089,7 +1241,10 @@ unsafe extern "C-unwind" fn reovim_ops_update_screen() {
 
 unsafe extern "C-unwind" fn reovim_ops_coladvance_force_ve_all(vcol: i32) {
     unsafe {
-        let ve = field::<u32>(curwin, WIN_VE_FLAGS);
+        let ve = field::<u32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_VE_FLAGS,
+        );
         let old_ve_flags = *ve;
         *ve = K_OPT_VE_FLAG_ALL;
         coladvance_force(vcol);
@@ -1109,12 +1264,18 @@ unsafe extern "C-unwind" fn reovim_ops_edit_count(count: i32) {
 
 unsafe extern "C-unwind" fn reovim_ops_msg_no_lines() {
     unsafe {
-        msg(&raw const no_lines_msg, 0);
+        msg(
+            (&raw const crate::startup::globals_retired::no_lines_msg).cast::<u8>(),
+            0,
+        );
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_fileformat_dos() -> bool {
-    unsafe { get_fileformat(curbuf) == EOL_DOS }
+    unsafe {
+        get_fileformat(*(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
+            == EOL_DOS
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_getvcols_no_showbreak(
@@ -1124,13 +1285,24 @@ unsafe extern "C-unwind" fn reovim_ops_getvcols_no_showbreak(
     right: *mut i32,
 ) {
     unsafe {
-        let saved_sbr = p_sbr;
-        let w_sbr = field::<*mut u8>(curwin, WIN_P_SBR);
+        let saved_sbr = *(&raw mut crate::startup::globals_retired::p_sbr).cast::<*mut u8>();
+        let w_sbr = field::<*mut u8>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_P_SBR,
+        );
         let saved_w_sbr = *w_sbr;
-        p_sbr = empty_string_option;
-        *w_sbr = empty_string_option;
-        getvcols(curwin, min_pos, max_pos, left, right);
-        p_sbr = saved_sbr;
+        *(&raw mut crate::startup::globals_retired::p_sbr).cast::<*mut u8>() =
+            *(&raw const crate::startup::globals_retired::empty_string_option).cast::<*mut u8>();
+        *w_sbr =
+            *(&raw const crate::startup::globals_retired::empty_string_option).cast::<*mut u8>();
+        getvcols(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            min_pos,
+            max_pos,
+            left,
+            right,
+        );
+        *(&raw mut crate::startup::globals_retired::p_sbr).cast::<*mut u8>() = saved_sbr;
         *w_sbr = saved_w_sbr;
     }
 }
@@ -1141,7 +1313,9 @@ unsafe extern "C-unwind" fn reovim_ops_block_prep_virtual(
     lnum: i32,
 ) {
     unsafe {
-        virtual_op = i32::from(crate::value::mbyte::retired::virtual_active(curwin));
+        virtual_op = i32::from(crate::value::mbyte::retired::virtual_active(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+        ));
         block_prep(oap, bdp, lnum, false);
         virtual_op = K_NONE;
     }
@@ -1149,8 +1323,18 @@ unsafe extern "C-unwind" fn reovim_ops_block_prep_virtual(
 
 unsafe extern "C-unwind" fn reovim_ops_buf_no_eol() -> bool {
     unsafe {
-        *field::<i32>(curbuf, BUF_P_EOL) == 0
-            && (*field::<i32>(curbuf, BUF_P_BIN) != 0 || *field::<i32>(curbuf, BUF_P_FIXEOL) == 0)
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_P_EOL,
+        ) == 0
+            && (*field::<i32>(
+                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                BUF_P_BIN,
+            ) != 0
+                || *field::<i32>(
+                    *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    BUF_P_FIXEOL,
+                ) == 0)
     }
 }
 
@@ -1177,12 +1361,20 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
         let byte_count_cursor = *counts.add(4);
         let byte_count = *counts.add(5);
         let bom_count = *counts.add(6);
-        let ml_line_count = *field::<i32>(curbuf, BUF_ML_LINE_COUNT);
+        let ml_line_count = *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_ML_LINE_COUNT,
+        );
 
         if l_visual_active {
-            if l_visual_mode == CTRL_V && *field::<i32>(curwin, WIN_CURSWANT) < MAXCOL {
+            if l_visual_mode == CTRL_V
+                && *field::<i32>(
+                    *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                    WIN_CURSWANT,
+                ) < MAXCOL
+            {
                 getvcols(
-                    curwin,
+                    *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
                     min_pos,
                     max_pos,
                     &raw mut (*min_pos).col,
@@ -1214,12 +1406,24 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
                     i64::from(ml_line_count),
                 )
             };
-            crate::message::copy_bytes_to_buf(&raw mut IObuff, IOSIZE, msg.as_bytes());
+            crate::message::copy_bytes_to_buf(
+                (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                IOSIZE,
+                msg.as_bytes(),
+            );
         } else {
             let p = get_cursor_line_ptr();
-            validate_virtcol(curwin);
-            let cur = *field::<Position>(curwin, WIN_CURSOR);
-            let virtcol = *field::<i32>(curwin, WIN_VIRTCOL);
+            validate_virtcol(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            );
+            let cur = *field::<Position>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                WIN_CURSOR,
+            );
+            let virtcol = *field::<i32>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                WIN_VIRTCOL,
+            );
             col_print(buf1.as_mut_ptr(), buf1.len(), cur.col + 1, virtcol + 1);
             col_print(
                 buf2.as_mut_ptr(),
@@ -1242,7 +1446,11 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
                     i64::from(ml_line_count),
                 )
             };
-            crate::message::copy_bytes_to_buf(&raw mut IObuff, IOSIZE, msg.as_bytes());
+            crate::message::copy_bytes_to_buf(
+                (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                IOSIZE,
+                msg.as_bytes(),
+            );
         }
         if bom_count > 0 {
             let mut bom_buf = [0u8; 64];
@@ -1250,16 +1458,23 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
                 &mut bom_buf,
                 format_args!("(+{bom_count} for BOM)"),
             );
-            crate::message::append_bytes_to_buf(&raw mut IObuff, IOSIZE, &bom_buf[..n]);
+            crate::message::append_bytes_to_buf(
+                (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                IOSIZE,
+                &bom_buf[..n],
+            );
         }
-        let p = p_shm;
-        p_shm = s(c"").cast_mut();
-        if p_ch < 1 {
+        let p = *(&raw mut crate::startup::globals_retired::p_shm).cast::<*mut u8>();
+        *(&raw mut crate::startup::globals_retired::p_shm).cast::<*mut u8>() = s(c"").cast_mut();
+        if *(&raw const crate::startup::globals_retired::p_ch).cast::<i64>() < 1 {
             msg_start();
-            msg_scroll = true;
+            *(&raw mut crate::startup::globals_retired::msg_scroll).cast::<bool>() = true;
         }
-        msg(&raw const IObuff, 0);
-        p_shm = p;
+        msg(
+            (&raw const crate::startup::globals_retired::IObuff).cast::<u8>(),
+            0,
+        );
+        *(&raw mut crate::startup::globals_retired::p_shm).cast::<*mut u8>() = p;
     }
 }
 
@@ -1313,7 +1528,7 @@ unsafe extern "C-unwind" fn reovim_ops_join_splice(
 ) {
     unsafe {
         extmark_splice(
-            curbuf,
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
             row,
             sumsize,
             1,
@@ -1341,20 +1556,35 @@ unsafe extern "C-unwind" fn reovim_ops_del_lines(nlines: i32) {
 
 unsafe extern "C-unwind" fn reovim_ops_clear_deleted_bytes2() {
     unsafe {
-        *field::<i64>(curbuf, BUF_DELETED_BYTES2) = 0;
+        *field::<i64>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_DELETED_BYTES2,
+        ) = 0;
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_cpo_joincol() -> bool {
-    unsafe { !vim_strchr(p_cpo, CPO_JOINCOL).is_null() }
+    unsafe {
+        !vim_strchr(
+            *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+            CPO_JOINCOL,
+        )
+        .is_null()
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_check_cursor_col() {
-    unsafe { check_cursor_col(curwin) };
+    unsafe {
+        check_cursor_col(*(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>())
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_virtual_active() -> bool {
-    unsafe { crate::value::mbyte::retired::virtual_active(curwin) }
+    unsafe {
+        crate::value::mbyte::retired::virtual_active(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+        )
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_del_char() {
@@ -1364,7 +1594,12 @@ unsafe extern "C-unwind" fn reovim_ops_del_char() {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_visual_curswant_maxcol() -> bool {
-    unsafe { *field::<i32>(curbuf, BUF_VISUAL_CURSWANT) == MAXCOL }
+    unsafe {
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_VISUAL_CURSWANT,
+        ) == MAXCOL
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_str2nr(
@@ -1408,18 +1643,27 @@ unsafe extern "C-unwind" fn reovim_ops_alpha_upper(c: i32) -> i32 {
 
 unsafe extern "C-unwind" fn reovim_ops_set_curswant() {
     unsafe {
-        *field::<bool>(curwin, WIN_SET_CURSWANT) = true;
+        *field::<bool>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_SET_CURSWANT,
+        ) = true;
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_set_can_si() {
     unsafe {
-        can_si = may_do_si();
+        *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = may_do_si();
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_buf_empty() -> bool {
-    unsafe { (*field::<i32>(curbuf, BUF_ML_FLAGS) & ML_EMPTY) != 0 }
+    unsafe {
+        (*field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            BUF_ML_FLAGS,
+        ) & ML_EMPTY)
+            != 0
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_op_delete(oap: *mut c_void) -> i32 {
@@ -1451,11 +1695,19 @@ unsafe extern "C-unwind" fn reovim_ops_got_int() -> bool {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_getvpos(pos: *mut Position, vcol: i32) {
-    unsafe { getvpos(curwin, pos, vcol) };
+    unsafe {
+        getvpos(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            pos,
+            vcol,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_check_cursor() {
-    unsafe { check_cursor(curwin) };
+    unsafe {
+        check_cursor(*(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>())
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_auto_format() {
@@ -1481,7 +1733,12 @@ unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
 ) -> *mut u8 {
     unsafe {
         let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
-        let cstype = init_charsize_arg(csarg.as_mut_ptr(), curwin, lnum, line);
+        let cstype = init_charsize_arg(
+            csarg.as_mut_ptr(),
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            lnum,
+            line,
+        );
         let mut ci = utf_ptr2_str_char_info(line);
         let mut vcol = (*bdp).start_vcol;
         while vcol < target && *ci.ptr != 0 {
@@ -1514,7 +1771,12 @@ unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
 ) -> *mut u8 {
     unsafe {
         let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
-        let cstype = init_charsize_arg(csarg.as_mut_ptr(), curwin, lnum, line);
+        let cstype = init_charsize_arg(
+            csarg.as_mut_ptr(),
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            lnum,
+            line,
+        );
         let mut ci = utf_ptr2_str_char_info(pend);
         let mut vcol = *vcolp;
         while vcol <= target && *ci.ptr != 0 {
@@ -1571,19 +1833,33 @@ unsafe extern "C-unwind" fn reovim_ops_opfunc_call(motion_type: i32) {
 unsafe extern "C-unwind" fn reovim_ops_mb_adjustpos(pos: *mut Position) {
     unsafe {
         crate::value::mbyte::retired::mark_mb_adjustpos(
-            *field::<*mut c_void>(curwin, WIN_BUFFER),
+            *field::<*mut c_void>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                WIN_BUFFER,
+            ),
             pos,
         )
     };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_vvcol(pos: *mut Position, start: *mut i32, end: *mut i32) {
-    unsafe { getvvcol(curwin, pos, start, ptr::null_mut(), end) };
+    unsafe {
+        getvvcol(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            pos,
+            start,
+            ptr::null_mut(),
+            end,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_coladvance(vcol: i32) {
     unsafe {
-        coladvance(curwin, vcol);
+        coladvance(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            vcol,
+        );
     }
 }
 
@@ -1592,7 +1868,14 @@ unsafe extern "C-unwind" fn reovim_ops_stuffnum(n: i32) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_has_folding(lnum: i32, lastp: *mut i32) -> bool {
-    unsafe { hasFolding(curwin, lnum, ptr::null_mut(), lastp) }
+    unsafe {
+        hasFolding(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            lnum,
+            ptr::null_mut(),
+            lastp,
+        )
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_equalprg() -> *const u8 {
@@ -1609,7 +1892,10 @@ unsafe extern "C-unwind" fn reovim_ops_leader_len(
 
 unsafe extern "C-unwind" fn reovim_ops_invalidate_cursor_cols() {
     unsafe {
-        *field::<i32>(curwin, WIN_VALID) &= !(VALID_WROW | VALID_WCOL | VALID_VIRTCOL);
+        *field::<i32>(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            WIN_VALID,
+        ) &= !(VALID_WROW | VALID_WCOL | VALID_VIRTCOL);
     }
 }
 
@@ -1618,7 +1904,12 @@ unsafe extern "C-unwind" fn reovim_ops_is_command_key(c: i32) -> bool {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_opfunc_set() -> bool {
-    unsafe { option_set_callback_func(p_opfunc, &raw mut opfunc_cb) != 0 }
+    unsafe {
+        option_set_callback_func(
+            *(&raw const crate::startup::globals_retired::p_opfunc).cast::<*const u8>(),
+            &raw mut opfunc_cb,
+        ) != 0
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_opfunc_free() {
@@ -1641,7 +1932,15 @@ unsafe extern "C-unwind" fn reovim_ops_buf_line_len(buf: *mut c_void, lnum: i32)
 }
 
 unsafe extern "C-unwind" fn reovim_ops_vcol_range(pos: *mut Position, cs: *mut i32, ce: *mut i32) {
-    unsafe { getvcol(curwin, pos, cs, ptr::null_mut(), ce) };
+    unsafe {
+        getvcol(
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            pos,
+            cs,
+            ptr::null_mut(),
+            ce,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_cursor_vcol_width() -> i32 {
@@ -1649,8 +1948,11 @@ unsafe extern "C-unwind" fn reovim_ops_cursor_vcol_width() -> i32 {
         let mut scol = 0i32;
         let mut ecol = 0i32;
         getvcol(
-            curwin,
-            field::<Position>(curwin, WIN_CURSOR),
+            *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+            field::<Position>(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                WIN_CURSOR,
+            ),
             &raw mut scol,
             ptr::null_mut(),
             &raw mut ecol,
@@ -1672,9 +1974,10 @@ unsafe impl Sync for OpsHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_ops_host: OpsHost = OpsHost {
-    resel_visual_mode: &raw mut resel_VIsual_mode,
-    resel_visual_vcol: &raw mut resel_VIsual_vcol,
-    resel_visual_line_count: &raw mut resel_VIsual_line_count,
+    resel_visual_mode: (&raw mut crate::startup::globals_retired::resel_VIsual_mode).cast::<i32>(),
+    resel_visual_vcol: (&raw mut crate::startup::globals_retired::resel_VIsual_vcol).cast::<i32>(),
+    resel_visual_line_count: (&raw mut crate::startup::globals_retired::resel_VIsual_line_count)
+        .cast::<i32>(),
     inc,
     auto_format: reovim_ops_auto_format,
 };
@@ -1682,11 +1985,11 @@ pub static reovim_ops_host: OpsHost = OpsHost {
 impl OpsHost {
     #[inline(always)]
     pub(super) fn current_buf(&self) -> *mut *mut c_void {
-        &raw mut curbuf
+        (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(super) fn current_win(&self) -> *mut *mut c_void {
-        &raw mut curwin
+        (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(super) fn opchars(&self) -> *const u8 {
@@ -1698,19 +2001,19 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn shiftround(&self) -> *const i32 {
-        &raw const p_sr
+        (&raw const crate::startup::globals_retired::p_sr).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn report(&self) -> *const i64 {
-        &raw const p_report
+        (&raw const crate::startup::globals_retired::p_report).cast::<i64>()
     }
     #[inline(always)]
     pub(super) fn state(&self) -> *mut i32 {
-        &raw mut State
+        (&raw mut crate::startup::globals_retired::State).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn revins(&self) -> *mut i32 {
-        &raw mut p_ri
+        (&raw mut crate::startup::globals_retired::p_ri).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn win_cursor(&self) -> usize {
@@ -2026,31 +2329,31 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn visual_select(&self) -> *mut bool {
-        &raw mut VIsual_select
+        (&raw mut crate::startup::globals_retired::VIsual_select).cast::<bool>()
     }
     #[inline(always)]
     pub(super) fn visual_reselect(&self) -> *mut i32 {
-        &raw mut VIsual_reselect
+        (&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn resel_visual_mode(&self) -> *mut i32 {
-        &raw mut resel_VIsual_mode
+        (&raw mut crate::startup::globals_retired::resel_VIsual_mode).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn resel_visual_vcol(&self) -> *mut i32 {
-        &raw mut resel_VIsual_vcol
+        (&raw mut crate::startup::globals_retired::resel_VIsual_vcol).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn resel_visual_line_count(&self) -> *mut i32 {
-        &raw mut resel_VIsual_line_count
+        (&raw mut crate::startup::globals_retired::resel_VIsual_line_count).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn key_typed(&self) -> *const bool {
-        &raw const KeyTyped
+        (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
     }
     #[inline(always)]
     pub(super) fn startofline(&self) -> *const i32 {
-        &raw const p_sol
+        (&raw const crate::startup::globals_retired::p_sol).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn motion_force(&self) -> *mut i32 {
@@ -2248,7 +2551,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn insstart(&self) -> *const Position {
-        &raw const Insstart
+        (&raw const crate::startup::globals_retired::Insstart).cast::<Position>()
     }
     #[inline(always)]
     pub(super) unsafe fn char2cells(&self, a0: i32) -> i32 {
@@ -2314,7 +2617,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn visual(&self) -> *mut Position {
-        &raw mut VIsual
+        (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>()
     }
     #[inline(always)]
     pub(super) unsafe fn msg_no_lines(&self) {
@@ -2373,11 +2676,11 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn joinspaces(&self) -> *const i32 {
-        &raw const p_js
+        (&raw const crate::startup::globals_retired::p_js).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn splice_pending_count(&self) -> *mut i32 {
-        &raw mut curbuf_splice_pending
+        (&raw mut crate::startup::globals_retired::curbuf_splice_pending).cast::<i32>()
     }
     #[inline(always)]
     pub(super) unsafe fn has_format_option(&self, a0: i32) -> bool {
@@ -2476,7 +2779,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn visual_active(&self) -> *mut bool {
-        &raw mut VIsual_active
+        (&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>()
     }
     #[inline(always)]
     pub(super) unsafe fn set_can_si(&self) {
@@ -2569,7 +2872,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn operatorfunc(&self) -> *const *const u8 {
-        &raw const p_opfunc
+        (&raw const crate::startup::globals_retired::p_opfunc).cast::<*const u8>()
     }
     #[inline(always)]
     pub(super) unsafe fn emsg_opfunc_empty(&self) {
@@ -2593,15 +2896,15 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn visual_mode(&self) -> *mut i32 {
-        &raw mut VIsual_mode
+        (&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>()
     }
     #[inline(always)]
     pub(super) fn redo_visual_busy(&self) -> *mut bool {
-        &raw mut redo_VIsual_busy
+        (&raw mut crate::startup::globals_retired::redo_VIsual_busy).cast::<bool>()
     }
     #[inline(always)]
     pub(super) fn selection(&self) -> *const *const u8 {
-        &raw const p_sel
+        (&raw const crate::startup::globals_retired::p_sel).cast::<*const u8>()
     }
     #[inline(always)]
     pub(super) unsafe fn mb_adjustpos(&self, a0: *mut Position) {
@@ -2621,7 +2924,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn formatprg(&self) -> *const *const u8 {
-        &raw const p_fp
+        (&raw const crate::startup::globals_retired::p_fp).cast::<*const u8>()
     }
     #[inline(always)]
     pub(super) unsafe fn stuffchar(&self, a0: i32) {

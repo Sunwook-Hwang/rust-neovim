@@ -84,12 +84,8 @@ enum Status {
 
 use crate::ffi::{libc_ext::atoi, libuv::uv_strerror};
 unsafe extern "C" {
-    static mut p_shada: *mut u8;
-    static mut p_shadafile: *mut u8;
     static mut p_verbose: i64;
-    static mut p_fs: i32;
     static mut curbuf: Native;
-    static mut NameBuff: u8;
     fn concat_fnames_realloc(left: *mut u8, right: *const u8, sep: bool) -> *mut u8;
     fn mb_strnicmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
     pub(crate) fn verbose_enter();
@@ -121,7 +117,7 @@ unsafe fn eof(fp: *mut File) -> bool {
 }
 unsafe extern "C" fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
     unsafe {
-        let mut p = p_shada;
+        let mut p = *(&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>();
         while *p != 0 {
             if i32::from(*p) == kind {
                 return p.add(1);
@@ -163,17 +159,24 @@ unsafe extern "C" fn reovim_shada_get_default_file() -> *const u8 {
 unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
     unsafe {
         if name.is_null() || *name == 0 {
-            if !p_shadafile.is_null() && *p_shadafile != 0 {
-                if CStr::from_ptr(p_shadafile.cast()) == c"NONE" {
+            if !(*(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>())
+                .is_null()
+                && **(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>() != 0
+            {
+                if CStr::from_ptr(
+                    (*(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>())
+                        .cast(),
+                ) == c"NONE"
+                {
                     return ptr::null_mut();
                 }
-                name = p_shadafile;
+                name = *(&raw mut crate::startup::globals_retired::p_shadafile).cast::<*mut u8>();
             } else {
                 name = reovim_find_shada_parameter(i32::from(b'n'));
                 if name.is_null() || *name == 0 {
                     name = reovim_shada_get_default_file();
                 }
-                let tmp = &raw mut NameBuff;
+                let tmp = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
                 let len = expand_env(name, tmp, retired::io().maxpath as i32);
                 return xmemdupz(tmp.cast(), len).cast();
             }
@@ -185,12 +188,12 @@ unsafe extern "C" fn reovim_shada_removable(name: *const u8, part: *mut u8) -> b
     unsafe {
         let max = retired::io().maxpath;
         let expanded = home_replace_save(false, name);
-        let mut p = p_shada;
+        let mut p = *(&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>();
         let mut found = false;
         while *p != 0 {
             copy_option_part(&raw mut p, part, max + 1, c", ".as_ptr().cast_mut().cast());
             if *part == b'r' {
-                let tmp = &raw mut NameBuff;
+                let tmp = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
                 home_replace(false, part.add(1), tmp, max, true);
                 if mb_strnicmp(tmp, expanded, CStr::from_ptr(tmp.cast()).count_bytes()) == 0 {
                     found = true;
@@ -231,7 +234,10 @@ unsafe extern "C" fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Sta
 }
 unsafe extern "C" fn reovim_shada_close_file(fp: *mut File) {
     unsafe {
-        let error = crate::filesystem::buffered::entry_file_close(fp.cast(), p_fs != 0);
+        let error = crate::filesystem::buffered::entry_file_close(
+            fp.cast(),
+            *(&raw mut crate::startup::globals_retired::p_fs).cast::<i32>() != 0,
+        );
         if error != 0 {
             semsg_fmt(
                 msg(Message::CloseError).cast(),

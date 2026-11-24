@@ -9,8 +9,6 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 unsafe extern "C" {
-    static p_pp: *mut u8;
-    static p_rtp: *mut u8;
     static reovim_option_host: OptionHost;
 }
 fn new_matches() -> GArray {
@@ -73,7 +71,15 @@ unsafe fn runtime_matches(
                 let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
                 let glob_flags = if dirs { 0x10 } else { 0 };
                 if flags & NO_RTP == 0 {
-                    collect(&mut output, p_rtp, b"", &base, suffix, dirs, glob_flags);
+                    collect(
+                        &mut output,
+                        *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
+                        b"",
+                        &base,
+                        suffix,
+                        dirs,
+                        glob_flags,
+                    );
                 }
                 for (flag, prefix) in [
                     (START, &b"pack/*/start/*/"[..]),
@@ -82,7 +88,15 @@ unsafe fn runtime_matches(
                     (OPT, b"opt/*/"),
                 ] {
                     if flags & flag != 0 {
-                        collect(&mut output, p_pp, prefix, &base, suffix, dirs, glob_flags);
+                        collect(
+                            &mut output,
+                            *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
+                            prefix,
+                            &base,
+                            suffix,
+                            dirs,
+                            glob_flags,
+                        );
                     }
                 }
             }
@@ -170,7 +184,15 @@ pub(super) unsafe extern "C" fn reovim_expand_packadd_dir(
         let mut output = new_matches();
         let prefix = CStr::from_ptr(pat.cast()).to_bytes();
         for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
-            collect(&mut output, p_pp, folder, prefix, b"*", true, 0);
+            collect(
+                &mut output,
+                *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
+                folder,
+                prefix,
+                b"*",
+                true,
+                0,
+            );
         }
         for i in 0..output.len as usize {
             let name = *output.data.cast::<*mut u8>().add(i);

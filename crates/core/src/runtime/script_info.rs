@@ -42,9 +42,6 @@ unsafe extern "C" {
     static reovim_message_core_host: MessageHost;
     static reovim_regex_host: RegexHost;
     static reovim_regex_boundary_host: BoundaryHost;
-    static mut p_ic: i32;
-    static mut got_int: bool;
-    static mut msg_col: i32;
     static hash_removed: u8;
 }
 
@@ -69,7 +66,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
         let messages = &raw const reovim_message_core_host;
         message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), messages);
         let mut id = 1;
-        while id <= script_items.len && !got_int {
+        while id <= script_items.len
+            && !*(&raw mut crate::startup::globals_retired::got_int).cast::<bool>()
+        {
             let filename = scripts::name(id);
             if !filename.is_null() {
                 crate::environment::reovim_home_replace(false, filename, h.file, h.file_size, true);
@@ -83,7 +82,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
                     ],
                 );
                 if !message::reovim_message_filtered(h.io, messages) {
-                    if msg_col > 0 {
+                    if *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() > 0 {
                         message::reovim_msg_putchar(10, messages);
                     }
                     message::reovim_msg_outtrans(h.io, 0, false, messages);
@@ -135,7 +134,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value
         let mut id = -1i64;
         let mut pat = ptr::null_mut();
         let mut matches: Match = core::mem::zeroed();
-        matches.ic = p_ic != 0;
+        matches.ic = *(&raw mut crate::startup::globals_retired::p_ic).cast::<i32>() != 0;
         if (*args).kind == 5 {
             let dict = (*args).data.dict;
             let sid = value::reovim_tv_dict_find(v, dict, c"sid".as_ptr().cast(), 3);

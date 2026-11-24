@@ -32,15 +32,13 @@ pub(super) struct Commands {
     pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 
+use crate::ffi::libc_ext::snprintf;
+
 unsafe extern "C" {
     static reovim_input_buffer_host: BufferHost;
     static reovim_memline_host: MemlineHost;
     static reovim_ex_cleanup_host: CleanupHost;
     static reovim_mbyte_host: MbyteHost;
-    static global_busy: i32;
-    static listcmd_busy: bool;
-    static curbuf: *mut c_void;
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
 
 pub(crate) unsafe fn input_buffer_host() -> *const BufferHost {
@@ -130,8 +128,10 @@ unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                 return;
             }
             if e.forceit != 0 {
-                let direct = global_busy != 0
-                    || listcmd_busy
+                let direct = *(&raw const crate::startup::globals_retired::global_busy)
+                    .cast::<i32>()
+                    != 0
+                    || *(&raw const crate::startup::globals_retired::listcmd_busy).cast::<bool>()
                     || !e.nextcmd.is_null()
                     || (*e.cstack.cast::<ConditionalStack>()).index >= 0;
                 reovim_openscript(name, direct, &raw const reovim_input_buffer_host);
@@ -178,11 +178,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
     lua: bool,
 ) -> *mut u8 {
     unsafe {
-        if curbuf.is_null() {
+        if (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
             return ptr::null_mut();
         }
         let h = super::retired::commands_host();
-        let mut name = load::<*mut u8>(curbuf, h.full_name);
+        let mut name = load::<*mut u8>(
+            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            h.full_name,
+        );
         if name.is_null() {
             let pattern = if lua {
                 c":{range}lua buffer=%d"
@@ -193,7 +196,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
                 h.io,
                 h.io_size,
                 pattern.as_ptr().cast(),
-                load::<i32>(curbuf, h.buffer_id),
+                load::<i32>(
+                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    h.buffer_id,
+                ),
             );
             name = h.io;
         }

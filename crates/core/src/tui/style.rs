@@ -57,8 +57,6 @@ use crate::ffi::{
 };
 unsafe extern "C" {
     static reovim_cursor_shape_host: crate::cursor::shape::Host;
-    static stdin_isatty: bool;
-    static ui_client_channel_id: u64;
 }
 unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
     unsafe {
@@ -173,7 +171,11 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
     unsafe {
         let h = super::retired::style_host();
         let starting = read::<bool>(tui, h.is_starting);
-        if h.unix_platform && starting && read::<bool>(tui, h.out_isatty) && !stdin_isatty {
+        if h.unix_platform
+            && starting
+            && read::<bool>(tui, h.out_isatty)
+            && !*(&raw const crate::startup::globals_retired::stdin_isatty).cast::<bool>()
+        {
             for tty_mode in [0, 2] {
                 let ret = uv_tty_set_mode(tui.byte_add(h.output_handle), tty_mode);
                 if ret != 0 {
@@ -285,7 +287,9 @@ pub(super) unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString,
                 write(tui, h.rgb, rgb);
                 write(tui, m.attr, -1i32);
                 render::events::reovim_tui_invalidate(tui, 0, (*g).height, 0, (*g).width);
-                if ui_client_channel_id != 0 {
+                if *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
+                    != 0
+                {
                     send(
                         c"nvim_ui_set_option",
                         &mut [string(b"rgb".as_ptr(), 3), boolean(rgb)],

@@ -11,8 +11,6 @@ use core::{ffi::CStr, ptr, slice};
 use std::collections::{HashMap, HashSet};
 
 unsafe extern "C" {
-    static p_pp: *mut u8;
-    static p_rtp: *mut u8;
     static reovim_option_host: OptionHost;
 }
 
@@ -122,7 +120,7 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath
         let mut buf = vec![0; path_limit()];
         let mut packages = Vec::new();
         let mut pack_used = HashMap::new();
-        let mut cursor = p_pp;
+        let mut cursor = *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>();
         while *cursor != 0 {
             let start = cursor;
             let length = next_option(&mut cursor, &mut buf);
@@ -131,11 +129,13 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath
             pack_used.insert(key.clone(), false);
             packages.push(key);
         }
-        let mut cursor = p_rtp;
+        let mut cursor = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
         while *cursor != 0 {
             let start = cursor;
             let length = next_option(&mut cursor, &mut buf);
-            let position = start.offset_from(p_rtp) as usize;
+            let position = start
+                .offset_from(*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>())
+                as usize;
             let is_after = reovim_path_is_after(buf.as_ptr(), length);
             if is_after {
                 cursor = start;
@@ -149,7 +149,10 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath
                 work.expand_pack_entry(dir.to_bytes(), position);
             }
         }
-        let sentinel = (cursor.offset_from(p_rtp) as usize).saturating_sub(1);
+        let sentinel = (cursor
+            .offset_from(*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>())
+            as usize)
+            .saturating_sub(1);
         for package in packages {
             if !pack_used[&package] {
                 work.expand_pack_entry(&package, sentinel);
@@ -164,7 +167,9 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath
             work.expand_rtp_entry(
                 CStr::from_ptr(buf.as_ptr().cast()),
                 reovim_path_is_after(buf.as_ptr(), length),
-                start.offset_from(p_rtp) as usize,
+                start.offset_from(
+                    *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
+                ) as usize,
             );
         }
         work.finish()

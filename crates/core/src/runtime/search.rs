@@ -27,8 +27,6 @@ pub(super) struct Search {
 }
 unsafe extern "C" {
     static reovim_option_host: OptionHost;
-    static p_verbose: i64;
-    static p_rtp: *const u8;
 }
 
 pub(super) fn native_paths() -> &'static crate::paths::NativePathHost {
@@ -126,7 +124,7 @@ impl Match {
                     c"\t ".as_ptr().cast_mut().cast(),
                     &raw const reovim_option_host,
                 );
-                if p_verbose > 10 {
+                if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10 {
                     message(2, buf, ptr::null(), ptr::null());
                 }
                 let mut pattern = buf;
@@ -147,7 +145,8 @@ impl Match {
             if !self.found && !self.name.is_null() {
                 if self.flags & REPORT_ERROR != 0 {
                     message(3, base, self.name, ptr::null());
-                } else if p_verbose > 1 {
+                } else if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 1
+                {
                     message(
                         if base.is_null() { 5 } else { 4 },
                         base,
@@ -181,7 +180,9 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
         let mut cursor = owner;
         let mut buf = xmalloc(limit + 1).cast::<u8>();
         *buf.add(limit) = 0;
-        if p_verbose > 10 && !name.is_null() {
+        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10
+            && !name.is_null()
+        {
             message(0, name, prefix, path);
         }
         while *cursor != 0 && query.keep_searching() {
@@ -207,11 +208,12 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
         }
         xfree(buf.cast());
         xfree(owner.cast());
-        let base = if path == p_rtp {
-            c"runtimepath"
-        } else {
-            c"packpath"
-        };
+        let base =
+            if path == *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>() {
+                c"runtimepath"
+            } else {
+                c"packpath"
+            };
         query.missing(base.as_ptr().cast());
         i32::from(query.found)
     }
@@ -233,7 +235,9 @@ pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
         };
         let limit = super::retired::search_host().limit;
         let mut scratch = vec![0u8; limit];
-        if p_verbose > 10 && !name.is_null() {
+        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10
+            && !name.is_null()
+        {
             message(1, name, ptr::null(), ptr::null());
         }
         let mut reference = 0;

@@ -43,7 +43,6 @@ pub(super) struct Modes {
 use crate::ffi::libc_ext::tcgetattr;
 use crate::ffi::libuv::{uv_run, uv_strerror, uv_write};
 unsafe extern "C" {
-    static nvim_testing: bool;
     static p_ttimeout: i32;
     static p_ttm: i64;
 }
@@ -80,7 +79,7 @@ unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state: i32
         if !matches!(state, 0..=4) {
             return;
         }
-        if !nvim_testing {
+        if !*(&raw const crate::startup::globals_retired::nvim_testing).cast::<bool>() {
             let status = if detected { "detected" } else { "unavailable" };
             crate::logging::log_fmt(
                 3,
