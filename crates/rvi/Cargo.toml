@@ -1,0 +1,13 @@
+[package]
+name = "rvi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "rvi"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+reovim-core = { path = "../core", features = ["nvim-main"] }
