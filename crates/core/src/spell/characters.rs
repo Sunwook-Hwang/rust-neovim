@@ -503,7 +503,7 @@ unsafe fn valid_file(value: *const u8) -> bool {
             }
             let mut s = name.as_ptr();
             while *s != 0 {
-                if !text::reovim_text_fname((*s).into(), reovim_text_host.chartab) {
+                if !text::reovim_text_fname((*s).into(), reovim_text_host.chartab()) {
                     return false;
                 }
                 s = s.add(1);

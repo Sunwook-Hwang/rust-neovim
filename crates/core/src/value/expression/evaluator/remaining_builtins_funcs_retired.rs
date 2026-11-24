@@ -28,9 +28,7 @@ pub static reovim_remaining_builtin_host: Host = Host {
     name_index: &raw mut reovim_remaining_name_index,
     io: (&raw mut IObuff).cast(),
     // MAXPATHL
-    path_capacity: 4096,
     // MENU_ALL_MODES
-    menu_all: 127,
     emsg_off: (&raw mut emsg_off).cast(),
     verbose: (&raw const p_verbose).cast(),
     wild_ignore_case: (&raw const p_wic).cast(),
@@ -46,8 +44,6 @@ pub static reovim_remaining_builtin_host: Host = Host {
     expand_fields: (&raw const reovim_remaining_expand_fields).cast(),
     expand_constants: (&raw const reovim_remaining_expand_constants).cast(),
     // CMD_USER, EX_NOSPC
-    user_command: -1,
-    nospace: 16,
 };
 
 /// The `'wrapscan'` option cell the search-flag parser toggles.

@@ -610,7 +610,7 @@ pub unsafe extern "C" fn reovim_do_put(
                             // Fast non-tab ASCII width is the live chartab value; regular
                             // decoration/wrap, tabs and Unicode stay with the Native service.
                             increment = if typ && *info.ptr < 128 && *info.ptr != 9 {
-                                i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab.add(*info.ptr as usize) & 7)
+                                i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab().add(*info.ptr as usize) & 7)
                             } else {
                                 sizes
                                     .char_size(typ, virtual_col, info.ptr, info.chr.value, raw)
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn reovim_do_put(
                             let typ = sizes.init_size(raw, window(), 0, bytes.data);
                             while *info.ptr != 0 {
                                 padding -= if typ && *info.ptr < 128 && *info.ptr != 9 {
-                                    i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab.add(*info.ptr as usize) & 7)
+                                    i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab().add(*info.ptr as usize) & 7)
                                 } else {
                                     sizes.char_size(typ, 0, info.ptr, info.chr.value, raw).width
                                 };

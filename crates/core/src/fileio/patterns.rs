@@ -87,7 +87,7 @@ impl PatternHost {
                                 && (matches!(next, b'*' | b'?')
                                     || reovim_text_chartab(
                                         i32::from(next),
-                                        (*w.text_host).chartab,
+                                        (*w.text_host).chartab(),
                                         0x40, /* CT_FNAME_CHAR */
                                         true,
                                     ));

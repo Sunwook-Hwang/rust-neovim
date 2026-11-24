@@ -443,7 +443,7 @@ unsafe fn get_var(h: &Host, name: String, arena: *mut Arena, err: *mut Error) ->
     unsafe {
         let mut item = value::reovim_tv_dict_find(
             crate::api::helpers::helpers_hf::values(),
-            (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).global_dict(),
             name.data,
             name.size as isize,
         );
@@ -458,7 +458,7 @@ unsafe fn get_var(h: &Host, name: String, arena: *mut Arena, err: *mut Error) ->
             // Autoload can replace the dictionary and its entries. Never retain a pre-callback slot.
             item = value::reovim_tv_dict_find(
                 crate::api::helpers::helpers_hf::values(),
-                (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
+                (*crate::api::helpers::helpers_hf::evaluator()).global_dict(),
                 name.data,
                 name.size as isize,
             );
@@ -490,7 +490,7 @@ unsafe fn set_var(h: &Host, name: String, o: Object, err: *mut Error) {
     unsafe {
         helpers::reovim_api_dict_set_var(
             vim_hf::helpers(),
-            (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).global_dict(),
             name,
             o,
             false,
@@ -504,7 +504,7 @@ unsafe fn del_var(h: &Host, name: String, err: *mut Error) {
     unsafe {
         helpers::reovim_api_dict_set_var(
             vim_hf::helpers(),
-            (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).global_dict(),
             name,
             helpers::nil(),
             true,
@@ -518,7 +518,7 @@ unsafe fn get_vvar(h: &Host, name: String, arena: *mut Arena, err: *mut Error) -
     unsafe {
         helpers::reovim_api_dict_get_value(
             vim_hf::helpers(),
-            (*crate::api::helpers::helpers_hf::evaluator()).vim_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).vim_dict(),
             name,
             arena,
             err,
@@ -529,7 +529,7 @@ unsafe fn set_vvar(h: &Host, name: String, o: Object, err: *mut Error) {
     unsafe {
         helpers::reovim_api_dict_set_var(
             vim_hf::helpers(),
-            (*crate::api::helpers::helpers_hf::evaluator()).vim_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).vim_dict(),
             name,
             o,
             false,

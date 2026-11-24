@@ -45,7 +45,7 @@ pub(super) unsafe fn kernel_special(
         let _cursor = &*cursor_host();
         let grid = &*grid_host();
         let screen = &*screen_host();
-        let chartab = (*windows.text_host).chartab;
+        let chartab = (*windows.text_host).chartab();
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
         }
@@ -214,9 +214,9 @@ pub(super) unsafe fn kernel_special(
             };
             let translated = crate::text::reovim_text_translate(
                 state.code,
-                text_host.translate_buf,
+                text_host.translate_buf(),
                 chartab,
-                *text_host.initialized,
+                *text_host.initialized(),
                 decoded == 13
                     && crate::options::reovim_get_fileformat(buffer, (*screen.messages).options)
                         == MAC_FORMAT,

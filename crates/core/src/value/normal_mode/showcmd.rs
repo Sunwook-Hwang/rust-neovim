@@ -192,7 +192,7 @@ pub(super) unsafe fn add_to_showcmd(h: &NormalHost, c: i32) -> bool {
         }
         let mut encoded = [0u8; 7];
         let text =
-            if c <= 0x7f || !crate::unicode::reovim_isprint(c, (*(*h.messages()).text).chartab) {
+            if c <= 0x7f || !crate::unicode::reovim_isprint(c, (*(*h.messages()).text).chartab()) {
                 let translated = crate::value::normal_mode::retired::transchar(c);
                 if *translated == b' ' {
                     ptr::copy_nonoverlapping(c"<20>".as_ptr().cast(), translated, 5);

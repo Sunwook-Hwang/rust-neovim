@@ -10,9 +10,9 @@ use crate::{grapheme, unicode, utf8};
 pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
     unsafe {
         if c < 0x100 {
-            c > 0 && (*reovim_text_host.chartab.add(c as usize) & 0x10) != 0
+            c > 0 && (*reovim_text_host.chartab().add(c as usize) & 0x10) != 0
         } else {
-            unicode::reovim_isprint(c, reovim_text_host.chartab)
+            unicode::reovim_isprint(c, reovim_text_host.chartab())
         }
     }
 }

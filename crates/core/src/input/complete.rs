@@ -673,11 +673,11 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn identifier(&self, c: i32) -> bool {
-        unsafe { crate::text::reovim_text_chartab(c, (*self.text()).chartab, 32, false) }
+        unsafe { crate::text::reovim_text_chartab(c, (*self.text()).chartab(), 32, false) }
     }
     #[inline]
     pub(crate) unsafe fn filename(&self, c: i32) -> bool {
-        unsafe { crate::text::reovim_text_chartab(c, (*self.text()).chartab, 64, true) }
+        unsafe { crate::text::reovim_text_chartab(c, (*self.text()).chartab(), 64, true) }
     }
     #[inline]
     pub(crate) unsafe fn separator(&self, c: i32) -> bool {
@@ -688,7 +688,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn printable(&self, c: i32) -> bool {
-        unsafe { crate::unicode::reovim_isprint(c, (*self.text()).chartab) }
+        unsafe { crate::unicode::reovim_isprint(c, (*self.text()).chartab()) }
     }
     #[inline]
     pub(crate) unsafe fn word(&self, c: i32) -> bool {

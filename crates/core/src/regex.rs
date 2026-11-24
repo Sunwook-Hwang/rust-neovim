@@ -191,7 +191,7 @@ impl RegexHost {
     }
     #[inline]
     pub(crate) unsafe fn is_ident(&self, c: i32) -> bool {
-        unsafe { crate::text::reovim_text_chartab(c, reovim_text_host.chartab, 0x20, false) }
+        unsafe { crate::text::reovim_text_chartab(c, reovim_text_host.chartab(), 0x20, false) }
     }
     #[inline]
     pub(crate) unsafe fn is_word(&self, c: i32) -> bool {
@@ -5431,7 +5431,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
         if c <= 0 {
             return false;
         }
-        (*reovim_text_host.chartab.add(c as usize) & 0x40) != 0
+        (*reovim_text_host.chartab().add(c as usize) & 0x40) != 0
     }
 }
 unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {

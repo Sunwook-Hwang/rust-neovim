@@ -173,7 +173,7 @@ pub(crate) unsafe fn file_edit() -> *const crate::command::file_edit::FileEditHo
 }
 
 pub(crate) unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
-    unsafe { (*evaluator()).gc }
+    unsafe { (*evaluator()).gc() }
 }
 
 pub(crate) unsafe fn grid() -> *const crate::grid::controller::Host {

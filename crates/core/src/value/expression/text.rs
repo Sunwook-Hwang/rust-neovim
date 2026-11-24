@@ -12,12 +12,28 @@ pub struct StringBuilder {
     items: *mut u8,
 }
 #[repr(C)]
-pub struct TextHost {
-    pub plines_owner: *const crate::cursor::plines::Host,
-    expression: *const ExpressionHost,
-    pub(crate) chartab: *mut u8,
-    pub(crate) initialized: *mut bool,
-    pub(crate) translate_buf: *mut u8,
+pub struct TextHost(pub u8);
+impl TextHost {
+    #[inline(always)]
+    pub fn plines_owner(&self) -> *const crate::cursor::plines::Host {
+        &raw const crate::cursor::plines::retired::reovim_plines_host
+    }
+    #[inline(always)]
+    fn expression(&self) -> *const ExpressionHost {
+        &raw const crate::value::expression::reovim_expression_host
+    }
+    #[inline(always)]
+    pub(crate) fn chartab(&self) -> *mut u8 {
+        (&raw mut retired::G_CHARTAB).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn initialized(&self) -> *mut bool {
+        &raw mut retired::CHARTAB_INITIALIZED
+    }
+    #[inline(always)]
+    pub(crate) fn translate_buf(&self) -> *mut u8 {
+        (&raw mut retired::TRANSCHAR_CHARBUF).cast()
+    }
 }
 struct TextFrame<'a> {
     host: &'a TextHost,
@@ -1305,7 +1321,7 @@ text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
         if global {
             let unprint = if retired::text_uhex() { 4 } else { 2 };
             for c in 0..256 {
-                *e.chartab.add(c) = if (32..=126).contains(&c) {
+                *e.chartab().add(c) = if (32..=126).contains(&c) {
                     17
                 } else if c >= 160 {
                     81
@@ -1329,7 +1345,7 @@ text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
                 return 0;
             }
         }
-        *e.initialized = true;
+        *e.initialized() = true;
         1
     }
 });
@@ -1396,7 +1412,7 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
             let keyword = if option_kind == 3 { retired::text_buffer_table(buffer) } else { ptr::null_mut() };
             while c <= end {
                 if !alpha || retired::mb_islower(c) || retired::mb_isupper(c) {
-                    let slot = e.chartab.add(c as usize);
+                    let slot = e.chartab().add(c as usize);
                     if option_kind == 0 {
                         if exclude {
                             *slot &= !32;
@@ -1488,7 +1504,7 @@ text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
                 p = p.add(1);
             } else {
                 // byte2cells returns zero for a standalone non-ASCII byte.
-                let cells = if *p >= 128 { 0 } else { *e.chartab.add(*p as usize) & 7 };
+                let cells = if *p >= 128 { 0 } else { *e.chartab().add(*p as usize) & 7 };
                 len += if cells > 0 { usize::from(cells) } else { 4 };
                 p = p.add(1);
             }
@@ -1533,13 +1549,13 @@ text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capaci
                 let byte = *p;
                 p = p.add(1);
                 let translated = if byte >= 128 {
-                    retired::entry_transchar_nonprint(ptr::null(), e.translate_buf, i32::from(byte));
-                    e.translate_buf
+                    retired::entry_transchar_nonprint(ptr::null(), e.translate_buf(), i32::from(byte));
+                    e.translate_buf()
                 } else {
-                    if *e.initialized && *e.chartab.add(byte as usize) & 16 != 0 {
+                    if *e.initialized() && *e.chartab().add(byte as usize) & 16 != 0 {
                         // Preserve transchar_buf's shared buffer and printable output.
-                        *e.translate_buf = byte;
-                        *e.translate_buf.add(1) = 0;
+                        *e.translate_buf() = byte;
+                        *e.translate_buf().add(1) = 0;
                         *buffer.add(used) = byte;
                         used += 1;
                         continue;
@@ -1657,8 +1673,8 @@ text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, c
 text!(transchar_byte_buf, (e, buffer: *const c_void, c: i32) -> *mut u8, {
     unsafe {
         if c >= 128 {
-            retired::entry_transchar_nonprint(buffer, e.translate_buf, c);
-            e.translate_buf
+            retired::entry_transchar_nonprint(buffer, e.translate_buf(), c);
+            e.translate_buf()
         } else {
             retired::entry_transchar_buf(buffer, c)
         }
@@ -1671,7 +1687,7 @@ text!(char2cells, (e, c: i32) -> i32, {
         } else if c >= 128 {
             retired::utf_char2cells(c)
         } else {
-            i32::from(*e.chartab.add((c & 255) as usize) & 7)
+            i32::from(*e.chartab().add((c & 255) as usize) & 7)
         }
     }
 });
@@ -1680,7 +1696,7 @@ text!(ptr2cells, (e, p: *const u8) -> i32, {
         if *p >= 128 {
             retired::utf_ptr2cells(p)
         } else {
-            i32::from(*e.chartab.add(*p as usize) & 7)
+            i32::from(*e.chartab().add(*p as usize) & 7)
         }
     }
 });
@@ -1697,7 +1713,7 @@ text!(vim_iswordp_buf, (e, p: *const u8, buffer: *mut c_void) -> bool, {
 text!(vim_isfilec_or_wc, (e, c: i32) -> bool, {
     unsafe {
         let b = [c as u8, 0];
-        crate::text::reovim_text_chartab(c, e.chartab, 64, true) || c == 93 || retired::path_has_wildcard(b.as_ptr())
+        crate::text::reovim_text_chartab(c, e.chartab(), 64, true) || c == 93 || retired::path_has_wildcard(b.as_ptr())
     }
 });
 text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
@@ -1793,7 +1809,7 @@ text!(rem_backslash, (e, p: *const u8) -> bool, {
                 || (*p.add(1) < 128
                     && (*p.add(1) == b' '
                         || (!matches!(*p.add(1), b'*' | b'?')
-                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), e.chartab, 64, true)))))
+                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), e.chartab(), 64, true)))))
     }
 });
 
@@ -1805,7 +1821,7 @@ macro_rules! text_export {
         pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
             // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
             unsafe {
-                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression, variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
+                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression(), variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
                 $name(&frame,$($arg),*)
             }
         }
@@ -1844,7 +1860,7 @@ macro_rules! text_internal {
         pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
             // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
             unsafe {
-                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression, variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
+                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression(), variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
                 $name(&frame,$($arg),*)
             }
         }
@@ -1975,7 +1991,7 @@ impl TextHost {
     #[inline]
     pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 {
         unsafe {
-            crate::cursor::plines::reovim_linetabsize_col(a0, a1.cast_mut(), self.plines_owner)
+            crate::cursor::plines::reovim_linetabsize_col(a0, a1.cast_mut(), self.plines_owner())
         }
     }
 }

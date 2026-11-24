@@ -92,7 +92,7 @@ unsafe fn tab(_h: &Host, b: *mut c_void, col: i32) -> i32 {
 unsafe fn cells(_h: &Host, p: *const u8) -> i32 {
     unsafe {
         if *p < 128 {
-            i32::from(*(*text_host()).chartab.add(*p as usize) & 7)
+            i32::from(*(*text_host()).chartab().add(*p as usize) & 7)
         } else {
             crate::unicode::reovim_unicode_ptr2cells(
                 p,
@@ -555,7 +555,7 @@ unsafe fn linesize(
                 width2,
                 tabstop: load(b, B_P_TS),
                 vartabs: load(b, B_P_VTS_ARRAY),
-                chartab: (*text_host()).chartab,
+                chartab: (*text_host()).chartab(),
             };
             return crate::render::reovim_linesize_unicode(
                 (*ctx).line,

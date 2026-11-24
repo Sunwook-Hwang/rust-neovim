@@ -1159,7 +1159,7 @@ impl OptionHost {
     pub(crate) unsafe fn scriptlocal_name(&self, name: *mut u8) -> *mut u8 {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname(
-                (*(*(*self.screen).messages).vars).user,
+                (*(*(*self.screen).messages).vars).user(),
                 name,
             )
         }
@@ -1178,7 +1178,7 @@ impl OptionHost {
                 hi,
                 key,
                 hash,
-                (*(*(*self.screen).messages).vars).hash,
+                (*(*(*self.screen).messages).vars).hash(),
             )
         }
     }

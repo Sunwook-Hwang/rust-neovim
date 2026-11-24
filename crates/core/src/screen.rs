@@ -951,7 +951,7 @@ screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (),
         if load::<i32>(win, WIN_RIGHTLEFT) != 0 {
             let position = field::<i32>(win, w.win_cursor);
             let cursor = crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), *position, (*(*h.status).storage_buffer()).memline()).add(*position.add(1) as usize);
-            let width = if crate::statusline::cluster_cells(cursor, &*h.status) == 2 && crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(cursor), (*(*h.messages).text).chartab) { 2 } else { 1 };
+            let width = if crate::statusline::cluster_cells(cursor, &*h.status) == 2 && crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(cursor), (*(*h.messages).text).chartab()) { 2 } else { 1 };
             col = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - load::<i32>(win, crate::value::window::WIN_WCOL) - width;
         }
         let grid = crate::grid::controller::abi::reovim_grid_grid_adjust(field::<crate::grid::controller::View>(win, crate::value::window::WIN_GRIDVIEW), &mut row, &mut col, (*h.messages).grids);

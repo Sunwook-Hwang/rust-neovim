@@ -133,7 +133,7 @@ builtin!(reovim_builtin_state, (h, args, ret), {
         state_char(h, array, include, b'S');
     }
     let mut index = 0;
-    let depth = *(*lifecycle::evaluator_host()).callback_depth;
+    let depth = *(*lifecycle::evaluator_host()).callback_depth();
     while index < depth && index < 3 {
         state_char(h, array, include, b'c');
         index += 1;

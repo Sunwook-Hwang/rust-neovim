@@ -343,7 +343,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
             return;
         }
         (*state).entered = true;
-        let n = reovim_tv_get_lnum((*evaluator_host()).expression, args).max(0);
+        let n = reovim_tv_get_lnum((*evaluator_host()).expression(), args).max(0);
         let info = reovim_fold_info(window(), n, query());
         if info.lines > 0 {
             let mut buf = [0u8; 51];

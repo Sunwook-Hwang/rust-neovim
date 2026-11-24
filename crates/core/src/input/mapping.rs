@@ -258,7 +258,7 @@ impl MappingHost {
     unsafe fn find_function(&self, name: *const u8) -> *mut c_void {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_find_func(
-                (*(*crate::input::input_hf::messages()).vars).user,
+                (*(*crate::input::input_hf::messages()).vars).user(),
                 name,
             )
             .cast()
@@ -317,9 +317,9 @@ impl MappingHost {
             let buffer = *self.current_buffer();
             let translated = crate::text::reovim_text_translate(
                 character,
-                t.translate_buf,
-                t.chartab,
-                *t.initialized,
+                t.translate_buf(),
+                t.chartab(),
+                *t.initialized(),
                 !buffer.is_null()
                     && decoded == 13
                     && crate::options::reovim_get_fileformat(buffer, self.options()) == 2,

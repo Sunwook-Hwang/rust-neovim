@@ -6419,9 +6419,9 @@ impl SyntaxHost {
     unsafe fn printable(&self, c: i32) -> bool {
         unsafe {
             if c < 0x100 {
-                c > 0 && (*reovim_text_host.chartab.add(c as usize) & 0x10) != 0
+                c > 0 && (*reovim_text_host.chartab().add(c as usize) & 0x10) != 0
             } else {
-                crate::unicode::reovim_isprint(c, reovim_text_host.chartab)
+                crate::unicode::reovim_isprint(c, reovim_text_host.chartab())
             }
         }
     }

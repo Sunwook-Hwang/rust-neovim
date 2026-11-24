@@ -157,7 +157,7 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
     unsafe {
         for i in 0..len {
             let c = *name.add(i);
-            if !crate::unicode::reovim_isprint(c as i32, (*(*h.messages).text).chartab) {
+            if !crate::unicode::reovim_isprint(c as i32, (*(*h.messages).text).chartab()) {
                 group_error(0, h);
                 return 0;
             } else if !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'.' | b'@' | b'-') {
@@ -1676,7 +1676,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
             line = rest;
             if ends_command(*line) {
                 crate::value::expression::evaluator::parser::reovim_do_unlet(
-                    (*(*h.messages).vars).evaluator,
+                    (*(*h.messages).vars).evaluator(),
                     c"g:colors_name".as_ptr().cast(),
                     c"g:colors_name".to_bytes().len(),
                     true,

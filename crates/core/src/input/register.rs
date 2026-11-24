@@ -447,7 +447,7 @@ impl RegisterHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             if *text < 128 {
-                i32::from(*(*(*m).text).chartab.add(*text as usize) & 7)
+                i32::from(*(*(*m).text).chartab().add(*text as usize) & 7)
             } else {
                 let o = &*(*m).options;
                 let widths = crate::value::mbyte::retired::reovim_width_options();

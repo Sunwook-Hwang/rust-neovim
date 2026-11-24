@@ -419,10 +419,9 @@ pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
 pub static reovim_parser_host: u8 = 0;
 
 #[unsafe(no_mangle)]
-pub static reovim_continuation_host: Shared<[P; 4]> = Shared([
+pub static reovim_continuation_host: Shared<[P; 3]> = Shared([
     &raw const reovim_parser_host as P,
     &raw const crate::value::expression::evaluator::vars::retired::reovim_variable_host as P,
-    &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_host as P,
     &raw const crate::value::expression::evaluator::parser::encoding::retired::reovim_codec_host
         as P,
 ]);

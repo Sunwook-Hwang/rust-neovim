@@ -33,7 +33,7 @@ unsafe fn location(args: *mut Value) -> (i32, i32) {
     unsafe {
         (
             crate::value::expression::reovim_tv_get_lnum(
-                vars::retired::reovim_evaluator_host.expression,
+                vars::retired::reovim_evaluator_host.expression(),
                 args,
             ),
             (crate::value::reovim_tv_get_number_chk(values(), args.add(1), ptr::null_mut()) as i32)

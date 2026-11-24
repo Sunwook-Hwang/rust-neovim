@@ -1447,7 +1447,7 @@ pub(super) unsafe fn kernel_character(
         if out.length > 1 && out.code < 128 {
             out.first_byte = out.code;
         }
-        let chartab = (*(*windows_host()).text_host).chartab;
+        let chartab = (*(*windows_host()).text_host).chartab();
         if (out.length == 1 && out.first_byte >= 128)
             || (out.length >= 1 && out.code == 0)
             || (out.length > 1 && !crate::unicode::reovim_isprint(out.code, chartab))

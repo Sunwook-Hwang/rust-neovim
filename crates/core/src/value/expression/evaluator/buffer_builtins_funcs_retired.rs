@@ -8,15 +8,38 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for BufferBuiltinHost {}
 
-pub static reovim_buffer_builtin_host: BufferBuiltinHost = BufferBuiltinHost {
-    evaluator: &raw const reovim_evaluator_host,
-    current: (&raw const curbuf).cast(),
-    last: (&raw const lastbuf).cast(),
-    magic: (&raw mut p_magic).cast(),
-    compatibility: (&raw mut p_cpo).cast(),
-    empty: (&raw mut empty_string_option).cast(),
-    emsg_off: (&raw mut emsg_off).cast(),
-};
+pub static reovim_buffer_builtin_host: BufferBuiltinHost = BufferBuiltinHost(0);
+
+impl BufferBuiltinHost {
+    #[inline(always)]
+    pub(super) fn evaluator(&self) -> *const EvaluatorHost {
+        &raw const reovim_evaluator_host
+    }
+    #[inline(always)]
+    pub(super) fn current(&self) -> *const *mut c_void {
+        (&raw const curbuf).cast()
+    }
+    #[inline(always)]
+    pub(super) fn last(&self) -> *const *mut c_void {
+        (&raw const lastbuf).cast()
+    }
+    #[inline(always)]
+    pub(super) fn magic(&self) -> *mut i32 {
+        (&raw mut p_magic).cast()
+    }
+    #[inline(always)]
+    pub(super) fn compatibility(&self) -> *mut *mut u8 {
+        (&raw mut p_cpo).cast()
+    }
+    #[inline(always)]
+    pub(super) fn empty(&self) -> *mut u8 {
+        (&raw mut empty_string_option).cast()
+    }
+    #[inline(always)]
+    pub(super) fn emsg_off(&self) -> *mut i32 {
+        (&raw mut emsg_off).cast()
+    }
+}
 
 /// # Safety
 /// As the C function.

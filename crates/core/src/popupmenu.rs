@@ -1095,7 +1095,7 @@ unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
             width2: 0,
             tabstop: load(buffer, PREVIEW_WIDTH_OFFSETS[0]),
             vartabs: load(buffer, PREVIEW_WIDTH_OFFSETS[1]),
-            chartab: (*w.text_host).chartab,
+            chartab: (*w.text_host).chartab(),
         };
         crate::render::reovim_linesize_unicode(
             text,
@@ -1746,7 +1746,7 @@ unsafe fn pointer_cells(text: *const u8, utf_only: bool) -> i32 {
                 1
             } else {
                 (*(*(*grid_host()).windows).text_host)
-                    .chartab
+                    .chartab()
                     .add(*text as usize)
                     .read() as i32
                     & 7

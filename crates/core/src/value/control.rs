@@ -760,13 +760,13 @@ macro_rules! support{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$
  pub unsafe extern "C" fn $symbol(host:*const ControlHost,$($arg:$ty),*)->$ret{unsafe{let $h=&*host;$body}}
 };}
 support!(reovim_value_keys,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator()).expression, args, result, 0)
+    expression::reovim_tv_dict2list((*h.evaluator()).expression(), args, result, 0)
 });
 support!(reovim_value_values,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator()).expression, args, result, 1)
+    expression::reovim_tv_dict2list((*h.evaluator()).expression(), args, result, 1)
 });
 support!(reovim_value_dict_items,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator()).expression, args, result, 2)
+    expression::reovim_tv_dict2list((*h.evaluator()).expression(), args, result, 2)
 });
 support!(reovim_value_sort,(h,args:*mut Value,result:*mut Value)->(),{
     sort_uniq(h, args, result, true)
@@ -787,34 +787,34 @@ support!(reovim_value_compare_function_stable,(h,a:*const c_void,b:*const c_void
     item_compare_function(h, a, b, false)
 });
 support!(reovim_value_check_buffer,(h,args:*const Value,index:i32)->i32,{
-    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression, args, index)
+    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression(), args, index)
 });
 support!(reovim_value_check_lnum,(h,args:*const Value,index:i32)->i32,{
-    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression, args, index)
+    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression(), args, index)
 });
 support!(reovim_value_check_optional_dict,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_dict_arg((*h.evaluator()).expression, args, index)
+    expression::reovim_tv_check_for_dict_arg((*h.evaluator()).expression(), args, index)
 });
 support!(reovim_value_check_optional_number,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_number_arg((*h.evaluator()).expression, args, index)
+    expression::reovim_tv_check_for_number_arg((*h.evaluator()).expression(), args, index)
 });
 support!(reovim_value_check_optional_string,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_string_arg((*h.evaluator()).expression, args, index)
+    expression::reovim_tv_check_for_string_arg((*h.evaluator()).expression(), args, index)
 });
 support!(reovim_value_check_optional_string_list,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_string_or_list_arg((*h.evaluator()).expression, args, index)
+    expression::reovim_tv_check_for_string_or_list_arg((*h.evaluator()).expression(), args, index)
 });
 support!(reovim_value_dict_add_str,(h,dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
     reovim_tv_dict_add_str_len(h.values(), dict, key, length, text, -1)
@@ -830,7 +830,7 @@ support!(reovim_value_dict_item_alloc,(h,key:*const u8)->*mut DictItem,{
 });
 support!(reovim_value_dict_wrong_name,(h,dict:*mut Dict,value:*mut Value,name:*const u8)->i32,{
     i32::from(
-        (dict == (*h.evaluator()).global_dict
+        (dict == (*h.evaluator()).global_dict()
             || ptr::addr_of_mut!((*dict).table)
                 == expression::evaluator::userfunc::reovim_user_get_funccal_local_ht(h.user()))
             && matches!((*value).kind, FUNC | PARTIAL)

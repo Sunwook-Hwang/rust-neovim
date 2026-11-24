@@ -46,7 +46,7 @@ timer!(add_timer_info,reovim_timer_info,(ret:*mut Value,t:*mut u8)->(),{
   let v=values();let d=crate::value::reovim_tv_dict_alloc(v);crate::value::reovim_tv_list_append_dict(v,(*ret).data.list,d);
   for (key,number) in [(c"id".as_ptr(),i64::from(*field::<i32>(t,ID))),(c"time".as_ptr(),*field::<i64>(t,TIMEOUT)),(c"paused".as_ptr(),i64::from(*field::<bool>(t,PAUSED))),(c"repeat".as_ptr(),i64::from((*field::<i32>(t,REPEAT)).max(-1)))]{crate::value::reovim_tv_dict_add_nr(v,d,key.cast(),garray::string_len(key.cast()),number);}
   let item=crate::value::reovim_tv_dict_item_alloc_len(v,c"callback".as_ptr().cast(),8);if crate::value::reovim_tv_dict_add(v,d,item)==0{crate::allocation::xfree(item.cast());return;}
-  crate::value::expression::reovim_callback_put((*ev).expression,field(t,CALLBACK),ptr::addr_of_mut!((*item).value));
+  crate::value::expression::reovim_callback_put((*ev).expression(),field(t,CALLBACK),ptr::addr_of_mut!((*item).value));
  }
 });
 timer!(add_timer_info_all,reovim_timer_info_all,(ret:*mut Value)->(),{
@@ -59,7 +59,7 @@ timer!(timer_stop,reovim_timer_stop,(t:*mut u8)->(),{
  unsafe{if *field::<bool>(t,STOPPED){return;}*field::<bool>(t,STOPPED)=true;let w=field::<c_void>(t,WATCHER);crate::event::watchers::entry_time_watcher_stop(w);crate::event::watchers::entry_time_watcher_close(w,Some(super::retired::timer_close_cb));}
 });
 timer!(timer_close_cb,reovim_timer_closed,(watcher:*mut c_void,data:*mut c_void)->(),{
- unsafe{let _=watcher;let ev = crate::host_tables::evaluator();let t=data.cast::<u8>();let w=field::<u8>(t,WATCHER);crate::event::multiqueue::entry_multiqueue_free((*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()).cast());crate::value::expression::reovim_callback_free((*ev).expression,field(t,CALLBACK));let mut key=*field::<i32>(t,ID) as u64;let mut removed=core::mem::MaybeUninit::<*mut u8>::uninit();crate::maps::reovim_map_del(timer_map(),ptr::addr_of_mut!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),removed.as_mut_ptr().cast(),ptr::null_mut(),values().array);timer_decref(t);}
+ unsafe{let _=watcher;let ev = crate::host_tables::evaluator();let t=data.cast::<u8>();let w=field::<u8>(t,WATCHER);crate::event::multiqueue::entry_multiqueue_free((*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()).cast());crate::value::expression::reovim_callback_free((*ev).expression(),field(t,CALLBACK));let mut key=*field::<i32>(t,ID) as u64;let mut removed=core::mem::MaybeUninit::<*mut u8>::uninit();crate::maps::reovim_map_del(timer_map(),ptr::addr_of_mut!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),removed.as_mut_ptr().cast(),ptr::null_mut(),values().array);timer_decref(t);}
 });
 timer!(timer_start,reovim_timer_start,(timeout:i64,repeat:i32,callback:*const Callback)->u64,{
  unsafe{
@@ -95,7 +95,7 @@ timer!(f_timer_info,reovim_f_timer_info,(args:*mut Value,ret:*mut Value)->(),{
   // list that would be overwritten and left on the native GC chain.
   if (*args).kind==UNKNOWN{add_timer_info_all(ret);return;}
   crate::value::reovim_tv_list_alloc_ret(v,ret,-1);
-  if crate::value::expression::reovim_tv_check_for_number_arg((*ev).expression,args,0)==0{return;}
+  if crate::value::expression::reovim_tv_check_for_number_arg((*ev).expression(),args,0)==0{return;}
   let t=find_timer_by_nr(crate::value::reovim_tv_get_number_chk(v,args,ptr::null_mut()));if !t.is_null() && (!*field::<bool>(t,STOPPED) || *field::<i32>(t,REFS)>1){add_timer_info(ret,t);}
  }
 });
@@ -111,7 +111,7 @@ timer!(f_timer_start,reovim_f_timer_start,(args:*mut Value,ret:*mut Value)->(),{
   let ev = crate::host_tables::evaluator();
   let v=values();let mut repeat=1;(*ret).data.number= -1;if (*ev).secure(){return;}
   if (*args.add(2)).kind!=UNKNOWN{
-   if crate::value::expression::reovim_tv_check_for_nonnull_dict_arg((*ev).expression,args,2)==0{return;}
+   if crate::value::expression::reovim_tv_check_for_nonnull_dict_arg((*ev).expression(),args,2)==0{return;}
    let item=crate::value::reovim_tv_dict_find(v,(*args.add(2)).data.dict,c"repeat".as_ptr().cast(),6);
    if !item.is_null(){repeat=crate::value::reovim_tv_get_number_chk(v,ptr::addr_of!((*item).value),ptr::null_mut()) as i32;if repeat==0{repeat=1;}}
   }
@@ -120,7 +120,7 @@ timer!(f_timer_start,reovim_f_timer_start,(args:*mut Value,ret:*mut Value)->(),{
  }
 });
 timer!(f_timer_stop,reovim_f_timer_stop,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=ret;let ev = crate::host_tables::evaluator();if crate::value::expression::reovim_tv_check_for_number_arg((*ev).expression,args,0)==0{return;}let t=find_timer_by_nr(crate::value::reovim_tv_get_number_chk(values(),args,ptr::null_mut()));if !t.is_null(){timer_stop(t);}}
+ unsafe{let _=ret;let ev = crate::host_tables::evaluator();if crate::value::expression::reovim_tv_check_for_number_arg((*ev).expression(),args,0)==0{return;}let t=find_timer_by_nr(crate::value::reovim_tv_get_number_chk(values(),args,ptr::null_mut()));if !t.is_null(){timer_stop(t);}}
 });
 timer!(f_timer_stopall,reovim_f_timer_stopall,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=(args,ret);timer_stop_all();}

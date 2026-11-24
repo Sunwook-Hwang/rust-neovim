@@ -83,7 +83,7 @@ text_builtin!(f_sha256, reovim_f_sha256, {
 });
 text_builtin!(f_shellescape, reovim_f_shellescape, {
     |args: *mut Value, ret: *mut Value| unsafe {
-        let expr = vars::retired::reovim_evaluator_host.expression;
+        let expr = vars::retired::reovim_evaluator_host.expression();
         let special = crate::value::expression::reovim_non_zero_arg(expr, args.add(1));
         let mut buffer = [0u8; 65];
         (*ret).data.string = funcs_retired::native::vim_strsave_shellescape(
@@ -98,7 +98,7 @@ text_builtin!(f_keytrans, reovim_f_keytrans, {
     |args: *mut Value, ret: *mut Value| unsafe {
         (*ret).kind = STRING;
         if crate::value::expression::reovim_tv_check_for_string_arg(
-            vars::retired::reovim_evaluator_host.expression,
+            vars::retired::reovim_evaluator_host.expression(),
             args,
             0,
         ) == 0
@@ -115,7 +115,7 @@ text_builtin!(f_keytrans, reovim_f_keytrans, {
 text_builtin!(f_gettext, reovim_f_gettext, {
     |args: *mut Value, ret: *mut Value| unsafe {
         if crate::value::expression::reovim_tv_check_for_nonempty_string_arg(
-            vars::retired::reovim_evaluator_host.expression,
+            vars::retired::reovim_evaluator_host.expression(),
             args,
             0,
         ) == 0

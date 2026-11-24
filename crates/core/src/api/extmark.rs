@@ -1264,7 +1264,7 @@ unsafe fn set_mark(
                             ch,
                             (*(&raw const reovim_text_host)
                                 .cast::<crate::value::expression::text::TextHost>())
-                            .chartab,
+                            .chartab(),
                         )
                     {
                         helpers::set_error(a, err, 1, b"conceal char has to be printable");

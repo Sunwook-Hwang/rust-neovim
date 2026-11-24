@@ -704,7 +704,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
             EvaluatorFrame {
                 host: &*self.evaluator,
                 expression: ExpressionFrame {
-                    host: &*(*self.evaluator).expression,
+                    host: &*(*self.evaluator).expression(),
                     variables: [
                         std::cell::Cell::new(ptr::null_mut()),
                         std::cell::Cell::new(ptr::null_mut()),

@@ -106,7 +106,7 @@ unsafe fn set_errors(
 unsafe fn mark_value(v: *mut Value, id: i32) -> bool {
     unsafe {
         evaluator::gc::reovim_gc_item(
-            retired::reovim_evaluator_host.gc,
+            retired::reovim_evaluator_host.gc(),
             v,
             id,
             ptr::null_mut(),

@@ -168,7 +168,7 @@ unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
                 (*s).character,
                 (*((&raw const crate::value::expression::text::retired::reovim_text_host)
                     .cast::<crate::value::expression::text::TextHost>()))
-                .chartab,
+                .chartab(),
             ) {
                 crate::input::edit::movement::redraw(
                     *crate::input::buffer::buffer_hf::current_window(),

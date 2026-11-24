@@ -1355,7 +1355,7 @@ unsafe fn dict_set(
                     );
                 }
                 let mut type_error = false;
-                if d == (*helpers_hf::evaluator()).vim_dict
+                if d == (*helpers_hf::evaluator()).vim_dict()
                     && !evaluator::reovim_before_set_vvar(
                         helpers_hf::evaluator(),
                         key.data,

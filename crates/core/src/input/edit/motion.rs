@@ -102,7 +102,7 @@ motion!(reovim_beginline,(flags:i32)->(),_h,{
 motion!(reovim_oneright,()->i32,_h,{
  let e=&crate::input::edit::retired::reovim_edit_host;
  if super::lifecycle::virtual_active(window().cast()){
-  let saved= *cursor(e);let p=super::lifecycle::cursor_text();let width=if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*(&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>()).chartab){crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),p)}else{1};
+  let saved= *cursor(e);let p=super::lifecycle::cursor_text();let width=if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*(&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>()).chartab()){crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),p)}else{1};
   crate::input::edit::lifecycle::advance(window().cast(),crate::input::edit::lifecycle::visual_column()+width);*window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
   return i32::from(saved.col!=(*cursor(e)).col||saved.extra!=(*cursor(e)).extra);
  }
@@ -117,7 +117,7 @@ motion!(reovim_oneleft,()->i32,_h,{
  if super::lifecycle::virtual_active(window().cast()){
   let v=crate::input::edit::lifecycle::visual_column();if v==0{return 0;}let mut width=1;
   loop{crate::input::edit::lifecycle::advance(window().cast(),v-width);if crate::input::edit::lifecycle::visual_column()<v{break;}width+=1;}
-  if (*cursor(e)).extra==1{let p=super::lifecycle::cursor_text();if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*(&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>()).chartab)&&crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),p)>1{(*cursor(e)).extra=0;}}
+  if (*cursor(e)).extra==1{let p=super::lifecycle::cursor_text();if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*(&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>()).chartab())&&crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),p)>1{(*cursor(e)).extra=0;}}
   *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;adjust_skip();return 1;
  }
  if (*cursor(e)).col==0{return 0;}

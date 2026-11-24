@@ -509,7 +509,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                     (*s).character,
                     (*((&raw const crate::value::expression::text::retired::reovim_text_host)
                         .cast::<crate::value::expression::text::TextHost>()))
-                    .chartab,
+                    .chartab(),
                 ) {
                     complete::tail::reovim_ins_compl_enable_autocomplete(
                         (&raw const crate::input::complete::retired::reovim_complete_host)

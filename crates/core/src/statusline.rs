@@ -299,7 +299,7 @@ pub(crate) unsafe fn cluster_cells(text: *const u8, h: &StatusHost) -> i32 {
 unsafe fn character_cells(text: *const u8, h: &StatusHost) -> i32 {
     unsafe {
         if *text < 128 {
-            i32::from(*(*(*h.messages()).text).chartab.add(*text as usize) & 7)
+            i32::from(*(*(*h.messages()).text).chartab().add(*text as usize) & 7)
         } else {
             cluster_cells(text, h)
         }
@@ -1740,7 +1740,7 @@ pub unsafe extern "C" fn reovim_stl_expression(
             *w.visual_active = false;
         }
         *text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
-            (*(*h.messages()).vars).evaluator,
+            (*(*h.messages()).vars).evaluator(),
             *output,
             sandbox,
             false,
@@ -1749,13 +1749,13 @@ pub unsafe extern "C" fn reovim_stl_expression(
         *w.current_buf = saved_buffer;
         *w.visual_active = saved_visual;
         crate::value::expression::evaluator::parser::reovim_do_unlet(
-            (*(*h.messages()).vars).evaluator,
+            (*(*h.messages()).vars).evaluator(),
             c"g:actual_curbuf".as_ptr().cast(),
             15,
             true,
         );
         crate::value::expression::evaluator::parser::reovim_do_unlet(
-            (*(*h.messages()).vars).evaluator,
+            (*(*h.messages()).vars).evaluator(),
             c"g:actual_curwin".as_ptr().cast(),
             15,
             true,
@@ -2305,9 +2305,9 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope, (*h.messages()).options) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
         set_window_id(load::<i32>(win, crate::value::window::WIN_HANDLE) as i64, h);
-        used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe((*(*h.messages()).vars).evaluator, format.add(2), sandbox, false);
+        used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe((*(*h.messages()).vars).evaluator(), format.add(2), sandbox, false);
         if used_format.is_null() { used_format = format; }
-        crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages()).vars).evaluator, c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
+        crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages()).vars).evaluator(), c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
     }
     let fill = if fill == 0 { u32::from_ne_bytes([b' ', 0, 0, 0]) } else { fill };
     let mut line_number = *field::<i32>(win, w.win_cursor);

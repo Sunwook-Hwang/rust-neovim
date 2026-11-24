@@ -99,7 +99,7 @@ system!(get_system_output_as_rettv,reovim_system_output,(args:*mut Value,ret:*mu
   let mut read=0;let mut result=ptr::null_mut();let status=hosts::os_system(argv,input,len as usize,&mut result,&mut read);
   if profiling{crate::profile_retired::prof_child_exit(wait.as_mut_ptr());}crate::allocation::xfree(input.cast());hosts::reovim_system_shell_error(i64::from(status));
   if result.is_null(){if retlist{crate::value::reovim_tv_list_alloc_ret(values(),ret,0);}else{(*ret).data.string=duplicate(c"".as_ptr().cast(),0);}return;}
-  if retlist{let keep=if (*args.add(1)).kind!=UNKNOWN && (*args.add(2)).kind!=UNKNOWN{crate::value::reovim_tv_get_number_chk(values(),args.add(2),ptr::null_mut()) as i32}else{0};let list=crate::value::expression::reovim_string_to_list((*ev).expression,result,read,keep!=0);(*ret).data.list=list;if !list.is_null(){(*list).refs+=1;}(*ret).kind=LIST;crate::allocation::xfree(result.cast());}
+  if retlist{let keep=if (*args.add(1)).kind!=UNKNOWN && (*args.add(2)).kind!=UNKNOWN{crate::value::reovim_tv_get_number_chk(values(),args.add(2),ptr::null_mut()) as i32}else{0};let list=crate::value::expression::reovim_string_to_list((*ev).expression(),result,read,keep!=0);(*ret).data.list=list;if !list.is_null(){(*list).refs+=1;}(*ret).kind=LIST;crate::allocation::xfree(result.cast());}
   else{for i in 0..read{if *result.add(i)==0{*result.add(i)=1;}}if CRNL{let mut out=result;let mut text=result;while *text!=0{if *text==b'\r' && *text.add(1)==b'\n'{text=text.add(1);}*out= *text;out=out.add(1);text=text.add(1);}*out=0;}(*ret).data.string=result;}
  }
 });
@@ -114,7 +114,7 @@ system!(common_job_callbacks,reovim_system_job_callbacks,(options:*mut Dict,stdo
    (*stdout).buffered=crate::value::reovim_tv_dict_get_number_def(v,options,c"stdout_buffered".as_ptr().cast(),0)!=0;(*stderr).buffered=crate::value::reovim_tv_dict_get_number_def(v,options,c"stderr_buffered".as_ptr().cast(),0)!=0;
    if (*stdout).buffered && (*stdout).callback.kind==0{(*stdout).dict=options;}
 if (*stderr).buffered && (*stderr).callback.kind==0{(*stderr).dict=options;}(*options).refs+=1;true
-  }else{hosts::reovim_channel_reader_free_native(stdout);hosts::reovim_channel_reader_free_native(stderr);crate::value::expression::reovim_callback_free((*ev).expression,exit);false}
+  }else{hosts::reovim_channel_reader_free_native(stdout);hosts::reovim_channel_reader_free_native(stderr);crate::value::expression::reovim_callback_free((*ev).expression(),exit);false}
  }
 });
 

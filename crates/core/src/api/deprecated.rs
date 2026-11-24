@@ -398,7 +398,7 @@ unsafe fn vars(
                 }
                 fields::<*mut VimDict>(p, crate::value::window::TAB_VARS)
             }
-            _ => (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
+            _ => (*crate::api::helpers::helpers_hf::evaluator()).global_dict(),
         };
         helpers::reovim_api_dict_set_var(
             crate::api::vim::vim_hf::helpers(),

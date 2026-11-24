@@ -476,7 +476,7 @@ pub unsafe extern "C" fn reovim_hash_debug_results(host: *const HashHost) {
 }
 
 pub(crate) unsafe fn debug_results() {
-    unsafe { reovim_hash_debug_results((*crate::diff::var_runtime_host()).hash) }
+    unsafe { reovim_hash_debug_results((*crate::diff::var_runtime_host()).hash()) }
 }
 /// # Safety
 /// Host is the native hash host with its stable tombstone address.

@@ -215,7 +215,7 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
   loop{
    character=buffer::reovim_vpeekc(b);
    if character==0||special(character)||crate::utf8::lead_length(character as u8)!=1||length>=100{break;}
-   if width!=0{let byte=text[length-1];column+=if byte<128{(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab.add(byte as usize)&7)as i32}else{0};if column>=width{break;}}
+   if width!=0{let byte=text[length-1];column+=if byte<128{(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab().add(byte as usize)&7)as i32}else{0};if column>=width{break;}}
    if !*super::retired::no_abbr()&&!word(character)&&word(text[length-1]as i32){break;}
    character=buffer::reovim_vgetc(b);text[length]=character as u8;length+=1;
   }
@@ -312,7 +312,7 @@ text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{
  while column<target&&*ci.ptr!=0{
   // The fast Native path has no decoration/wrapping head for non-tab ASCII.
   // Read its live character table directly instead of a Rust -> C -> Rust round trip.
-  column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab.add(*ci.ptr as usize)&7)}else{cursor.char_size(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
+  column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab().add(*ci.ptr as usize)&7)}else{cursor.char_size(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
   let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,crate::value::mbyte::MbyteHost::arabic_shaping())};
  }
  }

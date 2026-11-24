@@ -50,18 +50,18 @@ pub unsafe extern "C" fn reovim_region_positions(
         let v = values();
         crate::value::reovim_tv_list_alloc_ret(v, result, -3);
         if super::super::reovim_tv_check_for_list_arg(
-            vars::retired::reovim_evaluator_host.expression,
+            vars::retired::reovim_evaluator_host.expression(),
             args,
             0,
         ) == 0
             || super::super::reovim_tv_check_for_list_arg(
-                vars::retired::reovim_evaluator_host.expression,
+                vars::retired::reovim_evaluator_host.expression(),
                 args,
                 1,
             ) == 0
             || ((*args.add(2)).kind != UNKNOWN
                 && super::super::reovim_tv_check_for_dict_arg(
-                    vars::retired::reovim_evaluator_host.expression,
+                    vars::retired::reovim_evaluator_host.expression(),
                     args,
                     2,
                 ) == 0)

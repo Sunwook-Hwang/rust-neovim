@@ -8,6 +8,14 @@ pub struct TagCursor {
     help_index: i32,
     search: *mut c_void,
 }
+/// `MAXPATHL` (formerly `Host::path_capacity`).
+const PATH_CAPACITY: usize = 4096;
+/// `MENU_ALL_MODES` (formerly `Host::menu_all`).
+const MENU_ALL_MODES: i32 = 127;
+/// `EXPAND_USER_COMMANDS` sentinel (formerly `Host::user_command`).
+const EXPAND_USER_COMMAND: i32 = -1;
+/// `WILD_NOSPACE`-style flag (formerly `Host::nospace`).
+const WILD_NOSPACE: u32 = 16;
 #[repr(C)]
 pub struct Host {
     evaluator: *const EvaluatorHost,
@@ -15,8 +23,6 @@ pub struct Host {
     definitions: *const Builtin,
     name_index: *mut i32,
     io: *mut u8,
-    path_capacity: usize,
-    menu_all: i32,
     emsg_off: *mut i32,
     verbose: *const i64,
     wild_ignore_case: *const i32,
@@ -24,8 +30,6 @@ pub struct Host {
     empty_option: *mut u8,
     expand_fields: *const usize,
     expand_constants: *const i32,
-    user_command: i32,
-    nospace: u32,
 }
 unsafe fn value_host(_h: &Host) -> *const ValueHost {
     &raw const crate::value::typval_retired::reovim_value_host
@@ -84,7 +88,7 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *co
         let h = &*host;
         let v = value_host(h);
         crate::value::reovim_tv_list_alloc_ret(v, result, -1);
-        let filename = crate::allocation::xmalloc(h.path_capacity).cast::<u8>();
+        let filename = crate::allocation::xmalloc(PATH_CAPACITY).cast::<u8>();
         let mut first = 1;
         let mut cursor = core::mem::MaybeUninit::<TagCursor>::uninit();
         while funcs_retired::native::get_tagfname(cursor.as_mut_ptr(), first, filename) == 1 {
@@ -106,7 +110,7 @@ pub unsafe extern "C" fn reovim_remaining_menu(
         let h = &*host;
         let v = value_host(h);
         crate::value::reovim_tv_list_alloc_ret(v, result, -3);
-        let mut modes = h.menu_all;
+        let mut modes = MENU_ALL_MODES;
         let mut mode_buffer = [0u8; 65];
         if (*args.add(1)).kind == STRING {
             let text = string(h, args.add(1), mode_buffer.as_mut_ptr());
@@ -146,8 +150,8 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(
         let mut ex: userfunc::ExCommand = core::mem::zeroed();
         ex.command = command;
         ex.arg = command;
-        ex.index = h.user_command;
-        ex.argument_flags |= h.nospace;
+        ex.index = EXPAND_USER_COMMAND;
+        ex.argument_flags |= WILD_NOSPACE;
         let mut error = ptr::null();
         if silent {
             *h.emsg_off = (*h.emsg_off).wrapping_add(1);
@@ -384,17 +388,13 @@ crate::foundations::layout!(
         definitions,
         name_index,
         io,
-        path_capacity,
-        menu_all,
         emsg_off,
         verbose,
         wild_ignore_case,
         completeslash,
         empty_option,
         expand_fields,
-        expand_constants,
-        user_command,
-        nospace
+        expand_constants
     }
 );
 

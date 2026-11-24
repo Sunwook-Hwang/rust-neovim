@@ -4,8 +4,6 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-use crate::cursor::plines::retired::reovim_plines_host;
-use crate::value::expression::reovim_expression_host;
 #[inline]
 fn curbuf() -> *mut *mut u8 {
     (&raw mut crate::startup::globals_retired::curbuf).cast()
@@ -70,9 +68,9 @@ pub(super) const ERANGE_VAL: i32 = 34;
 #[cfg(not(target_os = "macos"))]
 pub(super) const ERANGE_VAL: i32 = 34;
 
-static mut G_CHARTAB: [u8; 256] = [0; 256];
-static mut CHARTAB_INITIALIZED: bool = false;
-static mut TRANSCHAR_CHARBUF: [u8; 11] = [0; 11];
+pub(super) static mut G_CHARTAB: [u8; 256] = [0; 256];
+pub(super) static mut CHARTAB_INITIALIZED: bool = false;
+pub(super) static mut TRANSCHAR_CHARBUF: [u8; 11] = [0; 11];
 
 #[repr(transparent)]
 pub(super) struct TypeNamePtr(*const u8);
@@ -243,17 +241,8 @@ pub(super) unsafe extern "C" fn text_windows_quote() -> bool {
     }
 }
 
-// SAFETY: `TextHost` holds immutable process-lifetime pointers and function pointers.
-unsafe impl Sync for TextHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_text_host: TextHost = TextHost {
-    plines_owner: &raw const reovim_plines_host,
-    expression: &raw const reovim_expression_host,
-    chartab: (&raw mut G_CHARTAB).cast(),
-    initialized: &raw mut CHARTAB_INITIALIZED,
-    translate_buf: (&raw mut TRANSCHAR_CHARBUF).cast(),
-};
+pub static reovim_text_host: TextHost = TextHost(0);
 
 const HOST: *const TextHost = &raw const reovim_text_host;
 

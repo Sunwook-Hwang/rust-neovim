@@ -95,7 +95,7 @@ static mut reovim_user_completion: CompletionCursor = CompletionCursor {
     item: ptr::null_mut(),
 };
 
-unsafe extern "C" fn reovim_user_testing() -> bool {
+pub(crate) unsafe extern "C" fn reovim_user_testing() -> bool {
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
 }
 
@@ -215,7 +215,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
     }
 }
 
-unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
+pub(crate) unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
     unsafe { crate::ui::retired::ui_has(UI_CMDLINE) }
 }
 
@@ -242,7 +242,7 @@ pub(super) unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
     unsafe { crate::input::buffer::retired::restoreRedobuff(save_redo.cast()) }
 }
 
-unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {
+pub(crate) unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {
     unsafe {
         crate::lua::converter::executor::reovim_lua_set_sctx(
             current,
@@ -323,21 +323,20 @@ pub(super) unsafe extern "C" fn report_make_pending(pending: i32, value: *mut c_
 #[repr(C)]
 pub struct RetiredUserTable {
     arguments: *mut GArray,
-    testing: unsafe extern "C" fn() -> bool,
 }
 
-const _: () =
-    assert!(core::mem::size_of::<RetiredUserTable>() == core::mem::size_of::<parser::UserHost>());
+/// `funcargs` (formerly reached through the removed `parser::UserHost`).
+pub(crate) fn function_arguments() -> *mut GArray {
+    &raw mut funcargs
+}
 
 unsafe impl Sync for RetiredUserTable {}
 unsafe impl Sync for UserRuntime {}
 unsafe impl Sync for DefinitionHost {}
-unsafe impl Sync for UserFunctionHost {}
 
 #[unsafe(export_name = "reovim_user_host")]
 pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
     arguments: &raw mut funcargs,
-    testing: reovim_user_testing,
 };
 
 static reovim_user_runtime: UserRuntime = UserRuntime {
@@ -349,55 +348,172 @@ static reovim_user_runtime: UserRuntime = UserRuntime {
     no_wait: (&raw mut globals_retired::no_wait_return).cast(),
 };
 
-static reovim_user_definition_host: DefinitionHost = DefinitionHost {
-    command_ui: reovim_userfunc_command_ui,
-    block_leave: crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave,
-    command_row: (&raw mut globals_retired::cmdline_row).cast(),
-    message_row: (&raw const globals_retired::msg_row).cast(),
-    number: &raw mut reovim_userfunc_number,
-    path_compare: crate::paths::retired::entry_path_fnamecmp,
-    lua_context: reovim_userfunc_lua_context,
-};
+static reovim_user_definition_host: DefinitionHost = DefinitionHost(0);
+
+impl DefinitionHost {
+    #[inline(always)]
+    pub(super) fn command_row(&self) -> *mut i32 {
+        (&raw mut globals_retired::cmdline_row).cast()
+    }
+    #[inline(always)]
+    pub(super) fn message_row(&self) -> *const i32 {
+        (&raw const globals_retired::msg_row).cast()
+    }
+    #[inline(always)]
+    pub(super) fn number(&self) -> *mut i32 {
+        &raw mut reovim_userfunc_number
+    }
+}
 
 #[unsafe(no_mangle)]
-pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
-    values: &raw const crate::value::typval_retired::reovim_value_host,
-    hash: reovim_hash_host(),
-    table: &raw mut func_hashtab,
-    current: &raw mut current_funccal,
-    previous: &raw mut previous_funccal,
-    stack: &raw mut funccal_stack,
-    made_copy: &raw mut reovim_funccal_made_copy,
-    want_gc: (&raw mut globals_retired::want_garbage_collect).cast(),
-    backtrace: (&raw mut globals_retired::debug_backtrace_level).cast(),
-    did_emsg: (&raw const globals_retired::did_emsg).cast(),
-    evaluator: &raw const super::super::vars::retired::reovim_evaluator_host,
-    funcargs: &raw mut funcargs,
-    gc: reovim_gc_host(),
-    lambda_counter: &raw mut reovim_lambda_counter,
-    lambda_buffer: (&raw mut lambda_name).cast(),
-    script_context: (&raw const globals_retired::current_sctx).cast(),
-    modified_error: c"E454: Function list was modified".as_ptr().cast(),
-    debug_tick: (&raw const globals_retired::debug_tick).cast(),
-    profiling: (&raw const globals_retired::do_profiling).cast(),
-    script_id: (&raw const globals_retired::current_sctx).cast(),
-    io_buffer: (&raw mut globals_retired::IObuff).cast(),
-    thrown: (&raw const globals_retired::did_throw).cast(),
-    severe: (&raw mut globals_retired::emsg_severe).cast(),
-    key_typed: (&raw const globals_retired::KeyTyped).cast(),
-    wait_return: (&raw mut globals_retired::need_wait_return).cast(),
-    message_scroll: (&raw mut globals_retired::msg_scroll).cast(),
-    lines_left: (&raw mut globals_retired::lines_left).cast(),
-    rows: (&raw const globals_retired::Rows).cast(),
-    verbose: (&raw const globals_retired::p_verbose).cast(),
-    script_count: (&raw const script_items).cast(),
-    local_usage: &raw mut super::super::retired::eval_lavars_used,
-    text: &raw const crate::value::expression::text::retired::reovim_text_host,
-    runtime: &raw const reovim_user_runtime,
-    definition: &raw const reovim_user_definition_host,
-    completion: &raw mut reovim_user_completion,
-    lvalue: reovim_lvalue_host(),
-};
+pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost(0);
+
+impl UserFunctionHost {
+    #[inline(always)]
+    pub(super) fn values(&self) -> *const ValueHost {
+        &raw const crate::value::typval_retired::reovim_value_host
+    }
+    #[inline(always)]
+    pub(super) fn hash(&self) -> *const crate::hashtab::HashHost {
+        reovim_hash_host()
+    }
+    #[inline(always)]
+    pub(super) fn table(&self) -> *mut HashTable {
+        &raw mut func_hashtab
+    }
+    #[inline(always)]
+    pub(super) fn current(&self) -> *mut *mut Call {
+        &raw mut current_funccal
+    }
+    #[inline(always)]
+    pub(super) fn previous(&self) -> *mut *mut Call {
+        &raw mut previous_funccal
+    }
+    #[inline(always)]
+    pub(super) fn stack(&self) -> *mut *mut SavedCall {
+        &raw mut funccal_stack
+    }
+    #[inline(always)]
+    pub(super) fn made_copy(&self) -> *mut i32 {
+        &raw mut reovim_funccal_made_copy
+    }
+    #[inline(always)]
+    pub(super) fn want_gc(&self) -> *mut bool {
+        (&raw mut globals_retired::want_garbage_collect).cast()
+    }
+    #[inline(always)]
+    pub(super) fn backtrace(&self) -> *mut i32 {
+        (&raw mut globals_retired::debug_backtrace_level).cast()
+    }
+    #[inline(always)]
+    pub(super) fn did_emsg(&self) -> *const i32 {
+        (&raw const globals_retired::did_emsg).cast()
+    }
+    #[inline(always)]
+    pub(super) fn evaluator(&self) -> *const EvaluatorHost {
+        &raw const super::super::vars::retired::reovim_evaluator_host
+    }
+    #[inline(always)]
+    pub(super) fn funcargs(&self) -> *mut GArray {
+        &raw mut funcargs
+    }
+    #[inline(always)]
+    pub(super) fn gc(&self) -> *const gc::GcHost {
+        reovim_gc_host()
+    }
+    #[inline(always)]
+    pub(super) fn lambda_counter(&self) -> *mut i32 {
+        &raw mut reovim_lambda_counter
+    }
+    #[inline(always)]
+    pub(super) fn lambda_buffer(&self) -> *mut u8 {
+        (&raw mut lambda_name).cast()
+    }
+    #[inline(always)]
+    pub(super) fn script_context(&self) -> *const parser::ScriptContext {
+        (&raw const globals_retired::current_sctx).cast()
+    }
+    #[inline(always)]
+    pub(super) fn modified_error(&self) -> *const u8 {
+        c"E454: Function list was modified".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(super) fn debug_tick(&self) -> *const i32 {
+        (&raw const globals_retired::debug_tick).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn profiling(&self) -> *const i32 {
+        (&raw const globals_retired::do_profiling).cast()
+    }
+    #[inline(always)]
+    pub(super) fn script_id(&self) -> *const i32 {
+        (&raw const globals_retired::current_sctx).cast()
+    }
+    #[inline(always)]
+    pub(super) fn io_buffer(&self) -> *mut u8 {
+        (&raw mut globals_retired::IObuff).cast()
+    }
+    #[inline(always)]
+    pub(super) fn thrown(&self) -> *const bool {
+        (&raw const globals_retired::did_throw).cast()
+    }
+    #[inline(always)]
+    pub(super) fn severe(&self) -> *mut bool {
+        (&raw mut globals_retired::emsg_severe).cast()
+    }
+    #[inline(always)]
+    pub(super) fn key_typed(&self) -> *const bool {
+        (&raw const globals_retired::KeyTyped).cast()
+    }
+    #[inline(always)]
+    pub(super) fn wait_return(&self) -> *mut bool {
+        (&raw mut globals_retired::need_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(super) fn message_scroll(&self) -> *mut i32 {
+        (&raw mut globals_retired::msg_scroll).cast()
+    }
+    #[inline(always)]
+    pub(super) fn lines_left(&self) -> *mut i32 {
+        (&raw mut globals_retired::lines_left).cast()
+    }
+    #[inline(always)]
+    pub(super) fn rows(&self) -> *const i32 {
+        (&raw const globals_retired::Rows).cast()
+    }
+    #[inline(always)]
+    pub(super) fn verbose(&self) -> *const i64 {
+        (&raw const globals_retired::p_verbose).cast()
+    }
+    #[inline(always)]
+    pub(super) fn script_count(&self) -> *const i32 {
+        (&raw const script_items).cast()
+    }
+    #[inline(always)]
+    pub(super) fn local_usage(&self) -> *mut *mut bool {
+        &raw mut super::super::retired::eval_lavars_used
+    }
+    #[inline(always)]
+    pub(super) fn text(&self) -> *const crate::value::expression::text::TextHost {
+        &raw const crate::value::expression::text::retired::reovim_text_host
+    }
+    #[inline(always)]
+    pub(super) fn runtime(&self) -> *const UserRuntime {
+        &raw const reovim_user_runtime
+    }
+    #[inline(always)]
+    pub(super) fn definition(&self) -> *const DefinitionHost {
+        &raw const reovim_user_definition_host
+    }
+    #[inline(always)]
+    pub(super) fn completion(&self) -> *mut CompletionCursor {
+        &raw mut reovim_user_completion
+    }
+    #[inline(always)]
+    pub(super) fn lvalue(&self) -> *const lvalue::LValueHost {
+        reovim_lvalue_host()
+    }
+}
 
 macro_rules! uf_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

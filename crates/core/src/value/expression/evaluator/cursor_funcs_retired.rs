@@ -24,20 +24,13 @@ pub static reovim_cursor_builtin_host: CursorHost = CursorHost {
     current: (&raw const curwin).cast(),
     // offsetof(win_T, w_cursor / w_curswant / w_set_curswant / w_virtcol / w_valid)
     offsets: [136, 148, 152, 596, 540],
-    // VALID_VIRTCOL
-    virtual_valid: 4,
     current_buffer: (&raw const curbuf).cast(),
-    // offsetof(buf_T, b_fnum), offsetof(win_T, w_p_diff)
-    buffer_number: 0,
-    window_diff: 824,
     split_keep: (&raw const p_spk).cast(),
     skip_top: (&raw mut skip_update_topline).cast(),
     current_tab: (&raw const curtab).cast(),
     first_window: (&raw const firstwin).cast(),
     // offsetof(tabpage_T, tp_firstwin), offsetof(win_T, w_next)
     list_offsets: [40, 112],
-    // offsetof(buf_T, b_visual_mode_eval)
-    visual_mode: 1456,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_cursor_builtin_host;

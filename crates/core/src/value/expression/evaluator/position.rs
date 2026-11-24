@@ -10,7 +10,7 @@ const MARK_NUMBER: usize = 12;
 
 unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
     unsafe {
-        let _e = &*(*crate::host_tables::evaluator()).expression;
+        let _e = &*(*crate::host_tables::evaluator()).expression();
         crate::text_unicode::reovim_text_clusters(
             crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
             0,

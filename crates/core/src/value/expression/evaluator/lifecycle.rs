@@ -135,7 +135,7 @@ lifecycle!(eval_clear,reovim_lifecycle_clear,()->(),{
   vars::reovim_vars_clear_all(&raw const reovim_var_runtime_host);
   crate::runtime::reovim_free_scriptnames();
   crate::runtime::reovim_free_autoload_scriptnames();
-  gc::reovim_gc_collect((*evaluator_host()).gc,false);userfunc::reovim_user_free_all_functions(user_host());
+  gc::reovim_gc_collect((*evaluator_host()).gc(),false);userfunc::reovim_user_free_all_functions(user_host());
  }
 });
 lifecycle!(eval_to_string,reovim_lifecycle_string,(source:*mut u8,join:bool,simple:bool)->*mut u8,{
@@ -152,7 +152,7 @@ lifecycle!(set_argv_var,reovim_lifecycle_argv,(argv:*mut *mut u8,count:i32)->(),
  }
 });
 lifecycle!(get_callback_depth,reovim_lifecycle_callback_depth,()->i32,{
- unsafe{*(*evaluator_host()).callback_depth}
+ unsafe{*(*evaluator_host()).callback_depth()}
 });
 lifecycle!(is_luafunc,reovim_lifecycle_luafunc,(partial:*mut Partial)->bool,{
  unsafe{partial==(*evaluator_host()).lua_partial()}
