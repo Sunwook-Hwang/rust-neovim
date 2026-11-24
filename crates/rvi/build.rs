@@ -2,7 +2,9 @@
 //!
 //! Discovers and links ONLY:
 //! 1. The 25 in-tree vendored C library objects (`vterm`, `termkey`, `xdiff`,
-//!    `mpack`, `cjson`) from `build/reovim` (never any Neovim core `.c` files).
+//!    `mpack`, `cjson`) — reusing prebuilt `.c.o` objects from `build/reovim`
+//!    when present, or compiling the 25 vendored `.c` files directly via `cc`
+//!    when prebuilt objects are absent (never any Neovim core `.c` files).
 //! 2. The external C libraries (`luajit-5.1`, `uv`, `luv`, `tree-sitter`,
 //!    `unibilium`, `utf8proc`, `lpeg`, `iconv`, and platform system libs).
 
@@ -53,6 +55,8 @@ fn main() {
         "PREFIX_PATH",
         "DEPS_PREFIX",
         "HOMEBREW_PREFIX",
+        "CC",
+        "AR",
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
@@ -67,35 +71,161 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
-    link_vendored_c_archive(&repo_root, &out_dir);
+    link_vendored_c_archive(&repo_root, &out_dir, &target_os);
     link_external_c_libraries(&target_os);
 }
 
-fn link_vendored_c_archive(repo_root: &Path, out_dir: &Path) {
+fn vendored_source_rel(obj_rel: &str) -> String {
+    let no_obj = obj_rel
+        .strip_suffix(".o")
+        .expect("vendored object entry must end with .o");
+    if let Some(stripped) = no_obj.strip_prefix("__/") {
+        stripped.to_owned()
+    } else {
+        format!("nvim/{no_obj}")
+    }
+}
+
+fn collect_include_dirs(target_os: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for var in ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"] {
+        if let Some(prefix) = env::var_os(var) {
+            let inc = PathBuf::from(prefix).join("include");
+            if inc.is_dir() && !dirs.contains(&inc) {
+                dirs.push(inc);
+            }
+        }
+    }
+    let defaults: &[&str] = match target_os {
+        "macos" => &["/opt/homebrew/include", "/usr/local/include"],
+        "linux" => &["/usr/local/include", "/usr/include"],
+        _ => &["/usr/local/include", "/usr/include"],
+    };
+    for dir in defaults {
+        let p = PathBuf::from(dir);
+        if p.is_dir() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    dirs
+}
+
+fn compile_vendored_c_source(
+    cc: &std::ffi::OsStr,
+    src_path: &Path,
+    obj_path: &Path,
+    upstream_src: &Path,
+    build_dir: &Path,
+    sys_include_dirs: &[PathBuf],
+) {
+    let mut cmd = Command::new(cc);
+    cmd.args([
+        "-c",
+        "-O2",
+        "-DNDEBUG",
+        "-std=gnu99",
+        "-fsigned-char",
+        "-DHAVE_UNIBILIUM",
+        "-DREOVIM_RUST_CORE",
+        "-DUTF8PROC_STATIC",
+        "-D_GNU_SOURCE",
+        "-Wno-unused-function",
+        "-Wno-unused-parameter",
+    ]);
+
+    for inc in [
+        build_dir.join("src/nvim/auto"),
+        build_dir.join("include"),
+        build_dir.join("cmake.config"),
+        upstream_src.to_path_buf(),
+    ] {
+        if inc.is_dir() {
+            cmd.arg("-I").arg(&inc);
+        }
+    }
+    for inc in sys_include_dirs {
+        let luajit_inc = inc.join("luajit-2.1");
+        if luajit_inc.is_dir() {
+            cmd.arg("-isystem").arg(&luajit_inc);
+        }
+        cmd.arg("-isystem").arg(inc);
+    }
+
+    cmd.arg(src_path).arg("-o").arg(obj_path);
+
+    let status = cmd.status().unwrap_or_else(|e| {
+        panic!(
+            "failed to invoke {:?} to compile {}: {e}",
+            cc,
+            src_path.display()
+        )
+    });
+    assert!(
+        status.success(),
+        "{:?} failed with status {status} while compiling {}",
+        cc,
+        src_path.display()
+    );
+}
+
+fn link_vendored_c_archive(repo_root: &Path, out_dir: &Path, target_os: &str) {
     let build_dir = env::var_os("REOVIM_BUILD_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.join("build/reovim"));
     let obj_root = build_dir.join("src/nvim/CMakeFiles/nvim_bin.dir");
+    let upstream_src = repo_root.join("upstream/neovim/src");
 
     let mut obj_paths = Vec::with_capacity(VENDORED_OBJECTS.len());
-    let mut missing = Vec::new();
-    for rel in VENDORED_OBJECTS {
+    let mut missing: Vec<&str> = Vec::new();
+    for &rel in VENDORED_OBJECTS {
         let path = obj_root.join(rel);
         println!("cargo:rerun-if-changed={}", path.display());
         if path.is_file() {
             obj_paths.push(path);
         } else {
-            missing.push(path);
+            missing.push(rel);
         }
     }
 
     if !missing.is_empty() {
-        println!(
-            "cargo:warning=rvi: {} vendored C objects not found under {} (run `make build` first to populate vendored C objects)",
-            missing.len(),
-            obj_root.display()
-        );
-        return;
+        let can_compile_directly = upstream_src.is_dir()
+            && build_dir.join("include").is_dir()
+            && build_dir.join("src/nvim/auto").is_dir();
+        if !can_compile_directly {
+            println!(
+                "cargo:warning=rvi: {} vendored C objects not found under {} (run `make build` first to populate vendored C objects)",
+                missing.len(),
+                obj_root.display()
+            );
+            return;
+        }
+
+        let cc = env::var_os("CC").unwrap_or_else(|| "cc".into());
+        let sys_include_dirs = collect_include_dirs(target_os);
+        let compile_dir = out_dir.join("vendored_objs");
+        std::fs::create_dir_all(&compile_dir).expect("create vendored_objs dir");
+
+        for rel in missing {
+            let src_rel = vendored_source_rel(rel);
+            let src_path = upstream_src.join(&src_rel);
+            println!("cargo:rerun-if-changed={}", src_path.display());
+            assert!(
+                src_path.is_file(),
+                "vendored C source not found: {}",
+                src_path.display()
+            );
+            let flat_obj = rel.replace('/', "_");
+            let out_obj = compile_dir.join(flat_obj);
+            compile_vendored_c_source(
+                &cc,
+                &src_path,
+                &out_obj,
+                &upstream_src,
+                &build_dir,
+                &sys_include_dirs,
+            );
+            obj_paths.push(out_obj);
+        }
     }
 
     let archive_path = out_dir.join("librvi_vendored.a");
