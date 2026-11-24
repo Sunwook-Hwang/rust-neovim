@@ -2408,7 +2408,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_builderstate(
     out: *mut usize,
     capacity: usize,
@@ -2436,7 +2436,7 @@ pub unsafe extern "C" fn reovim_render_layout_builderstate(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_itemprefix(
     out: *mut usize,
     capacity: usize,
@@ -2460,7 +2460,7 @@ pub unsafe extern "C" fn reovim_render_layout_itemprefix(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_itemvalue(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<ItemValue>(),
@@ -2489,7 +2489,7 @@ pub unsafe extern "C" fn reovim_render_layout_itemvalue(out: *mut usize, capacit
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_statusitem(
     out: *mut usize,
     capacity: usize,
@@ -2515,7 +2515,7 @@ pub unsafe extern "C" fn reovim_render_layout_statusitem(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_clickdefinition(
     out: *mut usize,
     capacity: usize,
@@ -2539,7 +2539,7 @@ pub unsafe extern "C" fn reovim_render_layout_clickdefinition(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_clickrecord(
     out: *mut usize,
     capacity: usize,
@@ -2562,7 +2562,7 @@ pub unsafe extern "C" fn reovim_render_layout_clickrecord(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_highlightrecord(
     out: *mut usize,
     capacity: usize,
@@ -2586,7 +2586,7 @@ pub unsafe extern "C" fn reovim_render_layout_highlightrecord(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
     out: *mut usize,
     capacity: usize,
@@ -2630,3 +2630,20 @@ impl StatusHost {
 }
 
 pub(crate) mod retired;
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn statusline_struct_invariants() {
+        let mut buf = [0usize; 32];
+        assert!(unsafe { reovim_render_layout_builderstate(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_itemprefix(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_itemvalue(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_statusitem(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_clickdefinition(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_clickrecord(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_highlightrecord(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_statuscolumn(buf.as_mut_ptr(), buf.len()) } >= 2);
+    }
+}

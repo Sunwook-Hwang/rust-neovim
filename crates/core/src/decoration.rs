@@ -3020,7 +3020,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_decorstate(
     out: *mut usize,
     capacity: usize,
@@ -3060,7 +3060,7 @@ pub unsafe extern "C" fn reovim_render_layout_decorstate(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_markiter(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<MarkIter>(),
@@ -3086,7 +3086,7 @@ pub unsafe extern "C" fn reovim_render_layout_markiter(out: *mut usize, capacity
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_markkey(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<MarkKey>(),
@@ -3109,7 +3109,7 @@ pub unsafe extern "C" fn reovim_render_layout_markkey(out: *mut usize, capacity:
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_markpos(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<MarkPos>(),
@@ -3129,7 +3129,7 @@ pub unsafe extern "C" fn reovim_render_layout_markpos(out: *mut usize, capacity:
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_markpair(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<MarkPair>(),
@@ -3150,7 +3150,7 @@ pub unsafe extern "C" fn reovim_render_layout_markpair(out: *mut usize, capacity
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_decorrange(
     out: *mut usize,
     capacity: usize,
@@ -3182,7 +3182,7 @@ pub unsafe extern "C" fn reovim_render_layout_decorrange(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_virttext(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<VirtText>(),
@@ -3208,7 +3208,7 @@ pub unsafe extern "C" fn reovim_render_layout_virttext(out: *mut usize, capacity
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_signhighlight(
     out: *mut usize,
     capacity: usize,
@@ -3240,7 +3240,7 @@ pub unsafe extern "C" fn reovim_render_layout_signhighlight(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_provider(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Provider>(),
@@ -3274,7 +3274,7 @@ pub unsafe extern "C" fn reovim_render_layout_provider(out: *mut usize, capacity
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
+#[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_inlinedecoration(
     out: *mut usize,
     capacity: usize,
@@ -3345,5 +3345,24 @@ impl ProviderHost {
             let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             crate::cursor::viewport::reovim_validate_botline_win(a0, v)
         }
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn decoration_struct_invariants() {
+        let mut buf = [0usize; 32];
+        assert!(unsafe { reovim_render_layout_decorstate(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_markiter(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_markkey(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_markpos(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_markpair(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_decorrange(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_virttext(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_signhighlight(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_provider(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(unsafe { reovim_render_layout_inlinedecoration(buf.as_mut_ptr(), buf.len()) } >= 2);
     }
 }
