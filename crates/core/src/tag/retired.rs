@@ -211,6 +211,21 @@ pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const 
     unsafe { reovim_tag_option_set(args) }
 }
 
+/// `void free_tagfunc_option(void)`
+///
+/// # Safety
+/// Runs on exit under `exitfree`.
+#[cfg(feature = "exitfree")]
+pub(crate) unsafe extern "C" fn free_tagfunc_option() {
+    unsafe {
+        crate::value::expression::reovim_callback_free(
+            (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
+                .cast(),
+            (&raw mut tfu_cb).cast(),
+        )
+    }
+}
+
 /// `bool set_ref_in_tagfunc(int copyID)`
 ///
 /// # Safety

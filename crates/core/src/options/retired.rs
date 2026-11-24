@@ -221,23 +221,68 @@ use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(crate) fn last_set_msg(a0: OptionContext);
-    fn nlua_exec(
-        text: ApiString,
-        chunkname: *const u8,
-        args: ApiArray,
-        mode: i32,
-        arena: *mut c_void,
-        error: *mut ApiError,
-    ) -> ApiObject;
-    pub(crate) fn pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32);
-    pub(crate) fn pum_redraw();
-    pub(super) fn reovim_spell_compile_cap_direct(a0: *mut c_void) -> *const u8;
-    pub(crate) fn sb_text_start_cmdline();
-    pub(crate) fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst);
-    pub(crate) fn viml_pexpr_parse(a0: *mut c_void, a1: i32) -> crate::completion::CommandExprAst;
+pub(crate) unsafe extern "C" fn last_set_msg(a0: OptionContext) {
+    unsafe {
+        crate::value::expression::evaluator::retired::last_set_msg(core::mem::transmute::<
+            OptionContext,
+            crate::value::expression::evaluator::parser::ScriptContext,
+        >(a0))
+    }
+}
+unsafe extern "C-unwind" fn nlua_exec(
+    text: ApiString,
+    chunkname: *const u8,
+    args: ApiArray,
+    mode: i32,
+    arena: *mut c_void,
+    error: *mut ApiError,
+) -> ApiObject {
+    unsafe {
+        core::mem::transmute(crate::lua::converter::executor::retired::nlua_exec(
+            core::mem::transmute(text),
+            chunkname,
+            core::mem::transmute(args),
+            mode,
+            arena.cast(),
+            error.cast(),
+        ))
+    }
+}
+pub(crate) unsafe extern "C" fn pum_display(
+    a0: *mut PopupItem,
+    a1: i32,
+    a2: i32,
+    a3: bool,
+    a4: i32,
+) {
+    unsafe { crate::popupmenu::retired::pum_display(a0.cast(), a1, a2, a3, a4) }
+}
+pub(crate) unsafe extern "C" fn sb_text_start_cmdline() {
+    unsafe {
+        crate::message::reovim_sb_text_start_cmdline(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        );
+    }
+}
+pub(crate) use crate::popupmenu::retired::pum_redraw;
+pub(super) use crate::spell::incoming::reovim_spell_compile_cap_direct;
+pub(crate) unsafe extern "C" fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst) {
+    unsafe {
+        crate::viml::expressions::retired::viml_pexpr_free_ast(core::mem::transmute::<
+            crate::completion::CommandExprAst,
+            crate::viml::expressions::Ast,
+        >(a0))
+    }
+}
+pub(crate) unsafe extern "C" fn viml_pexpr_parse(
+    a0: *mut c_void,
+    a1: i32,
+) -> crate::completion::CommandExprAst {
+    unsafe {
+        core::mem::transmute::<crate::viml::expressions::Ast, crate::completion::CommandExprAst>(
+            crate::viml::expressions::retired::viml_pexpr_parse(a0.cast(), a1),
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn set_context_in_autocmd(
     a0: *mut c_void,

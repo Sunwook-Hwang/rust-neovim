@@ -41,6 +41,7 @@ unsafe impl Sync for BufferOptionOperation {}
 unsafe impl Sync for DependentOptionField {}
 unsafe impl Sync for OptionCompletionState {}
 
+pub(super) use crate::input::mapping::retired::langmap_init;
 use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::empty_string_option;
@@ -105,13 +106,16 @@ use crate::startup::globals_retired::p_window;
 use crate::startup::globals_retired::p_wm;
 use crate::startup::globals_retired::spo_flags;
 use crate::startup::globals_retired::ve_flags;
-unsafe extern "C" {
-    pub(super) fn langmap_init();
-    #[cfg(feature = "exitfree")]
-    pub(super) fn free_operatorfunc_option();
-    #[cfg(feature = "exitfree")]
-    pub(super) fn free_tagfunc_option();
+#[cfg(feature = "exitfree")]
+pub(super) unsafe extern "C" fn free_operatorfunc_option() {
+    unsafe {
+        crate::value::operators::reovim_free_operatorfunc_option(
+            &raw const crate::value::operators::retired::reovim_ops_host,
+        )
+    }
 }
+#[cfg(feature = "exitfree")]
+pub(super) use crate::tag::retired::free_tagfunc_option;
 #[cfg(feature = "exitfree")]
 pub(super) unsafe extern "C" fn free_findfunc_option() {
     unsafe { crate::command::ex_docmd_retired::free_findfunc_option() }
