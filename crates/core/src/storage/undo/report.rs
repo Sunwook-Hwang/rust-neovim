@@ -174,7 +174,7 @@ pub unsafe fn undo_list() {
         if storage.len == 0 {
             retired::reovim_undo_native_list_message(false);
         } else {
-            ((*array).sort)(storage.data.cast(), storage.len);
+            (*array).sort(storage.data.cast(), storage.len);
             retired::msg_start();
             retired::reovim_undo_native_list_message(true);
             let mut i = 0;

@@ -17,49 +17,101 @@ pub struct Arena {
     pub size: usize,
 }
 #[repr(C)]
-pub struct AllocationHost {
-    pub malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-    pub realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    pub free: unsafe extern "C" fn(*mut c_void),
-    pub release_scrollback: unsafe extern "C-unwind" fn(bool),
-    pub release_memfiles: unsafe extern "C-unwind" fn() -> bool,
-    pub exit: unsafe extern "C" fn(*const u8),
-    pub report: unsafe extern "C" fn(usize),
-    pub out_of_memory: *const u8,
-    pub too_large: *const u8,
-    pub trying: *mut bool,
-    pub reported: *mut bool,
-    pub silent: *mut i32,
-    pub reuse: *mut *mut Block,
-    pub reused: *mut usize,
-    pub allocated: *mut usize,
+pub struct AllocationHost(pub u8);
+
+#[cfg(not(test))]
+impl AllocationHost {
+    #[inline(always)]
+    pub(crate) unsafe fn malloc(&self, n: usize) -> *mut c_void {
+        unsafe { (crate::foundations::memory_retired::mem_malloc)(n) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
+        unsafe { (crate::foundations::memory_retired::mem_calloc)(n, size) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
+        unsafe { (crate::foundations::memory_retired::mem_realloc)(p, n) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn free(&self, p: *mut c_void) {
+        unsafe { (crate::foundations::memory_retired::mem_free)(p) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn release_scrollback(&self, force: bool) {
+        unsafe { crate::foundations::memory_retired::release_scrollback(force) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn release_memfiles(&self) -> bool {
+        unsafe { crate::storage::memfile::mf_release_all() }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn exit(&self, msg: *const u8) -> ! {
+        unsafe { crate::startup::main_retired::preserve_exit(msg.cast()) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn report(&self, size: usize) {
+        unsafe { crate::foundations::memory_retired::reovim_allocation_report(size) }
+    }
+
+    #[inline(always)]
+    pub(crate) fn out_of_memory(&self) -> *const u8 {
+        (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>()
+    }
+
+    #[inline(always)]
+    pub(crate) fn too_large(&self) -> *const u8 {
+        c"Nvim: Data too large to fit into virtual memory space\n"
+            .as_ptr()
+            .cast()
+    }
+
+    #[inline(always)]
+    pub(crate) fn trying(&self) -> *mut bool {
+        crate::foundations::memory_retired::trying_ptr()
+    }
+
+    #[inline(always)]
+    pub(crate) fn reported(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>()
+    }
+
+    #[inline(always)]
+    pub(crate) fn silent(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>()
+    }
+
+    #[inline(always)]
+    pub(crate) fn reuse(&self) -> *mut *mut Block {
+        crate::foundations::memory_retired::reuse_ptr()
+    }
+
+    #[inline(always)]
+    pub(crate) fn reused(&self) -> *mut usize {
+        crate::foundations::memory_retired::reused_ptr()
+    }
+
+    #[inline(always)]
+    pub(crate) fn allocated(&self) -> *mut usize {
+        (&raw mut crate::startup::globals_retired::arena_alloc_count).cast::<usize>()
+    }
 }
 
 #[cfg(test)]
 static TEST_FREE_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
-unsafe fn test_host() -> *const AllocationHost {
-    use core::sync::atomic::Ordering;
-
+mod test_impl {
+    use super::{AllocationHost, Block, TEST_FREE_CALLS};
     use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
-
-    unsafe extern "C" fn test_free(p: *mut c_void) {
-        TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
-        unsafe { free(p) };
-    }
-    unsafe extern "C-unwind" fn test_release_scrollback(_force: bool) {}
-    unsafe extern "C-unwind" fn test_release_memfiles() -> bool {
-        false
-    }
-    unsafe extern "C" fn test_exit(_msg: *const u8) {
-        std::process::abort();
-    }
-    unsafe extern "C" fn test_report(_size: usize) {}
-
-    struct SyncWrap(AllocationHost);
-    unsafe impl Sync for SyncWrap {}
+    use core::{ffi::c_void, ptr, sync::atomic::Ordering};
 
     static mut TRYING: bool = false;
     static mut REPORTED: bool = false;
@@ -68,26 +120,149 @@ unsafe fn test_host() -> *const AllocationHost {
     static mut REUSED: usize = 0;
     static mut ALLOCATED: usize = 0;
 
-    static TEST_HOST: SyncWrap = SyncWrap(AllocationHost {
-        malloc,
-        calloc,
-        realloc,
-        free: test_free,
-        release_scrollback: test_release_scrollback,
-        release_memfiles: test_release_memfiles,
-        exit: test_exit,
-        report: test_report,
-        out_of_memory: c"out of memory".as_ptr().cast(),
-        too_large: c"too large".as_ptr().cast(),
-        trying: &raw mut TRYING,
-        reported: &raw mut REPORTED,
-        silent: &raw mut SILENT,
-        reuse: &raw mut REUSE,
-        reused: &raw mut REUSED,
-        allocated: &raw mut ALLOCATED,
-    });
+    pub(super) static mut MOCK_TRYING: bool = false;
+    pub(super) static mut MOCK_REPORTED: bool = false;
+    pub(super) static mut MOCK_SILENT: i32 = 0;
+    pub(super) static mut MOCK_REUSE: *mut Block = ptr::null_mut();
+    pub(super) static mut MOCK_REUSED: usize = 0;
+    pub(super) static mut MOCK_ALLOCATED: usize = 0;
 
-    &raw const TEST_HOST.0
+    pub(super) static TEST_HOST: AllocationHost = AllocationHost(0);
+
+    impl AllocationHost {
+        #[inline(always)]
+        pub(crate) unsafe fn malloc(&self, n: usize) -> *mut c_void {
+            if self.0 == 1 {
+                ptr::null_mut()
+            } else {
+                unsafe { malloc(n) }
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
+            if self.0 == 1 {
+                ptr::null_mut()
+            } else {
+                unsafe { calloc(n, size) }
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
+            if self.0 == 1 {
+                ptr::null_mut()
+            } else {
+                unsafe { realloc(p, n) }
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn free(&self, p: *mut c_void) {
+            if self.0 == 1 {
+                unsafe { super::tests::mock_free_block(p) };
+            } else {
+                TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
+                unsafe { free(p) };
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn release_scrollback(&self, force: bool) {
+            if self.0 == 1 {
+                super::tests::mock_release_scrollback(force);
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn release_memfiles(&self) -> bool {
+            if self.0 == 1 {
+                super::tests::mock_release_memfiles()
+            } else {
+                false
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn exit(&self, _msg: *const u8) -> ! {
+            if self.0 == 1 {
+                panic!("unexpected oom exit");
+            }
+            std::process::abort();
+        }
+
+        #[inline(always)]
+        pub(crate) unsafe fn report(&self, _size: usize) {}
+
+        #[inline(always)]
+        pub(crate) fn out_of_memory(&self) -> *const u8 {
+            c"out of memory".as_ptr().cast()
+        }
+
+        #[inline(always)]
+        pub(crate) fn too_large(&self) -> *const u8 {
+            c"too large".as_ptr().cast()
+        }
+
+        #[inline(always)]
+        pub(crate) fn trying(&self) -> *mut bool {
+            if self.0 == 1 {
+                &raw mut MOCK_TRYING
+            } else {
+                &raw mut TRYING
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) fn reported(&self) -> *mut bool {
+            if self.0 == 1 {
+                &raw mut MOCK_REPORTED
+            } else {
+                &raw mut REPORTED
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) fn silent(&self) -> *mut i32 {
+            if self.0 == 1 {
+                &raw mut MOCK_SILENT
+            } else {
+                &raw mut SILENT
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) fn reuse(&self) -> *mut *mut Block {
+            if self.0 == 1 {
+                &raw mut MOCK_REUSE
+            } else {
+                &raw mut REUSE
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) fn reused(&self) -> *mut usize {
+            if self.0 == 1 {
+                &raw mut MOCK_REUSED
+            } else {
+                &raw mut REUSED
+            }
+        }
+
+        #[inline(always)]
+        pub(crate) fn allocated(&self) -> *mut usize {
+            if self.0 == 1 {
+                &raw mut MOCK_ALLOCATED
+            } else {
+                &raw mut ALLOCATED
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+unsafe fn test_host() -> *const AllocationHost {
+    &raw const test_impl::TEST_HOST
 }
 
 #[inline]
@@ -141,51 +316,47 @@ pub(crate) unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_free_reuse_blks(host: *const AllocationHost) {
     unsafe {
         let h = &*host;
-        while *h.reused > 0 {
-            let block = *h.reuse;
-            *h.reuse = (*block).previous;
-            (h.free)(block.cast());
-            *h.reused -= 1;
+        while *h.reused() > 0 {
+            let block = *h.reuse();
+            *h.reuse() = (*block).previous;
+            h.free(block.cast());
+            *h.reused() -= 1;
         }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_try_to_free_memory(host: *const AllocationHost) {
     unsafe {
         let h = &*host;
-        if *h.trying {
+        if *h.trying() {
             return;
         }
-        *h.trying = true;
-        (h.release_scrollback)(true);
-        (h.release_memfiles)();
+        *h.trying() = true;
+        h.release_scrollback(true);
+        h.release_memfiles();
         reovim_arena_free_reuse_blks(h);
-        *h.trying = false;
+        *h.trying() = false;
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_outofmem_msg(size: usize, host: *const AllocationHost) {
     unsafe {
         let h = &*host;
-        if *h.reported {
+        if *h.reported() {
             return;
         }
-        *h.silent = 0;
-        *h.reported = true;
-        (h.report)(size);
+        *h.silent() = 0;
+        *h.reported() = true;
+        h.report(size);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_try_malloc(
     size: usize,
     host: *const AllocationHost,
@@ -193,17 +364,16 @@ pub unsafe extern "C" fn reovim_try_malloc(
     unsafe {
         let h = &*host;
         let allocated = size.max(1);
-        let mut result = (h.malloc)(allocated);
+        let mut result = h.malloc(allocated);
         if result.is_null() {
             reovim_try_to_free_memory(h);
-            result = (h.malloc)(allocated);
+            result = h.malloc(allocated);
         }
         result
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_verbose_try_malloc(
     size: usize,
     host: *const AllocationHost,
@@ -219,29 +389,26 @@ pub unsafe extern "C" fn reovim_verbose_try_malloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xmalloc(size: usize, host: *const AllocationHost) -> *mut c_void {
     unsafe {
         let h = &*host;
         let result = reovim_try_malloc(size, h);
         if result.is_null() {
-            (h.exit)(h.out_of_memory);
+            h.exit(h.out_of_memory());
         }
         result
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xfree(allocation: *mut c_void, host: *const AllocationHost) {
     unsafe {
         let h = &*host;
-        (h.free)(allocation);
+        h.free(allocation);
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xcalloc(
     count: usize,
     size: usize,
@@ -254,12 +421,12 @@ pub unsafe extern "C" fn reovim_xcalloc(
         } else {
             (1, 1)
         };
-        let mut result = (h.calloc)(count, size);
+        let mut result = h.calloc(count, size);
         if result.is_null() {
             reovim_try_to_free_memory(h);
-            result = (h.calloc)(count, size);
+            result = h.calloc(count, size);
             if result.is_null() {
-                (h.exit)(h.out_of_memory);
+                h.exit(h.out_of_memory());
             }
         }
         result
@@ -267,7 +434,6 @@ pub unsafe extern "C" fn reovim_xcalloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xrealloc(
     allocation: *mut c_void,
     size: usize,
@@ -276,12 +442,12 @@ pub unsafe extern "C" fn reovim_xrealloc(
     unsafe {
         let h = &*host;
         let size = size.max(1);
-        let mut result = (h.realloc)(allocation, size);
+        let mut result = h.realloc(allocation, size);
         if result.is_null() {
             reovim_try_to_free_memory(h);
-            result = (h.realloc)(allocation, size);
+            result = h.realloc(allocation, size);
             if result.is_null() {
-                (h.exit)(h.out_of_memory);
+                h.exit(h.out_of_memory());
             }
         }
         result
@@ -289,13 +455,12 @@ pub unsafe extern "C" fn reovim_xrealloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xmallocz(size: usize, host: *const AllocationHost) -> *mut c_void {
     unsafe {
         let h = &*host;
         let total = size.wrapping_add(1);
         if total < size {
-            (h.exit)(h.too_large);
+            h.exit(h.too_large());
         }
         let result = reovim_xmalloc(total, h);
         *result.cast::<u8>().add(size) = 0;
@@ -304,7 +469,6 @@ pub unsafe extern "C" fn reovim_xmallocz(size: usize, host: *const AllocationHos
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xmemdupz(
     source: *const c_void,
     length: usize,
@@ -321,7 +485,6 @@ pub unsafe extern "C" fn reovim_xmemdupz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xmemcpyz(
     destination: *mut c_void,
     source: *const c_void,
@@ -372,7 +535,6 @@ pub unsafe extern "C" fn reovim_xstpcpy(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xstrdup(text: *const u8, host: *const AllocationHost) -> *mut u8 {
     unsafe {
         let h = &*host;
@@ -514,7 +676,6 @@ pub unsafe extern "C" fn reovim_time_to_bytes(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_finish(
     arena: *mut Arena,
     host: *const AllocationHost,
@@ -536,13 +697,13 @@ pub unsafe extern "C" fn reovim_arena_finish(
 pub unsafe extern "C" fn reovim_alloc_block(host: *const AllocationHost) -> *mut c_void {
     unsafe {
         let h = &*host;
-        if *h.reused > 0 {
-            let result = *h.reuse;
-            *h.reuse = (*result).previous;
-            *h.reused -= 1;
+        if *h.reused() > 0 {
+            let result = *h.reuse();
+            *h.reuse() = (*result).previous;
+            *h.reused() -= 1;
             result.cast()
         } else {
-            *h.allocated += 1;
+            *h.allocated() += 1;
             reovim_xmalloc(4096, h)
         }
     }
@@ -575,7 +736,6 @@ pub unsafe extern "C" fn reovim_arena_alloc_block(arena: *mut Arena, host: *cons
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_alloc(
     arena: *mut Arena,
     size: usize,
@@ -628,7 +788,7 @@ unsafe fn arena_alloc_slow(
         };
         if position.wrapping_add(size) > (*arena).size {
             if size > (4096 - core::mem::size_of::<Block>()) >> 1 {
-                *h.allocated += 1;
+                *h.allocated() += 1;
                 let header = if align {
                     reovim_arena_align_offset(core::mem::size_of::<Block>() as u64, h)
                 } else {
@@ -659,19 +819,18 @@ unsafe fn arena_alloc_slow(
 pub unsafe extern "C" fn reovim_free_block(block: *mut c_void, host: *const AllocationHost) {
     unsafe {
         let h = &*host;
-        if *h.reused < 4 {
+        if *h.reused() < 4 {
             let block = block.cast::<Block>();
-            (*block).previous = *h.reuse;
-            *h.reuse = block;
-            *h.reused += 1;
+            (*block).previous = *h.reuse();
+            *h.reuse() = block;
+            *h.reused() += 1;
         } else {
-            (h.free)(block);
+            h.free(block);
         }
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_mem_free(memory: *mut Block, host: *const AllocationHost) {
     unsafe {
         let h = &*host;
@@ -683,7 +842,7 @@ pub unsafe extern "C" fn reovim_arena_mem_free(memory: *mut Block, host: *const 
         }
         while !block.is_null() {
             let next = (*block).previous;
-            (h.free)(block.cast());
+            h.free(block.cast());
             block = next;
         }
     }
@@ -734,7 +893,6 @@ pub type Set = unsafe extern "C" fn(*mut c_void, *mut c_void);
 pub type Compare = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mergesort_list(
     head: *mut c_void,
     get_next: Get,
@@ -845,7 +1003,6 @@ pub unsafe extern "C" fn reovim_mergesort_list(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xstrnsave(
     text: *const u8,
     length: usize,
@@ -868,34 +1025,6 @@ pub unsafe extern "C" fn reovim_xstrnsave(
 
 pub mod shutdown;
 
-crate::foundations::layout!(
-    reovim_foundations_allocation_layout,
-    AllocationHost {
-        malloc,
-        calloc,
-        realloc,
-        free,
-        release_scrollback,
-        release_memfiles,
-        exit,
-        report,
-        out_of_memory,
-        too_large,
-        trying,
-        reported,
-        silent,
-        reuse,
-        reused,
-        allocated
-    },
-    Block { previous },
-    Arena {
-        block,
-        position,
-        size
-    }
-);
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -904,16 +1033,7 @@ mod tests {
 
     static OOM_EVENTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-    unsafe extern "C" fn mock_malloc(_size: usize) -> *mut c_void {
-        ptr::null_mut()
-    }
-    unsafe extern "C" fn mock_calloc(_count: usize, _size: usize) -> *mut c_void {
-        ptr::null_mut()
-    }
-    unsafe extern "C" fn mock_realloc(_ptr: *mut c_void, _size: usize) -> *mut c_void {
-        ptr::null_mut()
-    }
-    unsafe extern "C" fn mock_free_block(p: *mut c_void) {
+    pub(super) unsafe fn mock_free_block(p: *mut c_void) {
         OOM_EVENTS.lock().unwrap().push("free");
         if !p.is_null() {
             unsafe {
@@ -921,18 +1041,14 @@ mod tests {
             }
         }
     }
-    unsafe extern "C-unwind" fn mock_release_scrollback(force: bool) {
+    pub(super) fn mock_release_scrollback(force: bool) {
         assert!(force);
         OOM_EVENTS.lock().unwrap().push("scrollback");
     }
-    unsafe extern "C-unwind" fn mock_release_memfiles() -> bool {
+    pub(super) fn mock_release_memfiles() -> bool {
         OOM_EVENTS.lock().unwrap().push("memfiles");
         true
     }
-    unsafe extern "C" fn mock_exit(_msg: *const u8) {
-        panic!("unexpected oom exit");
-    }
-    unsafe extern "C" fn mock_report(_size: usize) {}
 
     #[test]
     fn test_direct_alloc_zero_and_null_and_reentrant_oom() {
@@ -951,45 +1067,28 @@ mod tests {
                 previous: ptr::null_mut(),
             }));
             let b2 = Box::into_raw(Box::new(Block { previous: b1 }));
-            let mut trying = true;
-            let mut reported = false;
-            let mut silent = 0i32;
-            let mut reuse = b2;
-            let mut reused = 2usize;
-            let mut allocated = 2usize;
-            let host = AllocationHost {
-                malloc: mock_malloc,
-                calloc: mock_calloc,
-                realloc: mock_realloc,
-                free: mock_free_block,
-                release_scrollback: mock_release_scrollback,
-                release_memfiles: mock_release_memfiles,
-                exit: mock_exit,
-                report: mock_report,
-                out_of_memory: c"oom".as_ptr().cast(),
-                too_large: c"too_large".as_ptr().cast(),
-                trying: &raw mut trying,
-                reported: &raw mut reported,
-                silent: &raw mut silent,
-                reuse: &raw mut reuse,
-                reused: &raw mut reused,
-                allocated: &raw mut allocated,
-            };
+            test_impl::MOCK_TRYING = true;
+            test_impl::MOCK_REPORTED = false;
+            test_impl::MOCK_SILENT = 0;
+            test_impl::MOCK_REUSE = b2;
+            test_impl::MOCK_REUSED = 2;
+            test_impl::MOCK_ALLOCATED = 2;
+            let host = AllocationHost(1);
 
             reovim_try_to_free_memory(&raw const host);
             assert!(OOM_EVENTS.lock().unwrap().is_empty());
-            assert!(trying);
-            assert_eq!(reused, 2);
+            assert!(ptr::read(&raw const test_impl::MOCK_TRYING));
+            assert_eq!(ptr::read(&raw const test_impl::MOCK_REUSED), 2);
 
-            trying = false;
+            test_impl::MOCK_TRYING = false;
             reovim_try_to_free_memory(&raw const host);
             assert_eq!(
                 *OOM_EVENTS.lock().unwrap(),
                 vec!["scrollback", "memfiles", "free", "free"]
             );
-            assert!(!trying);
-            assert_eq!(reused, 0);
-            assert!(reuse.is_null());
+            assert!(!ptr::read(&raw const test_impl::MOCK_TRYING));
+            assert_eq!(ptr::read(&raw const test_impl::MOCK_REUSED), 0);
+            assert!(ptr::read(&raw const test_impl::MOCK_REUSE).is_null());
 
             let empty = crate::allocation::xmemdupz(b"".as_ptr().cast(), 0);
             assert!(!empty.is_null());

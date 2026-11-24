@@ -134,15 +134,15 @@ pub(crate) unsafe fn reovim_add_menu_path(
             link = ptr::addr_of_mut!((*menu).children);
             parent = menu;
             name = next_name;
-            ((*allocation).free)(displayed.cast());
+            (*allocation).free(displayed.cast());
             displayed = ptr::null_mut();
             if *priorities.add(priority + 1) != -1 {
                 priority += 1;
             }
         }
-        ((*allocation).free)(path_copy.cast());
+        (*allocation).free(path_copy.cast());
         if failed {
-            ((*allocation).free)(displayed.cast());
+            (*allocation).free(displayed.cast());
             while !parent.is_null() && (*parent).children.is_null() {
                 link = if (*parent).parent.is_null() {
                     root
@@ -333,7 +333,7 @@ pub(crate) unsafe fn reovim_ex_menu(
                     if modes & (1 << bit) != 0 {
                         let popup = reovim_popup_mode_name(path, bit);
                         reovim_menu_enable_recurse(*root, popup, 127, enable);
-                        ((*allocation).free)(popup.cast());
+                        (*allocation).free(popup.cast());
                     }
                 }
             }
@@ -350,7 +350,7 @@ pub(crate) unsafe fn reovim_ex_menu(
                     if modes & (1 << bit) != 0 {
                         let popup = reovim_popup_mode_name(path, bit);
                         reovim_remove_menu(root, popup, 127, true);
-                        ((*allocation).free)(popup.cast());
+                        (*allocation).free(popup.cast());
                     }
                 }
             }
@@ -390,11 +390,11 @@ pub(crate) unsafe fn reovim_ex_menu(
                         let popup = reovim_popup_mode_name(path, bit);
                         ptr::addr_of_mut!((*menu).modes).write(modes);
                         reovim_add_menu_path(popup, menu, priorities.as_ptr(), mapping);
-                        ((*allocation).free)(popup.cast());
+                        (*allocation).free(popup.cast());
                     }
                 }
             }
-            ((*allocation).free)(buffer.cast());
+            (*allocation).free(buffer.cast());
         }
         retired::ui_call_update_menu();
     }

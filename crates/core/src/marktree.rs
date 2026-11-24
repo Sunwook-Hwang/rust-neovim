@@ -317,7 +317,7 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, ho
         if capacity == 4 {
             if (*vector).items != local {
                 ptr::copy_nonoverlapping((*vector).items, local, (*vector).size);
-                ((*host.arrays()).free)((*vector).items.cast());
+                (*host.arrays()).free((*vector).items.cast());
                 (*vector).items = local;
             }
         } else if (*vector).items == local {
@@ -368,7 +368,7 @@ pub unsafe fn push_intersection(vector: *mut Intersection, id: u64, host: &TreeH
 pub unsafe fn destroy_intersection(vector: *mut Intersection, host: &TreeHost) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
-            ((*host.arrays()).free)((*vector).items.cast());
+            (*host.arrays()).free((*vector).items.cast());
         }
     }
 }
@@ -660,7 +660,7 @@ pub unsafe fn bubble_up(node: *mut Node, host: &TreeHost) {
 pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node, host: &TreeHost) {
     unsafe {
         destroy_intersection(ptr::addr_of_mut!((*node).intersect), host);
-        ((*host.arrays()).free)(node.cast());
+        (*host.arrays()).free(node.cast());
         (*tree).node_count -= 1;
     }
 }

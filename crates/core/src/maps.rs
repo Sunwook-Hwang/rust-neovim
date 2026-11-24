@@ -201,7 +201,7 @@ pub unsafe extern "C" fn reovim_mh_realloc(
 ) {
     unsafe {
         let h = &*host;
-        (h.free)((*hash).hash.cast());
+        h.free((*hash).hash.cast());
         let mut buckets = minimum.max(16).wrapping_sub(1);
         buckets |= buckets >> 1;
         buckets |= buckets >> 2;
@@ -209,7 +209,9 @@ pub unsafe extern "C" fn reovim_mh_realloc(
         buckets |= buckets >> 8;
         buckets |= buckets >> 16;
         buckets = buckets.wrapping_add(1);
-        (*hash).hash = (h.alloc)(buckets as usize * core::mem::size_of::<u32>()).cast();
+        (*hash).hash = h
+            .alloc(buckets as usize * core::mem::size_of::<u32>())
+            .cast();
         (*hash).hash.write_bytes(0, buckets as usize);
         (*hash).occupied = 0;
         (*hash).size = 0;
@@ -427,8 +429,9 @@ pub unsafe extern "C" fn reovim_mh_put(
             (*hash).keys += 1;
             if position >= (*hash).capacity {
                 (*hash).capacity = (*hash).capacity.wrapping_mul(2).max(8);
-                (*set).keys =
-                    (h.realloc)((*set).keys.cast(), (*hash).capacity as usize * size).cast();
+                (*set).keys = h
+                    .realloc((*set).keys.cast(), (*hash).capacity as usize * size)
+                    .cast();
                 *status = 2;
             } else {
                 *status = 1;
@@ -543,11 +546,12 @@ pub unsafe extern "C" fn reovim_map_put_ref(
         );
         if status != 0 {
             if status == 2 {
-                (*map).values = (h.realloc)(
-                    (*map).values.cast(),
-                    (*map).set.hash.capacity as usize * value_size,
-                )
-                .cast();
+                (*map).values = h
+                    .realloc(
+                        (*map).values.cast(),
+                        (*map).set.hash.capacity as usize * value_size,
+                    )
+                    .cast();
             }
             copy_slot(
                 initial,
@@ -782,7 +786,9 @@ pub unsafe extern "C" fn reovim_mh_put_glyph(
                 (*hash).capacity = (*hash).capacity.wrapping_mul(2).max(64);
                 // Native grows once and can underallocate an unusually long key.
                 (*hash).capacity = (*hash).capacity.max((*hash).keys);
-                (*set).keys = (h.realloc)((*set).keys.cast(), (*hash).capacity as usize).cast();
+                (*set).keys = h
+                    .realloc((*set).keys.cast(), (*hash).capacity as usize)
+                    .cast();
                 *status = 2;
             } else {
                 *status = 1;
@@ -816,8 +822,8 @@ pub unsafe extern "C" fn reovim_pmap_del2(map: *mut Map, key: *const u8, host: *
             ptr::addr_of_mut!(allocated).cast(),
             h,
         );
-        (h.free)(allocated);
-        (h.free)(value);
+        h.free(allocated);
+        h.free(value);
     }
 }
 
@@ -901,8 +907,8 @@ pub unsafe extern "C" fn reovim_map_get(
 pub unsafe extern "C" fn reovim_set_destroy(set: *mut Set, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
-        (h.free)((*set).keys.cast());
-        (h.free)((*set).hash.hash.cast());
+        h.free((*set).keys.cast());
+        h.free((*set).hash.hash.cast());
         set.write_bytes(0, 1);
     }
 }
@@ -912,7 +918,7 @@ pub unsafe extern "C" fn reovim_map_destroy(map: *mut Map, host: *const ArrayHos
     unsafe {
         let h = &*host;
         reovim_set_destroy(ptr::addr_of_mut!((*map).set), h);
-        (h.free)((*map).values.cast());
+        h.free((*map).values.cast());
         (*map).values = ptr::null_mut();
     }
 }

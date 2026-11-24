@@ -192,7 +192,7 @@ unsafe fn delete_entry(h: &Host, array: *mut GArray, index: i32, recursive: bool
                 );
             }
             ptr::copy(nested, fold, moved as usize);
-            ((*h.arrays()).free)(nested.cast());
+            (*h.arrays()).free(nested.cast());
             (*array).len += moved - 1;
         }
     }
@@ -1494,8 +1494,9 @@ unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8,
         retired::skip_comment(line, false, false, &mut is_comment);
         let comment_length = garray::string_len(comment);
         let tree = &*(*(*retired::reovim_fold_mutation_host.query()).control()).tree();
-        let newline =
-            ((*tree.arrays()).alloc)(line_length + length + comment_length + 1).cast::<u8>();
+        let newline = (*tree.arrays())
+            .alloc(line_length + length + comment_length + 1)
+            .cast::<u8>();
         ptr::copy_nonoverlapping(line, newline, garray::string_len(line) + 1);
         let added = if placeholder.is_null() || is_comment {
             ptr::copy_nonoverlapping(marker, newline.add(line_length), length);
@@ -1568,10 +1569,9 @@ unsafe fn delete_marker(
             }
             if retired::u_save(line_number - 1, line_number + 1) == 1 {
                 let tree = &*(*query.control()).tree();
-                let newline = ((*tree.arrays()).alloc)(
-                    retired::ml_get_buf_len(buffer, line_number) as usize - length + 1,
-                )
-                .cast::<u8>();
+                let newline = (*tree.arrays())
+                    .alloc(retired::ml_get_buf_len(buffer, line_number) as usize - length + 1)
+                    .cast::<u8>();
                 let column = position.offset_from(line) as usize;
                 ptr::copy_nonoverlapping(line, newline, column);
                 ptr::copy_nonoverlapping(

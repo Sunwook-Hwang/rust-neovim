@@ -92,7 +92,7 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                         if (*p != 0 && (*menu).children.is_null())
                             || (*menu).modes & retired::expand_modes == 0
                         {
-                            ((*allocation).free)(path.cast());
+                            (*allocation).free(path.cast());
                             return ptr::null_mut();
                         }
                         break;
@@ -100,13 +100,13 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                     menu = (*menu).next;
                 }
                 if menu.is_null() {
-                    ((*allocation).free)(path.cast());
+                    (*allocation).free(path.cast());
                     return ptr::null_mut();
                 }
                 name = p;
                 menu = (*menu).children;
             }
-            ((*allocation).free)(path.cast());
+            (*allocation).free(path.cast());
             *context = if names {
                 retired::EXPAND_MENUNAMES
             } else {

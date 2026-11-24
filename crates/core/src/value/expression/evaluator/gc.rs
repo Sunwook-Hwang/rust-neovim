@@ -168,7 +168,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
    let growth=((*stack).len/2).max((*stack).growsize);
    if (*stack).len+growth<(*stack).maxlen{
     let bytes=(*stack).itemsize as usize*((*stack).len+growth) as usize;
-    let resized=((*values().array).realloc)((*stack).data.cast(),bytes);
+    let resized=(*values().array).realloc((*stack).data.cast(),bytes);
     (*stack).maxlen=(*stack).len+growth;(*stack).data=resized.cast();
    }
   }

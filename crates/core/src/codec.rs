@@ -3,9 +3,18 @@ pub mod sha256;
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-pub struct CodecHost {
-    pub allocate: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub free: unsafe extern "C" fn(*mut c_void),
+pub struct CodecHost(pub u8);
+
+impl CodecHost {
+    #[inline(always)]
+    pub(crate) unsafe fn allocate(&self, size: usize) -> *mut c_void {
+        unsafe { crate::allocation::xmalloc(size) }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn free(&self, ptr: *mut c_void) {
+        unsafe { crate::allocation::xfree(ptr) }
+    }
 }
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const fn decode_table() -> [u8; 256] {
@@ -37,7 +46,7 @@ pub unsafe extern "C" fn reovim_base64_encode(
         debug_assert!(!source.is_null());
         let h = &*host;
         let output_length = length.div_ceil(3) * 4;
-        let destination = (h.allocate)(output_length + 1).cast::<u8>();
+        let destination = h.allocate(output_length + 1).cast::<u8>();
         let mut read = 0;
         let mut write = 0;
         while read + 7 < length {
@@ -110,7 +119,7 @@ pub unsafe extern "C" fn reovim_base64_decode(
         if length >= 2 && *source.add(length - 2) == b'=' {
             size -= 1;
         }
-        let destination = (h.allocate)(size).cast::<u8>();
+        let destination = h.allocate(size).cast::<u8>();
         let mut accumulator = 0u32;
         let mut bits = 0;
         let mut write = 0;
@@ -141,7 +150,7 @@ pub unsafe extern "C" fn reovim_base64_decode(
                     leftover = read as i32;
                     break;
                 }
-                (h.free)(destination.cast());
+                h.free(destination.cast());
                 *output_length = 0;
                 return ptr::null_mut();
             }
@@ -170,7 +179,7 @@ pub unsafe extern "C" fn reovim_base64_decode(
             }
         }
         if !valid {
-            (h.free)(destination.cast());
+            h.free(destination.cast());
             *output_length = 0;
             return ptr::null_mut();
         }
@@ -179,30 +188,16 @@ pub unsafe extern "C" fn reovim_base64_decode(
     }
 }
 
-unsafe extern "C" fn codec_xmalloc(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xmalloc(size) }
-}
-
-unsafe extern "C" fn codec_xfree(ptr: *mut c_void) {
-    unsafe { crate::allocation::xfree(ptr) }
-}
-
-#[unsafe(export_name = "reovim_binary_codec_host")]
-pub static REOVIM_BINARY_CODEC_HOST: CodecHost = CodecHost {
-    allocate: codec_xmalloc,
-    free: codec_xfree,
-};
+pub static REOVIM_BINARY_CODEC_HOST: CodecHost = CodecHost(0);
 
 /// # Safety
 /// Retains Neovim's `base64_encode` C entry point contract.
-#[unsafe(export_name = "base64_encode")]
 pub unsafe extern "C" fn entry_base64_encode(source: *const u8, length: usize) -> *mut u8 {
     unsafe { reovim_base64_encode(source, length, &REOVIM_BINARY_CODEC_HOST) }
 }
 
 /// # Safety
 /// Retains Neovim's `base64_decode` C entry point contract.
-#[unsafe(export_name = "base64_decode")]
 pub unsafe extern "C" fn entry_base64_decode(
     source: *const u8,
     length: usize,
@@ -210,8 +205,3 @@ pub unsafe extern "C" fn entry_base64_decode(
 ) -> *mut u8 {
     unsafe { reovim_base64_decode(source, length, output_length, &REOVIM_BINARY_CODEC_HOST) }
 }
-
-crate::foundations::layout!(
-    reovim_foundations_codec_layout,
-    CodecHost { allocate, free }
-);

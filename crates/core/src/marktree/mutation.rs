@@ -1399,6 +1399,6 @@ pub unsafe fn marktree_move_region(
                 marktree_restore_pair(tree, key, host);
             }
         }
-        ((*host.arrays()).free)(saved.cast());
+        (*host.arrays()).free(saved.cast());
     }
 }

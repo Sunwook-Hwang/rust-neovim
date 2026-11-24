@@ -1146,14 +1146,15 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
                 } else {
                     replacement.capacity * 2
                 };
-                replacement.items = (allocation.realloc)(
-                    replacement.items.cast(),
-                    replacement.capacity * core::mem::size_of::<ApiObject>(),
-                )
-                .cast();
+                replacement.items = allocation
+                    .realloc(
+                        replacement.items.cast(),
+                        replacement.capacity * core::mem::size_of::<ApiObject>(),
+                    )
+                    .cast();
             }
             let length = next.offset_from(current) as usize;
-            let copy = (allocation.malloc)(length + 1).cast::<u8>();
+            let copy = allocation.malloc(length + 1).cast::<u8>();
             ptr::copy_nonoverlapping(current, copy, length + 1);
             replacement.items.add(replacement.size).write(ApiObject {
                 kind: 4,
@@ -1292,7 +1293,8 @@ unsafe fn show_menu(
             return;
         }
         let allocation = &*(*grid_host()).allocation();
-        let array = (allocation.calloc)((*state).size as usize, core::mem::size_of::<PopupItem>())
+        let array = allocation
+            .calloc((*state).size as usize, core::mem::size_of::<PopupItem>())
             .cast::<PopupItem>();
         let mut index = 0;
         entry = (*menu).children;
@@ -1368,9 +1370,9 @@ unsafe fn show_menu(
             }
         }
         for i in 0..(*state).size {
-            (allocation.free)((*array.add(i as usize)).text.cast());
+            allocation.free((*array.add(i as usize)).text.cast());
         }
-        (allocation.free)(array.cast());
+        allocation.free(array.cast());
         undisplay(true);
         if *(&raw const globals_retired::p_mousemev).cast::<i32>() == 0 {
             mouse_event_option(false);
@@ -2098,8 +2100,8 @@ unsafe fn redraw(config: *mut c_void) {
                             } else {
                                 grid_puts_with_attrs(col - cells + 1, cells, start, -1, attrs);
                             }
-                            ((*g.allocation()).free)(reversed.cast());
-                            ((*g.allocation()).free)(translated.cast());
+                            (*g.allocation()).free(reversed.cast());
+                            (*g.allocation()).free(translated.cast());
                             col -= width;
                         } else {
                             let mut cells = utf_string_cells(translated);
@@ -2134,11 +2136,11 @@ unsafe fn redraw(config: *mut c_void) {
                             } else {
                                 grid_puts_with_attrs(col, cells, translated, -1, attrs);
                             }
-                            ((*g.allocation()).free)(translated.cast());
+                            (*g.allocation()).free(translated.cast());
                             col += width;
                         }
                         if !attrs.is_null() {
-                            ((*g.allocation()).free)(attrs.cast());
+                            (*g.allocation()).free(attrs.cast());
                         }
                         if *text != b'\t' {
                             break;

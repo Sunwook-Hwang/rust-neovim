@@ -11,7 +11,9 @@ pub(super) unsafe fn has_event(event: i32) -> bool {
 }
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let p = ((*crate::autocmd::registry::ARRAYS).alloc)(length + 1).cast::<u8>();
+        let p = (*crate::autocmd::registry::ARRAYS)
+            .alloc(length + 1)
+            .cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -98,17 +100,17 @@ export!(reovim_autocmd_unblock,()->(),h,{
   let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
   // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
   let copy=if text.is_null(){ptr::null_mut()}else{duplicate(text,length)};
-  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});((*crate::autocmd::registry::ARRAYS).free)(copy.cast());
+  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});(*crate::autocmd::registry::ARRAYS).free(copy.cast());
  }
 });
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
  let ignored=*super::IGNORED;let length=string_len(ignored);let size=string_len(what);
- let saved=duplicate(ignored,length);let new=((*crate::autocmd::registry::ARRAYS).alloc)(length+size+1).cast::<u8>();
+ let saved=duplicate(ignored,length);let new=(*crate::autocmd::registry::ARRAYS).alloc(length+size+1).cast::<u8>();
  ptr::copy_nonoverlapping(ignored,new,length);
  if *what==b',' && *ignored==0{ptr::copy_nonoverlapping(what.add(1),new,size);}else{ptr::copy_nonoverlapping(what,new.add(length),size+1);}
- super::retired::reovim_autocmd_set_ignore(new);((*crate::autocmd::registry::ARRAYS).free)(new.cast());saved
+ super::retired::reovim_autocmd_set_ignore(new);(*crate::autocmd::registry::ARRAYS).free(new.cast());saved
 });
-export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);((*crate::autocmd::registry::ARRAYS).free)(old.cast());}});
+export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);(*crate::autocmd::registry::ARRAYS).free(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
  if !did.is_null(){*did=false;}let group=groups::argument_group(&mut arg);

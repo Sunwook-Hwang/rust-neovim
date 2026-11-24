@@ -75,7 +75,7 @@ impl<T: Copy> Stack<T> {
     pub(super) unsafe fn destroy(&mut self, host: *const AllocationHost) {
         unsafe {
             if !self.allocation.is_null() {
-                ((*host).free)(self.allocation.cast());
+                (*host).free(self.allocation.cast());
                 self.allocation = ptr::null_mut();
             }
         }

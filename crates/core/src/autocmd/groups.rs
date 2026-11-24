@@ -7,7 +7,9 @@ const ALL: i32 = -3;
 const DELETED: i32 = -4;
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let p = ((*crate::autocmd::registry::ARRAYS).alloc)(length + 1).cast::<u8>();
+        let p = (*crate::autocmd::registry::ARRAYS)
+            .alloc(length + 1)
+            .cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -66,7 +68,7 @@ unsafe fn map_delete(id: i32, name: *const u8) {
                 ptr::addr_of_mut!(original).cast(),
                 crate::autocmd::registry::ARRAYS,
             );
-            ((*crate::autocmd::registry::ARRAYS).free)(original.data.cast());
+            (*crate::autocmd::registry::ARRAYS).free(original.data.cast());
         }
         if id > 0 {
             let mut key = id;
@@ -84,7 +86,7 @@ unsafe fn map_delete(id: i32, name: *const u8) {
                 ptr::null_mut(),
                 crate::autocmd::registry::ARRAYS,
             );
-            ((*crate::autocmd::registry::ARRAYS).free)(value.data.cast());
+            (*crate::autocmd::registry::ARRAYS).free(value.data.cast());
         }
     }
 }
@@ -246,7 +248,7 @@ pub(super) unsafe fn argument_group(input: *mut *mut u8) -> i32 {
             }
             *input = p;
         }
-        ((*crate::autocmd::registry::ARRAYS).free)(copy.cast());
+        (*crate::autocmd::registry::ARRAYS).free(copy.cast());
         if group == ERROR { ALL } else { group }
     }
 }
@@ -295,7 +297,7 @@ unsafe fn exists(input: *const u8) -> bool {
             event_name = copy;
         } else {
             if pattern.is_null() {
-                ((*crate::autocmd::registry::ARRAYS).free)(copy.cast());
+                (*crate::autocmd::registry::ARRAYS).free(copy.cast());
                 return true;
             }
             event_name = pattern;
@@ -332,7 +334,7 @@ unsafe fn exists(input: *const u8) -> bool {
                 }
             }
         }
-        ((*crate::autocmd::registry::ARRAYS).free)(copy.cast());
+        (*crate::autocmd::registry::ARRAYS).free(copy.cast());
         result
     }
 }

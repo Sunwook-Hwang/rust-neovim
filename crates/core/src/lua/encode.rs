@@ -210,7 +210,7 @@ unsafe fn special_dict(
                     return None;
                 }
                 lua_pushlstring(state, buffer, length);
-                ((*super::allocator_host()).free)(buffer.cast());
+                (*super::allocator_host()).free(buffer.cast());
             }
             5 if tv.kind == 4 => return Some(list(state, h, frames, tv.data.list, copy_id, false)),
             6 if tv.kind == 4 => {
@@ -246,7 +246,7 @@ unsafe fn special_dict(
                     return None;
                 }
                 nil(state, h);
-                ((*super::allocator_host()).free)(buffer.cast());
+                (*super::allocator_host()).free(buffer.cast());
             }
             _ => return None,
         }

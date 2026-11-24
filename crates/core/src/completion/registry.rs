@@ -86,9 +86,9 @@ unsafe fn release_reference(reference: *mut i32) {
 pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
     unsafe {
         let alloc = &crate::foundations::memory_retired::reovim_allocation_host;
-        (alloc.free)((*command).name.cast());
-        (alloc.free)((*command).replacement.cast());
-        (alloc.free)((*command).completion_argument.cast());
+        alloc.free((*command).name.cast());
+        alloc.free((*command).replacement.cast());
+        alloc.free((*command).completion_argument.cast());
         release_reference(ptr::addr_of_mut!((*command).completion_reference));
         release_reference(ptr::addr_of_mut!((*command).lua_reference));
         release_reference(ptr::addr_of_mut!((*command).preview_reference));
@@ -298,8 +298,8 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
                     || (*command).context.sequence == (*context).sequence)
             {
                 retired::reovim_usercmd_native_registry_error(0, name);
-                (alloc.free)(converted.cast());
-                (alloc.free)(completion_argument.cast());
+                alloc.free(converted.cast());
+                alloc.free(completion_argument.cast());
                 let mut lua = lua_reference;
                 let mut complete = completion_reference;
                 let mut preview = preview_reference;
@@ -308,9 +308,9 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
                 release_reference(&mut preview);
                 return 0;
             }
-            (alloc.free)((*command).replacement.cast());
+            alloc.free((*command).replacement.cast());
             (*command).replacement = ptr::null_mut();
-            (alloc.free)((*command).completion_argument.cast());
+            alloc.free((*command).completion_argument.cast());
             (*command).completion_argument = ptr::null_mut();
             release_reference(ptr::addr_of_mut!((*command).lua_reference));
             release_reference(ptr::addr_of_mut!((*command).completion_reference));

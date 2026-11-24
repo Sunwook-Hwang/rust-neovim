@@ -89,9 +89,9 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
                     } else {
                         (*WINDOWS).capacity * 2
                     };
-                    (*WINDOWS).items =
-                        ((*arrays).realloc)((*WINDOWS).items.cast(), cap * size_of::<WindowSlot>())
-                            .cast();
+                    (*WINDOWS).items = (*arrays)
+                        .realloc((*WINDOWS).items.cast(), cap * size_of::<WindowSlot>())
+                        .cast();
                     (*WINDOWS).capacity = cap;
                 }
                 (*WINDOWS).items.add(index).write(WindowSlot {
@@ -126,7 +126,7 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
             *field::<i32>(buf, engine::BUFFER[4]) += 1;
             super::retired::win_init_empty(temporary);
             let directory = field::<*mut u8>(temporary, WINDOW[2]);
-            ((*arrays).free)((*directory).cast());
+            (*arrays).free((*directory).cast());
             *directory = ptr::null_mut();
             (*save).tab_dir = *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
             *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR) = ptr::null_mut();
@@ -249,9 +249,9 @@ unsafe fn restore(save: *mut AutoCommandSave) {
                 super::retired::win_fix_current_dir();
             }
             let dir = field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
-            ((*arrays).free)((*dir).cast());
+            (*arrays).free((*dir).cast());
             *dir = (*save).tab_dir;
-            ((*arrays).free)((*GLOBAL_DIR).cast());
+            (*arrays).free((*GLOBAL_DIR).cast());
             *GLOBAL_DIR = (*save).global_dir;
             *VISUAL = (*save).visual;
             super::retired::check_cursor(*current);
@@ -346,13 +346,14 @@ unsafe fn defer(
     data: *mut ApiObject,
 ) {
     unsafe {
-        let ev =
-            ((*crate::autocmd::registry::ARRAYS).alloc)(size_of::<Deferred>()).cast::<Deferred>();
+        let ev = (*crate::autocmd::registry::ARRAYS)
+            .alloc(size_of::<Deferred>())
+            .cast::<Deferred>();
         let (filename, filename_size) = execution::duplicate_with_size(fname);
         let io_copy = if !fname.is_null() && fname == io {
             // The first owned copy already contains the same terminated bytes.
             let size = filename_size;
-            let copied = ((*crate::autocmd::registry::ARRAYS).alloc)(size).cast::<u8>();
+            let copied = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
             ptr::copy_nonoverlapping(filename, copied, size);
             copied
         } else {
@@ -368,7 +369,8 @@ unsafe fn defer(
             data: ptr::null_mut(),
         });
         if !data.is_null() {
-            let copied = ((*crate::autocmd::registry::ARRAYS).alloc)(size_of::<ApiObject>())
+            let copied = (*crate::autocmd::registry::ARRAYS)
+                .alloc(size_of::<ApiObject>())
                 .cast::<ApiObject>();
             copied.write(if matches!((*data).kind, 0..=3) {
                 *data
@@ -442,13 +444,13 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
             restore(save.as_mut_ptr());
             super::retired::restore_v_event(event.cast(), saved_event.as_mut_ptr().cast());
         }
-        ((*crate::autocmd::registry::ARRAYS).free)((*ev).filename.cast());
-        ((*crate::autocmd::registry::ARRAYS).free)((*ev).io.cast());
+        (*crate::autocmd::registry::ARRAYS).free((*ev).filename.cast());
+        (*crate::autocmd::registry::ARRAYS).free((*ev).io.cast());
         if !(*ev).data.is_null() {
             super::retired::api_free_object(*(*ev).data);
-            ((*crate::autocmd::registry::ARRAYS).free)((*ev).data.cast());
+            (*crate::autocmd::registry::ARRAYS).free((*ev).data.cast());
         }
-        ((*crate::autocmd::registry::ARRAYS).free)(ev.cast());
+        (*crate::autocmd::registry::ARRAYS).free(ev.cast());
     }
 }
 macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{

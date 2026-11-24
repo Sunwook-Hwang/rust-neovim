@@ -116,7 +116,7 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
                 let element = (*stack).silent_states;
                 (*stack).silent_states = (*element).next;
                 *p.silent().cast_mut() = (*element).saved;
-                ((*p.allocation()).free)(element.cast());
+                (*p.allocation()).free(element.cast());
                 (*stack).flags[slot] &= !16384;
             }
             if stop {

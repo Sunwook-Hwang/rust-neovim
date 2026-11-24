@@ -3,23 +3,21 @@
 //! `crate::garray`; every entry point calls them with this table, exactly as the C wrappers did
 //! (checked by `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::memory_retired::{xfree, xmalloc, xrealloc};
 use crate::garray::{
     ArrayHost, GArray, reovim_ga_append, reovim_ga_append_via_ptr, reovim_ga_clear,
     reovim_ga_clear_strings, reovim_ga_concat, reovim_ga_concat_len, reovim_ga_concat_strings,
     reovim_ga_grow, reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
 };
 
-use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
-use crate::text::strings_retired::sort_strings;
-
 /// `LOGLVL_WRN` of `log.h`.
+#[cfg(not(test))]
 const LOGLVL_WRN: i32 = 3;
 
 /// The `static reovim_array_warn` callback: `WLOG(...)` expands to
 /// `logmsg(LOGLVL_WRN, NULL, __func__, __LINE__, true, ...)`; `__func__` and `__LINE__` are
 /// those of the retired file so log lines stay byte-identical.
-unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
+#[cfg(not(test))]
+pub(crate) unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
     unsafe {
         if kind == 0 {
             crate::logging::log_fmt(
@@ -52,18 +50,8 @@ unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
     }
 }
 
-// SAFETY: the table holds only function pointers and is never mutated.
-unsafe impl Sync for ArrayHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_array_host: ArrayHost = ArrayHost {
-    alloc: xmalloc,
-    realloc: xrealloc,
-    free: xfree,
-    sort: sort_strings,
-    compare: path_fnamecmp,
-    warn: reovim_array_warn,
-};
+pub static reovim_array_host: ArrayHost = ArrayHost(0);
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {

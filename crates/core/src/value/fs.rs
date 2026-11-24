@@ -848,7 +848,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                     ptr::copy_nonoverlapping(buffer.as_ptr().offset(start), text, len as usize);
                     *text.offset(len) = 0;
                 } else {
-                    text = ((*v.array).realloc)(previous.cast(), (previous_len + len + 1) as usize)
+                    text = (*v.array).realloc(previous.cast(), (previous_len + len + 1) as usize)
                         .cast::<u8>();
                     ptr::copy_nonoverlapping(
                         buffer.as_ptr().offset(start),
@@ -932,7 +932,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                 } else {
                     ((previous_size * 3) / 2).max(fragment * 2 + previous_len)
                 };
-                previous = ((*v.array).realloc)(previous.cast(), previous_size as usize).cast();
+                previous = (*v.array).realloc(previous.cast(), previous_size as usize).cast();
             }
             ptr::copy_nonoverlapping(
                 buffer.as_ptr().offset(start),
@@ -1539,7 +1539,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                 if component > path && !h.absolute_path(buffer) {
                     let old_length = garray::string_len(path);
                     let buffer_length = garray::string_len(buffer);
-                    path = ((*v.array).realloc)(path.cast(), old_length + buffer_length + 1).cast();
+                    path = (*v.array).realloc(path.cast(), old_length + buffer_length + 1).cast();
                     ptr::copy_nonoverlapping(buffer, h.path_tail(path), buffer_length + 1);
                 } else {
                     crate::allocation::xfree(path.cast());

@@ -940,13 +940,13 @@ stdlib!(reovim_lua_std_iconv,(h,state:*mut State)->i32,{
         h.mbyte(),
     );
     let allocator = super::allocator_host();
-    ((*allocator).free)(from.cast());
-    ((*allocator).free)(to.cast());
+    (*allocator).free(from.cast());
+    (*allocator).free(to.cast());
     if output.is_null() {
         lua_pushnil(state);
     } else {
         lua_pushlstring(state, output, length);
-        ((*allocator).free)(output.cast());
+        (*allocator).free(output.cast());
     }
     1
 });

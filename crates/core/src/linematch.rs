@@ -98,21 +98,18 @@ fn count_n_matched_chars(lines: &[Option<&[u8]>], white: bool) -> i32 {
 
 /// # Safety
 /// The file descriptor and its indicated bytes must be readable for this call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linematch_line_len(file: *const File) -> usize {
     unsafe { line_len((*file).bytes()) }
 }
 
 /// # Safety
 /// Both descriptors and their indicated bytes must be readable for this call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linematch_matching_chars(a: *const File, b: *const File) -> i32 {
     unsafe { matching_chars((*a).bytes(), (*b).bytes()) }
 }
 
 /// # Safety
 /// Both descriptors and their indicated bytes must be readable for this call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linematch_matching_chars_iwhite(
     a: *const File,
     b: *const File,
@@ -122,7 +119,6 @@ pub unsafe extern "C" fn reovim_linematch_matching_chars_iwhite(
 
 /// # Safety
 /// The array holds at most eight live descriptors. A null data pointer denotes an absent line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linematch_count_n_matched_chars(
     files: *const *const File,
     n: usize,
@@ -393,14 +389,12 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
 
 /// # Safety
 /// Retains Neovim's `fastforward_buf_to_lnum` C entry point contract.
-#[unsafe(export_name = "fastforward_buf_to_lnum")]
 pub unsafe extern "C" fn entry_fastforward_buf_to_lnum(file: File, line: i32) -> File {
     unsafe { reovim_fastforward_buf_to_lnum(file, line) }
 }
 
 /// # Safety
 /// Retains Neovim's `linematch_nbuffers` C entry point contract.
-#[unsafe(export_name = "linematch_nbuffers")]
 pub unsafe extern "C" fn entry_linematch_nbuffers(
     files: *const *const File,
     lengths: *const i32,

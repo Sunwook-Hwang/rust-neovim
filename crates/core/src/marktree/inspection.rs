@@ -323,7 +323,7 @@ pub unsafe fn marktree_check_intersections(tree: *mut Tree, host: &TreeHost) -> 
         }
         let status = mt_recurse_nodes_compare((*tree).root, &mut checked, host);
         for i in 0..checked.set.hash.keys as usize {
-            ((*host.arrays()).free)((*checked.values.cast::<*mut u64>().add(i)).cast());
+            (*host.arrays()).free((*checked.values.cast::<*mut u64>().add(i)).cast());
         }
         maps::reovim_map_destroy(&mut checked, host.arrays());
         status

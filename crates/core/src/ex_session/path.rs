@@ -72,7 +72,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
             0,
             &raw const super::retired::REOVIM_OPTION_HOST.0,
         );
-        (super::retired::reovim_allocation_host.free)(home.cast());
+        super::retired::reovim_allocation_host.free(home.cast());
         escaped
     }
 }
@@ -86,7 +86,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
     unsafe {
         let escaped = reovim_ses_escape_fname(name, flags);
         let result = i32::from(fputs(escaped, file) >= 0);
-        (super::retired::reovim_allocation_host.free)(escaped.cast());
+        super::retired::reovim_allocation_host.free(escaped.cast());
         result
     }
 }
@@ -142,12 +142,12 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
                 }
                 let escaped = reovim_ses_escape_fname(name, flags);
                 if fprintf(file, c"$argadd %s\n".as_ptr().cast(), escaped) < 0 {
-                    ((*allocation).free)(escaped.cast());
-                    ((*allocation).free)(buffer.cast());
+                    (*allocation).free(escaped.cast());
+                    (*allocation).free(buffer.cast());
                     return 0;
                 }
-                ((*allocation).free)(escaped.cast());
-                ((*allocation).free)(buffer.cast());
+                (*allocation).free(escaped.cast());
+                (*allocation).free(buffer.cast());
             }
             index += 1;
         }
@@ -240,7 +240,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
         *output = b'=';
         *output.add(1) = character;
         ptr::copy_nonoverlapping(c".vim".as_ptr().cast::<u8>(), output.add(2), 5);
-        ((*allocation).free)(home.cast());
+        (*allocation).free(home.cast());
         result
     }
 }
@@ -255,6 +255,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8) {
         if super::retired::reovim_session_source(name) == 0 {
             super::retired::reovim_session_path_error(1, name);
         }
-        (super::retired::reovim_allocation_host.free)(name.cast());
+        super::retired::reovim_allocation_host.free(name.cast());
     }
 }

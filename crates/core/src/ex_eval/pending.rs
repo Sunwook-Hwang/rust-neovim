@@ -161,9 +161,9 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
             *life.silent() = saved;
         }
         if pending == 24 {
-            ((*p.allocation()).free)(text.cast_mut().cast());
+            (*p.allocation()).free(text.cast_mut().cast());
         } else if pending & 4 != 0 {
-            ((*p.allocation()).free)(message.cast_mut().cast());
+            (*p.allocation()).free(message.cast_mut().cast());
         }
     }
 }

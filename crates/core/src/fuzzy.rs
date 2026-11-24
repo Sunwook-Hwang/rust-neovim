@@ -418,8 +418,9 @@ unsafe fn match_rows<const POSITIONS: bool>(
 ) -> f64 {
     unsafe {
         let rows = if POSITIONS { n } else { n.min(2) };
-        let block =
-            ((*h.codecs()).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
+        let block = (*h.codecs())
+            .allocate(core::mem::size_of::<f64>() * m * rows * 2)
+            .cast::<f64>();
         let d = block;
         let scores = block.add(m * rows);
         reovim_match_row(state, 0, d, scores, d, scores, h);
@@ -457,7 +458,7 @@ unsafe fn match_rows<const POSITIONS: bool>(
         }
         let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
         let result = *scores.add(last * m + m - 1);
-        ((*h.codecs()).free)(block.cast());
+        (*h.codecs()).free(block.cast());
         result
     }
 }
@@ -555,7 +556,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
             p = p.add(1);
         }
         if !sequence {
-            ((*h.codecs()).free)(saved.cast());
+            (*h.codecs()).free(saved.cast());
         }
         matched != 0
     }
@@ -670,8 +671,9 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
     unsafe {
         let h = &*host;
         if count > 0 {
-            *matches =
-                ((*h.codecs()).allocate)(count as usize * core::mem::size_of::<*mut u8>()).cast();
+            *matches = (*h.codecs())
+                .allocate(count as usize * core::mem::size_of::<*mut u8>())
+                .cast();
             if functions {
                 reovim_fuzzy_match_func_sort(fuzzy, count, h);
             } else {
@@ -681,7 +683,7 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
                 *(*matches).add(i) = (*fuzzy.add(i)).string;
             }
         }
-        ((*h.codecs()).free)(fuzzy.cast());
+        (*h.codecs()).free(fuzzy.cast());
     }
 }
 /// # Safety
@@ -710,7 +712,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         {
             return ptr::null_mut();
         }
-        let output = ((*h.codecs()).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
+        let output = (*h.codecs())
+            .allocate(core::mem::size_of::<GArray>())
+            .cast::<GArray>();
         crate::garray::reovim_ga_init(h.arrays(), output, core::mem::size_of::<u32>() as i32, 10);
         let mut p = pattern;
         let mut j = 0;
@@ -788,9 +792,9 @@ pub unsafe extern "C" fn reovim_fuzmatch_str_free(
         // The C source accidentally indexes count on every iteration. Each owned
         // string must be released exactly once, within the allocation.
         for i in 0..count.max(0) as usize {
-            ((*h.codecs()).free)((*matches.add(i)).string.cast());
+            (*h.codecs()).free((*matches.add(i)).string.cast());
         }
-        ((*h.codecs()).free)(matches.cast());
+        (*h.codecs()).free(matches.cast());
     }
 }
 /// # Safety
@@ -969,8 +973,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
         if maximum_matches > 0 {
             capacity = capacity.min(maximum_matches as usize);
         }
-        let mut items =
-            ((*h.codecs()).allocate)(capacity * core::mem::size_of::<Item>()).cast::<Item>();
+        let mut items = (*h.codecs())
+            .allocate(capacity * core::mem::size_of::<Item>())
+            .cast::<Item>();
         let mut count = 0usize;
         let mut item = (*list).first;
         let mut matches = [0u32; MAX];
@@ -1058,11 +1063,11 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                 // newly visited items exceed the allocation made from its old length.
                 if count == capacity {
                     let new_capacity = capacity.saturating_mul(2).max(1);
-                    let new_items =
-                        ((*h.codecs()).allocate)(new_capacity * core::mem::size_of::<Item>())
-                            .cast::<Item>();
+                    let new_items = (*h.codecs())
+                        .allocate(new_capacity * core::mem::size_of::<Item>())
+                        .cast::<Item>();
                     ptr::copy_nonoverlapping(items, new_items, count);
-                    ((*h.codecs()).free)(items.cast());
+                    (*h.codecs()).free(items.cast());
                     items = new_items;
                     capacity = new_capacity;
                 }
@@ -1107,11 +1112,11 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
         }
         for i in 0..count {
             if (*items.add(i)).allocated {
-                ((*h.codecs()).free)((*items.add(i)).text.cast());
+                (*h.codecs()).free((*items.add(i)).text.cast());
             }
             debug_assert!((*items.add(i)).positions.is_null());
         }
-        ((*h.codecs()).free)(items.cast());
+        (*h.codecs()).free(items.cast());
     }
 }
 /// # Safety

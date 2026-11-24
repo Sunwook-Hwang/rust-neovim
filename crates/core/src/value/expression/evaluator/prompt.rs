@@ -54,7 +54,7 @@ prompt!(prompt_get_input,reovim_prompt_input,(b:*mut u8)->*mut u8,{
    let required=used+length+2;
    if required>capacity{
     capacity=required.max(capacity.saturating_mul(2));
-    full=(allocator.realloc)(full.cast(),capacity).cast();
+    full=allocator.realloc(full.cast(),capacity).cast();
    }
    *full.add(used)=b'\n';
    ptr::copy_nonoverlapping(text,full.add(used+1),length+1);

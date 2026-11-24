@@ -1382,7 +1382,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
     else {*matches=array.data.cast();}
     let mut result=array.len;
     if result>1 {
-        if !fuzzy {((*h.arrays()).sort)(*matches,result);}
+        if !fuzzy {(*h.arrays()).sort(*matches,result);}
         let mut kept=0usize;
         for index in 1..array.len as usize {
             let text= *(*matches).add(index);

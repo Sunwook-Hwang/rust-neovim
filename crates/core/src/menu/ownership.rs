@@ -152,11 +152,11 @@ pub(crate) unsafe fn reovim_menutrans_lookup(name: *mut u8, length: i32) -> *mut
         for i in 0..(*array).len {
             let item = entries.offset(i as isize);
             if strcasecmp(displayed, (*item).without_ampersand) == 0 {
-                (retired::reovim_allocation_host.free)(displayed.cast());
+                retired::reovim_allocation_host.free(displayed.cast());
                 return (*item).to;
             }
         }
-        (retired::reovim_allocation_host.free)(displayed.cast());
+        retired::reovim_allocation_host.free(displayed.cast());
         ptr::null_mut()
     }
 }
@@ -173,7 +173,7 @@ pub(crate) unsafe fn reovim_free_menu_string(menu: *mut Menu, index: i32) {
             }
         }
         if count == 1 {
-            (retired::reovim_allocation_host.free)(target.cast());
+            retired::reovim_allocation_host.free(target.cast());
         }
         (*menu).strings[index] = ptr::null_mut();
     }
@@ -192,11 +192,11 @@ pub(crate) unsafe fn reovim_free_menu(link: *mut *mut Menu) {
             (*menu).english_displayed,
             (*menu).accelerator,
         ] {
-            ((*allocation).free)(text.cast());
+            (*allocation).free(text.cast());
         }
         for i in 0..8 {
             reovim_free_menu_string(menu, i);
         }
-        ((*allocation).free)(menu.cast());
+        (*allocation).free(menu.cast());
     }
 }

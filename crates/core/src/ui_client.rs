@@ -216,9 +216,9 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
 }
 unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8) -> u64 {
     unsafe {
-        let args = ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+        let args = (*(&raw const crate::ui_client::retired::reovim_allocation_host)
             .cast::<crate::allocation::AllocationHost>())
-        .malloc)((2 + argc) * core::mem::size_of::<*mut u8>())
+        .malloc((2 + argc) * core::mem::size_of::<*mut u8>())
         .cast::<*mut u8>();
         *args = crate::allocation::reovim_xstrdup(
             *argv,
@@ -271,16 +271,16 @@ unsafe fn resize(args: ApiArray) {
         if *(&raw mut crate::startup::globals_retired::grid_line_buf_size).cast::<usize>()
             < width as usize
         {
-            ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+            (*(&raw const crate::ui_client::retired::reovim_allocation_host)
                 .cast::<crate::allocation::AllocationHost>())
-            .free)(
+            .free(
                 (*(&raw mut crate::startup::globals_retired::grid_line_buf_char)
                     .cast::<*mut u32>())
                 .cast(),
             );
-            ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+            (*(&raw const crate::ui_client::retired::reovim_allocation_host)
                 .cast::<crate::allocation::AllocationHost>())
-            .free)(
+            .free(
                 (*(&raw mut crate::startup::globals_retired::grid_line_buf_attr)
                     .cast::<*mut i32>())
                 .cast(),
@@ -288,17 +288,17 @@ unsafe fn resize(args: ApiArray) {
             *(&raw mut crate::startup::globals_retired::grid_line_buf_size).cast::<usize>() =
                 width as usize;
             *(&raw mut crate::startup::globals_retired::grid_line_buf_char).cast::<*mut u32>() =
-                ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+                (*(&raw const crate::ui_client::retired::reovim_allocation_host)
                     .cast::<crate::allocation::AllocationHost>())
-                .malloc)(
+                .malloc(
                     *(&raw mut crate::startup::globals_retired::grid_line_buf_size).cast::<usize>()
                         * core::mem::size_of::<u32>(),
                 )
                 .cast();
             *(&raw mut crate::startup::globals_retired::grid_line_buf_attr).cast::<*mut i32>() =
-                ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+                (*(&raw const crate::ui_client::retired::reovim_allocation_host)
                     .cast::<crate::allocation::AllocationHost>())
-                .malloc)(
+                .malloc(
                     *(&raw mut crate::startup::globals_retired::grid_line_buf_size).cast::<usize>()
                         * core::mem::size_of::<i32>(),
                 )
@@ -364,9 +364,9 @@ unsafe fn connect_event(args: *mut *mut c_void) {
         );
         if *err != 0 {
             retired::reovim_ui_client_log(1, address, err, 0);
-            ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+            (*(&raw const crate::ui_client::retired::reovim_allocation_host)
                 .cast::<crate::allocation::AllocationHost>())
-            .free)(address.cast());
+            .free(address.cast());
             *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>() = 1;
             retired::os_exit(1);
         }
@@ -378,9 +378,9 @@ unsafe fn connect_event(args: *mut *mut c_void) {
             *(&raw mut crate::ui_client::retired::tui_rgb).cast::<bool>(),
         );
         retired::reovim_ui_client_log(3, address, ptr::null(), channel);
-        ((*(&raw const crate::ui_client::retired::reovim_allocation_host)
+        (*(&raw const crate::ui_client::retired::reovim_allocation_host)
             .cast::<crate::allocation::AllocationHost>())
-        .free)(address.cast());
+        .free(address.cast());
     }
 }
 unsafe fn restart() {
@@ -497,7 +497,7 @@ internal!(reovim_channel_connect_event,(args:*mut *mut c_void)->(),_h,{connect_e
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),_h,{crate::api::incoming::reovim_api_direct_api_free_array(*(&raw mut crate::ui_client::retired::restart_args).cast::<crate::decoration::ApiArray>());*(&raw mut crate::ui_client::retired::restart_args).cast::<crate::decoration::ApiArray>()=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());*(&raw mut crate::ui_client::retired::restart_pending).cast::<bool>()=true;});
 export!(reovim_ui_client_attach_to_restarted_server,()->(),_h,{restart()});
 export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),_h,{if args.size<1 || (*args.items).kind!=2 {retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}*(&raw mut crate::startup::globals_retired::ui_client_error_exit).cast::<i32>()=(*args.items).data.integer as i32;});
-internal!(reovim_ui_client_free_all_mem,()->(),_h,{crate::tui::reovim_tui_free_all_mem(*(&raw mut crate::ui_client::retired::tui).cast::<*mut core::ffi::c_void>());((*(&raw const crate::ui_client::retired::reovim_allocation_host).cast::<crate::allocation::AllocationHost>()).free)((*(&raw mut crate::startup::globals_retired::grid_line_buf_char).cast::<*mut u32>()).cast());((*(&raw const crate::ui_client::retired::reovim_allocation_host).cast::<crate::allocation::AllocationHost>()).free)((*(&raw mut crate::startup::globals_retired::grid_line_buf_attr).cast::<*mut i32>()).cast());});
+internal!(reovim_ui_client_free_all_mem,()->(),_h,{crate::tui::reovim_tui_free_all_mem(*(&raw mut crate::ui_client::retired::tui).cast::<*mut core::ffi::c_void>());(*(&raw const crate::ui_client::retired::reovim_allocation_host).cast::<crate::allocation::AllocationHost>()).free((*(&raw mut crate::startup::globals_retired::grid_line_buf_char).cast::<*mut u32>()).cast());(*(&raw const crate::ui_client::retired::reovim_allocation_host).cast::<crate::allocation::AllocationHost>()).free((*(&raw mut crate::startup::globals_retired::grid_line_buf_attr).cast::<*mut i32>()).cast());});
 /// # Safety
 /// Enqueued arguments own the address and borrow the process-lifetime Host.
 pub unsafe extern "C" fn reovim_channel_connect_callback(args: *mut *mut c_void) {

@@ -31,7 +31,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
                 &mut address,
             ) == 0
             {
-                (alloc.free)(completion_argument.cast());
+                alloc.free(completion_argument.cast());
                 return;
             }
             p = skipwhite(end).cast_mut();
@@ -40,7 +40,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
         let end = reovim_uc_validate_name(name);
         if end.is_null() {
             retired::reovim_usercmd_native_definition_error(0);
-            (alloc.free)(completion_argument.cast());
+            alloc.free(completion_argument.cast());
             return;
         }
         let length = end.offset_from(name) as usize;
@@ -71,6 +71,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
             );
             return;
         }
-        (alloc.free)(completion_argument.cast());
+        alloc.free(completion_argument.cast());
     }
 }

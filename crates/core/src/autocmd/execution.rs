@@ -70,7 +70,7 @@ pub(super) unsafe fn duplicate_with_size(text: *const u8) -> (*mut u8, usize) {
             return (ptr::null_mut(), 0);
         }
         let size = string_len(text) + 1;
-        let p = ((*crate::autocmd::registry::ARRAYS).alloc)(size).cast::<u8>();
+        let p = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, size);
         (p, size)
     }
@@ -123,7 +123,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                     c"%s Autocommands for \"%s\"".as_ptr().cast(),
                 );
                 let size = string_len(format) + name.size + (*pat).len as usize + 1;
-                let text = ((*crate::autocmd::registry::ARRAYS).alloc)(size).cast::<u8>();
+                let text = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
                 snprintf(text, size, format, name.data, (*pat).pattern);
                 if *crate::autocmd::registration::VERBOSE >= 8 {
                     super::retired::reovim_autocmd_execution_verbose(0, ptr::null());
@@ -131,7 +131,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                     super::retired::reovim_autocmd_execution_verbose(2, ptr::null());
                 }
                 let old = field::<*mut u8>(entry.cast(), STACK_NAME);
-                ((*crate::autocmd::registry::ARRAYS).free)((*old).cast());
+                (*crate::autocmd::registry::ARRAYS).free((*old).cast());
                 *old = text;
                 *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = apc;
             }
@@ -141,7 +141,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
             return;
         }
         let name = field::<*mut u8>(entry.cast(), STACK_NAME);
-        ((*crate::autocmd::registry::ARRAYS).free)((*name).cast());
+        (*crate::autocmd::registry::ARRAYS).free((*name).cast());
         *name = ptr::null_mut();
         *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = ptr::null_mut();
         (*apc).last_pattern = ptr::null_mut();
@@ -238,7 +238,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
             super::retired::reovim_autocmd_execution_verbose(3, ptr::null());
             let text = registry::reovim_autocmd_handler_string(ac, ptr::null());
             super::retired::reovim_autocmd_execution_verbose(4, text);
-            ((*crate::autocmd::registry::ARRAYS).free)(text.cast());
+            (*crate::autocmd::registry::ARRAYS).free(text.cast());
             super::retired::reovim_autocmd_execution_verbose(5, ptr::null());
         }
         *NESTED = (*ac).nested;
@@ -257,7 +257,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
                 (*(*commands).items.add((*apc).index)).pattern = copy.pattern;
             }
             oneshot |= remove;
-            let empty = ((*crate::autocmd::registry::ARRAYS).alloc)(1).cast::<u8>();
+            let empty = (*crate::autocmd::registry::ARRAYS).alloc(1).cast::<u8>();
             *empty = 0;
             empty
         };
@@ -311,7 +311,7 @@ unsafe fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
             }
             i += 1;
         }
-        ((*crate::autocmd::registry::ARRAYS).free)(fname.cast());
+        (*crate::autocmd::registry::ARRAYS).free(fname.cast());
         #[cfg(windows)]
         ((*registry::ARRAYS).free)(short.cast());
         result

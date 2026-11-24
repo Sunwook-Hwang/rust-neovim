@@ -14,14 +14,21 @@ use crate::allocation::{
     reovim_xmemcpyz, reovim_xmemdup, reovim_xmemdupz, reovim_xmemrchr, reovim_xrealloc,
     reovim_xstpcpy, reovim_xstrdup, reovim_xstrdupnul, reovim_xstrndup,
 };
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
+#[cfg(not(test))]
+use core::ptr;
 
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
-use crate::startup::main_retired::preserve_exit;
-use crate::storage::memfile::mf_release_all;
+#[cfg(not(test))]
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     fn clear_sb_text(all: bool);
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) unsafe fn release_scrollback(all: bool) {
+    unsafe { clear_sb_text(all) }
 }
 
 /// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
@@ -42,26 +49,35 @@ pub static mut mem_calloc: MemCalloc = calloc;
 pub static mut mem_realloc: MemRealloc = realloc;
 
 // File-scope `static` state of the retired file.
+#[cfg(not(test))]
 static mut reovim_allocation_trying: bool = false;
+#[cfg(not(test))]
 static mut arena_reuse_blk: *mut Block = ptr::null_mut();
+#[cfg(not(test))]
 static mut arena_reuse_blk_count: usize = 0;
 
-// `static` C callbacks of the retired file, ported one to one.
-unsafe extern "C" fn reovim_allocation_malloc(n: usize) -> *mut c_void {
-    unsafe { mem_malloc(n) }
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn trying_ptr() -> *mut bool {
+    &raw mut reovim_allocation_trying
 }
-unsafe extern "C" fn reovim_allocation_calloc(n: usize, size: usize) -> *mut c_void {
-    unsafe { mem_calloc(n, size) }
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn reuse_ptr() -> *mut *mut Block {
+    &raw mut arena_reuse_blk
 }
-unsafe extern "C" fn reovim_allocation_realloc(p: *mut c_void, n: usize) -> *mut c_void {
-    unsafe { mem_realloc(p, n) }
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn reused_ptr() -> *mut usize {
+    &raw mut arena_reuse_blk_count
 }
-unsafe extern "C" fn reovim_allocation_free(p: *mut c_void) {
-    unsafe { mem_free(p) }
-}
+
 /// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
 /// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-unsafe extern "C" fn reovim_allocation_report(size: usize) {
+#[cfg(not(test))]
+pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
     let mut buf = [0u8; 96];
     let len = crate::message::format_into_stack_buf(
         &mut buf,
@@ -70,36 +86,8 @@ unsafe extern "C" fn reovim_allocation_report(size: usize) {
     unsafe { crate::message::semsg_bytes(&buf[..len]) };
 }
 
-// SAFETY: the table is never mutated; its pointers name process-global C/Rust state that the
-// single-threaded editor core accesses exactly as it did through the C table.
-unsafe impl Sync for AllocationHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_allocation_host: AllocationHost = AllocationHost {
-    malloc: reovim_allocation_malloc,
-    calloc: reovim_allocation_calloc,
-    realloc: reovim_allocation_realloc,
-    free: reovim_allocation_free,
-    release_scrollback: clear_sb_text,
-    release_memfiles: mf_release_all,
-    exit: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C" fn(*const core::ffi::c_char) -> !,
-            unsafe extern "C" fn(*const u8),
-        >(preserve_exit)
-    },
-    report: reovim_allocation_report,
-    out_of_memory: (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>(),
-    too_large: c"Nvim: Data too large to fit into virtual memory space\n"
-        .as_ptr()
-        .cast(),
-    trying: &raw mut reovim_allocation_trying,
-    reported: (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>(),
-    silent: (&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>(),
-    reuse: &raw mut arena_reuse_blk,
-    reused: &raw mut arena_reuse_blk_count,
-    allocated: (&raw mut crate::startup::globals_retired::arena_alloc_count).cast::<usize>(),
-};
+pub static reovim_allocation_host: AllocationHost = AllocationHost(0);
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {

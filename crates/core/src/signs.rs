@@ -218,7 +218,7 @@ impl<T> Scratch<T> {
 impl<T> Drop for Scratch<T> {
     fn drop(&mut self) {
         unsafe {
-            ((*self.allocation).free)(self.data.items.cast());
+            (*self.allocation).free(self.data.items.cast());
         }
     }
 }
@@ -422,7 +422,7 @@ unsafe fn sign_define_by_name(
         }
         let sp = *slot;
         if !icon.is_null() {
-            ((*h.allocation()).free)((*sp).icon.cast());
+            (*h.allocation()).free((*sp).icon.cast());
             (*sp).icon = allocation::reovim_xstrdup(icon, h.allocation());
             crate::text::halve_with((*sp).icon, |p| {
                 value::expression::text::reovim_rem_backslash(h.text(), p)
@@ -507,9 +507,9 @@ unsafe fn sign_undefine_by_name(name: *const u8, h: &Host) -> i32 {
             report_sign_error(1, name, h);
             return 0;
         }
-        ((*h.allocation()).free)((*sp).name.cast());
-        ((*h.allocation()).free)((*sp).icon.cast());
-        ((*h.allocation()).free)(sp.cast());
+        (*h.allocation()).free((*sp).name.cast());
+        (*h.allocation()).free((*sp).icon.cast());
+        (*h.allocation()).free(sp.cast());
         1
     }
 }
@@ -1171,7 +1171,7 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
             let cmd = allocation::reovim_xmallocz(len, h.allocation()).cast::<u8>();
             snprintf(cmd, len, c"e +%lld %s".as_ptr().cast(), line as i64, name);
             crate::command::services::reovim_do_cmdline_cmd(cmd, h.services());
-            ((*h.allocation()).free)(cmd.cast());
+            (*h.allocation()).free(cmd.cast());
         }
         (h.fold_open())();
         line

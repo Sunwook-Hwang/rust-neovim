@@ -54,7 +54,7 @@ unsafe fn line(lnum: i32) -> *mut u8 {
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
-        ((*tree().arrays()).free)(p.cast());
+        (*tree().arrays()).free(p.cast());
     }
 }
 unsafe fn cleanup(base: *mut u8) {
@@ -325,7 +325,7 @@ pub(super) unsafe fn builtin(result: *mut Value) {
             let fmt = retired::reovim_fold_native_text_plural(true, count);
             let text_length = garray::string_len(s);
             let size = garray::string_len(fmt) + garray::string_len(dashes) + 20 + text_length;
-            let r = ((*tree().arrays()).alloc)(size).cast::<u8>();
+            let r = (*tree().arrays()).alloc(size).cast::<u8>();
             snprintf(r, size, fmt, dashes, count);
             let prefix = garray::string_len(r);
             ptr::copy_nonoverlapping(s, r.add(prefix), text_length + 1);
@@ -362,7 +362,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
             );
             if text == buf.as_mut_ptr() {
                 let size = garray::string_len(text) + 1;
-                let allocated = ((*tree().arrays()).alloc)(size).cast::<u8>();
+                let allocated = (*tree().arrays()).alloc(size).cast::<u8>();
                 ptr::copy_nonoverlapping(text, allocated, size);
                 text = allocated;
             }

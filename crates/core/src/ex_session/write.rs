@@ -123,7 +123,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                         }
                         super::retired::reovim_write_shorten();
                     }
-                    ((*allocation).free)(directory.cast());
+                    (*allocation).free(directory.cast());
                 } else {
                     failed |= reovim_put_view(
                         file,
@@ -173,10 +173,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                 {
                     super::retired::reovim_write_set_session(full);
                 }
-                ((*allocation).free)(full.cast());
+                (*allocation).free(full.cast());
             }
         }
-        ((*allocation).free)(owned.cast());
+        (*allocation).free(owned.cast());
         super::retired::reovim_write_post(*current_buffer);
     }
 }

@@ -38,9 +38,9 @@ export!(reovim_free_msglist,(messages:*mut Message)->(),h,{
     let mut messages = messages;
     while !messages.is_null() {
         let next=(*messages).next;
-        ((*h.allocation()).free)((*messages).message.cast());
-        ((*h.allocation()).free)((*messages).source.cast());
-        ((*h.allocation()).free)(messages.cast());
+        (*h.allocation()).free((*messages).message.cast());
+        (*h.allocation()).free((*messages).source.cast());
+        (*h.allocation()).free(messages.cast());
         messages=next;
     }
 });

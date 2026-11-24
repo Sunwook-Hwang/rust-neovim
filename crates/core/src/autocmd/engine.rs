@@ -172,7 +172,7 @@ pub(super) unsafe fn apply(
                 }
             }
             if fname.is_null() {
-                ((*crate::autocmd::registry::ARRAYS).free)(short.cast());
+                (*crate::autocmd::registry::ARRAYS).free(short.cast());
                 break 'run;
             }
             // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
@@ -272,13 +272,13 @@ pub(super) unsafe fn apply(
             *SHELL_BUSY = false;
             *crate::autocmd::execution::NESTED = saved_nested;
             let entry = execution::stack_entry();
-            ((*crate::autocmd::registry::ARRAYS).free)(
+            (*crate::autocmd::registry::ARRAYS).free(
                 (*field::<*mut u8>(entry.cast(), crate::autocmd::execution::STACK_NAME)).cast(),
             );
             super::retired::reovim_autocmd_stack_check(stack_length);
             super::retired::estack_pop();
-            ((*crate::autocmd::registry::ARRAYS).free)(original.cast());
-            ((*crate::autocmd::registry::ARRAYS).free)((*FILENAME).cast());
+            (*crate::autocmd::registry::ARRAYS).free(original.cast());
+            (*crate::autocmd::registry::ARRAYS).free((*FILENAME).cast());
             *FILENAME = saved_fname;
             *FILENAME_FULL = saved_full;
             *crate::autocmd::execution::NUMBER.cast_mut() = saved_number;
@@ -289,8 +289,8 @@ pub(super) unsafe fn apply(
                 super::retired::prof_child_exit(wait.as_mut_ptr());
             }
             *KEY_TYPED = key;
-            ((*crate::autocmd::registry::ARRAYS).free)(fname.cast());
-            ((*crate::autocmd::registry::ARRAYS).free)(short.cast());
+            (*crate::autocmd::registry::ARRAYS).free(fname.cast());
+            (*crate::autocmd::registry::ARRAYS).free(short.cast());
             *NESTING -= 1;
             if !*BUSY {
                 super::retired::restore_search_patterns();
@@ -301,13 +301,13 @@ pub(super) unsafe fn apply(
                 while !(*PENDING_BUFFER).is_null() {
                     let old = *PENDING_BUFFER;
                     let next = *field::<*mut c_void>(old, BUFFER[9]);
-                    ((*crate::autocmd::registry::ARRAYS).free)(old);
+                    (*crate::autocmd::registry::ARRAYS).free(old);
                     *PENDING_BUFFER = next;
                 }
                 while !(*PENDING_WINDOW).is_null() {
                     let old = *PENDING_WINDOW;
                     let next = *field::<*mut c_void>(old, WINDOW[2]);
-                    ((*crate::autocmd::registry::ARRAYS).free)(old);
+                    (*crate::autocmd::registry::ARRAYS).free(old);
                     *PENDING_WINDOW = next;
                 }
             }

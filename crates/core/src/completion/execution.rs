@@ -145,7 +145,8 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
                 break;
             }
             total += bytes(p).len();
-            buffer = (crate::foundations::memory_retired::reovim_allocation_host.malloc)(total + 1)
+            buffer = crate::foundations::memory_retired::reovim_allocation_host
+                .malloc(total + 1)
                 .cast::<u8>();
         }
         let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
@@ -160,9 +161,8 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         if restore {
             ptr::write(context, saved);
         }
-        let free = crate::foundations::memory_retired::reovim_allocation_host.free;
-        free(buffer.cast());
-        free(split_buffer.cast());
+        crate::foundations::memory_retired::reovim_allocation_host.free(buffer.cast());
+        crate::foundations::memory_retired::reovim_allocation_host.free(split_buffer.cast());
         0
     }
 }

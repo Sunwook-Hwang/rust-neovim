@@ -154,7 +154,7 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
                         },
                         &mut error,
                     );
-                    (reovim_allocation_host.free)(cmd.cast());
+                    reovim_allocation_host.free(cmd.cast());
                     if error.kind == NO_ERROR {
                         let array = ptr::addr_of_mut!((*ctx).funcs);
                         if (*array).size == (*array).capacity {
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn ctx_free_all() {
         for index in 0..(*stack).size {
             free((*stack).items.add(index));
         }
-        (reovim_allocation_host.free)((*stack).items.cast());
+        reovim_allocation_host.free((*stack).items.cast());
     }
 }
 

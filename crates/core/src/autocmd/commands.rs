@@ -101,7 +101,7 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 }
                 let handler = registry::reovim_autocmd_handler_string(ac, ptr::null());
                 if !(*ac).desc.is_null() {
-                    let msg = ((*crate::autocmd::registry::ARRAYS).alloc)(101).cast::<u8>();
+                    let msg = (*crate::autocmd::registry::ARRAYS).alloc(101).cast::<u8>();
                     *msg.add(100) = 0;
                     if !(*ac).command.is_null() {
                         snprintf(msg, 100, c"%s [%s]".as_ptr().cast(), handler, (*ac).desc);
@@ -110,13 +110,13 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                         snprintf(msg, 100, c" [%s]".as_ptr().cast(), (*ac).desc);
                     }
                     super::retired::reovim_autocmd_command_message(8, msg, 0);
-                    ((*crate::autocmd::registry::ARRAYS).free)(msg.cast());
+                    (*crate::autocmd::registry::ARRAYS).free(msg.cast());
                 } else if !(*ac).command.is_null() {
                     super::retired::reovim_autocmd_command_message(8, handler, 0);
                 } else {
                     super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
                 }
-                ((*crate::autocmd::registry::ARRAYS).free)(handler.cast());
+                (*crate::autocmd::registry::ARRAYS).free(handler.cast());
                 if *VERBOSE > 0 {
                     super::retired::last_set_msg((*ac).script);
                 }
@@ -299,9 +299,9 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             }
         }
         if need_free {
-            ((*crate::autocmd::registry::ARRAYS).free)(cmd.cast());
+            (*crate::autocmd::registry::ARRAYS).free(cmd.cast());
         }
-        ((*crate::autocmd::registry::ARRAYS).free)(environment.cast());
+        (*crate::autocmd::registry::ARRAYS).free(environment.cast());
     }
 }
 unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {

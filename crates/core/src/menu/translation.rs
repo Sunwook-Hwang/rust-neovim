@@ -43,9 +43,9 @@ pub unsafe fn ex_menutranslate_impl(
                         .data
                         .cast::<Translation>()
                         .offset(i as isize);
-                    ((*allocation).free)((*entry).from.cast());
-                    ((*allocation).free)((*entry).without_ampersand.cast());
-                    ((*allocation).free)((*entry).to.cast());
+                    (*allocation).free((*entry).from.cast());
+                    (*allocation).free((*entry).without_ampersand.cast());
+                    (*allocation).free((*entry).to.cast());
                     i += 1;
                 }
             }

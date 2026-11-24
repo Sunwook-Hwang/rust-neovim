@@ -55,9 +55,9 @@ pub struct Host(pub u8);
 unsafe fn free_highlighted(message: Highlighted, h: &Host) {
     unsafe {
         for i in 0..message.size {
-            ((*h.allocation()).free)((*message.items.add(i)).text.data.cast());
+            (*h.allocation()).free((*message.items.add(i)).text.data.cast());
         }
-        ((*h.allocation()).free)(message.items.cast());
+        (*h.allocation()).free(message.items.cast());
     }
 }
 unsafe fn free_history(entry: *mut History, h: &Host) {
@@ -76,8 +76,8 @@ unsafe fn free_history(entry: *mut History, h: &Host) {
             *h.temporary() = (*entry).next;
         }
         free_highlighted((*entry).message, h);
-        ((*h.allocation()).free)((*entry).kind.cast());
-        ((*h.allocation()).free)(entry.cast());
+        (*h.allocation()).free((*entry).kind.cast());
+        (*h.allocation()).free(entry.cast());
     }
 }
 unsafe fn clear_history(keep: i32, h: &Host) {
@@ -109,7 +109,9 @@ unsafe fn add_highlighted(message: Highlighted, temporary: bool, h: &Host) {
             free_highlighted(message, h);
             return;
         }
-        let entry = ((*h.allocation()).malloc)(core::mem::size_of::<History>()).cast::<History>();
+        let entry = (*h.allocation())
+            .malloc(core::mem::size_of::<History>())
+            .cast::<History>();
         (*entry).message = message;
         (*entry).temporary = temporary;
         (*entry).kind = if (*h.kind()).is_null() {
@@ -153,7 +155,8 @@ unsafe fn add_history(mut text: *const u8, len: i32, highlight: i32, h: &Host) {
             return;
         }
         let data = crate::allocation::reovim_xmemdupz(text.cast(), size, h.allocation()).cast();
-        let items = ((*h.allocation()).realloc)(ptr::null_mut(), 8 * core::mem::size_of::<Chunk>())
+        let items = (*h.allocation())
+            .realloc(ptr::null_mut(), 8 * core::mem::size_of::<Chunk>())
             .cast::<Chunk>();
         items.write(Chunk {
             text: ApiString { data, size },
@@ -197,7 +200,7 @@ unsafe fn clear_scroll(all: bool, h: &Host) {
         };
         while !(*last).is_null() {
             let previous = (**last).previous;
-            ((*h.allocation()).free)((*last).cast());
+            (*h.allocation()).free((*last).cast());
             *last = previous;
         }
     }
@@ -215,7 +218,7 @@ unsafe fn restart_scroll(h: &Host) {
         }
         while !chunk.is_null() {
             let next = (*chunk).next;
-            ((*h.allocation()).free)(chunk.cast());
+            (*h.allocation()).free(chunk.cast());
             chunk = next;
         }
     }
@@ -249,7 +252,8 @@ unsafe fn store_scroll(
         }
         if end > *start {
             let size = end.offset_from(*start) as usize;
-            let chunk = ((*h.allocation()).malloc)(core::mem::offset_of!(Scroll, text) + size + 1)
+            let chunk = (*h.allocation())
+                .malloc(core::mem::offset_of!(Scroll, text) + size + 1)
                 .cast::<Scroll>();
             (*chunk).eol = finish as i8;
             (*chunk).column = *column;
@@ -724,11 +728,12 @@ unsafe fn array_push(
             } else {
                 (*array).capacity * 2
             };
-            (*array).items = ((*h.allocation()).realloc)(
-                (*array).items.cast(),
-                (*array).capacity * core::mem::size_of::<crate::decoration::ApiObject>(),
-            )
-            .cast();
+            (*array).items = (*h.allocation())
+                .realloc(
+                    (*array).items.cast(),
+                    (*array).capacity * core::mem::size_of::<crate::decoration::ApiObject>(),
+                )
+                .cast();
         }
         (*array).items.add((*array).size).write(value);
         (*array).size += 1;
@@ -755,9 +760,9 @@ unsafe fn api_string(text: *const u8) -> ApiString {
 unsafe fn init_chunks(h: &Host) -> *mut crate::decoration::ApiArray {
     unsafe {
         let previous = *h.chunks();
-        *h.chunks() =
-            ((*h.allocation()).calloc)(1, core::mem::size_of::<crate::decoration::ApiArray>())
-                .cast();
+        *h.chunks() = (*h.allocation())
+            .calloc(1, core::mem::size_of::<crate::decoration::ApiArray>())
+            .cast();
         *h.column() = 0;
         previous
     }
@@ -837,23 +842,24 @@ unsafe fn flush_external(h: &Host) {
                         } else {
                             message.capacity * 2
                         };
-                        message.items = ((*h.allocation()).realloc)(
-                            message.items.cast(),
-                            message.capacity * core::mem::size_of::<Chunk>(),
-                        )
-                        .cast();
+                        message.items = (*h.allocation())
+                            .realloc(
+                                message.items.cast(),
+                                message.capacity * core::mem::size_of::<Chunk>(),
+                            )
+                            .cast();
                     }
                     message.items.add(message.size).write(Chunk {
                         text: (*chunk.add(1)).data.string,
                         highlight: (*chunk.add(2)).data.integer as i32,
                     });
                     message.size += 1;
-                    ((*h.allocation()).free)(chunk.cast());
+                    (*h.allocation()).free(chunk.cast());
                 }
-                ((*h.allocation()).free)((*previous).items.cast());
+                (*h.allocation()).free((*previous).items.cast());
                 add_highlighted(message, true, h);
             }
-            ((*h.allocation()).free)(previous.cast());
+            (*h.allocation()).free(previous.cast());
             *h.overwrite() = false;
             *h.history_added() = false;
             *h.append() = false;
@@ -871,7 +877,7 @@ unsafe fn flush_showmode(h: &Host) {
             let previous = init_chunks(h);
             retired::ui_call_msg_showmode(*previous);
             retired::reovim_api_direct_api_free_array(*previous);
-            ((*h.allocation()).free)(previous.cast());
+            (*h.allocation()).free(previous.cast());
         }
     }
 }
@@ -1196,9 +1202,10 @@ unsafe fn validate_grid(h: &Host) {
                 h.grids(),
             );
             (*g).zindex = retired::K_ZINDEX_MESSAGES;
-            ((*h.allocation()).free)((*g).dirty_col.cast());
-            (*g).dirty_col =
-                ((*h.allocation()).calloc)(*h.rows() as usize, core::mem::size_of::<i32>()).cast();
+            (*h.allocation()).free((*g).dirty_col.cast());
+            (*g).dirty_col = (*h.allocation())
+                .calloc(*h.rows() as usize, core::mem::size_of::<i32>())
+                .cast();
             let position = if *h.state() & retired::MODE_ASKMORE != 0 {
                 0
             } else {
@@ -1227,7 +1234,7 @@ unsafe fn validate_grid(h: &Host) {
         } else if !allocate && !(*g).chars.is_null() {
             crate::compositor::reovim_ui_comp_remove_grid(g, h.compositor());
             crate::grid::controller::abi::reovim_grid_grid_free(g, h.grids());
-            ((*h.allocation()).free)((*g).dirty_col.cast());
+            (*h.allocation()).free((*g).dirty_col.cast());
             (*g).dirty_col = ptr::null_mut();
             retired::ui_call_grid_destroy(i64::from((*g).handle));
             (*g).throttled = false;
@@ -1697,10 +1704,10 @@ unsafe fn keep_message(text: *const u8, highlight: i32, h: &Host) {
         if *(*h.ui()).extensions().add(4) {
             return;
         }
-        ((*h.allocation()).free)((*h.kept()).cast());
+        (*h.allocation()).free((*h.kept()).cast());
         *h.kept() = if !text.is_null() && *h.silent() == 0 {
             let len = crate::garray::string_len(text) + 1;
-            let copy = ((*h.allocation()).malloc)(len).cast::<u8>();
+            let copy = (*h.allocation()).malloc(len).cast::<u8>();
             ptr::copy_nonoverlapping(text, copy, len);
             copy
         } else {
@@ -1981,7 +1988,7 @@ unsafe fn start(h: &Host) {
         let mut returned = false;
         *h.message_row() = (*h.message_row()).max(*h.command_row());
         if *h.silent() == 0 {
-            ((*h.allocation()).free)((*h.kept()).cast());
+            (*h.allocation()).free((*h.kept()).cast());
             *h.kept() = ptr::null_mut();
             *h.file_info() = false;
         }
@@ -2194,7 +2201,7 @@ unsafe fn string_truncate(text: *const u8, force: bool, h: &Host) -> *mut u8 {
             };
             if len > room && room > 0 {
                 len = (room + 2) * 18;
-                let buffer = ((*h.allocation()).malloc)(len as usize).cast::<u8>();
+                let buffer = (*h.allocation()).malloc(len as usize).cast::<u8>();
                 truncate(text, buffer, room, len, h);
                 return buffer;
             }
@@ -2358,7 +2365,7 @@ unsafe fn message(
             keep_message(text, 0, h);
         }
         *h.file_info() = false;
-        ((*h.allocation()).free)(buffer.cast());
+        (*h.allocation()).free(buffer.cast());
         *h.message_entered() -= 1;
         result
     }
@@ -2374,7 +2381,7 @@ export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8,h,{add
 
 unsafe fn reset_source(h: &Host) {
     unsafe {
-        ((*h.allocation()).free)((*h.last_source()).cast());
+        (*h.allocation()).free((*h.last_source()).cast());
         *h.last_source() = ptr::null_mut();
         *h.last_source_line() = 0;
     }
@@ -2558,7 +2565,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             && screen_size(*h.kept(), h)
                 >= (*h.rows() - *h.command_row() - 1) * *h.columns() + *h.ruler_column()
         {
-            ((*h.allocation()).free)((*h.kept()).cast());
+            (*h.allocation()).free((*h.kept()).cast());
             *h.kept() = ptr::null_mut();
         }
         if temporary_state == retired::MODE_SETWSIZE {
@@ -2616,9 +2623,9 @@ unsafe fn error_source(h: &Host) -> *mut u8 {
             let format =
                 (crate::input::prompt::prompt_hf::translate)(c"Error in %s:".as_ptr().cast());
             let capacity = crate::garray::string_len(name) + crate::garray::string_len(format) + 1;
-            let buffer = ((*h.allocation()).malloc)(capacity).cast::<u8>();
+            let buffer = (*h.allocation()).malloc(capacity).cast::<u8>();
             snprintf(buffer, capacity, format, name);
-            ((*h.allocation()).free)(owned.cast());
+            (*h.allocation()).free(owned.cast());
             return buffer;
         }
         ptr::null_mut()
@@ -2632,7 +2639,7 @@ unsafe fn error_line(h: &Host) -> *mut u8 {
         {
             let format = (crate::input::prompt::prompt_hf::translate)(c"line %4d:".as_ptr().cast());
             let capacity = 20 + crate::garray::string_len(format);
-            let buffer = ((*h.allocation()).malloc)(capacity).cast::<u8>();
+            let buffer = (*h.allocation()).malloc(capacity).cast::<u8>();
             snprintf(buffer, capacity, format, (*source_frame(h)).line);
             return buffer;
         }
@@ -2650,16 +2657,16 @@ unsafe fn source(highlight: i32, h: &Host) {
         if !text.is_null() {
             *h.scroll() = 1;
             message(text, highlight, false, false, h);
-            ((*h.allocation()).free)(text.cast());
+            (*h.allocation()).free(text.cast());
         }
         let text = error_line(h);
         if !text.is_null() {
             message(text, retired::HLF_N, false, false, h);
-            ((*h.allocation()).free)(text.cast());
+            (*h.allocation()).free(text.cast());
             *h.last_source_line() = (*source_frame(h)).line;
         }
         if (*source_frame(h)).name.is_null() || other_source(h) {
-            ((*h.allocation()).free)((*h.last_source()).cast());
+            (*h.allocation()).free((*h.last_source()).cast());
             *h.last_source() = ptr::null_mut();
             let name = (*source_frame(h)).name;
             if !name.is_null() {
@@ -2721,7 +2728,7 @@ unsafe fn error(
             if *h.assert_fails() && (*h.assert_message()).is_null() {
                 *h.assert_message() = crate::allocation::reovim_xstrdup(text, h.allocation());
                 *h.assert_line() = i64::from((*source_frame(h)).line);
-                ((*h.allocation()).free)((*h.assert_context()).cast());
+                (*h.allocation()).free((*h.assert_context()).cast());
                 let name = (*source_frame(h)).name;
                 *h.assert_context() = crate::allocation::reovim_xstrdup(
                     if name.is_null() {
@@ -2746,14 +2753,14 @@ unsafe fn error(
                         let len = crate::garray::string_len(p);
                         *p.add(len) = 10;
                         redirect(p, (len + 1) as isize, h);
-                        ((*h.allocation()).free)(p.cast());
+                        (*h.allocation()).free(p.cast());
                     }
                     let p = error_line(h);
                     if !p.is_null() {
                         let len = crate::garray::string_len(p);
                         *p.add(len) = 10;
                         redirect(p, (len + 1) as isize, h);
-                        ((*h.allocation()).free)(p.cast());
+                        (*h.allocation()).free(p.cast());
                     }
                     redirect(text, crate::garray::string_len(text) as isize, h);
                 }
@@ -2823,8 +2830,8 @@ export!(reovim_emsg_not_now,()->i32,h,{i32::from(error_not_now(h))});
 export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool,h,{error(text,kind,highlight,multiple,h)});
 export!(reovim_emsg,(text:*const u8)->bool,h,{error(text,c"emsg".as_ptr().cast(),h.error_highlight(),false,h)});
 export!(reovim_iemsg,(text:*const u8)->(),h,{internal_message(text,h)});
-export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(),h,{let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),h.error_highlight(),false,h);((*h.allocation()).free)(text.cast());});
-export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(),h,{let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),h.error_highlight(),true,h);((*h.allocation()).free)(text.cast());});
+export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(),h,{let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),h.error_highlight(),false,h);(*h.allocation()).free(text.cast());});
+export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(),h,{let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),h.error_highlight(),true,h);(*h.allocation()).free(text.cast());});
 
 unsafe fn filtered(text: *const u8, h: &Host) -> bool {
     unsafe {
@@ -2857,7 +2864,7 @@ unsafe fn increment_scrolled(h: &Host) {
                 length = crate::garray::string_len(text);
             } else {
                 let capacity = crate::garray::string_len(text) + 40;
-                owned = ((*h.allocation()).malloc)(capacity).cast();
+                owned = (*h.allocation()).malloc(capacity).cast();
                 let format =
                     (crate::input::prompt::prompt_hf::translate)(c"%s line %lld".as_ptr().cast());
                 let mut args = [
@@ -2901,7 +2908,7 @@ unsafe fn increment_scrolled(h: &Host) {
                 text,
                 length as isize,
             );
-            ((*h.allocation()).free)(owned.cast());
+            (*h.allocation()).free(owned.cast());
         }
         *h.scrolled() += 1;
         crate::screen::reovim_set_must_redraw(retired::REDRAW_KINDS[0], h.screen());
@@ -2918,7 +2925,7 @@ unsafe fn copied_string(text: ApiString, h: &Host) -> ApiString {
                 size: 0,
             };
         }
-        let data = ((*h.allocation()).malloc)(text.size + 1).cast::<u8>();
+        let data = (*h.allocation()).malloc(text.size + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.data, data, text.size);
         *data.add(text.size) = 0;
         ApiString {
@@ -2935,11 +2942,12 @@ unsafe fn highlighted_push(message: *mut Highlighted, chunk: Chunk, h: &Host) {
             } else {
                 (*message).capacity * 2
             };
-            (*message).items = ((*h.allocation()).realloc)(
-                (*message).items.cast(),
-                (*message).capacity * core::mem::size_of::<Chunk>(),
-            )
-            .cast();
+            (*message).items = (*h.allocation())
+                .realloc(
+                    (*message).items.cast(),
+                    (*message).capacity * core::mem::size_of::<Chunk>(),
+                )
+                .cast();
         }
         (*message).items.add((*message).size).write(chunk);
         (*message).size += 1;
@@ -3315,7 +3323,7 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool, h: &Host) {
             text,
             -1,
         );
-        ((*h.allocation()).free)((*h.kept()).cast());
+        (*h.allocation()).free((*h.kept()).cast());
         *h.kept() = ptr::null_mut();
         *h.kept_highlight() = if highlight { h.warning_highlight() } else { 0 };
         if (*h.kind()).is_null() {
@@ -3441,7 +3449,7 @@ unsafe fn dialog_alloc(
         if !*hotkeys {
             button_length += 2;
         }
-        *h.confirm_text() = ((*h.allocation()).malloc)(text_length).cast();
+        *h.confirm_text() = (*h.allocation()).malloc(text_length).cast();
         snprintf(
             *h.confirm_text(),
             text_length,
@@ -3452,9 +3460,9 @@ unsafe fn dialog_alloc(
             },
             text,
         );
-        ((*h.allocation()).free)((*h.confirm_buttons()).cast());
-        *h.confirm_buttons() = ((*h.allocation()).malloc)(button_length).cast();
-        ((*h.allocation()).malloc)(hotkey_length as usize).cast()
+        (*h.allocation()).free((*h.confirm_buttons()).cast());
+        *h.confirm_buttons() = (*h.allocation()).malloc(button_length).cast();
+        (*h.allocation()).malloc(hotkey_length as usize).cast()
     }
 }
 unsafe fn confirm_hotkeys(
@@ -3594,8 +3602,8 @@ unsafe fn dialog(
             *h.did_out() = false;
             *h.did_any() = false;
         }
-        ((*h.allocation()).free)(hotkeys.cast());
-        ((*h.allocation()).free)((*h.confirm_text()).cast());
+        (*h.allocation()).free(hotkeys.cast());
+        (*h.allocation()).free((*h.confirm_text()).cast());
         *h.confirm_text() = ptr::null_mut();
         *h.silent() = saved_silent;
         *h.state() = old_state;
@@ -3858,7 +3866,7 @@ unsafe fn home_message(name: *const u8, highlight: i32, h: &Host) {
             false,
             h,
         );
-        ((*h.allocation()).free)(text.cast());
+        (*h.allocation()).free(text.cast());
     }
 }
 export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(),h,{print_line(text,list,h)});
@@ -4117,7 +4125,7 @@ unsafe fn progress_autocmd(
             },
         };
         retired::reovim_message_progress_event(source, &mut event);
-        ((*h.allocation()).free)(messages.items.cast());
+        (*h.allocation()).free(messages.items.cast());
     }
 }
 export!(reovim_emsg_invreg,(name:i32)->(),h,{let text=translated(name,false,h);typed_error(c"E354: Invalid register name: '%s'".as_ptr().cast(),text,false,h)});
@@ -4613,9 +4621,9 @@ mod tests {
                 host.allocation(),
             )
             .cast();
-            let items =
-                ((*host.allocation()).realloc)(ptr::null_mut(), core::mem::size_of::<Chunk>())
-                    .cast::<Chunk>();
+            let items = (*host.allocation())
+                .realloc(ptr::null_mut(), core::mem::size_of::<Chunk>())
+                .cast::<Chunk>();
             items.write(Chunk {
                 text: ApiString { data, size: 9 },
                 highlight: 2,
@@ -4859,9 +4867,9 @@ mod tests {
                 assert_eq!(text_out, "\nmessage\n");
                 assert_eq!(&has_hotkey[..expected_flags.len()], expected_flags);
 
-                ((*host.allocation()).free)(hotkeys_buf.cast());
-                ((*host.allocation()).free)((*host.confirm_text()).cast());
-                ((*host.allocation()).free)((*host.confirm_buttons()).cast());
+                (*host.allocation()).free(hotkeys_buf.cast());
+                (*host.allocation()).free((*host.confirm_text()).cast());
+                (*host.allocation()).free((*host.confirm_buttons()).cast());
                 *host.confirm_text() = ptr::null_mut();
                 *host.confirm_buttons() = ptr::null_mut();
             }
@@ -4879,9 +4887,9 @@ mod tests {
                 .to_str()
                 .unwrap();
             assert_eq!(text_out, "한글🙂\nother");
-            ((*host.allocation()).free)(hotkeys_buf.cast());
-            ((*host.allocation()).free)((*host.confirm_text()).cast());
-            ((*host.allocation()).free)((*host.confirm_buttons()).cast());
+            (*host.allocation()).free(hotkeys_buf.cast());
+            (*host.allocation()).free((*host.confirm_text()).cast());
+            (*host.allocation()).free((*host.confirm_buttons()).cast());
 
             *host.confirm_text() = saved_text;
             *host.confirm_buttons() = saved_buttons;

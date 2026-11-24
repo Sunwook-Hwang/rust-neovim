@@ -331,44 +331,8 @@ impl Host {
     #[cfg(test)]
     #[inline(always)]
     pub(crate) fn allocation(&self) -> *const crate::allocation::AllocationHost {
-        unsafe extern "C" fn test_malloc(size: usize) -> *mut c_void {
-            unsafe { crate::ffi::libc_ext::malloc(size.max(1)) }
-        }
-        unsafe extern "C" fn test_calloc(count: usize, size: usize) -> *mut c_void {
-            unsafe { crate::ffi::libc_ext::calloc(count.max(1), size.max(1)) }
-        }
-        unsafe extern "C" fn test_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-            unsafe { crate::ffi::libc_ext::realloc(ptr, size.max(1)) }
-        }
-        unsafe extern "C" fn test_free(ptr: *mut c_void) {
-            unsafe { crate::ffi::libc_ext::free(ptr) }
-        }
-        unsafe extern "C-unwind" fn test_release_scrollback(_all: bool) {}
-        unsafe extern "C-unwind" fn test_release_memfiles() -> bool {
-            false
-        }
-        unsafe extern "C" fn test_exit(_msg: *const u8) {}
-        unsafe extern "C" fn test_report(_size: usize) {}
-        struct SyncAlloc(crate::allocation::AllocationHost);
-        unsafe impl Send for SyncAlloc {}
-        unsafe impl Sync for SyncAlloc {}
-        static TEST_ALLOC: std::sync::OnceLock<SyncAlloc> = std::sync::OnceLock::new();
+        static TEST_ALLOC: crate::allocation::AllocationHost = crate::allocation::AllocationHost(0);
         &raw const TEST_ALLOC
-            .get_or_init(|| unsafe {
-                let mut uninit =
-                    core::mem::MaybeUninit::<crate::allocation::AllocationHost>::zeroed();
-                let p = uninit.as_mut_ptr();
-                (*p).malloc = test_malloc;
-                (*p).calloc = test_calloc;
-                (*p).realloc = test_realloc;
-                (*p).free = test_free;
-                (*p).release_scrollback = test_release_scrollback;
-                (*p).release_memfiles = test_release_memfiles;
-                (*p).exit = test_exit;
-                (*p).report = test_report;
-                SyncAlloc(uninit.assume_init())
-            })
-            .0
     }
     #[inline(always)]
     pub(crate) fn first(&self) -> *mut *mut History {

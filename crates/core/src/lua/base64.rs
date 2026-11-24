@@ -23,7 +23,7 @@ unsafe fn reovim_lua_base64_encode(state: *mut State, host: *const CodecHost) ->
         // The codec already determines the padded output length. Avoid Lua's
         // NUL scan; the Base64 alphabet cannot contain embedded NUL bytes.
         lua_pushlstring(state, encoded, length.div_ceil(3) * 4);
-        ((*host).free)(encoded.cast());
+        (*host).free(encoded.cast());
         1
     }
 }
@@ -37,7 +37,7 @@ unsafe fn reovim_lua_base64_decode(state: *mut State, host: *const CodecHost) ->
             return luaL_error(state, c"Invalid input".as_ptr().cast());
         }
         lua_pushlstring(state, decoded, output_length);
-        ((*host).free)(decoded.cast());
+        (*host).free(decoded.cast());
         1
     }
 }

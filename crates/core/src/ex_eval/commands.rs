@@ -304,7 +304,7 @@ command!(reovim_ex_throw, e, h, {
     };
     if *field::<i32>(e, 2, h) == 0 && !value.is_null() {
         if reovim_throw_exception(value.cast(), 0, ptr::null(), life) == 0 {
-            ((*p.allocation()).free)(value.cast());
+            (*p.allocation()).free(value.cast());
         } else {
             reovim_do_throw(stack(e, h), h.cleanup());
         }

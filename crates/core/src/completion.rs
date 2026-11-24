@@ -3819,7 +3819,7 @@ internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_void) ->
     crate::options::retired::viml_parser_destroy(state);
     let output=field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR);
     (*output).capacity=colors.size;
-    (*output).items=((*(*(*h.windows()).values).array).realloc)((*output).items.cast(),colors.size*core::mem::size_of::<CommandColor>()).cast();
+    (*output).items=(*(*(*h.windows()).values).array).realloc((*output).items.cast(),colors.size*core::mem::size_of::<CommandColor>()).cast();
     let mut previous=0;
     for index in 0..colors.size {
         let chunk=colors.items.add(index).read();

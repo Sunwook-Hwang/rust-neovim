@@ -13,27 +13,27 @@ pub(super) unsafe fn release(ac: *mut Command) {
         if !pat.is_null() {
             (*pat).refs -= 1;
             if (*pat).refs == 0 {
-                ((*ARRAYS).free)((*pat).pattern.cast());
+                (*ARRAYS).free((*pat).pattern.cast());
                 (*pat).pattern = ptr::null_mut();
                 super::retired::vim_regfree((*pat).regex.cast());
-                ((*ARRAYS).free)(pat.cast());
+                (*ARRAYS).free(pat.cast());
             }
         }
         (*ac).pattern = ptr::null_mut();
         if !(*ac).command.is_null() {
-            ((*ARRAYS).free)((*ac).command.cast());
+            (*ARRAYS).free((*ac).command.cast());
             (*ac).command = ptr::null_mut();
         } else {
             expression::reovim_callback_free(EXPRESSION, ptr::addr_of_mut!((*ac).callback));
         }
-        ((*ARRAYS).free)((*ac).desc.cast());
+        (*ARRAYS).free((*ac).desc.cast());
         (*ac).desc = ptr::null_mut();
         *NEED_CLEAN = true;
     }
 }
 unsafe fn destroy(commands: *mut Commands) {
     unsafe {
-        ((*ARRAYS).free)((*commands).items.cast());
+        (*ARRAYS).free((*commands).items.cast());
         (*commands).items = ptr::null_mut();
         (*commands).size = 0;
         (*commands).capacity = 0;
@@ -109,7 +109,7 @@ export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
         expression::reovim_callback_to_string(EXPRESSION,ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
     } else {
         let length=string_len((*ac).command)+1;
-        let result=((*ARRAYS).alloc)(length).cast::<u8>();
+        let result=(*ARRAYS).alloc(length).cast::<u8>();
         ptr::copy_nonoverlapping((*ac).command,result,length);
         result
     }
@@ -124,12 +124,12 @@ export!(reovim_autocmd_free_all, () -> (),|| {
     }
     for i in 0..(*NAMES).set.hash.keys {
         let name=(*NAMES).set.keys.cast::<ApiString>().add(i as usize);
-        ((*ARRAYS).free)((*name).data.cast());
+        (*ARRAYS).free((*name).data.cast());
     }
     maps::reovim_map_destroy(NAMES,ARRAYS);
     for i in 0..(*IDS).set.hash.keys {
         let name=(*IDS).values.cast::<ApiString>().add(i as usize);
-        ((*ARRAYS).free)((*name).data.cast());
+        (*ARRAYS).free((*name).data.cast());
     }
     maps::reovim_map_destroy(IDS,ARRAYS);
 });

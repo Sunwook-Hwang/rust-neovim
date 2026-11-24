@@ -185,7 +185,7 @@ pub(crate) unsafe fn reovim_find_menu(
             debug_assert!(*name != 0);
             menu = (*menu).children;
         }
-        ((*allocation).free)(saved.cast());
+        (*allocation).free(saved.cast());
         menu
     }
 }
@@ -220,7 +220,7 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
             menu = (*menu).children;
             name = next;
         }
-        ((*allocation).free)(saved.cast());
+        (*allocation).free(saved.cast());
         if menu.is_null() && !gave_error {
             retired::reovim_menu_native_tree_error(4, path);
         }
@@ -265,7 +265,7 @@ pub(crate) unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
         if menu.is_null() && !path_error {
             retired::reovim_menu_native_tree_error(6, ptr::null());
         }
-        ((*allocation).free)(saved.cast());
+        (*allocation).free(saved.cast());
         menu
     }
 }

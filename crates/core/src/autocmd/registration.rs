@@ -31,8 +31,9 @@ pub struct ActiveCommand {
 }
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let arrays = (*crate::autocmd::registry::ARRAYS).alloc;
-        let p = arrays(length + 1).cast::<u8>();
+        let p = (*crate::autocmd::registry::ARRAYS)
+            .alloc(length + 1)
+            .cast::<u8>();
         ptr::copy_nonoverlapping(text, p, length);
         *p.add(length) = 0;
         p
@@ -92,7 +93,9 @@ unsafe fn register(
                 super::retired::reovim_autocmd_invalid_buffer(number);
                 return 0;
             }
-            pat = ((*crate::autocmd::registry::ARRAYS).alloc)(size_of::<Pattern>()).cast();
+            pat = (*crate::autocmd::registry::ARRAYS)
+                .alloc(size_of::<Pattern>())
+                .cast();
             if local {
                 (*pat).buffer = number;
                 (*pat).regex = ptr::null_mut();
@@ -107,9 +110,9 @@ unsafe fn register(
                 if !regex.is_null() {
                     (*pat).regex = super::retired::vim_regcomp(regex, 1).cast();
                 }
-                ((*crate::autocmd::registry::ARRAYS).free)(regex.cast());
+                (*crate::autocmd::registry::ARRAYS).free(regex.cast());
                 if regex.is_null() || (*pat).regex.is_null() {
-                    ((*crate::autocmd::registry::ARRAYS).free)(pat.cast());
+                    (*crate::autocmd::registry::ARRAYS).free(pat.cast());
                     return 0;
                 }
             }
@@ -157,11 +160,9 @@ unsafe fn register(
             } else {
                 (*commands).capacity * 2
             };
-            (*commands).items = ((*crate::autocmd::registry::ARRAYS).realloc)(
-                (*commands).items.cast(),
-                capacity * size_of::<Command>(),
-            )
-            .cast();
+            (*commands).items = (*crate::autocmd::registry::ARRAYS)
+                .realloc((*commands).items.cast(), capacity * size_of::<Command>())
+                .cast();
             (*commands).capacity = capacity;
         }
         let ac = (*commands).items.add((*commands).size);

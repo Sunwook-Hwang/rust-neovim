@@ -4533,7 +4533,7 @@ unsafe fn get_id_list(
                     (*mp).prog = crate::regex::reovim_vim_regcomp(name, 1, h.regex());
                     if (*mp).prog.is_null() {
                         failed = true;
-                        ((*h.array()).free)(name.cast());
+                        (*h.array()).free(name.cast());
                         break;
                     }
                     (*mp).ic = true;
@@ -4548,7 +4548,7 @@ unsafe fn get_id_list(
                         ) {
                             if round == 2 {
                                 if count >= total {
-                                    ((*h.array()).free)(result.cast());
+                                    (*h.array()).free(result.cast());
                                     round = 1;
                                 } else {
                                     *result.add(count as usize) = (i + 1) as i16;
@@ -4559,7 +4559,7 @@ unsafe fn get_id_list(
                         }
                     }
                     h.regfree((*mp).prog.cast());
-                    ((*h.array()).free)(name.cast());
+                    (*h.array()).free(name.cast());
                 }
                 if id == 0 {
                     h.error(16, p);
@@ -4569,7 +4569,7 @@ unsafe fn get_id_list(
                 if id > 0 {
                     if round == 2 {
                         if count >= total {
-                            ((*h.array()).free)(result.cast());
+                            (*h.array()).free(result.cast());
                             round = 1;
                         } else {
                             *result.add(count as usize) = id as i16;
@@ -4599,13 +4599,13 @@ unsafe fn get_id_list(
         }
         *arg = p;
         if failed || result.is_null() {
-            ((*h.array()).free)(result.cast());
+            (*h.array()).free(result.cast());
             return 0;
         }
         if (*list).is_null() {
             *list = result;
         } else {
-            ((*h.array()).free)(result.cast());
+            (*h.array()).free(result.cast());
         }
         1
     }
@@ -4733,11 +4733,11 @@ unsafe fn get_syn_options(
                             }
                             if !found {
                                 h.error(11, name);
-                                ((*h.array()).free)(name.cast());
+                                (*h.array()).free(name.cast());
                                 return ptr::null_mut();
                             }
                         }
-                        ((*h.array()).free)(name.cast());
+                        (*h.array()).free(name.cast());
                         arg = skipwhite(arg);
                     } else if flags == HL_FOLD && h.fold_syntax(*h.curwin()) {
                         h.fold_update(*h.curwin());
@@ -4862,9 +4862,9 @@ unsafe fn syn_cmd_keyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                         kw = kw.add(kwlen + 1);
                     }
                 }
-                ((*h.array()).free)(buffer.cast());
-                ((*h.array()).free)(opt.cont_in_list.cast());
-                ((*h.array()).free)(opt.next_list.cast());
+                (*h.array()).free(buffer.cast());
+                (*h.array()).free(opt.cont_in_list.cast());
+                (*h.array()).free(opt.next_list.cast());
             }
         }
         if rest.is_null() {
@@ -4944,10 +4944,10 @@ unsafe fn syn_cmd_match(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             }
         }
         h.regfree(value.prog);
-        ((*h.array()).free)(value.pattern.cast());
-        ((*h.array()).free)(opt.cont_list.cast());
-        ((*h.array()).free)(opt.cont_in_list.cast());
-        ((*h.array()).free)(opt.next_list.cast());
+        (*h.array()).free(value.pattern.cast());
+        (*h.array()).free(opt.cont_list.cast());
+        (*h.array()).free(opt.cont_in_list.cast());
+        (*h.array()).free(opt.next_list.cast());
         if rest.is_null() {
             h.error(5, arg);
         }
@@ -4992,7 +4992,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             while *key_end != 0 && *key_end != b' ' && *key_end != b'\t' && *key_end != b'=' {
                 key_end = key_end.add(1);
             }
-            ((*h.array()).free)(key.cast());
+            (*h.array()).free(key.cast());
             key = syntax_key(h, rest, key_end.offset_from(rest) as usize);
             let kind = match std::ffi::CStr::from_ptr(key.cast()).to_bytes() {
                 b"MATCHGROUP" => 3,
@@ -5054,7 +5054,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 count += 1;
             }
         }
-        ((*h.array()).free)(key.cast());
+        (*h.array()).free(key.cast());
         if illegal || missing {
             rest = ptr::null_mut();
         }
@@ -5123,18 +5123,18 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             while !link.is_null() {
                 if !success && !(*link).pattern.is_null() {
                     h.regfree((*(*link).pattern).prog);
-                    ((*h.array()).free)((*(*link).pattern).pattern.cast());
+                    (*h.array()).free((*(*link).pattern).pattern.cast());
                 }
-                ((*h.array()).free)((*link).pattern.cast());
+                (*h.array()).free((*link).pattern.cast());
                 let next = (*link).next;
-                ((*h.array()).free)(link.cast());
+                (*h.array()).free(link.cast());
                 link = next;
             }
         }
         if !success {
-            ((*h.array()).free)(opt.cont_list.cast());
-            ((*h.array()).free)(opt.cont_in_list.cast());
-            ((*h.array()).free)(opt.next_list.cast());
+            (*h.array()).free(opt.cont_list.cast());
+            (*h.array()).free(opt.cont_in_list.cast());
+            (*h.array()).free(opt.next_list.cast());
             if missing {
                 h.error(19, arg);
             } else if illegal || rest.is_null() {
@@ -5157,7 +5157,7 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         while !ends_command(*start) {
             let end = skiptowhite(start);
             let mut next = skipwhite(end);
-            ((*h.array()).free)(key.cast());
+            (*h.array()).free(key.cast());
             key = syntax_key(h, start, end.offset_from(start) as usize);
             let bytes = std::ffi::CStr::from_ptr(key.cast()).to_bytes();
             if bytes == b"CCOMMENT" {
@@ -5253,7 +5253,7 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     *h.cpo() = saved;
                     syn_clear_time(h, ptr::addr_of_mut!((*window_block(h)).linecont_time));
                     if (*window_block(h)).linecont_prog.is_null() {
-                        ((*h.array()).free)((*window_block(h)).linecont_pattern.cast());
+                        (*h.array()).free((*window_block(h)).linecont_pattern.cast());
                         (*window_block(h)).linecont_pattern = ptr::null_mut();
                         finished = true;
                         break;
@@ -5273,7 +5273,7 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
             }
             start = next;
         }
-        ((*h.array()).free)(key.cast());
+        (*h.array()).free(key.cast());
         if illegal {
             h.error(20, start);
         } else if !finished {

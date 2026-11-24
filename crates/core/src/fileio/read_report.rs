@@ -83,7 +83,7 @@ pub(super) unsafe fn report(
         tagged |= file_messages::format(out.format);
         file_messages::count(i32::from(tagged), line_count, out.bytes);
 
-        ((*messages.allocation()).free)(messages.kept().replace(ptr::null_mut()).cast());
+        (*messages.allocation()).free(messages.kept().replace(ptr::null_mut()).cast());
         *messages.scrolled_ignore() = true;
         let internal = source.stdin() || source.buffer();
         let mut shown = ptr::null_mut();

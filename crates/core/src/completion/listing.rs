@@ -179,9 +179,8 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     let reference =
                         retired::nlua_funcref_str((*cmd).lua_reference, ptr::null_mut());
                     retired::msg_puts_hl(reference, retired::HLF_8, false);
-                    (crate::foundations::memory_retired::reovim_allocation_host.free)(
-                        reference.cast(),
-                    );
+                    crate::foundations::memory_retired::reovim_allocation_host
+                        .free(reference.cast());
                     if *(*cmd).replacement != 0 {
                         retired::msg_puts(
                             c"\n                                               "

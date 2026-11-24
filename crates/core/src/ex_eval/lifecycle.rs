@@ -61,7 +61,7 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool, h: &Lifecycle
             let n = length(saved).min(h.io_size() - 1);
             ptr::copy_nonoverlapping(saved, h.io(), n);
             *h.io().add(n) = 0;
-            ((*allocation).free)(saved.cast());
+            (*allocation).free(saved.cast());
         }
     }
 }
@@ -189,7 +189,7 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
         let mut owned = false;
         (*ex).value = reovim_get_exception_string(value, kind, command, &mut owned, h);
         if (*ex).value.is_null() && owned {
-            ((*p.allocation()).free)(ex.cast());
+            (*p.allocation()).free(ex.cast());
             *h.suppress() = true;
             (h.error())((h.text())(6));
             *p.current() = ptr::null_mut();
@@ -234,14 +234,14 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(
         }
         report(ex, if finished { 1 } else { 2 }, true, h);
         if (*ex).kind != 2 {
-            ((*p.allocation()).free)((*ex).value.cast());
+            (*p.allocation()).free((*ex).value.cast());
         }
         if (*ex).kind == 1 {
             reovim_free_msglist((*ex).messages, p);
         }
-        ((*p.allocation()).free)((*ex).throw_name.cast());
+        (*p.allocation()).free((*ex).throw_name.cast());
         (h.list_unref())((*ex).stacktrace);
-        ((*p.allocation()).free)(ex.cast());
+        (*p.allocation()).free(ex.cast());
     }
 }
 /// # Safety

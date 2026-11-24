@@ -308,7 +308,7 @@ pub(crate) unsafe fn reovim_f_menu_info(arguments: *const Value, result: *mut Va
             menu = (*menu).children;
             component = next;
         }
-        ((*allocation).free)(saved.cast());
+        (*allocation).free(saved.cast());
         if !menu.is_null() && (*menu).modes & modes != 0 {
             reovim_menuitem_getinfo(name, menu, modes, dict);
         }
