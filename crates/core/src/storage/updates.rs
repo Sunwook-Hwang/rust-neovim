@@ -91,11 +91,11 @@ fn nil() -> ApiObject {
 unsafe fn handle(b: *mut c_void, _h: &UpdateHost) -> ApiObject {
     unsafe { number(8, i64::from(*field::<i32>(b, B_HANDLE))) }
 }
-unsafe fn tick(b: *mut c_void, h: &UpdateHost) -> ApiObject {
+unsafe fn tick(b: *mut c_void, _h: &UpdateHost) -> ApiObject {
     unsafe {
         number(
             2,
-            (*field::<Value>(b, (*h.window).buffer_tick_value))
+            (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
                 .data
                 .number,
         )

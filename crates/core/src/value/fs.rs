@@ -1643,7 +1643,7 @@ impl Fs {
             let w = &retired::reovim_window_host;
             *(*w.current_win)
                 .cast::<u8>()
-                .add(w.win_localdir)
+                .add(crate::value::window::WIN_LOCALDIR)
                 .cast::<*const u8>()
         }
     }
@@ -1653,7 +1653,7 @@ impl Fs {
             let w = &retired::reovim_window_host;
             *(*w.current_tab)
                 .cast::<u8>()
-                .add(w.tab_localdir)
+                .add(crate::value::window::TAB_LOCALDIR)
                 .cast::<*const u8>()
         }
     }
@@ -1728,7 +1728,7 @@ impl Fs {
         unsafe {
             *window
                 .cast::<u8>()
-                .add(retired::reovim_window_host.win_localdir)
+                .add(crate::value::window::WIN_LOCALDIR)
                 .cast::<*const u8>()
         }
     }
@@ -1736,7 +1736,7 @@ impl Fs {
     unsafe fn tab_local(&self, tab: *mut c_void) -> *const u8 {
         unsafe {
             *tab.cast::<u8>()
-                .add(retired::reovim_window_host.tab_localdir)
+                .add(crate::value::window::TAB_LOCALDIR)
                 .cast::<*const u8>()
         }
     }
@@ -1746,7 +1746,7 @@ impl Fs {
             let w = &retired::reovim_window_host;
             *(*w.current_buf)
                 .cast::<u8>()
-                .add(w.cleanup_b_p_sua)
+                .add(crate::value::window::CLEANUP_B_P_SUA)
                 .cast::<*const u8>()
         }
     }

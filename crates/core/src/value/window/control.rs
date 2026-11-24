@@ -11,7 +11,7 @@ macro_rules! control {
  /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret {
-  unsafe {let control=&*host;let $h=&*control.windows;$body}
+  unsafe {let control=&*host;#[allow(unused_variables)] let $h=&*control.windows;$body}
  }
  };
 }
@@ -29,7 +29,7 @@ control!(reovim_last_window,(window:*mut c_void)->bool,h,{last_window(h,window)}
 pub(crate) unsafe fn last_window(h: &WindowHost, window: *mut c_void) -> bool {
     unsafe {
         one_window(h, window, ptr::null_mut())
-            && load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()
+            && load::<*mut c_void>(*h.first_tab, crate::value::window::TAB_NEXT).is_null()
     }
 }
 control!(reovim_min_rows,(tab:*mut c_void)->i32,h,{min_rows(h,tab)});
@@ -38,8 +38,11 @@ pub(crate) unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 {
         if (*h.first_win).is_null() {
             return 2;
         }
-        let mut total = frame_minheight(h, load(tab, h.tab_frame), ptr::null_mut())
-            + tabline_height(h)
+        let mut total = frame_minheight(
+            h,
+            load(tab, crate::value::window::TAB_FRAME),
+            ptr::null_mut(),
+        ) + tabline_height(h)
             + global_stl_height(h);
         if (if tab == *h.current_tab {
             *h.command_height
@@ -53,12 +56,12 @@ pub(crate) unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 {
     }
 }
 control!(reovim_only_one_window,()->bool,h,{
- if !load::<*mut c_void>(*h.first_tab,h.tab_next).is_null(){return false;}
+ if !load::<*mut c_void>(*h.first_tab,crate::value::window::TAB_NEXT).is_null(){return false;}
  let mut count=0;let mut w=*h.first_win;
  while !w.is_null(){
-  let b=load::<*mut c_void>(w,h.win_buffer);
-  if !b.is_null()&&(!((eval_retired::reovim_window_help_buffer(b)&&!eval_retired::reovim_window_help_buffer(*h.current_buf))||load::<bool>(w,h.win_floating)||load::<i32>(w,h.win_preview)!=0)||w==*h.current_win)&&!(h.aucmd)(w){count+=1;}
-  w=load(w,h.win_next);
+  let b=load::<*mut c_void>(w,crate::value::window::WIN_BUFFER);
+  if !b.is_null()&&(!((eval_retired::reovim_window_help_buffer(b)&&!eval_retired::reovim_window_help_buffer(*h.current_buf))||load::<bool>(w,crate::value::window::WIN_FLOATING)||load::<i32>(w,crate::value::window::WIN_PREVIEW)!=0)||w==*h.current_win)&&!crate::value::window::eval_retired::reovim_window_aucmd(w){count+=1;}
+  w=load(w,crate::value::window::WIN_NEXT);
  }
  count<=1
 });
@@ -79,11 +82,11 @@ pub unsafe extern "C" fn reovim_prevwin_curwin(host: *const ControlHost) -> *mut
     }
 }
 control!(reovim_win_default_scroll,(window:*mut c_void)->i64,h,{default_scroll(h,window)});
-pub(crate) unsafe fn default_scroll(h: &WindowHost, window: *mut c_void) -> i64 {
-    unsafe { i64::from((load::<i32>(window, h.win_view_height) / 2).max(1)) }
+pub(crate) unsafe fn default_scroll(_h: &WindowHost, window: *mut c_void) -> i64 {
+    unsafe { i64::from((load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) / 2).max(1)) }
 }
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),h,{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16,h)});
-control!(reovim_win_locked,(window:*mut c_void)->i32,h,{i32::from(load::<bool>(window,h.win_locked))});
+control!(reovim_win_locked,(window:*mut c_void)->i32,h,{i32::from(load::<bool>(window,crate::value::window::WIN_LOCKED))});
 control!(reovim_win_setheight,(height:i32)->(),h,{super::frame::reovim_win_setheight_win(height,*h.current_win,h)});
 control!(reovim_win_setwidth,(width:i32)->(),h,{super::frame::reovim_win_setwidth_win(width,*h.current_win,h)});
 control!(reovim_win_valid,(window:*mut c_void)->bool,h,{valid_window(h,window)});
@@ -92,55 +95,54 @@ pub(crate) unsafe fn valid_window(h: &WindowHost, window: *mut c_void) -> bool {
 }
 control!(reovim_window_layout_lock,()->(),h,{let _=h;*retired::reovim_window_split_lock()+=1;*retired::reovim_window_close_lock()+=1;});
 control!(reovim_window_layout_unlock,()->(),h,{let _=h;*retired::reovim_window_split_lock()-=1;*retired::reovim_window_close_lock()-=1;});
-unsafe fn log_frame(control: &ControlHost, frame: *mut c_void) {
+unsafe fn log_frame(frame: *mut c_void) {
     unsafe {
         // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
         // field was NULL otherwise).
         if !cfg!(debug_assertions) {
             return;
         }
-        let h = &*control.windows;
-        let w = load::<*mut c_void>(frame, h.frame_win);
+        let w = load::<*mut c_void>(frame, crate::value::window::FRAME_WIN);
         retired::reovim_window_frame_trace(
             0,
-            i32::from(load::<u8>(frame, h.frame_layout)),
-            load(frame, h.frame_width),
-            load(frame, h.frame_height),
+            i32::from(load::<u8>(frame, crate::value::window::FRAME_LAYOUT)),
+            load(frame, crate::value::window::FRAME_WIDTH),
+            load(frame, crate::value::window::FRAME_HEIGHT),
             if w.is_null() {
                 -1
             } else {
-                load(w, h.win_width)
+                load(w, crate::value::window::WIN_WIDTH)
             },
             if w.is_null() {
                 -1
             } else {
-                load(w, h.win_height)
+                load(w, crate::value::window::WIN_HEIGHT)
             },
             if w.is_null() {
                 -1
             } else {
-                load(w, h.win_handle)
+                load(w, crate::value::window::WIN_HANDLE)
             },
         );
-        let child = load::<*mut c_void>(frame, h.frame_child);
-        let next = load::<*mut c_void>(frame, h.frame_next);
+        let child = load::<*mut c_void>(frame, crate::value::window::FRAME_CHILD);
+        let next = load::<*mut c_void>(frame, crate::value::window::FRAME_NEXT);
         if !child.is_null() {
             retired::reovim_window_frame_trace(1, 0, 0, 0, 0, 0, 0);
-            log_frame(control, child);
+            log_frame(child);
             if !next.is_null() {
                 retired::reovim_window_frame_trace(2, 0, 0, 0, 0, 0, 0);
             }
         }
         if !next.is_null() {
-            log_frame(control, next);
+            log_frame(next);
         }
     }
 }
 /// # Safety
 /// The borrowed frame tree is live and trace is a non-mutating Native logging sink.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_log_frame_layout(frame: *mut c_void, host: *const ControlHost) {
-    unsafe { log_frame(&*host, frame) }
+pub unsafe extern "C" fn reovim_log_frame_layout(frame: *mut c_void, _host: *const ControlHost) {
+    unsafe { log_frame(frame) }
 }
 /// # Safety
 /// Output is writable for capacity usize values or null for a size query.

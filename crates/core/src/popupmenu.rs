@@ -171,7 +171,6 @@ unsafe fn vertical(
 ) {
     unsafe {
         let s = h.state;
-        let w = &*(*h.grids).windows;
         (*s).height = size.min(10);
         if *h.maximum_height > 0 && (*s).height as i64 > *h.maximum_height {
             (*s).height = *h.maximum_height as i32;
@@ -181,7 +180,10 @@ unsafe fn vertical(
             let context = if *h.mode & COMMAND_MODE != 0 && target.is_null() {
                 0
             } else {
-                2.min(load::<i32>(target, w.win_wrow) - load::<i32>(target, h.window_cline[0]))
+                2.min(
+                    load::<i32>(target, crate::value::window::WIN_WROW)
+                        - load::<i32>(target, h.window_cline[0]),
+                )
             };
             if cursor >= size + context {
                 (*s).row = cursor - size - context;
@@ -210,7 +212,7 @@ unsafe fn vertical(
                 h.validate_height(target);
                 3.min(
                     load::<i32>(target, h.window_cline[0]) + load::<i32>(target, h.window_cline[1])
-                        - load::<i32>(target, w.win_wrow),
+                        - load::<i32>(target, crate::value::window::WIN_WROW),
                 )
             };
             (*s).row = cursor + context;
@@ -246,11 +248,11 @@ unsafe fn aligned_width(h: &Host, mut width: i32, available: i32) -> bool {
 unsafe fn horizontal(h: &Host, target: *mut c_void, cursor: i32, border: i32) {
     unsafe {
         let s = h.state;
-        let w = &*(*h.grids).windows;
         let max = (*h.columns).max(if target.is_null() {
             0
         } else {
-            load::<i32>(target, w.win_col) + load::<i32>(target, w.win_view_width)
+            load::<i32>(target, crate::value::window::WIN_COL)
+                + load::<i32>(target, crate::value::window::WIN_VIEW_WIDTH)
         });
         let desired = (*s).base_width + (*s).kind_width + (*s).extra_width;
         let mut available = if (*s).rightleft {
@@ -587,7 +589,6 @@ unsafe fn height(h: &Host) -> i32 {
 unsafe fn position_at_mouse(h: &Host, minimum_width: i32) {
     unsafe {
         let s = h.state;
-        let w = &*(*h.grids).windows;
         let (mut max_row, mut max_col) = (*h.rows, *h.columns);
         let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
         (*s).window_row_offset = 0;
@@ -600,14 +601,14 @@ unsafe fn position_at_mouse(h: &Host, minimum_width: i32) {
         if grid > 1 {
             let window = crate::grid::controller::get_win_by_grid_handle(grid, &*h.grids);
             if !window.is_null() {
-                let wr = load::<i32>(window, w.win_row);
-                let wc = load::<i32>(window, w.win_col);
+                let wr = load::<i32>(window, crate::value::window::WIN_ROW);
+                let wc = load::<i32>(window, crate::value::window::WIN_COL);
                 row += wr;
                 col += wc;
                 (*s).window_row_offset = wr;
                 (*s).window_col_offset = wc;
-                let height = load::<i32>(window, w.win_view_height);
-                let width = load::<i32>(window, w.win_view_width);
+                let height = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT);
+                let width = load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH);
                 if height > 0 || width > 0 {
                     max_row = (*h.rows - wr).max(wr + height);
                     max_col = (*h.columns - wc).max(wc + width);
@@ -876,8 +877,10 @@ unsafe fn display(
             let current = *w.current_win;
             let command = *h.mode & COMMAND_MODE != 0;
             let mut above = 0;
-            let mut below = (*h.command_row)
-                .max(load::<i32>(current, w.win_row) + load::<i32>(current, w.win_view_height));
+            let mut below = (*h.command_row).max(
+                load::<i32>(current, crate::value::window::WIN_ROW)
+                    + load::<i32>(current, crate::value::window::WIN_VIEW_HEIGHT),
+            );
             if command {
                 below = *h.command_row;
             }
@@ -890,7 +893,7 @@ unsafe fn display(
                 let command_window = *h.command_window;
                 let external_command = *(*h.ui).extensions;
                 row = if !command_window.is_null() {
-                    load(command_window, w.win_wrow)
+                    load(command_window, crate::value::window::WIN_WROW)
                 } else if external_command {
                     0
                 } else {
@@ -899,38 +902,44 @@ unsafe fn display(
                 col = (if command_window.is_null() {
                     0
                 } else {
-                    load::<i32>(command_window, w.win_config + w.config_cmdline_offset)
+                    load::<i32>(
+                        command_window,
+                        crate::value::window::WIN_CONFIG
+                            + crate::value::window::CONFIG_CMDLINE_OFFSET,
+                    )
                 }) + start;
                 col %= if command_window.is_null() {
                     *h.columns
                 } else {
-                    load::<i32>(command_window, w.win_view_width)
+                    load::<i32>(command_window, crate::value::window::WIN_VIEW_WIDTH)
                 };
                 (*state).anchor_grid = if external_command { -1 } else { 1 };
             } else {
-                row = load(current, w.win_wrow);
+                row = load(current, crate::value::window::WIN_WROW);
                 col = if (*state).rightleft {
-                    load::<i32>(current, w.win_view_width) - load::<i32>(current, w.win_wcol) - 1
+                    load::<i32>(current, crate::value::window::WIN_VIEW_WIDTH)
+                        - load::<i32>(current, crate::value::window::WIN_WCOL)
+                        - 1
                 } else {
-                    load(current, w.win_wcol)
+                    load(current, crate::value::window::WIN_WCOL)
                 };
             }
             if !target.is_null() {
                 let view = target
                     .cast::<u8>()
-                    .add(w.win_gridview)
+                    .add(crate::value::window::WIN_GRIDVIEW)
                     .cast::<crate::grid::controller::View>();
                 (*state).anchor_grid = (*(*view).target).handle;
                 row += (*view).row;
                 col += (*view).col;
                 if (*view).target != grids.default {
-                    row += load::<i32>(target, w.win_row);
-                    col += load::<i32>(target, w.win_col);
+                    row += load::<i32>(target, crate::value::window::WIN_ROW);
+                    col += load::<i32>(target, crate::value::window::WIN_COL);
                     if !*(*h.ui).extensions.add(6) {
                         (*state).anchor_grid = 1;
                     } else {
-                        (*state).window_row_offset = load(target, w.win_row);
-                        (*state).window_col_offset = load(target, w.win_col);
+                        (*state).window_row_offset = load(target, crate::value::window::WIN_ROW);
+                        (*state).window_col_offset = load(target, crate::value::window::WIN_COL);
                     }
                 }
             }
@@ -951,16 +960,19 @@ unsafe fn display(
             }
             // Read tab/window links after UI callbacks, which may reenter the editor.
             let mut preview = *w.first_win;
-            while !preview.is_null() && load::<i32>(preview, w.win_preview) == 0 {
-                preview = load(preview, w.win_next);
+            while !preview.is_null() && load::<i32>(preview, crate::value::window::WIN_PREVIEW) == 0
+            {
+                preview = load(preview, crate::value::window::WIN_NEXT);
             }
             if !preview.is_null() {
                 let current = *w.current_win;
-                let preview_row = load::<i32>(preview, w.win_row);
-                let current_row = load::<i32>(current, w.win_row);
+                let preview_row = load::<i32>(preview, crate::value::window::WIN_ROW);
+                let current_row = load::<i32>(current, crate::value::window::WIN_ROW);
                 if preview_row < current_row {
-                    above = preview_row + load::<i32>(preview, w.win_height);
-                } else if preview_row > current_row + load::<i32>(current, w.win_height) {
+                    above = preview_row + load::<i32>(preview, crate::value::window::WIN_HEIGHT);
+                } else if preview_row
+                    > current_row + load::<i32>(current, crate::value::window::WIN_HEIGHT)
+                {
                     below = preview_row;
                 }
             }
@@ -995,10 +1007,10 @@ unsafe fn preview_line_width(h: &Host, window: *mut c_void, text: *mut u8) -> i3
         let g = &*h.grids;
         let w = &*g.windows;
         let options = &*g.options;
-        let buffer = load::<*mut c_void>(window, w.win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let widths = (options.unicode_width_options)();
         let line = crate::render::LineOptions {
-            use_tabstop: load::<i32>(window, w.win_list) == 0
+            use_tabstop: load::<i32>(window, crate::value::window::WIN_LIST) == 0
                 || load::<u32>(window, h.preview_width_offsets[2]) != 0,
             wrap: false,
             emoji: widths.emoji,
@@ -1029,10 +1041,9 @@ unsafe fn preview_text(
 ) {
     use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
     unsafe {
-        let w = &*(*h.grids).windows;
         let options = &*(*h.grids).options;
         let allocation = &*(*h.grids).allocation;
-        let buffer = load::<*mut c_void>(window, w.win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let modifiable = buffer.cast::<u8>().add(h.preview_buffer[0]).cast::<i32>();
         modifiable.write(1);
         let mut replacement = ApiArray {
@@ -1053,7 +1064,10 @@ unsafe fn preview_text(
             if *current == 0 && !has_next {
                 break;
             }
-            let wrap = window.cast::<u8>().add(w.win_wrap).cast::<i32>();
+            let wrap = window
+                .cast::<u8>()
+                .add(crate::value::window::WIN_WRAP)
+                .cast::<i32>();
             let saved_wrap = wrap.read();
             wrap.write(0);
             let width = preview_line_width(h, window, current);
@@ -1144,7 +1158,7 @@ unsafe fn set_info(h: &Host, selected: i32, info: *mut u8, scratch: *mut c_void)
             }
             window
                 .cast::<u8>()
-                .add(w.win_topline)
+                .add(crate::value::window::WIN_TOPLINE)
                 .cast::<i32>()
                 .write(1);
             window
@@ -1311,21 +1325,24 @@ unsafe fn make_popup(
             let window = *w.current_win;
             let view = window
                 .cast::<u8>()
-                .add(w.win_gridview)
+                .add(crate::value::window::WIN_GRIDVIEW)
                 .cast::<crate::grid::controller::View>();
-            *h.mouse_row.cast_mut() = (*view).row + load::<i32>(window, w.win_wrow);
+            *h.mouse_row.cast_mut() =
+                (*view).row + load::<i32>(window, crate::value::window::WIN_WROW);
             *h.mouse_col.cast_mut() = (*view).col
                 + if load::<i32>(window, (*h.screen).win_rightleft) != 0 {
-                    load::<i32>(window, w.win_view_width) - load::<i32>(window, w.win_wcol) - 1
+                    load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
+                        - load::<i32>(window, crate::value::window::WIN_WCOL)
+                        - 1
                 } else {
-                    load::<i32>(window, w.win_wcol)
+                    load::<i32>(window, crate::value::window::WIN_WCOL)
                 };
             if *(*h.ui).extensions.add(6) {
                 *h.mouse_grid.cast_mut() = (*(*view).target).handle;
             } else if (*view).target != (*h.grids).default {
                 *h.mouse_grid.cast_mut() = 0;
-                *h.mouse_row.cast_mut() += load::<i32>(window, w.win_row);
-                *h.mouse_col.cast_mut() += load::<i32>(window, w.win_col);
+                *h.mouse_row.cast_mut() += load::<i32>(window, crate::value::window::WIN_ROW);
+                *h.mouse_col.cast_mut() += load::<i32>(window, crate::value::window::WIN_COL);
             }
         }
         let menu = crate::menu::tree::reovim_menu_find(path);
@@ -1339,7 +1356,13 @@ unsafe fn enter_window(h: &Host, window: *mut c_void, undo: bool) {
         let w = &*(*h.grids).windows;
         crate::value::window::reovim_win_enter_ext(
             window,
-            w.enter_autocmd | w.leave_autocmd | if undo { w.enter_undo } else { 0 },
+            crate::value::window::ENTER_AUTOCMD
+                | crate::value::window::LEAVE_AUTOCMD
+                | if undo {
+                    crate::value::window::ENTER_UNDO
+                } else {
+                    0
+                },
             w,
         );
     }
@@ -1365,9 +1388,16 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
         if floating && (selected < 0 || (*(*s).array.add(selected as usize)).info.is_null()) {
             let window = crate::value::window::reovim_win_float_find_preview(w);
             if !window.is_null() {
-                let config = window.cast::<u8>().add(w.win_config);
-                config.add(w.config_hide).cast::<bool>().write(true);
-                ptr::copy_nonoverlapping(config, scratch.cast::<u8>(), w.config_size);
+                let config = window.cast::<u8>().add(crate::value::window::WIN_CONFIG);
+                config
+                    .add(crate::value::window::CONFIG_HIDE)
+                    .cast::<bool>()
+                    .write(true);
+                ptr::copy_nonoverlapping(
+                    config,
+                    scratch.cast::<u8>(),
+                    crate::value::window::CONFIG_SIZE,
+                );
                 crate::value::window::reovim_win_config_float(window, scratch, w);
             }
         }
@@ -1432,16 +1462,16 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                 *h.no_undo_sync -= 1;
                 *w.redrawing_disabled -= 1;
                 *h.tag_preview = 0;
-                if load::<i32>(*w.current_win, w.win_preview) != 0
-                    || load::<bool>(*w.current_win, w.win_float_info)
+                if load::<i32>(*w.current_win, crate::value::window::WIN_PREVIEW) != 0
+                    || load::<bool>(*w.current_win, crate::value::window::WIN_FLOAT_INFO)
                 {
                     let mut result = 1;
                     let buffer = *w.current_buf;
                     if !resized
-                        && load::<i32>(buffer, w.buf_windows) == 1
-                        && load::<*mut u8>(buffer, w.buf_fname).is_null()
+                        && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 1
+                        && load::<*mut u8>(buffer, crate::value::window::BUF_FNAME).is_null()
                         && crate::storage::buffer::reovim_buffer_type(buffer, 5, h.storage_buffer)
-                        && *load::<*mut u8>(buffer, w.buffer_hidden) == b'w'
+                        && *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN) == b'w'
                     {
                         crate::value::window::reovim_buf_clear(w);
                     } else {
@@ -1503,7 +1533,8 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                         );
                         if repeat == 0 && !floating {
                             line = line.min(*h.preview_height as i32);
-                            if load::<i32>(*w.current_win, w.win_height) < line {
+                            if load::<i32>(*w.current_win, crate::value::window::WIN_HEIGHT) < line
+                            {
                                 crate::value::window::reovim_win_setheight_win(
                                     line,
                                     *w.current_win,
@@ -1515,7 +1546,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                         let buffer = *w.current_buf;
                         buffer
                             .cast::<u8>()
-                            .add(w.buffer_changed_flag)
+                            .add(crate::value::window::BUFFER_CHANGED_FLAG)
                             .cast::<bool>()
                             .write(false);
                         buffer
@@ -1524,11 +1555,15 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                             .cast::<i32>()
                             .write(0);
                         let window = *w.current_win;
-                        let top = window.cast::<u8>().add(w.win_topline).cast::<i32>();
+                        let top = window
+                            .cast::<u8>()
+                            .add(crate::value::window::WIN_TOPLINE)
+                            .cast::<i32>();
                         if (*s).selected != previous {
                             top.write(1);
-                        } else if top.read() > load::<i32>(buffer, w.buf_lines) {
-                            top.write(load(buffer, w.buf_lines));
+                        } else if top.read() > load::<i32>(buffer, crate::value::window::BUF_LINES)
+                        {
+                            top.write(load(buffer, crate::value::window::BUF_LINES));
                         }
                         let cursor = window
                             .cast::<u8>()
@@ -1558,7 +1593,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                             {
                                 (*w.current_win)
                                     .cast::<u8>()
-                                    .add(w.win_redr_status)
+                                    .add(crate::value::window::WIN_REDR_STATUS)
                                     .cast::<bool>()
                                     .write(false);
                             }
@@ -1668,8 +1703,8 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
         let mut extra_space = false;
         if (*s).rightleft {
             col_off = (*s).width - 1;
-            let end =
-                load::<i32>(*w.current_win, w.win_col) + load::<i32>(*w.current_win, w.win_width);
+            let end = load::<i32>(*w.current_win, crate::value::window::WIN_COL)
+                + load::<i32>(*w.current_win, crate::value::window::WIN_WIDTH);
             if (*s).col < end - 1 {
                 grid_width += 1;
                 extra_space = true;
@@ -1717,7 +1752,10 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                     18,
                     options.highlight_groups,
                 );
-                let ids = config.cast::<u8>().add(w.config_border_hl).cast::<i32>();
+                let ids = config
+                    .cast::<u8>()
+                    .add(crate::value::window::CONFIG_BORDER_HL)
+                    .cast::<i32>();
                 for (i, id) in [
                     (2, through),
                     (3, blend),
@@ -1728,7 +1766,10 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                     ids.add(i).write(id);
                 }
             }
-            let ids = config.cast::<u8>().add(w.config_border_hl).cast::<i32>();
+            let ids = config
+                .cast::<u8>()
+                .add(crate::value::window::CONFIG_BORDER_HL)
+                .cast::<i32>();
             let attrs = config.cast::<u8>().add(BORDER_ATTRIBUTES).cast::<i32>();
             for i in 0..8 {
                 let mut attr = (*(*g.highlight).active_attributes)
@@ -1748,16 +1789,17 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
             options.clear_error(&mut error);
             if (*s).scrollbar != 0 {
                 border_char = grid::reovim_grid_schar_from_str(
-                    config
-                        .cast::<u8>()
-                        .add(w.config_border_chars + 3 * w.config_border_char_size),
+                    config.cast::<u8>().add(
+                        crate::value::window::CONFIG_BORDER_CHARS
+                            + 3 * crate::value::window::CONFIG_BORDER_CHAR_SIZE,
+                    ),
                     h.grids,
                 );
                 border_attr = attrs.add(3).read();
             }
         }
         let shadow = load::<bool>(config, BORDER_SHADOW);
-        let bordered = load::<bool>(config, w.config_border);
+        let bordered = load::<bool>(config, crate::value::window::CONFIG_BORDER);
         if (*s).scrollbar > 0 && (!bordered || shadow) {
             grid_width += 1;
             if (*s).rightleft {
@@ -2137,14 +2179,17 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
 unsafe fn adjust_info(h: &Host, window: *mut c_void, width: i32, scratch: *mut c_void) -> bool {
     unsafe {
         let w = &*(*h.grids).windows;
-        let config = window.cast::<u8>().add(w.win_config);
+        let config = window.cast::<u8>().add(crate::value::window::WIN_CONFIG);
         let state = h.state;
         let col = (*state).col + (*state).width + 1 + border_width(h).max((*state).scrollbar);
         let right = *h.columns - col;
         let left = (*state).col - 2;
         let available = right.max(left);
         if available < 10 {
-            config.add(w.config_hide).cast::<bool>().write(true);
+            config
+                .add(crate::value::window::CONFIG_HIDE)
+                .cast::<bool>()
+                .write(true);
             return false;
         }
         let (new_width, new_col) = if right > width {
@@ -2161,24 +2206,48 @@ unsafe fn adjust_info(h: &Host, window: *mut c_void, width: i32, scratch: *mut c
                 },
             )
         };
-        config.add(w.config_width).cast::<i32>().write(new_width);
-        config.add(w.config_col).cast::<f64>().write(new_col as f64);
-        config.add(w.config_anchor).cast::<i32>().write(0);
-        let buffer = load::<*mut c_void>(window, w.win_buffer);
-        let count = load::<i32>(buffer, w.buf_lines);
-        window
-            .cast::<u8>()
-            .add(w.win_view_width)
+        config
+            .add(crate::value::window::CONFIG_WIDTH)
             .cast::<i32>()
             .write(new_width);
-        let height = h.line_height(window, load(window, w.win_topline), count, *h.rows);
-        config.add(w.config_height).cast::<i32>().write(height);
         config
-            .add(w.config_row)
+            .add(crate::value::window::CONFIG_COL)
+            .cast::<f64>()
+            .write(new_col as f64);
+        config
+            .add(crate::value::window::CONFIG_ANCHOR)
+            .cast::<i32>()
+            .write(0);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let count = load::<i32>(buffer, crate::value::window::BUF_LINES);
+        window
+            .cast::<u8>()
+            .add(crate::value::window::WIN_VIEW_WIDTH)
+            .cast::<i32>()
+            .write(new_width);
+        let height = h.line_height(
+            window,
+            load(window, crate::value::window::WIN_TOPLINE),
+            count,
+            *h.rows,
+        );
+        config
+            .add(crate::value::window::CONFIG_HEIGHT)
+            .cast::<i32>()
+            .write(height);
+        config
+            .add(crate::value::window::CONFIG_ROW)
             .cast::<f64>()
             .write((*state).row as f64);
-        config.add(w.config_hide).cast::<bool>().write(false);
-        ptr::copy_nonoverlapping(config, scratch.cast::<u8>(), w.config_size);
+        config
+            .add(crate::value::window::CONFIG_HIDE)
+            .cast::<bool>()
+            .write(false);
+        ptr::copy_nonoverlapping(
+            config,
+            scratch.cast::<u8>(),
+            crate::value::window::CONFIG_SIZE,
+        );
         crate::value::window::reovim_win_config_float(window, scratch, w);
         true
     }

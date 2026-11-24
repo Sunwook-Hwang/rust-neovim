@@ -992,7 +992,7 @@ parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -
         if buffer.is_null() || !e.buffer_loaded(buffer) {
             return -1;
         }
-        let line = line.min(*buffer.byte_add((*e.window_owner).buf_lines).cast::<i32>());
+        let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line, lifecycle::memline_host());
         if *s == 0 {
             return 0;
@@ -1015,7 +1015,7 @@ parser!(buf_charidx_to_byteidx, (e, buffer: *mut c_void, line: i32, character: i
         if buffer.is_null() || !e.buffer_loaded(buffer) {
             return -1;
         }
-        let line = line.min(*buffer.byte_add((*e.window_owner).buf_lines).cast::<i32>());
+        let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line, lifecycle::memline_host());
         let mut p = s;
         while *p != 0 {

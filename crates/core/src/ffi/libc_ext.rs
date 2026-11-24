@@ -242,3 +242,9 @@ unsafe extern "C" {
 unsafe extern "C-unwind" {
     pub(crate) fn pthread_exit(value: *mut c_void) -> !;
 }
+
+// `execinfo.h` (`logging` stack capture).
+#[cfg(unix)]
+unsafe extern "C" {
+    pub(crate) fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
+}

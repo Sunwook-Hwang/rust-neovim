@@ -66,7 +66,6 @@ pub struct Item {
 #[repr(C)]
 pub struct Host {
     pub settings: *const SettingHost,
-    pub clock: unsafe extern "C" fn() -> u64,
 }
 impl Host {
     #[inline(always)]

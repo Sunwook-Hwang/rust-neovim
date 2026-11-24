@@ -360,9 +360,11 @@ impl RegistryHost {
     #[inline]
     pub(crate) unsafe fn local(&self) -> *mut GArray {
         unsafe {
-            let w = &*(*self.window_control).windows;
             let window = crate::value::window::control::reovim_prevwin_curwin(self.window_control);
-            let buffer = *window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();
+            let buffer = *window
+                .cast::<u8>()
+                .add(crate::value::window::WIN_BUFFER)
+                .cast::<*mut u8>();
             buffer.add(self.buffer_commands).cast()
         }
     }

@@ -39,20 +39,20 @@ impl Reader {
                 s.error = false;
             }
             if s.tail != 0
-                && *field::<i32>(*w.current_buf, w.buffer_binary) == 0
+                && *field::<i32>(*w.current_buf, crate::value::window::BUFFER_BINARY) == 0
                 && s.format == read_lines::DOS
                 && *s.cursor.sub(1) == 26
             {
                 s.cursor = s.cursor.sub(1);
                 s.tail -= 1;
                 if i.set_options {
-                    *field::<i32>(*w.current_buf, w.buffer_eof) = 1;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_EOF) = 1;
                 }
             }
             let mut no_eol = 0;
             if !s.error && !*m.interrupt && s.tail != 0 {
                 if i.set_options {
-                    *field::<i32>(*w.current_buf, w.buffer_eol) = 0;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_EOL) = 0;
                 }
                 *s.cursor = 0;
                 let len = s.cursor.offset_from(s.start) + 1;
@@ -113,10 +113,12 @@ impl Reader {
                 let mut before = i.lines_before;
                 if i.newfile()
                     && self.was_empty
-                    && *field::<i32>(*w.current_buf, w.buffer_mlflags) & w.empty_ml_flag == 0
+                    && *field::<i32>(*w.current_buf, crate::value::window::BUFFER_MLFLAGS)
+                        & crate::value::window::EMPTY_ML_FLAG
+                        == 0
                 {
                     reovim_ml_delete_current(
-                        *field::<i32>(*w.current_buf, w.buf_lines),
+                        *field::<i32>(*w.current_buf, crate::value::window::BUF_LINES),
                         0,
                         read.lines(),
                     );
@@ -128,7 +130,7 @@ impl Reader {
                 let lines = if s.bytes == 0 {
                     0
                 } else {
-                    *field::<i32>(*w.current_buf, w.buf_lines) - before
+                    *field::<i32>(*w.current_buf, crate::value::window::BUF_LINES) - before
                 };
                 if i.newfile() || i.buffer() {
                     reovim_redraw_curbuf_later(super::retired::UPD_NOT_VALID, m.screen);
@@ -146,7 +148,8 @@ impl Reader {
                     if i.flags & 0x10 == 0 {
                         self.message(self.short, 23);
                         if i.newfile() {
-                            *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
+                            *field::<i32>(*w.current_buf, crate::value::window::BUFFER_READONLY) =
+                                1;
                         }
                     }
                     *m.scroll = self.saved_scroll;
@@ -165,18 +168,18 @@ impl Reader {
                     );
                 }
                 if i.newfile() && (s.error || s.conv_error != 0 || (s.illegal > 0 && s.bad != -1)) {
-                    *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_READONLY) = 1;
                 }
                 reovim_undo_clear_line(*w.current_buf, &raw const reovim_storage_undo_host);
                 (*field::<Position>(*w.current_win, w.win_cursor)).line =
                     i.from + if *m.exmode { lines } else { 1 };
                 reovim_check_cursor_lnum(*w.current_win, &raw const reovim_cursor_host);
                 reovim_beginline(5, &raw const reovim_insert_motion_host);
-                if super::retired::cmdmod() & w.lock_marks_flag == 0 {
+                if super::retired::cmdmod() & crate::value::window::LOCK_MARKS_FLAG == 0 {
                     let b = *w.current_buf;
                     for (offset, lnum) in [
-                        (w.buffer_operation_start, i.from + 1),
-                        (w.buffer_operation_end, i.from + lines),
+                        (crate::value::window::BUFFER_OPERATION_START, i.from + 1),
+                        (crate::value::window::BUFFER_OPERATION_END, i.from + lines),
                     ] {
                         let mark = field::<Position>(b, offset);
                         (*mark).line = lnum;
@@ -186,7 +189,7 @@ impl Reader {
             }
             *m.scroll = self.saved_scroll;
             check_marks_read();
-            *field::<i32>(*w.current_buf, w.buffer_noeol_line) = no_eol;
+            *field::<i32>(*w.current_buf, crate::value::window::BUFFER_NOEOL_LINE) = no_eol;
             if i.flags & 0x20 != 0 {
                 reovim_undo_first_changed(&raw const reovim_storage_undo_host);
             }
@@ -210,12 +213,12 @@ impl Reader {
                 } else if i.newfile() || (i.buffer() && !self.short.is_null()) {
                     self.event(8, ptr::null_mut(), *w.current_buf);
                     let b = *w.current_buf;
-                    let ft = *field::<*mut u8>(b, w.buffer_filetype);
+                    let ft = *field::<*mut u8>(b, crate::value::window::BUFFER_FILETYPE);
                     if !*read.autocmd_did_filetype(b) && *ft != 0 {
                         reovim_autocmd_apply(
                             super::retired::INPUT_EVENTS[10],
                             ft,
-                            *field::<*mut u8>(b, w.buf_fname),
+                            *field::<*mut u8>(b, crate::value::window::BUF_FNAME),
                             true,
                             b,
                             read.dispatch(),

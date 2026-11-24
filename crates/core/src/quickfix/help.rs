@@ -21,7 +21,7 @@ unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {
         let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
-        let p = if open::is_type(*field(*w.current_win, w.win_buffer), 0) {
+        let p = if open::is_type(*field(*w.current_win, crate::value::window::WIN_BUFFER), 0) {
             *w.current_win
         } else {
             open::reovim_qf_open_find_help()
@@ -169,7 +169,7 @@ unsafe fn execute(e: *mut Exarg) {
                 &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
-        if !name.is_null() && event(false) && (retired::reovim_autocmd_dispatch_host.aborting)() {
+        if !name.is_null() && event(false) && crate::ex_eval::retired::c_aborting() {
             return;
         }
         let saved = *retired::p_cpo_ptr();
@@ -242,7 +242,9 @@ unsafe fn execute(e: *mut Exarg) {
         super::reovim_qf_decrement_busy(owner);
         if (*e).cmdidx == IDS[1] {
             let slot = field::<*mut Stack>(*w.current_win, crate::quickfix::OFF_WIN_LL);
-            if !open::is_type(*field(*w.current_win, w.win_buffer), 0) || *slot == s {
+            if !open::is_type(*field(*w.current_win, crate::value::window::WIN_BUFFER), 0)
+                || *slot == s
+            {
                 if new {
                     super::reovim_qf_free_location(&mut s, owner);
                 }

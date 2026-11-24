@@ -101,7 +101,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
 }
 
 #[unsafe(export_name = "os_getenv_buf")]
-unsafe extern "C" fn reovim_os_getenv_buf(
+pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
     name: *const u8,
     buf: *mut u8,
     bufsize: usize,

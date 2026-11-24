@@ -231,7 +231,7 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
 unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
     unsafe {
         let buffer = *w
-            .add(retired::window_host().win_buffer)
+            .add(crate::value::window::WIN_BUFFER)
             .cast::<*mut c_void>();
         let reference = *w.add(crate::quickfix::OFF_WIN_LL_REF).cast::<*mut Stack>();
         if crate::storage::buffer::reovim_buffer_type(buffer, 2, retired::storage_buffer_host())

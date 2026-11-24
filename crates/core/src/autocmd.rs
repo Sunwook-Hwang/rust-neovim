@@ -18,14 +18,8 @@ pub mod registration;
 pub mod registry;
 pub mod retired;
 pub mod triggers;
-use crate::ffi::libc_ext::{atoi, strncmp as compare_native};
+use crate::ffi::libc_ext::{atoi, snprintf, strncmp as compare_native};
 use retired::reovim_autocmd_dispatch_host;
-unsafe extern "C" {
-    // Stays local: `autocmd` is the first module (crate order) to declare `snprintf` with `u8`
-    // pointers, so `clashing_extern_declarations` compares the other `u8` declarations to this
-    // one. Moving it makes `event`'s `c_char` declaration the reference and warns at each of them.
-    fn snprintf(p: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 
 pub(crate) unsafe fn apply_autocmds(
     event: i32,

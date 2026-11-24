@@ -134,7 +134,4 @@ entry!("hist_get_array",entry_hist_get_array,
     (kind:u8,new_hisidx:*mut *mut i32,new_hisnum:*mut *mut i32)->*mut HistoryEntry,
     reovim_hist_get_array(kind,new_hisidx,new_hisnum,HOST));
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_message_core_host: crate::message::Host;
-}
+use crate::decoration_provider::reovim_message_core_host;

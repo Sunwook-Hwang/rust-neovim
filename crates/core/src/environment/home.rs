@@ -244,7 +244,7 @@ unsafe fn buf_is_help(buf: *const c_void) -> bool {
         return false;
     }
     unsafe {
-        let off = crate::value::window::reovim_window_host.buffer_help;
+        let off = crate::value::window::BUFFER_HELP;
         *buf.cast::<u8>().add(off).cast::<bool>()
     }
 }

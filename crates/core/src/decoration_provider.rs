@@ -23,14 +23,15 @@ pub struct SyncWrap<T>(pub T);
 // are only used from the editor thread.
 unsafe impl<T> Sync for SyncWrap<T> {}
 
-// The one extern block of both retired files: the C objects named by
-// `reovim_decor_provider_host` and (via `pub(crate)`) `reovim_extmark_host` in
-// `crate::extmark::native`.
+// The objects named by `reovim_decor_provider_host` and (via `pub(crate)`)
+// `reovim_extmark_host` in `crate::extmark::native`.
+use crate::highlight::core::retired::reovim_highlight_core_host;
+// `reovim_message_core_host` is defined in the private `message::retired`; this is the one
+// declaration the rest of the crate names it through.
 unsafe extern "C" {
     pub(crate) static reovim_message_core_host: crate::message::Host;
-    static reovim_highlight_core_host: u8;
-    pub(crate) static mut curbuf: *mut c_void;
 }
+pub(crate) use crate::startup::globals_retired::curbuf;
 
 // The C initializer named these `C-unwind` Rust callbacks through `extern` declarations with the
 // host's plain C function types; the transmutes are that same reinterpretation.

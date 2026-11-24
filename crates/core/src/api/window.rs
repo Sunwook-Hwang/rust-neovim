@@ -102,8 +102,10 @@ unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
         if p.is_null() {
             0
         } else {
-            let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-            read(read(p, w.win_buffer), w.buf_number)
+            read(
+                read(p, crate::value::window::WIN_BUFFER),
+                crate::value::window::BUF_NUMBER,
+            )
         }
     }
 }
@@ -167,7 +169,13 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         let row = (*pos.items).data.integer;
         let col = (*pos.items.add(1)).data.integer;
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if row <= 0 || row > read::<i32>(read(p, w.win_buffer), w.buf_lines) as i64 {
+        if row <= 0
+            || row
+                > read::<i32>(
+                    read(p, crate::value::window::WIN_BUFFER),
+                    crate::value::window::BUF_LINES,
+                ) as i64
+        {
             range(e, c"cursor line");
             return;
         }
@@ -182,7 +190,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         };
         let viewport = (*w.mouse).viewport;
         cursor::reovim_check_cursor_col(p, (*viewport).cursor);
-        *field::<bool>(p, w.win_set_curswant) = true;
+        *field::<bool>(p, crate::value::window::WIN_SET_CURSWANT) = true;
         let mut saved = mem::zeroed();
         window::reovim_switch_win(
             &mut saved,
@@ -203,7 +211,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             10i32,
             (&raw const reovim_screen_host).cast::<ScreenHost>(),
         );
-        *field::<bool>(p, w.win_redr_status) = true;
+        *field::<bool>(p, crate::value::window::WIN_REDR_STATUS) = true;
     }
 }
 unsafe fn dimension<const HEIGHT: bool>(id: i32, e: *mut Error) -> i64 {
@@ -215,9 +223,9 @@ unsafe fn dimension<const HEIGHT: bool>(id: i32, e: *mut Error) -> i64 {
             read::<i32>(
                 p,
                 if HEIGHT {
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).win_height
+                    crate::value::window::WIN_HEIGHT
                 } else {
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).win_width
+                    crate::value::window::WIN_WIDTH
                 },
             ) as i64
         }
@@ -275,9 +283,9 @@ unsafe fn vars<const TAB: bool>(id: i32, e: *mut Error) -> *mut crate::value::Di
             read(
                 p,
                 if TAB {
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).tab_vars
+                    crate::value::window::TAB_VARS
                 } else {
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).win_vars
+                    crate::value::window::WIN_VARS
                 },
             )
         }
@@ -338,14 +346,8 @@ unsafe fn get_position(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         } else {
             pair(
                 a,
-                read::<i32>(
-                    p,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).win_row,
-                ) as i64,
-                read::<i32>(
-                    p,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).win_col,
-                ) as i64,
+                read::<i32>(p, crate::value::window::WIN_ROW) as i64,
+                read::<i32>(p, crate::value::window::WIN_COL) as i64,
             )
         }
     }
@@ -361,7 +363,7 @@ unsafe fn get_tabpage(id: i32, e: *mut Error) -> i32 {
                     p,
                     (&raw const reovim_window_host).cast::<WindowHost>(),
                 ),
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).tab_handle,
+                crate::value::window::TAB_HANDLE,
             )
         }
     }
@@ -375,10 +377,7 @@ unsafe fn get_number(id: i32, e: *mut Error) -> i64 {
         let mut t = 0;
         let mut n = 0;
         window::reovim_win_get_tabwin(
-            read(
-                p,
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).win_handle,
-            ),
+            read(p, crate::value::window::WIN_HANDLE),
             &mut t,
             &mut n,
             (&raw const reovim_window_host).cast::<WindowHost>(),
@@ -429,7 +428,7 @@ unsafe fn hide(id: i32, e: *mut Error) {
             (&raw const crate::api::helpers::reovim_api_helpers_host),
             &mut saved,
         );
-        if (w.aucmd)(p) {
+        if crate::value::window::eval_retired::reovim_window_aucmd(p) {
             let editing = &*(&raw const reovim_editing_host).cast::<EditingHost>();
             ((*(*editing.normal).filename).error)((editing.error_text)(3));
         } else if t == *w.current_tab {
@@ -554,10 +553,7 @@ unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
             );
             return;
         }
-        *field::<i32>(
-            p,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).win_ns_hl,
-        ) = ns as i32;
+        *field::<i32>(p, crate::value::window::WIN_NS_HL) = ns as i32;
         *field::<i32>(p, 100usize) = 1;
         screen::reovim_redraw_later(
             p,
@@ -590,8 +586,8 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
             return r;
         }
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let b = read(p, w.win_buffer);
-        let count = read::<i32>(b, w.buf_lines);
+        let b = read(p, crate::value::window::WIN_BUFFER);
+        let count = read::<i32>(b, crate::value::window::BUF_LINES);
         let o = &*opts;
         let has = |i: usize| o.present & [1u64 << 3, 1 << 1, 1 << 5, 1 << 2, 1 << 4][i] != 0;
         let mut start = 1;
@@ -682,7 +678,7 @@ unsafe fn first(h: &WindowHost, t: *mut c_void) -> *mut c_void {
         if t == *h.current_tab {
             *h.first_win
         } else {
-            read(t, h.tab_first)
+            read(t, crate::value::window::TAB_FIRST)
         }
     }
 }
@@ -702,7 +698,7 @@ unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         let mut n = 0;
         while !p.is_null() {
             n += 1;
-            p = read(p, w.win_next)
+            p = read(p, crate::value::window::WIN_NEXT)
         }
         let mut r = helpers::reovim_api_arena_array(
             (&raw const crate::api::helpers::reovim_api_helpers_host),
@@ -714,11 +710,11 @@ unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
             r.items.add(r.size).write(Object {
                 kind: WINDOW_KIND,
                 data: ApiData {
-                    integer: read::<i32>(p, w.win_handle) as i64,
+                    integer: read::<i32>(p, crate::value::window::WIN_HANDLE) as i64,
                 },
             });
             r.size += 1;
-            p = read(p, w.win_next)
+            p = read(p, crate::value::window::WIN_NEXT)
         }
         r
     }
@@ -745,15 +741,15 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
         }
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         if t == *w.current_tab {
-            return read(*w.current_win, w.win_handle);
+            return read(*w.current_win, crate::value::window::WIN_HANDLE);
         }
-        let current = read::<*mut c_void>(t, w.tab_current);
+        let current = read::<*mut c_void>(t, crate::value::window::TAB_CURRENT);
         let mut p = first(w, t);
         while !p.is_null() {
             if p == current {
-                return read(p, w.win_handle);
+                return read(p, crate::value::window::WIN_HANDLE);
             }
-            p = read(p, w.win_next)
+            p = read(p, crate::value::window::WIN_NEXT)
         }
         abort()
     }
@@ -780,7 +776,7 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
         ) {
             let message = format!(
                 "Window does not belong to tabpage {}",
-                read::<i32>(t, w.tab_handle)
+                read::<i32>(t, crate::value::window::TAB_HANDLE)
             );
             error(e, message.as_bytes());
             return;
@@ -797,9 +793,10 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
                 &saved,
                 e,
             );
-        } else if read::<*mut c_void>(t, w.tab_current) != p {
-            *field::<*mut c_void>(t, w.tab_prev) = read(t, w.tab_current);
-            *field::<*mut c_void>(t, w.tab_current) = p;
+        } else if read::<*mut c_void>(t, crate::value::window::TAB_CURRENT) != p {
+            *field::<*mut c_void>(t, crate::value::window::TAB_PREV) =
+                read(t, crate::value::window::TAB_CURRENT);
+            *field::<*mut c_void>(t, crate::value::window::TAB_CURRENT) = p;
         }
     }
 }
@@ -876,7 +873,7 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
             t,
             p,
             (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) && read::<*mut c_void>(p, w.win_buffer) != b
+        ) && read::<*mut c_void>(p, crate::value::window::WIN_BUFFER) != b
         {
             let block = *w.current_win != p;
             if block {
@@ -905,7 +902,7 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
                 return 0;
             }
         }
-        read(t, w.tab_handle)
+        read(t, crate::value::window::TAB_HANDLE)
     }
 }
 macro_rules! export {

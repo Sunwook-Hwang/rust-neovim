@@ -103,7 +103,7 @@ pub(crate) unsafe fn reovim_tag_jump(
             if preview != 0 {
                 *w.postponed_split = 0;
                 saved_window = *w.current_win;
-                if *slot::<i32>(*w.current_win, w.win_preview) == 0 {
+                if *slot::<i32>(*w.current_win, crate::value::window::WIN_PREVIEW) == 0 {
                     full = crate::paths::full_name_save(filename, false);
                     filename = full;
                     crate::command::printing::reovim_tag_prepare_preview(
@@ -113,7 +113,10 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
             }
             if *w.postponed_split != 0
-                && *w.switchbuf_flags & (w.switchbuf_useopen | w.switchbuf_usetab) != 0
+                && *w.switchbuf_flags
+                    & (crate::value::window::SWITCHBUF_USEOPEN
+                        | crate::value::window::SWITCHBUF_USETAB)
+                    != 0
             {
                 let buffer = crate::value::window::reovim_buflist_findname_exp(filename, wp);
                 if !buffer.is_null()
@@ -123,10 +126,12 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
             }
             if getfile == 8 && (*w.postponed_split != 0 || *w.tab_modifier != 0) {
-                if *w.switchbuf_flags & w.switchbuf_vsplit != 0 {
-                    *w.split_modifiers.cast_mut() |= w.split_vertical;
+                if *w.switchbuf_flags & crate::value::window::SWITCHBUF_VSPLIT != 0 {
+                    *w.split_modifiers.cast_mut() |= crate::value::window::SPLIT_VERTICAL;
                 }
-                if *w.switchbuf_flags & w.switchbuf_newtab != 0 && *w.tab_modifier == 0 {
+                if *w.switchbuf_flags & crate::value::window::SWITCHBUF_NEWTAB != 0
+                    && *w.tab_modifier == 0
+                {
                     *w.tab_modifier =
                         crate::value::window::reovim_tabpage_index(*w.current_tab, wp) + 1;
                 }
@@ -139,8 +144,8 @@ pub(crate) unsafe fn reovim_tag_jump(
                     *w.redrawing_disabled -= 1;
                     break 'work;
                 }
-                *slot::<bool>(*w.current_win, w.win_scrollbind) = false;
-                *slot::<bool>(*w.current_win, w.win_cursorbind) = false;
+                *slot::<bool>(*w.current_win, crate::value::window::WIN_SCROLLBIND) = false;
+                *slot::<bool>(*w.current_win, crate::value::window::WIN_CURSORBIND) = false;
             }
             if keep_help {
                 *super::retired::keep_help_flag_ptr() = if preview != 0 {
@@ -148,7 +153,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         *mut c_void,
                     >(
                         saved_window,
-                        w.win_buffer,
+                        crate::value::window::WIN_BUFFER,
                     ))
                 } else {
                     *slot::<bool>(*w.current_buf, super::files::BUFFER_HELP)
@@ -167,7 +172,7 @@ pub(crate) unsafe fn reovim_tag_jump(
             }
             *super::retired::keep_help_flag_ptr() = false;
             if getfile <= 0 {
-                *slot::<bool>(*w.current_win, w.win_set_curswant) = true;
+                *slot::<bool>(*w.current_win, crate::value::window::WIN_SET_CURSWANT) = true;
                 *w.postponed_split = 0;
                 let old_magic = *super::retired::magic_overruled_ptr();
                 *super::retired::magic_overruled_ptr() = MAGIC_OFF;
@@ -331,7 +336,10 @@ pub(crate) unsafe fn reovim_tag_jump(
                         *w.current_win,
                         (*w.mouse).viewport,
                     );
-                    (w.redraw_level)(*w.current_win, VALID_REDRAW);
+                    crate::value::window::eval_retired::reovim_window_redraw_level(
+                        *w.current_win,
+                        VALID_REDRAW,
+                    );
                     crate::value::window::control::reovim_win_enter(
                         saved_window,
                         true,

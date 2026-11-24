@@ -949,22 +949,19 @@ unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
             let mut win = if tab == *wh.current_tab {
                 *wh.first_win
             } else {
-                *field::<*mut c_void>(tab, wh.tab_first)
+                *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };
             while !win.is_null() {
                 visit(win);
-                win = *field::<*mut c_void>(win, wh.win_next);
+                win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
             }
-            tab = *field::<*mut c_void>(tab, wh.tab_next);
+            tab = *field::<*mut c_void>(tab, crate::value::window::TAB_NEXT);
         }
     }
 }
 unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
     unsafe {
-        let buf = *field::<*mut c_void>(
-            win,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).win_buffer,
-        );
+        let buf = *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
         let map = field::<Map>(buf, crate::extmark::native::REOVIM_EXTMARK_HOST.0.namespace);
         !maps::reovim_map_ref(
             map,
@@ -1095,10 +1092,7 @@ unsafe fn ns_get(ns: i64, arena: *mut Arena, err: *mut Error) -> NamespaceOption
             if has(field::<Set>(win, 48usize), ns as u32) {
                 add(
                     &mut wins,
-                    integer(*field::<i32>(
-                        win,
-                        (*(&raw const reovim_window_host).cast::<WindowHost>()).win_handle,
-                    ) as i64),
+                    integer(*field::<i32>(win, crate::value::window::WIN_HANDLE) as i64),
                 );
             }
         });
@@ -1550,10 +1544,7 @@ unsafe fn set_mark(
             let win = (*state).window;
             if o.ephemeral
                 && !win.is_null()
-                && *field::<*mut c_void>(
-                    win,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).win_buffer,
-                ) == b
+                && *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b
             {
                 let r = line as i32;
                 let c = col as i32;

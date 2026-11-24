@@ -828,3 +828,373 @@ pub(crate) const WIN_CONFIG_WIDTH: usize = 10440;
 pub(crate) const WIN_WIDTH_REQUEST: usize = 512;
 /// `offsetof(win_T,w_height_request)`
 pub(crate) const WIN_HEIGHT_REQUEST: usize = 508;
+/// `offsetof(win_T, w_next)`
+pub(crate) const WIN_NEXT: usize = 112;
+/// `offsetof(win_T, handle)`
+pub(crate) const WIN_HANDLE: usize = 0;
+/// `offsetof(win_T, w_buffer)`
+pub(crate) const WIN_BUFFER: usize = 8;
+/// `offsetof(win_T, w_config.hide)`
+pub(crate) const WIN_HIDE: usize = 10894;
+/// `offsetof(win_T, w_config.focusable)`
+pub(crate) const WIN_FOCUSABLE: usize = 10473;
+/// `offsetof(win_T, w_floating)`
+pub(crate) const WIN_FLOATING: usize = 10417;
+/// `offsetof(win_T, w_p_pvw)`
+pub(crate) const WIN_PREVIEW: usize = 996;
+/// `offsetof(win_T, w_llist_ref)`
+pub(crate) const WIN_LLIST: usize = 10936;
+/// `offsetof(win_T, w_vars)`
+pub(crate) const WIN_VARS: usize = 4152;
+/// `offsetof(win_T, w_height)`
+pub(crate) const WIN_HEIGHT: usize = 420;
+/// `offsetof(win_T, w_width)`
+pub(crate) const WIN_WIDTH: usize = 444;
+/// `offsetof(win_T, w_view_height)`
+pub(crate) const WIN_VIEW_HEIGHT: usize = 500;
+/// `offsetof(win_T, w_view_width)`
+pub(crate) const WIN_VIEW_WIDTH: usize = 504;
+/// `offsetof(win_T, w_status_height)`
+pub(crate) const WIN_STATUS_HEIGHT: usize = 432;
+/// `offsetof(win_T, w_winbar_height)`
+pub(crate) const WIN_BAR_HEIGHT: usize = 436;
+/// `offsetof(win_T, w_winrow)`
+pub(crate) const WIN_ROW: usize = 416;
+/// `offsetof(win_T, w_wincol)`
+pub(crate) const WIN_COL: usize = 440;
+/// `offsetof(win_T, w_topline)`
+pub(crate) const WIN_TOPLINE: usize = 364;
+/// `offsetof(win_T, w_botline)`
+pub(crate) const WIN_BOTLINE: usize = 608;
+/// `offsetof(win_T, w_leftcol)`
+pub(crate) const WIN_LEFTCOL: usize = 384;
+/// `offsetof(win_T, w_skipcol)`
+pub(crate) const WIN_SKIPCOL: usize = 388;
+/// `offsetof(win_T, w_topfill)`
+pub(crate) const WIN_TOPFILL: usize = 372;
+/// `offsetof(win_T, w_curswant)`
+pub(crate) const WIN_CURSWANT: usize = 148;
+/// `offsetof(win_T, w_set_curswant)`
+pub(crate) const WIN_SET_CURSWANT: usize = 152;
+/// `offsetof(win_T, w_wcol)`
+pub(crate) const WIN_WCOL: usize = 604;
+/// `offsetof(win_T, w_wrow)`
+pub(crate) const WIN_WROW: usize = 600;
+/// `offsetof(tabpage_T, tp_next)`
+pub(crate) const TAB_NEXT: usize = 8;
+/// `offsetof(tabpage_T, tp_curwin)`
+pub(crate) const TAB_CURRENT: usize = 24;
+/// `offsetof(tabpage_T, tp_firstwin)`
+pub(crate) const TAB_FIRST: usize = 40;
+/// `offsetof(tabpage_T, tp_prevwin)`
+pub(crate) const TAB_PREV: usize = 32;
+/// `offsetof(tabpage_T, tp_vars)`
+pub(crate) const TAB_VARS: usize = 216;
+/// `offsetof(tabpage_T, tp_topframe)`
+pub(crate) const TAB_FRAME: usize = 16;
+/// `offsetof(buf_T, b_fnum)`
+pub(crate) const BUF_NUMBER: usize = 0;
+/// `offsetof(buf_T, b_ml.ml_line_count)`
+pub(crate) const BUF_LINES: usize = 8;
+/// `offsetof(frame_T, fr_layout)`
+pub(crate) const FRAME_LAYOUT: usize = 0;
+/// `offsetof(frame_T, fr_win)`
+pub(crate) const FRAME_WIN: usize = 56;
+/// `offsetof(frame_T, fr_child)`
+pub(crate) const FRAME_CHILD: usize = 48;
+/// `offsetof(frame_T, fr_next)`
+pub(crate) const FRAME_NEXT: usize = 32;
+/// `offsetof(win_T,w_localdir)`
+pub(crate) const WIN_LOCALDIR: usize = 792;
+/// `offsetof(tabpage_T,tp_localdir)`
+pub(crate) const TAB_LOCALDIR: usize = 224;
+/// `offsetof(buf_T,b_sfname)`
+pub(crate) const BUF_SFNAME: usize = 168;
+/// `offsetof(buf_T,b_fname)`
+pub(crate) const BUF_FNAME: usize = 176;
+/// `offsetof(win_T,w_redr_status)`
+pub(crate) const WIN_REDR_STATUS: usize = 700;
+/// `MAXPATHL`
+pub(crate) const PATH_SIZE: usize = 4096;
+/// `offsetof(win_T,w_frame)`
+pub(crate) const WIN_FRAME: usize = 128;
+/// `offsetof(win_T,w_prev)`
+pub(crate) const WIN_PREV: usize = 104;
+/// `offsetof(win_T,w_p_wfh)`
+pub(crate) const WIN_FIXHEIGHT: usize = 988;
+/// `offsetof(win_T,w_p_wfb)`
+pub(crate) const WIN_FIXBUF: usize = 984;
+/// `offsetof(win_T,w_vsep_width)`
+pub(crate) const WIN_VSEP: usize = 452;
+/// `offsetof(win_T,w_hsep_height)`
+pub(crate) const WIN_HSEP: usize = 448;
+/// `offsetof(frame_T,fr_parent)`
+pub(crate) const FRAME_PARENT: usize = 24;
+/// `offsetof(frame_T,fr_height)`
+pub(crate) const FRAME_HEIGHT: usize = 12;
+/// `offsetof(frame_T,fr_width)`
+pub(crate) const FRAME_WIDTH: usize = 4;
+/// `offsetof(win_T,w_p_wbr)`
+pub(crate) const WIN_LOCALBAR: usize = 1088;
+/// `offsetof(win_T,w_status_click_defs)`
+pub(crate) const WIN_STATUS_CLICK: usize = 10944;
+/// `offsetof(win_T,w_status_click_defs_size)`
+pub(crate) const WIN_STATUS_CLICK_SIZE: usize = 10952;
+/// `offsetof(win_T,w_winbar_click_defs)`
+pub(crate) const WIN_BAR_CLICK: usize = 10960;
+/// `offsetof(win_T,w_winbar_click_defs_size)`
+pub(crate) const WIN_BAR_CLICK_SIZE: usize = 10968;
+/// `UPD_NOT_VALID`
+pub(crate) const UPDATE_INVALID: i32 = 40;
+/// `offsetof(win_T,w_valid)`
+pub(crate) const WIN_VALID: usize = 540;
+/// `offsetof(win_T,w_winrow_off)`
+pub(crate) const WIN_ROW_OFFSET: usize = 492;
+/// `offsetof(win_T,w_p_fdc)`
+pub(crate) const WIN_FOLDCOLUMN: usize = 832;
+/// `offsetof(win_T,w_p_scb)`
+pub(crate) const WIN_SCROLLBIND: usize = 1096;
+/// `offsetof(win_T,w_lines_valid)`
+pub(crate) const WIN_LINES_VALID: usize = 620;
+/// `offsetof(win_T,w_border_adj)`
+pub(crate) const WIN_BORDER_ADJ: usize = 516;
+/// `offsetof(win_T,w_wincol_off)`
+pub(crate) const WIN_COL_OFFSET: usize = 496;
+/// `offsetof(win_T,w_p_scr)`
+pub(crate) const WIN_SCROLL: usize = 1024;
+/// `offsetof(buf_T,terminal)`
+pub(crate) const BUF_TERMINAL: usize = 12480;
+/// `offsetof(win_T,w_p_cole)`
+pub(crate) const WIN_CONCEAL: usize = 1128;
+/// `offsetof(win_T,w_grid_alloc)`
+pub(crate) const WIN_GRID: usize = 10320;
+/// `offsetof(buf_T,b_prompt_insert)`
+pub(crate) const BUF_PROMPT_INSERT: usize = 11220;
+/// `offsetof(win_T,w_alist)`
+pub(crate) const WIN_ALIST: usize = 776;
+/// `offsetof(win_T,w_arg_idx)`
+pub(crate) const WIN_ARG_INDEX: usize = 784;
+/// `WSP_VERT`
+pub(crate) const SPLIT_VERTICAL: i32 = 2;
+/// `offsetof(buf_T,b_nwindows)`
+pub(crate) const BUF_WINDOWS: usize = 136;
+/// `offsetof(win_T,w_llist_ref)`
+pub(crate) const WIN_LLIST_REF: usize = 10936;
+/// `offsetof(buf_T,b_p_bl)`
+pub(crate) const BUF_LISTED: usize = 10172;
+/// `offsetof(win_T,w_locked)`
+pub(crate) const WIN_LOCKED: usize = 120;
+/// `kOptSwbFlagUseopen`
+pub(crate) const SWITCHBUF_USEOPEN: u32 = 1;
+/// `kOptSwbFlagUsetab`
+pub(crate) const SWITCHBUF_USETAB: u32 = 2;
+/// `offsetof(buf_T,b_locked)`
+pub(crate) const BUFFER_LOCKED: usize = 144;
+/// `CMD_SIZE`
+pub(crate) const COMMAND_SIZE: i32 = 557;
+/// `sizeof(WinConfig)`
+pub(crate) const CONFIG_SIZE: usize = 480;
+/// `offsetof(WinConfig,_cmdline_offset)`
+pub(crate) const CONFIG_CMDLINE_OFFSET: usize = 472;
+/// `offsetof(win_T,w_winvar)`
+pub(crate) const WIN_WINVAR: usize = 4128;
+/// `offsetof(tabpage_T,tp_winvar)`
+pub(crate) const TAB_WINVAR: usize = 192;
+/// `offsetof(tabpage_T,handle)`
+pub(crate) const TAB_HANDLE: usize = 0;
+/// `offsetof(tabpage_T,tp_diff_invalid)`
+pub(crate) const TAB_DIFF_INVALID: usize = 160;
+/// `offsetof(win_T,w_scbind_pos)`
+pub(crate) const WIN_SCBIND_POS: usize = 4120;
+/// `offsetof(win_T,w_config)`
+pub(crate) const WIN_CONFIG: usize = 10424;
+/// `offsetof(win_T,w_ns_hl)`
+pub(crate) const WIN_NS_HL: usize = 24;
+/// `offsetof(win_T,w_p_so)`
+pub(crate) const WIN_SCROLLOFF: usize = 1160;
+/// `offsetof(win_T,w_p_crb)`
+pub(crate) const WIN_CURSORBIND: usize = 1136;
+/// `offsetof(win_T,w_onebuf_opt)`
+pub(crate) const WIN_ONEBUF_OPTIONS: usize = 808;
+/// `offsetof(win_T,w_lines)`
+pub(crate) const WIN_LINES: usize = 624;
+/// `offsetof(win_T,w_statuscol_click_defs)`
+pub(crate) const WIN_STATUSCOL_CLICK: usize = 10976;
+/// `offsetof(win_T,w_statuscol_click_defs_size)`
+pub(crate) const WIN_STATUSCOL_CLICK_SIZE: usize = 10984;
+/// `offsetof(buf_T,b_next)`
+pub(crate) const BUFFER_NEXT: usize = 120;
+/// `offsetof(buf_T,b_wininfo.size)`
+pub(crate) const BUFFER_INFOS_SIZE: usize = 288;
+/// `offsetof(buf_T,b_wininfo.items)`
+pub(crate) const BUFFER_INFOS_ITEMS: usize = 304;
+/// `0x01`
+pub(crate) const ENTER_UNDO: i32 = 1;
+/// `EVENT_WINNEW`
+pub(crate) const EVENT_WINNEW: i32 = 141;
+/// `offsetof(WinConfig,width)`
+pub(crate) const CONFIG_WIDTH: usize = 16;
+/// `offsetof(WinConfig,height)`
+pub(crate) const CONFIG_HEIGHT: usize = 12;
+/// `offsetof(WinConfig,mouse)`
+pub(crate) const CONFIG_MOUSE: usize = 50;
+/// `offsetof(win_T,w_redr_type)`
+pub(crate) const WIN_REDRAW_TYPE: usize = 684;
+/// `offsetof(win_T,w_p_diff)`
+pub(crate) const WIN_DIFF: usize = 824;
+/// `offsetof(WinConfig,row)`
+pub(crate) const CONFIG_ROW: usize = 24;
+/// `offsetof(WinConfig,col)`
+pub(crate) const CONFIG_COL: usize = 32;
+/// `offsetof(WinConfig,anchor)`
+pub(crate) const CONFIG_ANCHOR: usize = 40;
+/// `offsetof(WinConfig,hide)`
+pub(crate) const CONFIG_HIDE: usize = 470;
+/// `offsetof(win_T,w_grid)`
+pub(crate) const WIN_GRIDVIEW: usize = 10304;
+/// `offsetof(win_T,w_p_stl)`
+pub(crate) const WIN_STATUSLINE: usize = 1080;
+/// `offsetof(win_T,w_p_nu)`
+pub(crate) const WIN_NUMBER: usize = 952;
+/// `offsetof(win_T,w_p_rnu)`
+pub(crate) const WIN_RELATIVENUMBER: usize = 956;
+/// `offsetof(win_T,w_p_cul)`
+pub(crate) const WIN_CURSORLINE: usize = 1044;
+/// `offsetof(win_T,w_p_cuc)`
+pub(crate) const WIN_CURSORCOLUMN: usize = 1040;
+/// `offsetof(win_T,w_p_list)`
+pub(crate) const WIN_LIST: usize = 948;
+/// `offsetof(win_T,w_p_stc)`
+pub(crate) const WIN_STATUSCOLUMN: usize = 1072;
+/// `offsetof(win_T,w_float_is_info)`
+pub(crate) const WIN_FLOAT_INFO: usize = 10418;
+/// `offsetof(win_T,w_p_wrap)`
+pub(crate) const WIN_WRAP: usize = 1108;
+/// `offsetof(WinConfig,border)`
+pub(crate) const CONFIG_BORDER: usize = 64;
+/// `offsetof(WinConfig,border_hl_ids)`
+pub(crate) const CONFIG_BORDER_HL: usize = 324;
+/// `offsetof(WinConfig,border_chars)`
+pub(crate) const CONFIG_BORDER_CHARS: usize = 66;
+/// `sizeof(((WinConfig *)0)->border_chars[0])`
+pub(crate) const CONFIG_BORDER_CHAR_SIZE: usize = 32;
+/// `offsetof(buf_T,b_ml.ml_mfp)`
+pub(crate) const BUFFER_MEMFILE: usize = 16;
+/// `offsetof(buf_T,b_p_bh)`
+pub(crate) const BUFFER_HIDDEN: usize = 10144;
+/// `offsetof(fmark_T,mark)`
+pub(crate) const FMARK_POSITION: usize = 0;
+/// `offsetof(win_T,w_p_fdl)`
+pub(crate) const WINDOW_FOLDLEVEL: usize = 872;
+/// `offsetof(buf_T,b_flags)`
+pub(crate) const BUFFER_FLAGS: usize = 140;
+/// `offsetof(buf_T,b_last_used)`
+pub(crate) const BUFFER_LAST_USED: usize = 376;
+/// `BF_DUMMY`
+pub(crate) const DUMMY_BUFFER_FLAG: i32 = 128;
+/// `offsetof(buf_T,b_saving)`
+pub(crate) const BUFFER_SAVING: usize = 272;
+/// `offsetof(buf_T,b_ml.ml_flags)`
+pub(crate) const BUFFER_MLFLAGS: usize = 40;
+/// `offsetof(buf_T,b_p_eof)`
+pub(crate) const BUFFER_EOF: usize = 10376;
+/// `offsetof(buf_T,b_start_eof)`
+pub(crate) const BUFFER_START_EOF: usize = 11104;
+/// `offsetof(buf_T,b_p_eol)`
+pub(crate) const BUFFER_EOL: usize = 10380;
+/// `offsetof(buf_T,b_start_eol)`
+pub(crate) const BUFFER_START_EOL: usize = 11108;
+/// `offsetof(buf_T,b_p_bomb)`
+pub(crate) const BUFFER_BOM: usize = 10140;
+/// `offsetof(buf_T,b_start_bomb)`
+pub(crate) const BUFFER_START_BOM: usize = 11132;
+/// `ML_EMPTY`
+pub(crate) const EMPTY_ML_FLAG: i32 = 1;
+/// `offsetof(buf_T,b_p_bin)`
+pub(crate) const BUFFER_BINARY: usize = 10136;
+/// `offsetof(buf_T,b_no_eol_lnum)`
+pub(crate) const BUFFER_NOEOL_LINE: usize = 11100;
+/// `offsetof(buf_T,b_vars)`
+pub(crate) const BUFFER_VARS: usize = 11160;
+/// `offsetof(buf_T,changedtick_di.di_tv)`
+pub(crate) const BUFFER_TICK_VALUE: usize = 216;
+/// `offsetof(buf_T,b_p_bt)`
+pub(crate) const CLEANUP_B_P_BT: usize = 10152;
+/// `offsetof(buf_T,b_p_sua)`
+pub(crate) const CLEANUP_B_P_SUA: usize = 10664;
+/// `offsetof(buf_T,b_p_ar)`
+pub(crate) const CLEANUP_B_P_AR: usize = 10848;
+/// `offsetof(buf_T,b_start_fenc)`
+pub(crate) const BUFFER_START_ENCODING: usize = 11120;
+/// `offsetof(buf_T,b_mtime_read)`
+pub(crate) const READ_MTIME: usize = 344;
+/// `offsetof(buf_T,b_mtime_read_ns)`
+pub(crate) const READ_MTIME_NS: usize = 352;
+/// `kOptSwbFlagVsplit`
+pub(crate) const SWITCHBUF_VSPLIT: u32 = 16;
+/// `kOptSwbFlagNewtab`
+pub(crate) const SWITCHBUF_NEWTAB: u32 = 8;
+/// `offsetof(buf_T,additional_data)`
+pub(crate) const BUFFER_ADDITIONAL: usize = 12488;
+/// `offsetof(buf_T,b_last_cursor)`
+pub(crate) const BUFFER_LAST_CURSOR: usize = 1464;
+/// `offsetof(buf_T,b_changelist)`
+pub(crate) const BUFFER_CHANGE_MARKS: usize = 1584;
+/// `offsetof(buf_T,b_changelistlen)`
+pub(crate) const BUFFER_CHANGE_COUNT: usize = 5584;
+/// `offsetof(buf_T,b_help)`
+pub(crate) const BUFFER_HELP: usize = 11170;
+/// `offsetof(buf_T,b_p_ft)`
+pub(crate) const BUFFER_FILETYPE: usize = 10416;
+/// `SEA_QUIT`
+pub(crate) const SWAP_QUIT: i32 = 2;
+/// `DOBUF_FORCEIT`
+pub(crate) const FORCE_BUFFER_FLAG: i32 = 1;
+/// `BLN_DUMMY`
+pub(crate) const DUMMY_CREATION_FLAGS: i32 = 4;
+/// `offsetof(buf_T,b_p_ro)`
+pub(crate) const BUFFER_READONLY: usize = 10616;
+/// `offsetof(buf_T,b_modified_was_set)`
+pub(crate) const BUFFER_MODIFIED_SET: usize = 7741;
+/// `offsetof(buf_T,b_last_changedtick)`
+pub(crate) const BUFFER_LAST_TICK: usize = 248;
+/// `offsetof(buf_T,b_last_changedtick_i)`
+pub(crate) const BUFFER_LAST_INSERT_TICK: usize = 256;
+/// `BF_CHECK_RO`
+pub(crate) const BUFFER_CHECK_READONLY_FLAG: i32 = 2;
+/// `MF_DIRTY_YES`
+pub(crate) const MEMFILE_DIRTY_YES: i32 = 1;
+/// `MF_DIRTY_YES_NOSYNC`
+pub(crate) const MEMFILE_DIRTY_NOSYNC: i32 = 2;
+/// `READ_NOFILE`
+pub(crate) const BUFFER_READ_NOFILE: i32 = 256;
+/// `CMOD_LOCKMARKS`
+pub(crate) const LOCK_MARKS_FLAG: i32 = 2048;
+/// `BF_NEW`
+pub(crate) const BUFFER_NEW_FLAG: i32 = 16;
+/// `offsetof(buf_T,b_op_start)`
+pub(crate) const BUFFER_OPERATION_START: usize = 7704;
+/// `offsetof(buf_T,b_op_end)`
+pub(crate) const BUFFER_OPERATION_END: usize = 7728;
+/// `offsetof(buf_T,b_changed)`
+pub(crate) const BUFFER_CHANGED_FLAG: usize = 208;
+/// `offsetof(buf_T,b_p_initialized)`
+pub(crate) const BUFFER_OPTIONS_INITIALIZED: usize = 7888;
+/// `BLN_DUMMY`
+pub(crate) const DUMMY_BUFFER_CREATION_FLAG: i32 = 4;
+/// `offsetof(win_T,w_virtcol)`
+pub(crate) const WINDOW_VIRTUAL_COLUMN: usize = 596;
+/// `offsetof(buf_T,b_p_ma)`
+pub(crate) const BUFFER_MODIFIABLE: usize = 10584;
+/// `offsetof(FileInfo,stat.st_mtim.tv_sec)`
+pub(crate) const FILE_INFO_MODIFIED_SECONDS: usize = 112;
+/// `offsetof(buf_T,b_p_udf)`
+pub(crate) const BUFFER_UNDOFILE: usize = 10936;
+/// `offsetof(buf_T,b_mtime)`
+pub(crate) const BUFFER_MODIFIED_SECONDS: usize = 328;
+/// `offsetof(buf_T,b_mtime_ns)`
+pub(crate) const BUFFER_MODIFIED_NANOSECONDS: usize = 336;
+/// `WEE_TRIGGER_ENTER_AUTOCMDS`
+pub(crate) const ENTER_AUTOCMD: i32 = 8;
+/// `WEE_TRIGGER_LEAVE_AUTOCMDS`
+pub(crate) const LEAVE_AUTOCMD: i32 = 16;

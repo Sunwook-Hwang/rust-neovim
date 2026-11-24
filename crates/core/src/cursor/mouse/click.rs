@@ -326,7 +326,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let mut flags = if is_click { 0 } else { 1 | 4 };
         let old = *wh.current_win;
         if !(*control.tab_clicks).is_null() {
-            if *m.grid <= 1 && *m.row == 0 && load::<i32>(*wh.first_win, wh.win_row) > 0 {
+            if *m.grid <= 1
+                && *m.row == 0
+                && load::<i32>(*wh.first_win, crate::value::window::WIN_ROW) > 0
+            {
                 if is_drag {
                     if *h.in_tab_line {
                         control::reovim_move_tab_to_mouse(control);
@@ -342,7 +345,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         1 => {
                             if button != 1 {
                                 if *modifiers & 0x60 == 0x20 {
-                                    (wh.end_visual)();
+                                    crate::value::window::eval_retired::end_visual_mode();
                                     crate::command::navigation::reovim_ex_new_tab(
                                         control.navigation,
                                     );
@@ -353,7 +356,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                                 } else {
                                     crate::value::window::reovim_goto_tabpage(tab, wh);
                                     if *wh.current_win != old {
-                                        (wh.end_visual)();
+                                        crate::value::window::eval_retired::end_visual_mode();
                                     }
                                 }
                             } else {
@@ -458,26 +461,27 @@ pub unsafe extern "C" fn reovim_do_mouse(
             let mut defs = load::<*mut crate::statusline::ClickDefinition>(
                 w,
                 if status {
-                    wh.win_status_click
+                    crate::value::window::WIN_STATUS_CLICK
                 } else if winbar {
-                    wh.win_bar_click
+                    crate::value::window::WIN_BAR_CLICK
                 } else {
-                    wh.win_statuscol_click
+                    crate::value::window::WIN_STATUSCOL_CLICK
                 },
             );
             if global {
-                defs = load(*wh.current_win, wh.win_status_click);
+                defs = load(*wh.current_win, crate::value::window::WIN_STATUS_CLICK);
                 col = *m.col;
             }
             if statuscol && load::<i32>(w, (*v.screen).win_rightleft) != 0 {
-                col = load::<i32>(w, wh.win_view_width) - col - 1;
+                col = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - col - 1;
             }
-            if (statuscol && col >= load::<usize>(w, wh.win_statuscol_click_size) as i32)
+            if (statuscol
+                && col >= load::<usize>(w, crate::value::window::WIN_STATUSCOL_CLICK_SIZE) as i32)
                 || (status
                     && col
                         >= load::<usize>(
                             if global { *wh.current_win } else { w },
-                            wh.win_status_click_size,
+                            crate::value::window::WIN_STATUS_CLICK_SIZE,
                         ) as i32)
             {
                 return false;
@@ -536,7 +540,9 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     &mut right,
                     v.text,
                 );
-                end.col = if load::<i32>(*wh.current_win, wh.win_curswant) > (left + right) / 2 {
+                end.col = if load::<i32>(*wh.current_win, crate::value::window::WIN_CURSWANT)
+                    > (left + right) / 2
+                {
                     left
                 } else {
                     right
@@ -614,7 +620,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             && crate::storage::buffer::reovim_buffer_type(*wh.current_buf, 2, h.buffer_types)
         {
             ((*control.navigation).command)(
-                if load::<*mut c_void>(*wh.current_win, wh.win_llist).is_null() {
+                if load::<*mut c_void>(*wh.current_win, crate::value::window::WIN_LLIST).is_null() {
                     c".cc"
                 } else {
                     c".ll"
@@ -624,7 +630,8 @@ pub unsafe extern "C" fn reovim_do_mouse(
             );
             *h.got_click = false;
         } else if *modifiers & 4 != 0
-            || (load::<bool>(*wh.current_buf, wh.buffer_help) && *modifiers & 0x60 == 0x20)
+            || (load::<bool>(*wh.current_buf, crate::value::window::BUFFER_HELP)
+                && *modifiers & 0x60 == 0x20)
         {
             if *state & 0x10 != 0 {
                 input_buffer::reovim_stuffcharReadbuff(15, b);
@@ -712,7 +719,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         super::word_end(m, position(v, *wh.current_win));
                     }
                 }
-                *field::<i32>(*wh.current_win, wh.win_set_curswant) = 1;
+                *field::<i32>(*wh.current_win, crate::value::window::WIN_SET_CURSWANT) = 1;
             }
             if is_click {
                 crate::screen::reovim_redraw_curbuf_later(20, v.screen);
@@ -789,7 +796,7 @@ pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
                 *wh.current_win = old;
                 *wh.current_buf = buffer(v, old);
                 if crate::storage::buffer::reovim_buffer_type(*wh.current_buf, 4, h.buffer_types) {
-                    *field::<i32>(*wh.current_buf, wh.buf_prompt_insert) = 65;
+                    *field::<i32>(*wh.current_buf, crate::value::window::BUF_PROMPT_INSERT) = 65;
                 }
             }
             crate::input::edit::arrow::reovim_start_arrow(

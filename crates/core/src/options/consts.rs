@@ -438,3 +438,29 @@ pub(crate) const CMDLINE_ENTER_EVENT: i32 = 26;
 pub(crate) const CMDLINE_LEAVE_EVENT: i32 = 27;
 /// `SID_NONE`
 pub(crate) const CMDLINE_NO_SCRIPT_ID: i32 = -6;
+/// `offsetof(win_T,w_p_culopt_flags)`
+pub(crate) const WINDOW_CURSORLINE_FLAGS: usize = 4096;
+/// `offsetof(buf_T,b_p_ff)`
+pub(crate) const BUFFER_FORMAT: usize = 10408;
+/// `offsetof(buf_T,b_p_bin)`
+pub(crate) const BUFFER_BINARY: usize = 10136;
+/// `offsetof(win_T,w_scbind_pos)`
+pub(crate) const WINDOW_SCROLLBIND_POS: usize = 4120;
+/// `SID_NONE`
+pub(crate) const NO_SCRIPT_ID: i32 = -6;
+/// `offsetof(expand_T,xp_pattern)`
+pub(crate) const EXPAND_PATTERN: usize = 0;
+/// `kOptFoldmethod`
+pub(crate) const FOLDMETHOD_INDEX: i32 = 109;
+/// `offsetof(expand_T,xp_context)`
+pub(crate) const EXPAND_CONTEXT: usize = 8;
+/// `offsetof(win_T,w_p_rl)`
+pub(crate) const RIGHTLEFT_WINDOW: usize = 1008;
+/// `offsetof(buf_T,b_ro_locked)`
+pub(crate) const BUFFER_READ_LOCK: usize = 152;
+/// `offsetof(exarg_T,forceit)`
+pub(crate) const EX_FORCE: usize = 76;
+/// `offsetof(exarg_T,cmd)`
+pub(crate) const COMPLETION_EX_COMMAND: usize = 40;
+/// `offsetof(buf_T,b_p_fenc)`
+pub(crate) const BUFFER_ENCODING: usize = 10400;

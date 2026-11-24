@@ -203,10 +203,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
         if *h.command_flags & 0x2000 != 0 {
             *field::<i32>(b, B_P_SWF) = 0;
         }
-        *field::<bool>(b, B_MAY_SWAP) = (*field::<*mut c_void>(b, (*h.window).buf_terminal))
-            .is_null()
-            && *h.update_count != 0
-            && integer(b, B_P_SWF) != 0;
+        *field::<bool>(b, B_MAY_SWAP) =
+            (*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
+                && *h.update_count != 0
+                && integer(b, B_P_SWF) != 0;
         let m = memfile::reovim_mf_open(ptr::null_mut(), 0, mf(h));
         if m.is_null() {
             (*l).file = ptr::null_mut();
@@ -239,7 +239,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(
                 reovim_ml_long_to_bytes(super::native::os_get_pid(), (*z).pid.as_mut_ptr());
             }
             memfile::reovim_mf_put(m, block, true, false, mf(h));
-            if !boolean(b, (*h.window).buffer_help) && !boolean(b, B_SPELL) {
+            if !boolean(b, crate::value::window::BUFFER_HELP) && !boolean(b, B_SPELL) {
                 memfile::reovim_mf_sync(m, 0, mf(h));
             }
             error = 11;
@@ -292,7 +292,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(
             || (*m).fd >= 0
             || integer(b, B_P_SWF) == 0
             || *h.command_flags & 0x2000 != 0
-            || !(*field::<*mut c_void>(b, (*h.window).buf_terminal)).is_null()
+            || !(*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
         {
             return;
         }
@@ -440,7 +440,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(
                     }
                 }
             };
-            b = *field(b, w.buffer_next);
+            b = *field(b, crate::value::window::BUFFER_NEXT);
         }
         if mode == 1 {
             super::native::spell_delete_wordlist();
@@ -579,7 +579,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     }
                 }
             }
-            b = *field(b, w.buffer_next);
+            b = *field(b, crate::value::window::BUFFER_NEXT);
         }
     }
 }
@@ -624,7 +624,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *cons
         if n < 1 {
             (*field::<Position>(win, w.win_cursor)).line =
                 (*line_state(*(*h.lines).current, h)).count;
-            *field::<i32>(win, w.win_curswant) = i32::MAX;
+            *field::<i32>(win, crate::value::window::WIN_CURSWANT) = i32::MAX;
             super::native::coladvance(win, i32::MAX);
         } else {
             field::<Position>(win, w.win_cursor).write(Position {
@@ -632,7 +632,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *cons
                 col: offset,
                 extra: 0,
             });
-            *field::<i32>(win, w.win_set_curswant) = 1;
+            *field::<i32>(win, crate::value::window::WIN_SET_CURSWANT) = 1;
         }
         crate::cursor::reovim_check_cursor(*w.current_win, (*(*w.mouse).viewport).cursor);
         super::native::mb_adjust_cursor();

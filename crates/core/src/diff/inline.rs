@@ -95,7 +95,7 @@ unsafe fn diff_find_change_simple(
         let w = tabs.windows();
         let flags = *tabs.flags;
         let text = if flags & 0x2000 == 0 {
-            copy_line(load(win, w.win_buffer), line)
+            copy_line(load(win, crate::value::window::WIN_BUFFER), line)
         } else {
             ptr::null_mut()
         };
@@ -129,14 +129,17 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
         let tabs = diff_tabs();
         let w = tabs.windows();
         let buffers = &*field::<Buffers>(*w.current_tab, tabs.buffers);
-        let Some(slot) = super::buffer_slot(buffers, load(win, w.win_buffer)) else {
+        let Some(slot) = super::buffer_slot(buffers, load(win, crate::value::window::WIN_BUFFER))
+        else {
             return false;
         };
         let mut block = tabs.current_head().cast_mut();
         while !block.is_null() && line >= (*block).line[slot] + (*block).count[slot] {
             block = (*block).next;
         }
-        if block.is_null() || !reovim_diff_check_sanity(&*block, buffers, w.buf_lines) {
+        if block.is_null()
+            || !reovim_diff_check_sanity(&*block, buffers, crate::value::window::BUF_LINES)
+        {
             return false;
         }
         let off = line - (*block).line[slot];

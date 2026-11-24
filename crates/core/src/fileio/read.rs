@@ -65,7 +65,8 @@ impl Names {
             let b = *w.current_buf;
             b != self.buf
                 || (self.uses_full && self.full != *field::<*mut u8>(b, w.buffer_full_name))
-                || (self.uses_short && self.short != *field::<*mut u8>(b, w.buf_fname))
+                || (self.uses_short
+                    && self.short != *field::<*mut u8>(b, crate::value::window::BUF_FNAME))
         }
     }
 }
@@ -98,9 +99,9 @@ impl Reader {
     pub(super) unsafe fn end(&self, status: i32) -> i32 {
         unsafe {
             let w = self.read_host().windows();
-            let mf = *field::<*mut MemFile>(*w.current_buf, w.buffer_memfile);
-            if !mf.is_null() && (*mf).dirty == w.memfile_dirty_nosync {
-                (*mf).dirty = w.memfile_dirty_yes;
+            let mf = *field::<*mut MemFile>(*w.current_buf, crate::value::window::BUFFER_MEMFILE);
+            if !mf.is_null() && (*mf).dirty == crate::value::window::MEMFILE_DIRTY_NOSYNC {
+                (*mf).dirty = crate::value::window::MEMFILE_DIRTY_YES;
             }
             status
         }
@@ -129,7 +130,7 @@ impl Reader {
             let o = &*m.options;
             let b = *w.current_buf;
             *read.autocmd_did_filetype(b) = false;
-            *field::<i32>(b, w.buffer_noeol_line) = 0;
+            *field::<i32>(b, crate::value::window::BUFFER_NOEOL_LINE) = 0;
             if (*field::<*mut u8>(b, w.buffer_full_name)).is_null()
                 && !self.i.filter()
                 && !self.i.name.is_null()
@@ -143,7 +144,7 @@ impl Reader {
             }
             let b = *w.current_buf;
             let full = *field::<*mut u8>(b, w.buffer_full_name);
-            let short = *field::<*mut u8>(b, w.buf_fname);
+            let short = *field::<*mut u8>(b, crate::value::window::BUF_FNAME);
             let names = Names {
                 buf: b,
                 full,
@@ -160,7 +161,7 @@ impl Reader {
                 self.i.name = self.short;
             }
             let set_start = |b| {
-                let p = field::<Position>(b, w.buffer_operation_start);
+                let p = field::<Position>(b, crate::value::window::BUFFER_OPERATION_START);
                 let old = *p;
                 (*p).line = if self.i.from == 0 { 1 } else { self.i.from };
                 (*p).col = 0;
@@ -176,19 +177,20 @@ impl Reader {
                 if intercepted {
                     let ok = !reovim_aborting(read.exceptions());
                     if ok && self.i.newfile() {
-                        *field::<i32>(*w.current_buf, w.buffer_flags) &=
+                        *field::<i32>(*w.current_buf, crate::value::window::BUFFER_FLAGS) &=
                             !super::retired::BF_NOTEDITED;
                     }
                     return Err(i32::from(ok));
                 }
-                *field::<Position>(*w.current_buf, w.buffer_operation_start) = old;
-                if self.i.flags & w.buffer_read_nofile != 0 {
+                *field::<Position>(*w.current_buf, crate::value::window::BUFFER_OPERATION_START) =
+                    old;
+                if self.i.flags & crate::value::window::BUFFER_READ_NOFILE != 0 {
                     return Err(2);
                 }
             }
             *m.scroll = i32::from(
                 !((reovim_shortmess(b'o'.into(), o) && retired::msg_listdo_overwrite() == 0
-                    || *field::<bool>(*w.current_buf, w.buffer_help))
+                    || *field::<bool>(*w.current_buf, crate::value::window::BUFFER_HELP))
                     && *m.verbose_level == 0),
             );
             let name = self.i.name;
@@ -232,9 +234,11 @@ impl Reader {
             encoding::reovim_fileio_set_options(self.i.set_options, self.i.cmd, o);
             let b = *w.current_buf;
             let check_ro = self.i.newfile()
-                && *field::<i32>(b, w.buffer_flags) & w.buffer_check_readonly_flag != 0;
+                && *field::<i32>(b, crate::value::window::BUFFER_FLAGS)
+                    & crate::value::window::BUFFER_CHECK_READONLY_FLAG
+                    != 0;
             if check_ro && !*w.readonly_mode {
-                *field::<i32>(b, w.buffer_readonly) = 0;
+                *field::<i32>(b, crate::value::window::BUFFER_READONLY) = 0;
             }
             let mut info = Stat::default();
             #[cfg(unix)]
@@ -243,22 +247,23 @@ impl Reader {
                 reovim_os_fileinfo(name, &mut info);
                 let (sec, ns) = info.modified_time();
                 super::reovim_fileio_store_metadata(
-                    field(b, w.buffer_modified_seconds),
-                    field(b, w.buffer_modified_nanoseconds),
-                    field(b, w.read_mtime_ns + 8),
+                    field(b, crate::value::window::BUFFER_MODIFIED_SECONDS),
+                    field(b, crate::value::window::BUFFER_MODIFIED_NANOSECONDS),
+                    field(b, crate::value::window::READ_MTIME_NS + 8),
                     field(b, super::retired::orig_mode_offset()),
                     sec,
                     ns,
                     info.size,
                     info.mode,
                 );
-                *field::<i64>(b, w.read_mtime) = sec;
-                *field::<i64>(b, w.read_mtime_ns) = ns;
+                *field::<i64>(b, crate::value::window::READ_MTIME) = sec;
+                *field::<i64>(b, crate::value::window::READ_MTIME_NS) = ns;
                 #[cfg(unix)]
                 if info.mode != 0 {
                     swap_mode = (info.mode as i32 & 0o644) | 0o600;
                 }
-                *field::<i32>(b, w.buffer_flags) &= !(w.buffer_new_flag | 0x20);
+                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
+                    !(crate::value::window::BUFFER_NEW_FLAG | 0x20);
             }
             let mut file_ro = false;
             if !self.i.buffer() && !self.i.stdin() {
@@ -277,10 +282,11 @@ impl Reader {
                     let big = self.i.fd == super::retired::UV_EFBIG
                         || self.i.fd == super::retired::UV_EOVERFLOW;
                     self.message(self.short, if big { 6 } else { 7 });
-                    *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_READONLY) = 1;
                     return Err(0);
                 }
-                *field::<i32>(b, w.buffer_flags) |= w.buffer_new_flag;
+                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) |=
+                    crate::value::window::BUFFER_NEW_FLAG;
                 if !reovim_bt_dontwrite(b, w) {
                     reovim_storage_check_swap(true, &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0);
                     if names.changed(w) {
@@ -311,18 +317,18 @@ impl Reader {
                 reovim_change_save_format(*w.current_buf, &raw const reovim_storage_change_host);
                 return Err(i32::from(!reovim_aborting(read.exceptions())));
             }
-            if check_ro && file_ro || *field::<bool>(b, w.buffer_help) {
-                *field::<i32>(b, w.buffer_readonly) = 1;
+            if check_ro && file_ro || *field::<bool>(b, crate::value::window::BUFFER_HELP) {
+                *field::<i32>(b, crate::value::window::BUFFER_READONLY) = 1;
             }
             if self.i.set_options {
                 if !self.i.buffer() {
-                    *field::<i32>(b, w.buffer_eof) = 0;
-                    *field::<i32>(b, w.buffer_start_eof) = 0;
-                    *field::<i32>(b, w.buffer_eol) = 1;
-                    *field::<i32>(b, w.buffer_start_eol) = 1;
+                    *field::<i32>(b, crate::value::window::BUFFER_EOF) = 0;
+                    *field::<i32>(b, crate::value::window::BUFFER_START_EOF) = 0;
+                    *field::<i32>(b, crate::value::window::BUFFER_EOL) = 1;
+                    *field::<i32>(b, crate::value::window::BUFFER_START_EOL) = 1;
                 }
-                *field::<i32>(b, w.buffer_bom) = 0;
-                *field::<i32>(b, w.buffer_start_bom) = 0;
+                *field::<i32>(b, crate::value::window::BUFFER_BOM) = 0;
+                *field::<i32>(b, crate::value::window::BUFFER_START_BOM) = 0;
             }
             if !reovim_bt_dontwrite(b, w) {
                 reovim_storage_check_swap(
@@ -338,7 +344,10 @@ impl Reader {
                 }
                 #[cfg(unix)]
                 if swap_mode > 0 {
-                    let mf = *field::<*mut MemFile>(*w.current_buf, w.buffer_memfile);
+                    let mf = *field::<*mut MemFile>(
+                        *w.current_buf,
+                        crate::value::window::BUFFER_MEMFILE,
+                    );
                     if !mf.is_null() && !(*mf).name.is_null() {
                         let mut swap = Stat::default();
                         if swap_mode & 0o44 == 0o40
@@ -356,7 +365,7 @@ impl Reader {
                     }
                 }
             }
-            if *w.swap_action == w.swap_quit {
+            if *w.swap_action == crate::value::window::SWAP_QUIT {
                 if !self.i.buffer() && !self.i.stdin() {
                     close(self.i.fd);
                 }
@@ -382,14 +391,15 @@ impl Reader {
                     self.event(6, self.short, ptr::null_mut());
                 }
                 self.i.formats = self.read_formats();
-                *field::<Position>(*w.current_buf, w.buffer_operation_start) = old;
+                *field::<Position>(*w.current_buf, crate::value::window::BUFFER_OPERATION_START) =
+                    old;
                 if *m.scrolled == n {
                     *m.scroll = saved;
                 }
                 if reovim_aborting(read.exceptions()) {
                     *w.no_wait_return -= 1;
                     *m.scroll = self.saved_scroll;
-                    *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_READONLY) = 1;
                     return Err(0);
                 }
                 if !self.i.stdin() {
@@ -408,12 +418,14 @@ impl Reader {
                             }),
                             m,
                         );
-                        *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
+                        *field::<i32>(*w.current_buf, crate::value::window::BUFFER_READONLY) = 1;
                         return Err(0);
                     }
                 }
             }
-            self.was_empty = *field::<i32>(*w.current_buf, w.buffer_mlflags) & w.empty_ml_flag != 0;
+            self.was_empty = *field::<i32>(*w.current_buf, crate::value::window::BUFFER_MLFLAGS)
+                & crate::value::window::EMPTY_ML_FLAG
+                != 0;
             if !retired::recoverymode()
                 && !self.i.filter()
                 && self.i.flags & 0x10 == 0
@@ -424,7 +436,7 @@ impl Reader {
                 self.message(self.short, 0);
             }
             *m.scroll = 0;
-            self.i.lines_before = *field::<i32>(*w.current_buf, w.buf_lines);
+            self.i.lines_before = *field::<i32>(*w.current_buf, crate::value::window::BUF_LINES);
             Ok(())
         }
     }

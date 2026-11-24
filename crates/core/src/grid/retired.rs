@@ -124,7 +124,8 @@ pub static reovim_grid_host: Host = Host {
     arabic: (&raw const globals_retired::p_arshape).cast(),
     bidi: (&raw const globals_retired::p_tbidi).cast(),
     options:
-        &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host,
+        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
+            .cast(),
     regex: &raw const crate::regex::reovim_regex_host,
     arabic_host: &raw const crate::regex::REOVIM_ARABIC_HOST.0,
     first_break: utf8proc_grapheme_break,

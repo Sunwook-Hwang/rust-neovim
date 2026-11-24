@@ -74,12 +74,12 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         }
         let mut win = *w.first_win;
         while !win.is_null() {
-            if *field::<*mut c_void>(win, w.win_buffer) == current(u)
-                && *field::<i64>(win, w.win_conceal) > 0
+            if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == current(u)
+                && *field::<i64>(win, crate::value::window::WIN_CONCEAL) > 0
             {
-                ((*(*u.change).views).redraw)(win, w.update_invalid);
+                ((*(*u.change).views).redraw)(win, crate::value::window::UPDATE_INVALID);
             }
-            win = *field(win, w.win_next);
+            win = *field(win, crate::value::window::WIN_NEXT);
         }
         if *w.visual_active {
             retired::check_pos(current(u), w.visual);

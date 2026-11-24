@@ -630,6 +630,22 @@ pub(crate) mod native {
     ) {
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
+    #[allow(clashing_extern_declarations)]
+    unsafe extern "C" {
+        // Defined in the private `input::prompt::retired` (Pass B owner).
+        pub(crate) fn prompt_for_input(
+            prompt: *mut u8,
+            hl_id: i32,
+            one_key: bool,
+            mouse_used: *mut bool,
+        ) -> i32;
+    }
+    pub(crate) use crate::decoration_provider::reovim_message_core_host;
+    pub(crate) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+    #[cfg(unix)]
+    pub(crate) use crate::os_pty::pty_proc_resize;
+    #[cfg(windows)]
+    pub(crate) use crate::os_win_pty::pty_proc_resize;
     pub(crate) use crate::startup::globals_retired::State;
     pub(crate) use crate::startup::globals_retired::autocmd_busy;
     pub(crate) use crate::startup::globals_retired::curbuf;
@@ -641,44 +657,22 @@ pub(crate) mod native {
     pub(crate) use crate::startup::globals_retired::vgetc_busy;
     pub(crate) use crate::startup::globals_retired::vim_ignored;
     pub(crate) use crate::startup::globals_retired::wild_menu_showing;
-    #[allow(clashing_extern_declarations)]
+    pub(crate) use crate::ui::retired::msg::{
+        do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
+        str2special_save, verb_msg,
+    };
+    #[cfg(windows)]
     unsafe extern "C" {
-        pub(crate) static reovim_option_host: crate::options::OptionHost;
-        pub(crate) fn do_dialog(
-            kind: i32,
-            title: *const u8,
-            message: *const u8,
-            buttons: *const u8,
-            default_button: i32,
-            textfield: *const u8,
-            ex_cmd: i32,
-        ) -> i32;
-        pub(crate) fn msg_clr_eos();
-        pub(crate) fn msg_ext_set_kind(kind: *const u8);
-        pub(crate) fn msg_puts(s: *const u8);
-        pub(crate) fn msg_scroll_flush();
-        pub(crate) fn msg_start();
-        #[cfg(windows)]
+        // BACKSLASH_IN_FILENAME option global: no Rust definition exists on any target.
         pub(crate) static mut p_csl: *mut u8;
-        pub(crate) fn prompt_for_input(
-            prompt: *mut u8,
-            hl_id: i32,
-            one_key: bool,
-            mouse_used: *mut bool,
-        ) -> i32;
-        pub(crate) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
-        pub(crate) static reovim_message_core_host: crate::message::Host;
-        pub(crate) fn str2special_save(
-            str: *const u8,
-            replace_spaces: bool,
-            replace_lt: bool,
-        ) -> *mut u8;
-        pub(crate) fn verb_msg(s: *const u8) -> i32;
-        #[cfg(windows)]
-        pub(crate) fn vim_stricmp(a: *const u8, b: *const u8) -> i32;
-        #[cfg(windows)]
-        pub(crate) fn vim_strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
     }
+    /// `STRICMP(a, b)` (`vim_stricmp`, BACKSLASH_IN_FILENAME builds).
+    #[cfg(windows)]
+    pub(crate) unsafe fn vim_stricmp(a: *const u8, b: *const u8) -> i32 {
+        unsafe { crate::text::reovim_vim_strnicmp(a, b, usize::MAX) }
+    }
+    #[cfg(windows)]
+    pub(crate) use crate::text::reovim_vim_strnicmp as vim_strnicmp;
     pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {
         unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
     }

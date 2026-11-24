@@ -412,7 +412,7 @@ unsafe fn write_records(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
             retired::write_layout().win_pos,
         );
-        if o.global_marks && !reovim_shada_ignore_buf(curbuf, removable) && pos[0] != 0 {
+        if o.global_marks && !reovim_shada_ignore_buf(*CURBUF, removable) && pos[0] != 0 {
             let e = Entry {
                 kind: 7,
                 owned: false,
@@ -422,7 +422,7 @@ unsafe fn write_records(
                     mark: Mark {
                         name: b'0',
                         position: pos,
-                        filename: read(curbuf, retired::io().fullname),
+                        filename: read(*CURBUF, retired::io().fullname),
                     },
                 },
             };

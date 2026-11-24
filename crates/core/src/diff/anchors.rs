@@ -36,10 +36,10 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
         if !check_only {
             win = *windows.first_win;
             while !win.is_null()
-                && (load::<*mut c_void>(win, windows.win_buffer) != buf
-                    || load::<i32>(win, windows.win_diff) == 0)
+                && (load::<*mut c_void>(win, crate::value::window::WIN_BUFFER) != buf
+                    || load::<i32>(win, crate::value::window::WIN_DIFF) == 0)
             {
-                win = load(win, windows.win_next);
+                win = load(win, crate::value::window::WIN_NEXT);
             }
             if win.is_null() && *text != 0 {
                 (h.error)(0);
@@ -76,7 +76,8 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
             if !check_only
                 && (line == i32::MAX
                     || line <= 0
-                    || i64::from(line) > i64::from(load::<i32>(buf, windows.buf_lines)) + 1)
+                    || i64::from(line)
+                        > i64::from(load::<i32>(buf, crate::value::window::BUF_LINES)) + 1)
             {
                 (h.error)(1);
                 return 0;
@@ -117,7 +118,7 @@ pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32
                 if !local || tabs.slot(tab, *windows.current_buf).is_some() {
                     *field::<i32>(tab, tabs.invalid) = 1;
                 }
-                tab = load(tab, windows.tab_next);
+                tab = load(tab, crate::value::window::TAB_NEXT);
             }
         }
         result

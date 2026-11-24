@@ -169,7 +169,7 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
             return 0;
         }
         *b.add(BUFFER_ENTRY).cast::<i32>() = if (*list).kind == 0 { 1 } else { 2 };
-        *b.add(retired::window_host().buf_number).cast::<i32>()
+        *b.add(crate::value::window::BUF_NUMBER).cast::<i32>()
     }
 }
 unsafe fn directory_prefix(code: i32, f: *mut Fields, list: *mut List) -> i32 {

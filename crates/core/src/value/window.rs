@@ -14,67 +14,11 @@ pub struct WindowHost {
     pub current_buf: *mut *mut c_void,
     pub command_win: *mut *mut c_void,
     pub visual_active: *mut bool,
-    pub win_next: usize,
-    pub win_handle: usize,
-    pub win_buffer: usize,
-    pub win_hide: usize,
-    pub win_focusable: usize,
-    pub win_floating: usize,
-    pub win_preview: usize,
-    pub win_llist: usize,
-    pub win_vars: usize,
     pub win_cursor: usize,
-    pub win_height: usize,
-    pub win_width: usize,
-    pub win_view_height: usize,
-    pub win_view_width: usize,
-    pub win_status_height: usize,
-    pub win_bar_height: usize,
-    pub win_row: usize,
-    pub win_col: usize,
-    pub win_topline: usize,
-    pub win_botline: usize,
-    pub win_leftcol: usize,
-    pub win_skipcol: usize,
-    pub win_topfill: usize,
-    pub win_curswant: usize,
-    pub win_set_curswant: usize,
-    pub win_wcol: usize,
-    pub win_wrow: usize,
-    pub tab_next: usize,
-    pub tab_current: usize,
-    pub tab_first: usize,
-    pub tab_prev: usize,
-    pub tab_vars: usize,
-    pub tab_frame: usize,
-    pub buf_number: usize,
-    pub buf_lines: usize,
-    pub frame_layout: usize,
-    pub frame_win: usize,
-    pub frame_child: usize,
-    pub frame_next: usize,
-    pub aucmd: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub end_visual: unsafe extern "C" fn(),
-    pub block: unsafe extern "C" fn(bool),
     pub acd: *const i32,
     pub visual: *mut crate::value::mbyte::Position,
     pub cmdwin_type: *const i32,
-    pub win_localdir: usize,
-    pub tab_localdir: usize,
-    pub buf_sfname: usize,
-    pub buf_fname: usize,
-    pub win_redr_status: usize,
-    pub path_size: usize,
     pub topframe: *mut *mut c_void,
-    pub win_frame: usize,
-    pub win_prev: usize,
-    pub win_fixheight: usize,
-    pub win_fixbuf: usize,
-    pub win_vsep: usize,
-    pub win_hsep: usize,
-    pub frame_parent: usize,
-    pub frame_height: usize,
-    pub frame_width: usize,
     pub min_height: *const i64,
     pub command_height: *const i64,
     pub last_status: *const i64,
@@ -83,209 +27,58 @@ pub struct WindowHost {
     pub columns: *const i32,
     pub cmdline_row: *mut i32,
     pub redraw_cmdline: *mut bool,
-    pub win_localbar: usize,
-    pub win_status_click: usize,
-    pub win_status_click_size: usize,
-    pub win_bar_click: usize,
-    pub win_bar_click_size: usize,
-    pub redraw_level: unsafe extern "C" fn(*mut c_void, i32),
-    pub update_invalid: i32,
-    pub win_valid: usize,
     pub split_below: *const i32,
     pub split_right: *const i32,
     pub lastused_tab: *mut *mut c_void,
-    pub win_row_offset: usize,
-    pub win_foldcolumn: usize,
     pub tab_move_disallowed: *const i32,
     pub redraw_tabline: *mut bool,
-    pub win_scrollbind: usize,
-    pub win_lines_valid: usize,
-    pub win_border_adj: usize,
-    pub win_col_offset: usize,
-    pub win_scroll: usize,
-    pub buf_terminal: usize,
-    pub folding: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub terminal_size: unsafe extern "C" fn(*mut c_void),
     pub skip_cursor_fix: *const bool,
     pub skip_update_topline: *mut bool,
-    pub beep: unsafe extern "C" fn(),
-    pub reset_visual: unsafe extern "C" fn(),
-    pub win_conceal: usize,
     pub msg_scrolled: *const i32,
-    pub redraw_line: unsafe extern "C" fn(*mut c_void, i32),
-    pub win_grid: usize,
     pub tab_max: *const i64,
     pub restart_edit: *mut i32,
     pub mode_displayed: *const bool,
-    pub buf_prompt_insert: usize,
     pub diff_scrollbind: *mut bool,
-    pub enter_autocmd: i32,
-    pub leave_autocmd: i32,
-    pub win_alist: usize,
-    pub win_arg_index: usize,
     pub cmdline_win: *mut *mut c_void,
     pub window_option: *mut i64,
 
     pub equal_always: *const i32,
     pub split_modifiers: *const i32,
-    pub split_vertical: i32,
-    pub buf_windows: usize,
-    pub win_llist_ref: usize,
     pub first_buffer: *mut *mut c_void,
     pub cmdwin_old_win: *mut *mut c_void,
     pub cmdwin_result: *mut i32,
-    pub buf_listed: usize,
-    pub win_locked: usize,
-    pub buffer_changed: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub has_event: unsafe extern "C" fn(i32) -> bool,
     pub switchbuf_flags: *const u32,
-    pub switchbuf_useopen: u32,
-    pub switchbuf_usetab: u32,
     pub tab_modifier: *mut i32,
     pub redrawing_disabled: *mut i32,
-    pub buffer_locked: usize,
-    pub command_size: i32,
     pub cmdwin_buffer: *mut *mut c_void,
-    pub config_size: usize,
-    pub config_cmdline_offset: usize,
-    pub init_config: unsafe extern "C" fn(*mut c_void),
-    pub win_winvar: usize,
-    pub tab_winvar: usize,
-    pub tab_handle: usize,
-    pub tab_diff_invalid: usize,
-    pub win_scbind_pos: usize,
-    pub win_config: usize,
-    pub win_ns_hl: usize,
-    pub win_scrolloff: usize,
-    pub win_cursorbind: usize,
-    pub win_onebuf_options: usize,
-    pub win_lines: usize,
-    pub win_statuscol_click: usize,
-    pub win_statuscol_click_size: usize,
-    pub buffer_next: usize,
-    pub buffer_infos_size: usize,
-    pub buffer_infos_items: usize,
     pub autocmd_busy: *const bool,
-    pub enter_undo: i32,
-    pub event_winnew: i32,
-    pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
     pub message_row: *mut i32,
-    pub config_width: usize,
-    pub config_height: usize,
-    pub config_mouse: usize,
-    pub win_redraw_type: usize,
-    pub win_diff: usize,
     pub ruler: *const i32,
-    pub config_row: usize,
-    pub config_col: usize,
-    pub config_anchor: usize,
-    pub config_hide: usize,
-    pub win_gridview: usize,
     pub empty_option: *mut u8,
-    pub win_statusline: usize,
     pub tag_preview: *mut i32,
     pub postponed_split: *mut i32,
-    pub win_number: usize,
-    pub win_relativenumber: usize,
-    pub win_cursorline: usize,
-    pub win_cursorcolumn: usize,
-    pub win_list: usize,
-    pub win_statuscolumn: usize,
-    pub win_float_info: usize,
-    pub win_wrap: usize,
-    pub config_border: usize,
-    pub config_border_hl: usize,
-    pub config_border_chars: usize,
-    pub config_border_char_size: usize,
     pub mouse_row: *const i32,
     pub mouse_col: *const i32,
     pub buffer_full_name: usize,
-    pub buffer_memfile: usize,
-    pub buffer_hidden: usize,
-    pub fmark_position: usize,
-    pub buffer_free_count: unsafe extern "C" fn() -> *mut i32,
     pub start_of_line: *const i32,
-    pub window_foldlevel: usize,
-    pub didset_window_options: unsafe extern "C" fn(*mut c_void, bool),
-    pub buffer_flags: usize,
-    pub buffer_last_used: usize,
-    pub dummy_buffer_flag: i32,
-    pub buffer_saving: usize,
-    pub buffer_mlflags: usize,
-    pub buffer_eof: usize,
-    pub buffer_start_eof: usize,
-    pub buffer_eol: usize,
-    pub buffer_start_eol: usize,
-    pub buffer_bom: usize,
-    pub buffer_start_bom: usize,
-    pub empty_ml_flag: i32,
-    pub buffer_binary: usize,
-    pub buffer_noeol_line: usize,
-    pub prep_buffer: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub restore_buffer: unsafe extern "C" fn(*mut c_void),
-    pub buffer_vars: usize,
-    pub buffer_tick_value: usize,
-    pub cleanup_b_p_bt: usize,
-    pub cleanup_b_p_sua: usize,
-    pub cleanup_b_p_ar: usize,
-    pub buffer_start_encoding: usize,
     pub readonly_mode: *const bool,
     pub text_host: *const crate::value::expression::text::TextHost,
-    pub read_mtime: usize,
-    pub read_mtime_ns: usize,
     pub message_scroll: *mut i32,
     pub message_silent: *mut i32,
     pub file_ignore_case: *const i32,
-    pub switchbuf_vsplit: u32,
-    pub switchbuf_newtab: u32,
-    pub apply_buffer_event: unsafe extern "C" fn(i32, *mut u8, *mut c_void) -> bool,
-    pub buffer_additional: usize,
-    pub buffer_last_cursor: usize,
-    pub buffer_change_marks: usize,
-    pub buffer_change_count: usize,
     pub need_fileinfo: *mut bool,
-    pub buffer_help: usize,
-    pub buffer_filetype: usize,
 
-    pub current_time: unsafe extern "C" fn() -> i64,
     pub visual_reselect: *mut i32,
     pub swap_action: *mut i32,
-    pub swap_quit: i32,
-    pub message_puts: unsafe extern "C" fn(*const u8),
-    pub force_buffer_flag: i32,
-    pub dummy_creation_flags: i32,
     pub buffer_interrupt: *const bool,
-    pub buffer_readonly: usize,
-    pub buffer_modified_set: usize,
-    pub buffer_last_tick: usize,
-    pub buffer_last_insert_tick: usize,
-    pub buffer_check_readonly_flag: i32,
-    pub memfile_dirty_yes: i32,
-    pub memfile_dirty_nosync: i32,
-    pub buffer_read_nofile: i32,
     pub buffer_cpoptions: *mut *mut u8,
     pub no_wait_return: *mut i32,
-    pub lock_marks_flag: i32,
-    pub buffer_new_flag: i32,
-    pub buffer_operation_start: usize,
-    pub buffer_operation_end: usize,
-    pub buffer_changed_flag: usize,
-    pub buffer_options_initialized: usize,
-    pub dummy_buffer_creation_flag: i32,
     pub marks_host: *const crate::value::marks::MarkHost,
-    pub last_title_value: unsafe extern "C" fn(bool) -> *mut *mut u8,
     pub buffer_no_enter: *mut i32,
     pub buffer_no_leave: *mut i32,
-    pub window_virtual_column: usize,
     pub message_wait_return: *const bool,
 
-    pub buffer_modifiable: usize,
     pub message_column: *const i32,
-    pub terminal_running: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub file_info_modified_seconds: usize,
-    pub buffer_undofile: usize,
-    pub buffer_modified_seconds: usize,
-    pub buffer_modified_nanoseconds: usize,
     pub ex_no_reprint: *mut bool,
 }
 #[repr(C)]
@@ -320,7 +113,7 @@ macro_rules! export {
         /// Retains Neovim's C window entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&reovim_window_host, $($arg),*) }
+            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST.0, $($arg),*) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -335,7 +128,7 @@ macro_rules! export {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&reovim_window_host, $($arg),*) }
+            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST.0, $($arg),*) }
         }
     };
     (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
@@ -367,7 +160,7 @@ unsafe fn first(h: &WindowHost, tp: *mut c_void) -> *mut c_void {
         if tp == *h.current_tab {
             *h.first_win
         } else {
-            load(tp, h.tab_first)
+            load(tp, crate::value::window::TAB_FIRST)
         }
     }
 }
@@ -376,15 +169,16 @@ unsafe fn win_has_winnr(h: &WindowHost, wp: *mut c_void, tp: *mut c_void) -> boo
         wp == if tp == *h.current_tab {
             *h.current_win
         } else {
-            load(tp, h.tab_current)
-        } || (!load::<bool>(wp, h.win_hide) && load::<bool>(wp, h.win_focusable))
+            load(tp, crate::value::window::TAB_CURRENT)
+        } || (!load::<bool>(wp, crate::value::window::WIN_HIDE)
+            && load::<bool>(wp, crate::value::window::WIN_FOCUSABLE))
     }
 }
 export!(reovim_win_has_winnr,win_has_winnr,(wp:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn win_getid(h: &WindowHost, args: *mut Value) -> i32 {
     unsafe {
         if (*args).kind == UNKNOWN {
-            return load(*h.current_win, h.win_handle);
+            return load(*h.current_win, crate::value::window::WIN_HANDLE);
         }
         let mut n = number(h, args) as i32;
         if n <= 0 {
@@ -399,7 +193,7 @@ unsafe fn win_getid(h: &WindowHost, args: *mut Value) -> i32 {
                 if tabnr == 0 {
                     break;
                 }
-                tp = load(tp, h.tab_next)
+                tp = load(tp, crate::value::window::TAB_NEXT)
             }
             if tp.is_null() {
                 return -1;
@@ -409,9 +203,9 @@ unsafe fn win_getid(h: &WindowHost, args: *mut Value) -> i32 {
         while !wp.is_null() {
             n -= i32::from(win_has_winnr(h, wp, tp));
             if n == 0 {
-                return load(wp, h.win_handle);
+                return load(wp, crate::value::window::WIN_HANDLE);
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         0
     }
@@ -423,15 +217,15 @@ unsafe fn win_id2wp_tp(h: &WindowHost, id: i32, tpp: *mut *mut c_void) -> *mut c
         while !tp.is_null() {
             let mut wp = first(h, tp);
             while !wp.is_null() {
-                if load::<i32>(wp, h.win_handle) == id {
+                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                     if !tpp.is_null() {
                         *tpp = tp
                     }
                     return wp;
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         ptr::null_mut()
     }
@@ -449,11 +243,11 @@ unsafe fn win_id2win(h: &WindowHost, args: *mut Value) -> i32 {
         let mut wp = first(h, tp);
         while !wp.is_null() {
             let visible = win_has_winnr(h, wp, tp);
-            if load::<i32>(wp, h.win_handle) == id {
+            if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                 return if visible { n } else { 0 };
             }
             n += i32::from(visible);
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         0
     }
@@ -477,17 +271,17 @@ unsafe fn win_findbuf(h: &WindowHost, args: *mut Value, list: *mut List) {
         while !tp.is_null() {
             let mut wp = first(h, tp);
             while !wp.is_null() {
-                let buf = load(wp, h.win_buffer);
-                if load::<i32>(buf, h.buf_number) == n {
+                let buf = load(wp, crate::value::window::WIN_BUFFER);
+                if load::<i32>(buf, crate::value::window::BUF_NUMBER) == n {
                     reovim_tv_list_append_number(
                         h.values,
                         list,
-                        i64::from(load::<i32>(wp, h.win_handle)),
+                        i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
                     );
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -507,7 +301,7 @@ unsafe fn find_win_by_nr(h: &WindowHost, arg: *mut Value, mut tp: *mut c_void) -
         let mut wp = first(h, tp);
         while !wp.is_null() {
             if nr >= 1000 {
-                if load::<i32>(wp, h.win_handle) == nr {
+                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == nr {
                     return wp;
                 }
             } else {
@@ -516,7 +310,7 @@ unsafe fn find_win_by_nr(h: &WindowHost, arg: *mut Value, mut tp: *mut c_void) -
                     return wp;
                 }
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         ptr::null_mut()
     }
@@ -567,15 +361,15 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
             reovim_tv_list_append_list(h.values, l, inner);
             inner
         };
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             if !wp.is_null() {
                 reovim_tv_list_append_string(h.values, target, c"leaf".as_ptr().cast(), 4);
                 reovim_tv_list_append_number(
                     h.values,
                     target,
-                    i64::from(load::<i32>(wp, h.win_handle)),
+                    i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
                 );
             }
         } else {
@@ -587,10 +381,10 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
             reovim_tv_list_append_string(h.values, target, label.as_ptr().cast(), 3);
             let children = reovim_tv_list_alloc(h.values, -1);
             reovim_tv_list_append_list(h.values, target, children);
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
                 get_framelayout(h, child, children, false);
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         }
     }
@@ -629,13 +423,7 @@ pub(super) use crate::ui::retired::reovim_ui_host;
 pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
 unsafe extern "C" {
     pub(crate) static reovim_window_host: WindowHost;
-    pub(super) static reovim_option_host: crate::options::OptionHost;
-    pub(super) static reovim_option_string_host: crate::options::strings::StringHost;
     pub(super) static reovim_message_core_host: crate::message::Host;
-    pub(super) static reovim_storage_lifecycle_host:
-        crate::storage::memline::lifecycle::LifecycleHost;
-    pub(super) static reovim_memline_host: crate::storage::memline::Host;
-    pub(super) static reovim_extmark_host: crate::extmark::Host;
 }
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {
@@ -643,7 +431,7 @@ unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
         let mut twin = if tp == *h.current_tab {
             *h.current_win
         } else {
-            load(tp, h.tab_current)
+            load(tp, crate::value::window::TAB_CURRENT)
         };
         if (*arg).kind != UNKNOWN {
             let mut buffer = [0u8; 65];
@@ -662,7 +450,7 @@ unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
                     twin = if tp == *h.current_tab {
                         *h.prev_win
                     } else {
-                        load(tp, h.tab_prev)
+                        load(tp, crate::value::window::TAB_PREV)
                     };
                     if twin.is_null() {
                         nr = 0
@@ -712,7 +500,7 @@ unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
             if wp == twin {
                 return nr;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         0
     }
@@ -736,22 +524,27 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
         dict_nr(h, d, c"tabnr", i64::from(tab));
         dict_nr(h, d, c"winnr", i64::from(win));
         for (key, off, add) in [
-            (c"winid", h.win_handle, 0),
-            (c"height", h.win_view_height, 0),
-            (c"status_height", h.win_status_height, 0),
-            (c"winrow", h.win_row, 1),
-            (c"topline", h.win_topline, 0),
-            (c"botline", h.win_botline, -1),
-            (c"leftcol", h.win_leftcol, 0),
-            (c"winbar", h.win_bar_height, 0),
-            (c"width", h.win_view_width, 0),
-            (c"wincol", h.win_col, 1),
+            (c"winid", crate::value::window::WIN_HANDLE, 0),
+            (c"height", crate::value::window::WIN_VIEW_HEIGHT, 0),
+            (c"status_height", crate::value::window::WIN_STATUS_HEIGHT, 0),
+            (c"winrow", crate::value::window::WIN_ROW, 1),
+            (c"topline", crate::value::window::WIN_TOPLINE, 0),
+            (c"botline", crate::value::window::WIN_BOTLINE, -1),
+            (c"leftcol", crate::value::window::WIN_LEFTCOL, 0),
+            (c"winbar", crate::value::window::WIN_BAR_HEIGHT, 0),
+            (c"width", crate::value::window::WIN_VIEW_WIDTH, 0),
+            (c"wincol", crate::value::window::WIN_COL, 1),
         ] {
             dict_nr(h, d, key, i64::from(load::<i32>(wp, off) + add));
         }
-        let buf = load(wp, h.win_buffer);
+        let buf = load(wp, crate::value::window::WIN_BUFFER);
         let quick = h.buffer_type(buf, false);
-        dict_nr(h, d, c"bufnr", i64::from(load::<i32>(buf, h.buf_number)));
+        dict_nr(
+            h,
+            d,
+            c"bufnr",
+            i64::from(load::<i32>(buf, crate::value::window::BUF_NUMBER)),
+        );
         dict_nr(
             h,
             d,
@@ -767,14 +560,14 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
             h,
             d,
             c"loclist",
-            i64::from(quick && !load::<*mut c_void>(wp, h.win_llist).is_null()),
+            i64::from(quick && !load::<*mut c_void>(wp, crate::value::window::WIN_LLIST).is_null()),
         );
         reovim_tv_dict_add_dict(
             h.values,
             d,
             c"variables".as_ptr().cast(),
             9,
-            load(wp, h.win_vars),
+            load(wp, crate::value::window::WIN_VARS),
         );
         d
     }
@@ -787,8 +580,12 @@ unsafe fn get_tabpage_info(h: &WindowHost, tp: *mut c_void, index: i32) -> *mut 
         let l = reovim_tv_list_alloc(h.values, -2);
         let mut wp = first(h, tp);
         while !wp.is_null() {
-            reovim_tv_list_append_number(h.values, l, i64::from(load::<i32>(wp, h.win_handle)));
-            wp = load(wp, h.win_next)
+            reovim_tv_list_append_number(
+                h.values,
+                l,
+                i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
+            );
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         reovim_tv_dict_add_list(h.values, d, c"windows".as_ptr().cast(), 7, l);
         reovim_tv_dict_add_dict(
@@ -796,7 +593,7 @@ unsafe fn get_tabpage_info(h: &WindowHost, tp: *mut c_void, index: i32) -> *mut 
             d,
             c"variables".as_ptr().cast(),
             9,
-            load(tp, h.tab_vars),
+            load(tp, crate::value::window::TAB_VARS),
         );
         d
     }
@@ -825,7 +622,7 @@ unsafe fn f_gettabinfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
                     return;
                 }
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -847,16 +644,16 @@ unsafe fn f_getwininfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
             while !wp.is_null() {
                 let visible = win_has_winnr(h, wp, tp);
                 win = win.wrapping_add(i16::from(visible));
-                if target.is_none_or(|id| load::<i32>(wp, h.win_handle) == id) {
+                if target.is_none_or(|id| load::<i32>(wp, crate::value::window::WIN_HANDLE) == id) {
                     let d = get_win_info(h, wp, tab, if visible { win } else { 0 });
                     reovim_tv_list_append_dict(h.values, list, d);
                     if target.is_some() {
                         return;
                     }
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -924,7 +721,7 @@ export!(reovim_f_win_id2tabwin,f_win_id2tabwin,(a:*mut Value,r:*mut Value,d:*mut
 unsafe fn f_win_gotoid(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
         let id = number(h, a) as i32;
-        if load::<i32>(*h.current_win, h.win_handle) == id {
+        if load::<i32>(*h.current_win, crate::value::window::WIN_HANDLE) == id {
             (*r).data.number = 1;
             return;
         }
@@ -934,8 +731,10 @@ unsafe fn f_win_gotoid(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
         let mut tp = ptr::null_mut();
         let wp = win_id2wp_tp(h, id, &mut tp);
         if !wp.is_null() {
-            if *h.visual_active && load::<*mut c_void>(wp, h.win_buffer) != *h.current_buf {
-                (h.end_visual)()
+            if *h.visual_active
+                && load::<*mut c_void>(wp, crate::value::window::WIN_BUFFER) != *h.current_buf
+            {
+                crate::value::window::eval_retired::end_visual_mode()
             }
             crate::value::window::frame::reovim_goto_tabpage_win(tp, wp, h);
             (*r).data.number = 1;
@@ -947,7 +746,7 @@ unsafe fn drag(h: &WindowHost, a: *mut Value, r: *mut Value, status: bool) {
     unsafe {
         (*r).data.number = 0;
         let wp = find_win_by_nr_or_id(h, a);
-        if wp.is_null() || load::<bool>(wp, h.win_floating) {
+        if wp.is_null() || load::<bool>(wp, crate::value::window::WIN_FLOATING) {
             return;
         }
         if !tabpage_win_valid(h, *h.current_tab, wp) {
@@ -975,7 +774,7 @@ unsafe fn f_win_screenpos(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
     unsafe {
         let list = reovim_tv_list_alloc_ret(h.values, r, 2);
         let wp = find_win_by_nr_or_id(h, a);
-        for offset in [h.win_row, h.win_col] {
+        for offset in [crate::value::window::WIN_ROW, crate::value::window::WIN_COL] {
             reovim_tv_list_append_number(
                 h.values,
                 list,
@@ -1000,20 +799,22 @@ unsafe fn f_win_gettype(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c
         };
         let label = if wp.is_null() {
             Some(c"unknown")
-        } else if (h.aucmd)(wp) {
+        } else if crate::value::window::eval_retired::reovim_window_aucmd(wp) {
             Some(c"autocmd")
-        } else if load::<i32>(wp, h.win_preview) != 0 {
+        } else if load::<i32>(wp, crate::value::window::WIN_PREVIEW) != 0 {
             Some(c"preview")
-        } else if load::<bool>(wp, h.win_floating) {
+        } else if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
             Some(c"popup")
         } else if wp == *h.command_win {
             Some(c"command")
-        } else if h.buffer_type(load(wp, h.win_buffer), false) {
-            Some(if load::<*mut c_void>(wp, h.win_llist).is_null() {
-                c"quickfix"
-            } else {
-                c"loclist"
-            })
+        } else if h.buffer_type(load(wp, crate::value::window::WIN_BUFFER), false) {
+            Some(
+                if load::<*mut c_void>(wp, crate::value::window::WIN_LLIST).is_null() {
+                    c"quickfix"
+                } else {
+                    c"loclist"
+                },
+            )
         } else {
             None
         };
@@ -1029,34 +830,40 @@ unsafe fn window_number(h: &WindowHost, a: *mut Value, r: *mut Value, offset: us
         (*r).data.number = if wp.is_null() {
             -1
         } else {
-            let object = if buffer { load(wp, h.win_buffer) } else { wp };
+            let object = if buffer {
+                load(wp, crate::value::window::WIN_BUFFER)
+            } else {
+                wp
+            };
             i64::from(load::<i32>(object, offset))
         }
     }
 }
 unsafe fn f_winbufnr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { window_number(h, a, r, h.buf_number, true) }
+    unsafe { window_number(h, a, r, crate::value::window::BUF_NUMBER, true) }
 }
 export!(reovim_f_winbufnr,f_winbufnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winheight(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { window_number(h, a, r, h.win_view_height, false) }
+    unsafe { window_number(h, a, r, crate::value::window::WIN_VIEW_HEIGHT, false) }
 }
 export!(reovim_f_winheight,f_winheight,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winwidth(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { window_number(h, a, r, h.win_view_width, false) }
+    unsafe { window_number(h, a, r, crate::value::window::WIN_VIEW_WIDTH, false) }
 }
 export!(reovim_f_winwidth,f_winwidth,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_wincol(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
         crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
-        (*r).data.number = i64::from(load::<i32>(*h.current_win, h.win_wcol) + 1)
+        (*r).data.number =
+            i64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WCOL) + 1)
     }
 }
 export!(reovim_f_wincol,f_wincol,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winline(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
         crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
-        (*r).data.number = i64::from(load::<i32>(*h.current_win, h.win_wrow) + 1)
+        (*r).data.number =
+            i64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WROW) + 1)
     }
 }
 export!(reovim_f_winline,f_winline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
@@ -1073,7 +880,7 @@ unsafe fn f_winlayout(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_v
             find_tabpage(h, number(h, a) as i32)
         };
         if !tp.is_null() {
-            get_framelayout(h, load(tp, h.tab_frame), l, true)
+            get_framelayout(h, load(tp, crate::value::window::TAB_FRAME), l, true)
         }
     }
 }
@@ -1106,15 +913,15 @@ unsafe fn f_winrestcmd(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c
             if win_has_winnr(h, wp, *h.current_tab) {
                 append_window_number(&mut text, n);
                 text.push_str("resize ");
-                append_window_number(&mut text, load::<i32>(wp, h.win_height));
+                append_window_number(&mut text, load::<i32>(wp, crate::value::window::WIN_HEIGHT));
                 text.push_str("|vert ");
                 append_window_number(&mut text, n);
                 text.push_str("resize ");
-                append_window_number(&mut text, load::<i32>(wp, h.win_width));
+                append_window_number(&mut text, load::<i32>(wp, crate::value::window::WIN_WIDTH));
                 text.push('|');
                 n += 1;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         text.extend_from_within(..);
         (*r).kind = STRING;
@@ -1132,11 +939,11 @@ unsafe fn f_winsaveview(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut 
         dict_nr(h, d, c"coladd", i64::from(p.extra));
         crate::cursor::viewport::reovim_update_curswant((*h.mouse).viewport);
         for (key, o) in [
-            (c"curswant", h.win_curswant),
-            (c"topline", h.win_topline),
-            (c"topfill", h.win_topfill),
-            (c"leftcol", h.win_leftcol),
-            (c"skipcol", h.win_skipcol),
+            (c"curswant", crate::value::window::WIN_CURSWANT),
+            (c"topline", crate::value::window::WIN_TOPLINE),
+            (c"topfill", crate::value::window::WIN_TOPFILL),
+            (c"leftcol", crate::value::window::WIN_LEFTCOL),
+            (c"skipcol", crate::value::window::WIN_SKIPCOL),
         ] {
             dict_nr(h, d, key, i64::from(load::<i32>(*h.current_win, o)))
         }
@@ -1160,11 +967,11 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
                 c"coladd",
                 h.win_cursor + core::mem::offset_of!(crate::value::mbyte::Position, extra),
             ),
-            (c"curswant", h.win_curswant),
-            (c"topline", h.win_topline),
-            (c"topfill", h.win_topfill),
-            (c"leftcol", h.win_leftcol),
-            (c"skipcol", h.win_skipcol),
+            (c"curswant", crate::value::window::WIN_CURSWANT),
+            (c"topline", crate::value::window::WIN_TOPLINE),
+            (c"topfill", crate::value::window::WIN_TOPFILL),
+            (c"leftcol", crate::value::window::WIN_LEFTCOL),
+            (c"skipcol", crate::value::window::WIN_SKIPCOL),
         ] {
             let item = reovim_tv_dict_find(
                 h.values,
@@ -1179,17 +986,25 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
                 } else {
                     *field::<i32>(w, o) = n;
                     if key == c"curswant" {
-                        *field::<i32>(w, h.win_set_curswant) = 0
+                        *field::<i32>(w, crate::value::window::WIN_SET_CURSWANT) = 0
                     }
                 }
             }
         }
         crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
-        win_new_height(h, *h.current_win, load(*h.current_win, h.win_height));
-        win_new_width(h, *h.current_win, load(*h.current_win, h.win_width));
+        win_new_height(
+            h,
+            *h.current_win,
+            load(*h.current_win, crate::value::window::WIN_HEIGHT),
+        );
+        win_new_width(
+            h,
+            *h.current_win,
+            load(*h.current_win, crate::value::window::WIN_WIDTH),
+        );
         crate::cursor::viewport::reovim_changed_window_setting(*h.current_win, (*h.mouse).viewport);
-        let max = load::<i32>(*h.current_buf, h.buf_lines);
-        let top = field::<i32>(*h.current_win, h.win_topline);
+        let max = load::<i32>(*h.current_buf, crate::value::window::BUF_LINES);
+        let top = field::<i32>(*h.current_win, crate::value::window::WIN_TOPLINE);
         if *top <= 0 {
             *top = 1
         }
@@ -1247,7 +1062,7 @@ unsafe fn switch_win_noblock(
             return 0;
         }
         *h.current_win = w;
-        *h.current_buf = load(w, h.win_buffer);
+        *h.current_buf = load(w, crate::value::window::WIN_BUFFER);
         1
     }
 }
@@ -1260,7 +1075,7 @@ unsafe fn switch_win(
     no_display: bool,
 ) -> i32 {
     unsafe {
-        (h.block)(true);
+        crate::value::window::eval_retired::reovim_window_block(true);
         switch_win_noblock(h, s, w, t, no_display)
     }
 }
@@ -1269,9 +1084,9 @@ unsafe fn restore_win_noblock(h: &WindowHost, s: *mut SwitchWin, no_display: boo
     unsafe {
         if !(*s).tab.is_null() && frame::valid_tabpage(h, (*s).tab) {
             if no_display {
-                let saved = load::<*mut c_void>(*h.current_tab, h.tab_current);
+                let saved = load::<*mut c_void>(*h.current_tab, crate::value::window::TAB_CURRENT);
                 unuse_tabpage(h, *h.current_tab);
-                *field::<*mut c_void>(*h.current_tab, h.tab_current) = saved;
+                *field::<*mut c_void>(*h.current_tab, crate::value::window::TAB_CURRENT) = saved;
                 use_tabpage(h, (*s).tab)
             } else {
                 crate::value::window::frame::reovim_goto_tabpage_tp((*s).tab, false, false, h)
@@ -1282,7 +1097,7 @@ unsafe fn restore_win_noblock(h: &WindowHost, s: *mut SwitchWin, no_display: boo
         }
         if tabpage_win_valid(h, *h.current_tab, (*s).window) {
             *h.current_win = (*s).window;
-            *h.current_buf = load(*h.current_win, h.win_buffer)
+            *h.current_buf = load(*h.current_win, crate::value::window::WIN_BUFFER)
         }
     }
 }
@@ -1290,7 +1105,7 @@ export!(reovim_restore_win_noblock,restore_win_noblock,(s:*mut SwitchWin,no_disp
 unsafe fn restore_win(h: &WindowHost, s: *mut SwitchWin, no_display: bool) {
     unsafe {
         restore_win_noblock(h, s, no_display);
-        (h.block)(false)
+        crate::value::window::eval_retired::reovim_window_block(false)
     }
 }
 export!(reovim_restore_win,restore_win,(s:*mut SwitchWin,no_display:bool)->());
@@ -1309,18 +1124,21 @@ unsafe fn win_execute_before(
         *field::<*mut u8>(args, EXEC_SFNAME) = ptr::null_mut();
         let cwd = field::<u8>(args, EXEC_CWD);
         if *h.current_win != wp
-            && (!load::<*mut u8>(*h.current_win, h.win_localdir).is_null()
-                || !load::<*mut u8>(wp, h.win_localdir).is_null()
+            && (!load::<*mut u8>(*h.current_win, crate::value::window::WIN_LOCALDIR).is_null()
+                || !load::<*mut u8>(wp, crate::value::window::WIN_LOCALDIR).is_null()
                 || (*h.current_tab != tp
-                    && (!load::<*mut u8>(*h.current_tab, h.tab_localdir).is_null()
-                        || !load::<*mut u8>(tp, h.tab_localdir).is_null()))
+                    && (!load::<*mut u8>(*h.current_tab, crate::value::window::TAB_LOCALDIR)
+                        .is_null()
+                        || !load::<*mut u8>(tp, crate::value::window::TAB_LOCALDIR).is_null()))
                 || *h.acd != 0)
         {
-            *field::<i32>(args, EXEC_STATUS) = h.dirname(cwd, h.path_size);
+            *field::<i32>(args, EXEC_STATUS) = h.dirname(cwd, crate::value::window::PATH_SIZE);
         }
         if load::<i32>(args, EXEC_STATUS) == 1 && *h.acd != 0 {
-            let short = load::<*mut u8>(*h.current_buf, h.buf_sfname);
-            if !short.is_null() && load::<*mut u8>(*h.current_buf, h.buf_fname) == short {
+            let short = load::<*mut u8>(*h.current_buf, crate::value::window::BUF_SFNAME);
+            if !short.is_null()
+                && load::<*mut u8>(*h.current_buf, crate::value::window::BUF_FNAME) == short
+            {
                 *field::<*mut u8>(args, EXEC_SFNAME) = duplicate(
                     &*h.values,
                     short,
@@ -1328,8 +1146,8 @@ unsafe fn win_execute_before(
                 );
             }
             h.autochdir();
-            let mut autocwd = vec![0u8; h.path_size];
-            if h.dirname(autocwd.as_mut_ptr(), h.path_size) == 1 {
+            let mut autocwd = vec![0u8; crate::value::window::PATH_SIZE];
+            if h.dirname(autocwd.as_mut_ptr(), crate::value::window::PATH_SIZE) == 1 {
                 *field::<bool>(args, EXEC_ACD) =
                     CStr::from_ptr(cwd.cast()) == CStr::from_ptr(autocwd.as_ptr().cast());
             }
@@ -1354,9 +1172,11 @@ unsafe fn win_execute_after(h: &WindowHost, args: *mut c_void) {
         } else if load::<i32>(args, EXEC_STATUS) == 1 {
             h.chdir(field(args, EXEC_CWD));
             if !saved.is_null() {
-                ((*h.values).free)(load::<*mut u8>(*h.current_buf, h.buf_sfname).cast());
-                *field::<*mut u8>(*h.current_buf, h.buf_sfname) = saved;
-                *field::<*mut u8>(*h.current_buf, h.buf_fname) = saved;
+                ((*h.values).free)(
+                    load::<*mut u8>(*h.current_buf, crate::value::window::BUF_SFNAME).cast(),
+                );
+                *field::<*mut u8>(*h.current_buf, crate::value::window::BUF_SFNAME) = saved;
+                *field::<*mut u8>(*h.current_buf, crate::value::window::BUF_FNAME) = saved;
             }
         }
         let wp = load::<*mut c_void>(args, EXEC_WIN);
@@ -1364,7 +1184,7 @@ unsafe fn win_execute_after(h: &WindowHost, args: *mut c_void) {
             let old = load::<Position>(args, EXEC_POS);
             let now = load::<Position>(wp, h.win_cursor);
             if (old.line, old.col, old.extra) != (now.line, now.col, now.extra) {
-                *field::<bool>(wp, h.win_redr_status) = true;
+                *field::<bool>(wp, crate::value::window::WIN_REDR_STATUS) = true;
             }
         }
         crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
@@ -1386,7 +1206,9 @@ unsafe fn f_win_execute(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c
         }
         let mut local = core::mem::MaybeUninit::<ExecuteContext>::uninit();
         let mut storage = Vec::new();
-        let args = if h.path_size == 4096 && EXEC_SIZE == core::mem::size_of::<ExecuteContext>() {
+        let args = if crate::value::window::PATH_SIZE == 4096
+            && EXEC_SIZE == core::mem::size_of::<ExecuteContext>()
+        {
             local.as_mut_ptr().cast()
         } else {
             storage.resize(EXEC_SIZE.div_ceil(core::mem::size_of::<usize>()), 0usize);
@@ -1410,7 +1232,7 @@ unsafe fn f_win_splitmove(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
             || wp == target
             || !tabpage_win_valid(h, *h.current_tab, wp)
             || !tabpage_win_valid(h, *h.current_tab, target)
-            || load::<bool>(target, h.win_floating)
+            || load::<bool>(target, crate::value::window::WIN_FLOATING)
         {
             h.error(2, ptr::null());
             return;
@@ -1435,7 +1257,7 @@ unsafe fn f_win_splitmove(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
             }
             size = reovim_tv_dict_get_number_def(h.values, d, c"size".as_ptr().cast(), 0) as i32;
         }
-        if (h.aucmd)(wp)
+        if crate::value::window::eval_retired::reovim_window_aucmd(wp)
             || h.locked()
             || crate::value::window::frame::reovim_check_split_disallowed(wp, h) == 0
         {
@@ -1491,7 +1313,7 @@ unsafe fn tabpage_win_valid(h: &WindowHost, tp: *mut c_void, win: *mut c_void) -
             if wp == win {
                 return true;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         false
     }
@@ -1501,10 +1323,10 @@ unsafe fn win_find_by_handle(h: &WindowHost, id: i32) -> *mut c_void {
     unsafe {
         let mut wp = *h.first_win;
         while !wp.is_null() {
-            if load::<i32>(wp, h.win_handle) == id {
+            if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                 return wp;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         ptr::null_mut()
     }
@@ -1516,7 +1338,7 @@ unsafe fn win_count(h: &WindowHost) -> i32 {
         let mut wp = *h.first_win;
         while !wp.is_null() {
             n += 1;
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         n
     }
@@ -1527,51 +1349,54 @@ unsafe fn one_window(h: &WindowHost, win: *mut c_void, tp: *mut c_void) -> bool 
         let first = if tp.is_null() {
             *h.first_win
         } else {
-            load(tp, h.tab_first)
+            load(tp, crate::value::window::TAB_FIRST)
         };
-        let next = load::<*mut c_void>(win, h.win_next);
-        first == win && (next.is_null() || load::<bool>(next, h.win_floating))
+        let next = load::<*mut c_void>(win, crate::value::window::WIN_NEXT);
+        first == win && (next.is_null() || load::<bool>(next, crate::value::window::WIN_FLOATING))
     }
 }
 export!(reovim_one_window,one_window,(win:*mut c_void,tp:*mut c_void)->bool);
-unsafe fn frame2win(h: &WindowHost, mut fr: *mut c_void) -> *mut c_void {
+unsafe fn frame2win(_h: &WindowHost, mut fr: *mut c_void) -> *mut c_void {
     unsafe {
         loop {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             if !wp.is_null() {
                 return wp;
             }
-            fr = load(fr, h.frame_child)
+            fr = load(fr, crate::value::window::FRAME_CHILD)
         }
     }
 }
 export!(reovim_frame2win,frame2win,(fr:*mut c_void)->*mut c_void);
-unsafe fn frame_has_win(h: &WindowHost, fr: *mut c_void, wp: *mut c_void) -> bool {
+unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
     unsafe {
-        if load::<u8>(fr, h.frame_layout) == 0 {
-            return load::<*mut c_void>(fr, h.frame_win) == wp;
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
+            return load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == wp;
         }
-        let mut child = load::<*mut c_void>(fr, h.frame_child);
+        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         while !child.is_null() {
-            if frame_has_win(h, child, wp) {
+            if frame_has_win(child, wp) {
                 return true;
             }
-            child = load(child, h.frame_next)
+            child = load(child, crate::value::window::FRAME_NEXT)
         }
         false
     }
 }
-export!(reovim_frame_has_win,frame_has_win,(fr:*mut c_void,wp:*mut c_void)->bool);
-unsafe fn is_bottom_win(h: &WindowHost, wp: *mut c_void) -> bool {
+unsafe fn frame_has_win_host(_h: &WindowHost, fr: *mut c_void, wp: *mut c_void) -> bool {
+    unsafe { frame_has_win(fr, wp) }
+}
+export!(reovim_frame_has_win,frame_has_win_host,(fr:*mut c_void,wp:*mut c_void)->bool);
+unsafe fn is_bottom_win(_h: &WindowHost, wp: *mut c_void) -> bool {
     unsafe {
-        let mut fr = load::<*mut c_void>(wp, h.win_frame);
+        let mut fr = load::<*mut c_void>(wp, crate::value::window::WIN_FRAME);
         loop {
-            let parent = load::<*mut c_void>(fr, h.frame_parent);
+            let parent = load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT);
             if parent.is_null() {
                 return true;
             }
-            if load::<u8>(parent, h.frame_layout) == 2
-                && !load::<*mut c_void>(fr, h.frame_next).is_null()
+            if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 2
+                && !load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT).is_null()
             {
                 return false;
             }
@@ -1580,62 +1405,68 @@ unsafe fn is_bottom_win(h: &WindowHost, wp: *mut c_void) -> bool {
     }
 }
 export!(reovim_is_bottom_win,is_bottom_win,(wp:*mut c_void)->bool);
-unsafe fn fixed_frame<const HEIGHT: bool>(h: &WindowHost, fr: *mut c_void) -> bool {
+unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
     let height = HEIGHT;
     unsafe {
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
             return load::<i32>(
                 wp,
                 if height {
-                    h.win_fixheight
+                    crate::value::window::WIN_FIXHEIGHT
                 } else {
                     WIN_FIXWIDTH
                 },
             ) != 0;
         }
-        let any = load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 };
-        let mut child = load::<*mut c_void>(fr, h.frame_child);
+        let any = load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 };
+        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         while !child.is_null() {
-            let fixed = fixed_frame::<HEIGHT>(h, child);
+            let fixed = fixed_frame::<HEIGHT>(child);
             if fixed == any {
                 return any;
             }
-            child = load(child, h.frame_next)
+            child = load(child, crate::value::window::FRAME_NEXT)
         }
         !any
     }
 }
-unsafe fn frame_fixed_height(h: &WindowHost, fr: *mut c_void) -> bool {
-    unsafe { fixed_frame::<true>(h, fr) }
+unsafe fn frame_fixed_height(_h: &WindowHost, fr: *mut c_void) -> bool {
+    unsafe { fixed_frame::<true>(fr) }
 }
 export!(reovim_frame_fixed_height,frame_fixed_height,(fr:*mut c_void)->bool);
-unsafe fn frame_fixed_width(h: &WindowHost, fr: *mut c_void) -> bool {
-    unsafe { fixed_frame::<false>(h, fr) }
+unsafe fn frame_fixed_width(_h: &WindowHost, fr: *mut c_void) -> bool {
+    unsafe { fixed_frame::<false>(fr) }
 }
 export!(reovim_frame_fixed_width,frame_fixed_width,(fr:*mut c_void)->bool);
-unsafe fn frame_fix_width(h: &WindowHost, wp: *mut c_void) {
+unsafe fn frame_fix_width(_h: &WindowHost, wp: *mut c_void) {
     unsafe {
-        *field::<i32>(load(wp, h.win_frame), h.frame_width) =
-            load::<i32>(wp, h.win_width) + load::<i32>(wp, h.win_vsep)
+        *field::<i32>(
+            load(wp, crate::value::window::WIN_FRAME),
+            crate::value::window::FRAME_WIDTH,
+        ) = load::<i32>(wp, crate::value::window::WIN_WIDTH)
+            + load::<i32>(wp, crate::value::window::WIN_VSEP)
     }
 }
 export!(reovim_frame_fix_width,frame_fix_width,(wp:*mut c_void)->());
-unsafe fn frame_fix_height(h: &WindowHost, wp: *mut c_void) {
+unsafe fn frame_fix_height(_h: &WindowHost, wp: *mut c_void) {
     unsafe {
-        *field::<i32>(load(wp, h.win_frame), h.frame_height) = load::<i32>(wp, h.win_height)
-            + load::<i32>(wp, h.win_hsep)
-            + load::<i32>(wp, h.win_status_height)
+        *field::<i32>(
+            load(wp, crate::value::window::WIN_FRAME),
+            crate::value::window::FRAME_HEIGHT,
+        ) = load::<i32>(wp, crate::value::window::WIN_HEIGHT)
+            + load::<i32>(wp, crate::value::window::WIN_HSEP)
+            + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT)
     }
 }
 export!(reovim_frame_fix_height,frame_fix_height,(wp:*mut c_void)->());
 unsafe fn unuse_tabpage(h: &WindowHost, tp: *mut c_void) {
     unsafe {
         for (offset, value) in [
-            (h.tab_frame, *h.topframe),
-            (h.tab_first, *h.first_win),
+            (crate::value::window::TAB_FRAME, *h.topframe),
+            (crate::value::window::TAB_FIRST, *h.first_win),
             (TAB_LAST, *h.last_win),
-            (h.tab_current, *h.current_win),
+            (crate::value::window::TAB_CURRENT, *h.current_win),
         ] {
             *field::<*mut c_void>(tp, offset) = value
         }
@@ -1645,10 +1476,10 @@ export!(reovim_unuse_tabpage,unuse_tabpage,(tp:*mut c_void)->());
 unsafe fn use_tabpage(h: &WindowHost, tp: *mut c_void) {
     unsafe {
         *h.current_tab = tp;
-        *h.topframe = load(tp, h.tab_frame);
-        *h.first_win = load(tp, h.tab_first);
+        *h.topframe = load(tp, crate::value::window::TAB_FRAME);
+        *h.first_win = load(tp, crate::value::window::TAB_FIRST);
         *h.last_win = load(tp, TAB_LAST);
-        *h.current_win = load(tp, h.tab_current)
+        *h.current_win = load(tp, crate::value::window::TAB_CURRENT)
     }
 }
 export!(reovim_use_tabpage,use_tabpage,(tp:*mut c_void)->());
@@ -1661,7 +1492,7 @@ unsafe fn find_tabpage(h: &WindowHost, n: i32) -> *mut c_void {
         let mut i = 1;
         while !tp.is_null() && i != n {
             i += 1;
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         tp
     }
@@ -1673,7 +1504,7 @@ unsafe fn tabpage_index(h: &WindowHost, target: *mut c_void) -> i32 {
         let mut i = 1;
         while !tp.is_null() && tp != target {
             i += 1;
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         i
     }
@@ -1688,19 +1519,19 @@ unsafe fn win_find_tabpage(h: &WindowHost, target: *mut c_void) -> *mut c_void {
                 if wp == target {
                     return tp;
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         ptr::null_mut()
     }
 }
 export!(reovim_win_find_tabpage,win_find_tabpage,(target:*mut c_void)->*mut c_void);
-unsafe fn frame_append(h: &WindowHost, after: *mut c_void, fr: *mut c_void) {
+unsafe fn frame_append(_h: &WindowHost, after: *mut c_void, fr: *mut c_void) {
     unsafe {
-        let next = load::<*mut c_void>(after, h.frame_next);
-        *field::<*mut c_void>(fr, h.frame_next) = next;
-        *field::<*mut c_void>(after, h.frame_next) = fr;
+        let next = load::<*mut c_void>(after, crate::value::window::FRAME_NEXT);
+        *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = next;
+        *field::<*mut c_void>(after, crate::value::window::FRAME_NEXT) = fr;
         if !next.is_null() {
             *field::<*mut c_void>(next, FRAME_PREV) = fr
         }
@@ -1708,28 +1539,34 @@ unsafe fn frame_append(h: &WindowHost, after: *mut c_void, fr: *mut c_void) {
     }
 }
 export!(reovim_frame_append,frame_append,(after:*mut c_void,fr:*mut c_void)->());
-unsafe fn frame_insert(h: &WindowHost, before: *mut c_void, fr: *mut c_void) {
+unsafe fn frame_insert(_h: &WindowHost, before: *mut c_void, fr: *mut c_void) {
     unsafe {
         let prev = load::<*mut c_void>(before, FRAME_PREV);
-        *field::<*mut c_void>(fr, h.frame_next) = before;
+        *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = before;
         *field::<*mut c_void>(fr, FRAME_PREV) = prev;
         *field::<*mut c_void>(before, FRAME_PREV) = fr;
         if !prev.is_null() {
-            *field::<*mut c_void>(prev, h.frame_next) = fr
+            *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = fr
         } else {
-            *field::<*mut c_void>(load(fr, h.frame_parent), h.frame_child) = fr
+            *field::<*mut c_void>(
+                load(fr, crate::value::window::FRAME_PARENT),
+                crate::value::window::FRAME_CHILD,
+            ) = fr
         }
     }
 }
 export!(reovim_frame_insert,frame_insert,(before:*mut c_void,fr:*mut c_void)->());
-unsafe fn frame_remove(h: &WindowHost, fr: *mut c_void) {
+unsafe fn frame_remove(_h: &WindowHost, fr: *mut c_void) {
     unsafe {
         let prev = load::<*mut c_void>(fr, FRAME_PREV);
-        let next = load::<*mut c_void>(fr, h.frame_next);
+        let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
         if !prev.is_null() {
-            *field::<*mut c_void>(prev, h.frame_next) = next
+            *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = next
         } else {
-            *field::<*mut c_void>(load(fr, h.frame_parent), h.frame_child) = next
+            *field::<*mut c_void>(
+                load(fr, crate::value::window::FRAME_PARENT),
+                crate::value::window::FRAME_CHILD,
+            ) = next
         }
         if !next.is_null() {
             *field::<*mut c_void>(next, FRAME_PREV) = prev
@@ -1737,12 +1574,14 @@ unsafe fn frame_remove(h: &WindowHost, fr: *mut c_void) {
     }
 }
 export!(reovim_frame_remove,frame_remove,(fr:*mut c_void)->());
-unsafe fn set_fraction(h: &WindowHost, wp: *mut c_void) {
+unsafe fn set_fraction(_h: &WindowHost, wp: *mut c_void) {
     unsafe {
-        let height = load::<i32>(wp, h.win_view_height);
+        let height = load::<i32>(wp, crate::value::window::WIN_VIEW_HEIGHT);
         if height > 1 {
-            *field::<i32>(wp, WIN_FRACTION) =
-                (load::<i32>(wp, h.win_wrow) * FRACTION_MULT + FRACTION_MULT / 2) / height
+            *field::<i32>(wp, WIN_FRACTION) = (load::<i32>(wp, crate::value::window::WIN_WROW)
+                * FRACTION_MULT
+                + FRACTION_MULT / 2)
+                / height
         }
     }
 }
@@ -1754,8 +1593,8 @@ unsafe fn lastwin_nofloating(h: &WindowHost, tp: *mut c_void) -> *mut c_void {
         } else {
             load(tp, TAB_LAST)
         };
-        while load::<bool>(wp, h.win_floating) {
-            wp = load(wp, h.win_prev)
+        while load::<bool>(wp, crate::value::window::WIN_FLOATING) {
+            wp = load(wp, crate::value::window::WIN_PREV)
         }
         wp
     }
@@ -1772,7 +1611,7 @@ unsafe fn win_get_tabwin(h: &WindowHost, id: i32, tab: *mut i32, win: *mut i32) 
             let mut w = 1;
             while !wp.is_null() {
                 let visible = win_has_winnr(h, wp, tp);
-                if load::<i32>(wp, h.win_handle) == id {
+                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                     if visible {
                         *tab = t;
                         *win = w
@@ -1780,9 +1619,9 @@ unsafe fn win_get_tabwin(h: &WindowHost, id: i32, tab: *mut i32, win: *mut i32) 
                     return;
                 }
                 w += i32::from(visible);
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next);
+            tp = load(tp, crate::value::window::TAB_NEXT);
             t += 1
         }
     }
@@ -1790,7 +1629,7 @@ unsafe fn win_get_tabwin(h: &WindowHost, id: i32, tab: *mut i32, win: *mut i32) 
 export!(reovim_win_get_tabwin,win_get_tabwin,(id:i32,tab:*mut i32,win:*mut i32)->());
 unsafe fn check_can_set_curbuf_forceit(h: &WindowHost, force: i32) -> bool {
     unsafe {
-        if force == 0 && load::<i32>(*h.current_win, h.win_fixbuf) != 0 {
+        if force == 0 && load::<i32>(*h.current_win, crate::value::window::WIN_FIXBUF) != 0 {
             h.error(4, ptr::null());
             false
         } else {
@@ -1807,21 +1646,24 @@ unsafe fn make_snapshot_rec(h: &WindowHost, fr: *mut c_void, out: *mut *mut c_vo
     unsafe {
         let copy = ((*h.values).calloc)(1, FRAME_SIZE);
         *out = copy;
-        *field::<u8>(copy, h.frame_layout) = load(fr, h.frame_layout);
-        *field::<i32>(copy, h.frame_width) = load(fr, h.frame_width);
-        *field::<i32>(copy, h.frame_height) = load(fr, h.frame_height);
-        let next = load::<*mut c_void>(fr, h.frame_next);
+        *field::<u8>(copy, crate::value::window::FRAME_LAYOUT) =
+            load(fr, crate::value::window::FRAME_LAYOUT);
+        *field::<i32>(copy, crate::value::window::FRAME_WIDTH) =
+            load(fr, crate::value::window::FRAME_WIDTH);
+        *field::<i32>(copy, crate::value::window::FRAME_HEIGHT) =
+            load(fr, crate::value::window::FRAME_HEIGHT);
+        let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
         if !next.is_null() {
-            make_snapshot_rec(h, next, field(copy, h.frame_next))
+            make_snapshot_rec(h, next, field(copy, crate::value::window::FRAME_NEXT))
         }
-        let child = load::<*mut c_void>(fr, h.frame_child);
+        let child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         if !child.is_null() {
-            make_snapshot_rec(h, child, field(copy, h.frame_child))
+            make_snapshot_rec(h, child, field(copy, crate::value::window::FRAME_CHILD))
         }
-        if load::<u8>(fr, h.frame_layout) == 0
-            && load::<*mut c_void>(fr, h.frame_win) == *h.current_win
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0
+            && load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == *h.current_win
         {
-            *field::<*mut c_void>(copy, h.frame_win) = *h.current_win
+            *field::<*mut c_void>(copy, crate::value::window::FRAME_WIN) = *h.current_win
         }
     }
 }
@@ -1829,73 +1671,89 @@ export!(reovim_make_snapshot_rec,make_snapshot_rec,(fr:*mut c_void,out:*mut *mut
 unsafe fn clear_snapshot_rec(h: &WindowHost, fr: *mut c_void) {
     unsafe {
         if !fr.is_null() {
-            clear_snapshot_rec(h, load(fr, h.frame_next));
-            clear_snapshot_rec(h, load(fr, h.frame_child));
+            clear_snapshot_rec(h, load(fr, crate::value::window::FRAME_NEXT));
+            clear_snapshot_rec(h, load(fr, crate::value::window::FRAME_CHILD));
             ((*h.values).free)(fr)
         }
     }
 }
 export!(reovim_clear_snapshot_rec,clear_snapshot_rec,(fr:*mut c_void)->());
-unsafe fn get_snapshot_curwin_rec(h: &WindowHost, fr: *mut c_void) -> *mut c_void {
+unsafe fn get_snapshot_curwin_rec(fr: *mut c_void) -> *mut c_void {
     unsafe {
-        for off in [h.frame_next, h.frame_child] {
+        for off in [
+            crate::value::window::FRAME_NEXT,
+            crate::value::window::FRAME_CHILD,
+        ] {
             let child = load::<*mut c_void>(fr, off);
             if !child.is_null() {
-                let wp = get_snapshot_curwin_rec(h, child);
+                let wp = get_snapshot_curwin_rec(child);
                 if !wp.is_null() {
                     return wp;
                 }
             }
         }
-        load(fr, h.frame_win)
+        load(fr, crate::value::window::FRAME_WIN)
     }
 }
-export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec,(fr:*mut c_void)->*mut c_void);
+unsafe fn get_snapshot_curwin_rec_host(_h: &WindowHost, fr: *mut c_void) -> *mut c_void {
+    unsafe { get_snapshot_curwin_rec(fr) }
+}
+export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec_host,(fr:*mut c_void)->*mut c_void);
 unsafe fn get_snapshot_curwin(h: &WindowHost, index: i32) -> *mut c_void {
     unsafe {
         let fr = *field::<*mut c_void>(*h.current_tab, TAB_SNAPSHOT).offset(index as isize);
         if fr.is_null() {
             ptr::null_mut()
         } else {
-            get_snapshot_curwin_rec(h, fr)
+            get_snapshot_curwin_rec(fr)
         }
     }
 }
 export!(reovim_get_snapshot_curwin,get_snapshot_curwin,(index:i32)->*mut c_void);
 unsafe fn check_snapshot_rec(h: &WindowHost, sn: *mut c_void, fr: *mut c_void) -> i32 {
     unsafe {
-        if load::<u8>(sn, h.frame_layout) != load::<u8>(fr, h.frame_layout) {
+        if load::<u8>(sn, crate::value::window::FRAME_LAYOUT)
+            != load::<u8>(fr, crate::value::window::FRAME_LAYOUT)
+        {
             return 0;
         }
-        for off in [h.frame_next, h.frame_child] {
+        for off in [
+            crate::value::window::FRAME_NEXT,
+            crate::value::window::FRAME_CHILD,
+        ] {
             let a = load::<*mut c_void>(sn, off);
             let b = load::<*mut c_void>(fr, off);
             if a.is_null() != b.is_null() || (!a.is_null() && check_snapshot_rec(h, a, b) == 0) {
                 return 0;
             }
         }
-        let wp = load::<*mut c_void>(sn, h.frame_win);
+        let wp = load::<*mut c_void>(sn, crate::value::window::FRAME_WIN);
         i32::from(wp.is_null() || tabpage_win_valid(h, *h.current_tab, wp))
     }
 }
 export!(reovim_check_snapshot_rec,check_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->i32);
-unsafe fn frame_check_dimension(h: &WindowHost, fr: *mut c_void, value: i32, height: bool) -> bool {
+unsafe fn frame_check_dimension(
+    _h: &WindowHost,
+    fr: *mut c_void,
+    value: i32,
+    height: bool,
+) -> bool {
     unsafe {
         let off = if height {
-            h.frame_height
+            crate::value::window::FRAME_HEIGHT
         } else {
-            h.frame_width
+            crate::value::window::FRAME_WIDTH
         };
         if load::<i32>(fr, off) != value {
             return false;
         }
-        if load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 } {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 } {
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
                 if load::<i32>(child, off) != value {
                     return false;
                 }
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         }
         true
@@ -1916,7 +1774,7 @@ unsafe fn frame_minimum<const HEIGHT: bool>(
 ) -> i32 {
     let height = HEIGHT;
     unsafe {
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
             let min = if height { *h.min_height } else { *MIN_WIDTH };
             let wanted = if height {
@@ -1925,11 +1783,11 @@ unsafe fn frame_minimum<const HEIGHT: bool>(
                 *WANTED_WIDTH
             };
             let extra = if height {
-                load::<i32>(wp, h.win_bar_height)
-                    + load::<i32>(wp, h.win_hsep)
-                    + load::<i32>(wp, h.win_status_height)
+                load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
+                    + load::<i32>(wp, crate::value::window::WIN_HSEP)
+                    + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT)
             } else {
-                load::<i32>(wp, h.win_vsep)
+                load::<i32>(wp, crate::value::window::WIN_VSEP)
             };
             let mut value = (if wp == next { wanted } else { min }) as i32 + extra;
             if wp != next && wp == *h.current_win && next.is_null() && min == 0 {
@@ -1937,13 +1795,14 @@ unsafe fn frame_minimum<const HEIGHT: bool>(
             }
             return value;
         }
-        let maximum = load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 };
+        let maximum =
+            load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 };
         let mut value = 0;
-        let mut child = load::<*mut c_void>(fr, h.frame_child);
+        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         while !child.is_null() {
             let n = frame_minimum::<HEIGHT>(h, child, next);
             value = if maximum { value.max(n) } else { value + n };
-            child = load(child, h.frame_next)
+            child = load(child, crate::value::window::FRAME_NEXT)
         }
         value
     }
@@ -1959,10 +1818,10 @@ export!(reovim_frame_minwidth,frame_minwidth,(fr:*mut c_void,next:*mut c_void)->
 unsafe fn win_new_height(h: &WindowHost, wp: *mut c_void, height: i32) {
     unsafe {
         let height = height.max(0);
-        if load::<i32>(wp, h.win_height) == height {
+        if load::<i32>(wp, crate::value::window::WIN_HEIGHT) == height {
             return;
         }
-        *field::<i32>(wp, h.win_height) = height;
+        *field::<i32>(wp, crate::value::window::WIN_HEIGHT) = height;
         *field::<bool>(wp, WIN_POS_CHANGED) = true;
         crate::value::window::frame::reovim_win_set_inner_size(wp, true, h)
     }
@@ -1970,7 +1829,7 @@ unsafe fn win_new_height(h: &WindowHost, wp: *mut c_void, height: i32) {
 export!(reovim_win_new_height,win_new_height,(wp:*mut c_void,height:i32)->());
 unsafe fn win_new_width(h: &WindowHost, wp: *mut c_void, width: i32) {
     unsafe {
-        *field::<i32>(wp, h.win_width) = width.max(0);
+        *field::<i32>(wp, crate::value::window::WIN_WIDTH) = width.max(0);
         *field::<bool>(wp, WIN_POS_CHANGED) = true;
         crate::value::window::frame::reovim_win_set_inner_size(wp, true, h)
     }
@@ -1984,53 +1843,57 @@ unsafe fn frame_new_width(
     fixed: bool,
 ) {
     unsafe {
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             let mut current = fr;
             loop {
-                let parent = load::<*mut c_void>(current, h.frame_parent);
+                let parent = load::<*mut c_void>(current, crate::value::window::FRAME_PARENT);
                 if parent.is_null() {
-                    *field::<i32>(wp, h.win_vsep) = 0;
+                    *field::<i32>(wp, crate::value::window::WIN_VSEP) = 0;
                     break;
                 }
-                if load::<u8>(parent, h.frame_layout) == 1
-                    && !load::<*mut c_void>(current, h.frame_next).is_null()
+                if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 1
+                    && !load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null()
                 {
                     break;
                 }
                 current = parent
             }
-            win_new_width(h, wp, width - load::<i32>(wp, h.win_vsep));
+            win_new_width(
+                h,
+                wp,
+                width - load::<i32>(wp, crate::value::window::WIN_VSEP),
+            );
         } else if layout == 2 {
             loop {
-                let mut child = load::<*mut c_void>(fr, h.frame_child);
+                let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
                 while !child.is_null() {
                     frame_new_width(h, child, width, leftfirst, fixed);
-                    let actual = load::<i32>(child, h.frame_width);
+                    let actual = load::<i32>(child, crate::value::window::FRAME_WIDTH);
                     if actual > width {
                         width = actual;
                         break;
                     }
-                    child = load(child, h.frame_next)
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if child.is_null() {
                     break;
                 }
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
                 while frame_fixed_width(h, child) {
-                    child = load(child, h.frame_next);
+                    child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
                     }
                 }
             }
             if !leftfirst {
-                while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                    child = load(child, h.frame_next)
+                while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
                     while frame_fixed_width(h, child) {
@@ -2038,11 +1901,11 @@ unsafe fn frame_new_width(
                     }
                 }
             }
-            let mut extra = width - load::<i32>(fr, h.frame_width);
+            let mut extra = width - load::<i32>(fr, crate::value::window::FRAME_WIDTH);
             if extra < 0 {
                 while !child.is_null() {
                     let minimum = frame_minwidth(h, child, ptr::null_mut());
-                    let old = load::<i32>(child, h.frame_width);
+                    let old = load::<i32>(child, crate::value::window::FRAME_WIDTH);
                     if old + extra < minimum {
                         extra += old - minimum;
                         frame_new_width(h, child, minimum, leftfirst, fixed)
@@ -2051,7 +1914,14 @@ unsafe fn frame_new_width(
                         break;
                     }
                     loop {
-                        child = load(child, if leftfirst { h.frame_next } else { FRAME_PREV });
+                        child = load(
+                            child,
+                            if leftfirst {
+                                crate::value::window::FRAME_NEXT
+                            } else {
+                                FRAME_PREV
+                            },
+                        );
                         if !fixed || child.is_null() || !frame_fixed_width(h, child) {
                             break;
                         }
@@ -2064,78 +1934,78 @@ unsafe fn frame_new_width(
                 frame_new_width(
                     h,
                     child,
-                    load::<i32>(child, h.frame_width) + extra,
+                    load::<i32>(child, crate::value::window::FRAME_WIDTH) + extra,
                     leftfirst,
                     fixed,
                 )
             }
         }
-        *field::<i32>(fr, h.frame_width) = width;
+        *field::<i32>(fr, crate::value::window::FRAME_WIDTH) = width;
     }
 }
 export!(reovim_frame_new_width,frame_new_width,(fr:*mut c_void,width:i32,leftfirst:bool,fixed:bool)->());
-unsafe fn frame_add_edge(h: &WindowHost, fr: *mut c_void, status: bool) {
+unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
     unsafe {
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             *field::<i32>(
                 wp,
                 if status {
-                    h.win_status_height
+                    crate::value::window::WIN_STATUS_HEIGHT
                 } else {
-                    h.win_hsep
+                    crate::value::window::WIN_HSEP
                 },
             ) = 1
         } else if layout == 1 {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
-                frame_add_edge(h, child, status);
-                child = load(child, h.frame_next)
+                frame_add_edge(child, status);
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
-            while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                child = load(child, h.frame_next)
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
+            while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
-            frame_add_edge(h, child, status)
+            frame_add_edge(child, status)
         }
     }
 }
-unsafe fn frame_add_statusline(h: &WindowHost, fr: *mut c_void) {
-    unsafe { frame_add_edge(h, fr, true) }
+unsafe fn frame_add_statusline(_h: &WindowHost, fr: *mut c_void) {
+    unsafe { frame_add_edge(fr, true) }
 }
 export!(reovim_frame_add_statusline,frame_add_statusline,(fr:*mut c_void)->());
-unsafe fn frame_add_hsep(h: &WindowHost, fr: *mut c_void) {
-    unsafe { frame_add_edge(h, fr, false) }
+unsafe fn frame_add_hsep(_h: &WindowHost, fr: *mut c_void) {
+    unsafe { frame_add_edge(fr, false) }
 }
 export!(reovim_frame_add_hsep,frame_add_hsep,(fr:*mut c_void)->());
 unsafe fn frame_set_vsep(h: &WindowHost, fr: *mut c_void, add: bool) {
     unsafe {
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
-            let width = load::<i32>(wp, h.win_width);
-            let separator = load::<i32>(wp, h.win_vsep);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
+            let width = load::<i32>(wp, crate::value::window::WIN_WIDTH);
+            let separator = load::<i32>(wp, crate::value::window::WIN_VSEP);
             if add && separator == 0 {
                 if width > 0 {
                     win_new_width(h, wp, width - 1)
                 }
-                *field::<i32>(wp, h.win_vsep) = 1
+                *field::<i32>(wp, crate::value::window::WIN_VSEP) = 1
             } else if !add && separator == 1 {
                 win_new_width(h, wp, width + 1);
-                *field::<i32>(wp, h.win_vsep) = 0
+                *field::<i32>(wp, crate::value::window::WIN_VSEP) = 0
             }
         } else if layout == 2 {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
                 frame_set_vsep(h, child, add);
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
-            while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                child = load(child, h.frame_next)
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
+            while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
             frame_set_vsep(h, child, add)
         }
@@ -2168,7 +2038,9 @@ unsafe fn tabline_height(h: &WindowHost) -> i32 {
         }
         match *SHOW_TABLINE {
             0 => 0,
-            1 => i32::from(!load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()),
+            1 => i32::from(
+                !load::<*mut c_void>(*h.first_tab, crate::value::window::TAB_NEXT).is_null(),
+            ),
             _ => 1,
         }
     }
@@ -2200,10 +2072,11 @@ unsafe fn frame_new_height(
     set_ch: bool,
 ) {
     unsafe {
-        if load::<*mut c_void>(fr, h.frame_parent).is_null() && set_ch {
+        if load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT).is_null() && set_ch {
             let min = retired::reovim_window_min_ch();
             let new = (*min).max(
-                *h.command_height + i64::from(load::<i32>(fr, h.frame_height)) - i64::from(height),
+                *h.command_height + i64::from(load::<i32>(fr, crate::value::window::FRAME_HEIGHT))
+                    - i64::from(height),
             );
             if new != *h.command_height {
                 let saved = *min;
@@ -2215,45 +2088,47 @@ unsafe fn frame_new_height(
                 - i64::from(tabline_height(h) + global_stl_height(h));
             height = available.min(i64::from(height)) as i32;
         }
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
             if is_bottom_win(h, wp) {
-                *field::<i32>(wp, h.win_hsep) = 0
+                *field::<i32>(wp, crate::value::window::WIN_HSEP) = 0
             }
             win_new_height(
                 h,
                 wp,
-                height - load::<i32>(wp, h.win_hsep) - load::<i32>(wp, h.win_status_height),
+                height
+                    - load::<i32>(wp, crate::value::window::WIN_HSEP)
+                    - load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT),
             );
-        } else if load::<u8>(fr, h.frame_layout) == 1 {
+        } else if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 1 {
             loop {
-                let mut child = load::<*mut c_void>(fr, h.frame_child);
+                let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
                 while !child.is_null() {
                     frame_new_height(h, child, height, topfirst, fixed, set_ch);
-                    let actual = load::<i32>(child, h.frame_height);
+                    let actual = load::<i32>(child, crate::value::window::FRAME_HEIGHT);
                     if actual > height {
                         height = actual;
                         break;
                     }
-                    child = load(child, h.frame_next)
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if child.is_null() {
                     break;
                 }
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
                 while frame_fixed_height(h, child) {
-                    child = load(child, h.frame_next);
+                    child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
                     }
                 }
             }
             if !topfirst {
-                while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                    child = load(child, h.frame_next)
+                while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
                     while frame_fixed_height(h, child) {
@@ -2261,11 +2136,11 @@ unsafe fn frame_new_height(
                     }
                 }
             }
-            let mut extra = height - load::<i32>(fr, h.frame_height);
+            let mut extra = height - load::<i32>(fr, crate::value::window::FRAME_HEIGHT);
             if extra < 0 {
                 while !child.is_null() {
                     let minimum = frame_minheight(h, child, ptr::null_mut());
-                    let old = load::<i32>(child, h.frame_height);
+                    let old = load::<i32>(child, crate::value::window::FRAME_HEIGHT);
                     if old + extra < minimum {
                         extra += old - minimum;
                         frame_new_height(h, child, minimum, topfirst, fixed, set_ch)
@@ -2274,7 +2149,14 @@ unsafe fn frame_new_height(
                         break;
                     }
                     loop {
-                        child = load(child, if topfirst { h.frame_next } else { FRAME_PREV });
+                        child = load(
+                            child,
+                            if topfirst {
+                                crate::value::window::FRAME_NEXT
+                            } else {
+                                FRAME_PREV
+                            },
+                        );
                         if !fixed || child.is_null() || !frame_fixed_height(h, child) {
                             break;
                         }
@@ -2287,14 +2169,14 @@ unsafe fn frame_new_height(
                 frame_new_height(
                     h,
                     child,
-                    load::<i32>(child, h.frame_height) + extra,
+                    load::<i32>(child, crate::value::window::FRAME_HEIGHT) + extra,
                     topfirst,
                     fixed,
                     set_ch,
                 )
             }
         }
-        *field::<i32>(fr, h.frame_height) = height;
+        *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) = height;
     }
 }
 export!(reovim_frame_new_height,frame_new_height,(fr:*mut c_void,height:i32,topfirst:bool,fixed:bool,set_ch:bool)->());
@@ -2303,48 +2185,51 @@ unsafe fn frame_add_height(h: &WindowHost, mut fr: *mut c_void, n: i32) {
         frame_new_height(
             h,
             fr,
-            load::<i32>(fr, h.frame_height) + n,
+            load::<i32>(fr, crate::value::window::FRAME_HEIGHT) + n,
             false,
             false,
             false,
         );
         loop {
-            fr = load(fr, h.frame_parent);
+            fr = load(fr, crate::value::window::FRAME_PARENT);
             if fr.is_null() {
                 break;
             }
-            *field::<i32>(fr, h.frame_height) += n
+            *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) += n
         }
     }
 }
 export!(reovim_frame_add_height,frame_add_height,(fr:*mut c_void,n:i32)->());
 unsafe fn frame_comp_pos(h: &WindowHost, fr: *mut c_void, row: *mut i32, col: *mut i32) {
     unsafe {
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
-            if load::<i32>(wp, h.win_row) != *row || load::<i32>(wp, h.win_col) != *col {
-                *field::<i32>(wp, h.win_row) = *row;
-                *field::<i32>(wp, h.win_col) = *col;
+            if load::<i32>(wp, crate::value::window::WIN_ROW) != *row
+                || load::<i32>(wp, crate::value::window::WIN_COL) != *col
+            {
+                *field::<i32>(wp, crate::value::window::WIN_ROW) = *row;
+                *field::<i32>(wp, crate::value::window::WIN_COL) = *col;
                 h.redraw(wp);
-                *field::<bool>(wp, h.win_redr_status) = true;
+                *field::<bool>(wp, crate::value::window::WIN_REDR_STATUS) = true;
                 *field::<bool>(wp, WIN_POS_CHANGED) = true
             }
-            let height = load::<i32>(wp, h.win_height)
-                + load::<i32>(wp, h.win_hsep)
-                + load::<i32>(wp, h.win_status_height);
-            *row += height.min(load(fr, h.frame_height));
-            *col += load::<i32>(wp, h.win_width) + load::<i32>(wp, h.win_vsep)
+            let height = load::<i32>(wp, crate::value::window::WIN_HEIGHT)
+                + load::<i32>(wp, crate::value::window::WIN_HSEP)
+                + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT);
+            *row += height.min(load(fr, crate::value::window::FRAME_HEIGHT));
+            *col += load::<i32>(wp, crate::value::window::WIN_WIDTH)
+                + load::<i32>(wp, crate::value::window::WIN_VSEP)
         } else {
             let (startrow, startcol) = (*row, *col);
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
-                if load::<u8>(fr, h.frame_layout) == 1 {
+                if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 1 {
                     *row = startrow
                 } else {
                     *col = startcol
                 }
                 frame_comp_pos(h, child, row, col);
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         }
     }
@@ -2356,11 +2241,11 @@ unsafe fn win_comp_pos(h: &WindowHost) -> i32 {
         let mut col = 0;
         frame_comp_pos(h, *h.topframe, &mut row, &mut col);
         let mut wp = *h.last_win;
-        while !wp.is_null() && load::<bool>(wp, h.win_floating) {
+        while !wp.is_null() && load::<bool>(wp, crate::value::window::WIN_FLOATING) {
             if load::<i32>(wp, WIN_RELATIVE) == RELATIVE_WINDOW {
                 *field::<bool>(wp, WIN_POS_CHANGED) = true
             }
-            wp = load(wp, h.win_prev)
+            wp = load(wp, crate::value::window::WIN_PREV)
         }
         row + global_stl_height(h)
     }
@@ -2374,7 +2259,11 @@ pub(crate) unsafe fn min_rows_for_all_tabpages(h: &WindowHost) -> i32 {
         let mut total = 0;
         let mut tp = *h.first_tab;
         while !tp.is_null() {
-            let mut n = frame_minheight(h, load(tp, h.tab_frame), ptr::null_mut());
+            let mut n = frame_minheight(
+                h,
+                load(tp, crate::value::window::TAB_FRAME),
+                ptr::null_mut(),
+            );
             let ch = if tp == *h.current_tab {
                 *h.command_height
             } else {
@@ -2384,7 +2273,7 @@ pub(crate) unsafe fn min_rows_for_all_tabpages(h: &WindowHost) -> i32 {
                 n += 1
             }
             total = total.max(n);
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         total + tabline_height(h) + global_stl_height(h)
     }
@@ -2393,16 +2282,19 @@ export!(reovim_min_rows_for_all_tabpages,min_rows_for_all_tabpages,()->i32);
 unsafe fn restore_snapshot_rec(h: &WindowHost, sn: *mut c_void, fr: *mut c_void) -> *mut c_void {
     unsafe {
         let mut wp = ptr::null_mut();
-        let height = load::<i32>(sn, h.frame_height);
-        let width = load::<i32>(sn, h.frame_width);
-        *field::<i32>(fr, h.frame_height) = height;
-        *field::<i32>(fr, h.frame_width) = width;
-        if load::<u8>(fr, h.frame_layout) == 0 {
+        let height = load::<i32>(sn, crate::value::window::FRAME_HEIGHT);
+        let width = load::<i32>(sn, crate::value::window::FRAME_WIDTH);
+        *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) = height;
+        *field::<i32>(fr, crate::value::window::FRAME_WIDTH) = width;
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
             frame_new_height(h, fr, height, false, false, false);
             frame_new_width(h, fr, width, false, false);
-            wp = load(sn, h.frame_win)
+            wp = load(sn, crate::value::window::FRAME_WIN)
         }
-        for off in [h.frame_next, h.frame_child] {
+        for off in [
+            crate::value::window::FRAME_NEXT,
+            crate::value::window::FRAME_CHILD,
+        ] {
             let child = load::<*mut c_void>(sn, off);
             if !child.is_null() {
                 let found = restore_snapshot_rec(h, child, load(fr, off));
@@ -2420,8 +2312,10 @@ unsafe fn restore_snapshot(h: &WindowHost, index: i32, close: i32) {
         let sn = *field::<*mut c_void>(*h.current_tab, TAB_SNAPSHOT).offset(index as isize);
         let fr = *h.topframe;
         if !sn.is_null()
-            && load::<i32>(sn, h.frame_width) == load::<i32>(fr, h.frame_width)
-            && load::<i32>(sn, h.frame_height) == load::<i32>(fr, h.frame_height)
+            && load::<i32>(sn, crate::value::window::FRAME_WIDTH)
+                == load::<i32>(fr, crate::value::window::FRAME_WIDTH)
+            && load::<i32>(sn, crate::value::window::FRAME_HEIGHT)
+                == load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
             && check_snapshot_rec(h, sn, fr) == 1
         {
             let wp = restore_snapshot_rec(h, sn, fr);

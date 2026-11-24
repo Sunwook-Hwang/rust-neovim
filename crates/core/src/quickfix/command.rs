@@ -353,7 +353,7 @@ unsafe fn bottom(e: *mut Exarg) {
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
             let wh = retired::window_host();
-            let b = *field::<*mut c_void>(w, wh.win_buffer);
+            let b = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
             let n =
                 (*field::<crate::storage::memline::Lines>(b, retired::memline_host().lines_offset))
                     .count;

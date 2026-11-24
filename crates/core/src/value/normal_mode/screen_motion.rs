@@ -25,12 +25,11 @@ pub(super) unsafe fn nv_screengo(
 ) -> bool {
     unsafe {
         let v = viewport(h);
-        let windows = &*v.windows;
         let w = *h.current_win;
         let pos = cursor(h);
         let want = field::<i32>(w, h.win_curswant);
         let virt = field::<i32>(w, (*v.cursor).win_virtcol);
-        let width = load::<i32>(w, windows.win_view_width);
+        let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w, v);
         let cont = first + vp::reovim_win_col_off2(w, v);
         let cont = if cont == 0 { 1 } else { cont };
@@ -95,7 +94,7 @@ pub(super) unsafe fn nv_screengo(
                 *want
             },
         );
-        if (*pos).col > 0 && load::<i32>(w, windows.win_wrap) != 0 {
+        if (*pos).col > 0 && load::<i32>(w, crate::value::window::WIN_WRAP) != 0 {
             vp::reovim_validate_virtcol(w, v);
             let mut col = *virt;
             if col > first {
@@ -137,13 +136,12 @@ export!(reovim_nv_screengo,nv_screengo,(oa:*mut OperatorArguments,dir:i32,dist:i
 pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
-        let windows = &*v.windows;
         let w = *h.current_win;
         let oa = (*cap).operator;
         (*oa).motion = 0;
         (*oa).inclusive = false;
-        let width = load::<i32>(w, windows.win_view_width);
-        let wrap = load::<i32>(w, windows.win_wrap) != 0;
+        let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
+        let wrap = load::<i32>(w, crate::value::window::WIN_WRAP) != 0;
         let first = width - vp::reovim_win_col_off(w, v);
         let mut col;
         if wrap && width != 0 {
@@ -155,15 +153,15 @@ pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
             } else {
                 0
             };
-            let skip = load::<i32>(w, windows.win_skipcol);
-            if skip > 0 && (*cursor(h)).line == load::<i32>(w, windows.win_topline) {
+            let skip = load::<i32>(w, crate::value::window::WIN_SKIPCOL);
+            if skip > 0 && (*cursor(h)).line == load::<i32>(w, crate::value::window::WIN_TOPLINE) {
                 let overlap = vp::reovim_sms_marker_overlap(w, width - cont, v);
                 if overlap > 0 && col == skip {
                     col += overlap;
                 }
             }
         } else {
-            col = load(w, windows.win_leftcol);
+            col = load(w, crate::value::window::WIN_LEFTCOL);
         }
         if (*cap).next == i32::from(b'm') {
             col += (first
@@ -200,16 +198,15 @@ export!(reovim_nv_g_home_m_cmd,nv_g_home_m_cmd,(cap:*mut Command)->());
 pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
-        let windows = &*v.windows;
         let w = *h.current_win;
         let oa = (*cap).operator;
         (*oa).motion = 0;
         (*oa).inclusive = true;
-        let width = load::<i32>(w, windows.win_view_width);
+        let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w, v);
         let pos = cursor(h);
         let count = (*cap).count_one;
-        if load::<i32>(w, windows.win_wrap) != 0 && width != 0 {
+        if load::<i32>(w, crate::value::window::WIN_WRAP) != 0 && width != 0 {
             *field::<i32>(w, h.win_curswant) = MAXCOL;
             if count == 1 {
                 let cont = first + vp::reovim_win_col_off2(w, v);
@@ -231,7 +228,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
             if count > 1 {
                 (h.cursor_down)(count - 1, false);
             }
-            let end = load::<i32>(w, windows.win_leftcol) + first;
+            let end = load::<i32>(w, crate::value::window::WIN_LEFTCOL) + first;
             crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
             if (*pos).col > 0
                 && crate::value::normal_mode::retired::utf_ptr2cells(
@@ -240,7 +237,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
             {
                 let mut col = 0;
                 plines::reovim_getvvcol(w, pos, ptr::null_mut(), ptr::null_mut(), &mut col, v.text);
-                if col >= load::<i32>(w, windows.win_leftcol) + first {
+                if col >= load::<i32>(w, crate::value::window::WIN_LEFTCOL) + first {
                     (*pos).col -= 1;
                 }
             }
@@ -261,14 +258,13 @@ export!(reovim_nv_g_dollar_cmd,nv_g_dollar_cmd,(cap:*mut Command)->());
 unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
-        let windows = &*v.windows;
         let w = *h.current_win;
         let oa = (*cap).operator;
         (*oa).motion = 1;
         crate::value::normal_mode::retired::setpcmark();
         let pos = cursor(h);
-        let top = || load::<i32>(w, windows.win_topline);
-        let bottom = || load::<i32>(w, windows.win_botline);
+        let top = || load::<i32>(w, crate::value::window::WIN_TOPLINE);
+        let bottom = || load::<i32>(w, crate::value::window::WIN_BOTLINE);
         let concealed =
             || crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*v.screen).lifecycle);
         let hidden =
@@ -303,8 +299,8 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
         } else {
             let mut n = count;
             if (*cap).character == i32::from(b'M') {
-                let height = load::<i32>(w, windows.win_view_height);
-                let mut used = load::<i32>(w, windows.win_topfill)
+                let height = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
+                let mut used = load::<i32>(w, crate::value::window::WIN_TOPFILL)
                     - plines::reovim_win_get_fill(w, top(), v.text);
                 vp::reovim_validate_botline_win(w, v);
                 let half = (height - load::<i32>(w, v.win_empty_rows) + 1) / 2;

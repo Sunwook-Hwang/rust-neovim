@@ -289,10 +289,10 @@ impl RegisterHost {
     #[inline]
     pub(crate) unsafe fn cursor_line(&self) -> *mut u8 {
         unsafe {
-            let m = (*self.input).messages;
             let win = (*self.current_window).cast::<u8>();
-            let w = &*(*(*m).screen).windows;
-            let buffer = *win.add(w.win_buffer).cast::<*mut c_void>();
+            let buffer = *win
+                .add(crate::value::window::WIN_BUFFER)
+                .cast::<*mut c_void>();
             let position = win
                 .add((*self.buffers).window_cursor)
                 .cast::<crate::value::mbyte::Position>();

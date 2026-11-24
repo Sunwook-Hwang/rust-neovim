@@ -170,7 +170,7 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
     unsafe {
         let h = retired::refresh_host();
         *h.waiting = false;
-        if exiting {
+        if *EXITING {
             return;
         }
         block_autocmds();
@@ -266,7 +266,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
     unsafe {
         let h = retired::refresh_host();
         let term = current();
-        let n: i32 = read(curbuf, h.buf_lines);
+        let n: i32 = read(*CURBUF, h.buf_lines);
         write(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
             h.cursor,
@@ -288,14 +288,14 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
                 top,
             );
         }
-        if reovim_terminal_suspended(term) && State & 0x80 != 0 {
+        if reovim_terminal_suspended(term) && *STATE & 0x80 != 0 {
             write(
                 *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
                 h.cursor,
                 [n, 0, 0],
             );
         } else {
-            let off = if State & 0x80 != 0 {
+            let off = if *STATE & 0x80 != 0 {
                 0
             } else if read::<i32>(
                 *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),

@@ -105,7 +105,6 @@ impl<'a> Stream<'a> {
             let read = read_host();
             let messages = &*read.messages();
             let w = read.windows();
-            let o = &*messages.options;
             let current = *w.current_buf;
             // All fields here are C integer, boolean, byte or pointer storage.
             let mut state: Output = core::mem::zeroed();
@@ -130,13 +129,13 @@ impl<'a> Stream<'a> {
                     messages.mbyte,
                 );
                 state.owned = true;
-            } else if *field::<i32>(current, w.buffer_binary) != 0 {
+            } else if *field::<i32>(current, crate::value::window::BUFFER_BINARY) != 0 {
                 state.encoding = c"".as_ptr().cast_mut().cast();
-            } else if *field::<bool>(current, w.buffer_help) {
+            } else if *field::<bool>(current, crate::value::window::BUFFER_HELP) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
             } else if *p_fencs() == 0 {
-                state.encoding = *field::<*mut u8>(current, o.buffer_encoding);
+                state.encoding = *field::<*mut u8>(current, crate::options::BUFFER_ENCODING);
             } else {
                 next = p_fencs();
                 state.encoding = reovim_fileio_next_encoding(
@@ -186,8 +185,8 @@ impl<'a> Stream<'a> {
                 }
                 self.rewind = false;
                 if i.set_options {
-                    *field::<i32>(*w.current_buf, w.buffer_bom) = 0;
-                    *field::<i32>(*w.current_buf, w.buffer_start_bom) = 0;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_BOM) = 0;
+                    *field::<i32>(*w.current_buf, crate::value::window::BUFFER_START_BOM) = 0;
                 }
                 self.block.conv_error = 0;
             }
@@ -200,7 +199,7 @@ impl<'a> Stream<'a> {
                     dos: 0,
                     mac: 0,
                 };
-            } else if *field::<i32>(*w.current_buf, w.buffer_binary) != 0 {
+            } else if *field::<i32>(*w.current_buf, crate::value::window::BUFFER_BINARY) != 0 {
                 s.format = read_lines::UNIX;
             } else if **o.fileformats == 0 {
                 s.format = reovim_get_fileformat(*w.current_buf, o);
@@ -306,7 +305,7 @@ impl<'a> Stream<'a> {
                 self.buffer_col = 0;
                 self.buffer_line += 1;
                 if self.buffer_line > self.input.from {
-                    if *field::<i32>(*w.current_buf, w.buffer_eol) == 0 {
+                    if *field::<i32>(*w.current_buf, crate::value::window::BUFFER_EOL) == 0 {
                         total -= 1;
                     }
                     break;
@@ -394,8 +393,9 @@ impl<'a> Stream<'a> {
                     self.state.error = true;
                 } else if size == 0 && b.carry_len > 0 {
                     let converting = self.fio != 0 || self.state.iconv != NO_ICONV;
-                    let line =
-                        *field::<i32>(*w.current_buf, w.buf_lines) - self.input.lines_before + 1;
+                    let line = *field::<i32>(*w.current_buf, crate::value::window::BUF_LINES)
+                        - self.input.lines_before
+                        + 1;
                     if converting {
                         if can_retry {
                             return Action::Retry;
@@ -430,12 +430,14 @@ impl<'a> Stream<'a> {
             let s = &mut self.state;
             if s.bytes == 0
                 && (self.fio == UCS_BOM
-                    || (*field::<i32>(*w.current_buf, w.buffer_bom) == 0
+                    || (*field::<i32>(*w.current_buf, crate::value::window::BUFFER_BOM) == 0
                         && s.temp.is_null()
                         && matches!(*s.encoding, b'u' | 0)))
             {
                 let mut len = 0;
-                let name = if b.size < 2 || *field::<i32>(*w.current_buf, w.buffer_binary) != 0 {
+                let name = if b.size < 2
+                    || *field::<i32>(*w.current_buf, crate::value::window::BUFFER_BINARY) != 0
+                {
                     ptr::null_mut()
                 } else {
                     reovim_fileio_bom(
@@ -454,8 +456,8 @@ impl<'a> Stream<'a> {
                     b.size -= len as isize;
                     ptr::copy(b.cursor.add(len as usize), b.cursor, b.size as usize);
                     if self.input.set_options {
-                        *field::<i32>(*w.current_buf, w.buffer_bom) = 1;
-                        *field::<i32>(*w.current_buf, w.buffer_start_bom) = 1;
+                        *field::<i32>(*w.current_buf, crate::value::window::BUFFER_BOM) = 1;
+                        *field::<i32>(*w.current_buf, crate::value::window::BUFFER_START_BOM) = 1;
                     }
                 }
                 if self.fio == UCS_BOM {
@@ -516,7 +518,8 @@ impl<'a> Stream<'a> {
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
                         && !(*field::<*mut u8>(*w.current_buf, w.buffer_full_name)).is_null()
-                        && *field::<i32>(*w.current_buf, w.buffer_undofile) != 0
+                        && *field::<i32>(*w.current_buf, crate::value::window::BUFFER_UNDOFILE)
+                            != 0
                         && !self.input.filter()
                         && !self.input.fifo()
                         && !self.input.stdin()

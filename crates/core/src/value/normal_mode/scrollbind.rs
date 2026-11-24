@@ -24,8 +24,12 @@ unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
     unsafe {
         let windows = &*(*(*h.messages).screen).windows;
         let viewport = &*(*windows.mouse).viewport;
-        plines::reovim_plines_m_win_fill(win, 1, load(win, windows.win_topline), viewport.text)
-            - load::<i32>(win, windows.win_topfill)
+        plines::reovim_plines_m_win_fill(
+            win,
+            1,
+            load(win, crate::value::window::WIN_TOPLINE),
+            viewport.text,
+        ) - load::<i32>(win, crate::value::window::WIN_TOPFILL)
     }
 }
 export!(reovim_get_vtopline,get_vtopline,(win:*mut c_void) -> i32);
@@ -35,11 +39,11 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
         let screen = &*(*h.messages).screen;
         let windows = &*screen.windows;
         let view = &*(*windows.mouse).viewport;
-        let bind_pos = (*view.options).window_scrollbind_pos;
+        let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
         let original = *h.current_win;
         let original_buf = *h.current_buf;
-        let left = load(original, windows.win_leftcol);
-        let diff = load::<i32>(original, windows.win_diff) != 0;
+        let left = load(original, crate::value::window::WIN_LEFTCOL);
+        let diff = load::<i32>(original, crate::value::window::WIN_DIFF) != 0;
         let opts = CStr::from_ptr(*h.scroll_options).to_bytes();
         let sync_v = diff || (vertical != 0 && opts.contains(&b'v'));
         let sync_h = (vertical != 0 || horizontal != 0) && opts.contains(&b'h');
@@ -49,19 +53,19 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
         let mut win = *windows.first_win;
         while !win.is_null() {
             *h.current_win = win;
-            *h.current_buf = load(win, windows.win_buffer);
-            if win != original && load::<i32>(win, windows.win_scrollbind) != 0 {
+            *h.current_buf = load(win, crate::value::window::WIN_BUFFER);
+            if win != original && load::<i32>(win, crate::value::window::WIN_SCROLLBIND) != 0 {
                 if sync_v {
-                    if diff && load::<i32>(win, windows.win_diff) != 0 {
+                    if diff && load::<i32>(win, crate::value::window::WIN_DIFF) != 0 {
                         crate::value::normal_mode::retired::diff_set_topline(original, win);
                     } else {
                         *field::<i32>(win, bind_pos) += vertical;
                         let current = get_vtopline(h, win);
                         let max = current
-                            + load::<i32>(win, windows.win_topfill)
+                            + load::<i32>(win, crate::value::window::WIN_TOPFILL)
                             + plines::reovim_plines_m_win_fill(
                                 win,
-                                load::<i32>(win, windows.win_topline) + 1,
+                                load::<i32>(win, crate::value::window::WIN_TOPLINE) + 1,
                                 line_count(h),
                                 view.text,
                             );
@@ -89,7 +93,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                     );
                 }
             }
-            win = load(win, windows.win_next);
+            win = load(win, crate::value::window::WIN_NEXT);
         }
         *h.visual_select = select;
         *h.visual_active = active;
@@ -101,18 +105,17 @@ export!(reovim_check_scrollbind,check_scrollbind,(vertical:i32,horizontal:i32) -
 
 pub(super) unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
     unsafe {
-        let windows = &*(*(*h.messages).screen).windows;
-        let bind_pos = (*(*h.messages).options).window_scrollbind_pos;
+        let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
         let win = *h.current_win;
         let top = get_vtopline(h, win);
-        if check && load::<i32>(win, windows.win_scrollbind) != 0 {
+        if check && load::<i32>(win, crate::value::window::WIN_SCROLLBIND) != 0 {
             let previous = PREVIOUS;
             if *h.did_syncbind {
                 *h.did_syncbind = false;
             } else if win == previous.window {
-                let left = load::<i32>(win, windows.win_leftcol);
-                if (load::<*mut c_void>(win, windows.win_buffer) == previous.buffer
-                    || load::<i32>(win, windows.win_diff) != 0)
+                let left = load::<i32>(win, crate::value::window::WIN_LEFTCOL);
+                if (load::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == previous.buffer
+                    || load::<i32>(win, crate::value::window::WIN_DIFF) != 0)
                     && (top != previous.top || left != previous.left)
                 {
                     check_scrollbind(h, top - previous.top, left - previous.left);
@@ -125,9 +128,9 @@ pub(super) unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
         let win = *h.current_win;
         PREVIOUS = PreviousView {
             window: win,
-            buffer: load(win, windows.win_buffer),
+            buffer: load(win, crate::value::window::WIN_BUFFER),
             top,
-            left: load(win, windows.win_leftcol),
+            left: load(win, crate::value::window::WIN_LEFTCOL),
         };
     }
 }

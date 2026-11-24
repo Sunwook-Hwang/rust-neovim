@@ -1056,7 +1056,6 @@ unsafe fn execute(
         let lookup = &*range.lookup;
         let r = &reovim_registry_host;
         let masks = &(*r.attributes).masks;
-        let windows = &*crate::api::vim::reovim_api_vim_host.windows;
         let alloc = helper().allocation;
         let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
         'command: {
@@ -1082,7 +1081,7 @@ unsafe fn execute(
             if !found.is_null()
                 && ea.cmdidx == r.command_size
                 && (*ea.cmd).is_ascii_uppercase()
-                && (windows.has_event)(29i32)
+                && crate::value::window::eval_retired::reovim_window_has_event(29i32)
             {
                 let text = helpers::arena_string(helper(), a, cmd.cmd).data;
                 let did = apply_autocmds_cast(29i32, text, text, true, ptr::null_mut());

@@ -31,7 +31,7 @@ unsafe impl Sync for InputBuiltinHost {}
 
 pub static reovim_evaluator_input_host: InputBuiltinHost = InputBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
-    options: &raw const reovim_option_host,
+    options: (&raw const reovim_option_host).cast(),
     buffer: &raw const reovim_input_buffer_host,
     saved: &raw mut ga_userinput,
     secret: &raw mut inputsecret_flag,

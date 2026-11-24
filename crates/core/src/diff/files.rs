@@ -76,7 +76,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
             return 0;
         }
         if end < 0 {
-            end = load(buf, w.buf_lines);
+            end = load(buf, crate::value::window::BUF_LINES);
         }
         let flags = field::<i32>(buf, h.mem_flags);
         let format = field::<*mut u8>(buf, h.format);

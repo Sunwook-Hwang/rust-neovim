@@ -84,7 +84,7 @@ pub(super) unsafe fn kernel_paint(
         out.saved_column_attribute = -1;
         if !in_visual && search == 0 && area == 0 && line.filler_todo <= 0 {
             let cursor = *field::<Position>(w, windows.win_cursor);
-            let highlight = if *field::<i32>(w, windows.win_cursorcolumn) != 0
+            let highlight = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
                 && column == *field::<i32>(w, (*cursor_host()).win_virtcol)
                 && line.line != cursor.line
             {
@@ -265,7 +265,6 @@ pub(super) unsafe fn kernel_prefix(
     out: &mut Prefix,
 ) {
     unsafe {
-        let windows = &*windows_host();
         let grid = &*grid_host();
         let cursor_column = *field::<i32>(w, (*cursor_host()).win_virtcol);
         if !out.cursor_done
@@ -278,10 +277,10 @@ pub(super) unsafe fn kernel_prefix(
             if line.virtual_column + line.skip_cells < cursor_column {
                 column += cursor_column - line.virtual_column - line.skip_cells;
             }
-            *field::<i32>(w, windows.win_wcol) = column;
-            *field::<i32>(w, windows.win_wrow) = line.row;
+            *field::<i32>(w, crate::value::window::WIN_WCOL) = column;
+            *field::<i32>(w, crate::value::window::WIN_WROW) = line.row;
             out.cursor_done = true;
-            *field::<i32>(w, windows.win_valid) |= CURSOR_VALID;
+            *field::<i32>(w, crate::value::window::WIN_VALID) |= CURSOR_VALID;
         }
         if line.attribute_count > 0 && !out.search_from_match {
             line.character_attribute = combine(line.character_attribute, line.extra_attribute);
@@ -296,13 +295,13 @@ pub(super) unsafe fn kernel_prefix(
                 }
             }
         }
-        let scrolled = if *field::<i32>(w, windows.win_wrap) != 0 {
-            *field::<i32>(w, windows.win_skipcol) > 0 && line.row == 0
+        let scrolled = if *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 {
+            *field::<i32>(w, crate::value::window::WIN_SKIPCOL) > 0 && line.row == 0
         } else {
-            *field::<i32>(w, windows.win_leftcol) > 0
+            *field::<i32>(w, crate::value::window::WIN_LEFTCOL) > 0
         };
         if out.precedes != 0
-            && *field::<i32>(w, windows.win_list) != 0
+            && *field::<i32>(w, crate::value::window::WIN_LIST) != 0
             && scrolled
             && line.filler_todo <= 0
             && line.skip_cells <= 0

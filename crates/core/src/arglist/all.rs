@@ -50,7 +50,7 @@ struct State {
 
 unsafe fn starting_window(w: &WindowHost) -> *mut c_void {
     unsafe {
-        if load::<bool>(*w.last_win, w.win_floating) {
+        if load::<bool>(*w.last_win, crate::value::window::WIN_FLOATING) {
             *w.last_win
         } else {
             *w.first_win
@@ -60,16 +60,16 @@ unsafe fn starting_window(w: &WindowHost) -> *mut c_void {
 
 unsafe fn next_window(win: *mut c_void, w: &WindowHost) -> *mut c_void {
     unsafe {
-        if load::<bool>(win, w.win_floating) {
-            let prev = load(win, w.win_prev);
-            if load::<bool>(prev, w.win_floating) {
+        if load::<bool>(win, crate::value::window::WIN_FLOATING) {
+            let prev = load(win, crate::value::window::WIN_PREV);
+            if load::<bool>(prev, crate::value::window::WIN_FLOATING) {
                 prev
             } else {
                 *w.first_win
             }
         } else {
-            let next = load::<*mut c_void>(win, w.win_next);
-            if next.is_null() || load::<bool>(next, w.win_floating) {
+            let next = load::<*mut c_void>(win, crate::value::window::WIN_NEXT);
+            if next.is_null() || load::<bool>(next, crate::value::window::WIN_FLOATING) {
                 ptr::null_mut()
             } else {
                 next
@@ -91,9 +91,9 @@ unsafe fn mark_window(
         let name = load::<*mut u8>(b, w.buffer_full_name);
         if name.is_null()
             || (!s.keep_tabs
-                && (load::<i32>(b, w.buf_windows) > 1
-                    || load::<i32>(win, w.win_width) != *w.columns
-                    || (load::<bool>(win, w.win_floating)
+                && (load::<i32>(b, crate::value::window::BUF_WINDOWS) > 1
+                    || load::<i32>(win, crate::value::window::WIN_WIDTH) != *w.columns
+                    || (load::<bool>(win, crate::value::window::WIN_FLOATING)
                         && !reovim_autocmd_is_window(win, a.autocmd))))
         {
             return s.len;
@@ -111,7 +111,7 @@ unsafe fn mark_window(
                 *slot = weight;
                 if i == 0 {
                     if !s.new_win.is_null() {
-                        *field(s.new_win, w.win_arg_index) = s.len;
+                        *field(s.new_win, crate::value::window::WIN_ARG_INDEX) = s.len;
                     }
                     s.new_win = win;
                     s.new_tab = *w.current_tab;
@@ -121,7 +121,7 @@ unsafe fn mark_window(
             }
             if list_of(win, h) != s.list {
                 reovim_arglist_unlink(list_of(win, h), h);
-                *field(win, w.win_alist) = s.list;
+                *field(win, crate::value::window::WIN_ALIST) = s.list;
                 (*s.list).refs += 1;
             }
             return index;
@@ -142,26 +142,26 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
         }
         *w.tab_move_disallowed.cast_mut() += 1;
         loop {
-            let mut next_tab = load::<*mut c_void>(*w.current_tab, w.tab_next);
+            let mut next_tab = load::<*mut c_void>(*w.current_tab, crate::value::window::TAB_NEXT);
             let mut win = starting_window(w);
             while !win.is_null() {
                 let mut next = next_window(win, w);
-                let buf = load(win, w.win_buffer);
+                let buf = load(win, crate::value::window::WIN_BUFFER);
                 let weight = 1
                     + u8::from(*w.current_tab == original_tab)
                     + u8::from(*w.current_tab == original_tab && win == original_win);
                 let index = mark_window(s, win, buf, weight, h, a);
-                *field(win, w.win_arg_index) = index;
+                *field(win, crate::value::window::WIN_ARG_INDEX) = index;
                 if index == s.len
                     && !s.keep_tabs
                     && (reovim_buf_hide(buf, w)
                         || s.force
-                        || load::<i32>(buf, w.buf_windows) > 1
-                        || !(w.buffer_changed)(buf))
+                        || load::<i32>(buf, crate::value::window::BUF_WINDOWS) > 1
+                        || !crate::value::window::eval_retired::reovim_window_buffer_changed(buf))
                 {
                     if !reovim_buf_hide(buf, w)
-                        && load::<i32>(buf, w.buf_windows) <= 1
-                        && (w.buffer_changed)(buf)
+                        && load::<i32>(buf, crate::value::window::BUF_WINDOWS) <= 1
+                        && crate::value::window::eval_retired::reovim_window_buffer_changed(buf)
                     {
                         let mut reference = MaybeUninit::<Reference>::uninit();
                         reovim_buffer_reference(reference.as_mut_ptr(), buf, a.buffers);
@@ -174,13 +174,15 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                         }
                     }
                     if *w.first_win == *w.last_win
-                        && (load::<*mut c_void>(*w.first_tab, w.tab_next).is_null() || s.tab == 0)
+                        && (load::<*mut c_void>(*w.first_tab, crate::value::window::TAB_NEXT)
+                            .is_null()
+                            || s.tab == 0)
                     {
                         s.use_firstwin = true;
                     } else {
                         reovim_win_close(
                             win,
-                            !reovim_buf_hide(buf, w) && !(w.buffer_changed)(buf),
+                            !reovim_buf_hide(buf, w) && !crate::value::window::eval_retired::reovim_window_buffer_changed(buf),
                             false,
                             w,
                         );
@@ -205,17 +207,22 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
 
 unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllCfg) -> bool {
     unsafe {
-        if load::<i32>(*w.current_win, w.win_arg_index) == i {
+        if load::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX) == i {
             return true;
         }
         let mut win = *w.first_win;
         while !win.is_null() {
-            if load::<i32>(win, w.win_arg_index) == i {
+            if load::<i32>(win, crate::value::window::WIN_ARG_INDEX) == i {
                 if s.keep_tabs {
                     s.new_win = win;
                     s.new_tab = *w.current_tab;
-                } else if !load::<bool>(win, w.win_floating) {
-                    let parent = |win| load::<*mut c_void>(load(win, w.win_frame), w.frame_parent);
+                } else if !load::<bool>(win, crate::value::window::WIN_FLOATING) {
+                    let parent = |win| {
+                        load::<*mut c_void>(
+                            load(win, crate::value::window::WIN_FRAME),
+                            crate::value::window::FRAME_PARENT,
+                        )
+                    };
                     if parent(win) != parent(*w.current_win) {
                         (a.command_error)(false);
                         return false;
@@ -224,7 +231,7 @@ unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllCfg) -> bool {
                 }
                 break;
             }
-            win = load(win, w.win_next);
+            win = load(win, crate::value::window::WIN_NEXT);
         }
         true
     }
@@ -238,9 +245,9 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
         let buf = *w.current_buf;
         let tab_drop_empty = s.keep_tabs
             && reovim_buffer_empty(buf, a.buffers)
-            && load::<i32>(buf, w.buf_windows) == 1
+            && load::<i32>(buf, crate::value::window::BUF_WINDOWS) == 1
             && load::<*mut u8>(buf, w.buffer_full_name).is_null()
-            && load::<i32>(buf, w.buffer_changed_flag) == 0;
+            && load::<i32>(buf, crate::value::window::BUFFER_CHANGED_FLAG) == 0;
         if tab_drop_empty {
             s.use_firstwin = true;
         }
@@ -270,14 +277,15 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                 } else {
                     *w.buffer_no_leave -= 1;
                 }
-                *field(*w.current_win, w.win_arg_index) = i;
+                *field(*w.current_win, crate::value::window::WIN_ARG_INDEX) = i;
                 if i == 0 {
                     s.new_win = *w.current_win;
                     s.new_tab = *w.current_tab;
                 }
                 let name = reovim_arglist_name(entry(s.list, i), h);
-                let buf = load(*w.current_win, w.win_buffer);
-                let hide = reovim_buf_hide(buf, w) || (w.buffer_changed)(buf);
+                let buf = load(*w.current_win, crate::value::window::WIN_BUFFER);
+                let hide = reovim_buf_hide(buf, w)
+                    || crate::value::window::eval_retired::reovim_window_buffer_changed(buf);
                 reovim_do_ecmd(
                     0,
                     name,

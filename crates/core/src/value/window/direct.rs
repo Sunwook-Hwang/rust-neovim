@@ -30,7 +30,7 @@ const RE_MAGIC: i32 = 1;
 
 #[inline]
 unsafe fn opt_host() -> *const crate::options::OptionHost {
-    &raw const super::reovim_option_host
+    crate::host_tables::option()
 }
 
 #[inline]
@@ -831,7 +831,7 @@ impl WindowHost {
                     crate::message::emsg(c"E88: Cannot go before first buffer".as_ptr().cast());
                 }
                 5 => {
-                    let fnum = load::<i32>(buffer, self.buf_number);
+                    let fnum = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
                     emit_fmt_msg(
                         &format!(
                             "E89: No write since last change for buffer {fnum} (add ! to override)"
@@ -840,7 +840,7 @@ impl WindowHost {
                     );
                 }
                 6 => {
-                    let fname = load::<*const u8>(buffer, self.buf_fname);
+                    let fname = load::<*const u8>(buffer, crate::value::window::BUF_FNAME);
                     let s = if fname.is_null() {
                         ""
                     } else {
@@ -1019,9 +1019,16 @@ impl WindowHost {
     pub(crate) unsafe fn redraw(&self, w: *mut c_void) {
         unsafe {
             if !w.is_null() {
-                crate::screen::reovim_redraw_later(w, self.update_invalid, screen_host());
+                crate::screen::reovim_redraw_later(
+                    w,
+                    crate::value::window::UPDATE_INVALID,
+                    screen_host(),
+                );
             } else {
-                crate::screen::reovim_redraw_all_later(self.update_invalid, screen_host());
+                crate::screen::reovim_redraw_all_later(
+                    crate::value::window::UPDATE_INVALID,
+                    screen_host(),
+                );
             }
         }
     }
@@ -1322,11 +1329,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn delete_first_line(&self) {
         unsafe {
-            crate::storage::memline::reovim_ml_delete_current(
-                1,
-                0,
-                &raw const super::reovim_memline_host,
-            );
+            crate::storage::memline::reovim_ml_delete_current(1, 0, crate::host_tables::memline());
         }
     }
     #[inline]
@@ -1335,7 +1338,7 @@ impl WindowHost {
             crate::storage::memline::reovim_ml_delete_current(
                 line,
                 0,
-                &raw const super::reovim_memline_host,
+                crate::host_tables::memline(),
             );
         }
     }
@@ -1395,7 +1398,7 @@ impl WindowHost {
         unsafe {
             crate::storage::memline::lifecycle::reovim_storage_set_name(
                 buffer,
-                &raw const super::reovim_storage_lifecycle_host,
+                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
             )
         }
     }
@@ -1405,7 +1408,7 @@ impl WindowHost {
             crate::storage::memline::lifecycle::reovim_storage_close(
                 buffer,
                 1,
-                &raw const super::reovim_storage_lifecycle_host,
+                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
             )
         }
     }
@@ -1415,7 +1418,7 @@ impl WindowHost {
             crate::storage::memline::lifecycle::reovim_storage_update_header(
                 buffer,
                 0,
-                &raw const super::reovim_storage_lifecycle_host,
+                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
             )
         }
     }
@@ -1426,7 +1429,7 @@ impl WindowHost {
                 buffer,
                 false,
                 sync,
-                &raw const super::reovim_storage_lifecycle_host,
+                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
             )
         }
     }
@@ -1442,7 +1445,7 @@ impl WindowHost {
                 dir,
                 end,
                 name,
-                &raw const super::reovim_storage_lifecycle_host,
+                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
             )
         }
     }
@@ -1452,7 +1455,7 @@ impl WindowHost {
             crate::storage::memline::lifecycle::reovim_storage_file_in_directory(
                 fname,
                 dname,
-                &raw const super::reovim_storage_lifecycle_host,
+                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
             )
         }
     }
@@ -1659,7 +1662,9 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn free_extmarks(&self, buffer: *mut c_void) {
-        unsafe { crate::extmark::extmark_free_all(buffer, &super::reovim_extmark_host) }
+        unsafe {
+            crate::extmark::extmark_free_all(buffer, &crate::extmark::native::REOVIM_EXTMARK_HOST.0)
+        }
     }
     #[inline]
     pub(crate) unsafe fn clear_click(&self, p: *mut c_void, n: usize) {
@@ -1819,7 +1824,7 @@ impl WindowHost {
         unsafe {
             crate::options::strings::reovim_free_string_option(
                 value,
-                &raw const super::reovim_option_string_host,
+                crate::host_tables::option_string(),
             )
         }
     }
@@ -1874,7 +1879,8 @@ impl WindowHost {
         unsafe {
             match kind {
                 0 => {
-                    let bt = load::<*const u8>(*self.current_buf, self.cleanup_b_p_bt);
+                    let bt =
+                        load::<*const u8>(*self.current_buf, crate::value::window::CLEANUP_B_P_BT);
                     let s = if bt.is_null() {
                         ""
                     } else {
@@ -2329,7 +2335,7 @@ impl WindowHost {
         }
         unsafe {
             let slice = core::slice::from_raw_parts_mut(buffers, count);
-            let off = self.buffer_last_used;
+            let off = crate::value::window::BUFFER_LAST_USED;
             slice.sort_by(|a, b| {
                 let la = load::<i64>(*a, off);
                 let lb = load::<i64>(*b, off);
@@ -2385,7 +2391,7 @@ impl WindowHost {
         }
         unsafe {
             let slice = core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count);
-            let off = self.buffer_last_used;
+            let off = crate::value::window::BUFFER_LAST_USED;
             slice.sort_by(|a, b| {
                 let la = load::<i64>(a.buffer, off);
                 let lb = load::<i64>(b.buffer, off);

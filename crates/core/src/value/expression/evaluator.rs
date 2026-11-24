@@ -5200,13 +5200,13 @@ impl EvaluatorHost {
         unsafe {
             match a0 as u8 {
                 b'b' => *(*self.current_buffer)
-                    .byte_add((*self.window_owner).buffer_vars)
+                    .byte_add(crate::value::window::BUFFER_VARS)
                     .cast::<*mut Dict>(),
                 b'w' => *(*self.current_window)
-                    .byte_add((*self.window_owner).win_vars)
+                    .byte_add(crate::value::window::WIN_VARS)
                     .cast::<*mut Dict>(),
                 b't' => *(*self.current_tab)
-                    .byte_add((*self.window_owner).tab_vars)
+                    .byte_add(crate::value::window::TAB_VARS)
                     .cast::<*mut Dict>(),
                 b'a' => userfunc::reovim_user_get_funccal_args_dict(gc::user_host()),
                 b'l' => userfunc::reovim_user_get_funccal_local_dict(gc::user_host()),
@@ -5221,10 +5221,10 @@ impl EvaluatorHost {
                     .byte_add(gc::BUFFER_OFFSETS[1])
                     .cast::<DictItem>(),
                 b'w' => (*self.current_window)
-                    .byte_add((*self.window_owner).win_winvar)
+                    .byte_add(crate::value::window::WIN_WINVAR)
                     .cast::<DictItem>(),
                 b't' => (*self.current_tab)
-                    .byte_add((*self.window_owner).tab_winvar)
+                    .byte_add(crate::value::window::TAB_WINVAR)
                     .cast::<DictItem>(),
                 b'g' => (*lifecycle::var_runtime_host()).global_scope,
                 b'v' => (*lifecycle::var_runtime_host()).vim_scope,
@@ -5407,7 +5407,7 @@ impl EvaluatorHost {
     pub(crate) unsafe fn buffer_number(&self) -> i32 {
         unsafe {
             *(*self.current_buffer)
-                .byte_add((*self.window_owner).buf_number)
+                .byte_add(crate::value::window::BUF_NUMBER)
                 .cast::<i32>()
         }
     }
@@ -5417,7 +5417,7 @@ impl EvaluatorHost {
     pub(crate) unsafe fn buffer_loaded(&self, a0: *mut c_void) -> bool {
         unsafe {
             !(*a0
-                .byte_add((*self.window_owner).buffer_memfile)
+                .byte_add(crate::value::window::BUFFER_MEMFILE)
                 .cast::<*mut c_void>())
             .is_null()
         }
@@ -5473,7 +5473,7 @@ impl EvaluatorHost {
     }
     pub(crate) unsafe fn first_tab_window(&self, a0: *mut c_void) -> *mut c_void {
         unsafe {
-            *a0.byte_add((*self.window_owner).tab_first)
+            *a0.byte_add(crate::value::window::TAB_FIRST)
                 .cast::<*mut c_void>()
         }
     }
@@ -5518,10 +5518,10 @@ impl EvaluatorHost {
             match a0 as u8 {
                 b'b' => a1.byte_add(gc::BUFFER_OFFSETS[1]).cast::<DictItem>(),
                 b'w' => a1
-                    .byte_add((*self.window_owner).win_winvar)
+                    .byte_add(crate::value::window::WIN_WINVAR)
                     .cast::<DictItem>(),
                 _ => a1
-                    .byte_add((*self.window_owner).tab_winvar)
+                    .byte_add(crate::value::window::TAB_WINVAR)
                     .cast::<DictItem>(),
             }
         }
@@ -5530,13 +5530,13 @@ impl EvaluatorHost {
         unsafe {
             match a0 as u8 {
                 b'b' => *a1
-                    .byte_add((*self.window_owner).buffer_vars)
+                    .byte_add(crate::value::window::BUFFER_VARS)
                     .cast::<*mut Dict>(),
                 b'w' => *a1
-                    .byte_add((*self.window_owner).win_vars)
+                    .byte_add(crate::value::window::WIN_VARS)
                     .cast::<*mut Dict>(),
                 _ => *a1
-                    .byte_add((*self.window_owner).tab_vars)
+                    .byte_add(crate::value::window::TAB_VARS)
                     .cast::<*mut Dict>(),
             }
         }

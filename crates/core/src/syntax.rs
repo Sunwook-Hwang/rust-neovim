@@ -2489,7 +2489,6 @@ use crate::value::{
     },
     mbyte::retired::reovim_mbyte_host,
     typval_retired::reovim_value_host,
-    window::eval_retired::REOVIM_WINDOW_HOST,
 };
 
 static mut SYN_TM: *mut u64 = ptr::null_mut();
@@ -6302,7 +6301,7 @@ impl SyntaxHost {
         unsafe {
             let fname = *buffer
                 .cast::<u8>()
-                .add(REOVIM_WINDOW_HOST.0.buf_fname)
+                .add(crate::value::window::BUF_FNAME)
                 .cast::<*mut u8>();
             crate::autocmd::dispatch::reovim_autocmd_apply(
                 110,

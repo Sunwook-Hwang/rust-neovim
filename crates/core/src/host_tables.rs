@@ -1,22 +1,15 @@
 //! Centralized accessors for globally exported Neovim C host tables.
 //!
-//! Every `static` declared here is already referenced as an external C symbol
-//! elsewhere in `reovim_core` and is defined with external linkage (`const`,
-//! non-`static`) in Neovim's C sources. Nested host tables are resolved via
-//! typed pointers inside those existing root tables so we add zero new extern
-//! static symbols.
+//! Every root table is named by its Rust definition (`crate::` path); nested host
+//! tables are resolved via typed pointers inside those root tables.
 
-unsafe extern "C" {
-    static reovim_cursor_shape_host: crate::cursor::shape::Host;
-    static reovim_input_host: crate::input::InputHost;
-    static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
-    static reovim_message_core_host: crate::message::Host;
-    static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    static reovim_option_string_host: crate::options::strings::StringHost;
-    static reovim_profile_host: crate::profile::ProfileHost;
-    static reovim_startup_host: crate::profile::startup::StartupHost;
-    static reovim_unpacker_host: crate::event::unpacker::Host;
-}
+use crate::cursor::shape_retired::reovim_cursor_shape_host;
+use crate::decoration_provider::reovim_message_core_host;
+use crate::foundations::cmdhist_retired::reovim_input_host;
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::options::retired::REOVIM_OPTION_STRING_HOST;
+use crate::profile_retired::{reovim_profile_host, reovim_startup_host};
+use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
 // Direct root host table pointers.
 pub(crate) fn api_helpers() -> *const crate::api::helpers::Host {
@@ -84,7 +77,7 @@ pub(crate) fn option() -> *const crate::options::OptionHost {
 }
 
 pub(crate) fn option_string() -> *const crate::options::strings::StringHost {
-    &raw const reovim_option_string_host
+    &raw const REOVIM_OPTION_STRING_HOST.0
 }
 
 pub(crate) fn os_input() -> *const crate::input::os::OsHost {
@@ -92,7 +85,7 @@ pub(crate) fn os_input() -> *const crate::input::os::OsHost {
 }
 
 pub(crate) fn profile() -> *const crate::profile::ProfileHost {
-    &raw const reovim_profile_host
+    (&raw const reovim_profile_host).cast()
 }
 
 pub(crate) fn regex() -> *const crate::regex::RegexHost {
@@ -112,7 +105,7 @@ pub(crate) fn socket() -> *const crate::event::socket_host::Host {
 }
 
 pub(crate) fn startup_profile() -> *const crate::profile::startup::StartupHost {
-    &raw const reovim_startup_host
+    (&raw const reovim_startup_host).cast()
 }
 
 pub(crate) fn storage_buffer() -> *const crate::storage::buffer::Host {
@@ -132,7 +125,7 @@ pub(crate) fn ui() -> *const crate::ui::UiHost {
 }
 
 pub(crate) fn unpacker() -> *const crate::event::unpacker::Host {
-    &raw const reovim_unpacker_host
+    unsafe { crate::event::unpacker::native_host() }
 }
 
 pub(crate) fn value_control() -> *const crate::value::control::ControlHost {

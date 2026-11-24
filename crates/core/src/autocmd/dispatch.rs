@@ -2,11 +2,10 @@
 use super::{groups, parse, white};
 use crate::{decoration::ApiString, garray::string_len};
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct DispatchHost {
-    pub aborting: unsafe extern "C-unwind" fn() -> bool,
-    pub engine: *const super::engine::EngineHost,
-}
+/// Address token: `aborting` is the direct `aborting()` call and `engine` the constant
+/// `context::ENGINE` now; the type stays because entry points and other hosts still pass
+/// `&reovim_autocmd_dispatch_host`.
+pub type DispatchHost = u8;
 pub(super) unsafe fn has_event(event: i32) -> bool {
     unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
 }
@@ -43,20 +42,10 @@ pub(super) unsafe fn apply_group(
     data: *mut c_void,
 ) -> bool {
     unsafe {
-        if h.engine.is_null() {
-            super::retired::apply_autocmds_group(
-                event,
-                fname,
-                io,
-                force,
-                group,
-                buf,
-                eap,
-                data.cast(),
-            )
-        } else {
+        {
+            let _ = h;
             super::engine::apply(
-                &*h.engine,
+                &*super::context::ENGINE,
                 event,
                 fname,
                 io,
@@ -95,7 +84,7 @@ export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
 export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,ptr::null_mut())});
 export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,eap)});
 export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
- if super::retired::should_abort(*retval){return false;}let did=apply(h,event,fname,io,force,buf,ptr::null_mut());if did && (h.aborting)(){*retval=0;}did
+ if super::retired::should_abort(*retval){return false;}let did=apply(h,event,fname,io,force,buf,ptr::null_mut());if did && crate::ex_eval::retired::c_aborting(){*retval=0;}did
 });
 export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
 
@@ -130,28 +119,10 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
   let event=parse(arg,&mut arg);
   if apply_group(h,event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }
- if nothing && message && !(h.aborting)(){super::retired::reovim_autocmd_dispatch_message(1,start);}
+ if nothing && message && !crate::ex_eval::retired::c_aborting(){super::retired::reovim_autocmd_dispatch_message(1,start);}
  if !did.is_null(){*did = !nothing;}
- if (h.aborting)(){0}else{1}
+ if crate::ex_eval::retired::c_aborting(){0}else{1}
 });
-/// # Safety
-/// Output must hold `capacity` size entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_autocmd_dispatch_layout(out: *mut usize, capacity: usize) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let layout = [
-        size_of::<DispatchHost>(),
-        align_of::<DispatchHost>(),
-        offset_of!(DispatchHost, aborting),
-        offset_of!(DispatchHost, engine),
-    ];
-    if capacity >= layout.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(layout.as_ptr(), out, layout.len());
-        }
-    }
-    layout.len()
-}
 
 pub(crate) unsafe fn is_autocmd_blocked() -> bool {
     unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }

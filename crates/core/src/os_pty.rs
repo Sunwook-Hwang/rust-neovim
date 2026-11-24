@@ -125,4 +125,6 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
 mod fallback;
 #[cfg(unix)]
 mod retired;
+#[cfg(unix)]
+pub(crate) use retired::pty_proc_resize;
 mod spawn;

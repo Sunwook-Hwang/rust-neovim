@@ -114,15 +114,18 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).entry = ptr::null_mut();
             (*header).bottom_entry = ptr::null_mut();
             (*header).cursor = *cursor(u);
-            (*header).cursor_column = if ((*u.window).virtual_active)(*(*u.window).current_win)
-                && (*cursor(u)).extra > 0
-            {
-                crate::cursor::retired::entry_getviscol()
-            } else {
-                -1
-            };
-            (*header).flags = i32::from(*field::<i32>(b, (*u.window).buffer_changed_flag) != 0)
-                + if (*state(b, u)).flags & 1 != 0 { 2 } else { 0 };
+            (*header).cursor_column =
+                if crate::value::window::eval_retired::reovim_window_virtual_active(
+                    *(*u.window).current_win,
+                ) && (*cursor(u)).extra > 0
+                {
+                    crate::cursor::retired::entry_getviscol()
+                } else {
+                    -1
+                };
+            (*header).flags =
+                i32::from(*field::<i32>(b, crate::value::window::BUFFER_CHANGED_FLAG) != 0)
+                    + if (*state(b, u)).flags & 1 != 0 { 2 } else { 0 };
             let marks = field::<Mark>(b, B_NAMEDM);
             reovim_undo_clear_mark_data(marks, u);
             ptr::copy(marks, ptr::addr_of_mut!((*header).marks).cast(), 26);

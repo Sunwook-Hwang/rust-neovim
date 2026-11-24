@@ -944,15 +944,14 @@ unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
 unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
     unsafe {
         let o = &WIN_OFFSETS;
-        let wh = &*h.windows;
         let v = field::<View>(w, o[0]);
         let g = field::<Grid>(w, o[1]);
         let rows = *field::<i32>(w, o[2]);
         let cols = *field::<i32>(w, o[3]);
-        let floating = *field::<bool>(w, wh.win_floating);
+        let floating = *field::<bool>(w, crate::value::window::WIN_FLOATING);
         let want = crate::ui::reovim_ui_has(6, h.ui) || floating;
         let has = !(*g).chars.is_null();
-        let height = *field::<i32>(w, wh.win_view_height);
+        let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
         if height > *field::<i32>(w, o[4]) {
             *field::<i32>(w, o[5]) = 0;
             let lines = field::<*mut c_void>(w, o[6]);
@@ -982,8 +981,8 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
             (*v).col = *field::<i32>(w, o[10]);
         } else {
             (*v).target = h.default;
-            (*v).row = *field::<i32>(w, wh.win_row) + *field::<i32>(w, o[9]);
-            (*v).col = *field::<i32>(w, wh.win_col) + *field::<i32>(w, o[10]);
+            (*v).row = *field::<i32>(w, crate::value::window::WIN_ROW) + *field::<i32>(w, o[9]);
+            (*v).col = *field::<i32>(w, crate::value::window::WIN_COL) + *field::<i32>(w, o[10]);
         }
         if (*h.resizing || resized) && want {
             (h.resize)((*g).handle as i64, (*g).cols as i64, (*g).rows as i64);
@@ -999,7 +998,7 @@ pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &Host) -> *mut c_voi
             if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
                 return w;
             }
-            w = *field::<*mut c_void>(w, wh.win_next);
+            w = *field::<*mut c_void>(w, crate::value::window::WIN_NEXT);
         }
         ptr::null_mut()
     }

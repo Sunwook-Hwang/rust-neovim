@@ -117,7 +117,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
                         },
                     },
                 };
-                reovim_set_option_direct(index, value, 0, h.no_script_id, h);
+                reovim_set_option_direct(index, value, 0, crate::options::NO_SCRIPT_ID, h);
                 lifecycle::reovim_change_option_default(
                     index,
                     reovim_optval_copy(value, h),

@@ -292,7 +292,8 @@ pub(crate) unsafe fn reovim_tag_control(
                         }
                         (*field::<Position>(*w.current_win, super::function::WINDOW_CURSOR)).col =
                             (*saved).position.col;
-                        *field::<bool>(*w.current_win, w.win_set_curswant) = true;
+                        *field::<bool>(*w.current_win, crate::value::window::WIN_SET_CURSWANT) =
+                            true;
                         if *(*marks).jump_flags & VIEW_FLAG != 0 {
                             crate::value::marks::reovim_mark_view_restore(saved, marks);
                         }
@@ -375,8 +376,11 @@ pub(crate) unsafe fn reovim_tag_control(
                             *field::<i32>(*w.current_buf, super::display::BUFFER_NUMBER);
                         (*e).mark.view = View {
                             top_offset: (*e).mark.position.line
-                                - *field::<i32>(*w.current_win, w.win_topline),
-                            skipcol: *field::<i32>(*w.current_win, w.win_skipcol),
+                                - *field::<i32>(*w.current_win, crate::value::window::WIN_TOPLINE),
+                            skipcol: *field::<i32>(
+                                *w.current_win,
+                                crate::value::window::WIN_SKIPCOL,
+                            ),
                         };
                     }
                     *field::<i32>(*w.current_win, super::function::WINDOW_INDEX) = index;

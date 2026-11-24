@@ -196,7 +196,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write_file(
             create_temp(writer.as_mut_ptr(), temp, file)
         };
         if opened {
-            if p_verbose > 1 {
+            if *P_VERBOSE > 1 {
                 verbose_enter();
                 smsg_fmt(0, message(Error::Writing).cast(), &[FormatArg::Str(file)]);
                 verbose_leave();

@@ -150,7 +150,6 @@ unsafe fn ft_buffer(
         if ft.is_null() {
             return ptr::null_mut();
         }
-        let w = windows();
         let a = api();
         let buffers = (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
             .cast::<buffer::Host>();
@@ -158,7 +157,7 @@ unsafe fn ft_buffer(
             ptr::null_mut(),
             ptr::null_mut(),
             1,
-            w.dummy_buffer_creation_flag,
+            crate::value::window::DUMMY_BUFFER_CREATION_FLAG,
             a.windows,
         );
         if b.is_null() {
@@ -171,7 +170,7 @@ unsafe fn ft_buffer(
         }
         let mut reference = mem::zeroed::<buffer::Reference>();
         buffer::reovim_buffer_reference(&mut reference, b, buffers);
-        (w.prep_buffer)(aco, b);
+        crate::value::window::eval_retired::reovim_buffer_prep_buffer(aco, b);
         *used = true;
         for (index, text) in [
             (a.scratch_option_ids[0], c"hide"),
@@ -190,21 +189,21 @@ unsafe fn ft_buffer(
                 index,
                 value,
                 2,
-                (*options()).no_script_id,
+                crate::options::NO_SCRIPT_ID,
                 options(),
             );
         }
         debug_assert!(
             *field::<i32>(
-                *field::<*mut c_void>(b, w.buffer_memfile),
+                *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE),
                 super::vim::MEMFILE_FD
             ) < 0
         );
         *field::<i32>(b, super::vim::SWAP_FILE) = 0;
         *field::<i32>(b, super::vim::MODELINE) = 0;
-        *field::<*mut u8>(b, w.buffer_filetype) =
+        *field::<*mut u8>(b, crate::value::window::BUFFER_FILETYPE) =
             allocation::reovim_xstrdup(ft, (*buffers).allocation);
-        if !(w.has_event)(EVENT_FILETYPE) {
+        if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return b;
         }
         let mut saved = mem::zeroed();
@@ -230,7 +229,7 @@ unsafe fn wipe(b: *mut c_void) {
     unsafe {
         let w = windows();
         let a = api();
-        (w.block)(true);
+        crate::value::window::eval_retired::reovim_window_block(true);
         let mut reference = mem::zeroed::<buffer::Reference>();
         buffer::reovim_buffer_reference(
             &mut reference,
@@ -241,15 +240,16 @@ unsafe fn wipe(b: *mut c_void) {
         window::reovim_close_windows(b, false, a.windows);
         if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast(), a.windows)
             && b != *w.current_buf
-            && *field::<i32>(b, w.buf_windows) == 0
+            && *field::<i32>(b, crate::value::window::BUF_WINDOWS) == 0
         {
             window::reovim_wipe_buffer(b, false, a.windows);
         }
         if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast(), a.windows)
         {
-            *field::<i32>(b, w.buffer_flags) &= !w.dummy_buffer_flag;
+            *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
+                !crate::value::window::DUMMY_BUFFER_FLAG;
         }
-        (w.block)(false);
+        crate::value::window::eval_retired::reovim_window_block(false);
     }
 }
 unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) -> Object {
@@ -266,7 +266,7 @@ unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) 
         let b = ft_buffer(ft, aco, &mut used, e);
         if (*e).kind != -1 {
             if used {
-                (windows().restore_buffer)(aco);
+                crate::value::window::eval_retired::reovim_buffer_restore_buffer(aco);
             }
             if !b.is_null() {
                 wipe(b);
@@ -280,7 +280,7 @@ unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) 
         let value = options::reovim_get_option_value_for(index, flags, scope, from, e, options());
         if !b.is_null() {
             if used {
-                (windows().restore_buffer)(aco);
+                crate::value::window::eval_retired::reovim_buffer_restore_buffer(aco);
             }
             wipe(b);
         }

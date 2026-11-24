@@ -39,7 +39,7 @@ pub(super) unsafe fn report(
         if (1..=3).contains(&kind) {
             append(kind + 9);
         }
-        if load::<i32>(current, windows.buffer_readonly) != 0 {
+        if load::<i32>(current, crate::value::window::BUFFER_READONLY) != 0 {
             append(if reovim_shortmess(i32::from(b'r'), messages.options) {
                 13
             } else {

@@ -18,7 +18,7 @@ pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
     unsafe {
         let b = *w
             .cast::<u8>()
-            .add(retired::window_host().win_buffer)
+            .add(crate::value::window::WIN_BUFFER)
             .cast::<*mut c_void>();
         crate::storage::buffer::reovim_buffer_type(b, 2, retired::storage_buffer_host())
             && !(*w
@@ -48,7 +48,7 @@ unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
     unsafe {
         let b = *w
             .cast::<u8>()
-            .add(retired::window_host().win_buffer)
+            .add(crate::value::window::WIN_BUFFER)
             .cast::<*mut c_void>();
         if window::reovim_buf_valid(b, retired::window_host() as *const _)
             && crate::storage::buffer::reovim_buffer_type(b, 2, retired::storage_buffer_host())
@@ -76,7 +76,7 @@ unsafe fn find_window(s: *const Stack) -> *mut c_void {
             }
             w = *w
                 .cast::<u8>()
-                .add(retired::window_host().win_next)
+                .add(crate::value::window::WIN_NEXT)
                 .cast::<*mut c_void>();
         }
         ptr::null_mut()
@@ -93,7 +93,7 @@ unsafe fn find_file_window(s: *const Stack) -> *mut c_void {
                 == s
                 && !crate::storage::buffer::reovim_buffer_type(
                     *w.cast::<u8>()
-                        .add(retired::window_host().win_buffer)
+                        .add(crate::value::window::WIN_BUFFER)
                         .cast::<*mut c_void>(),
                     2,
                     retired::storage_buffer_host(),
@@ -103,7 +103,7 @@ unsafe fn find_file_window(s: *const Stack) -> *mut c_void {
             }
             w = *w
                 .cast::<u8>()
-                .add(retired::window_host().win_next)
+                .add(crate::value::window::WIN_NEXT)
                 .cast::<*mut c_void>();
         }
         ptr::null_mut()
@@ -119,7 +119,7 @@ unsafe fn winid(s: *mut Stack) -> i32 {
             0
         } else {
             *w.cast::<u8>()
-                .add(retired::window_host().win_handle)
+                .add(crate::value::window::WIN_HANDLE)
                 .cast::<i32>()
         }
     }
@@ -402,7 +402,7 @@ unsafe fn filewinid(w: *const c_void, s: *const Stack, out: *mut Dict) -> i32 {
             if !other.is_null() {
                 id = *other
                     .cast::<u8>()
-                    .add(retired::window_host().win_handle)
+                    .add(crate::value::window::WIN_HANDLE)
                     .cast::<i32>();
             }
         }

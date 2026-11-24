@@ -62,16 +62,16 @@ pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
             let mut win: *mut c_void = if tab == *w.current_tab {
                 *w.first_win
             } else {
-                load(tab, w.tab_first)
+                load(tab, crate::value::window::TAB_FIRST)
             };
             while !win.is_null() {
                 let list = list_of(win, h);
                 if list != h.global {
                     adjust_list(list, adjust);
                 }
-                win = load(win, w.win_next);
+                win = load(win, crate::value::window::WIN_NEXT);
             }
-            tab = load(tab, w.tab_next);
+            tab = load(tab, crate::value::window::TAB_NEXT);
         }
     }
 }

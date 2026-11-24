@@ -314,3 +314,15 @@ pub(crate) const MIN_COLUMNS: i32 = 12;
 /// `&screen_search_hl`
 pub(crate) const SEARCH_HIGHLIGHT: *mut crate::matches::Search =
     (&raw mut crate::startup::globals_retired::screen_search_hl).cast();
+/// `offsetof(win_T, w_p_fdt)`
+pub(crate) const WINDOW_FOLD_TEXT: usize = 928;
+/// `offsetof(win_T, w_botfill)`
+pub(crate) const WINDOW_BOTTOM_FILL: usize = 380;
+/// `offsetof(win_T, w_p_cocu)`
+pub(crate) const WIN_CONCEAL_CURSOR: usize = 1120;
+/// `offsetof(win_T, w_cursorline)`
+pub(crate) const WIN_CURSORLINE_ROW: usize = 156;
+/// `offsetof(win_T, w_nrwidth_width)`
+pub(crate) const WIN_NRWIDTH_WIDTH: usize = 10920;
+/// `offsetof(win_T, w_statuscol_line_count)`
+pub(crate) const WIN_STATUSCOL_LINE_COUNT: usize = 10916;

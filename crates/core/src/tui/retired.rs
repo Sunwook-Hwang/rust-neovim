@@ -1,11 +1,10 @@
 //! Direct C entry points, private `TUIData`/`TermInput` layout, and host structs for retired `tui/tui.c`.
 use super::{
-    Modes, Tui,
+    Modes, P_TTIMEOUT, P_TTM, Tui,
     attrs::{self, Attrs},
     device::Device,
     life::{self, Life},
     output::{self, Output},
-    p_ttimeout, p_ttm,
     profile::Profile,
     render::{
         Render,
@@ -255,8 +254,8 @@ pub static reovim_tinput_layout: TInputLayout = TInputLayout {
     timer: offset_of!(TermInput, timer_handle),
     loop_: offset_of!(TermInput, loop_),
     stream: offset_of!(TermInput, read_stream),
-    ttimeout_opt: &raw const p_ttimeout,
-    ttm_opt: &raw const p_ttm,
+    ttimeout_opt: P_TTIMEOUT,
+    ttm_opt: P_TTM,
 };
 
 static mut TUI_URLS: MaybeUninit<Set> = MaybeUninit::zeroed();

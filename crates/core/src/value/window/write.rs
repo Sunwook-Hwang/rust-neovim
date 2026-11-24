@@ -320,8 +320,8 @@ unsafe fn get_fileinfo_os(
 }
 unsafe fn check_mtime(h: &WindowHost, buffer: *mut c_void, info: *mut c_void) -> i32 {
     unsafe {
-        let seconds = load::<i64>(buffer, h.read_mtime);
-        if seconds != 0 && eval_retired::reovim_buffer_time_differs(info, seconds, load(buffer, h.read_mtime_ns)) {
+        let seconds = load::<i64>(buffer, crate::value::window::READ_MTIME);
+        if seconds != 0 && eval_retired::reovim_buffer_time_differs(info, seconds, load(buffer, crate::value::window::READ_MTIME_NS)) {
             *h.message_scroll = 1;
             *h.message_silent = 0;
             h.write_changed_warning();
@@ -434,9 +434,9 @@ unsafe fn buf_write_do_post_autocmds(
     whole: bool,
 ) {
     unsafe {
-        *field::<i32>(*h.current_buf, h.buffer_noeol_line) = 0;
+        *field::<i32>(*h.current_buf, crate::value::window::BUFFER_NOEOL_LINE) = 0;
         let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
-        (h.prep_buffer)(context.as_mut_ptr().cast(), buffer);
+        crate::value::window::eval_retired::reovim_buffer_prep_buffer(context.as_mut_ptr().cast(), buffer);
         let event = if append {
             super::EVENT_FILEAPPENDPOST
         } else if filtering {
@@ -457,7 +457,7 @@ unsafe fn buf_write_do_post_autocmds(
             *h.current_buf,
             args,
         );
-        (h.restore_buffer)(context.as_mut_ptr().cast());
+        crate::value::window::eval_retired::reovim_buffer_restore_buffer(context.as_mut_ptr().cast());
     }
 }
 
@@ -480,20 +480,20 @@ unsafe fn buf_write_do_autocmds(
     original_end: crate::value::mbyte::Position,
 ) -> i32 {
     unsafe {
-        let old_count = load::<i32>(buffer, h.buf_lines);
+        let old_count = load::<i32>(buffer, crate::value::window::BUF_LINES);
         let saved_scroll = *h.message_scroll;
-        let empty_memline = load::<*mut c_void>(buffer, h.buffer_memfile).is_null();
+        let empty_memline = load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null();
         let name = *short_name;
         let full_alias = *full_name == load::<*mut u8>(buffer, h.buffer_full_name);
-        let short_alias = name == load::<*mut u8>(buffer, h.buf_sfname);
+        let short_alias = name == load::<*mut u8>(buffer, crate::value::window::BUF_SFNAME);
         let filename_full_alias = *filename == load::<*mut u8>(buffer, h.buffer_full_name);
-        let filename_short_alias = *filename == load::<*mut u8>(buffer, h.buf_sfname);
+        let filename_short_alias = *filename == load::<*mut u8>(buffer, crate::value::window::BUF_SFNAME);
         let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
-        (h.prep_buffer)(context.as_mut_ptr().cast(), buffer);
+        crate::value::window::eval_retired::reovim_buffer_prep_buffer(context.as_mut_ptr().cast(), buffer);
         let mut reference = BufferRef {
             buffer,
-            number: load(buffer, h.buf_number),
-            free_count: *(h.buffer_free_count)(),
+            number: load(buffer, crate::value::window::BUF_NUMBER),
+            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
         };
         let mut did_command = false;
         let mut nofile_error = false;
@@ -515,10 +515,10 @@ unsafe fn buf_write_do_autocmds(
                 args,
             );
         } else if reset_changed && whole {
-            let was_changed = (h.buffer_changed)(*h.current_buf);
+            let was_changed = crate::value::window::eval_retired::reovim_window_buffer_changed(*h.current_buf);
             did_command = h.write_event(super::EVENT_BUFWRITECMD, name, name, *h.current_buf, args);
             if did_command {
-                if was_changed && !(h.buffer_changed)(*h.current_buf) {
+                if was_changed && !crate::value::window::eval_retired::reovim_window_buffer_changed(*h.current_buf) {
                     h.write_undo_unchanged(*h.current_buf);
                     h.write_undo_save_number(*h.current_buf);
                 }
@@ -537,20 +537,20 @@ unsafe fn buf_write_do_autocmds(
                 }
             }
         }
-        (h.restore_buffer)(context.as_mut_ptr().cast());
+        crate::value::window::eval_retired::reovim_buffer_restore_buffer(context.as_mut_ptr().cast());
         if !bufref_valid(h, &mut reference) {
             buffer = ptr::null_mut();
         }
         if buffer.is_null()
-            || (load::<*mut c_void>(buffer, h.buffer_memfile).is_null() && !empty_memline)
+            || (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() && !empty_memline)
             || did_command
             || nofile_error
             || h.script_aborting()
         {
-            if !buffer.is_null() && *super::COMMAND_FLAGS & h.lock_marks_flag != 0 {
-                *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start) =
+            if !buffer.is_null() && *super::COMMAND_FLAGS & crate::value::window::LOCK_MARKS_FLAG != 0 {
+                *field::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_START) =
                     original_start;
-                *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end) =
+                *field::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_END) =
                     original_end;
             }
             *h.no_wait_return -= 1;
@@ -567,14 +567,14 @@ unsafe fn buf_write_do_autocmds(
                 }
                 if overwriting {
                     h.memline_timestamp(buffer);
-                    *field::<i32>(buffer, h.buffer_flags) &= if append {
-                        !h.buffer_new_flag
+                    *field::<i32>(buffer, crate::value::window::BUFFER_FLAGS) &= if append {
+                        !crate::value::window::BUFFER_NEW_FLAG
                     } else {
                         !super::BUFFER_WRITE_MASK
                     };
                 }
                 if reset_changed
-                    && load::<i32>(buffer, h.buffer_changed_flag) != 0
+                    && load::<i32>(buffer, crate::value::window::BUFFER_CHANGED_FLAG) != 0
                     && !append
                     && (overwriting
                         || CStr::from_ptr((*h.buffer_cpoptions).cast())
@@ -590,7 +590,7 @@ unsafe fn buf_write_do_autocmds(
             }
             return 0;
         }
-        let count = load::<i32>(buffer, h.buf_lines);
+        let count = load::<i32>(buffer, crate::value::window::BUF_LINES);
         if count != old_count {
             if whole {
                 *end = count;
@@ -610,13 +610,13 @@ unsafe fn buf_write_do_autocmds(
             *full_name = load(buffer, h.buffer_full_name);
         }
         if short_alias {
-            *short_name = load(buffer, h.buf_sfname);
+            *short_name = load(buffer, crate::value::window::BUF_SFNAME);
         }
         if filename_full_alias {
             *filename = load(buffer, h.buffer_full_name);
         }
         if filename_short_alias {
-            *filename = load(buffer, h.buf_sfname);
+            *filename = load(buffer, crate::value::window::BUF_SFNAME);
         }
         2
     }
@@ -660,8 +660,8 @@ unsafe fn buf_write_make_backup(
                 *copy = true;
             } else {
                 let directory_length = h.title_path_tail(filename).offset_from(filename) as usize;
-                debug_assert!(directory_length < h.path_size);
-                let mut temporary = Vec::<u8>::with_capacity(h.path_size);
+                debug_assert!(directory_length < crate::value::window::PATH_SIZE);
+                let mut temporary = Vec::<u8>::with_capacity(crate::value::window::PATH_SIZE);
                 let temporary_name = temporary.as_mut_ptr();
                 ptr::copy_nonoverlapping(filename, temporary_name, directory_length);
                 *temporary_name.add(directory_length) = 0;
@@ -670,7 +670,7 @@ unsafe fn buf_write_make_backup(
                     let digits = WindowDecimal::new(number);
                     fileinfo_append(
                         temporary_name.add(directory_length),
-                        h.path_size - directory_length,
+                        crate::value::window::PATH_SIZE - directory_length,
                         digits.digits(),
                     );
                     if !h.file_info_link(temporary_name, info) {
@@ -794,7 +794,7 @@ unsafe fn buf_write_make_backup(
                         h.set_file_times(
                             *backup,
                             load::<i64>(old_info, super::FILE_INFO_ACCESS_SECONDS) as f64,
-                            load::<i64>(old_info, h.file_info_modified_seconds) as f64,
+                            load::<i64>(old_info, crate::value::window::FILE_INFO_MODIFIED_SECONDS) as f64,
                         );
                     }
                     h.set_file_acl(*backup, acl);
@@ -931,7 +931,7 @@ unsafe fn buf_write(
         let mut status = 1;
         let saved_scroll = *h.message_scroll;
         let mut previous_interrupt = *h.buffer_interrupt;
-        let whole = start == 1 && end == load::<i32>(buffer, h.buf_lines);
+        let whole = start == 1 && end == load::<i32>(buffer, crate::value::window::BUF_LINES);
         let mut undo_file = false;
         let mut hash_context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         let hash_state = hash_context.as_mut_ptr().cast::<c_void>();
@@ -939,14 +939,14 @@ unsafe fn buf_write(
         if filename.is_null() || *filename == 0 {
             return 0;
         }
-        if load::<*mut c_void>(buffer, h.buffer_memfile).is_null() {
+        if load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
             h.write_initial_error(false);
             return 0;
         }
         if h.write_check_secure() {
             return 0;
         }
-        if CStr::from_ptr(filename.cast()).to_bytes().len() >= h.path_size {
+        if CStr::from_ptr(filename.cast()).to_bytes().len() >= crate::value::window::PATH_SIZE {
             h.write_initial_error(true);
             return 0;
         }
@@ -996,13 +996,13 @@ unsafe fn buf_write(
             !original_name.is_null() && h.compare_filename(full_name, original_name) == 0;
         *h.no_wait_return += 1;
         let original_start =
-            load::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start);
-        let original_end = load::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end);
+            load::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_START);
+        let original_end = load::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_END);
         let start_position =
-            field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start);
+            field::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_START);
         (*start_position).line = start;
         (*start_position).col = 0;
-        let end_position = field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end);
+        let end_position = field::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_END);
         (*end_position).line = end;
         (*end_position).col = 0;
         let event_status = buf_write_do_autocmds(
@@ -1025,10 +1025,10 @@ unsafe fn buf_write(
         if event_status != 2 {
             return event_status;
         }
-        if *super::COMMAND_FLAGS & h.lock_marks_flag != 0 {
-            *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start) =
+        if *super::COMMAND_FLAGS & crate::value::window::LOCK_MARKS_FLAG != 0 {
+            *field::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_START) =
                 original_start;
-            *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end) = original_end;
+            *field::<crate::value::mbyte::Position>(buffer, crate::value::window::BUFFER_OPERATION_END) = original_end;
         }
         *h.message_scroll =
             i32::from(!(h.write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*super::EXITING));
@@ -1093,7 +1093,7 @@ unsafe fn buf_write(
             }
             previous_interrupt = *h.buffer_interrupt;
             *h.buffer_interrupt.cast_mut() = false;
-            *field::<bool>(buffer, h.buffer_saving) = true;
+            *field::<bool>(buffer, crate::value::window::BUFFER_SAVING) = true;
             if !(append && **super::WRITE_PATCH_MODE == 0)
                 && !filtering
                 && permissions >= 0
@@ -1137,12 +1137,12 @@ unsafe fn buf_write(
                     .to_bytes()
                     .contains(&b'Z')
             {
-                *field::<i32>(buffer, h.buffer_readonly) = 0;
+                *field::<i32>(buffer, crate::value::window::BUFFER_READONLY) = 0;
                 *super::NEED_TITLE = true;
                 h.status_redraw_all();
             }
-            end = end.min(load(buffer, h.buf_lines));
-            if load::<i32>(buffer, h.buffer_mlflags) & h.empty_ml_flag != 0 {
+            end = end.min(load(buffer, crate::value::window::BUF_LINES));
+            if load::<i32>(buffer, crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
                 start = end + 1;
             }
             if reset_changed && !new_file && overwriting && !(*super::EXITING && !backup.is_null()) {
@@ -1382,9 +1382,9 @@ unsafe fn buf_write(
                 let binary = if forced_binary != 0 {
                     i32::from(forced_binary == super::WRITE_FORCE_BINARY)
                 } else {
-                    load::<i32>(buffer, h.buffer_binary)
+                    load::<i32>(buffer, crate::value::window::BUFFER_BINARY)
                 };
-                if load::<i32>(buffer, h.buffer_bom) != 0
+                if load::<i32>(buffer, crate::value::window::BUFFER_BOM) != 0
                     && binary == 0
                     && (!append || permissions < 0)
                 {
@@ -1399,7 +1399,7 @@ unsafe fn buf_write(
                     }
                 }
                 state.start_line = start;
-                undo_file = load::<i32>(buffer, h.buffer_undofile) != 0
+                undo_file = load::<i32>(buffer, crate::value::window::BUFFER_UNDOFILE) != 0
                     && overwriting
                     && !append
                     && !filtering
@@ -1445,9 +1445,9 @@ unsafe fn buf_write(
                     if end == 0
                         || (line == end
                             && (binary != 0 || load::<i32>(buffer, super::BUFFER_FIXEOL) == 0)
-                            && ((binary != 0 && line == load::<i32>(buffer, h.buffer_noeol_line))
-                                || (line == load::<i32>(buffer, h.buf_lines)
-                                    && load::<i32>(buffer, h.buffer_eol) == 0)))
+                            && ((binary != 0 && line == load::<i32>(buffer, crate::value::window::BUFFER_NOEOL_LINE))
+                                || (line == load::<i32>(buffer, crate::value::window::BUF_LINES)
+                                    && load::<i32>(buffer, crate::value::window::BUFFER_EOL) == 0)))
                     {
                         line += 1;
                         no_eol = true;
@@ -1502,7 +1502,7 @@ unsafe fn buf_write(
                     end = 0;
                 }
                 if load::<i32>(buffer, super::BUFFER_FIXEOL) == 0
-                    && load::<i32>(buffer, h.buffer_eof) != 0
+                    && load::<i32>(buffer, crate::value::window::BUFFER_EOF) != 0
                 {
                     h.write_bytes_native(state.fd, c"\x1a".as_ptr().cast_mut().cast(), 1);
                 }
@@ -1682,17 +1682,17 @@ unsafe fn buf_write(
                         .contains(&b'+'))
             {
                 h.unchanged_buffer_full(buffer, true, false);
-                let tick = (*field::<Value>(buffer, h.buffer_tick_value)).data.number;
-                if load::<i64>(buffer, h.buffer_last_tick).wrapping_add(1) == tick {
-                    *field::<i64>(buffer, h.buffer_last_tick) = tick;
+                let tick = (*field::<Value>(buffer, crate::value::window::BUFFER_TICK_VALUE)).data.number;
+                if load::<i64>(buffer, crate::value::window::BUFFER_LAST_TICK).wrapping_add(1) == tick {
+                    *field::<i64>(buffer, crate::value::window::BUFFER_LAST_TICK) = tick;
                 }
                 h.write_undo_unchanged(buffer);
                 h.write_undo_save_number(buffer);
             }
             if overwriting {
                 h.memline_timestamp(buffer);
-                *field::<i32>(buffer, h.buffer_flags) &= if append {
-                    !h.buffer_new_flag
+                *field::<i32>(buffer, crate::value::window::BUFFER_FLAGS) &= if append {
+                    !crate::value::window::BUFFER_NEW_FLAG
                 } else {
                     !super::BUFFER_WRITE_MASK
                 };
@@ -1711,7 +1711,7 @@ unsafe fn buf_write(
                             h.set_file_times(
                                 original,
                                 load::<i64>(old_info, super::FILE_INFO_ACCESS_SECONDS) as f64,
-                                load::<i64>(old_info, h.file_info_modified_seconds) as f64,
+                                load::<i64>(old_info, crate::value::window::FILE_INFO_MODIFIED_SECONDS) as f64,
                             );
                         }
                     }
@@ -1752,7 +1752,7 @@ unsafe fn buf_write(
         if !success {
             *h.no_wait_return -= 1;
         }
-        *field::<bool>(buffer, h.buffer_saving) = false;
+        *field::<bool>(buffer, crate::value::window::BUFFER_SAVING) = false;
         ((*h.values).free)(backup.cast());
         if bytes != small {
             ((*h.values).free)(bytes.cast());
@@ -1771,9 +1771,9 @@ unsafe fn buf_write(
                 h.write_damage_warning();
                 if h.file_info(filename, old_info) {
                     eval_retired::reovim_write_store_file_info(buffer, old_info);
-                    *field::<i64>(buffer, h.read_mtime) = load(buffer, h.buffer_modified_seconds);
-                    *field::<i64>(buffer, h.read_mtime_ns) =
-                        load(buffer, h.buffer_modified_nanoseconds);
+                    *field::<i64>(buffer, crate::value::window::READ_MTIME) = load(buffer, crate::value::window::BUFFER_MODIFIED_SECONDS);
+                    *field::<i64>(buffer, crate::value::window::READ_MTIME_NS) =
+                        load(buffer, crate::value::window::BUFFER_MODIFIED_NANOSECONDS);
                 }
             }
         }

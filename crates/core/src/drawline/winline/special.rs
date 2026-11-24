@@ -49,12 +49,14 @@ pub(super) unsafe fn kernel_special(
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
         }
-        if state.code == 9 && (*field::<i32>(w, windows.win_list) == 0 || tab_cell(w, 0) != 0) {
+        if state.code == 9
+            && (*field::<i32>(w, crate::value::window::WIN_LIST) == 0 || tab_cell(w, 0) != 0)
+        {
             let mut virtual_column = line.virtual_column;
             let mut first = tab_cell(w, 0);
             let mut middle = tab_cell(w, 1);
             let mut last = tab_cell(w, 2);
-            if *field::<i32>(w, windows.win_list) != 0
+            if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
                 && *field::<u32>(w, LIST_OFFSETS[6]) != 0
                 && state.position.offset_from(text) < leading as isize
             {
@@ -65,7 +67,7 @@ pub(super) unsafe fn kernel_special(
             let showbreak = crate::options::reovim_get_showbreak_value(w, grid.options);
             if *showbreak != 0
                 && line.virtual_column == line.showbreak_column
-                && *field::<i32>(w, windows.win_wrap) != 0
+                && *field::<i32>(w, crate::value::window::WIN_WRAP) != 0
             {
                 virtual_column -= crate::text_unicode::reovim_text_clusters(
                     showbreak,
@@ -75,13 +77,15 @@ pub(super) unsafe fn kernel_special(
                     *(*cursor.mbyte).arabic != 0 && *(*cursor.mbyte).bidi == 0,
                 );
             }
-            let buffer = *field::<*mut c_void>(w, windows.win_buffer);
+            let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
             let mut tab_length = crate::render::reovim_tabstop_padding(
                 virtual_column,
                 *field::<i64>(buffer, BUFFER_TABSTOP),
                 *field::<*const i32>(buffer, BUFFER_VARIABLE_TABSTOPS),
             ) - 1;
-            if *field::<i32>(w, WINDOW_LINEBREAK) == 0 || *field::<i32>(w, windows.win_list) == 0 {
+            if *field::<i32>(w, WINDOW_LINEBREAK) == 0
+                || *field::<i32>(w, crate::value::window::WIN_LIST) == 0
+            {
                 line.extra_count = tab_length;
             } else {
                 let saved_extra = line.extra_count;
@@ -132,12 +136,12 @@ pub(super) unsafe fn kernel_special(
             let concealed = line.conceal_offset;
             super::super::reovim_fix_for_boguscols(line);
             if line.extra_count == tab_length + concealed
-                && *field::<i32>(w, windows.win_list) != 0
+                && *field::<i32>(w, crate::value::window::WIN_LIST) != 0
                 && tab_cell(w, 0) != 0
             {
                 tab_length += concealed;
             }
-            if *field::<i32>(w, windows.win_list) != 0 {
+            if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
                 state.cell = if line.extra_count == 0 && last != 0 {
                     last
                 } else {
@@ -162,7 +166,7 @@ pub(super) unsafe fn kernel_special(
             }
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
         } else if state.cell == 0
-            && (*field::<i32>(w, windows.win_list) != 0
+            && (*field::<i32>(w, crate::value::window::WIN_LIST) != 0
                 || ((line.from_column >= 0 || previous_start >= 0)
                     && line.to_column > line.virtual_column
                     && *screen.visual_mode != 22
@@ -188,7 +192,7 @@ pub(super) unsafe fn kernel_special(
                 }
                 line.extra_count = 0;
             }
-            state.cell = if *field::<i32>(w, windows.win_list) != 0
+            state.cell = if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
                 && *field::<u32>(w, LIST_OFFSETS[7]) > 0
             {
                 *field::<u32>(w, LIST_OFFSETS[7])
@@ -201,7 +205,7 @@ pub(super) unsafe fn kernel_special(
             line.attribute_count = 1;
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
         } else if state.cell != 0 {
-            let buffer = *field::<*mut c_void>(w, windows.win_buffer);
+            let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
             let text_host = &*windows.text_host;
             let decoded = if state.code < 0 {
                 state.code.wrapping_neg() & 255

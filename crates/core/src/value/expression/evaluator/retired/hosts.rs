@@ -30,37 +30,19 @@ pub(crate) unsafe extern "C" fn xmalloc(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
-// Other modules declare some of these with their own pointee types or as `C-unwind`; the
-// symbols are the same C functions.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    // Functions the tables only name (C, libc, libutf8proc or Rust exports); only their
-    // addresses are taken, so the signatures are not restated.
-    pub(crate) fn internal_error(where_str: *const u8);
-    pub(crate) fn api_new_luaref(original_ref: i32) -> i32;
-    pub(crate) fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8;
-    pub(crate) fn nlua_is_deferred_safe() -> bool;
-    pub(crate) fn msg_ext_set_append(append: bool);
-    pub(crate) fn msg_ext_set_kind(kind: *const u8);
-    pub(crate) fn msg_start();
-    pub(crate) fn msg_sb_eol();
-    pub(crate) fn msg_puts_hl(text: *const u8, hl_id: i32, history: bool);
-    pub(crate) fn msg_clr_eos();
-    pub(crate) fn msg(text: *const u8, hl_id: i32) -> bool;
-    pub(crate) fn verbose_enter();
-    pub(crate) fn verbose_leave();
-    pub(crate) fn msg_outnum(number: i32);
-
-    // Functions the ported callbacks call.
-    fn verb_msg(text: *const u8) -> i32;
-    pub(crate) fn msg_puts(text: *const u8);
-    fn verbose_enter_scroll();
-    fn verbose_leave_scroll();
-    fn msg_puts_len(text: *const u8, length: isize, highlight: i32, history: bool);
-    fn msg_end() -> bool;
-    fn emsg_multiline(text: *const u8, kind: *const u8, highlight: i32, multiline: bool) -> bool;
+pub(crate) use crate::lua::converter::executor::retired::{api_new_luaref, nlua_is_deferred_safe};
+/// `nlua_funcref_str()` with the untyped arena pointer the tables and callers use.
+pub(crate) unsafe extern "C" fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8 {
+    unsafe { crate::lua::converter::executor::retired::nlua_funcref_str(luaref, arena.cast()) }
 }
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
+use crate::ui::retired::msg::{
+    emsg_multiline, msg_end, msg_puts_len, verb_msg, verbose_enter_scroll, verbose_leave_scroll,
+};
+pub(crate) use crate::ui::retired::msg::{
+    internal_error, msg, msg_clr_eos, msg_ext_set_append, msg_ext_set_kind, msg_outnum, msg_puts,
+    msg_puts_hl, msg_sb_eol, msg_start, verbose_enter, verbose_leave,
+};
 
 pub(crate) use crate::runtime::retired::exestack;
 pub(crate) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::reovim_buffer_builtin_host;

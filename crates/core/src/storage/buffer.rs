@@ -40,16 +40,15 @@ unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
 }
 /// # Safety
 /// Buffer may be NULL; live Native option fields obey buftype's valid-value contract.
-pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32, host: *const Host) -> bool {
+pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32, _host: *const Host) -> bool {
     unsafe {
         if b.is_null() {
             return false;
         }
-        let w = &*(*host).window;
         if kind == 0 {
-            return *field::<bool>(b, w.buffer_help);
+            return *field::<bool>(b, crate::value::window::BUFFER_HELP);
         }
-        let text = *field::<*const u8>(b, w.cleanup_b_p_bt);
+        let text = *field::<*const u8>(b, crate::value::window::CLEANUP_B_P_BT);
         match kind {
             1 => *text == 0,
             2 => *text == b'q',
@@ -73,7 +72,7 @@ pub unsafe extern "C" fn reovim_buffer_reference(
         (*r).number = if b.is_null() {
             0
         } else {
-            *field::<i32>(b, (*h.window).buf_number)
+            *field::<i32>(b, crate::value::window::BUF_NUMBER)
         };
         (*r).free_count = *h.free_count;
     }
@@ -83,7 +82,9 @@ pub unsafe extern "C" fn reovim_buffer_reference(
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void, host: *const Host) {
     unsafe {
         let w = &*(*host).window;
-        let tick = (*field::<Value>(b, w.buffer_tick_value)).data.number;
+        let tick = (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
+            .data
+            .number;
         reovim_buf_set_changedtick(b, tick.wrapping_add(1), w);
     }
 }
@@ -93,7 +94,9 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *
     unsafe {
         let h = &*host;
         let w = &*h.window;
-        let tick = (*field::<Value>(b, w.buffer_tick_value)).data.number;
+        let tick = (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
+            .data
+            .number;
         let item = field::<Changedtick>(b, h.changedtick);
         item.write(Changedtick {
             value: Value {
@@ -106,7 +109,7 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *
         });
         reovim_tv_dict_add(
             w.values,
-            *field::<*mut Dict>(b, w.buffer_vars),
+            *field::<*mut Dict>(b, crate::value::window::BUFFER_VARS),
             item.cast::<DictItem>(),
         );
     }
@@ -140,7 +143,7 @@ pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void, host: *const Ho
     unsafe {
         let w = &*(*host).window;
         let mark = reovim_buflist_findfmark(b, w);
-        (*field::<Position>(mark, w.fmark_position)).line
+        (*field::<Position>(mark, crate::value::window::FMARK_POSITION)).line
     }
 }
 /// # Safety
@@ -170,13 +173,14 @@ pub unsafe extern "C" fn reovim_buffer_dispatch(
 pub unsafe extern "C" fn reovim_buffer_free_titles(host: *const Host) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
         reovim_xfree(
-            *(w.last_title_value)(false).cast::<*mut c_void>(),
+            *crate::storage::buffer_retired::reovim_buffer_last_title_value(false)
+                .cast::<*mut c_void>(),
             h.allocation,
         );
         reovim_xfree(
-            *(w.last_title_value)(true).cast::<*mut c_void>(),
+            *crate::storage::buffer_retired::reovim_buffer_last_title_value(true)
+                .cast::<*mut c_void>(),
             h.allocation,
         );
     }
@@ -195,8 +199,7 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
 ) {
     unsafe {
         let h = &*host;
-        let w = &*h.window;
-        let running = !(*field::<*mut c_void>(b, w.buf_terminal)).is_null()
+        let running = !(*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
             && crate::event::channel::reovim_channel_job_running_native(
                 *field::<i64>(b, h.channel) as u64,
             );
@@ -215,12 +218,14 @@ pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8, host: *const Hos
 }
 /// # Safety
 /// Native title/icon strings are live; UI calls retain original icon-before-title ordering.
-pub unsafe extern "C" fn reovim_buffer_reset_title(host: *const Host) {
+pub unsafe extern "C" fn reovim_buffer_reset_title(_host: *const Host) {
     unsafe {
-        let h = &*host;
-        let w = &*h.window;
-        super::buffer_retired::storage_icon(*(w.last_title_value)(true));
-        super::buffer_retired::storage_title(*(w.last_title_value)(false));
+        super::buffer_retired::storage_icon(
+            *crate::storage::buffer_retired::reovim_buffer_last_title_value(true),
+        );
+        super::buffer_retired::storage_title(
+            *crate::storage::buffer_retired::reovim_buffer_last_title_value(false),
+        );
     }
 }
 /// # Safety

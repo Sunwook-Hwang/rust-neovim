@@ -49,20 +49,30 @@ pub(super) struct Fields {
     pub(super) autocmd_context: usize,
     pub(super) script_name: usize,
 }
-unsafe extern "C" {
-
-    static mut IObuff: u8;
-    static mut NameBuff: u8;
-    static mut p_enc: *mut u8;
-    static mut cmdmod: [u64; 16];
-    fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    fn add_win_cmd_modifiers(
-        buf: *mut u8,
-        cmod: *const crate::command::dispatch::NativeModifiers,
-        multi_mods: *mut bool,
-    ) -> usize;
-    fn time_msg(mesg: *const u8, start: *const c_void);
-    fn fgets(buf: *mut u8, capacity: i32, fp: *mut c_void) -> *mut u8;
+pub(crate) use crate::ffi::libc_ext::{fdopen, fgets};
+/// `&IObuff`
+const IOBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::IObuff).cast();
+/// `&NameBuff`
+const NAMEBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::NameBuff).cast();
+/// `&p_enc`
+const P_ENC: *const *mut u8 = (&raw const crate::startup::globals_retired::p_enc).cast();
+/// `&cmdmod`
+const CMDMOD: *const [u64; 16] = (&raw const crate::startup::globals_retired::cmdmod).cast();
+unsafe fn add_win_cmd_modifiers(
+    buf: *mut u8,
+    cmod: *const crate::command::dispatch::NativeModifiers,
+    multi_mods: *mut bool,
+) -> usize {
+    unsafe {
+        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
+            buf,
+            cmod.cast(),
+            multi_mods,
+        )
+    }
+}
+unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
+    unsafe { crate::profile_retired::time_msg(mesg, start.cast()) }
 }
 
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {

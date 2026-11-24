@@ -1,14 +1,13 @@
 //! Direct C entry points, globals (`exestack`, `script_items`), and host structs for retired `runtime.c`.
 use super::{
-    Fields as StackFields, IObuff, NameBuff, add_win_cmd_modifiers, autoload,
+    CMDMOD, Fields as StackFields, IOBUFF, NAMEBUFF, P_ENC, add_win_cmd_modifiers, autoload,
     cache::{self, Cache, SearchPath},
-    cmdmod,
     commands::{self, Commands},
     complete, defaults,
     engine::Layout as EngineLayout,
     fdopen, fgets,
     lines::{self, Layout as CookieLayout},
-    named, p_enc, pack,
+    named, pack,
     reader::{self, Reader},
     script_info::{self, Info as ScriptInfoHost},
     scripts::{self, Layout as ScriptLayout},
@@ -172,7 +171,7 @@ unsafe extern "C-unwind" fn source_command_error(kind: i32, filename: *const u8)
 
 unsafe extern "C" fn expand_script_name(name: *const u8) {
     unsafe {
-        expand_env(name, &raw mut NameBuff, MAXPATHL as i32);
+        expand_env(name, NAMEBUFF, MAXPATHL as i32);
     }
 }
 
@@ -289,7 +288,9 @@ unsafe extern "C-unwind" fn source_range_is_lua(eap: *const c_void) -> bool {
     unsafe {
         let e = &*eap.cast::<Exarg>();
         let curbuf = *reovim_window_host.current_buf;
-        let handle = *curbuf.byte_add(reovim_window_host.buf_number).cast::<i32>();
+        let handle = *curbuf
+            .byte_add(crate::value::window::BUF_NUMBER)
+            .cast::<i32>();
         let mut items = [
             ApiObject {
                 kind: 2,
@@ -416,13 +417,13 @@ unsafe extern "C-unwind" fn source_time_message(name: *const u8, start: *mut u64
     unsafe {
         let s = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         let prefix = b"sourcing ";
-        let io = core::slice::from_raw_parts_mut(&raw mut IObuff, IOBUFF_SIZE);
+        let io = core::slice::from_raw_parts_mut(IOBUFF, IOBUFF_SIZE);
         let p_len = prefix.len().min(IOBUFF_SIZE - 1);
         io[..p_len].copy_from_slice(&prefix[..p_len]);
         let n_len = s.len().min(IOBUFF_SIZE - 1 - p_len);
         io[p_len..p_len + n_len].copy_from_slice(&s[..n_len]);
         io[p_len + n_len] = 0;
-        time_msg(&raw const IObuff, start.cast());
+        time_msg(IOBUFF.cast_const(), start.cast());
     }
 }
 
@@ -542,12 +543,12 @@ pub(super) fn commands_host() -> &'static Commands {
     COMMANDS.get_or_init(|| unsafe {
         Commands {
             full_name: reovim_window_host.buffer_full_name,
-            buffer_id: reovim_window_host.buf_number,
+            buffer_id: crate::value::window::BUF_NUMBER,
             conversion: offset_of!(SourceCookie, conv),
-            io: &raw mut IObuff,
+            io: IOBUFF,
             io_size: IOBUFF_SIZE,
-            encoding: &raw const p_enc,
-            modifiers: (&raw const cmdmod).cast(),
+            encoding: P_ENC,
+            modifiers: CMDMOD.cast(),
             options_script: c"$VIMRUNTIME/scripts/optwin.lua".as_ptr().cast_mut().cast(),
             open_flags: OPEN_FLAGS,
             read_mode: c"rb".as_ptr().cast(),
@@ -566,9 +567,9 @@ pub(super) fn script_info_host() -> &'static ScriptInfoHost {
     SCRIPT_INFO.get_or_init(|| ScriptInfoHost {
         variables: SCRIPTITEM_SN_VARS_OFF,
         dict: SCRIPTVAR_SV_DICT_OFF,
-        file: &raw mut NameBuff,
+        file: NAMEBUFF,
         file_size: NAMEBUFF_SIZE,
-        io: &raw mut IObuff,
+        io: IOBUFF,
         io_size: IOBUFF_SIZE,
         expand: expand_script_name,
         error: script_id_error,
@@ -582,7 +583,7 @@ pub(super) fn script_layout() -> &'static ScriptLayout {
         profiling: SCRIPTITEM_SN_PROF_ON_OFF,
         variables: SCRIPTITEM_SN_VARS_OFF,
         profile_lines: SCRIPTITEM_SN_PRL_GA_OFF,
-        io: &raw mut IObuff,
+        io: IOBUFF,
         io_size: IOBUFF_SIZE,
         message: script_message,
     })
@@ -597,29 +598,27 @@ pub(super) fn cache_host() -> &'static Cache {
 }
 
 pub(super) fn engine_host() -> &'static EngineLayout {
-    ENGINE.get_or_init(|| unsafe {
-        EngineLayout {
-            cookie_size: size_of::<SourceCookie>(),
-            conv_offset: offset_of!(SourceCookie, conv),
-            ft: reovim_window_host.buffer_filetype,
-            fname: reovim_window_host.buf_fname,
-            lua: SCRIPTITEM_SN_LUA_OFF,
-            prof: SCRIPTITEM_SN_PROF_ON_OFF,
-            force: SCRIPTITEM_SN_PR_FORCE_OFF,
-            count: SCRIPTITEM_SN_PR_COUNT_OFF,
-            total: SCRIPTITEM_SN_PR_TOTAL_OFF,
-            own: SCRIPTITEM_SN_PR_SELF_OFF,
-            start: SCRIPTITEM_SN_PR_START_OFF,
-            children: SCRIPTITEM_SN_PR_CHILDREN_OFF,
-            source_cmd: EVENT_SOURCECMD,
-            source_pre: EVENT_SOURCEPRE,
-            source_post: EVENT_SOURCEPOST,
-            sequence: &raw mut LAST_CURRENT_SID_SEQ,
-            range_is_lua: source_range_is_lua,
-            message: source_message,
-            time_message: source_time_message,
-            check_stack: source_check_stack,
-        }
+    ENGINE.get_or_init(|| EngineLayout {
+        cookie_size: size_of::<SourceCookie>(),
+        conv_offset: offset_of!(SourceCookie, conv),
+        ft: crate::value::window::BUFFER_FILETYPE,
+        fname: crate::value::window::BUF_FNAME,
+        lua: SCRIPTITEM_SN_LUA_OFF,
+        prof: SCRIPTITEM_SN_PROF_ON_OFF,
+        force: SCRIPTITEM_SN_PR_FORCE_OFF,
+        count: SCRIPTITEM_SN_PR_COUNT_OFF,
+        total: SCRIPTITEM_SN_PR_TOTAL_OFF,
+        own: SCRIPTITEM_SN_PR_SELF_OFF,
+        start: SCRIPTITEM_SN_PR_START_OFF,
+        children: SCRIPTITEM_SN_PR_CHILDREN_OFF,
+        source_cmd: EVENT_SOURCECMD,
+        source_pre: EVENT_SOURCEPRE,
+        source_post: EVENT_SOURCEPOST,
+        sequence: &raw mut LAST_CURRENT_SID_SEQ,
+        range_is_lua: source_range_is_lua,
+        message: source_message,
+        time_message: source_time_message,
+        check_stack: source_check_stack,
     })
 }
 

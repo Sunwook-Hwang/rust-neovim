@@ -18,7 +18,12 @@ use core::ptr;
 pub(super) struct CommandHost;
 
 unsafe fn index(h: &Host) -> *mut i32 {
-    unsafe { field(*(*h.windows).current_win, (*h.windows).win_arg_index) }
+    unsafe {
+        field(
+            *(*h.windows).current_win,
+            crate::value::window::WIN_ARG_INDEX,
+        )
+    }
 }
 unsafe fn count(h: &Host) -> i32 {
     unsafe { (*current_list(h)).entries.len }
@@ -41,7 +46,8 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
             return;
         }
         if !split
-            && (*entry(current_list(h), arg)).number != load::<i32>(*w.current_buf, w.buf_number)
+            && (*entry(current_list(h), arg)).number
+                != load::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER)
             && !reovim_check_can_set_curbuf_forceit((*e).forceit, w)
         {
             return;
@@ -51,8 +57,8 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
             if reovim_win_split(0, 0, w) == 0 {
                 return;
             }
-            *field::<i32>(*w.current_win, w.win_scrollbind) = 0;
-            *field::<i32>(*w.current_win, w.win_cursorbind) = 0;
+            *field::<i32>(*w.current_win, crate::value::window::WIN_SCROLLBIND) = 0;
+            *field::<i32>(*w.current_win, crate::value::window::WIN_CURSORBIND) = 0;
         } else {
             let mut other = true;
             if reovim_buf_hide(*w.current_buf, w) {
@@ -76,8 +82,10 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         }
         let win = *w.current_win;
         let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);
-        let flags = i32::from(reovim_buf_hide(load(win, w.win_buffer), w))
-            | if (*e).forceit != 0 { 8 } else { 0 };
+        let flags = i32::from(reovim_buf_hide(
+            load(win, crate::value::window::WIN_BUFFER),
+            w,
+        )) | if (*e).forceit != 0 { 8 } else { 0 };
         if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win, c.files()) == 0 {
             *index(h) = saved;
         } else if (*e).cmdidx != c.argdo() {
@@ -154,7 +162,7 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
             }
             super::reovim_arglist_unlink(current_list(h), h);
             if (*e).cmdidx == c.global() {
-                *field(*w.current_win, w.win_alist) = h.global;
+                *field(*w.current_win, crate::value::window::WIN_ALIST) = h.global;
             } else {
                 super::reovim_arglist_new(h);
             }

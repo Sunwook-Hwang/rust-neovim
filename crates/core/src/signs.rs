@@ -472,12 +472,17 @@ unsafe fn sign_define_by_name(
                         let windows = &*(*h.screen()).windows;
                         let mut w = *windows.first_win;
                         while !w.is_null() {
-                            let buffer =
-                                *w.cast::<u8>().add(windows.win_buffer).cast::<*mut c_void>();
+                            let buffer = *w
+                                .cast::<u8>()
+                                .add(crate::value::window::WIN_BUFFER)
+                                .cast::<*mut c_void>();
                             if buf_has_signs(buffer, h) {
                                 screen::reovim_redraw_buf_later(buffer, REDRAW_INVALID, h.screen());
                             }
-                            w = *w.cast::<u8>().add(windows.win_next).cast::<*mut c_void>();
+                            w = *w
+                                .cast::<u8>()
+                                .add(crate::value::window::WIN_NEXT)
+                                .cast::<*mut c_void>();
                         }
                         redrawn = true;
                     }

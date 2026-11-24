@@ -225,7 +225,7 @@ unsafe fn nearby(e: *mut Exarg) {
         p.col += 1;
         let index = adjacent::reovim_qf_adjacent(
             l,
-            *field::<i32>(*w.current_buf, w.buf_number),
+            *field::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER),
             &mut p,
             if (*e).addr_count > 0 { (*e).line2 } else { 0 },
             direction,

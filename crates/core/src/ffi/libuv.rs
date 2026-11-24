@@ -295,3 +295,11 @@ unsafe extern "C" {
     pub(crate) fn uv_fs_close(l: *mut c_void, req: *mut c_void, fd: i32, cb: FsCallback) -> i32;
     pub(crate) fn uv_translate_sys_error(error: i32) -> i32;
 }
+
+// Clock and diagnostics helpers used by `logging` and `matches` (`uv_timeval64_t` is passed
+// untyped).
+unsafe extern "C" {
+    pub(crate) fn uv_gettimeofday(tv: *mut c_void) -> i32;
+    pub(crate) fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
+    pub(crate) fn uv_hrtime() -> u64;
+}

@@ -26,7 +26,7 @@ unsafe fn sync_reference(p: *mut c_void) {
         while !w.is_null() {
             if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
                 && crate::storage::buffer::reovim_buffer_type(
-                    *field(w, windows.win_buffer),
+                    *field(w, crate::value::window::WIN_BUFFER),
                     2,
                     retired::storage_buffer_host(),
                 )
@@ -34,7 +34,7 @@ unsafe fn sync_reference(p: *mut c_void) {
                 *field::<i64>(w, WINDOW_HISTORY) = *field(p, WINDOW_HISTORY);
                 return;
             }
-            w = *field(w, windows.win_next)
+            w = *field(w, crate::value::window::WIN_NEXT)
         }
     }
 }
@@ -53,15 +53,15 @@ unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
             let mut w = if tab == *windows.current_tab {
                 *windows.first_win
             } else {
-                *field(tab, windows.tab_first)
+                *field(tab, crate::value::window::TAB_FIRST)
             };
             while !w.is_null() {
                 if properties::reovim_qf_is_window(w, s) != 0 {
-                    return *field(w, windows.win_buffer);
+                    return *field(w, crate::value::window::WIN_BUFFER);
                 }
-                w = *field(w, windows.win_next)
+                w = *field(w, crate::value::window::WIN_NEXT)
             }
-            tab = *field(tab, windows.tab_next)
+            tab = *field(tab, crate::value::window::TAB_NEXT)
         }
         ptr::null_mut()
     }
@@ -131,7 +131,7 @@ unsafe fn adjust(
                 let mut e = l.first;
                 let mut n = 1;
                 while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
-                    if (*e).buffer == *field::<i32>(b, retired::window_host().buf_number) {
+                    if (*e).buffer == *field::<i32>(b, crate::value::window::BUF_NUMBER) {
                         found = true;
                         if (*e).line >= first && (*e).line <= last {
                             if amount == i32::MAX {

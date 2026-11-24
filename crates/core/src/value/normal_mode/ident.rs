@@ -54,7 +54,7 @@ unsafe fn find_ident_at_pos(
     unsafe {
         let messages = &*h.messages;
         let screen = &*messages.screen;
-        let buffer = load(win, (*screen.windows).win_buffer);
+        let buffer = load(win, crate::value::window::WIN_BUFFER);
         let line = crate::storage::memline::reovim_ml_get_buf(
             buffer,
             lnum,
@@ -505,7 +505,6 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             }
         }
         let m = &*h.messages;
-        let windows = &*(*m.screen).windows;
         let search = &*(*m.options).completion_search;
         let local: *const u8 = load(*h.current_buf, h.buf_keywordprg);
         let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg } else { local }.cast())
@@ -545,7 +544,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             skip = offset;
         } else if key == i32::from(b']') {
             command.extend_from_slice(b"tselect ");
-        } else if load::<bool>(*h.current_buf, windows.buffer_help) {
+        } else if load::<bool>(*h.current_buf, crate::value::window::BUFFER_HELP) {
             command.extend_from_slice(b"help! ");
         } else if g {
             command.extend_from_slice(b"tjump ");
@@ -581,7 +580,8 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 }
             } else if keyword {
                 b"\\|\"\n*?["
-            } else if CStr::from_ptr(load(*h.current_buf, windows.buffer_filetype)).to_bytes()
+            } else if CStr::from_ptr(load(*h.current_buf, crate::value::window::BUFFER_FILETYPE))
+                .to_bytes()
                 == b"help"
             {
                 b""

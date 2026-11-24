@@ -273,7 +273,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
             if let Some(dir) = scroll {
                 let save = *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
                 *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>() = win;
-                curbuf = win_buf;
+                *CURBUF = win_buf;
                 let mut op: OperatorArguments = core::mem::zeroed();
                 let mut cmd: Command = core::mem::zeroed();
                 clear_oparg((&raw mut op).cast());
@@ -287,7 +287,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                     true,
                 );
                 *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>() = save;
-                curbuf = read(
+                *CURBUF = read(
                     *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
                     h.buffer,
                 );

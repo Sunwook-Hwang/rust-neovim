@@ -28,19 +28,12 @@ use crate::paths::path_tail;
 use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
 use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 
-unsafe extern "C" {
-    #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
-    static stdout: *mut c_void;
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
-
-    fn strftime(out: *mut u8, max: usize, fmt: *const u8, tm: *const c_void) -> usize;
-    fn strerror(errnum: c_int) -> *mut u8;
-    fn uv_gettimeofday(tv: *mut UvTimeval64) -> c_int;
-    fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
-    fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8;
-    #[cfg(unix)]
-    fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
+#[cfg(unix)]
+use crate::ffi::libc_ext::backtrace;
+use crate::ffi::libc_ext::{stderr, stdout, strerror, strftime};
+use crate::ffi::libuv::{uv_gettimeofday, uv_print_all_handles};
+unsafe fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8 {
+    unsafe { crate::environment::access::reovim_os_getenv_buf(name, buf, bufsize) }
 }
 
 unsafe extern "C" fn reovim_log_payload_str(
@@ -77,7 +70,7 @@ unsafe extern "C" fn reovim_log_timestamp(out: *mut u8, size: usize, millis: *mu
             tv_sec: 0,
             tv_usec: 0,
         };
-        *millis = if uv_gettimeofday(&mut t) == 0 {
+        *millis = if uv_gettimeofday((&raw mut t).cast()) == 0 {
             t.tv_usec / 1000
         } else {
             0

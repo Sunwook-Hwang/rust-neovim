@@ -13,7 +13,7 @@ pub(super) unsafe fn matches_buffer(
     unsafe {
         let w = &*h.windows;
         let item = entry(list, index);
-        if load::<i32>(buf, w.buf_number) == (*item).number {
+        if load::<i32>(buf, crate::value::window::BUF_NUMBER) == (*item).number {
             return true;
         }
         let name = load::<*mut u8>(buf, w.buffer_full_name);
@@ -23,20 +23,18 @@ pub(super) unsafe fn matches_buffer(
 
 pub(super) unsafe fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) -> bool {
     unsafe {
-        let w = &*h.windows;
         let list = list_of(win, h);
-        let index = load(win, w.win_arg_index);
+        let index = load(win, crate::value::window::WIN_ARG_INDEX);
         (0..(*list).entries.len).contains(&index)
-            && matches_buffer(list, index, load(win, w.win_buffer), h)
+            && matches_buffer(list, index, load(win, crate::value::window::WIN_BUFFER), h)
     }
 }
 
 pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
     unsafe {
-        let w = &*h.windows;
         let list = list_of(win, h);
         let count = (*list).entries.len;
-        let index = load::<i32>(win, w.win_arg_index);
+        let index = load::<i32>(win, crate::value::window::WIN_ARG_INDEX);
         let invalid = count > 1 && !reovim_arglist_editing_index(win, h);
         *field(win, h.win_index_invalid) = i32::from(invalid);
         if list != h.global {
@@ -47,7 +45,12 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
                 && !*h.had_last
                 && count > 0
                 && index < count
-                && matches_buffer(list, count - 1, load(win, w.win_buffer), h)
+                && matches_buffer(
+                    list,
+                    count - 1,
+                    load(win, crate::value::window::WIN_BUFFER),
+                    h,
+                )
             {
                 *h.had_last = true;
             }
@@ -65,15 +68,15 @@ pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
             let mut win: *mut c_void = if tp == *w.current_tab {
                 *w.first_win
             } else {
-                load(tp, w.tab_first)
+                load(tp, crate::value::window::TAB_FIRST)
             };
             while !win.is_null() {
                 if list_of(win, h) == current_list(h) {
                     reovim_arglist_check_index(win, h);
                 }
-                win = load(win, w.win_next);
+                win = load(win, crate::value::window::WIN_NEXT);
             }
-            tp = load(tp, w.tab_next);
+            tp = load(tp, crate::value::window::TAB_NEXT);
         }
     }
 }
@@ -106,7 +109,7 @@ pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
                 reovim_xfree(second.cast(), h.allocation);
                 if duplicate {
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(*w.current_win, w.win_arg_index);
+                    let index = field::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX);
                     if *index == j {
                         *index = i;
                     } else if *index > j {

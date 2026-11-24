@@ -105,7 +105,7 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
                 if reovim_vim_regexec_string(&mut m, item, 0, false, options.regex) {
                     found = true;
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(*w.current_win, w.win_arg_index);
+                    let index = field::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX);
                     if *index > j {
                         *index -= 1;
                     }
@@ -145,7 +145,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
             if load::<*mut u8>(*w.current_buf, w.buffer_full_name).is_null() {
                 return 0;
             }
-            text = load(*w.current_buf, w.buf_fname);
+            text = load(*w.current_buf, crate::value::window::BUF_FNAME);
             escaped = false;
         }
         let mut g = MaybeUninit::uninit();

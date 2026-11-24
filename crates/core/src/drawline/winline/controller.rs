@@ -16,7 +16,7 @@ unsafe fn completion(w: *mut c_void, n: i32, current: bool) -> bool {
 }
 unsafe fn reload(w: *mut c_void, n: i32, offset: i32) -> (*mut u8, *mut u8) {
     unsafe {
-        let buffer = *field::<*mut c_void>(w, (*windows_host()).win_buffer);
+        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
         let text = crate::storage::memline::reovim_ml_get_buf(buffer, n, memline_host());
         (text, text.offset(offset as isize))
     }
@@ -41,13 +41,13 @@ pub(crate) unsafe fn reovim_win_line(
     unsafe {
         let windows = &*windows_host();
         let screen = &*screen_host();
-        let width = *field::<i32>(w, windows.win_view_width);
-        let height = *field::<i32>(w, windows.win_view_height);
+        let width = *field::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
+        let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
         let current = w == *windows.current_win
             && n == (*field::<Position>(*windows.current_win, windows.win_cursor)).line;
         let folded = info.level != 0 && info.lines > 0;
-        let foldtext = folded && **field::<*const u8>(w, screen.window_fold_text) != 0;
-        let wrapped = *field::<i32>(w, windows.win_wrap) != 0 && !folded;
+        let foldtext = folded && **field::<*const u8>(w, crate::screen::WINDOW_FOLD_TEXT) != 0;
+        let wrapped = *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 && !folded;
         debug_assert!(start_row < end_row);
         let mut vars: LineVars = mem::zeroed();
         vars.line = n;
@@ -59,7 +59,7 @@ pub(crate) unsafe fn reovim_win_line(
         vars.showbreak_column = -1;
         vars.previous_number_attribute = -1;
         let line = ptr::addr_of_mut!(vars);
-        let buffer = *field::<*mut c_void>(w, windows.win_buffer);
+        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
         let draw_text = !concealed && n != *field::<i32>(buffer, (*cursor_host()).buf_lines) + 1;
         let mut preparation = prepare::State {
             extra: false,
@@ -206,15 +206,15 @@ pub(crate) unsafe fn reovim_win_line(
         let mut column_offset = 0;
         let mut terminal_attrs = [0i32; 1024];
         let terminal = *field::<*mut c_void>(
-            *field::<*mut c_void>(w, windows.win_buffer),
-            windows.buf_terminal,
+            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
+            crate::value::window::BUF_TERMINAL,
         );
         if !terminal.is_null() {
             retired::terminal_get_line_attributes(terminal, w, n, terminal_attrs.as_mut_ptr());
             preparation.extra = true;
         }
         let tree = field::<crate::marktree::Tree>(
-            *field::<*mut c_void>(w, windows.win_buffer),
+            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
             BUFFER_MARKTREE,
         );
         let inline = !foldtext && (*tree).meta[INLINE_META] > 0;
@@ -337,7 +337,7 @@ pub(crate) unsafe fn reovim_win_line(
                         background,
                         0,
                     );
-                    (*line).row = if *field::<i32>(w, windows.win_cursorcolumn) != 0 {
+                    (*line).row = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0 {
                         *field::<i32>(w, CURRENT_LINE_OFFSETS[0])
                             + *field::<i32>(w, CURRENT_LINE_OFFSETS[1])
                     } else {
@@ -713,7 +713,7 @@ pub(crate) unsafe fn reovim_win_line(
                 && ((*line).column <= left_width
                     || *position != 0
                     || (*line).filler_todo > 0
-                    || (*field::<i32>(w, windows.win_list) != 0
+                    || (*field::<i32>(w, crate::value::window::WIN_LIST) != 0
                         && *field::<u32>(w, LIST_OFFSETS[7]) != 0
                         && eol_pending)
                     || ((*line).extra_count != 0

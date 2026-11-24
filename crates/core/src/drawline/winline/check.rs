@@ -116,7 +116,7 @@ pub(super) unsafe fn kernel_check(
                 state.has_syntax = false;
             }
             state.text = crate::storage::memline::reovim_ml_get_impl(
-                *field::<*mut c_void>(w, windows.win_buffer),
+                *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
                 line.line,
                 false,
                 memline_host(),
@@ -210,8 +210,8 @@ pub(super) unsafe fn kernel_check(
             line.character_attribute = combine(state.base, state.primary);
         }
         if !(*field::<*mut c_void>(
-            *field::<*mut c_void>(w, windows.win_buffer),
-            windows.buf_terminal,
+            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
+            crate::value::window::BUF_TERMINAL,
         ))
         .is_null()
         {
@@ -269,7 +269,7 @@ pub(super) unsafe fn kernel_check(
                 }
             }
             if state.code == 9 && line.extra_count + line.column > width {
-                let buffer = *field::<*mut c_void>(w, windows.win_buffer);
+                let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
                 line.extra_count = crate::render::reovim_tabstop_padding(
                     line.virtual_column,
                     *field::<i64>(buffer, BUFFER_TABSTOP),
@@ -282,13 +282,13 @@ pub(super) unsafe fn kernel_check(
                 if state.code == 9 {
                     super::super::reovim_fix_for_boguscols(line);
                 }
-                if *field::<i32>(w, windows.win_list) == 0 {
+                if *field::<i32>(w, crate::value::window::WIN_LIST) == 0 {
                     state.code = 32;
                     state.cell = super::super::ascii_cell(b' ');
                 }
             }
         }
-        if *field::<i32>(w, windows.win_list) != 0 {
+        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
             state.in_multispace = state.code == 32
                 && (*state.position == b' '
                     || (state.previous > state.text && *state.previous.sub(1) == b' '));
@@ -297,7 +297,7 @@ pub(super) unsafe fn kernel_check(
             }
         }
         let column = state.position.offset_from(state.text);
-        if *field::<i32>(w, windows.win_list) != 0
+        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
             && ((((state.code == 160 && state.length == 2)
                 || (state.code == 0x202f && state.length == 3))
                 && list_cell(w, 5) != 0)

@@ -32,30 +32,30 @@ unsafe fn goto(w: *mut c_void, n: i32) {
         let wh = retired::window_host();
         let old = *wh.current_win;
         *wh.current_win = w;
-        *wh.current_buf = *field(w, wh.win_buffer);
+        *wh.current_buf = *field(w, crate::value::window::WIN_BUFFER);
         let pos = field::<Position>(*wh.current_win, wh.win_cursor);
         (*pos).line = n;
         (*pos).col = 0;
         (*pos).extra = 0;
-        *field::<i32>(*wh.current_win, wh.win_curswant) = 0;
+        *field::<i32>(*wh.current_win, crate::value::window::WIN_CURSWANT) = 0;
         crate::cursor::viewport::scroll::update_topline(*wh.current_win);
         crate::screen::redraw_later(*wh.current_win, 10);
-        *field::<bool>(*wh.current_win, wh.win_redr_status) = true;
+        *field::<bool>(*wh.current_win, crate::value::window::WIN_REDR_STATUS) = true;
         *wh.current_win = old;
-        *wh.current_buf = *field(*wh.current_win, wh.win_buffer);
+        *wh.current_buf = *field(*wh.current_win, crate::value::window::WIN_BUFFER);
     }
 }
 unsafe fn position(s: *mut Stack, old: i32) -> bool {
     unsafe {
         let n = (*current_list(s)).index;
         let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() {
-            let wh = retired::window_host();
-            if n <= (*lines(*field(w, wh.win_buffer))).count && old != n {
-                *field::<i32>(w, WIN_REDRAW_TOP) = old.min(n);
-                *field::<i32>(w, WIN_REDRAW_BOT) = old.max(n);
-                goto(w, n);
-            }
+        if !w.is_null()
+            && n <= (*lines(*field(w, crate::value::window::WIN_BUFFER))).count
+            && old != n
+        {
+            *field::<i32>(w, WIN_REDRAW_TOP) = old.min(n);
+            *field::<i32>(w, WIN_REDRAW_BOT) = old.max(n);
+            goto(w, n);
         }
         !w.is_null()
     }
@@ -70,16 +70,16 @@ unsafe fn titles(s: *mut Stack) {
             let mut w = if tab == *wh.current_tab {
                 *wh.first_win
             } else {
-                *field(tab, wh.tab_first)
+                *field(tab, crate::value::window::TAB_FIRST)
             };
             while !w.is_null() {
                 if properties::reovim_qf_is_window(w, s) != 0 {
                     *wh.current_win = w;
                     set_title(l);
                 }
-                w = *field(w, wh.win_next);
+                w = *field(w, crate::value::window::WIN_NEXT);
             }
-            tab = *field(tab, wh.tab_next);
+            tab = *field(tab, crate::value::window::TAB_NEXT);
         }
         *wh.current_win = saved;
     }
@@ -105,15 +105,16 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
                 let mut w = if tab == *wh.current_tab {
                     *wh.first_win
                 } else {
-                    *field(tab, wh.tab_first)
+                    *field(tab, crate::value::window::TAB_FIRST)
                 };
                 while !w.is_null() {
-                    if *field::<*mut c_void>(w, wh.win_buffer) == *wh.current_buf {
-                        *field::<i32>(w, wh.win_skipcol) = 0;
+                    if *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER) == *wh.current_buf
+                    {
+                        *field::<i32>(w, crate::value::window::WIN_SKIPCOL) = 0;
                     }
-                    w = *field(w, wh.win_next);
+                    w = *field(w, crate::value::window::WIN_NEXT);
                 }
-                tab = *field(tab, wh.tab_next);
+                tab = *field(tab, crate::value::window::TAB_NEXT);
             }
             retired::u_clearallandblockfree(*wh.current_buf);
         }
@@ -215,7 +216,7 @@ unsafe fn update(s: *mut Stack, old: *mut Entry) {
                 }
                 w
             };
-            winid = *field::<i32>(w, wh.win_handle);
+            winid = *field::<i32>(w, crate::value::window::WIN_HANDLE);
         }
         super::reovim_qf_increment_busy(owner);
         let mut save = MaybeUninit::<AutoCommandSave>::uninit();
@@ -270,7 +271,7 @@ unsafe fn update(s: *mut Stack, old: *mut Entry) {
             crate::autocmd::context::aucmd_restbuf(save.as_mut_ptr());
         }
         let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() && old_count < *field::<i32>(w, wh.win_botline) {
+        if !w.is_null() && old_count < *field::<i32>(w, crate::value::window::WIN_BOTLINE) {
             retired::redraw_buf_later(b, 40);
         }
         super::reovim_qf_decrement_busy(owner);

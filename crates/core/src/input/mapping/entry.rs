@@ -69,7 +69,6 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
     unsafe {
         let h = &*(&raw const crate::input::mapping::retired::reovim_mapping_host)
             .cast::<crate::input::mapping::MappingHost>();
-        let options = &*h.options;
         if kind == 0 {
             reovim_do_exmap(command, 1, h);
             return;
@@ -77,7 +76,7 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
         if kind == 1 || kind == 3 {
             let text = *command
                 .cast::<u8>()
-                .add(options.completion_ex_command)
+                .add(crate::options::COMPLETION_EX_COMMAND)
                 .cast::<*mut u8>();
             let argument = *command
                 .cast::<u8>()
@@ -86,7 +85,12 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
             let force = if kind == 1 {
                 1
             } else {
-                i32::from(*command.cast::<u8>().add(options.ex_force).cast::<bool>())
+                i32::from(
+                    *command
+                        .cast::<u8>()
+                        .add(crate::options::EX_FORCE)
+                        .cast::<bool>(),
+                )
             };
             reovim_mapping_clear(text, argument, force, i32::from(kind == 1), h);
             return;
@@ -95,7 +99,7 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
             *(&raw mut crate::startup::globals_retired::secure).cast::<i32>() = 2;
             let text = *command
                 .cast::<u8>()
-                .add(options.completion_ex_command)
+                .add(crate::options::COMPLETION_EX_COMMAND)
                 .cast::<*const u8>();
             show_secure_command(text);
         }

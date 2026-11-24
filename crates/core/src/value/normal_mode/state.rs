@@ -440,7 +440,8 @@ unsafe fn normal_redraw(h: &NormalHost, _s: *mut NormalState) {
                 crate::screen::reovim_showmode(screen);
             }
         }
-        *field::<i64>(*h.current_buf, w.buffer_last_used) = (w.current_time)();
+        *field::<i64>(*h.current_buf, crate::value::window::BUFFER_LAST_USED) =
+            crate::value::window::eval_retired::reovim_buffer_current_time();
         if !(*m.kept).is_null() {
             *m.history_off = true;
             display_kept_message(m);
@@ -484,7 +485,7 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             crate::value::normal_events::reovim_normal_check_change_events(h.change_events);
             normal_check_safe_state(h, s);
             if load::<i32>(*w.current_tab, h.tab_diff_update) != 0
-                || load::<i32>(*w.current_tab, w.tab_diff_invalid) != 0
+                || load::<i32>(*w.current_tab, crate::value::window::TAB_DIFF_INVALID) != 0
             {
                 crate::value::normal_mode::retired::callbacks::update_diffs();
                 *field::<i32>(*w.current_tab, h.tab_diff_update) = 0;

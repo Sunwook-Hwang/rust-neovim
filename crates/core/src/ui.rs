@@ -179,7 +179,7 @@ unsafe fn refresh(h: &UiHost) {
                 let mut tab = *w.first_tab;
                 while !tab.is_null() {
                     *field::<i64>(tab, TAB_CMDHEIGHT_OFFSET) = i64::from(had_messages);
-                    tab = load(tab, w.tab_next);
+                    tab = load(tab, crate::value::window::TAB_NEXT);
                 }
             }
             crate::message::reovim_msg_scroll_flush(h.messages);
@@ -324,9 +324,7 @@ unsafe fn mouse_has(mode: i32) -> bool {
                             *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                                 .cast::<crate::value::window::WindowHost>())
                             .current_buf,
-                            (*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-                                .cast::<crate::value::window::WindowHost>())
-                            .buffer_help,
+                            crate::value::window::BUFFER_HELP,
                         )
                     {
                         return true;
@@ -403,15 +401,17 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
         let window = *w.current_win;
-        let row = load::<i32>(window, w.win_row)
-            + load::<i32>(window, w.win_row_offset)
-            + load::<i32>(window, w.win_wrow);
-        let col = load::<i32>(window, w.win_col)
-            + load::<i32>(window, w.win_col_offset)
+        let row = load::<i32>(window, crate::value::window::WIN_ROW)
+            + load::<i32>(window, crate::value::window::WIN_ROW_OFFSET)
+            + load::<i32>(window, crate::value::window::WIN_WROW);
+        let col = load::<i32>(window, crate::value::window::WIN_COL)
+            + load::<i32>(window, crate::value::window::WIN_COL_OFFSET)
             + if load::<i32>(window, WIN_RIGHTLEFT_OFFSET) != 0 {
-                load::<i32>(window, w.win_view_width) - load::<i32>(window, w.win_wcol) - 1
+                load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
+                    - load::<i32>(window, crate::value::window::WIN_WCOL)
+                    - 1
             } else {
-                load::<i32>(window, w.win_wcol)
+                load::<i32>(window, crate::value::window::WIN_WCOL)
             };
         let grid =
             crate::compositor::reovim_ui_comp_get_grid_at_coord(row, col, (*h.messages).compositor)
@@ -800,8 +800,8 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             .cast::<crate::value::window::WindowHost>();
         let win = *w.current_win;
         if (*(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8) == 0
-            && load::<bool>(win, w.win_floating)
-            && load::<bool>(win, w.win_hide)
+            && load::<bool>(win, crate::value::window::WIN_FLOATING)
+            && load::<bool>(win, crate::value::window::WIN_HIDE)
         {
             if !*(&raw mut crate::ui::retired::reovim_flush_was_busy).cast::<bool>() {
                 retired::ui_call_busy_start();
@@ -1065,20 +1065,26 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
             .cast::<crate::value::window::WindowHost>();
         let mut win = *w.first_win;
         while !win.is_null() {
-            if load::<i32>(win, w.win_grid) == handle {
+            if load::<i32>(win, crate::value::window::WIN_GRID) == handle {
                 break;
             }
-            win = load(win, w.win_next);
+            win = load(win, crate::value::window::WIN_NEXT);
         }
         if win.is_null() {
             crate::api::incoming::reovim_api_indirect_reovim_ui_invalid_grid(error, handle as i64);
             return;
         }
-        if load::<bool>(win, w.win_floating) {
-            if width != load::<i32>(win, w.win_width) || height != load::<i32>(win, w.win_height) {
+        if load::<bool>(win, crate::value::window::WIN_FLOATING) {
+            if width != load::<i32>(win, crate::value::window::WIN_WIDTH)
+                || height != load::<i32>(win, crate::value::window::WIN_HEIGHT)
+            {
                 *field::<i32>(win, crate::value::window::WIN_CONFIG_WIDTH) = width.max(1);
                 *field::<i32>(win, crate::value::window::WIN_CONFIG_HEIGHT) = height.max(1);
-                crate::value::window::configure_float_copy(w, win, field(win, w.win_config));
+                crate::value::window::configure_float_copy(
+                    w,
+                    win,
+                    field(win, crate::value::window::WIN_CONFIG),
+                );
             }
         } else {
             *field::<i32>(win, crate::value::window::WIN_HEIGHT_REQUEST) = height.max(0);

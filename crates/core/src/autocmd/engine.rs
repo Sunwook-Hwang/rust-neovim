@@ -11,10 +11,12 @@ use crate::{
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-#[repr(C)]
-pub struct EngineHost {
-    pub buffer: [usize; 10],
-}
+/// Address token: every former `EngineHost` field is a constant now (`BUFFER`); the type stays
+/// because entry points and C contracts still pass `&reovim_autocmd_engine_host`.
+pub type EngineHost = u8;
+/// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
+/// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
+pub(crate) const BUFFER: [usize; 10] = [208, 7742, 7743, 7744, 136, 160, 168, 10688, 10416, 120];
 const AFILE_NULL: u16 = 1;
 const NO_EXPAND: u16 = 2;
 const RESTORE_CHANGED: u16 = 4;
@@ -30,7 +32,7 @@ fn end(c: u8) -> bool {
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn apply(
-    h: &EngineHost,
+    _h: &EngineHost,
     event: i32,
     mut fname: *mut u8,
     io: *mut u8,
@@ -41,7 +43,6 @@ pub(super) unsafe fn apply(
     data: *mut ApiObject,
 ) -> bool {
     unsafe {
-        let d = &*DISPATCH;
         let mut short = ptr::null_mut();
         let mut result = false;
         let key = *KEY_TYPED;
@@ -60,7 +61,7 @@ pub(super) unsafe fn apply(
             if *BUSY && !(force || *crate::autocmd::execution::NESTED) {
                 break 'run;
             }
-            if (d.aborting)() {
+            if crate::ex_eval::retired::c_aborting() {
                 break 'run;
             }
             if *SHELL_BUSY && flags & (SHELL | SHELL_POST) != 0 {
@@ -77,7 +78,7 @@ pub(super) unsafe fn apply(
                         *field::<*mut u8>(*crate::autocmd::registration::WINDOW, WINDOW[1]),
                         ptr::null(),
                     );
-                } else if !buf.is_null() && *field::<i32>(buf, h.buffer[4]) > 0 {
+                } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
                     win_ignore = true;
                     let mut tab = *crate::autocmd::registration::FIRST_TAB;
                     while !tab.is_null() {
@@ -120,7 +121,7 @@ pub(super) unsafe fn apply(
             let saved_match = *crate::autocmd::execution::MATCHED;
             let saved_busy = *BUSY;
             let saved_nested = *crate::autocmd::execution::NESTED;
-            let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, h.buffer[0]) != 0;
+            let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0;
             let old_buffer = *super::CURRENT_BUFFER;
             *FILENAME = if !io.is_null() {
                 io
@@ -129,7 +130,7 @@ pub(super) unsafe fn apply(
             } else if !fname.is_null() && !end(*fname) {
                 fname
             } else if !buf.is_null() {
-                *field::<*mut u8>(buf, h.buffer[5])
+                *field::<*mut u8>(buf, BUFFER[5])
             } else {
                 ptr::null_mut()
             };
@@ -148,14 +149,14 @@ pub(super) unsafe fn apply(
                 fname = if buf.is_null() {
                     ptr::null_mut()
                 } else if flags & SYNTAX != 0 {
-                    *field::<*mut u8>(buf, h.buffer[7])
+                    *field::<*mut u8>(buf, BUFFER[7])
                 } else if flags & FILETYPE != 0 {
-                    *field::<*mut u8>(buf, h.buffer[8])
+                    *field::<*mut u8>(buf, BUFFER[8])
                 } else {
-                    if !(*field::<*mut u8>(buf, h.buffer[6])).is_null() {
-                        short = execution::duplicate(*field::<*mut u8>(buf, h.buffer[6]));
+                    if !(*field::<*mut u8>(buf, BUFFER[6])).is_null() {
+                        short = execution::duplicate(*field::<*mut u8>(buf, BUFFER[6]));
                     }
-                    *field::<*mut u8>(buf, h.buffer[5])
+                    *field::<*mut u8>(buf, BUFFER[5])
                 };
                 if fname.is_null() {
                     fname = c"".as_ptr().cast_mut().cast();
@@ -201,14 +202,14 @@ pub(super) unsafe fn apply(
                     super::retired::saveRedobuff(redo.as_mut_ptr());
                     saved_redo = true;
                 }
-                *field::<bool>(*super::CURRENT_BUFFER, h.buffer[1]) =
-                    *field::<bool>(*super::CURRENT_BUFFER, h.buffer[2]);
+                *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) =
+                    *field::<bool>(*super::CURRENT_BUFFER, BUFFER[2]);
             }
             *BUSY = true;
             *SHELL_BUSY = flags & SHELL != 0;
             *NESTING += 1;
             if flags & FILETYPE != 0 {
-                *field::<bool>(*super::CURRENT_BUFFER, h.buffer[1]) = true;
+                *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = true;
             }
             let mut apc = ActiveCommand {
                 last_pattern: ptr::null_mut(),
@@ -296,10 +297,10 @@ pub(super) unsafe fn apply(
                 if saved_redo {
                     super::retired::restoreRedobuff(redo.as_mut_ptr());
                 }
-                *field::<bool>(*super::CURRENT_BUFFER, h.buffer[1]) = false;
+                *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
                 while !(*PENDING_BUFFER).is_null() {
                     let old = *PENDING_BUFFER;
-                    let next = *field::<*mut c_void>(old, h.buffer[9]);
+                    let next = *field::<*mut c_void>(old, BUFFER[9]);
                     ((*crate::autocmd::registry::ARRAYS).free)(old);
                     *PENDING_BUFFER = next;
                 }
@@ -311,10 +312,10 @@ pub(super) unsafe fn apply(
                 }
             }
             if *super::CURRENT_BUFFER == old_buffer && flags & RESTORE_CHANGED != 0 {
-                if (*field::<i32>(*super::CURRENT_BUFFER, h.buffer[0]) != 0) != saved_changed {
+                if (*field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0) != saved_changed {
                     *NEED_TITLE = true;
                 }
-                *field::<i32>(*super::CURRENT_BUFFER, h.buffer[0]) = i32::from(saved_changed);
+                *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) = i32::from(saved_changed);
             }
             registry::cleanup();
         }
@@ -322,7 +323,7 @@ pub(super) unsafe fn apply(
             registration::reovim_autocmd_remove_buffer(buf, ptr::null());
         }
         if result && flags & FILETYPE != 0 {
-            *field::<bool>(*super::CURRENT_BUFFER, h.buffer[3]) = true;
+            *field::<bool>(*super::CURRENT_BUFFER, BUFFER[3]) = true;
         }
         result
     }
@@ -344,7 +345,6 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
 ) -> bool {
     unsafe { apply(&*host, event, fname, io, force, group, buf, eap, data) }
 }
-crate::foundations::layout!(reovim_autocmd_engine_layout, EngineHost { buffer });
 
 /// # Safety
 /// Output must have room for the provided capacity.

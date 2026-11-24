@@ -162,7 +162,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
             }
         }
         if !e.is_null() && (*e).force_bin != 0 {
-            let option = field::<i32>(*w.current_buf, h.buffer_binary);
+            let option = field::<i32>(*w.current_buf, crate::options::BUFFER_BINARY);
             let old = *option;
             *option = i32::from((*e).force_bin == 1);
             reovim_set_options_bin(old, *option, 2, h);

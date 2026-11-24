@@ -19,13 +19,14 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         retired::block_autocmds();
         super::retired::reovim_undo_native_check(false);
         let old_flags = (*header).flags;
-        let new_flags = i32::from(*field::<i32>(current(u), (*u.window).buffer_changed_flag) != 0)
-            | if (*state(current(u), u)).flags & 1 != 0 {
-                2
-            } else {
-                0
-            }
-            | (old_flags & 4);
+        let new_flags =
+            i32::from(*field::<i32>(current(u), crate::value::window::BUFFER_CHANGED_FLAG) != 0)
+                | if (*state(current(u), u)).flags & 1 != 0 {
+                    2
+                } else {
+                    0
+                }
+                | (old_flags & 4);
         crate::storage::memline::native::setpcmark();
         let marks = field::<Mark>(current(u), save::B_NAMEDM);
         reovim_undo_clear_mark_data(marks, u);
@@ -222,8 +223,9 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         if (*cursor(u)).line <= (*state(current(u), u)).count {
             if (*header).cursor.line == (*cursor(u)).line {
                 (*cursor(u)).col = (*header).cursor.col;
-                if ((*u.window).virtual_active)(*(*u.window).current_win)
-                    && (*header).cursor_column >= 0
+                if crate::value::window::eval_retired::reovim_window_virtual_active(
+                    *(*u.window).current_win,
+                ) && (*header).cursor_column >= 0
                 {
                     crate::storage::memline::native::coladvance(
                         *(*u.window).current_win,

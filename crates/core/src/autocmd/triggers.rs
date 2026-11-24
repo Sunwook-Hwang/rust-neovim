@@ -70,9 +70,8 @@ export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
     let saved=*SECURE;
     *SECURE=0;
     *FILETYPE_RECURSIVE+=1;
-    let engine=&*crate::autocmd::context::ENGINE;
-    *field::<bool>(buf,engine.buffer[1])=true;
-    let ret=dispatch::apply(&*crate::autocmd::engine::DISPATCH,EVENTS[6],*field::<*mut u8>(buf,engine.buffer[8]),*field::<*mut u8>(buf,FILENAME),force || *FILETYPE_RECURSIVE==1,buf,ptr::null_mut());
+    *field::<bool>(buf,crate::autocmd::engine::BUFFER[1])=true;
+    let ret=dispatch::apply(&*crate::autocmd::engine::DISPATCH,EVENTS[6],*field::<*mut u8>(buf,crate::autocmd::engine::BUFFER[8]),*field::<*mut u8>(buf,FILENAME),force || *FILETYPE_RECURSIVE==1,buf,ptr::null_mut());
     *FILETYPE_RECURSIVE-=1;
     *SECURE=saved;
     ret

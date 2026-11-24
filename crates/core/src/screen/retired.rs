@@ -19,9 +19,7 @@ use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
-unsafe extern "C" {
-    static reovim_message_core_host: u8;
-}
+use crate::decoration_provider::reovim_message_core_host;
 
 pub(super) use crate::terminal::retired::c_terminal_suspended as terminal_suspended;
 use crate::ui::retired::ui_call_win_extmark;
@@ -145,12 +143,8 @@ unsafe impl Sync for ScreenHost {}
 #[unsafe(no_mangle)]
 pub static reovim_screen_host: ScreenHost = ScreenHost {
     interrupted: (&raw mut globals::got_int).cast(),
-    // offsetof(win_T, w_p_fdt)
-    window_fold_text: 928,
     display_flags: (&raw const globals::dy_flags).cast(),
     dollar_column: (&raw const globals::dollar_vcol).cast(),
-    // offsetof(win_T, w_botfill)
-    window_bottom_fill: 380,
     windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     must_redraw: (&raw mut globals::must_redraw).cast(),
     ruler: (&raw const globals::p_ru).cast(),
@@ -160,16 +154,8 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     frame_col: 2,
     decorations: &raw const crate::decoration_retired::reovim_decoration_host,
     state: (&raw const globals::State).cast(),
-    // offsetof(win_T, w_p_cocu)
-    win_conceal_cursor: 1120,
-    // offsetof(win_T, w_cursorline)
-    win_cursorline_row: 156,
-    // offsetof(win_T, w_nrwidth_width)
-    win_nrwidth_width: 10920,
     // offsetof(win_T, w_nrwidth_line_count)
     win_nrwidth_line_count: 10912,
-    // offsetof(win_T, w_statuscol_line_count)
-    win_statuscol_line_count: 10916,
     // offsetof(win_T, w_maxscwidth)
     win_max_sign_width: 680,
     // offsetof(win_T, w_scwidth)

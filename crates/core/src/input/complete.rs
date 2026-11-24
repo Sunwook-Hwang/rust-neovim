@@ -2575,9 +2575,9 @@ export!(reovim_get_filename_compl_info,(line:*mut u8,start:i32,column:i32)->i32,
 });
 export!(reovim_get_cmdline_compl_info,(line:*mut u8,column:i32)->i32,h,{
     copy_pattern(h,line,column as usize);let xp=h.command_expansion();crate::completion::reovim_set_cmd_context(xp,(*h.pattern()).data,(*h.pattern()).size as i32,column,0,h.options());
-    if field::<i32>(xp,(*h.options()).expand_context)==h.expansion_modes()[1] {h.expand_lua_pattern(xp);}
-    let context=field::<i32>(xp,(*h.options()).expand_context);
-    *h.column().cast_mut()=if context==h.expansion_modes()[2] || context==h.expansion_modes()[3] {column} else {field::<*mut u8>(xp,(*h.options()).expand_pattern).offset_from((*h.pattern()).data) as i32};
+    if field::<i32>(xp,crate::options::EXPAND_CONTEXT)==h.expansion_modes()[1] {h.expand_lua_pattern(xp);}
+    let context=field::<i32>(xp,crate::options::EXPAND_CONTEXT);
+    *h.column().cast_mut()=if context==h.expansion_modes()[2] || context==h.expansion_modes()[3] {column} else {field::<*mut u8>(xp,crate::options::EXPAND_PATTERN).offset_from((*h.pattern()).data) as i32};
     *h.length()=column-*h.column();1
 });
 export!(reovim_get_userdefined_compl_info,(column:i32,callback:*mut Callback,start_column:*mut i32)->i32,h,{

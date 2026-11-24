@@ -433,7 +433,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
             (edit.check_argument)(*r.window);
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
-                let tab_first_off = (*crate::host_tables::window()).tab_first;
+                let tab_first_off = crate::value::window::TAB_FIRST;
                 let mut tab = *r.first_tab;
                 while !tab.is_null() {
                     let mut window = if tab == *r.tab {

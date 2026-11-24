@@ -372,50 +372,46 @@ pub(super) fn io() -> &'static Host {
 }
 
 pub(super) fn snapshots() -> &'static SnapshotsLayout {
-    SNAPSHOTS.get_or_init(|| unsafe {
-        SnapshotsLayout {
-            next: reovim_window_host.buffer_next,
-            listed: reovim_window_host.buf_listed,
-            initialized: reovim_window_host.buffer_options_initialized,
-            cursor: reovim_window_host.buffer_last_cursor,
-            additional: reovim_window_host.buffer_additional,
-            timestamp: offset_of!(FileMarks, timestamp),
-            jumplist: reovim_mark_host.win_jump,
-            jump_count: reovim_mark_host.win_jump_len,
-            reg_index: op_reg_index,
-        }
+    SNAPSHOTS.get_or_init(|| SnapshotsLayout {
+        next: crate::value::window::BUFFER_NEXT,
+        listed: crate::value::window::BUF_LISTED,
+        initialized: crate::value::window::BUFFER_OPTIONS_INITIALIZED,
+        cursor: crate::value::window::BUFFER_LAST_CURSOR,
+        additional: crate::value::window::BUFFER_ADDITIONAL,
+        timestamp: offset_of!(FileMarks, timestamp),
+        jumplist: reovim_mark_host.win_jump,
+        jump_count: reovim_mark_host.win_jump_len,
+        reg_index: op_reg_index,
     })
 }
 
 pub(super) fn write_layout() -> &'static WriteLayout {
     WRITE_LAYOUT.get_or_init(|| unsafe {
         WriteLayout {
-            tab_next: reovim_window_host.tab_next,
-            tab_first: reovim_window_host.tab_first,
-            win_next: reovim_window_host.win_next,
+            tab_next: crate::value::window::TAB_NEXT,
+            tab_first: crate::value::window::TAB_FIRST,
+            win_next: crate::value::window::WIN_NEXT,
             win_pos: reovim_window_host.win_cursor,
-            changes: reovim_window_host.buffer_change_marks,
-            change_count: reovim_window_host.buffer_change_count,
+            changes: crate::value::window::BUFFER_CHANGE_MARKS,
+            change_count: crate::value::window::BUFFER_CHANGE_COUNT,
         }
     })
 }
 
 pub(super) fn restore() -> &'static RestoreLayout {
-    RESTORE.get_or_init(|| unsafe {
-        RestoreLayout {
-            args: reovim_window_host.win_alist,
-            argc: 0,
-            number: reovim_window_host.buf_number,
-            last_cursor: reovim_window_host.buffer_last_cursor,
-            changes: reovim_window_host.buffer_change_marks,
-            change_count: reovim_window_host.buffer_change_count,
-            jumps: reovim_mark_host.win_jump,
-            jump_count: reovim_mark_host.win_jump_len,
-            jump_index: reovim_mark_host.win_jump_idx,
-            win_buf: reovim_window_host.win_buffer,
-            change_index: reovim_mark_host.win_change_idx,
-            oldfiles: VV_OLDFILES,
-        }
+    RESTORE.get_or_init(|| RestoreLayout {
+        args: crate::value::window::WIN_ALIST,
+        argc: 0,
+        number: crate::value::window::BUF_NUMBER,
+        last_cursor: crate::value::window::BUFFER_LAST_CURSOR,
+        changes: crate::value::window::BUFFER_CHANGE_MARKS,
+        change_count: crate::value::window::BUFFER_CHANGE_COUNT,
+        jumps: reovim_mark_host.win_jump,
+        jump_count: reovim_mark_host.win_jump_len,
+        jump_index: reovim_mark_host.win_jump_idx,
+        win_buf: crate::value::window::WIN_BUFFER,
+        change_index: reovim_mark_host.win_change_idx,
+        oldfiles: VV_OLDFILES,
     })
 }
 

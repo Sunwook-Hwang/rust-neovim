@@ -85,12 +85,14 @@ enum Status {
 }
 
 use crate::ffi::{libc_ext::atoi, libuv::uv_strerror};
+use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
+pub(crate) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
+/// `&p_verbose`
+const P_VERBOSE: *const i64 = (&raw const crate::startup::globals_retired::p_verbose).cast();
+/// `&curbuf`
+const CURBUF: *const Native = (&raw const crate::startup::globals_retired::curbuf).cast();
+// Generated keyset lookups (`keysets_defs.generated.h`), not Rust items.
 unsafe extern "C" {
-    static mut p_verbose: i64;
-    static mut curbuf: Native;
-    fn concat_fnames_realloc(left: *mut u8, right: *const u8, sep: bool) -> *mut u8;
-    pub(crate) fn verbose_enter();
-    pub(crate) fn verbose_leave();
     fn KeyDict__shada_search_pat_get_field(
         str_: *const u8,
         len: usize,
@@ -255,7 +257,7 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         let mut file = MaybeUninit::<File>::uninit();
         let fp = file.as_mut_ptr();
         let err = file_open(fp.cast(), path, 1, 0);
-        if p_verbose > 1 {
+        if *P_VERBOSE > 1 {
             let suffix = |show, id| {
                 if show {
                     msg(id).cast()
@@ -310,13 +312,13 @@ unsafe extern "C" fn reovim_shada_read_everything(
 pub(crate) unsafe extern "C" fn reovim_check_marks_read() {
     unsafe {
         let h = retired::io();
-        if !read::<bool>(curbuf, h.marks_read)
+        if !read::<bool>(*CURBUF, h.marks_read)
             && reovim_get_shada_parameter(i32::from(b'\'')) > 0
-            && !read::<Native>(curbuf, h.fullname).is_null()
+            && !read::<Native>(*CURBUF, h.fullname).is_null()
         {
             reovim_shada_read_marks();
         }
-        write(curbuf, h.marks_read, true);
+        write(*CURBUF, h.marks_read, true);
     }
 }
 unsafe extern "C" fn reovim_shada_read_string(data: ApiString, flags: i32) {

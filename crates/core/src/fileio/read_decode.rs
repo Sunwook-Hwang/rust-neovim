@@ -293,7 +293,7 @@ pub(super) unsafe fn decode(
         }
         if flags != 0 {
             reader.unicode(block, flags)
-        } else if load::<i32>(buffer, w.buffer_binary) == 0 {
+        } else if load::<i32>(buffer, crate::value::window::BUFFER_BINARY) == 0 {
             reader.validate(block, converted, filesize)
         } else {
             false

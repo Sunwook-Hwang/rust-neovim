@@ -53,8 +53,8 @@ struct Host {
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }
 
-unsafe fn list_of(win: *mut c_void, h: &Host) -> *mut ArgList {
-    unsafe { load(win, (*h.windows).win_alist) }
+unsafe fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
+    unsafe { load(win, crate::value::window::WIN_ALIST) }
 }
 
 unsafe fn current_list(h: &Host) -> *mut ArgList {
@@ -116,7 +116,7 @@ unsafe extern "C" fn reovim_arglist_new(h: &Host) {
     unsafe {
         let win = *(*h.windows).current_win;
         let list = reovim_xmalloc(size_of::<ArgList>(), h.allocation).cast::<ArgList>();
-        *field(win, (*h.windows).win_alist) = list;
+        *field(win, crate::value::window::WIN_ALIST) = list;
         (*list).refs = 1;
         *h.max_id += 1;
         (*list).id = *h.max_id;
@@ -130,7 +130,7 @@ const REUSE_CURRENT: i32 = 1;
 unsafe fn set_locked(win: *mut c_void, locked: bool, h: &Host) {
     unsafe {
         *h.locked = locked;
-        *field(win, (*h.windows).win_locked) = locked;
+        *field(win, crate::value::window::WIN_LOCKED) = locked;
     }
 }
 
@@ -235,7 +235,7 @@ unsafe extern "C" fn reovim_arglist_add_list(
         }
         set_locked(win, false, h);
         (*list_of(win, h)).entries.len += count;
-        let index = field::<i32>(win, windows.win_arg_index);
+        let index = field::<i32>(win, crate::value::window::WIN_ARG_INDEX);
         if old_count > 0 && *index >= after {
             *index += count;
         }
@@ -246,7 +246,7 @@ unsafe extern "C" fn reovim_arglist_name(item: *const Entry, h: &Host) -> *mut u
     unsafe {
         let buf = reovim_buflist_findnr((*item).number, h.windows);
         if !buf.is_null() {
-            let name = load::<*mut u8>(buf, (*h.windows).buf_fname);
+            let name = load::<*mut u8>(buf, crate::value::window::BUF_FNAME);
             if !name.is_null() {
                 return name;
             }
@@ -357,30 +357,27 @@ pub(crate) mod retired {
     static ALL_HOST: OnceLock<all::AllCfg> = OnceLock::new();
 
     unsafe fn state_host() -> &'static Host {
-        STATE_HOST.get_or_init(|| unsafe {
-            Host {
-                allocation: &raw const reovim_allocation_host,
-                arrays: &raw const reovim_array_host,
-                windows: crate::host_tables::window(),
-                global: (&raw mut crate::startup::globals_retired::global_alist).cast::<ArgList>(),
-                max_id: (&raw mut crate::startup::globals_retired::max_alist_id).cast::<i32>(),
-                locked: &raw mut ARGLIST_LOCKED,
-                had_last: (&raw mut crate::startup::globals_retired::arg_had_last).cast::<bool>(),
-                interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
-                lock_error,
-                input: &raw const reovim_os_input_host,
-                #[cfg(windows)]
-                adjust_slashes: Some(slash_adjust),
-                #[cfg(not(windows))]
-                adjust_slashes: None,
-                paths: &raw const reovim_native_path_host,
-                win_index_invalid: (*crate::host_tables::window()).win_arg_index
-                    + core::mem::size_of::<i32>(),
-                options: crate::host_tables::option(),
-                pattern: &raw const reovim_file_pattern_host,
-                no_match,
-                full_compare: path_full_compare,
-            }
+        STATE_HOST.get_or_init(|| Host {
+            allocation: &raw const reovim_allocation_host,
+            arrays: &raw const reovim_array_host,
+            windows: crate::host_tables::window(),
+            global: (&raw mut crate::startup::globals_retired::global_alist).cast::<ArgList>(),
+            max_id: (&raw mut crate::startup::globals_retired::max_alist_id).cast::<i32>(),
+            locked: &raw mut ARGLIST_LOCKED,
+            had_last: (&raw mut crate::startup::globals_retired::arg_had_last).cast::<bool>(),
+            interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
+            lock_error,
+            input: &raw const reovim_os_input_host,
+            #[cfg(windows)]
+            adjust_slashes: Some(slash_adjust),
+            #[cfg(not(windows))]
+            adjust_slashes: None,
+            paths: &raw const reovim_native_path_host,
+            win_index_invalid: crate::value::window::WIN_ARG_INDEX + core::mem::size_of::<i32>(),
+            options: crate::host_tables::option(),
+            pattern: &raw const reovim_file_pattern_host,
+            no_match,
+            full_compare: path_full_compare,
         })
     }
 

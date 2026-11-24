@@ -87,7 +87,7 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
         let w = tabs.windows();
         let old = *w.current_win;
         *w.current_win = win;
-        *w.current_buf = load(win, w.win_buffer);
+        *w.current_buf = load(win, crate::value::window::WIN_BUFFER);
         *field::<i32>(*w.current_buf, h.lock) += 1;
         options::reovim_set_option_value_give_err(
             h.diff_option,
@@ -102,7 +102,7 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
         );
         *field::<i32>(*w.current_buf, h.lock) -= 1;
         *w.current_win = old;
-        *w.current_buf = load(old, w.win_buffer);
+        *w.current_buf = load(old, crate::value::window::WIN_BUFFER);
     }
 }
 
@@ -140,20 +140,23 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         fold::reovim_fold_new_level(&raw const reovim_fold_query_host);
         *w.current_win = old;
 
-        for (current, saved) in [(w.win_scrollbind, h.scroll), (w.win_cursorbind, h.cursor)] {
-            if load::<i32>(win, w.win_diff) == 0 {
+        for (current, saved) in [
+            (crate::value::window::WIN_SCROLLBIND, h.scroll),
+            (crate::value::window::WIN_CURSORBIND, h.cursor),
+        ] {
+            if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
                 *field::<i32>(win, saved) = load(win, current);
             }
             *field::<i32>(win, current) = 1;
         }
         if *tabs.flags & FOLLOW_WRAP == 0 {
-            if load::<i32>(win, w.win_diff) == 0 {
-                *field::<i32>(win, h.wrap) = load(win, w.win_wrap);
+            if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
+                *field::<i32>(win, h.wrap) = load(win, crate::value::window::WIN_WRAP);
             }
-            *field::<i32>(win, w.win_wrap) = 0;
-            *field::<i32>(win, w.win_skipcol) = 0;
+            *field::<i32>(win, crate::value::window::WIN_WRAP) = 0;
+            *field::<i32>(win, crate::value::window::WIN_SKIPCOL) = 0;
         }
-        if load::<i32>(win, w.win_diff) == 0 {
+        if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
             remember_text(win, folds.method, h.method);
         }
         let opts = (*tabs.view).options;
@@ -162,7 +165,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
             size: 4,
         };
         options::reovim_set_option_direct_for(
-            (*opts).foldmethod_index,
+            crate::options::FOLDMETHOD_INDEX,
             OptionValue {
                 kind: 2,
                 data: OptionData { string: diff },
@@ -174,25 +177,25 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
             opts,
         );
 
-        if load::<i32>(win, w.win_diff) == 0 {
+        if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
             *field::<i32>(win, h.enabled) = load(win, folds.enabled);
-            *field::<i64>(win, h.level) = load(win, w.window_foldlevel);
-            remember_text(win, w.win_foldcolumn, h.column);
+            *field::<i64>(win, h.level) = load(win, crate::value::window::WINDOW_FOLDLEVEL);
+            remember_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column);
         }
-        let column = field::<*mut u8>(win, w.win_foldcolumn);
+        let column = field::<*mut u8>(win, crate::value::window::WIN_FOLDCOLUMN);
         release(*column);
         let diff_foldcolumn =
             *(&raw const crate::startup::globals_retired::diff_foldcolumn).cast::<i32>();
         debug_assert!((0..=9).contains(&diff_foldcolumn));
         *column = copy_text([b'0' + diff_foldcolumn as u8, 0].as_ptr());
         *field::<i32>(win, folds.enabled) = 1;
-        *field::<i64>(win, w.window_foldlevel) = 0;
+        *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = 0;
         fold::reovim_fold_update_all(win, &raw const reovim_fold_mutation_host);
         viewport::reovim_changed_window_setting(win, tabs.view);
         horizontal_scroll(true);
         *field::<i32>(win, h.saved) = 1;
         reovim_set_diff_option(win, true);
-        if add_buffer && !reovim_diff_buf_add(load(win, w.win_buffer), tabs) {
+        if add_buffer && !reovim_diff_buf_add(load(win, crate::value::window::WIN_BUFFER), tabs) {
             ((*diff_update_host().files).error)(4);
         }
         reovim_redraw_later(win, 40, (*tabs.view).screen);
@@ -208,25 +211,27 @@ pub(super) unsafe fn reovim_ex_diffthis() {
 unsafe fn restore_options(win: *mut c_void) {
     unsafe {
         let tabs = diff_tabs();
-        let w = tabs.windows();
         let h = diff_window_host();
         let folds = &reovim_fold_host;
-        for (current, saved) in [(w.win_scrollbind, h.scroll), (w.win_cursorbind, h.cursor)] {
+        for (current, saved) in [
+            (crate::value::window::WIN_SCROLLBIND, h.scroll),
+            (crate::value::window::WIN_CURSORBIND, h.cursor),
+        ] {
             if load::<i32>(win, current) != 0 {
                 *field::<i32>(win, current) = load(win, saved);
             }
         }
         if *tabs.flags & FOLLOW_WRAP == 0
-            && load::<i32>(win, w.win_wrap) == 0
+            && load::<i32>(win, crate::value::window::WIN_WRAP) == 0
             && load::<i32>(win, h.wrap) != 0
         {
-            *field::<i32>(win, w.win_wrap) = 1;
-            *field::<i32>(win, w.win_leftcol) = 0;
+            *field::<i32>(win, crate::value::window::WIN_WRAP) = 1;
+            *field::<i32>(win, crate::value::window::WIN_LEFTCOL) = 0;
         }
         restore_text(win, folds.method, h.method, c"manual");
-        restore_text(win, w.win_foldcolumn, h.column, c"0");
-        if load::<i64>(win, w.window_foldlevel) == 0 {
-            *field::<i64>(win, w.window_foldlevel) = load(win, h.level);
+        restore_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column, c"0");
+        if load::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) == 0 {
+            *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = load(win, h.level);
         }
         if load::<i32>(win, folds.enabled) != 0 {
             *field::<i32>(win, folds.enabled) = if fold::reovim_fold_method_manual(win, folds) {
@@ -247,7 +252,7 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
         let mut win = *w.first_win;
         while !win.is_null() {
             if if force {
-                load::<i32>(win, w.win_diff) != 0
+                load::<i32>(win, crate::value::window::WIN_DIFF) != 0
             } else {
                 win == *w.current_win
             } {
@@ -255,14 +260,14 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
                 if load::<i32>(win, diff_window_host().saved) != 0 {
                     restore_options(win);
                 }
-                *field::<i32>(win, w.win_topfill) = 0;
+                *field::<i32>(win, crate::value::window::WIN_TOPFILL) = 0;
                 viewport::reovim_changed_window_setting(win, tabs.view);
                 if !reovim_diff_buf_adjust(win, tabs) {
                     ((*diff_update_host().files).error)(4);
                 }
             }
-            any |= load::<i32>(win, w.win_diff) != 0;
-            win = load(win, w.win_next);
+            any |= load::<i32>(win, crate::value::window::WIN_DIFF) != 0;
+            win = load(win, crate::value::window::WIN_NEXT);
         }
         if force {
             reovim_diff_buf_clear(tabs);
@@ -307,7 +312,7 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
             return;
         }
         (*e).cmdidx = diff_window_host().split_command;
-        *field::<i32>(*w.current_win, w.win_diff) = 1;
+        *field::<i32>(*w.current_win, crate::value::window::WIN_DIFF) = 1;
         editing::reovim_do_exedit(
             e,
             old,
@@ -333,7 +338,11 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
             }
         }
         let current = *w.current_win;
-        window::reovim_scroll_to_fraction(current, load(current, w.win_height), w);
+        window::reovim_scroll_to_fraction(
+            current,
+            load(current, crate::value::window::WIN_HEIGHT),
+            w,
+        );
     }
 }
 

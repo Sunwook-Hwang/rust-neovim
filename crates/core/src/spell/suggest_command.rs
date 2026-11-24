@@ -4,7 +4,7 @@ use super::characters::{self, OFF_B_P_SPL, OFF_W_P_SPELL};
 use super::language;
 use super::navigation;
 use super::retired::{
-    curwin_ptr, option_host, reovim_mbyte_host, reovim_normal_mode_host, reovim_os_input_host,
+    curwin_ptr, reovim_mbyte_host, reovim_normal_mode_host, reovim_os_input_host,
     reovim_spell_navigation_host, reovim_spell_sugcommand_message, reovim_storage_change_host,
     reovim_storage_undo_host, repl_from, repl_to, spell_suggest_timeout, sps_flags, sps_limit,
 };
@@ -56,7 +56,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
         // When 'rightleft' is set the list is drawn right-left.
         let rl = *(*curwin_ptr())
             .cast::<u8>()
-            .add(option_host().rightleft_window)
+            .add(crate::options::RIGHTLEFT_WINDOW)
             .cast::<i32>()
             != 0;
         *msg.command_rightleft.cast_mut() = rl;

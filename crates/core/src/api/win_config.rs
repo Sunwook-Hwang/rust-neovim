@@ -169,7 +169,7 @@ unsafe fn conflict(e: *mut Error, name: &CStr, other: &CStr) {
 unsafe fn defaults() -> Config {
     unsafe {
         let mut c = mem::MaybeUninit::<Config>::uninit();
-        (windows().init_config)(c.as_mut_ptr().cast());
+        crate::value::window::eval_retired::reovim_window_init_config(c.as_mut_ptr().cast());
         c.assume_init()
     }
 }
@@ -533,11 +533,10 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
 }
 unsafe fn generate_error(wp: *mut c_void, attribute: &CStr, e: *mut Error) {
     unsafe {
-        let w = windows();
-        if !wp.is_null() && read::<bool>(wp, w.win_floating) {
+        if !wp.is_null() && read::<bool>(wp, crate::value::window::WIN_FLOATING) {
             let text = format!(
                 "Required: 'relative' when reconfiguring floating window {}",
-                read::<i32>(wp, w.win_handle)
+                read::<i32>(wp, crate::value::window::WIN_HANDLE)
             );
             fail(e, 1, text.as_bytes());
         } else {
@@ -614,7 +613,7 @@ unsafe fn parse_config(
         let mut source = if wp.is_null() {
             defaults()
         } else {
-            read::<Config>(wp, windows().win_config)
+            read::<Config>(wp, crate::value::window::WIN_CONFIG)
         };
         window::reovim_merge_win_config(
             c.cast(),
@@ -750,7 +749,7 @@ unsafe fn parse_config_inner(
             || (has(o, WIN)
                 && !split
                 && !wp.is_null()
-                && read::<bool>(wp, w.win_floating)
+                && read::<bool>(wp, crate::value::window::WIN_FLOATING)
                 && c.relative == 1)
         {
             let target = helpers::reovim_api_find_window_by_handle(
@@ -765,17 +764,20 @@ unsafe fn parse_config_inner(
                 fail(e, 0, b"floating window cannot be relative to itself");
                 return false;
             }
-            c.window = read(target, w.win_handle);
+            c.window = read(target, crate::value::window::WIN_HANDLE);
         } else {
             if has(o, WIN) {
-                if !split && !relative && (wp.is_null() || !read::<bool>(wp, w.win_floating)) {
+                if !split
+                    && !relative
+                    && (wp.is_null() || !read::<bool>(wp, crate::value::window::WIN_FLOATING))
+                {
                     required(e, c"non-float with 'win' requires 'split' or 'vertical'");
                     return false;
                 }
                 c.window = o.win;
             }
             if c.window == 0 {
-                c.window = read(*w.current_win, w.win_handle);
+                c.window = read(*w.current_win, crate::value::window::WIN_HANDLE);
             }
         }
         if has(o, FOCUSABLE) {
@@ -843,7 +845,7 @@ unsafe fn parse_config_inner(
             let border =
                 *(*(*(&raw const reovim_grid_host).cast::<GridHost>()).options).window_border;
             if *border != 0
-                && (wp.is_null() || !read::<bool>(wp, w.win_floating))
+                && (wp.is_null() || !read::<bool>(wp, crate::value::window::WIN_FLOATING))
                 && !parse_winborder(c, border, e)
             {
                 return false;
@@ -881,17 +883,16 @@ unsafe fn parse_config_inner(
 }
 unsafe fn split_dir(win: *mut c_void) -> i32 {
     unsafe {
-        let w = windows();
-        let frame = read::<*mut c_void>(win, w.win_frame);
+        let frame = read::<*mut c_void>(win, crate::value::window::WIN_FRAME);
         if frame.is_null() {
             return 0;
         }
-        let parent = read::<*mut c_void>(frame, w.frame_parent);
+        let parent = read::<*mut c_void>(frame, crate::value::window::FRAME_PARENT);
         if parent.is_null() {
             return 0;
         }
-        let next = !read::<*mut c_void>(frame, w.frame_next).is_null();
-        if read::<i8>(parent, w.frame_layout) as i32 == 2i32 {
+        let next = !read::<*mut c_void>(frame, crate::value::window::FRAME_NEXT).is_null();
+        if read::<i8>(parent, crate::value::window::FRAME_LAYOUT) as i32 == 2i32 {
             if next { 2 } else { 3 }
         } else if next {
             0
@@ -959,8 +960,7 @@ unsafe fn get_config(id: i32, a: *mut Arena, e: *mut Error) -> Options {
         if p.is_null() {
             return out;
         }
-        let w = windows();
-        let c = field::<Config>(p, w.win_config);
+        let c = field::<Config>(p, crate::value::window::WIN_CONFIG);
         let cfg = &*c;
         out.focusable = cfg.focusable;
         out.external = cfg.external;
@@ -970,7 +970,7 @@ unsafe fn get_config(id: i32, a: *mut Arena, e: *mut Error) -> Options {
         for key in [FOCUSABLE, EXTERNAL, HIDE, MOUSE, STYLE] {
             out.present |= KEY_BITS[key];
         }
-        let floating = read::<bool>(p, w.win_floating);
+        let floating = read::<bool>(p, crate::value::window::WIN_FLOATING);
         if floating {
             out.width = cfg.width as i64;
             out.height = cfg.height as i64;
@@ -1071,8 +1071,8 @@ unsafe fn get_config(id: i32, a: *mut Arena, e: *mut Error) -> Options {
             }
             out.present |= KEY_BITS[BORDER];
         } else if !cfg.external {
-            out.width = read::<i32>(p, w.win_width) as i64;
-            out.height = read::<i32>(p, w.win_height) as i64;
+            out.width = read::<i32>(p, crate::value::window::WIN_WIDTH) as i64;
+            out.height = read::<i32>(p, crate::value::window::WIN_HEIGHT) as i64;
             out.split = helpers::borrowed(
                 [c"left", c"right", c"above", c"below"][split_dir(p) as usize]
                     .as_ptr()
@@ -1120,12 +1120,12 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
             fail(e, 0, b"Cannot move last non-floating window");
             return false;
         }
-        if read::<bool>(win, w.win_locked) {
+        if read::<bool>(win, crate::value::window::WIN_LOCKED) {
             fail(e, 0, b"Cannot move window to another tabpage whilst in use");
             return false;
         }
         if window::reovim_window_layout_locked_err(
-            w.command_size,
+            crate::value::window::COMMAND_SIZE,
             e.cast(),
             (&raw const crate::api::window::reovim_window_host).cast(),
         ) {
@@ -1145,7 +1145,7 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
             );
             return false;
         }
-        if (w.aucmd)(win) {
+        if crate::value::window::eval_retired::reovim_window_aucmd(win) {
             fail(e, 0, b"Cannot move autocmd window to another tabpage");
             return false;
         }
@@ -1168,7 +1168,7 @@ unsafe fn find_altwin(win: *mut c_void, tp: *mut c_void) -> *mut c_void {
         } else {
             tp
         };
-        if read::<bool>(win, w.win_floating) {
+        if read::<bool>(win, crate::value::window::WIN_FLOATING) {
             window::reovim_win_float_find_altwin(
                 win,
                 native_tab,
@@ -1215,7 +1215,7 @@ unsafe fn minimal_style(win: *mut c_void) {
             win,
             (&raw const crate::api::window::reovim_window_host).cast(),
         );
-        (w.didset_window_options)(win, true);
+        crate::value::window::eval_retired::reovim_buffer_didset_options(win, true);
         crate::cursor::viewport::reovim_changed_window_setting(win, (*w.mouse).viewport);
     }
 }
@@ -1243,11 +1243,11 @@ unsafe fn open_window(bid: i32, enter: bool, o: *const Options, e: *mut Error) -
             return 0;
         }
         if c.noautocmd {
-            (w.block)(true)
+            crate::value::window::eval_retired::reovim_window_block(true)
         }
         let result = open_window_inner(b, enter, &*o, &mut c, e);
         if c.noautocmd {
-            (w.block)(false)
+            crate::value::window::eval_retired::reovim_window_block(false)
         }
         result
     }
@@ -1277,7 +1277,7 @@ unsafe fn open_window_inner(
             if parent.is_null() {
                 return 0;
             }
-            if split && read::<bool>(parent, w.win_floating) {
+            if split && read::<bool>(parent, crate::value::window::WIN_FLOATING) {
                 fail(e, 0, b"Cannot split a floating window");
                 return 0;
             }
@@ -1355,15 +1355,17 @@ unsafe fn open_window_inner(
                 e,
             );
             if !created.is_null() {
-                *field::<Config>(created, w.win_config) = *c;
+                *field::<Config>(created, crate::value::window::WIN_CONFIG) = *c;
                 if size > 0 {
-                    if vertical && read::<i32>(created, w.win_width) != size {
+                    if vertical && read::<i32>(created, crate::value::window::WIN_WIDTH) != size {
                         window::reovim_win_setwidth_win(
                             size,
                             created,
                             (&raw const crate::api::window::reovim_window_host).cast(),
                         );
-                    } else if !vertical && read::<i32>(created, w.win_height) != size {
+                    } else if !vertical
+                        && read::<i32>(created, crate::value::window::WIN_HEIGHT) != size
+                    {
                         window::reovim_win_setheight_win(
                             size,
                             created,
@@ -1374,7 +1376,11 @@ unsafe fn open_window_inner(
             }
             created
         } else {
-            if read::<i32>(read(*w.current_win, w.win_buffer), 148usize) != 0 {
+            if read::<i32>(
+                read(*w.current_win, crate::value::window::WIN_BUFFER),
+                148usize,
+            ) != 0
+            {
                 fail(e, 0, b"E1159: Cannot open a float when closing the buffer");
                 return 0;
             }
@@ -1406,7 +1412,11 @@ unsafe fn open_window_inner(
                 (&raw const crate::api::window::reovim_window_host).cast(),
             );
             debug_assert_eq!(result, 1);
-            if (w.apply_buffer_event)(w.event_winnew, ptr::null_mut(), *w.current_buf) {
+            if crate::value::window::eval_retired::reovim_buffer_apply_event(
+                crate::value::window::EVENT_WINNEW,
+                ptr::null_mut(),
+                *w.current_buf,
+            ) {
                 tp = window::reovim_win_find_tabpage(
                     win,
                     (&raw const crate::api::window::reovim_window_host).cast(),
@@ -1434,7 +1444,7 @@ unsafe fn open_window_inner(
                 reference.as_mut_ptr(),
                 (&raw const crate::api::window::reovim_window_host).cast(),
             )
-            && b != read::<*mut c_void>(win, w.win_buffer)
+            && b != read::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
         {
             let block = *w.current_win != win && !c.noautocmd;
             if block {
@@ -1469,7 +1479,7 @@ unsafe fn open_window_inner(
         if c.style == 1 {
             minimal_style(win)
         }
-        read(win, w.win_handle)
+        read(win, crate::value::window::WIN_HANDLE)
     }
 }
 unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
@@ -1482,10 +1492,9 @@ unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
         if win.is_null() {
             return;
         }
-        let w = windows();
         let o = &*o;
-        let was_split = !read::<bool>(win, w.win_floating);
-        let mut c = read::<Config>(win, w.win_config);
+        let was_split = !read::<bool>(win, crate::value::window::WIN_FLOATING);
+        let mut c = read::<Config>(win, crate::value::window::WIN_CONFIG);
         let old_style = c.style;
         let split = o.relative.size == 0
             && !(has(o, EXTERNAL) && o.external)
@@ -1571,7 +1580,7 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
                 if *w.current_win == win {
                     let message = format!(
                         "Failed to switch away from window {}",
-                        read::<i32>(win, w.win_handle)
+                        read::<i32>(win, crate::value::window::WIN_HANDLE)
                     );
                     fail(e, 0, message.as_bytes());
                     return false;
@@ -1597,7 +1606,7 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
                 debug_assert!(!alt.is_null());
             }
         }
-        if !read::<bool>(win, w.win_floating) {
+        if !read::<bool>(win, crate::value::window::WIN_FLOATING) {
             if new_float(win, c, e).is_null() {
                 restore_current(win, moving);
                 return false;
@@ -1633,11 +1642,13 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
                 append_tp,
                 (&raw const crate::api::window::reovim_window_host).cast(),
             );
-            if tp != *w.current_tab && read::<*mut c_void>(tp, w.tab_current) == win {
-                *field::<*mut c_void>(tp, w.tab_current) = alt;
+            if tp != *w.current_tab
+                && read::<*mut c_void>(tp, crate::value::window::TAB_CURRENT) == win
+            {
+                *field::<*mut c_void>(tp, crate::value::window::TAB_CURRENT) = alt;
             }
             compositor::reovim_ui_comp_remove_grid(
-                field(win, w.win_grid),
+                field(win, crate::value::window::WIN_GRID),
                 crate::host_tables::compositor(),
             );
             crate::screen::reovim_redraw_later(
@@ -1678,7 +1689,7 @@ unsafe fn resize_split(win: *mut c_void, o: &Options, c: *mut Config, was_split:
             );
         }
         window::reovim_merge_win_config(
-            field(win, windows().win_config),
+            field(win, crate::value::window::WIN_CONFIG),
             c.cast(),
             (&raw const crate::api::window::reovim_window_host).cast(),
         );
@@ -1688,7 +1699,7 @@ unsafe fn resize_split(win: *mut c_void, o: &Options, c: *mut Config, was_split:
 unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Error) -> bool {
     unsafe {
         let w = windows();
-        let was_split = !read::<bool>(win, w.win_floating);
+        let was_split = !read::<bool>(win, crate::value::window::WIN_FLOATING);
         let has_split = has(o, SPLIT);
         let vertical = has(o, VERTICAL);
         let old = split_dir(win);
@@ -1732,7 +1743,7 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
             (&raw const crate::api::window::reovim_window_host).cast(),
         );
         if !parent.is_null() {
-            if read::<bool>(parent, w.win_floating) {
+            if read::<bool>(parent, crate::value::window::WIN_FLOATING) {
                 fail(e, 0, b"Cannot split a floating window");
                 return false;
             }
@@ -1758,7 +1769,7 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
             if *w.current_win == win {
                 let message = format!(
                     "Failed to switch away from window {}",
-                    read::<i32>(win, w.win_handle)
+                    read::<i32>(win, crate::value::window::WIN_HANDLE)
                 );
                 fail(e, 0, message.as_bytes());
                 return false;
@@ -1777,8 +1788,8 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
                 restore_current(win, moving);
                 return false;
             }
-            if was_split == read::<bool>(win, w.win_floating)
-                || read::<bool>(parent, w.win_floating)
+            if was_split == read::<bool>(win, crate::value::window::WIN_FLOATING)
+                || read::<bool>(parent, crate::value::window::WIN_FLOATING)
             {
                 fail(e, 0, b"Floating state of windows to split changed");
                 restore_current(win, moving);
@@ -1789,8 +1800,8 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
         let mut unflat = ptr::null_mut();
         let alt;
         if was_split {
-            let frame = read::<*mut c_void>(win, w.win_frame);
-            let frame_parent = read::<*mut c_void>(frame, w.frame_parent);
+            let frame = read::<*mut c_void>(win, crate::value::window::WIN_FRAME);
+            let frame_parent = read::<*mut c_void>(frame, crate::value::window::FRAME_PARENT);
             if frame_parent.is_null() {
                 fail(e, 0, b"Cannot move last non-floating window");
                 restore_current(win, moving);
@@ -1802,23 +1813,26 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
                 tp
             };
             if !parent.is_null()
-                && read::<i32>(parent, w.win_handle) == read::<i32>(win, w.win_handle)
+                && read::<i32>(parent, crate::value::window::WIN_HANDLE)
+                    == read::<i32>(win, crate::value::window::WIN_HANDLE)
             {
                 let mut frames = 0;
-                let mut fr = read::<*mut c_void>(frame_parent, w.frame_child);
+                let mut fr = read::<*mut c_void>(frame_parent, crate::value::window::FRAME_CHILD);
                 while !fr.is_null() {
                     frames += 1;
-                    fr = read(fr, w.frame_next)
+                    fr = read(fr, crate::value::window::FRAME_NEXT)
                 }
                 let mut neighbor = ptr::null_mut();
                 if frames > 2 {
-                    if !read::<*mut c_void>(frame_parent, w.frame_parent).is_null() {
+                    if !read::<*mut c_void>(frame_parent, crate::value::window::FRAME_PARENT)
+                        .is_null()
+                    {
                         neighbor = read(
                             win,
                             if (*c).split == 2 || (*c).split == 0 {
-                                w.win_next
+                                crate::value::window::WIN_NEXT
                             } else {
-                                w.win_prev
+                                crate::value::window::WIN_PREV
                             },
                         );
                     }
@@ -1917,7 +1931,7 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
         .is_null();
         if !success {
             window::reovim_win_append(
-                read(win, w.win_prev),
+                read(win, crate::value::window::WIN_PREV),
                 win,
                 if tp == *w.current_tab {
                     ptr::null_mut()
@@ -1951,15 +1965,15 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
             if (*e).kind == -1 {
                 let message = format!(
                     "Failed to move window {} into split",
-                    read::<i32>(win, w.win_handle)
+                    read::<i32>(win, crate::value::window::WIN_HANDLE)
                 );
                 fail(e, 0, message.as_bytes());
             }
             restore_current(win, moving);
             return false;
         }
-        if tp != parent_tp && read::<*mut c_void>(tp, w.tab_current) == win {
-            *field::<*mut c_void>(tp, w.tab_current) = alt;
+        if tp != parent_tp && read::<*mut c_void>(tp, crate::value::window::TAB_CURRENT) == win {
+            *field::<*mut c_void>(tp, crate::value::window::TAB_CURRENT) = alt;
         }
         resize_split(win, o, c, was_split)
     }

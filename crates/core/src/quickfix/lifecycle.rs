@@ -32,7 +32,6 @@ unsafe fn set_location(w: *mut c_void, s: *mut Stack) {
 unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
     unsafe {
         let o = owner();
-        let windows = retired::window_host();
         let qfwin = properties::reovim_qf_find_window(s);
         if !qfwin.is_null() {
             if (*s).current < (*s).count {
@@ -52,7 +51,10 @@ unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
             (*s).count = 0
         } else if !qfwin.is_null() {
             let new = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32, o);
-            (*new).buffer = *field::<i32>(*field(qfwin, windows.win_buffer), windows.buf_number);
+            (*new).buffer = *field::<i32>(
+                *field(qfwin, crate::value::window::WIN_BUFFER),
+                crate::value::window::BUF_NUMBER,
+            );
             super::reovim_qf_free_location(field(qfwin, crate::quickfix::OFF_WIN_LL_REF), o);
             *field(qfwin, crate::quickfix::OFF_WIN_LL_REF) = new;
             if w != qfwin {
@@ -180,7 +182,7 @@ unsafe fn mark(id: i32) -> bool {
             let mut w = if tab == *windows.current_tab {
                 *windows.first_win
             } else {
-                *field(tab, windows.tab_first)
+                *field(tab, crate::value::window::TAB_FIRST)
             };
             while !w.is_null() {
                 let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
@@ -193,9 +195,9 @@ unsafe fn mark(id: i32) -> bool {
                         return true;
                     }
                 }
-                w = *field(w, windows.win_next);
+                w = *field(w, crate::value::window::WIN_NEXT);
             }
-            tab = *field(tab, windows.tab_next);
+            tab = *field(tab, crate::value::window::TAB_NEXT);
         }
         false
     }

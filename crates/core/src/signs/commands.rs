@@ -230,7 +230,7 @@ pub(super) unsafe fn sign_unplace_cmd(
             .line;
             buffer = *w
                 .cast::<u8>()
-                .add((*h.windows()).win_buffer)
+                .add(crate::value::window::WIN_BUFFER)
                 .cast::<*mut c_void>();
         }
         if sign_unplace(buffer, id.max(0), group, line, h) == 0 && line > 0 {
@@ -347,7 +347,7 @@ pub(super) unsafe fn parse_sign_cmd_args(
             let w = *(*h.windows()).current_win;
             *buffer = *w
                 .cast::<u8>()
-                .add((*h.windows()).win_buffer)
+                .add(crate::value::window::WIN_BUFFER)
                 .cast::<*mut c_void>();
         }
         1

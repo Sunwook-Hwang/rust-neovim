@@ -44,9 +44,6 @@ unsafe fn helper() -> &'static helpers::Host {
 unsafe fn fields<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { p.byte_add(o).cast::<T>().read() }
 }
-unsafe fn windows() -> &'static crate::value::window::WindowHost {
-    unsafe { &*vim::reovim_api_vim_host.windows }
-}
 unsafe fn options() -> *const options::OptionHost {
     unsafe { (*vim::reovim_api_vim_host.grids).options }
 }
@@ -386,14 +383,14 @@ unsafe fn vars(
                 if p.is_null() {
                     return NIL;
                 }
-                fields::<*mut VimDict>(p, windows().buffer_vars)
+                fields::<*mut VimDict>(p, crate::value::window::BUFFER_VARS)
             }
             1 => {
                 let p = window(id, e);
                 if p.is_null() {
                     return NIL;
                 }
-                fields::<*mut VimDict>(p, windows().win_vars)
+                fields::<*mut VimDict>(p, crate::value::window::WIN_VARS)
             }
             2 => {
                 let p =
@@ -401,7 +398,7 @@ unsafe fn vars(
                 if p.is_null() {
                     return NIL;
                 }
-                fields::<*mut VimDict>(p, windows().tab_vars)
+                fields::<*mut VimDict>(p, crate::value::window::TAB_VARS)
             }
             _ => (*helper().evaluator).global_dict,
         };

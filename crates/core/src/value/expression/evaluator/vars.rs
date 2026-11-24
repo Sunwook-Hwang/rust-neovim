@@ -1868,15 +1868,21 @@ impl VarRuntimeHost {
                 let window =
                     crate::value::window::control::reovim_prevwin_curwin(self.window_control);
                 if a0 == 1 {
-                    let buffer = *window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();
+                    let buffer = *window
+                        .cast::<u8>()
+                        .add(crate::value::window::WIN_BUFFER)
+                        .cast::<*mut u8>();
                     *buffer.add((*self.buffer).buf_vars).cast::<*mut Dict>()
                 } else {
-                    *window.cast::<u8>().add(w.win_vars).cast::<*mut Dict>()
+                    *window
+                        .cast::<u8>()
+                        .add(crate::value::window::WIN_VARS)
+                        .cast::<*mut Dict>()
                 }
             } else {
                 *(*w.current_tab)
                     .cast::<u8>()
-                    .add(w.tab_vars)
+                    .add(crate::value::window::TAB_VARS)
                     .cast::<*mut Dict>()
             };
             core::ptr::addr_of_mut!((*dict).table)

@@ -17,13 +17,10 @@ use super::{
 use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 use crate::{
     api::{autocmd::Commands, win_config::Config},
-    decoration::{ApiError, ApiObject, ApiString},
+    decoration::{ApiObject, ApiString},
     garray::string_len,
     maps::Map,
-    value::{
-        Callback,
-        expression::evaluator::{AutoCommandSave, BufferReference, parser::ScriptContext},
-    },
+    value::{Callback, expression::evaluator::AutoCommandSave},
 };
 use core::{ffi::c_void, ptr};
 
@@ -31,42 +28,17 @@ unsafe extern "C-unwind" {
     // C globals the tables point at.
     #[cfg(windows)]
     pub(crate) static mut p_ssl: i32;
-
-    // C functions the kernels call directly (formerly named by host fields).
-    pub(super) fn nlua_set_sctx(context: *mut ScriptContext);
-    #[cfg(windows)]
-    pub(super) fn forward_slash(fname: *mut u8);
-    pub(super) fn nlua_call_ref(
-        reference: i32,
-        name: *const u8,
-        args: crate::decoration::ApiArray,
-        mode: i32,
-        arena: *mut c_void,
-        err: *mut ApiError,
-    ) -> ApiObject;
-    fn msg_ext_set_kind(kind: *const u8);
-    fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
-
 }
 
-unsafe extern "C" {
-    // C functions the ported `static` callbacks and the kernels call, declared `extern "C"` as
-    // elsewhere in the crate.
-    pub(super) fn verbose_enter();
-    pub(super) fn verbose_leave();
-    fn verbose_enter_scroll();
-    fn verbose_leave_scroll();
-    // semsg/smsg moved to crate::message::{semsg_fmt, smsg_fmt}
-    fn give_warning(text: *const core::ffi::c_char, highlight: bool, history: bool);
-    fn msg_start();
-    fn msg_puts(text: *const u8);
-    fn msg_clr_eos();
-    fn msg_end() -> bool;
-    fn msg_advance(column: i32);
-    fn msg_outtrans(text: *const u8, highlight: i32, history: bool) -> i32;
-    fn msg_puts_title(text: *const u8);
-    fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
-}
+pub(super) use crate::lua::converter::executor::retired::{nlua_call_ref, nlua_set_sctx};
+// `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
+#[cfg(windows)]
+pub(super) use crate::fileio::reovim_fileio_forward_slash as forward_slash;
+use crate::ui::retired::msg::{
+    give_warning, msg_advance, msg_clr_eos, msg_end, msg_ext_set_kind, msg_outtrans, msg_puts,
+    msg_puts_hl, msg_puts_title, msg_start, verbose_enter_scroll, verbose_leave_scroll,
+};
+pub(super) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
 
 unsafe extern "C" fn emsg(a0: *const u8) -> bool {
     unsafe { crate::message::emsg(a0) }
@@ -82,7 +54,6 @@ pub(super) use crate::command::ex_docmd_retired::expand_sfile;
 pub(super) use crate::command::ex_docmd_retired::get_pressedreturn;
 pub(super) use crate::command::ex_docmd_retired::set_pressedreturn;
 pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
-use crate::ex_eval::retired::c_aborting as aborting;
 pub(super) use crate::ex_eval::retired::c_should_abort as should_abort;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
 pub(super) use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
@@ -99,7 +70,6 @@ pub(super) use crate::runtime::retired::c_estack_push as estack_push;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
 pub(super) use crate::storage::buffer_retired::bufref_valid;
 pub(super) use crate::storage::buffer_retired::do_modelines;
-use crate::storage::buffer_retired::set_bufref;
 pub(super) use crate::ui::retired::ui_call_win_hide;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 pub(super) use crate::value::window::retired::check_lnums;
@@ -164,18 +134,8 @@ const OPT_EVENTIGNORE: i32 = 88;
 const OPT_VAL_STRING: i32 = 2;
 const SID_NONE: i32 = -6;
 
-/// `OptVal` holding a `String` (`CSTR_AS_OPTVAL`), 24 bytes as in C.
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: ApiString,
-}
-
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
 unsafe impl Sync for EventName {}
-unsafe impl Sync for ContextHost {}
-unsafe impl Sync for EngineHost {}
-unsafe impl Sync for DispatchHost {}
 
 // File-scope state of the retired file and of `auevents_name_map.generated.h`.
 /// `static AutoCmdVec autocmds[NUM_EVENTS] = { 0 };`
@@ -553,11 +513,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_response() -> *mut u8 {
 pub(super) unsafe extern "C-unwind" fn reovim_autocmd_set_ignore(text: *mut u8) {
     unsafe {
         let size = if text.is_null() { 0 } else { string_len(text) };
-        let value = OptVal {
+        let value = crate::options::OptionValue {
             kind: OPT_VAL_STRING,
-            data: ApiString { data: text, size },
+            data: crate::options::OptionData {
+                string: crate::options::OptionString { data: text, size },
+            },
         };
-        set_option_direct(OPT_EVENTIGNORE, value, 0, SID_NONE);
+        crate::options::option_retired::c_set_option_direct(OPT_EVENTIGNORE, value, 0, SID_NONE);
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8) {
@@ -626,31 +588,15 @@ pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
 
 /// `reovim_autocmd_context_host` of the retired `autocmd.c`.
 #[unsafe(no_mangle)]
-pub static reovim_autocmd_context_host: ContextHost = ContextHost {
-    // SAFETY: same address and arguments (`bufref_T *`, `buf_T *`); only the unwind ABI
-    // and the Rust pointee type of the reference differ.
-    set_reference: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C" fn(*mut crate::storage::buffer::Reference, *mut c_void),
-            unsafe extern "C-unwind" fn(*mut BufferReference, *mut c_void),
-        >(set_bufref)
-    },
-};
+pub static reovim_autocmd_context_host: ContextHost = 0;
 
 /// `reovim_autocmd_engine_host` of the retired `autocmd.c`.
 #[unsafe(no_mangle)]
-pub static reovim_autocmd_engine_host: EngineHost = EngineHost {
-    // offsetof(buf_T, b_changed / b_did_filetype / b_keep_filetype / b_au_did_filetype /
-    // b_nwindows / b_ffname / b_sfname / b_p_syn / b_p_ft / b_next)
-    buffer: [208, 7742, 7743, 7744, 136, 160, 168, 10688, 10416, 120],
-};
+pub static reovim_autocmd_engine_host: EngineHost = 0;
 
 /// `reovim_autocmd_dispatch_host` of the retired `autocmd.c`.
 #[unsafe(no_mangle)]
-pub static reovim_autocmd_dispatch_host: DispatchHost = DispatchHost {
-    aborting,
-    engine: &raw const reovim_autocmd_engine_host,
-};
+pub static reovim_autocmd_dispatch_host: DispatchHost = 0;
 
 /// Host argument of the retained entry points whose host table became empty.
 const NO_HOST: *const c_void = ptr::null();

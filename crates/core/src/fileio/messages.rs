@@ -14,9 +14,7 @@ use core::ffi::c_void;
 
 pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name: *const u8) {
     unsafe {
-        let h = &reovim_message_core_host;
-        let w = &*(*h.options).windows;
-        let help = !buffer.is_null() && *field::<bool>(buffer, w.buffer_help);
+        let help = !buffer.is_null() && *field::<bool>(buffer, crate::value::window::BUFFER_HELP);
         *dst = b'"';
         reovim_home_replace(
             help,

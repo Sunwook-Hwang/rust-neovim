@@ -1030,10 +1030,10 @@ unsafe fn redraw_sign(
             let w = &*h.windows;
             let mut window = *w.first_win;
             while !window.is_null() {
-                if load::<*mut c_void>(window, w.win_buffer) == buffer {
+                if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
                     h.changed_window(window);
                 }
-                window = load(window, w.win_next);
+                window = load(window, crate::value::window::WIN_NEXT);
             }
         }
         if sh.flags & 4 != 0 {
@@ -1116,20 +1116,20 @@ unsafe fn recompute_number_width(h: &DecorationHost, buffer: *mut c_void, unplac
             let mut window = if tab == *w.current_tab {
                 *w.first_win
             } else {
-                load::<*mut c_void>(tab, w.tab_first)
+                load::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };
             while !window.is_null() {
-                if load::<*mut c_void>(window, w.win_buffer) == buffer
+                if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer
                     && load::<i32>(window, h.win_min_sign_width) == -2
-                    && (load::<i32>(window, w.win_number) != 0
-                        || load::<i32>(window, w.win_relativenumber) != 0)
+                    && (load::<i32>(window, crate::value::window::WIN_NUMBER) != 0
+                        || load::<i32>(window, crate::value::window::WIN_RELATIVENUMBER) != 0)
                     && (unplace || load::<i32>(window, WIN_NRWIDTH_WIDTH) < 2)
                 {
                     *field::<i32>(window, WIN_NRWIDTH_LINE_COUNT) = 0;
                 }
-                window = load(window, w.win_next);
+                window = load(window, crate::value::window::WIN_NEXT);
             }
-            tab = load(tab, w.tab_next);
+            tab = load(tab, crate::value::window::TAB_NEXT);
         }
     }
 }
@@ -1186,7 +1186,7 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
 ) {
     unsafe {
         let h = &*host;
-        let lines = load::<i32>(buffer, (*h.windows).buf_lines);
+        let lines = load::<i32>(buffer, crate::value::window::BUF_LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
             let end = (lines - 1).min(row2);
@@ -1244,7 +1244,7 @@ pub unsafe extern "C" fn reovim_buf_decor_remove(
     unsafe {
         let h = &*host;
         redraw(h, buffer, row1, row2, col1, decor);
-        let lines = load::<i32>(buffer, (*h.windows).buf_lines);
+        let lines = load::<i32>(buffer, crate::value::window::BUF_LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
             let end = (lines - 1).min(row2);
@@ -1718,7 +1718,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         (*state).current_end = 0;
         (*state).future_begin = 0;
         (*state).new_ordering = 0;
-        let buffer = load::<*mut c_void>(window, (*h.windows).win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         load::<usize>(tree(h, buffer), TREE_KEYS) != 0
     }
 }
@@ -1761,7 +1761,7 @@ unsafe fn redraw_start(
     state: *mut DecorState,
 ) -> bool {
     unsafe {
-        let buffer = load::<*mut c_void>(window, (*h.windows).win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let marks = tree(h, buffer);
         (*state).top_row = top;
         (*state).iterator_valid = true;
@@ -1824,7 +1824,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_line(
         if (*state).row == -1 {
             redraw_start(h, window, row, state);
         } else if !(*state).iterator_valid {
-            let buffer = load::<*mut c_void>(window, (*h.windows).win_buffer);
+            let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
             crate::marktree::abi::reovim_mt_marktree_itr_get(
                 (tree(h, buffer)).cast(),
                 row,
@@ -1957,7 +1957,7 @@ unsafe fn redraw_col(
     max_col_last: i32,
 ) -> i32 {
     unsafe {
-        let buffer = load::<*mut c_void>(window, (*h.windows).win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let marks = tree(h, buffer);
         let row = (*state).row;
         let mut col_last = max_col_last;
@@ -2192,7 +2192,7 @@ unsafe fn conceal_line(
         {
             return false;
         }
-        let buffer = load::<*mut c_void>(window, w.win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         if (h.meta_total)(buffer, 4) == 0 {
             return reovim_decor_providers_invoke_conceal_line(window, row, h.provider_host);
         }
@@ -2514,7 +2514,7 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let buffer = load::<*mut c_void>(window, (*h.windows).win_buffer);
+        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         if (h.meta_total)(buffer, 1) == 0 {
             return 0;
         }

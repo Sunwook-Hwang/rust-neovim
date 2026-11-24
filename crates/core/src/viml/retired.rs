@@ -28,12 +28,7 @@ unsafe extern "C" fn xfree(ptr: *mut c_void) {
 pub(super) use crate::keycodes::retired::reovim_key_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 
-unsafe extern "C" {
-    // `_()`: the removed static `reovim_viml_translate` was `return _(text);`, which is
-    // exactly this remaining C helper.
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    pub(super) static stderr: *mut c_void;
-}
+pub(super) use crate::ffi::libc_ext::stderr;
 
 /// `static void reovim_viml_check(bool condition) { assert(condition); }`: the Release
 /// build defines NDEBUG, so the assertion is compiled out.

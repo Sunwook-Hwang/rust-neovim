@@ -42,10 +42,10 @@ pub(super) struct Modes {
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcgetattr;
 use crate::ffi::libuv::{uv_run, uv_strerror, uv_write};
-unsafe extern "C" {
-    static p_ttimeout: i32;
-    static p_ttm: i64;
-}
+/// `&p_ttimeout`
+const P_TTIMEOUT: *const i32 = (&raw const crate::startup::globals_retired::p_ttimeout).cast();
+/// `&p_ttm`
+const P_TTM: *const i64 = (&raw const crate::startup::globals_retired::p_ttm).cast();
 unsafe fn out(tui: Tui, bytes: &[u8]) {
     unsafe {
         (retired::modes().out)(tui, bytes.as_ptr(), bytes.len());

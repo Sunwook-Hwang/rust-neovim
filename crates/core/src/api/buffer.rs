@@ -89,13 +89,7 @@ unsafe fn range(e: *mut Error, name: &CStr) {
     }
 }
 unsafe fn loaded(b: *mut c_void) -> bool {
-    unsafe {
-        !read::<*mut c_void>(
-            b,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).buffer_memfile,
-        )
-        .is_null()
-    }
+    unsafe { !read::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE).is_null() }
 }
 unsafe fn ensure_loaded(id: i32, e: *mut Error) -> *mut c_void {
     unsafe {
@@ -121,10 +115,7 @@ unsafe fn count(id: i32, e: *mut Error) -> i64 {
         if b.is_null() || !loaded(b) {
             0
         } else {
-            read::<i32>(
-                b,
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).buf_lines,
-            ) as i64
+            read::<i32>(b, crate::value::window::BUF_LINES) as i64
         }
     }
 }
@@ -524,7 +515,7 @@ unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
             }
             cursor::reovim_check_cursor_col(win, cur);
             cursor::viewport::reovim_changed_cline_bef_curs(win, viewport);
-            *field::<i32>(win, w.win_valid) &= !64i32;
+            *field::<i32>(win, crate::value::window::WIN_VALID) &= !64i32;
             cursor::viewport::scroll::reovim_update_topline(win, (*viewport).scroll);
         } else {
             cursor::viewport::reovim_invalidate_botline_win(win, viewport);
@@ -601,7 +592,7 @@ unsafe fn fix_columns(
             1
         };
         fix_position(
-            read(win, w.win_buffer),
+            read(win, crate::value::window::WIN_BUFFER),
             field(win, w.win_cursor),
             sr,
             sc,
@@ -774,11 +765,7 @@ unsafe fn set_lines(
             &mut saved,
         );
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
-        if read::<i32>(
-            b,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).buffer_modifiable,
-        ) == 0
-        {
+        if read::<i32>(b, crate::value::window::BUFFER_MODIFIABLE) == 0 {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(
             b,
@@ -846,15 +833,15 @@ unsafe fn set_lines(
                     let mut win = if tab == *w.current_tab {
                         *w.first_win
                     } else {
-                        read::<*mut c_void>(tab, w.tab_first)
+                        read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                     };
                     while !win.is_null() {
-                        if read::<*mut c_void>(win, w.win_buffer) == b {
+                        if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b {
                             fix_cursor(win, start as i32, end as i32, extra);
                         }
-                        win = read(win, w.win_next);
+                        win = read(win, crate::value::window::WIN_NEXT);
                     }
-                    tab = read(tab, w.tab_next);
+                    tab = read(tab, crate::value::window::TAB_NEXT);
                 }
             }
         }
@@ -1060,11 +1047,7 @@ unsafe fn set_text(
             &raw const crate::api::helpers::reovim_api_helpers_host,
             &mut saved,
         );
-        if read::<i32>(
-            b,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).buffer_modifiable,
-        ) == 0
-        {
+        if read::<i32>(b, crate::value::window::BUFFER_MODIFIABLE) == 0 {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(
             b,
@@ -1135,10 +1118,10 @@ unsafe fn set_text(
                 let mut win = if tab == *w.current_tab {
                     *w.first_win
                 } else {
-                    read::<*mut c_void>(tab, w.tab_first)
+                    read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                 };
                 while !win.is_null() {
-                    if read::<*mut c_void>(win, w.win_buffer) == b {
+                    if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b {
                         let pos = read::<Position>(win, w.win_cursor);
                         if pos.line >= sr as i32 && pos.line <= er as i32 {
                             fix_columns(
@@ -1154,9 +1137,9 @@ unsafe fn set_text(
                             fix_cursor(win, sr as i32, er as i32, extra);
                         }
                     }
-                    win = read(win, w.win_next);
+                    win = read(win, crate::value::window::WIN_NEXT);
                 }
-                tab = read(tab, w.tab_next);
+                tab = read(tab, crate::value::window::TAB_NEXT);
             }
         }
         helpers::reovim_api_try_leave(
@@ -1175,13 +1158,7 @@ unsafe fn offset(id: i32, index: i64, e: *mut Error) -> i64 {
         if !loaded(b) {
             return -1;
         }
-        if index < 0
-            || index
-                > read::<i32>(
-                    b,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).buf_lines,
-                ) as i64
-        {
+        if index < 0 || index > read::<i32>(b, crate::value::window::BUF_LINES) as i64 {
             invalid(e, b"Index out of bounds");
             return 0;
         }
@@ -1202,10 +1179,7 @@ unsafe fn get_var(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> Ob
         }
         helpers::reovim_api_dict_get_value(
             &raw const crate::api::helpers::reovim_api_helpers_host,
-            read(
-                b,
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).buffer_vars,
-            ),
+            read(b, crate::value::window::BUFFER_VARS),
             name,
             arena,
             e,
@@ -1218,10 +1192,7 @@ unsafe fn set_var(id: i32, name: String, value: Object, e: *mut Error) {
         if !b.is_null() {
             helpers::reovim_api_dict_set_var(
                 &raw const crate::api::helpers::reovim_api_helpers_host,
-                read(
-                    b,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).buffer_vars,
-                ),
+                read(b, crate::value::window::BUFFER_VARS),
                 name,
                 value,
                 false,
@@ -1238,10 +1209,7 @@ unsafe fn del_var(id: i32, name: String, e: *mut Error) {
         if !b.is_null() {
             helpers::reovim_api_dict_set_var(
                 &raw const crate::api::helpers::reovim_api_helpers_host,
-                read(
-                    b,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).buffer_vars,
-                ),
+                read(b, crate::value::window::BUFFER_VARS),
                 name,
                 helpers::nil(),
                 true,
@@ -1396,14 +1364,13 @@ unsafe fn delete(id: i32, opts: *const DeleteOptions, e: *mut Error) {
         if (*e).kind != -1 {
             return;
         }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         let result = window::reovim_do_buffer_ext(
             [4i32, 2][usize::from((*opts).unload)],
             1i32,
             1,
-            read(b, w.buf_number),
+            read(b, crate::value::window::BUF_NUMBER),
             if (*opts).force {
-                w.force_buffer_flag
+                crate::value::window::FORCE_BUFFER_FLAG
             } else {
                 0
             },
@@ -1464,11 +1431,7 @@ unsafe fn del_mark(id: i32, name: String, e: *mut Error) -> bool {
             return false;
         }
         if (*m).position.line != 0
-            && (*m).number
-                == read::<i32>(
-                    b,
-                    (*(&raw const reovim_window_host).cast::<WindowHost>()).buf_number,
-                )
+            && (*m).number == read::<i32>(b, crate::value::window::BUF_NUMBER)
         {
             helpers::reovim_api_set_mark(
                 &raw const crate::api::helpers::reovim_api_helpers_host,
@@ -1522,11 +1485,7 @@ unsafe fn get_mark(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> A
         if m.is_null() {
             return helpers::empty_array();
         }
-        let (line, col) = if (*m).number
-            == read::<i32>(
-                b,
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).buf_number,
-            ) {
+        let (line, col) = if (*m).number == read::<i32>(b, crate::value::window::BUF_NUMBER) {
             ((*m).position.line, (*m).position.col)
         } else {
             (0, 0)

@@ -53,19 +53,22 @@ use crate::ffi::vterm::{
     vterm_obtain_state, vterm_screen_flush_damage, vterm_state_focus_in, vterm_state_focus_out,
     vterm_state_set_penattr, vterm_state_set_termprop,
 };
-unsafe extern "C" {
-    static mut curbuf: *mut c_void;
-    static mut State: i32;
-    static mut exiting: bool;
-    static reovim_option_host: crate::options::OptionHost;
-    static mut main_loop: [u64; 1];
-    #[cfg(feature = "exitfree")]
-    static entered_free_all_mem: bool;
-    fn getcmdkeycmd(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
-}
+#[cfg(feature = "exitfree")]
+use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
+use crate::input::buffer::retired::getcmdkeycmd;
+use crate::options::retired::REOVIM_OPTION_HOST;
+use crate::startup::globals_retired as globals;
+/// `&curbuf`
+const CURBUF: *mut *mut c_void = (&raw mut globals::curbuf).cast();
+/// `&State`
+const STATE: *mut i32 = (&raw mut globals::State).cast();
+/// `&exiting`
+const EXITING: *const bool = (&raw const globals::exiting).cast();
+/// `&main_loop`
+const MAIN_LOOP: *mut [u64; 1] = (&raw mut globals::main_loop).cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
 unsafe fn current() -> Terminal {
-    unsafe { read(curbuf, retired::transport().buf_term) }
+    unsafe { read(*CURBUF, retired::transport().buf_term) }
 }
 unsafe fn vt(term: Terminal) -> Terminal {
     unsafe { read(term, retired::transport().vt) }
@@ -173,7 +176,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
 }
 unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
     unsafe {
-        if exiting {
+        if *EXITING {
             return;
         }
         let h = retired::transport();
@@ -267,7 +270,7 @@ unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
     }
 }
 unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
-    unsafe { State & 0x80 != 0 && current() == term }
+    unsafe { *STATE & 0x80 != 0 && current() == term }
 }
 unsafe extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
     unsafe {

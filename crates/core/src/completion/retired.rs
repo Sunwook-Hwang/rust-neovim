@@ -596,8 +596,6 @@ mod context_tests {
             b"unknown",
         ];
         let mut host = crate::options::inert_option_host();
-        host.expand_pattern = 0; // offsetof(expand_T,xp_pattern)
-        host.expand_context = 8; // offsetof(expand_T,xp_context)
         host.completion_contexts = crate::options::retired::COMPLETION_CONTEXTS.as_ptr();
         host.completion_commands = crate::options::retired::COMPLETION_COMMANDS.as_ptr();
         host.completion_context_rules = crate::options::retired::COMPLETION_CONTEXT_RULES.as_ptr();

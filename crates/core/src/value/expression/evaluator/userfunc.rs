@@ -1347,7 +1347,7 @@ function!(ex_call_inner,reovim_user_ex_call_inner,(h,command:*mut ExCommand,key:
         let e=&*h.evaluator;let mut line=(*command).firstline;let mut failed=0;
         while line<=(*command).lastline {
             if (*command).address_count>0{
-                if line>*(*(*h.evaluator).current_buffer).byte_add((*(*h.evaluator).window_owner).buf_lines).cast::<i32>(){((*h.values).message)(c"E16: Invalid range".as_ptr().cast());break;}
+                if line>*(*(*h.evaluator).current_buffer).byte_add(crate::value::window::BUF_LINES).cast::<i32>(){((*h.values).message)(c"E16: Invalid range".as_ptr().cast());break;}
                 *(*(*h.evaluator).current_window).byte_add((*(*h.evaluator).window_owner).win_cursor).cast::<crate::value::mbyte::Position>() = crate::value::mbyte::Position { line, col: 0, extra: 0 };
             }
             *cursor=start;let mut range=false;let mut execution=ptr::read(initial);execution.doesrange=&mut range;

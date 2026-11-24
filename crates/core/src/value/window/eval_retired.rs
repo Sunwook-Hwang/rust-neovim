@@ -12,7 +12,6 @@ use crate::ffi::libc_ext::__error;
 use crate::ffi::libc_ext::{iconv, iconv_close, time};
 use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::quickfix::retired::{copy_loclist_stack, qf_free_all};
-use crate::storage::buffer_retired::{reovim_buffer_free_count, reovim_buffer_last_title_value};
 use crate::ui::retired::{
     ui_call_win_external_pos, ui_call_win_float_pos, ui_call_win_hide, ui_call_win_pos,
     ui_call_win_viewport, ui_call_win_viewport_margins,
@@ -174,10 +173,10 @@ unsafe fn at<T>(base: *mut c_void, offset: usize) -> *mut T {
 
 // The 74 static callbacks of eval/window.c, in source order.
 
-unsafe extern "C" fn reovim_window_aucmd(w: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_window_aucmd(w: *mut c_void) -> bool {
     unsafe { is_aucmd_win(w) }
 }
-unsafe extern "C" fn reovim_window_block(block: bool) {
+pub(crate) unsafe extern "C" fn reovim_window_block(block: bool) {
     unsafe {
         if block {
             block_autocmds();
@@ -186,7 +185,7 @@ unsafe extern "C" fn reovim_window_block(block: bool) {
         }
     }
 }
-unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
+pub(crate) unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
     unsafe {
         if p.is_null() {
             redraw_all_later(level);
@@ -205,7 +204,7 @@ pub(crate) unsafe extern "C" fn reovim_window_event_ignored(p: *mut c_void, resi
         event_ignored(event, *at::<*mut u8>(p, W_P_EIW))
     }
 }
-unsafe extern "C" fn reovim_window_folding(
+pub(crate) unsafe extern "C" fn reovim_window_folding(
     w: *mut c_void,
     line: i32,
     start: *mut i32,
@@ -213,26 +212,25 @@ unsafe extern "C" fn reovim_window_folding(
 ) -> bool {
     unsafe { hasFolding(w, line, start, end) }
 }
-unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
     unsafe { terminal_check_size(terminal) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
     unsafe {
         if ui_has(UI_MULTIGRID) {
-            let h = host();
-            let adj = at::<i32>(p, h.win_border_adj);
+            let adj = at::<i32>(p, crate::value::window::WIN_BORDER_ADJ);
             ui_call_win_viewport_margins(
                 i64::from(*at::<i32>(p, super::GRID_HANDLE)),
-                *at::<i32>(p, h.win_handle),
-                i64::from(*at::<i32>(p, h.win_row_offset)),
+                *at::<i32>(p, crate::value::window::WIN_HANDLE),
+                i64::from(*at::<i32>(p, crate::value::window::WIN_ROW_OFFSET)),
                 i64::from(*adj.add(2)),
-                i64::from(*at::<i32>(p, h.win_col_offset)),
+                i64::from(*at::<i32>(p, crate::value::window::WIN_COL_OFFSET)),
                 i64::from(*adj.add(1)),
             );
         }
     }
 }
-unsafe extern "C" fn reovim_window_redraw_line(w: *mut c_void, line: i32) {
+pub(crate) unsafe extern "C" fn reovim_window_redraw_line(w: *mut c_void, line: i32) {
     unsafe { redrawWinline(w, line) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_diff_clear(t: *mut c_void) {
@@ -244,13 +242,13 @@ pub(crate) unsafe extern "C" fn reovim_window_hide_grid(grid: i32) {
 pub(crate) unsafe extern "C" fn reovim_window_copy_loclist(old: *mut c_void, new: *mut c_void) {
     unsafe { copy_loclist_stack(old, new) }
 }
-unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
     unsafe { bufIsChanged(b) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
     unsafe { set_bufref(r, b) }
 }
-unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
+pub(crate) unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
     unsafe { has_event(event) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_path_compare(a: *const u8, b: *const u8) -> i32 {
@@ -276,7 +274,7 @@ pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
         *at::<*mut c_void>(v, KV_ITEMS) = ptr::null_mut();
     }
 }
-unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
     unsafe {
         p.cast::<u8>().write_bytes(0, CONFIG_SIZE);
         *at::<i32>(p, CONFIG_BUFPOS_LNUM) = -1;
@@ -301,7 +299,7 @@ pub(crate) unsafe extern "C" fn reovim_window_clear_tag_entry(p: *mut c_void) {
 pub(crate) unsafe extern "C" fn reovim_window_free_quickfix(p: *mut c_void) {
     unsafe { qf_free_all(p) }
 }
-unsafe extern "C" fn reovim_window_virtual_active(w: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_window_virtual_active(w: *mut c_void) -> bool {
     unsafe { virtual_active(w) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_clear_command_area() {
@@ -344,14 +342,13 @@ pub(crate) unsafe extern "C" fn reovim_window_help_buffer(b: *mut c_void) -> boo
 }
 pub(crate) unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
     unsafe {
-        let h = host();
         ui_call_win_pos(
             i64::from(*at::<i32>(p, super::GRID_HANDLE)),
-            *at::<i32>(p, h.win_handle),
-            i64::from(*at::<i32>(p, h.win_row)),
-            i64::from(*at::<i32>(p, h.win_col)),
-            i64::from(*at::<i32>(p, h.win_width)),
-            i64::from(*at::<i32>(p, h.win_height)),
+            *at::<i32>(p, crate::value::window::WIN_HANDLE),
+            i64::from(*at::<i32>(p, crate::value::window::WIN_ROW)),
+            i64::from(*at::<i32>(p, crate::value::window::WIN_COL)),
+            i64::from(*at::<i32>(p, crate::value::window::WIN_WIDTH)),
+            i64::from(*at::<i32>(p, crate::value::window::WIN_HEIGHT)),
         );
     }
 }
@@ -363,26 +360,25 @@ pub(crate) unsafe extern "C" fn reovim_window_send_float_position(
     col: f64,
 ) {
     unsafe {
-        let h = host();
-        let anchor = *at::<i32>(config, h.config_anchor);
+        let anchor = *at::<i32>(config, crate::value::window::CONFIG_ANCHOR);
         let anchor = cstr_as_string(
             *(&raw const float_anchor_str)
                 .cast::<*const u8>()
                 .add(anchor as usize),
         );
-        let grid: *mut c_void = at(p, h.win_grid);
+        let grid: *mut c_void = at(p, crate::value::window::WIN_GRID);
         ui_call_win_float_pos(
             i64::from(*at::<i32>(p, super::GRID_HANDLE)),
-            *at::<i32>(p, h.win_handle),
+            *at::<i32>(p, crate::value::window::WIN_HANDLE),
             anchor,
             i64::from(*at::<i32>(g, super::SCREEN_HANDLE)),
             row,
             col,
-            *at::<bool>(config, h.config_mouse),
+            *at::<bool>(config, crate::value::window::CONFIG_MOUSE),
             i64::from(*at::<i32>(grid, super::GRID_ZINDEX)),
             i64::from(*at::<usize>(grid, super::GRID_COMP_INDEX) as i32),
-            i64::from(*at::<i32>(p, h.win_row)),
-            i64::from(*at::<i32>(p, h.win_col)),
+            i64::from(*at::<i32>(p, crate::value::window::WIN_ROW)),
+            i64::from(*at::<i32>(p, crate::value::window::WIN_COL)),
         );
     }
 }
@@ -426,10 +422,9 @@ pub(crate) unsafe extern "C" fn reovim_buffer_replace_home(
 pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
     unsafe {
         // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
-        let h = host();
-        let size = at::<usize>(b, h.buffer_infos_size);
+        let size = at::<usize>(b, crate::value::window::BUFFER_INFOS_SIZE);
         let capacity = at::<usize>(b, super::BUFFER_INFOS_CAPACITY);
-        let items = at::<*mut c_void>(b, h.buffer_infos_items);
+        let items = at::<*mut c_void>(b, crate::value::window::BUFFER_INFOS_ITEMS);
         if *size == *capacity {
             *capacity = if *capacity != 0 { *capacity << 1 } else { 8 };
             *items = xrealloc(*items, size_of::<*mut c_void>() * *capacity);
@@ -443,7 +438,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *m
         *at::<MarkView>(mark, FMARK_VIEW) = mark_view_make(w, *mark.cast::<Pos>());
     }
 }
-unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
+pub(crate) unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
     unsafe { didset_window_options(w, valid) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
@@ -480,10 +475,13 @@ pub(crate) unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) ->
 pub(crate) unsafe extern "C" fn reovim_buffer_check_arg_index(window: *mut c_void) {
     unsafe { check_arg_idx(window) }
 }
-unsafe extern "C" fn reovim_buffer_prep_buffer(context: *mut c_void, buffer: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_prep_buffer(
+    context: *mut c_void,
+    buffer: *mut c_void,
+) {
     unsafe { aucmd_prepbuf(context, buffer) }
 }
-unsafe extern "C" fn reovim_buffer_restore_buffer(context: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_restore_buffer(context: *mut c_void) {
     unsafe { aucmd_restbuf(context) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_get_line(buffer: *mut c_void, line: i32) -> *mut u8 {
@@ -551,7 +549,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_file_pattern(
 ) -> *mut u8 {
     unsafe { file_pat_to_reg_pat(pattern, end, ptr::null_mut(), 0) }
 }
-unsafe extern "C" fn reovim_buffer_apply_event(
+pub(crate) unsafe extern "C" fn reovim_buffer_apply_event(
     event: i32,
     name: *mut u8,
     buffer: *mut c_void,
@@ -594,7 +592,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_parse_spell_language(window: *mut 
         parse_spelllang(window);
     }
 }
-unsafe extern "C" fn reovim_buffer_current_time() -> i64 {
+pub(crate) unsafe extern "C" fn reovim_buffer_current_time() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_recover() {
@@ -634,7 +632,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> 
 pub(crate) unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
     unsafe { ui_has(UI_MESSAGES) }
 }
-unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
     unsafe { terminal_running(terminal) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
@@ -997,7 +995,7 @@ unsafe extern "C" {
     fn mark_view_make(wp: *const c_void, pos: Pos) -> MarkView;
     fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void;
     fn keymap_init() -> *mut u8;
-    fn msg_puts(_: *const u8);
+    pub(crate) fn msg_puts(_: *const u8);
     pub(crate) fn msg_start();
 }
 unsafe extern "C" fn redraw_later(a0: *mut c_void, a1: i32) {
@@ -1127,13 +1125,13 @@ unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
 unsafe extern "C" fn undo_fmt_time(a0: *mut u8, a1: usize, a2: i64) {
     unsafe { crate::storage::undo::retired::entry_undo_fmt_time(a0, a1, a2) }
 }
-unsafe extern "C" fn end_visual_mode() {
+pub(crate) unsafe extern "C" fn end_visual_mode() {
     unsafe { crate::value::normal_mode::retired::entry_end_visual_mode() }
 }
 pub(crate) unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
     unsafe { crate::paths::retired::entry_fix_fname(a0) }
 }
-unsafe extern "C" fn reset_VIsual_and_resel() {
+pub(crate) unsafe extern "C" fn reset_VIsual_and_resel() {
     unsafe { crate::value::normal_mode::retired::entry_reset_VIsual_and_resel() }
 }
 use crate::diff::retired::diff_clear;
@@ -1231,7 +1229,6 @@ unsafe extern "C" fn buf_store_file_info(a0: *mut c_void, a1: *mut c_void) {
 pub(crate) use crate::diff::retired::diffopt_closeoff;
 pub(crate) use crate::diff::retired::diffopt_hiddenoff;
 pub(crate) use crate::fileio::retired::c_get_fio_flags as get_fio_flags;
-use crate::input::buffer::retired::beep_flush;
 pub(crate) use crate::value::expression::evaluator::capture::capture_funcs_retired::execute_common;
 pub(crate) unsafe extern "C" fn get_local_additions() {
     unsafe { crate::command::help::retired::get_local_additions() }
@@ -1267,67 +1264,11 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     current_buf: (&raw mut curbuf).cast(),
     command_win: (&raw mut cmdwin_win).cast(),
     visual_active: (&raw mut VIsual_active).cast(),
-    win_next: 112,          // offsetof(win_T, w_next)
-    win_handle: 0,          // offsetof(win_T, handle)
-    win_buffer: 8,          // offsetof(win_T, w_buffer)
-    win_hide: 10894,        // offsetof(win_T, w_config.hide)
-    win_focusable: 10473,   // offsetof(win_T, w_config.focusable)
-    win_floating: 10417,    // offsetof(win_T, w_floating)
-    win_preview: 996,       // offsetof(win_T, w_p_pvw)
-    win_llist: 10936,       // offsetof(win_T, w_llist_ref)
-    win_vars: 4152,         // offsetof(win_T, w_vars)
-    win_cursor: 136,        // offsetof(win_T, w_cursor)
-    win_height: 420,        // offsetof(win_T, w_height)
-    win_width: 444,         // offsetof(win_T, w_width)
-    win_view_height: 500,   // offsetof(win_T, w_view_height)
-    win_view_width: 504,    // offsetof(win_T, w_view_width)
-    win_status_height: 432, // offsetof(win_T, w_status_height)
-    win_bar_height: 436,    // offsetof(win_T, w_winbar_height)
-    win_row: 416,           // offsetof(win_T, w_winrow)
-    win_col: 440,           // offsetof(win_T, w_wincol)
-    win_topline: 364,       // offsetof(win_T, w_topline)
-    win_botline: 608,       // offsetof(win_T, w_botline)
-    win_leftcol: 384,       // offsetof(win_T, w_leftcol)
-    win_skipcol: 388,       // offsetof(win_T, w_skipcol)
-    win_topfill: 372,       // offsetof(win_T, w_topfill)
-    win_curswant: 148,      // offsetof(win_T, w_curswant)
-    win_set_curswant: 152,  // offsetof(win_T, w_set_curswant)
-    win_wcol: 604,          // offsetof(win_T, w_wcol)
-    win_wrow: 600,          // offsetof(win_T, w_wrow)
-    tab_next: 8,            // offsetof(tabpage_T, tp_next)
-    tab_current: 24,        // offsetof(tabpage_T, tp_curwin)
-    tab_first: 40,          // offsetof(tabpage_T, tp_firstwin)
-    tab_prev: 32,           // offsetof(tabpage_T, tp_prevwin)
-    tab_vars: 216,          // offsetof(tabpage_T, tp_vars)
-    tab_frame: 16,          // offsetof(tabpage_T, tp_topframe)
-    buf_number: 0,          // offsetof(buf_T, b_fnum)
-    buf_lines: 8,           // offsetof(buf_T, b_ml.ml_line_count)
-    frame_layout: 0,        // offsetof(frame_T, fr_layout)
-    frame_win: 56,          // offsetof(frame_T, fr_win)
-    frame_child: 48,        // offsetof(frame_T, fr_child)
-    frame_next: 32,         // offsetof(frame_T, fr_next)
-    aucmd: reovim_window_aucmd,
-    end_visual: end_visual_mode,
-    block: reovim_window_block,
+    win_cursor: 136, // offsetof(win_T, w_cursor)
     acd: (&raw const p_acd).cast(),
     visual: (&raw mut VIsual).cast(),
     cmdwin_type: (&raw const cmdwin_type).cast(),
-    win_localdir: 792,    // offsetof(win_T,w_localdir)
-    tab_localdir: 224,    // offsetof(tabpage_T,tp_localdir)
-    buf_sfname: 168,      // offsetof(buf_T,b_sfname)
-    buf_fname: 176,       // offsetof(buf_T,b_fname)
-    win_redr_status: 700, // offsetof(win_T,w_redr_status)
-    path_size: 4096,      // MAXPATHL
     topframe: (&raw mut topframe).cast(),
-    win_frame: 128,     // offsetof(win_T,w_frame)
-    win_prev: 104,      // offsetof(win_T,w_prev)
-    win_fixheight: 988, // offsetof(win_T,w_p_wfh)
-    win_fixbuf: 984,    // offsetof(win_T,w_p_wfb)
-    win_vsep: 452,      // offsetof(win_T,w_vsep_width)
-    win_hsep: 448,      // offsetof(win_T,w_hsep_height)
-    frame_parent: 24,   // offsetof(frame_T,fr_parent)
-    frame_height: 12,   // offsetof(frame_T,fr_height)
-    frame_width: 4,     // offsetof(frame_T,fr_width)
     min_height: (&raw const p_wmh).cast(),
     command_height: (&raw const p_ch).cast(),
     last_status: (&raw const p_ls).cast(),
@@ -1336,205 +1277,54 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     columns: (&raw const Columns).cast(),
     cmdline_row: (&raw mut cmdline_row).cast(),
     redraw_cmdline: (&raw mut redraw_cmdline).cast(),
-    win_localbar: 1088,           // offsetof(win_T,w_p_wbr)
-    win_status_click: 10944,      // offsetof(win_T,w_status_click_defs)
-    win_status_click_size: 10952, // offsetof(win_T,w_status_click_defs_size)
-    win_bar_click: 10960,         // offsetof(win_T,w_winbar_click_defs)
-    win_bar_click_size: 10968,    // offsetof(win_T,w_winbar_click_defs_size)
-    redraw_level: reovim_window_redraw_level,
-    update_invalid: 40, // UPD_NOT_VALID
-    win_valid: 540,     // offsetof(win_T,w_valid)
     split_below: (&raw const p_sb).cast(),
     split_right: (&raw const p_spr).cast(),
     lastused_tab: (&raw mut lastused_tabpage).cast(),
-    win_row_offset: 492, // offsetof(win_T,w_winrow_off)
-    win_foldcolumn: 832, // offsetof(win_T,w_p_fdc)
     tab_move_disallowed: (&raw const tabpage_move_disallowed).cast(),
     redraw_tabline: (&raw mut redraw_tabline).cast(),
-    win_scrollbind: 1096, // offsetof(win_T,w_p_scb)
-    win_lines_valid: 620, // offsetof(win_T,w_lines_valid)
-    win_border_adj: 516,  // offsetof(win_T,w_border_adj)
-    win_col_offset: 496,  // offsetof(win_T,w_wincol_off)
-    win_scroll: 1024,     // offsetof(win_T,w_p_scr)
-    buf_terminal: 12480,  // offsetof(buf_T,terminal)
-    folding: reovim_window_folding,
-    terminal_size: reovim_window_terminal_size,
     skip_cursor_fix: (&raw const skip_win_fix_cursor).cast(),
     skip_update_topline: (&raw mut skip_update_topline).cast(),
-    beep: beep_flush,
-    reset_visual: reset_VIsual_and_resel,
-    win_conceal: 1128, // offsetof(win_T,w_p_cole)
     msg_scrolled: (&raw const msg_scrolled).cast(),
-    redraw_line: reovim_window_redraw_line,
-    win_grid: 10320, // offsetof(win_T,w_grid_alloc)
     tab_max: (&raw const p_tpm).cast(),
     restart_edit: (&raw mut restart_edit).cast(),
     mode_displayed: (&raw const mode_displayed).cast(),
-    buf_prompt_insert: 11220, // offsetof(buf_T,b_prompt_insert)
     diff_scrollbind: (&raw mut diff_need_scrollbind).cast(),
-    enter_autocmd: 8,
-    leave_autocmd: 16,
-    win_alist: 776,     // offsetof(win_T,w_alist)
-    win_arg_index: 784, // offsetof(win_T,w_arg_idx)
     cmdline_win: (&raw mut cmdline_win).cast(),
     window_option: (&raw mut p_window).cast(),
     equal_always: (&raw const p_ea).cast(),
     split_modifiers: (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast(),
-    split_vertical: 2,    // WSP_VERT
-    buf_windows: 136,     // offsetof(buf_T,b_nwindows)
-    win_llist_ref: 10936, // offsetof(win_T,w_llist_ref)
     first_buffer: (&raw mut firstbuf).cast(),
     cmdwin_old_win: (&raw mut cmdwin_old_curwin).cast(),
     cmdwin_result: (&raw mut cmdwin_result).cast(),
-    buf_listed: 10172, // offsetof(buf_T,b_p_bl)
-    win_locked: 120,   // offsetof(win_T,w_locked)
-    buffer_changed: reovim_window_buffer_changed,
-    has_event: reovim_window_has_event,
     switchbuf_flags: (&raw const swb_flags).cast(),
-    switchbuf_useopen: 1, // kOptSwbFlagUseopen
-    switchbuf_usetab: 2,  // kOptSwbFlagUsetab
     tab_modifier: (&raw mut cmdmod).wrapping_byte_add(CMOD_TAB).cast(),
     redrawing_disabled: (&raw mut RedrawingDisabled).cast(),
-    buffer_locked: 144, // offsetof(buf_T,b_locked)
-    command_size: 557,  // CMD_SIZE
     cmdwin_buffer: (&raw mut cmdwin_buf).cast(),
-    config_size: 480,           // sizeof(WinConfig)
-    config_cmdline_offset: 472, // offsetof(WinConfig,_cmdline_offset)
-    init_config: reovim_window_init_config,
-    win_winvar: 4128,                // offsetof(win_T,w_winvar)
-    tab_winvar: 192,                 // offsetof(tabpage_T,tp_winvar)
-    tab_handle: 0,                   // offsetof(tabpage_T,handle)
-    tab_diff_invalid: 160,           // offsetof(tabpage_T,tp_diff_invalid)
-    win_scbind_pos: 4120,            // offsetof(win_T,w_scbind_pos)
-    win_config: 10424,               // offsetof(win_T,w_config)
-    win_ns_hl: 24,                   // offsetof(win_T,w_ns_hl)
-    win_scrolloff: 1160,             // offsetof(win_T,w_p_so)
-    win_cursorbind: 1136,            // offsetof(win_T,w_p_crb)
-    win_onebuf_options: 808,         // offsetof(win_T,w_onebuf_opt)
-    win_lines: 624,                  // offsetof(win_T,w_lines)
-    win_statuscol_click: 10976,      // offsetof(win_T,w_statuscol_click_defs)
-    win_statuscol_click_size: 10984, // offsetof(win_T,w_statuscol_click_defs_size)
-    buffer_next: 120,                // offsetof(buf_T,b_next)
-    buffer_infos_size: 288,          // offsetof(buf_T,b_wininfo.size)
-    buffer_infos_items: 304,         // offsetof(buf_T,b_wininfo.items)
     autocmd_busy: (&raw const autocmd_busy).cast(),
-    enter_undo: 1,     // 0x01
-    event_winnew: 141, // EVENT_WINNEW
-    virtual_active: reovim_window_virtual_active,
     message_row: (&raw mut msg_row).cast(),
-    config_width: 16,     // offsetof(WinConfig,width)
-    config_height: 12,    // offsetof(WinConfig,height)
-    config_mouse: 50,     // offsetof(WinConfig,mouse)
-    win_redraw_type: 684, // offsetof(win_T,w_redr_type)
-    win_diff: 824,        // offsetof(win_T,w_p_diff)
     ruler: (&raw const p_ru).cast(),
-    config_row: 24,      // offsetof(WinConfig,row)
-    config_col: 32,      // offsetof(WinConfig,col)
-    config_anchor: 40,   // offsetof(WinConfig,anchor)
-    config_hide: 470,    // offsetof(WinConfig,hide)
-    win_gridview: 10304, // offsetof(win_T,w_grid)
     empty_option: (&raw mut empty_string_option).cast(),
-    win_statusline: 1080, // offsetof(win_T,w_p_stl)
     tag_preview: (&raw mut g_do_tagpreview).cast(),
     postponed_split: (&raw mut postponed_split).cast(),
-    win_number: 952,             // offsetof(win_T,w_p_nu)
-    win_relativenumber: 956,     // offsetof(win_T,w_p_rnu)
-    win_cursorline: 1044,        // offsetof(win_T,w_p_cul)
-    win_cursorcolumn: 1040,      // offsetof(win_T,w_p_cuc)
-    win_list: 948,               // offsetof(win_T,w_p_list)
-    win_statuscolumn: 1072,      // offsetof(win_T,w_p_stc)
-    win_float_info: 10418,       // offsetof(win_T,w_float_is_info)
-    win_wrap: 1108,              // offsetof(win_T,w_p_wrap)
-    config_border: 64,           // offsetof(WinConfig,border)
-    config_border_hl: 324,       // offsetof(WinConfig,border_hl_ids)
-    config_border_chars: 66,     // offsetof(WinConfig,border_chars)
-    config_border_char_size: 32, // sizeof(((WinConfig *)0)->border_chars[0])
     mouse_row: (&raw const mouse_row).cast(),
     mouse_col: (&raw const mouse_col).cast(),
     buffer_full_name: 160, // offsetof(buf_T,b_ffname)
-    buffer_memfile: 16,    // offsetof(buf_T,b_ml.ml_mfp)
-    buffer_hidden: 10144,  // offsetof(buf_T,b_p_bh)
-    fmark_position: 0,     // offsetof(fmark_T,mark)
-    buffer_free_count: reovim_buffer_free_count,
     start_of_line: (&raw const p_sol).cast(),
-    window_foldlevel: 872, // offsetof(win_T,w_p_fdl)
-    didset_window_options: reovim_buffer_didset_options,
-    buffer_flags: 140,        // offsetof(buf_T,b_flags)
-    buffer_last_used: 376,    // offsetof(buf_T,b_last_used)
-    dummy_buffer_flag: 128,   // BF_DUMMY
-    buffer_saving: 272,       // offsetof(buf_T,b_saving)
-    buffer_mlflags: 40,       // offsetof(buf_T,b_ml.ml_flags)
-    buffer_eof: 10376,        // offsetof(buf_T,b_p_eof)
-    buffer_start_eof: 11104,  // offsetof(buf_T,b_start_eof)
-    buffer_eol: 10380,        // offsetof(buf_T,b_p_eol)
-    buffer_start_eol: 11108,  // offsetof(buf_T,b_start_eol)
-    buffer_bom: 10140,        // offsetof(buf_T,b_p_bomb)
-    buffer_start_bom: 11132,  // offsetof(buf_T,b_start_bomb)
-    empty_ml_flag: 1,         // ML_EMPTY
-    buffer_binary: 10136,     // offsetof(buf_T,b_p_bin)
-    buffer_noeol_line: 11100, // offsetof(buf_T,b_no_eol_lnum)
-    prep_buffer: reovim_buffer_prep_buffer,
-    restore_buffer: reovim_buffer_restore_buffer,
-    buffer_vars: 11160,           // offsetof(buf_T,b_vars)
-    buffer_tick_value: 216,       // offsetof(buf_T,changedtick_di.di_tv)
-    cleanup_b_p_bt: 10152,        // offsetof(buf_T,b_p_bt)
-    cleanup_b_p_sua: 10664,       // offsetof(buf_T,b_p_sua)
-    cleanup_b_p_ar: 10848,        // offsetof(buf_T,b_p_ar)
-    buffer_start_encoding: 11120, // offsetof(buf_T,b_start_fenc)
     readonly_mode: (&raw const readonlymode).cast(),
     text_host: (&raw const reovim_text_host).cast(),
-    read_mtime: 344,    // offsetof(buf_T,b_mtime_read)
-    read_mtime_ns: 352, // offsetof(buf_T,b_mtime_read_ns)
     message_scroll: (&raw mut msg_scroll).cast(),
     message_silent: (&raw mut msg_silent).cast(),
     file_ignore_case: (&raw const p_fic).cast(),
-    switchbuf_vsplit: 16, // kOptSwbFlagVsplit
-    switchbuf_newtab: 8,  // kOptSwbFlagNewtab
-    apply_buffer_event: reovim_buffer_apply_event,
-    buffer_additional: 12488,  // offsetof(buf_T,additional_data)
-    buffer_last_cursor: 1464,  // offsetof(buf_T,b_last_cursor)
-    buffer_change_marks: 1584, // offsetof(buf_T,b_changelist)
-    buffer_change_count: 5584, // offsetof(buf_T,b_changelistlen)
     need_fileinfo: (&raw mut need_fileinfo).cast(),
-    buffer_help: 11170,     // offsetof(buf_T,b_help)
-    buffer_filetype: 10416, // offsetof(buf_T,b_p_ft)
-    current_time: reovim_buffer_current_time,
     visual_reselect: (&raw mut VIsual_reselect).cast(),
     swap_action: (&raw mut swap_exists_action).cast(),
-    swap_quit: 2, // SEA_QUIT
-    message_puts: msg_puts,
-    force_buffer_flag: 1,    // DOBUF_FORCEIT
-    dummy_creation_flags: 4, // BLN_DUMMY
     buffer_interrupt: (&raw const got_int).cast(),
-    buffer_readonly: 10616,        // offsetof(buf_T,b_p_ro)
-    buffer_modified_set: 7741,     // offsetof(buf_T,b_modified_was_set)
-    buffer_last_tick: 248,         // offsetof(buf_T,b_last_changedtick)
-    buffer_last_insert_tick: 256,  // offsetof(buf_T,b_last_changedtick_i)
-    buffer_check_readonly_flag: 2, // BF_CHECK_RO
-    memfile_dirty_yes: 1,          // MF_DIRTY_YES
-    memfile_dirty_nosync: 2,       // MF_DIRTY_YES_NOSYNC
-    buffer_read_nofile: 256,       // READ_NOFILE
     buffer_cpoptions: (&raw mut p_cpo).cast(),
     no_wait_return: (&raw mut no_wait_return).cast(),
-    lock_marks_flag: 2048,            // CMOD_LOCKMARKS
-    buffer_new_flag: 16,              // BF_NEW
-    buffer_operation_start: 7704,     // offsetof(buf_T,b_op_start)
-    buffer_operation_end: 7728,       // offsetof(buf_T,b_op_end)
-    buffer_changed_flag: 208,         // offsetof(buf_T,b_changed)
-    buffer_options_initialized: 7888, // offsetof(buf_T,b_p_initialized)
-    dummy_buffer_creation_flag: 4,    // BLN_DUMMY
     marks_host: (&raw const reovim_mark_host).cast(),
-    last_title_value: reovim_buffer_last_title_value,
     buffer_no_enter: (&raw mut autocmd_no_enter).cast(),
     buffer_no_leave: (&raw mut autocmd_no_leave).cast(),
-    window_virtual_column: 596, // offsetof(win_T,w_virtcol)
     message_wait_return: (&raw const need_wait_return).cast(),
-    buffer_modifiable: 10584, // offsetof(buf_T,b_p_ma)
     message_column: (&raw const msg_col).cast(),
-    terminal_running: reovim_buffer_terminal_running,
-    file_info_modified_seconds: 112, // offsetof(FileInfo,stat.st_mtim.tv_sec)
-    buffer_undofile: 10936,          // offsetof(buf_T,b_p_udf)
-    buffer_modified_seconds: 328,    // offsetof(buf_T,b_mtime)
-    buffer_modified_nanoseconds: 336, // offsetof(buf_T,b_mtime_ns)
     ex_no_reprint: (&raw mut ex_no_reprint).cast(),
 });

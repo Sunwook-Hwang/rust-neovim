@@ -56,7 +56,7 @@ unsafe fn error(code: i32) {
 #[cfg(unix)]
 unsafe fn enter_tempdir() -> Option<Vec<u8>> {
     unsafe {
-        let mut current = vec![0; diff_tabs().windows().path_size];
+        let mut current = vec![0; crate::value::window::PATH_SIZE];
         if os_dirname(current.as_mut_ptr(), current.len()) != 1 || os_chdir(current.as_ptr()) != 0 {
             return None;
         }
@@ -140,7 +140,7 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             orig.0,
             ptr::null_mut(),
             1,
-            load(buf, w.buf_lines),
+            load(buf, crate::value::window::BUF_LINES),
             ptr::null_mut::<c_void>(),
             false,
             false,
@@ -156,7 +156,7 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             error(6);
             return;
         }
-        let fname = load::<*const u8>(*w.current_buf, w.buf_fname);
+        let fname = load::<*const u8>(*w.current_buf, crate::value::window::BUF_FNAME);
         let name = (!fname.is_null()).then(|| [bytes(fname), b".new\0"].concat());
         if windows::open_patch(e, old, new.0)
             && let Some(mut name) = name

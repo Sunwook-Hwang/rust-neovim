@@ -407,7 +407,7 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         while index > 0 && (*layer(h, index - 1)).zindex > (*grid).zindex { index -= 1; }
         let w = &*h.windows;
         let win = *w.current_win;
-        if !win.is_null() && layer(h, index - 1) == win.cast::<u8>().add(w.win_grid).cast::<Grid>() && (*layer(h, index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
+        if !win.is_null() && layer(h, index - 1) == win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>() && (*layer(h, index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
         (h.reserve_layers)((*h.layers).size + 1);
         (*h.layers).size += 1;
         for i in (index + 1..(*h.layers).size).rev() {
@@ -459,9 +459,9 @@ internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
         let w = &*h.windows;
         let mut win = *w.first_win;
         while !win.is_null() {
-            let grid = win.cast::<u8>().add(w.win_grid).cast::<Grid>();
-            if (*grid).mouse_enabled && contains(grid, row, col, load(win, w.win_row), load(win, w.win_col)) { return grid; }
-            win = load(win, w.win_next);
+            let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
+            if (*grid).mouse_enabled && contains(grid, row, col, load(win, crate::value::window::WIN_ROW), load(win, crate::value::window::WIN_COL)) { return grid; }
+            win = load(win, crate::value::window::WIN_NEXT);
         }
     }
     ptr::null_mut()
@@ -474,9 +474,9 @@ internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h
     let w = &*h.windows;
     let mut win = *w.first_win;
     while !win.is_null() {
-        let grid = win.cast::<u8>().add(w.win_grid).cast::<Grid>();
-        if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !load::<bool>(win, w.win_hide) { return grid; }
-        win = load(win, w.win_next);
+        let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
+        if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !load::<bool>(win, crate::value::window::WIN_HIDE) { return grid; }
+        win = load(win, crate::value::window::WIN_NEXT);
     }
     h.default_grid
 });

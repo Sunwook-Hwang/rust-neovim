@@ -2386,24 +2386,17 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     fileformats: (&raw mut p_ffs).cast(),
     magic_override: ((&raw mut magic_overruled).cast_const()).cast(),
     state: (&raw mut State).cast_const().cast(),
-    window_cursorline_flags: 4096, // offsetof(win_T,w_p_culopt_flags)
-    buffer_format: 10408, // offsetof(buf_T,b_p_ff)
-    buffer_binary: 10136, // offsetof(buf_T,b_p_bin)
     global_scrolloff: ((&raw mut p_so).cast_const()).cast(),
     tabline_redraw: (&raw mut redraw_tabline).cast(),
-    window_scrollbind_pos: 4120, // offsetof(win_T,w_scbind_pos)
     modifiable_error: c"E21: Cannot make changes, 'modifiable' is off".as_ptr().cast(),
     leadtab_error: c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified".as_ptr().cast(),
     name_buffer: (&raw mut NameBuff).cast(),
     insert_mode_global: (&raw mut p_iminsert).cast(),
     search_mode_global: (&raw mut p_imsearch).cast(),
-    no_script_id: -6, // SID_NONE
-    expand_pattern: 0, // offsetof(expand_T,xp_pattern)
     io_buffer: (&raw mut IObuff).cast(),
     window_border: (&raw mut p_winborder).cast(),
     popup_border: (&raw mut p_pumborder).cast(),
     sandbox_error: c"E48: Not allowed in sandbox".as_ptr().cast(),
-    foldmethod_index: 109, // kOptFoldmethod
     highlight_groups: &raw const reovim_highlight_group_host,
     positive_error: c"E487: Argument must be positive".as_ptr().cast(),
     height_error: c"E591: 'winheight' cannot be smaller than 'winminheight'".as_ptr().cast(),
@@ -2420,7 +2413,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     arabic_shape: (&raw const p_arshape).cast(),
     terminal_bidi: (&raw const p_tbidi).cast(),
     short_message_abbreviations: c"rmlw".as_ptr().cast(),
-    expand_context: 8, // offsetof(expand_T,xp_context)
     wildoption_flags: ((&raw mut wop_flags).cast_const()).cast(),
     fuzzy_blocked_contexts: FUZZY_BLOCKED_CONTEXTS.as_ptr(),
     completion_contexts: COMPLETION_CONTEXTS.as_ptr(),
@@ -2428,7 +2420,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     regex: (&raw const reovim_regex_host).cast(),
     file_ignore_case: (&raw const p_fic).cast(),
     mbyte: (&raw const reovim_mbyte_host).cast(),
-    rightleft_window: 1008, // offsetof(win_T,w_p_rl)
     cmdline_offsets: CMDLINE_OFFSETS.as_ptr(),
     cmdline_stars: (&raw const cmdline_star).cast(),
     cmdline_silent: ((&raw mut cmd_silent).cast_const()).cast(),
@@ -2436,7 +2427,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     cmdline_window_level: ((&raw mut cmdwin_level).cast_const()).cast(),
     text_lock: (&raw mut textlock).cast_const().cast(),
     all_buffer_lock: ((&raw mut allbuf_lock).cast_const()).cast(),
-    buffer_read_lock: 152, // offsetof(buf_T,b_ro_locked)
     locked_buffer_error: c"E788: Not allowed to edit another buffer now".as_ptr().cast(),
     locked_all_buffer_error: c"E811: Not allowed to change buffer information now".as_ptr().cast(),
     key_typed: (&raw mut KeyTyped).cast_const().cast(),
@@ -2450,7 +2440,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     unicode_property: crate::value::mbyte::retired::reovim_unicode_property,
     option_completion_variables: COMPLETION_VARIABLES.0.as_ptr(),
     option_trailing_error: c"E488: Trailing characters".as_ptr().cast(),
-    ex_force: 76, // offsetof(exarg_T,forceit)
     wildmenu_enabled: ((&raw mut p_wmnu).cast_const()).cast(),
     wild_ignore_case: (&raw const p_wic).cast(),
     completion_too_many: c"E77: Too many file names".as_ptr().cast(),
@@ -2474,7 +2463,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     cmdline_wildmode_flags: (&raw mut wim_flags).cast(),
     cmdline_wildmode_values: CMDLINE_WILDMODE_VALUES.as_ptr(),
     completion_command_ids: COMPLETION_COMMAND_IDS.as_ptr(),
-    completion_ex_command: 40, // offsetof(exarg_T,cmd)
     completion_message_didany: (&raw mut msg_didany).cast(),
     search_address_offsets: SEARCH_ADDRESS_OFFSETS.as_ptr(),
     search_incremental: ((&raw mut p_is).cast_const()).cast(),
@@ -2485,7 +2473,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     search_highlight_disabled: ((&raw mut no_hlsearch).cast_const()).cast(),
     completion_expression: (&raw const reovim_expression_host).cast(),
     cmdline_trigger_key: CMDLINE_TRIGGER_KEY.as_ptr(),
-    buffer_encoding: 10400, // offsetof(buf_T,b_p_fenc)
     command_normal_busy: ((&raw mut ex_normal_busy).cast_const()).cast(),
     command_typeahead_length: ((&raw const typebuf).cast_mut()).wrapping_add(24).cast(), // &typebuf.tb_len
     command_redirect_off: (&raw mut redir_off).cast(),

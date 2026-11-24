@@ -129,7 +129,7 @@ pub(super) unsafe fn reovim_diffopt_changed(
             let mut tab = *w.first_tab;
             while !tab.is_null() {
                 *field::<i32>(tab, tabs.invalid) = 1;
-                tab = load(tab, w.tab_next);
+                tab = load(tab, crate::value::window::TAB_NEXT);
             }
         }
         *tabs.flags = values.flags;

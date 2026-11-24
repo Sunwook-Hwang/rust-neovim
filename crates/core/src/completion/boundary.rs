@@ -90,7 +90,7 @@ internal_boundary!(reovim_save_viewstate,(window:*mut c_void,state:*mut c_void)-
 internal_boundary!(reovim_restore_viewstate,(window:*mut c_void,state:*mut c_void)->(),s,h,{let _=s;let offsets=crate::completion::ex_getln_retired::c_reovim_search_view_fields();for i in 0..7 {field::<i32>(window,*offsets.add(i*2)).write(load(state,*offsets.add(i*2+1)));}});
 internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(),s,h,{
     let _=s;let w=&*h.windows;let window=*w.current_win;let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();let cursor=load::<Position>(window,w.win_cursor);
-    *field::<i32>(state,*offsets.add(9))=load(window,w.win_handle);
+    *field::<i32>(state,*offsets.add(9))=load(window,crate::value::window::WIN_HANDLE);
     for i in [0,1,6] {field::<Position>(state,*offsets.add(i)).write(cursor);}
     for i in [2,5] {*field::<bool>(state,*offsets.add(i))=false;}
     *field::<i32>(state,*offsets.add(4))= *h.magic_override;

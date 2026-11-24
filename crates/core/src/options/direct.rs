@@ -2099,7 +2099,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn configure_float(&self, window: *mut c_void) {
         unsafe {
-            let config = window.byte_add((*self.windows).win_config);
+            let config = window.byte_add(crate::value::window::WIN_CONFIG);
             crate::value::window::reovim_win_config_float(window, config, self.windows);
         }
     }

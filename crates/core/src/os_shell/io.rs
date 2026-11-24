@@ -94,7 +94,12 @@ pub(super) unsafe extern "C" fn reovim_write_output(
         let mut at = 0;
         while at < size {
             let c = *data.add(at);
-            let cr = c == b'\r' && (*current).byte_add(win.buffer_binary).cast::<i32>().read() == 0;
+            let cr = c == b'\r'
+                && (*current)
+                    .byte_add(crate::value::window::BUFFER_BINARY)
+                    .cast::<i32>()
+                    .read()
+                    == 0;
             if cr || c == b'\n' {
                 let skip = if cr && at + 1 < size && *data.add(at + 1) == b'\n' {
                     2
@@ -121,7 +126,7 @@ pub(super) unsafe extern "C" fn reovim_write_output(
                 0
             };
             (*current)
-                .byte_add(win.buffer_noeol_line)
+                .byte_add(crate::value::window::BUFFER_NOEOL_LINE)
                 .cast::<i32>()
                 .write(lnum);
         }

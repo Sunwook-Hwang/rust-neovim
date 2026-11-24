@@ -3,7 +3,7 @@ use super::{
     SYNTAX_ERROR, SYNTAX_SLOW, WINDOW_COLOR_COLUMNS, WINDOW_LINEBREAK, WINDOW_SYNTAX, field,
     syntax_host,
 };
-use crate::drawline::{LineVars, windows_host};
+use crate::drawline::LineVars;
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
@@ -24,7 +24,6 @@ pub(super) unsafe fn reovim_winline_prepare(
     out: *mut State,
 ) {
     unsafe {
-        let windows = &*windows_host();
         (*out).extra = *field::<i32>(w, WINDOW_LINEBREAK) != 0;
         if crate::syntax::reovim_syntax_present(w, syntax_host()) {
             let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
@@ -48,12 +47,13 @@ pub(super) unsafe fn reovim_winline_prepare(
             }
         }
         (*out).providers = true;
-        let buffer = *field::<*mut c_void>(w, windows.win_buffer);
-        (*line).color_columns = if (*field::<*mut c_void>(buffer, windows.buf_terminal)).is_null() {
-            *field::<*mut i32>(w, WINDOW_COLOR_COLUMNS)
-        } else {
-            ptr::null_mut()
-        };
+        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+        (*line).color_columns =
+            if (*field::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL)).is_null() {
+                *field::<*mut i32>(w, WINDOW_COLOR_COLUMNS)
+            } else {
+                ptr::null_mut()
+            };
         crate::drawline::reovim_advance_color_col(
             line,
             (*line).virtual_column - (*line).conceal_offset,

@@ -191,18 +191,22 @@ unsafe fn close_terminal(term: Terminal) {
 }
 unsafe fn autocmd(event: i32) {
     unsafe {
-        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, curbuf);
+        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, *CURBUF);
     }
 }
 unsafe fn update_tick(off: usize) {
     unsafe {
-        write(curbuf, off, read::<i64>(curbuf, retired::mode_host().tick));
+        write(
+            *CURBUF,
+            off,
+            read::<i64>(*CURBUF, retired::mode_host().tick),
+        );
     }
 }
 pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
     unsafe {
         let h = retired::mode_host();
-        let buf = curbuf;
+        let buf = *CURBUF;
         let term = current();
         let mut s = Mode {
             state: VimState {
@@ -225,9 +229,9 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         };
         *(&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>() = false;
         refresh::reovim_terminal_check_size(term);
-        let saved = State;
+        let saved = *STATE;
         s.save_rd = *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>();
-        State = 0x80;
+        *STATE = 0x80;
         *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() |= 0x80;
         *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = 0;
         reovim_terminal_set_terminal_winopts(&mut s);
@@ -248,7 +252,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         if !s.got_bsl_o {
             *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 0;
         }
-        State = saved;
+        *STATE = saved;
         *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = s.save_rd;
         if !s.visible {
             ui_busy_stop();
@@ -323,7 +327,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
         refresh::reovim_terminal_check_cursor();
         validate_cursor(*(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>());
         retain(s.term);
-        if has_event(h.text) && read::<i64>(curbuf, h.last_i) != read::<i64>(curbuf, h.tick) {
+        if has_event(h.text) && read::<i64>(*CURBUF, h.last_i) != read::<i64>(*CURBUF, h.tick) {
             autocmd(h.text);
             update_tick(h.last_i);
         }

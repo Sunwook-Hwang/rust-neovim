@@ -87,7 +87,7 @@ impl Host {
     }
     #[inline(always)]
     fn current(&self) -> *mut *mut c_void {
-        &raw mut crate::decoration_provider::curbuf
+        (&raw mut crate::decoration_provider::curbuf).cast()
     }
     #[inline(always)]
     fn splice_pending(&self) -> *const i32 {

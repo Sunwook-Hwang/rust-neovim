@@ -67,7 +67,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             }
             Some(b'j' | b'k') => {
                 let down = k == Some(b'j');
-                let moved = if load::<i32>(*h.current_win, w.win_wrap) != 0 {
+                let moved = if load::<i32>(*h.current_win, crate::value::window::WIN_WRAP) != 0 {
                     screen_motion::nv_screengo(
                         h,
                         oa,
@@ -263,7 +263,14 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         let pos = || *cursor(h);
         let enabled = || field::<i32>(win(), tree.enabled);
         let level = || field::<i64>(win(), control.foldlevel);
-        let folded = || (w.folding)(win(), pos().line, ptr::null_mut(), ptr::null_mut());
+        let folded = || {
+            crate::value::window::eval_retired::reovim_window_folding(
+                win(),
+                pos().line,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
         let count = (*cap).count_one;
         let dispatch = if code == h.keypad_enter as i32 {
             Some(13)
@@ -278,13 +285,15 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             Some(b'+' | 10 | 13 | b't' | b'.' | b'z' | b'^' | b'-' | b'b') => {
                 if key == Some(b'+') && (*cap).count == 0 {
                     viewport::reovim_validate_botline_win(win(), v);
-                    (*cursor(h)).line = load::<i32>(win(), w.win_botline).min(line_count(h));
+                    (*cursor(h)).line =
+                        load::<i32>(win(), crate::value::window::WIN_BOTLINE).min(line_count(h));
                 } else if key == Some(b'^') {
                     if (*cap).count != 0 {
                         viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true, v.scroll);
-                        (*cursor(h)).line = load(win(), w.win_topline);
+                        (*cursor(h)).line = load(win(), crate::value::window::WIN_TOPLINE);
                     } else {
-                        (*cursor(h)).line = (load::<i32>(win(), w.win_topline) - 1).max(1);
+                        (*cursor(h)).line =
+                            (load::<i32>(win(), crate::value::window::WIN_TOPLINE) - 1).max(1);
                     }
                 }
                 if !matches!(dispatch, Some(b't' | b'z' | b'b')) {
@@ -304,10 +313,11 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
                 if matches!(key, Some(b'H' | b'L')) {
-                    (*cap).count_one = count.wrapping_mul(load::<i32>(win(), w.win_view_width) / 2);
+                    (*cap).count_one = count
+                        .wrapping_mul(load::<i32>(win(), crate::value::window::WIN_VIEW_WIDTH) / 2);
                 }
-                if load::<i32>(win(), w.win_wrap) == 0 {
-                    let left = load::<i32>(win(), w.win_leftcol);
+                if load::<i32>(win(), crate::value::window::WIN_WRAP) == 0 {
+                    let left = load::<i32>(win(), crate::value::window::WIN_LEFTCOL);
                     let dist = (*cap).count_one;
                     let next = if matches!(dispatch, Some(b'H' | b'h')) {
                         if dist > left {
@@ -322,7 +332,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                 }
             }
             Some(b's' | b'e') => {
-                if load::<i32>(win(), w.win_wrap) == 0 {
+                if load::<i32>(win(), crate::value::window::WIN_WRAP) == 0 {
                     let mut col = 0;
                     let start = key == Some(b's');
                     if !folded() {
@@ -339,7 +349,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     let col = if start {
                         (i64::from(col) - siso).max(0) as i32
                     } else {
-                        let width = load::<i32>(win(), w.win_view_width)
+                        let width = load::<i32>(win(), crate::value::window::WIN_VIEW_WIDTH)
                             - viewport::reovim_win_col_off(win(), v);
                         (i64::from(col)
                             .saturating_add(siso)
@@ -347,8 +357,8 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                             .saturating_add(1))
                         .clamp(0, i64::from(i32::MAX)) as i32
                     };
-                    if load::<i32>(win(), w.win_leftcol) != col {
-                        *field(win(), w.win_leftcol) = col;
+                    if load::<i32>(win(), crate::value::window::WIN_LEFTCOL) != col {
+                        *field(win(), crate::value::window::WIN_LEFTCOL) = col;
                         crate::screen::reovim_redraw_later(win(), 40, m.screen);
                     }
                 }
@@ -476,18 +486,18 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         }
         if old_enabled != *enabled() {
             if fold::reovim_fold_method_diff(win(), tree)
-                && load::<i32>(win(), w.win_scrollbind) != 0
+                && load::<i32>(win(), crate::value::window::WIN_SCROLLBIND) != 0
             {
                 let mut other = *w.first_win;
                 while !other.is_null() {
                     if other != win()
                         && fold::reovim_fold_method_diff(other, tree)
-                        && load::<i32>(other, w.win_scrollbind) != 0
+                        && load::<i32>(other, crate::value::window::WIN_SCROLLBIND) != 0
                     {
                         *field(other, tree.enabled) = *enabled();
                         viewport::reovim_changed_window_setting(other, v);
                     }
-                    other = load(other, w.win_next);
+                    other = load(other, crate::value::window::WIN_NEXT);
                 }
             }
             viewport::reovim_changed_window_setting(win(), v);

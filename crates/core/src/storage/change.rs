@@ -82,7 +82,10 @@ unsafe fn differing(a: *const u8, b: *const u8) -> bool {
 }
 unsafe fn visual(h: &ChangeHost) {
     unsafe {
-        if ((*h.window).virtual_active)(*(*h.window).current_win) && (*cursor(h)).extra > 0 {
+        if crate::value::window::eval_retired::reovim_window_virtual_active(
+            *(*h.window).current_win,
+        ) && (*cursor(h)).extra > 0
+        {
             retired::coladvance_force(retired::getviscol());
         }
     }

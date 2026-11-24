@@ -526,19 +526,19 @@ pub(super) unsafe fn undo_limit() -> i64 {
 }
 
 pub(super) unsafe fn bad_char_offset() -> usize {
-    unsafe { reovim_window_host.buffer_start_encoding + size_of::<*mut c_void>() }
+    crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>()
 }
 
 pub(super) unsafe fn keep_filetype_offset() -> usize {
-    unsafe { reovim_window_host.buffer_operation_end + size_of::<Position>() + 3 }
+    crate::value::window::BUFFER_OPERATION_END + size_of::<Position>() + 3
 }
 
 pub(super) unsafe fn orig_mode_offset() -> usize {
-    unsafe { reovim_window_host.read_mtime_ns + 16 }
+    crate::value::window::READ_MTIME_NS + 16
 }
 
 pub(super) unsafe fn ro_locked_offset() -> usize {
-    REOVIM_OPTION_HOST.0.buffer_read_lock
+    crate::options::BUFFER_READ_LOCK
 }
 
 pub(super) fn no_check_timestamps_ptr() -> *const i32 {
@@ -637,7 +637,7 @@ unsafe fn stat_mtime(info: *const Stat) -> (i64, i64) {
     unsafe {
         let base = info
             .cast::<u8>()
-            .add(reovim_window_host.file_info_modified_seconds);
+            .add(crate::value::window::FILE_INFO_MODIFIED_SECONDS);
         let times = base.cast::<[c_long; 2]>().read();
         #[allow(clippy::unnecessary_cast)]
         (times[0] as i64, times[1] as i64)
@@ -669,12 +669,14 @@ pub unsafe extern "C-unwind" fn c_buf_reload(
 pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
     unsafe {
         let (sec, nsec) = stat_mtime(file_info);
-        let w = &reovim_window_host;
         super::reovim_fileio_store_metadata(
-            buf.byte_add(w.buffer_modified_seconds).cast(),
-            buf.byte_add(w.buffer_modified_nanoseconds).cast(),
-            buf.byte_add(w.read_mtime_ns + 8).cast(),
-            buf.byte_add(w.read_mtime_ns + 16).cast(),
+            buf.byte_add(crate::value::window::BUFFER_MODIFIED_SECONDS)
+                .cast(),
+            buf.byte_add(crate::value::window::BUFFER_MODIFIED_NANOSECONDS)
+                .cast(),
+            buf.byte_add(crate::value::window::READ_MTIME_NS + 8).cast(),
+            buf.byte_add(crate::value::window::READ_MTIME_NS + 16)
+                .cast(),
             sec,
             nsec,
             (*file_info).size,
@@ -770,16 +772,19 @@ pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {
 pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
     unsafe {
         let fenc = *buf
-            .byte_add(REOVIM_OPTION_HOST.0.buffer_encoding)
+            .byte_add(crate::options::BUFFER_ENCODING)
             .cast::<*const u8>();
         let ff_ptr = *buf
-            .byte_add(REOVIM_OPTION_HOST.0.buffer_format)
+            .byte_add(crate::options::BUFFER_FORMAT)
             .cast::<*const u8>();
         let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
         let bad_char = *buf
-            .byte_add(reovim_window_host.buffer_start_encoding + size_of::<*mut c_void>())
+            .byte_add(crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>())
             .cast::<i32>();
-        let bin = *buf.byte_add(reovim_window_host.buffer_binary).cast::<i32>() != 0;
+        let bin = *buf
+            .byte_add(crate::value::window::BUFFER_BINARY)
+            .cast::<i32>()
+            != 0;
         encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin, &reovim_allocation_host);
     }
 }
@@ -1052,7 +1057,9 @@ pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
     unsafe {
         let curbuf = *reovim_window_host.current_buf;
         super::reovim_fileio_adjust_write_line(
-            curbuf.byte_add(reovim_window_host.buffer_noeol_line).cast(),
+            curbuf
+                .byte_add(crate::value::window::BUFFER_NOEOL_LINE)
+                .cast(),
             offset,
         );
     }

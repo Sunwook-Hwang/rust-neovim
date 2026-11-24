@@ -59,7 +59,7 @@ pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void, host
         if !window.is_null()
             && *window
                 .cast::<u8>()
-                .add((*(*h.decoration).windows).win_buffer)
+                .add(crate::value::window::WIN_BUFFER)
                 .cast::<*mut c_void>()
                 == buffer
         {

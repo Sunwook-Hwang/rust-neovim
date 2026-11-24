@@ -161,7 +161,7 @@ unsafe fn matches(
         let pat_len = string_len(pattern).min(1024);
         let mut found = false;
         let mut line = 1i32;
-        while line <= *field::<i32>(b, w.buf_lines) && *maximum > 0 {
+        while line <= *field::<i32>(b, crate::value::window::BUF_LINES) && *maximum > 0 {
             let mut col = 0i32;
             if flags & FLAGS[0] == 0 {
                 while regex::reovim_vim_regexec_multi(
@@ -187,7 +187,7 @@ unsafe fn matches(
                         if duplicate != 0 {
                             0
                         } else {
-                            *field(b, w.buf_number)
+                            *field(b, crate::value::window::BUF_NUMBER)
                         },
                         text,
                         start.line.wrapping_add(line),
@@ -241,7 +241,7 @@ unsafe fn matches(
                         if duplicate != 0 {
                             0
                         } else {
-                            *field(b, w.buf_number)
+                            *field(b, crate::value::window::BUF_NUMBER)
                         },
                         text,
                         line,
@@ -374,7 +374,8 @@ unsafe fn files(
                 display(fname);
             }
             let mut b = window::reovim_buflist_findname_exp(*(*a).names.add(i as usize), w);
-            let using_dummy = b.is_null() || (*field::<*mut c_void>(b, w.buffer_memfile)).is_null();
+            let using_dummy = b.is_null()
+                || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null();
             if using_dummy {
                 duplicate = !b.is_null();
                 *redraw = true;
@@ -409,20 +410,24 @@ unsafe fn files(
                         b = ptr::null_mut();
                     } else {
                         if (*retired::reovim_shell_controller_host.modifiers).flags & FLAGS[3] == 0
-                            || matches!(**field::<*mut u8>(b, w.buffer_hidden), b'u' | b'w' | b'd')
+                            || matches!(
+                                **field::<*mut u8>(b, crate::value::window::BUFFER_HIDDEN),
+                                b'u' | b'w' | b'd'
+                            )
                         {
                             if !found {
                                 dummy::wipe(b, start);
                                 b = ptr::null_mut();
                             } else if b != *first || (*a).flags & FLAGS[2] != 0 || dummy::swap(b) {
                                 dummy::unload(b, start);
-                                *field::<i32>(b, w.buffer_flags) &= !dummy::FLAGS[0];
+                                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
+                                    !dummy::FLAGS[0];
                                 b = ptr::null_mut();
                             }
                         }
                     }
                     if !b.is_null() {
-                        *field::<i32>(b, w.buffer_flags) &= !dummy::FLAGS[0];
+                        *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !dummy::FLAGS[0];
                         if b == *first && (*target).is_null() && !dummy::equal(start, now) {
                             let n = string_len(now) + 1;
                             *target = (v.malloc)(n).cast();
@@ -433,7 +438,7 @@ unsafe fn files(
                         context::reovim_autocmd_prepare(saved.as_mut_ptr(), b, ctx);
                         dispatch::reovim_autocmd_apply(
                             FLAGS[6],
-                            *field(b, w.buffer_filetype),
+                            *field(b, crate::value::window::BUFFER_FILETYPE),
                             *field(b, render::BUFFER_NAME),
                             true,
                             b,
@@ -469,7 +474,7 @@ unsafe fn execute(e: *mut Exarg) {
                 &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
-        if !name.is_null() && event(false) && (retired::reovim_autocmd_dispatch_host.aborting)() {
+        if !name.is_null() && event(false) && crate::ex_eval::retired::c_aborting() {
             return;
         }
         let mut win = ptr::null_mut();

@@ -27,7 +27,6 @@ unsafe fn no_move(h: &Host, flags: i32) -> i32 {
     unsafe {
         let m = &*h.mouse;
         let v = &*m.viewport;
-        let w = &*v.windows;
         if (*h.state).status_offset != 0 {
             return 2;
         }
@@ -41,7 +40,7 @@ unsafe fn no_move(h: &Host, flags: i32) -> i32 {
             return 8 | 0x1000;
         }
         if flags & 0x10 != 0 {
-            (w.end_visual)();
+            crate::value::window::eval_retired::end_visual_mode();
             crate::screen::reovim_redraw_curbuf_later(20, v.screen);
         }
         1
@@ -95,21 +94,25 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         if wp.is_null() {
             return 0;
         }
-        let below =
-            grid == 1 && row + load::<i32>(wp, wh.win_bar_height) >= load::<i32>(wp, wh.win_height);
+        let below = grid == 1
+            && row + load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
+                >= load::<i32>(wp, crate::value::window::WIN_HEIGHT);
         (*st).status = below
-            && row + load::<i32>(wp, wh.win_bar_height) - load::<i32>(wp, wh.win_height) + 1 == 1;
+            && row + load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
+                - load::<i32>(wp, crate::value::window::WIN_HEIGHT)
+                + 1
+                == 1;
         (*st).separator = grid == 1
-            && col >= load::<i32>(wp, wh.win_width)
-            && col - load::<i32>(wp, wh.win_width) + 1 == 1;
-        (*st).winbar = row < 0 && row + load::<i32>(wp, wh.win_bar_height) >= 0;
+            && col >= load::<i32>(wp, crate::value::window::WIN_WIDTH)
+            && col - load::<i32>(wp, crate::value::window::WIN_WIDTH) + 1 == 1;
+        (*st).winbar = row < 0 && row + load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT) >= 0;
         (*st).statuscolumn = !below
             && !(*st).status
             && !(*st).separator
             && !(*st).winbar
             && *load::<*mut u8>(wp, crate::cursor::viewport::W_P_STC) != 0
             && (if load::<i32>(wp, (*v.screen).win_rightleft) != 0 {
-                col >= load::<i32>(wp, wh.win_view_width) - col_off(v, wp)
+                col >= load::<i32>(wp, crate::value::window::WIN_VIEW_WIDTH) - col_off(v, wp)
             } else {
                 col < col_off(v, wp)
             });
@@ -136,15 +139,17 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 let fdc = crate::value::window::reovim_win_fdccol_count(wp, wh);
                 *m.drag_window = ptr::null_mut();
                 if below {
-                    (*st).status_offset = row + load::<i32>(wp, wh.win_bar_height)
-                        - load::<i32>(wp, wh.win_height)
+                    (*st).status_offset = row
+                        + load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
+                        - load::<i32>(wp, crate::value::window::WIN_HEIGHT)
                         + 1;
                     *m.drag_window = wp;
                 } else {
                     (*st).status_offset = 0;
                 }
-                if grid == 1 && col >= load::<i32>(wp, wh.win_width) {
-                    (*st).separator_offset = col - load::<i32>(wp, wh.win_width) + 1;
+                if grid == 1 && col >= load::<i32>(wp, crate::value::window::WIN_WIDTH) {
+                    (*st).separator_offset =
+                        col - load::<i32>(wp, crate::value::window::WIN_WIDTH) + 1;
                     *m.drag_window = wp;
                 } else {
                     (*st).separator_offset = 0;
@@ -161,19 +166,19 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                         || ((*st).status_offset == 0
                             && (*st).separator_offset == 0
                             && (if load::<i32>(wp, (*v.screen).win_rightleft) != 0 {
-                                col < load::<i32>(wp, wh.win_view_width) - fdc
+                                col < load::<i32>(wp, crate::value::window::WIN_VIEW_WIDTH) - fdc
                             } else {
                                 col >= fdc + i32::from(wp == *wh.command_win)
                             })
                             && flags & 0x10 != 0))
                 {
-                    (wh.end_visual)();
+                    crate::value::window::eval_retired::end_visual_mode();
                     crate::screen::reovim_redraw_curbuf_later(20, v.screen);
                 }
                 if *wh.cmdwin_type != 0 && wp != *wh.command_win {
                     (*st).separator_offset = 0;
                     row = 0;
-                    col += load::<i32>(wp, wh.win_col);
+                    col += load::<i32>(wp, crate::value::window::WIN_COL);
                     wp = *wh.command_win;
                 }
                 if (*m.drag_window).is_null() || flags & 0x20 != 0 {
@@ -188,12 +193,16 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 if (*st).separator_offset != 0 {
                     return 4 | if *wh.current_win == old { 0 } else { 0x100 };
                 }
-                (*position(v, *wh.current_win)).line = load(*wh.current_win, wh.win_topline);
+                (*position(v, *wh.current_win)).line =
+                    load(*wh.current_win, crate::value::window::WIN_TOPLINE);
             }
         } else if (*st).status_offset != 0 {
             if button == 0 && !(*m.drag_window).is_null() {
                 let d = *m.drag_window;
-                let count = row - load::<i32>(d, wh.win_row) - load::<i32>(d, wh.win_height) + 1
+                let count = row
+                    - load::<i32>(d, crate::value::window::WIN_ROW)
+                    - load::<i32>(d, crate::value::window::WIN_HEIGHT)
+                    + 1
                     - (*st).status_offset;
                 crate::value::window::reovim_win_drag_status_line(d, count, wh);
                 (*st).dragged |= count;
@@ -202,7 +211,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         } else if (*st).separator_offset != 0 && button == 0 {
             if !(*m.drag_window).is_null() {
                 let d = *m.drag_window;
-                let count = col - load::<i32>(d, wh.win_col) - load::<i32>(d, wh.win_width) + 1
+                let count = col
+                    - load::<i32>(d, crate::value::window::WIN_COL)
+                    - load::<i32>(d, crate::value::window::WIN_WIDTH)
+                    + 1
                     - (*st).separator_offset;
                 crate::value::window::reovim_win_drag_vsep_line(d, count, wh);
                 (*st).dragged |= count;
@@ -216,13 +228,14 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             return 8 | 0x1000;
         } else {
             if flags & 0x10 != 0 {
-                (wh.end_visual)();
+                crate::value::window::eval_retired::end_visual_mode();
                 crate::screen::reovim_redraw_curbuf_later(20, v.screen);
             }
             let w = *wh.current_win;
-            let view = field::<crate::grid::controller::View>(w, wh.win_gridview);
+            let view =
+                field::<crate::grid::controller::View>(w, crate::value::window::WIN_GRIDVIEW);
             if grid == 0 {
-                let alloc = field::<crate::compositor::Grid>(w, wh.win_grid);
+                let alloc = field::<crate::compositor::Grid>(w, crate::value::window::WIN_GRID);
                 row -= (*alloc).comp_row + (*view).row;
                 col -= (*alloc).comp_col + (*view).col;
             } else if grid != 1 {
@@ -232,10 +245,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             if row < 0 {
                 let mut count = 0;
                 let mut first = true;
-                while load::<i32>(*wh.current_win, wh.win_topline) > 1 {
+                while load::<i32>(*wh.current_win, crate::value::window::WIN_TOPLINE) > 1 {
                     let w = *wh.current_win;
-                    let top = load::<i32>(w, wh.win_topline);
-                    count += if load::<i32>(w, wh.win_topfill)
+                    let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
+                    count += if load::<i32>(w, crate::value::window::WIN_TOPFILL)
                         < plines::reovim_win_get_fill(w, top, v.text)
                     {
                         1
@@ -246,14 +259,20 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                         break;
                     }
                     first = false;
-                    (wh.folding)(w, top, field(w, wh.win_topline), ptr::null_mut());
-                    let top = load::<i32>(w, wh.win_topline);
-                    if load::<i32>(w, wh.win_topfill) < plines::reovim_win_get_fill(w, top, v.text)
+                    crate::value::window::eval_retired::reovim_window_folding(
+                        w,
+                        top,
+                        field(w, crate::value::window::WIN_TOPLINE),
+                        ptr::null_mut(),
+                    );
+                    let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
+                    if load::<i32>(w, crate::value::window::WIN_TOPFILL)
+                        < plines::reovim_win_get_fill(w, top, v.text)
                     {
-                        *field::<i32>(w, wh.win_topfill) += 1;
+                        *field::<i32>(w, crate::value::window::WIN_TOPFILL) += 1;
                     } else {
-                        *field::<i32>(w, wh.win_topline) -= 1;
-                        *field::<i32>(w, wh.win_topfill) = 0;
+                        *field::<i32>(w, crate::value::window::WIN_TOPLINE) -= 1;
+                        *field::<i32>(w, crate::value::window::WIN_TOPFILL) = 0;
                     }
                 }
                 let w = *wh.current_win;
@@ -261,48 +280,58 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 *field::<i32>(w, v.win_valid) &= !(1 | 0x10 | 0x20 | 0x40);
                 crate::screen::reovim_redraw_later(w, 10, v.screen);
                 row = 0;
-            } else if row >= load::<i32>(*wh.current_win, wh.win_view_height) {
+            } else if row >= load::<i32>(*wh.current_win, crate::value::window::WIN_VIEW_HEIGHT) {
                 let mut count = 0;
                 let mut first = true;
-                while load::<i32>(*wh.current_win, wh.win_topline)
+                while load::<i32>(*wh.current_win, crate::value::window::WIN_TOPLINE)
                     < load::<i32>(*wh.current_buf, (*v.cursor).buf_lines)
                 {
                     let w = *wh.current_win;
-                    let top = load::<i32>(w, wh.win_topline);
-                    count += if load::<i32>(w, wh.win_topfill) > 0 {
+                    let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
+                    count += if load::<i32>(w, crate::value::window::WIN_TOPFILL) > 0 {
                         1
                     } else {
                         plines::reovim_plines_win(w, top, true, v.text)
                     };
-                    if !first && count > row - load::<i32>(w, wh.win_view_height) + 1 {
+                    if !first
+                        && count > row - load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) + 1
+                    {
                         break;
                     }
                     first = false;
-                    if load::<i32>(w, wh.win_topfill) > 0 {
-                        *field::<i32>(w, wh.win_topfill) -= 1;
+                    if load::<i32>(w, crate::value::window::WIN_TOPFILL) > 0 {
+                        *field::<i32>(w, crate::value::window::WIN_TOPFILL) -= 1;
                     } else {
-                        if (wh.folding)(w, top, ptr::null_mut(), field(w, wh.win_topline))
-                            && load::<i32>(w, wh.win_topline)
-                                == load::<i32>(*wh.current_buf, (*v.cursor).buf_lines)
+                        if crate::value::window::eval_retired::reovim_window_folding(
+                            w,
+                            top,
+                            ptr::null_mut(),
+                            field(w, crate::value::window::WIN_TOPLINE),
+                        ) && load::<i32>(w, crate::value::window::WIN_TOPLINE)
+                            == load::<i32>(*wh.current_buf, (*v.cursor).buf_lines)
                         {
                             break;
                         }
-                        *field::<i32>(w, wh.win_topline) += 1;
-                        *field::<i32>(w, wh.win_topfill) =
-                            plines::reovim_win_get_fill(w, load(w, wh.win_topline), v.text);
+                        *field::<i32>(w, crate::value::window::WIN_TOPLINE) += 1;
+                        *field::<i32>(w, crate::value::window::WIN_TOPFILL) =
+                            plines::reovim_win_get_fill(
+                                w,
+                                load(w, crate::value::window::WIN_TOPLINE),
+                                v.text,
+                            );
                     }
                 }
                 let w = *wh.current_win;
                 super::super::viewport::reovim_check_topfill(w, false, v);
                 crate::screen::reovim_redraw_later(w, 10, v.screen);
                 *field::<i32>(w, v.win_valid) &= !(1 | 0x10 | 0x20 | 0x40);
-                row = load::<i32>(w, wh.win_view_height) - 1;
+                row = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) - 1;
             } else if row == 0 {
                 let w = *wh.current_win;
                 let n = (*position(v, w)).line;
                 if *h.dragging > 0
                     && n == load::<i32>(buffer(v, w), (*v.cursor).buf_lines)
-                    && n == load::<i32>(w, wh.win_topline)
+                    && n == load::<i32>(w, crate::value::window::WIN_TOPLINE)
                 {
                     *field::<i32>(w, v.win_valid) &= !0x80;
                 }
@@ -328,8 +357,8 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             col = screen_col;
         }
         let w = *wh.current_win;
-        *field::<i32>(w, wh.win_curswant) = col;
-        *field::<i32>(w, wh.win_set_curswant) = 0;
+        *field::<i32>(w, crate::value::window::WIN_CURSWANT) = col;
+        *field::<i32>(w, crate::value::window::WIN_SET_CURSWANT) = 0;
         if advance(v, w, col) == 0 {
             if !inclusive.is_null() {
                 *inclusive = true;

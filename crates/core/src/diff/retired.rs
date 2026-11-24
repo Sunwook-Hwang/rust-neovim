@@ -220,7 +220,7 @@ unsafe fn diff_files() -> &'static Files {
         let redirect = option_variable(&reovim_option_host, K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
         Files {
             tabs: diff_tabs(),
-            format: reovim_option_host.buffer_format,
+            format: crate::options::BUFFER_FORMAT,
             mem_flags: reovim_normal_mode_host.buf_ml_flags,
             modifiers: (&raw mut crate::startup::globals_retired::cmdmod).cast(),
             expr,
@@ -263,19 +263,19 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
 
 pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
     WINDOW.get_or_init(|| unsafe {
-        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+        let _w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<WindowHost>();
         let ptr_sz = size_of::<*mut c_void>();
         let int_sz = size_of::<i32>();
         let opt_int_sz = size_of::<i64>();
-        let saved = w.win_scrollbind + int_sz;
-        let scroll = w.win_scrollbind + 2 * int_sz;
-        let cursor = w.win_cursorbind + int_sz;
-        let wrap = w.win_wrap + int_sz;
-        let column = w.win_foldcolumn + 2 * ptr_sz;
-        let enabled = w.win_foldcolumn + 3 * ptr_sz + int_sz;
-        let level = w.window_foldlevel + opt_int_sz;
-        let method = w.window_foldlevel + 2 * opt_int_sz + ptr_sz;
+        let saved = crate::value::window::WIN_SCROLLBIND + int_sz;
+        let scroll = crate::value::window::WIN_SCROLLBIND + 2 * int_sz;
+        let cursor = crate::value::window::WIN_CURSORBIND + int_sz;
+        let wrap = crate::value::window::WIN_WRAP + int_sz;
+        let column = crate::value::window::WIN_FOLDCOLUMN + 2 * ptr_sz;
+        let enabled = crate::value::window::WIN_FOLDCOLUMN + 3 * ptr_sz + int_sz;
+        let level = crate::value::window::WINDOW_FOLDLEVEL + opt_int_sz;
+        let method = crate::value::window::WINDOW_FOLDLEVEL + 2 * opt_int_sz + ptr_sz;
         SavedOptions {
             saved,
             scroll,
@@ -285,7 +285,7 @@ pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
             enabled,
             level,
             column,
-            lock: reovim_option_host.buffer_read_lock,
+            lock: crate::options::BUFFER_READ_LOCK,
             diff_option: K_OPT_DIFF,
             split_command: CMD_SPLIT,
             tab_modifier: (&raw mut crate::startup::globals_retired::cmdmod)

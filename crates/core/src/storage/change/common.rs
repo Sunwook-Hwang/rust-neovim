@@ -24,14 +24,14 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
         notify::reovim_change_modified(buffer, notify_ptr);
         let mut win = *w.first_win;
         while !win.is_null() {
-            if *field::<*mut c_void>(win, w.win_buffer) == buffer
-                && *field::<i32>(win, w.win_diff) != 0
+            if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == buffer
+                && *field::<i32>(win, crate::value::window::WIN_DIFF) != 0
                 && super::retired::diff_internal() != 0
             {
                 *field::<i32>(*w.current_tab, TAB_DIFF_UPDATE) = 1;
                 retired::diff_update_line(line);
             }
-            win = *field::<*mut c_void>(win, w.win_next);
+            win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
         }
         if *l.command_flags & KEEP_JUMPS == 0 {
             let mut view = View {
@@ -39,14 +39,14 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                 skipcol: 0,
             };
             let current = *w.current_win;
-            if *field::<*mut c_void>(current, w.win_buffer) == buffer
-                && line >= *field::<i32>(current, w.win_topline)
-                && line <= *field::<i32>(current, w.win_botline)
+            if *field::<*mut c_void>(current, crate::value::window::WIN_BUFFER) == buffer
+                && line >= *field::<i32>(current, crate::value::window::WIN_TOPLINE)
+                && line <= *field::<i32>(current, crate::value::window::WIN_BOTLINE)
             {
                 view = View {
                     top_offset: (*field::<Position>(current, w.win_cursor)).line
-                        - *field::<i32>(current, w.win_topline),
-                    skipcol: *field::<i32>(current, w.win_skipcol),
+                        - *field::<i32>(current, crate::value::window::WIN_TOPLINE),
+                    skipcol: *field::<i32>(current, crate::value::window::WIN_SKIPCOL),
                 };
             }
             let last = field::<Mark>(buffer, marks.buf_last_change);
@@ -93,17 +93,19 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                             let mut win = if tab == *w.current_tab {
                                 *w.first_win
                             } else {
-                                *field::<*mut c_void>(tab, w.tab_first)
+                                *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                             };
                             while !win.is_null() {
                                 let index = field::<i32>(win, marks.win_change_idx);
-                                if *field::<*mut c_void>(win, w.win_buffer) == buffer && *index > 0
+                                if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
+                                    == buffer
+                                    && *index > 0
                                 {
                                     *index -= 1;
                                 }
-                                win = *field::<*mut c_void>(win, w.win_next);
+                                win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
                             }
-                            tab = *field::<*mut c_void>(tab, w.tab_next);
+                            tab = *field::<*mut c_void>(tab, crate::value::window::TAB_NEXT);
                         }
                     }
                     let mut tab = *w.first_tab;
@@ -111,28 +113,31 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         let mut win = if tab == *w.current_tab {
                             *w.first_win
                         } else {
-                            *field::<*mut c_void>(tab, w.tab_first)
+                            *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                         };
                         while !win.is_null() {
                             let index = field::<i32>(win, marks.win_change_idx);
-                            if *field::<*mut c_void>(win, w.win_buffer) == buffer
+                            if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
+                                == buffer
                                 && *index == *length
                             {
                                 *index += 1;
                             }
-                            win = *field::<*mut c_void>(win, w.win_next);
+                            win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
                         }
-                        tab = *field::<*mut c_void>(tab, w.tab_next);
+                        tab = *field::<*mut c_void>(tab, crate::value::window::TAB_NEXT);
                     }
                     *length += 1;
                 }
             }
             ptr::write(changes.add(*length as usize - 1), ptr::read(last));
-            if *field::<*mut c_void>(*w.current_win, w.win_buffer) == buffer {
+            if *field::<*mut c_void>(*w.current_win, crate::value::window::WIN_BUFFER) == buffer {
                 *field::<i32>(*w.current_win, marks.win_change_idx) = *length;
             }
         }
-        if *field::<*mut c_void>(*w.current_win, w.win_buffer) == buffer && *w.visual_active {
+        if *field::<*mut c_void>(*w.current_win, crate::value::window::WIN_BUFFER) == buffer
+            && *w.visual_active
+        {
             retired::check_visual_pos();
         }
         let mut tab = *w.first_tab;
@@ -140,11 +145,11 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
             let mut win = if tab == *w.current_tab {
                 *w.first_win
             } else {
-                *field::<*mut c_void>(tab, w.tab_first)
+                *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };
             while !win.is_null() {
-                if *field::<*mut c_void>(win, w.win_buffer) == buffer {
-                    let redraw = field::<i32>(win, w.win_redraw_type);
+                if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == buffer {
+                    let redraw = field::<i32>(win, crate::value::window::WIN_REDRAW_TYPE);
                     if !*(&raw const retired::redraw_not_allowed).cast::<bool>()
                         && *redraw < views::UPD_VALID
                     {
@@ -154,8 +159,8 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         (v.redraw)(win, NOT_VALID);
                     }
                     let mut last = end + extra - 1;
-                    let top = *field::<i32>(win, w.win_topline);
-                    let skip = field::<i32>(win, w.win_skipcol);
+                    let top = *field::<i32>(win, crate::value::window::WIN_TOPLINE);
+                    let skip = field::<i32>(win, crate::value::window::WIN_SKIPCOL);
                     if *skip > 0
                         && (last < top
                             || (top >= line
@@ -176,13 +181,20 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                     }
                     views::reovim_change_invalidate_window(win, line, column, end, extra, c.views);
                     if retired::has_folding(win) {
-                        retired::set_topline(win, *field::<i32>(win, w.win_topline));
+                        retired::set_topline(
+                            win,
+                            *field::<i32>(win, crate::value::window::WIN_TOPLINE),
+                        );
                     }
-                    if *field::<i32>(win, w.win_relativenumber) != 0 && extra != 0 {
+                    if *field::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0
+                        && extra != 0
+                    {
                         *field::<i32>(win, LAST_RELATIVE_LINE) = 0;
                     }
                     let cursorline = field::<i32>(win, LAST_CURSORLINE);
-                    if *field::<i32>(win, w.win_cursorline) != 0 && *cursorline >= line {
+                    if *field::<i32>(win, crate::value::window::WIN_CURSORLINE) != 0
+                        && *cursorline >= line
+                    {
                         if *cursorline < end {
                             *cursorline = 0;
                         } else {
@@ -195,15 +207,15 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                 if win == *w.current_win && extra != 0 && *search_cursor_line >= line {
                     *search_cursor_line += extra;
                 }
-                win = *field::<*mut c_void>(win, w.win_next);
+                win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
             }
-            tab = *field::<*mut c_void>(tab, w.tab_next);
+            tab = *field::<*mut c_void>(tab, crate::value::window::TAB_NEXT);
         }
         retired::set_must_redraw(views::UPD_VALID);
         let current = *w.current_win;
         let cursor = (*field::<Position>(current, w.win_cursor)).line;
         if *(&raw const retired::last_cursormoved_win).cast::<*mut c_void>() == current
-            && *field::<*mut c_void>(current, w.win_buffer) == buffer
+            && *field::<*mut c_void>(current, crate::value::window::WIN_BUFFER) == buffer
             && line <= cursor
             && end + extra.abs() > cursor
         {

@@ -69,7 +69,7 @@ impl Region {
             );
             let mut added = 0;
             for _ in 0..self.delete {
-                empty = load::<i32>(*w.current_buf, w.buf_lines) == 1;
+                empty = load::<i32>(*w.current_buf, crate::value::window::BUF_LINES) == 1;
                 if memline::reovim_ml_delete_current(self.first, 0, h) == 1 {
                     added -= 1;
                 }
@@ -78,14 +78,14 @@ impl Region {
             while i < (*block).count[from] - self.skip_start - self.skip_end {
                 let source = load::<Buffers>(*w.current_tab, tabs.buffers)[from];
                 let nr = (*block).line[from] + self.skip_start + i;
-                if nr > load(source, w.buf_lines) {
+                if nr > load(source, crate::value::window::BUF_LINES) {
                     break;
                 }
                 let line = xstrdup(memline::reovim_ml_get_buf(source, nr, h));
                 memline::reovim_ml_append_current(self.first + i - 1, line, 0, 0, h);
                 xfree(line.cast());
                 added += 1;
-                if empty && load::<i32>(*w.current_buf, w.buf_lines) == 2 {
+                if empty && load::<i32>(*w.current_buf, crate::value::window::BUF_LINES) == 2 {
                     empty = false;
                     memline::reovim_ml_delete_current(2, 0, h);
                 }
@@ -111,7 +111,8 @@ impl Region {
                 let cursor = field::<i32>(*w.current_win, w.win_cursor);
                 if *cursor >= self.first {
                     if *cursor >= end {
-                        *cursor = (*cursor + added).min(load(*w.current_buf, w.buf_lines));
+                        *cursor = (*cursor + added)
+                            .min(load(*w.current_buf, crate::value::window::BUF_LINES));
                     } else if added < 0 {
                         *cursor = self.first;
                     }

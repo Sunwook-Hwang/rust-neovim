@@ -371,7 +371,7 @@ unsafe fn list_buffers(h: &Host, arena: *mut Arena) -> Array {
         let mut b = *w.first_buffer;
         while !b.is_null() {
             n += 1;
-            b = read(b, w.buffer_next);
+            b = read(b, crate::value::window::BUFFER_NEXT);
         }
         let mut out = helpers::reovim_api_arena_array(h.helpers, arena, n);
         b = *w.first_buffer;
@@ -385,7 +385,7 @@ unsafe fn list_buffers(h: &Host, arena: *mut Arena) -> Array {
                     },
                 },
             );
-            b = read(b, w.buffer_next);
+            b = read(b, crate::value::window::BUFFER_NEXT);
         }
         out
     }
@@ -395,7 +395,7 @@ unsafe fn first_window(w: &WindowHost, tab: *mut c_void) -> *mut c_void {
         if tab == *w.current_tab {
             *w.first_win
         } else {
-            read(tab, w.tab_first)
+            read(tab, crate::value::window::TAB_FIRST)
         }
     }
 }
@@ -408,9 +408,9 @@ unsafe fn list_windows(h: &Host, arena: *mut Arena) -> Array {
             let mut win = first_window(w, tab);
             while !win.is_null() {
                 n += 1;
-                win = read(win, w.win_next);
+                win = read(win, crate::value::window::WIN_NEXT);
             }
-            tab = read(tab, w.tab_next);
+            tab = read(tab, crate::value::window::TAB_NEXT);
         }
         let mut out = helpers::reovim_api_arena_array(h.helpers, arena, n);
         tab = *w.first_tab;
@@ -422,13 +422,13 @@ unsafe fn list_windows(h: &Host, arena: *mut Arena) -> Array {
                     Object {
                         kind: 9,
                         data: ApiData {
-                            integer: read::<i32>(win, w.win_handle) as i64,
+                            integer: read::<i32>(win, crate::value::window::WIN_HANDLE) as i64,
                         },
                     },
                 );
-                win = read(win, w.win_next);
+                win = read(win, crate::value::window::WIN_NEXT);
             }
-            tab = read(tab, w.tab_next);
+            tab = read(tab, crate::value::window::TAB_NEXT);
         }
         out
     }
@@ -440,7 +440,7 @@ unsafe fn list_tabs(h: &Host, arena: *mut Arena) -> Array {
         let mut tab = *w.first_tab;
         while !tab.is_null() {
             n += 1;
-            tab = read(tab, w.tab_next);
+            tab = read(tab, crate::value::window::TAB_NEXT);
         }
         let mut out = helpers::reovim_api_arena_array(h.helpers, arena, n);
         tab = *w.first_tab;
@@ -450,11 +450,11 @@ unsafe fn list_tabs(h: &Host, arena: *mut Arena) -> Array {
                 Object {
                     kind: 10,
                     data: ApiData {
-                        integer: read::<i32>(tab, w.tab_handle) as i64,
+                        integer: read::<i32>(tab, crate::value::window::TAB_HANDLE) as i64,
                     },
                 },
             );
-            tab = read(tab, w.tab_next);
+            tab = read(tab, crate::value::window::TAB_NEXT);
         }
         out
     }
@@ -463,10 +463,10 @@ unsafe fn get_current_buffer(h: &Host) -> i32 {
     unsafe { read(*(*h.windows).current_buf, BUF_HANDLE) }
 }
 unsafe fn get_current_window(h: &Host) -> i32 {
-    unsafe { read(*(*h.windows).current_win, (*h.windows).win_handle) }
+    unsafe { read(*(*h.windows).current_win, crate::value::window::WIN_HANDLE) }
 }
 unsafe fn get_current_tab(h: &Host) -> i32 {
-    unsafe { read(*(*h.windows).current_tab, (*h.windows).tab_handle) }
+    unsafe { read(*(*h.windows).current_tab, crate::value::window::TAB_HANDLE) }
 }
 unsafe fn get_context(
     h: &Host,
@@ -930,7 +930,7 @@ unsafe fn get_highlight_ns(h: &Host, opts: *const NamespaceOptions, err: *mut Er
             if win.is_null() {
                 0
             } else {
-                read::<i32>(win, (*h.windows).win_ns_hl) as i64
+                read::<i32>(win, crate::value::window::WIN_NS_HL) as i64
             }
         } else {
             *(*h.highlight_core).ns_global as i64
@@ -1221,7 +1221,7 @@ unsafe fn set_current_buffer(h: &Host, id: i32, err: *mut Error) {
             BUFFER_ACTION,
             BUFFER_FIRST,
             1,
-            read(b, (*h.windows).buf_number),
+            read(b, crate::value::window::BUF_NUMBER),
             0,
             h.windows,
         );
@@ -1236,9 +1236,9 @@ unsafe fn set_current_window(h: &Host, id: i32, err: *mut Error) {
         }
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
-        if read::<*mut c_void>(win, (*h.windows).win_buffer) != *(*h.windows).current_buf {
+        if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) != *(*h.windows).current_buf {
             // This is the existing input owner service, not the original API body.
-            ((*h.windows).reset_visual)();
+            crate::value::window::eval_retired::reset_VIsual_and_resel();
         }
         let tab = window::reovim_win_find_tabpage(win, h.windows);
         window::reovim_goto_tabpage_win(tab, win, h.windows);
@@ -2031,24 +2031,27 @@ export!(reovim_api_vim_echo,echo,(chunks:Array,history:bool,opts:*const EchoOpti
 
 unsafe fn redraw_status(h: &Host, win: *mut c_void, opts: *mut RedrawOptions, flush: *mut bool) {
     unsafe {
-        let w = &*h.windows;
-        if (*opts).statuscolumn && *read::<*const u8>(win, w.win_statuscolumn) != 0 {
+        if (*opts).statuscolumn
+            && *read::<*const u8>(win, crate::value::window::WIN_STATUSCOLUMN) != 0
+        {
             win.byte_add((*h.screen).win_nrwidth_line_count)
                 .cast::<i32>()
                 .write(0);
             (*h.screen).changed_window(win);
         }
         let view = win
-            .byte_add(w.win_gridview)
+            .byte_add(crate::value::window::WIN_GRIDVIEW)
             .cast::<crate::grid::controller::View>();
         let row = (*view).row;
         crate::grid::controller::abi::reovim_grid_win_grid_alloc(win, h.grids);
-        if read::<i32>(win, w.win_lines_valid) == 0 || (*view).row != row {
+        if read::<i32>(win, crate::value::window::WIN_LINES_VALID) == 0 || (*view).row != row {
             *flush = true;
         }
         if (*opts).statusline || (*opts).winbar {
             if *flush {
-                win.byte_add(w.win_redr_status).cast::<bool>().write(true);
+                win.byte_add(crate::value::window::WIN_REDR_STATUS)
+                    .cast::<bool>()
+                    .write(true);
             } else {
                 hlcore::namespace::win_check_ns_hl(win, &*h.highlight_core);
                 if (*opts).winbar {
@@ -2119,13 +2122,13 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
             let begin_raw = (*range.items).data.integer;
             let end_raw = (*range.items.add(1)).data.integer;
             let rbuf = if !win.is_null() {
-                read(win, w.win_buffer)
+                read(win, crate::value::window::WIN_BUFFER)
             } else if !buf.is_null() {
                 buf
             } else {
                 *w.current_buf
             };
-            let count = read::<i32>(rbuf, w.buf_lines);
+            let count = read::<i32>(rbuf, crate::value::window::BUF_LINES);
             let begin = begin_raw.min(count as i64) as i32;
             let end = if end_raw == -1 {
                 count
@@ -2145,7 +2148,9 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         }
         let mut flush_ui = (*opts).flush;
         if (*opts).tabline {
-            if *s.redraw_tabline && read::<i32>(*w.first_win, w.win_lines_valid) == 0 {
+            if *s.redraw_tabline
+                && read::<i32>(*w.first_win, crate::value::window::WIN_LINES_VALID) == 0
+            {
                 (*opts).flush = true;
             } else {
                 crate::statusline::reovim_draw_tabline(s.status);
@@ -2160,10 +2165,12 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
             if win.is_null() {
                 let mut wp = first_window(w, *w.current_tab);
                 while !wp.is_null() {
-                    if buf.is_null() || read::<*mut c_void>(wp, w.win_buffer) == buf {
+                    if buf.is_null()
+                        || read::<*mut c_void>(wp, crate::value::window::WIN_BUFFER) == buf
+                    {
                         redraw_status(h, wp, opts, ptr::addr_of_mut!((*opts).flush));
                     }
-                    wp = read(wp, w.win_next);
+                    wp = read(wp, crate::value::window::WIN_NEXT);
                 }
             } else {
                 redraw_status(h, win, opts, ptr::addr_of_mut!((*opts).flush));
@@ -2172,7 +2179,7 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         }
         let cwin = if win.is_null() { *w.current_win } else { win };
         let view = &*cwin
-            .byte_add(w.win_gridview)
+            .byte_add(crate::value::window::WIN_GRIDVIEW)
             .cast::<crate::grid::controller::View>();
         if (*opts).cursor && (view.target.is_null() || !(*view.target).valid) {
             (*opts).flush = true;
@@ -2229,11 +2236,11 @@ unsafe fn complete_set(
                     Object {
                         kind: 9,
                         data: ApiData {
-                            integer: read::<i32>(win, (*h.windows).win_handle) as i64,
+                            integer: read::<i32>(win, crate::value::window::WIN_HANDLE) as i64,
                         },
                     },
                 );
-                let buf = read::<*mut c_void>(win, (*h.windows).win_buffer);
+                let buf = read::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
                 put(
                     &mut out,
                     c"bufnr",
@@ -2255,12 +2262,11 @@ export!(reovim_api_vim_complete_set,complete_set,(index:i64,opts:*const Complete
 
 unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) -> i32 {
     unsafe {
-        let w = &*h.windows;
         let mut result = 0;
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
         'create: {
-            (w.block)(true);
+            crate::value::window::eval_retired::reovim_window_block(true);
             let buf = window::reovim_buflist_new(
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -2271,16 +2277,18 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
                 h.windows,
             );
             if buf.is_null() {
-                (w.block)(false);
+                crate::value::window::eval_retired::reovim_window_block(false);
                 break 'create;
             }
             if crate::storage::memline::lifecycle::reovim_storage_open(buf, h.storage) == 0 {
-                (w.block)(false);
+                crate::value::window::eval_retired::reovim_window_block(false);
                 break 'create;
             }
-            let tick = (*buf.byte_add(w.buffer_tick_value).cast::<value::Value>())
-                .data
-                .number;
+            let tick = (*buf
+                .byte_add(crate::value::window::BUFFER_TICK_VALUE)
+                .cast::<value::Value>())
+            .data
+            .number;
             for offset in h.changedticks {
                 buf.byte_add(offset).cast::<i64>().write(tick);
             }
@@ -2310,15 +2318,17 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
                         options,
                     );
                 }
-                debug_assert!(read::<i32>(read(buf, w.buffer_memfile), MEMFILE_FD) < 0);
+                debug_assert!(
+                    read::<i32>(read(buf, crate::value::window::BUFFER_MEMFILE), MEMFILE_FD) < 0
+                );
                 buf.byte_add(BUF_SWAP_FILE).cast::<i32>().write(0);
                 buf.byte_add(BUF_MODELINE).cast::<i32>().write(0);
             }
-            (w.block)(false);
+            crate::value::window::eval_retired::reovim_window_block(false);
             let mut reference = window::BufferRef {
                 buffer: buf,
-                number: read(buf, w.buf_number),
-                free_count: *(w.buffer_free_count)(),
+                number: read(buf, crate::value::window::BUF_NUMBER),
+                free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
             };
             let autocmd = channel::retired::reovim_channel_autocmd;
             if autocmd(h.new_buffer_events[0], ptr::null(), ptr::null(), false, buf)
@@ -2332,7 +2342,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
             {
                 break 'create;
             }
-            result = read(buf, w.buf_number);
+            result = read(buf, crate::value::window::BUF_NUMBER);
         }
         helpers::reovim_api_try_leave(h.helpers, &saved, err);
         if result == 0 && (*err).kind == -1 {
@@ -2356,7 +2366,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         let mut may_read = true;
         let terminal = read::<*mut c_void>(b, BUF_TERMINAL);
         if !terminal.is_null() {
-            if (w.terminal_running)(terminal) {
+            if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 helpers::set_error(
                     &*h.helpers,
                     err,
@@ -2385,17 +2395,17 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         let win = *w.current_win;
         let mut options = ptr::read(h.terminal_callbacks);
         options.data = ch;
-        options.width = (read::<i32>(win, w.win_view_width)
+        options.width = (read::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
             - crate::cursor::viewport::reovim_win_col_off(win, (*w.mouse).viewport))
         .max(0) as u16;
-        options.height = read::<i32>(win, w.win_view_height) as u16;
+        options.height = read::<i32>(win, crate::value::window::WIN_VIEW_HEIGHT) as u16;
         options.force_crlf = (*opts).present & h.terminal_bits[1] == 0 || (*opts).force_crlf;
         let mut contents: crate::decoration::NativeVec<u8> = mem::zeroed();
         if may_read {
             window::reovim_read_buffer_into(
                 b,
                 1,
-                read(b, w.buf_lines),
+                read(b, crate::value::window::BUF_LINES),
                 ptr::addr_of_mut!(contents).cast(),
                 h.windows,
             );
@@ -2405,7 +2415,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         *terminal_slot = channel::retired::terminal_alloc(b, options);
         crate::terminal::retired::c_terminal_open(terminal_slot, b);
         if !(*terminal_slot).is_null() {
-            (w.terminal_size)(*terminal_slot);
+            crate::value::window::eval_retired::reovim_window_terminal_size(*terminal_slot);
         }
         channel::reovim_channel_channel_decref(ch, h.channels);
         if contents.size > 0 {
@@ -2512,11 +2522,11 @@ unsafe fn eval_statusline(
             );
             return helpers::empty_dict();
         }
-        let buf = read::<*mut c_void>(win, w.win_buffer);
+        let buf = read::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
         let mut line = 0;
         if opts.present & h.statusline_bits[1] != 0 {
             line = opts.statuscol_line as i32;
-            if line <= 0 || line > read::<i32>(buf, w.buf_lines) {
+            if line <= 0 || line > read::<i32>(buf, crate::value::window::BUF_LINES) {
                 helpers::reovim_api_api_err_invalid(
                     h.helpers,
                     err,
@@ -2571,7 +2581,7 @@ unsafe fn eval_statusline(
                 number_id
             } else if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines) {
                 h.statusline_groups[2]
-            } else if read::<i32>(win, w.win_relativenumber) != 0 {
+            } else if read::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0 {
                 if line < read::<crate::value::mbyte::Position>(win, w.win_cursor).line {
                     h.statusline_groups[3]
                 } else {
@@ -2613,7 +2623,7 @@ unsafe fn eval_statusline(
         {
             *w.columns
         } else {
-            read(win, w.win_width)
+            read(win, crate::value::window::WIN_WIDTH)
         };
         let mut out = helpers::reovim_api_arena_dict(h.helpers, arena, 3);
         let buffer =
@@ -2621,7 +2631,9 @@ unsafe fn eval_statusline(
                 .cast::<u8>();
         let mut records = ptr::null_mut();
         let mut n = 0;
-        let cursorbind = win.byte_add(w.win_cursorbind).cast::<i32>();
+        let cursorbind = win
+            .byte_add(crate::value::window::WIN_CURSORBIND)
+            .cast::<i32>();
         let saved = *cursorbind;
         *cursorbind = 0;
         let width = crate::statusline::reovim_build_stl_str_hl(

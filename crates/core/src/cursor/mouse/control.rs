@@ -50,7 +50,8 @@ unsafe fn scroll(h: &Host, cap: *mut Command) {
             } else {
                 let w = *wh.current_win;
                 (*cap).count_one = if shifted {
-                    load::<i32>(w, wh.win_botline) - load::<i32>(w, wh.win_topline)
+                    load::<i32>(w, crate::value::window::WIN_BOTLINE)
+                        - load::<i32>(w, crate::value::window::WIN_TOPLINE)
                 } else {
                     *h.vertical as i32
                 };
@@ -62,12 +63,12 @@ unsafe fn scroll(h: &Host, cap: *mut Command) {
         } else {
             let w = *wh.current_win;
             let step = if shifted {
-                load::<i32>(w, wh.win_view_width)
+                load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH)
             } else {
                 *h.horizontal as i32
             };
-            let left =
-                load::<i32>(w, wh.win_leftcol) + if (*cap).argument == -2 { -step } else { step };
+            let left = load::<i32>(w, crate::value::window::WIN_LEFTCOL)
+                + if (*cap).argument == -2 { -step } else { step };
             super::horizontal(m, left.max(0));
         }
     }
@@ -92,7 +93,7 @@ unsafe fn restore(m: &super::Host, old: *mut c_void) {
     unsafe {
         let v = &*m.viewport;
         let wh = &*v.windows;
-        *field::<bool>(*wh.current_win, wh.win_redr_status) = true;
+        *field::<bool>(*wh.current_win, crate::value::window::WIN_REDR_STATUS) = true;
         *wh.current_win = old;
         *wh.current_buf = buffer(v, old);
     }
@@ -178,7 +179,7 @@ pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32, host: *const Host) 
             crate::value::window::reovim_find_tabpage(number, wh)
         };
         if tab == *wh.current_tab {
-            if !load::<*mut c_void>(*wh.first_tab, wh.tab_next).is_null() {
+            if !load::<*mut c_void>(*wh.first_tab, crate::value::window::TAB_NEXT).is_null() {
                 crate::command::navigation::reovim_ex_close_tab(0, h.navigation);
             }
         } else if !tab.is_null() {

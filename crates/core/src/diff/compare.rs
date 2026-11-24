@@ -139,7 +139,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
         let windows = tabs.windows();
         let buffers = &*field::<Buffers>(*windows.current_tab, tabs.buffers);
         if block.count[a] != block.count[b]
-            || !reovim_diff_check_sanity(block, buffers, windows.buf_lines)
+            || !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES)
         {
             return false;
         }
@@ -162,7 +162,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
         let Some(first) = active_slots(buffers).next() else {
             return;
         };
-        if !reovim_diff_check_sanity(block, buffers, tabs.windows().buf_lines) {
+        if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
             return;
         }
         for at_end in [false, true] {

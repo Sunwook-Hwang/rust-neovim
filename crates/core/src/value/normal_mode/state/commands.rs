@@ -225,11 +225,11 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         crate::value::marks::reovim_checkpcmark(w.marks_host);
         crate::allocation::reovim_xfree((*s).ca.search.cast(), m.allocation);
         crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win, m.mbyte);
-        if (*s).toplevel && load::<i32>(*h.current_win, w.win_scrollbind) != 0 {
+        if (*s).toplevel && load::<i32>(*h.current_win, crate::value::window::WIN_SCROLLBIND) != 0 {
             crate::cursor::viewport::reovim_validate_cursor(*h.current_win, viewport);
             scrollbind::do_check_scrollbind(h, true);
         }
-        if (*s).toplevel && load::<i32>(*h.current_win, w.win_cursorbind) != 0 {
+        if (*s).toplevel && load::<i32>(*h.current_win, crate::value::window::WIN_CURSORBIND) != 0 {
             crate::cursor::viewport::reovim_validate_cursor(*h.current_win, viewport);
             crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*viewport).scroll);
         }

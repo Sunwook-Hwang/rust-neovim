@@ -18,8 +18,8 @@ pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
 unsafe fn reset() {
     unsafe {
         let w = retired::window_host();
-        *field::<i32>(*w.current_win, w.win_scrollbind) = 0;
-        *field::<i32>(*w.current_win, w.win_cursorbind) = 0;
+        *field::<i32>(*w.current_win, crate::value::window::WIN_SCROLLBIND) = 0;
+        *field::<i32>(*w.current_win, crate::value::window::WIN_CURSORBIND) = 0;
     }
 }
 unsafe fn find_help() -> *mut c_void {
@@ -27,13 +27,13 @@ unsafe fn find_help() -> *mut c_void {
         let w = retired::window_host();
         let mut p = *w.first_win;
         while !p.is_null() {
-            if is_type(*field(p, w.win_buffer), 0)
-                && !*field::<bool>(p, w.win_hide)
-                && *field::<bool>(p, w.win_focusable)
+            if is_type(*field(p, crate::value::window::WIN_BUFFER), 0)
+                && !*field::<bool>(p, crate::value::window::WIN_HIDE)
+                && *field::<bool>(p, crate::value::window::WIN_FOCUSABLE)
             {
                 return p;
             }
-            p = *field(p, w.win_next);
+            p = *field(p, crate::value::window::WIN_NEXT);
         }
         ptr::null_mut()
     }
@@ -43,10 +43,10 @@ unsafe fn find_normal() -> *mut c_void {
         let w = retired::window_host();
         let mut p = *w.first_win;
         while !p.is_null() {
-            if is_type(*field(p, w.win_buffer), 1) {
+            if is_type(*field(p, crate::value::window::WIN_BUFFER), 1) {
                 return p;
             }
-            p = *field(p, w.win_next);
+            p = *field(p, crate::value::window::WIN_NEXT);
         }
         ptr::null_mut()
     }
@@ -61,13 +61,13 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
         window::reovim_win_goto(p, w);
         if resize {
             if vertical {
-                if size != *field::<i32>(p, w.win_width) {
+                if size != *field::<i32>(p, crate::value::window::WIN_WIDTH) {
                     window::reovim_win_setwidth_win(size, *w.current_win, w);
                 }
-            } else if size != *field::<i32>(p, w.win_height)
-                && *field::<i32>(p, w.win_height)
-                    + *field::<i32>(p, w.win_hsep)
-                    + *field::<i32>(p, w.win_status_height)
+            } else if size != *field::<i32>(p, crate::value::window::WIN_HEIGHT)
+                && *field::<i32>(p, crate::value::window::WIN_HEIGHT)
+                    + *field::<i32>(p, crate::value::window::WIN_HSEP)
+                    + *field::<i32>(p, crate::value::window::WIN_STATUS_HEIGHT)
                     + window::reovim_tabline_height(w)
                     < *w.cmdline_row
             {
@@ -85,16 +85,20 @@ unsafe fn goto_tab_file(number: i32) -> bool {
             let mut p = if t == *w.current_tab {
                 *w.first_win
             } else {
-                *field(t, w.tab_first)
+                *field(t, crate::value::window::TAB_FIRST)
             };
             while !p.is_null() {
-                if *field::<i32>(*field(p, w.win_buffer), w.buf_number) == number {
+                if *field::<i32>(
+                    *field(p, crate::value::window::WIN_BUFFER),
+                    crate::value::window::BUF_NUMBER,
+                ) == number
+                {
                     window::reovim_goto_tabpage_win(t, p, w);
                     return true;
                 }
-                p = *field(p, w.win_next);
+                p = *field(p, crate::value::window::WIN_NEXT);
             }
-            t = *field(t, w.tab_next);
+            t = *field(t, crate::value::window::TAB_NEXT);
         }
         false
     }
@@ -105,19 +109,23 @@ unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut St
         if p.is_null() {
             let mut candidate = *w.first_win;
             while !candidate.is_null() {
-                if *field::<i32>(*field(candidate, w.win_buffer), w.buf_number) == number {
+                if *field::<i32>(
+                    *field(candidate, crate::value::window::WIN_BUFFER),
+                    crate::value::window::BUF_NUMBER,
+                ) == number
+                {
                     p = candidate;
                     break;
                 }
-                candidate = *field(candidate, w.win_next);
+                candidate = *field(candidate, crate::value::window::WIN_NEXT);
             }
             if p.is_null() {
                 p = *w.current_win;
                 loop {
-                    if is_type(*field(p, w.win_buffer), 1) {
+                    if is_type(*field(p, crate::value::window::WIN_BUFFER), 1) {
                         break;
                     }
-                    let previous = *field::<*mut c_void>(p, w.win_prev);
+                    let previous = *field::<*mut c_void>(p, crate::value::window::WIN_PREV);
                     p = if previous.is_null() {
                         *w.last_win
                     } else {
@@ -142,40 +150,45 @@ unsafe fn goto_quick_file(number: i32) {
         let mut p = *w.current_win;
         let mut alternate: *mut c_void = ptr::null_mut();
         loop {
-            if *field::<i32>(*field(p, w.win_buffer), w.buf_number) == number {
+            if *field::<i32>(
+                *field(p, crate::value::window::WIN_BUFFER),
+                crate::value::window::BUF_NUMBER,
+            ) == number
+            {
                 break;
             }
-            let previous = *field::<*mut c_void>(p, w.win_prev);
+            let previous = *field::<*mut c_void>(p, crate::value::window::WIN_PREV);
             p = if previous.is_null() {
                 *w.last_win
             } else {
                 previous
             };
-            if is_type(*field(p, w.win_buffer), 2)
+            if is_type(*field(p, crate::value::window::WIN_BUFFER), 2)
                 && (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL_REF)).is_null()
             {
                 let previous = *w.prev_win;
                 if *retired::swb_flags_ptr() & USE_LAST != 0
                     && window::reovim_tabpage_win_valid(*w.current_tab, previous, w)
-                    && *field::<i32>(previous, w.win_fixbuf) == 0
+                    && *field::<i32>(previous, crate::value::window::WIN_FIXBUF) == 0
                 {
                     p = previous;
                 } else if !alternate.is_null() {
                     p = alternate;
                 } else {
-                    let previous = *field::<*mut c_void>(*w.current_win, w.win_prev);
+                    let previous =
+                        *field::<*mut c_void>(*w.current_win, crate::value::window::WIN_PREV);
                     p = if !previous.is_null() {
                         previous
                     } else {
-                        *field(*w.current_win, w.win_next)
+                        *field(*w.current_win, crate::value::window::WIN_NEXT)
                     };
                 }
                 break;
             }
             if alternate.is_null()
-                && *field::<i32>(p, w.win_preview) == 0
-                && *field::<i32>(p, w.win_fixbuf) == 0
-                && is_type(*field(p, w.win_buffer), 1)
+                && *field::<i32>(p, crate::value::window::WIN_PREVIEW) == 0
+                && *field::<i32>(p, crate::value::window::WIN_FIXBUF) == 0
+                && is_type(*field(p, crate::value::window::WIN_BUFFER), 1)
             {
                 alternate = p;
             }
@@ -233,7 +246,7 @@ unsafe fn set_options() {
         reset();
         *field::<i32>(
             *retired::window_host().current_win,
-            retired::window_host().win_diff,
+            crate::value::window::WIN_DIFF,
         ) = 0;
         option(3, Some(b"manual\0"));
     }
@@ -267,7 +280,7 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         let number = if b.is_null() {
             0
         } else {
-            *field::<i32>(b, w.buf_number)
+            *field::<i32>(b, crate::value::window::BUF_NUMBER)
         };
         let flags = 0x01 + 0x40 + if b.is_null() { 0 } else { 0x04 };
         if reovim_do_ecmd(
@@ -284,15 +297,17 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
             return 0;
         }
         if b.is_null() {
-            (*s).buffer = *field::<i32>(*w.current_buf, w.buf_number);
+            (*s).buffer = *field::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER);
         }
         if !is_type(*w.current_buf, 2) {
             set_options();
         }
-        if *w.current_tab == tab && *field::<i32>(*w.current_win, w.win_width) == *w.columns {
+        if *w.current_tab == tab
+            && *field::<i32>(*w.current_win, crate::value::window::WIN_WIDTH) == *w.columns
+        {
             window::reovim_win_setheight_win(height, *w.current_win, w);
         }
-        *field::<i32>(*w.current_win, w.win_fixheight) = 1;
+        *field::<i32>(*w.current_win, crate::value::window::WIN_FIXHEIGHT) = 1;
         if window::reovim_tabpage_win_valid(*w.current_tab, previous, w) {
             *w.prev_win = previous;
         }
@@ -309,7 +324,7 @@ unsafe fn open(e: *mut Exarg) {
         super::reovim_qf_increment_busy(owner);
         let height = if (*e).addr_count != 0 { (*e).line2 } else { 10 };
         let w = retired::window_host();
-        (w.reset_visual)();
+        crate::value::window::eval_retired::reset_VIsual_and_resel();
         let mut status = 0;
         if *w.tab_modifier == 0 {
             status = goto_quickfix(s, (*e).addr_count != 0, height, *w.split_modifiers & 2 != 0);
@@ -325,7 +340,7 @@ unsafe fn open(e: *mut Exarg) {
             l,
             *w.current_buf,
             ptr::null_mut(),
-            *field(*w.current_win, w.win_handle),
+            *field(*w.current_win, crate::value::window::WIN_HANDLE),
         );
         super::reovim_qf_decrement_busy(owner);
         let p = field::<Position>(*w.current_win, w.win_cursor);

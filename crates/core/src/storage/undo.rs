@@ -348,7 +348,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_line(
         reovim_undo_clear_line(b, h);
         *field::<i32>(b, B_U_LINE_LNUM) = line;
         *field::<i32>(b, B_U_LINE_COLNR) =
-            if *field::<*mut c_void>(*(*h.window).current_win, (*h.window).win_buffer) == b
+            if *field::<*mut c_void>(*(*h.window).current_win, crate::value::window::WIN_BUFFER)
+                == b
                 && (*cursor(h)).line == line
             {
                 (*cursor(h)).col
@@ -558,7 +559,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_any_changed(host: *const UndoHost) -
             if reovim_undo_buffer_changed(b, h) {
                 return true;
             }
-            b = *field(b, (*h.window).buffer_next);
+            b = *field(b, crate::value::window::BUFFER_NEXT);
         }
         false
     }

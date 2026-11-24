@@ -42,7 +42,9 @@ unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
                 if buf.is_null() || buf == *w.current_buf {
                     continue;
                 }
-                if e.cmdidx == commands.put && load::<i32>(buf, w.buffer_modifiable) == 0 {
+                if e.cmdidx == commands.put
+                    && load::<i32>(buf, crate::value::window::BUFFER_MODIFIABLE) == 0
+                {
                     readonly = true;
                     continue;
                 }
@@ -94,7 +96,7 @@ unsafe fn include_neighbor(e: &mut Exarg, tabs: &DiffTabs) {
     unsafe {
         let w = tabs.windows();
         let mut status = 0;
-        if e.line1 == load::<i32>(*w.current_buf, w.buf_lines)
+        if e.line1 == load::<i32>(*w.current_buf, crate::value::window::BUF_LINES)
             && reovim_diff_check_with_linestatus(*w.current_win, e.line1, &mut status) == 0
             && status == 0
             && (e.line1 == 1
@@ -122,13 +124,13 @@ unsafe fn finish(tabs: &DiffTabs) {
         if tabs.current_head().is_null() {
             let mut win = *w.first_win;
             while !win.is_null() {
-                if load::<i32>(win, w.win_diff) != 0
+                if load::<i32>(win, crate::value::window::WIN_DIFF) != 0
                     && *load::<*const u8>(win, reovim_fold_host.method) == b'd'
                     && load::<i32>(win, reovim_fold_host.enabled) != 0
                 {
                     fold::reovim_fold_update_all(win, &raw const reovim_fold_mutation_host);
                 }
-                win = load(win, w.win_next);
+                win = load(win, crate::value::window::WIN_NEXT);
             }
         }
         if *update.pending {
@@ -177,7 +179,7 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
         } else {
             (current, other)
         };
-        if load::<i32>(*w.current_buf, w.buffer_changed_flag) == 0 {
+        if load::<i32>(*w.current_buf, crate::value::window::BUFFER_CHANGED_FLAG) == 0 {
             notify::reovim_change_warning(
                 *w.current_buf,
                 0,

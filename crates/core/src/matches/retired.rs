@@ -27,10 +27,7 @@ pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_
 use crate::{command::ranges::Exarg, value::Value};
 use core::ffi::c_void;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn uv_hrtime() -> u64;
-}
+pub(super) use crate::ffi::libuv::uv_hrtime;
 
 /// `NUMBUFLEN` (vim_defs.h).
 pub(super) const NUMBUFLEN: usize = 65;
@@ -123,7 +120,6 @@ pub static reovim_match_native_callbacks: [Callback; 1] =
 unsafe impl Sync for Host {}
 pub static reovim_match_host: Host = Host {
     settings: (&raw const reovim_ex_setting_host).cast(),
-    clock: uv_hrtime,
 };
 
 // C entry points of the retired file.

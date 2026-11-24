@@ -46,8 +46,8 @@ pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, f
         let w = retired::windows();
         let paths = retired::paths();
         let alloc = retired::allocation();
-        let name = field::<*mut u8>(buf, w.buf_fname);
-        let short = field::<*mut u8>(buf, w.buf_sfname);
+        let name = field::<*mut u8>(buf, crate::value::window::BUF_FNAME);
+        let short = field::<*mut u8>(buf, crate::value::window::BUF_SFNAME);
         if (*name).is_null()
             || bt_nofilename(w, buf)
             || reovim_path_with_url(*name) != 0
@@ -78,10 +78,10 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
         while !buf.is_null() {
             shorten(buf, dir, force);
             reovim_mf_fullname(
-                *field::<*mut MemFile>(buf, w.buffer_memfile),
+                *field::<*mut MemFile>(buf, crate::value::window::BUFFER_MEMFILE),
                 retired::memfile(),
             );
-            buf = *field::<*mut c_void>(buf, w.buffer_next);
+            buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
         }
         reovim_status_redraw_all(retired::screen());
         *w.redraw_tabline = true;

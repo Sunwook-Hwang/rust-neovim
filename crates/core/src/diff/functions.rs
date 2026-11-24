@@ -54,7 +54,7 @@ static mut CACHE: Cache = Cache {
 
 unsafe fn tick(buf: *mut c_void) -> i64 {
     unsafe {
-        (*field::<Value>(buf, diff_tabs().windows().buffer_tick_value))
+        (*field::<Value>(buf, crate::value::window::BUFFER_TICK_VALUE))
             .data
             .number
     }
@@ -84,7 +84,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         if !cached
             || line != (*c).line
             || tick(*w.current_buf) != (*c).tick
-            || load::<i32>(*w.current_buf, w.buf_number) != (*c).buffer
+            || load::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER) != (*c).buffer
             || *tabs.flags != (*c).flags
         {
             let mut status = 0;
@@ -109,7 +109,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
             if cached {
                 (*c).line = line;
                 (*c).tick = tick(*w.current_buf);
-                (*c).buffer = load(*w.current_buf, w.buf_number);
+                (*c).buffer = load(*w.current_buf, crate::value::window::BUF_NUMBER);
                 (*c).flags = *tabs.flags;
             }
         }

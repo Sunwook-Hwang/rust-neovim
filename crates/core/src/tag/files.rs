@@ -63,7 +63,7 @@ pub(super) unsafe fn expand(
             let options = (*command).base;
             *frame
                 .cast::<u8>()
-                .add((*options).expand_context)
+                .add(crate::options::EXPAND_CONTEXT)
                 .cast::<i32>() = 2;
             expanded = crate::completion::reovim_ExpandOne(
                 frame,
