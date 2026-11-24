@@ -10,6 +10,7 @@ use super::{
     reovim_diff_clear,
 };
 pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 use crate::{
     allocation::xfree,
     autocmd::dispatch::reovim_autocmd_apply,
@@ -28,10 +29,6 @@ pub(super) struct Update {
     pub(super) pending: *mut bool,
     pub(super) memfile: usize,
     pub(super) updated_event: i32,
-}
-
-unsafe extern "C" {
-    fn buf_check_timestamp(buf: *mut c_void) -> i32;
 }
 
 type Lines = [[i32; MAX_ANCHORS]; SLOTS];

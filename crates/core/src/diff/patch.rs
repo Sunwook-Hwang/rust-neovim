@@ -3,6 +3,7 @@ use super::{
     hunk::reovim_text_host, retired::diff_tabs, retired::diff_update_host,
     update::reovim_autocmd_dispatch_host, windows,
 };
+use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(unix)]
 use crate::filesystem::{
     chdir as os_chdir, operations::reovim_os_dirname as os_dirname, tempdir::get as vim_gettempdir,
@@ -26,11 +27,6 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-
-#[cfg(unix)]
-unsafe extern "C" {
-    fn shorten_fnames(force: i32);
-}
 
 pub(crate) unsafe fn var_runtime_host() -> *const vars::VarRuntimeHost {
     &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host

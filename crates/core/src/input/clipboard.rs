@@ -1,7 +1,9 @@
 //! Clipboard provider conversion and deferred batch ownership compose Rust register/value kernels.
-use super::register::{self, RegisterHost, YankRegister};
+use super::register::{self, YankRegister};
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::input::register::retired::reovim_register_host;
 use crate::{
-    allocation::{self, AllocationHost},
+    allocation::{self},
     decoration::ApiString,
     value::{self, List, Value},
 };
@@ -19,8 +21,7 @@ const MOTION_LINE: i32 = 1;
 const MOTION_BLOCK: i32 = 2;
 
 unsafe extern "C" {
-    static reovim_register_host: RegisterHost;
-    static reovim_allocation_host: AllocationHost;
+
     static mut cb_flags: u32;
     fn redirecting() -> i32;
     fn eval_has_provider(name: *const core::ffi::c_char, fast: bool) -> bool;

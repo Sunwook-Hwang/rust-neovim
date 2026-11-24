@@ -60,7 +60,6 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
     unsafe {
         let h = &reovim_tinput_layout;
@@ -75,7 +74,6 @@ pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
     unsafe {
         rs::reovim_event_rstream_rstream_start(
@@ -87,7 +85,6 @@ pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
         let h = &reovim_tinput_layout;

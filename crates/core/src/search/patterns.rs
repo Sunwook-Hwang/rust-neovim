@@ -1,4 +1,11 @@
 //! Search-pattern ownership and nested saves operate directly on C-owned slots.
+use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+use crate::fold::retired::reovim_fold_query_host;
+use crate::foundations::cmdhist_retired::reovim_input_host;
+use crate::input::buffer::retired::reovim_input_buffer_host;
+use crate::input::os::retired::reovim_os_input_host;
+use crate::ui::retired::reovim_ui_host;
+use crate::value::marks::retired::reovim_mark_host;
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
@@ -2027,18 +2034,9 @@ unsafe extern "C" {
     fn __errno_location() -> *mut i32;
     #[cfg(windows)]
     fn _errno() -> *mut i32;
-    static reovim_message_core_host: crate::message::Host;
     static reovim_option_host: crate::options::OptionHost;
-    static reovim_input_host: crate::input::InputHost;
-    static reovim_ui_host: crate::ui::UiHost;
-    static reovim_input_buffer_host: crate::input::buffer::BufferHost;
     static reovim_memline_host: crate::storage::memline::Host;
-    static reovim_fold_query_host: crate::fold::QueryHost;
-    static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
     static reovim_expression_host: crate::value::expression::ExpressionHost;
-    static reovim_os_input_host: crate::input::os::OsHost;
-    static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    static reovim_mark_host: crate::value::marks::MarkHost;
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn do_search(
@@ -3381,4 +3379,10 @@ impl SearchHost {
     unsafe fn previous_mark(&self) {
         unsafe { crate::value::marks::reovim_setpcmark(&raw const reovim_mark_host) }
     }
+}
+
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    static reovim_message_core_host: crate::message::Host;
+    static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
 }

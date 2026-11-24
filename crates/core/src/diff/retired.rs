@@ -28,7 +28,6 @@ const DIFF_CLOSE_OFF: i32 = 0x400;
 const DIFF_LINEMATCH: i32 = 0x1000;
 const DIFF_INLINE_CHAR: i32 = 0x8000;
 const XDF_INDENT_HEURISTIC: i32 = 1 << 23;
-const UPD_VALID: i32 = 10;
 const EVENT_DIFFUPDATED: i32 = 43;
 const K_OPT_DIFF: i32 = 70;
 const K_OPT_DIFFANCHORS: i32 = 71;
@@ -77,7 +76,7 @@ unsafe impl Send for Commands {}
 unsafe impl Sync for Commands {}
 
 unsafe extern "C" {
-    static reovim_normal_mode_host: NormalHost;
+
     static reovim_option_host: OptionHost;
 }
 
@@ -300,18 +299,6 @@ pub(super) fn diff_command_host() -> &'static Commands {
     &COMMANDS
 }
 
-#[unsafe(export_name = "diff_buf_delete")]
-pub unsafe extern "C" fn diff_buf_delete(buf: *mut c_void) {
-    unsafe {
-        super::reovim_diff_buf_delete(
-            buf,
-            diff_tabs(),
-            (&raw mut crate::startup::globals_retired::need_diff_redraw).cast(),
-            UPD_VALID,
-        )
-    }
-}
-
 #[unsafe(export_name = "diff_buf_adjust")]
 pub unsafe extern "C" fn diff_buf_adjust(win: *mut c_void) {
     unsafe {
@@ -333,17 +320,6 @@ pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
     unsafe { super::reovim_diff_invalidate(buf, diff_tabs()) }
 }
 
-#[unsafe(export_name = "diff_mark_adjust")]
-pub unsafe extern "C" fn diff_mark_adjust(
-    buf: *mut c_void,
-    line1: i32,
-    line2: i32,
-    amount: i32,
-    amount_after: i32,
-) {
-    unsafe { edit::reovim_diff_mark_adjust(buf, line1, line2, amount, amount_after) }
-}
-
 #[unsafe(export_name = "ex_diffupdate")]
 pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
     unsafe {
@@ -352,17 +328,14 @@ pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
     }
 }
 
-#[unsafe(export_name = "ex_diffpatch")]
 pub unsafe extern "C" fn ex_diffpatch(eap: *mut Exarg) {
     unsafe { patch::reovim_ex_diffpatch(eap) }
 }
 
-#[unsafe(export_name = "ex_diffsplit")]
 pub unsafe extern "C" fn ex_diffsplit(eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffsplit(eap) }
 }
 
-#[unsafe(export_name = "ex_diffthis")]
 pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffthis() }
 }
@@ -372,7 +345,6 @@ pub unsafe extern "C" fn diff_win_options(wp: *mut c_void, addbuf: bool) {
     unsafe { windows::reovim_diff_win_options(wp, addbuf) }
 }
 
-#[unsafe(export_name = "ex_diffoff")]
 pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
 }
@@ -385,25 +357,10 @@ pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
     }
 }
 
-#[unsafe(export_name = "diff_linematch")]
-pub unsafe extern "C" fn diff_linematch(dp: *const Block) -> bool {
-    unsafe {
-        let tabs = diff_tabs();
-        let buffers = &*field::<Buffers>(*tabs.windows().current_tab, tabs.buffers);
-        super::reovim_diff_linematch(
-            dp,
-            buffers,
-            (DIFF_FLAGS & DIFF_LINEMATCH) != 0,
-            LINEMATCH_LINES,
-        )
-    }
-}
-
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
     unsafe { super::reovim_diff_set_topline(fromwin, towin, diff_tabs()) }
 }
 
-#[unsafe(export_name = "diffanchors_changed")]
 pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
     unsafe { anchors::reovim_diffanchors_changed(buflocal, diff_anchors()) }
 }
@@ -506,14 +463,8 @@ pub unsafe extern "C" fn nv_diffgetput(put: bool, count: usize) {
     unsafe { commands::reovim_nv_diffgetput(put, count) }
 }
 
-#[unsafe(export_name = "ex_diffgetput")]
 pub unsafe extern "C" fn ex_diffgetput(eap: *mut Exarg) {
     unsafe { commands::reovim_ex_diffgetput(eap) }
-}
-
-#[unsafe(export_name = "diff_mode_buf")]
-pub unsafe extern "C" fn diff_mode_buf(buf: *mut c_void) -> bool {
-    unsafe { super::reovim_diff_mode_buf(buf, diff_tabs()) }
 }
 
 pub unsafe extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
@@ -557,4 +508,9 @@ pub unsafe extern "C" fn f_diff_hl_id(
     unsafe {
         functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, &raw mut SIMPLE_DIFFLINE_CHANGE)
     }
+}
+
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    static reovim_normal_mode_host: NormalHost;
 }

@@ -5,12 +5,15 @@
 //! (checked by `tests/misc2_retired_digraph_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Digraph, Header};
-use crate::{
-    command::{commandline::CommandlineHost, lines::LineHost, ranges::Exarg},
-    garray::{ArrayHost, GArray},
-    input::{HistoryFunctionData, InputHost, buffer::BufferHost, mapping::MappingHost},
-    value::{Value, ValueHost},
-};
+pub(crate) use crate::command::ex_docmd_retired::reovim_commandline_host;
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_line_host;
+pub(super) use crate::foundations::cmdhist_retired::reovim_input_host;
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
+pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;
+pub(crate) use crate::input::mapping::retired::reovim_mapping_host;
+pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
+pub(super) use crate::value::typval_retired::reovim_value_host;
+use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
 use core::{ffi::c_void, ptr};
 
 mod table;
@@ -20,13 +23,7 @@ pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 // other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_ex_line_host: LineHost;
-    pub(crate) static reovim_commandline_host: CommandlineHost;
-    pub(crate) static reovim_input_buffer_host: BufferHost;
-    pub(super) static reovim_input_host: InputHost;
-    pub(super) static reovim_array_host: ArrayHost;
-    pub(super) static reovim_value_host: ValueHost;
-    pub(crate) static reovim_mapping_host: MappingHost;
+
     pub(super) static p_dg: i32;
     pub(super) static mut no_mapping: i32;
     pub(super) static mut allow_keys: i32;
@@ -39,7 +36,6 @@ unsafe extern "C" {
     pub(super) static mut curwin: *mut c_void;
     pub(super) static mut emsg_skip: i32;
     pub(super) fn add_to_showcmd(c: i32) -> bool;
-    pub(super) fn source_runtime(name: *mut u8, flags: i32) -> i32;
     pub(super) fn utf8proc_grapheme_break(first: i32, second: i32) -> bool;
 }
 // Only its address is taken (`source_getter_identity`); spelled like the other declarations.

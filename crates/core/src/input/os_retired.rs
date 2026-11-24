@@ -5,18 +5,14 @@
 
 use super::{
     MouseClicks, OsHost, reovim_cursorhold_event, reovim_fast_breakcheck, reovim_input_available,
-    reovim_input_blocking, reovim_input_enqueue, reovim_input_enqueue_mouse,
-    reovim_input_enqueue_raw, reovim_input_get, reovim_input_read_cb, reovim_input_start,
-    reovim_input_stop, reovim_line_breakcheck, reovim_os_breakcheck, reovim_os_char_avail,
-    reovim_os_input_ready, reovim_os_isatty, reovim_veryfast_breakcheck,
+    reovim_input_blocking, reovim_input_enqueue_raw, reovim_input_read_cb, reovim_input_start,
+    reovim_line_breakcheck, reovim_os_breakcheck, reovim_os_char_avail, reovim_os_isatty,
 };
-use crate::{
-    decoration::ApiString,
-    input::{
-        buffer::BufferHost,
-        state::{Event, StateHost},
-    },
-};
+use crate::foundations::state_retired::reovim_state_host;
+use crate::input::buffer::retired::reovim_input_buffer_host;
+use crate::input::state::Event;
+use crate::profile_retired::reovim_profile_input_wait_time;
+use crate::profile_retired::reovim_profile_wait_time;
 use core::{ffi::c_void, ptr};
 
 const READ_BUFFER_SIZE: usize = 0xfff;
@@ -92,8 +88,7 @@ pub static mut reovim_breakcheck_count: i32 = 0;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_input_buffer_host: BufferHost;
-    static reovim_state_host: StateHost;
+
     static mut used_stdin: bool;
     static mut main_loop: c_void;
     static p_ut: i64;
@@ -107,8 +102,6 @@ unsafe extern "C" {
     static Rows: i32;
     static do_profiling: i32;
     static ch_before_blocking_events: *mut c_void;
-    static mut reovim_profile_input_wait_time: u64;
-    static mut reovim_profile_wait_time: u64;
 
     pub(super) fn getout(exitval: i32) -> !;
     fn uv_guess_handle(file: i32) -> i32;
@@ -226,31 +219,6 @@ pub unsafe extern "C" fn input_start() {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn input_stop() {
-    unsafe { reovim_input_stop(&raw const reovim_os_input_host) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn input_get(
-    buf: *mut u8,
-    maxlen: i32,
-    ms: i32,
-    tb_change_cnt: i32,
-    events: *mut c_void,
-) -> i32 {
-    unsafe {
-        reovim_input_get(
-            buf,
-            maxlen,
-            ms,
-            tb_change_cnt,
-            events,
-            &raw const reovim_os_input_host,
-        )
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_char_avail() -> bool {
     unsafe { reovim_os_char_avail(&raw const reovim_os_input_host) }
 }
@@ -270,12 +238,6 @@ pub unsafe extern "C" fn fast_breakcheck() {
     unsafe { reovim_fast_breakcheck(&raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn veryfast_breakcheck() {
-    unsafe { reovim_veryfast_breakcheck(&raw const reovim_os_input_host) }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_isatty(fd: i32) -> bool {
     unsafe { reovim_os_isatty(fd, &raw const reovim_os_input_host) }
 }
@@ -291,36 +253,6 @@ pub unsafe extern "C" fn input_enqueue_raw(data: *const u8, size: usize) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn input_enqueue(chan_id: u64, keys: ApiString) -> usize {
-    unsafe { reovim_input_enqueue(chan_id, keys, &raw const reovim_os_input_host) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn input_enqueue_mouse(
-    code: i32,
-    modifier: u8,
-    grid: i32,
-    row: i32,
-    col: i32,
-) {
-    unsafe {
-        reovim_input_enqueue_mouse(
-            code,
-            modifier,
-            grid,
-            row,
-            col,
-            &raw const reovim_os_input_host,
-        )
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn input_blocking() -> bool {
     unsafe { reovim_input_blocking(&raw const reovim_os_input_host) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn os_input_ready(events: *mut c_void) -> bool {
-    unsafe { reovim_os_input_ready(events, &raw const reovim_os_input_host) }
 }

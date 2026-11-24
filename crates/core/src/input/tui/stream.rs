@@ -4,6 +4,7 @@ mod replies;
 pub(crate) use controller::{tinput_destroy, tinput_start, tinput_stop};
 
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+use crate::event::rpc_channel::retired::reovim_rpc_channel_host;
 use crate::event::{
     loop_state::{read, write},
     rpc_channel,
@@ -39,7 +40,6 @@ struct Layout {
 
 unsafe extern "C" {
     static reovim_tinput_layout: Layout;
-    static reovim_rpc_channel_host: rpc_channel::Host;
     static ui_client_channel_id: u64;
     fn termkey_get_buffer_size(tk: *mut c_void) -> usize;
     fn termkey_get_buffer_remaining(tk: *mut c_void) -> usize;

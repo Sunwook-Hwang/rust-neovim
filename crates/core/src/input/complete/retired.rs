@@ -35,23 +35,26 @@ use super::{
         reovim_ins_compl_win_active,
     },
 };
+use crate::cursor::retired::reovim_cursor_host;
+use crate::fileio::retired::c_vim_fgets as vim_fgets;
+use crate::foundations::cmdhist_retired::reovim_input_host;
+use crate::input::register::retired::reovim_register_host;
+use crate::tag::retired::find_tags;
+use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
+use crate::value::expression::text::retired::reovim_text_host;
+use crate::value::mbyte::retired::reovim_mbyte_host;
+use crate::value::typval_retired::reovim_value_host;
 use crate::{
-    cursor::CursorHost,
     decoration::ApiString,
     extmark::Host as ExtmarkHost,
-    input::{
-        HistoryFunctionData, InputHost, buffer::retired::reovim_input_buffer_host,
-        register::RegisterHost,
-    },
+    input::{HistoryFunctionData, InputHost, buffer::retired::reovim_input_buffer_host},
     lua::converter::executor::RuntimeHost as LuaRuntimeHost,
     options::{OptionHost, OptionSet},
     popupmenu::Host as PumHost,
     search::patterns::PathHost as SearchPathHost,
     storage::{memline::Host as MemlineHost, undo::codec::Extmark, updates::Vector},
     value::{
-        Callback, CallbackPayload, Value, ValueHost,
-        expression::{ExpressionHost, evaluator::userfunc::UserFunctionHost, text::TextHost},
-        mbyte::{MbyteHost, Position},
+        Callback, CallbackPayload, Value, ValueHost, expression::ExpressionHost, mbyte::Position,
     },
 };
 use core::{
@@ -75,28 +78,12 @@ const _: () = {
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn vim_fgets(buf: *mut u8, size: i32, file: *mut c_void) -> bool;
-    fn find_tags(
-        pat: *mut u8,
-        num_matches: *mut i32,
-        matchesp: *mut *mut *mut u8,
-        flags: i32,
-        mincount: i32,
-        buf_ffname: *mut u8,
-    ) -> i32;
 
-    static reovim_input_host: InputHost;
-    static reovim_cursor_host: CursorHost;
     static reovim_pum_host: PumHost;
-    static reovim_text_host: TextHost;
     static reovim_option_host: OptionHost;
-    static reovim_value_host: ValueHost;
     static reovim_expression_host: ExpressionHost;
-    static reovim_register_host: RegisterHost;
     static reovim_memline_host: MemlineHost;
-    static reovim_mbyte_host: MbyteHost;
     static reovim_lua_runtime_host: LuaRuntimeHost;
-    static reovim_user_function_host: UserFunctionHost;
     static reovim_extmark_host: ExtmarkHost;
     static reovim_search_path_host: SearchPathHost;
 
@@ -1077,7 +1064,6 @@ const HOST: *const CompleteHost = &raw const reovim_complete_host;
 
 // All 78 non-static C entry points of `insexpand.c`.
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_ctrl_x() {
     unsafe { reovim_ins_ctrl_x(HOST) }
 }
@@ -1182,7 +1168,6 @@ pub unsafe extern "C" fn compl_status_sol() -> bool {
     unsafe { reovim_compl_status_sol(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn compl_status_local() -> bool {
     unsafe { reovim_compl_status_local(HOST) }
 }
@@ -1192,17 +1177,14 @@ pub unsafe extern "C" fn compl_status_clear() {
     unsafe { reovim_compl_status_clear(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn check_compl_option(dict_opt: bool) -> bool {
     unsafe { reovim_check_compl_option(dict_opt, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vim_is_ctrl_x_key(c: i32) -> bool {
     unsafe { reovim_vim_is_ctrl_x_key(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_accept_char(c: i32) -> bool {
     unsafe { reovim_ins_compl_accept_char(c, HOST) }
 }
@@ -1237,12 +1219,10 @@ pub unsafe extern "C" fn ins_compl_leader() -> *mut u8 {
     unsafe { reovim_ins_compl_leader(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_col_range_attr(lnum: i32, col: i32) -> i32 {
     unsafe { reovim_ins_compl_col_range_attr(lnum, col, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_lnum_in_range(lnum: i32) -> bool {
     unsafe { reovim_ins_compl_lnum_in_range(lnum, HOST) }
 }
@@ -1262,37 +1242,30 @@ pub unsafe extern "C" fn get_cot_flags() -> u32 {
     unsafe { reovim_get_cot_flags(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pum_wanted() -> bool {
     unsafe { reovim_pum_wanted(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_show_pum() {
     unsafe { reovim_ins_compl_show_pum(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn compl_match_curr_select(selected: i32) -> bool {
     unsafe { reovim_compl_match_curr_select(selected, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_word_start(ptr_arg: *mut u8) -> *mut u8 {
     unsafe { reovim_find_word_start(ptr_arg, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_word_end(ptr_arg: *mut u8) -> *mut u8 {
     unsafe { reovim_find_word_end(ptr_arg, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_line_end(ptr_arg: *mut u8) -> *mut u8 {
     unsafe { reovim_find_line_end(ptr_arg, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_clear() {
     unsafe { reovim_ins_compl_clear(HOST) }
 }
@@ -1347,22 +1320,18 @@ pub unsafe extern "C" fn ins_compl_preinsert_effect() -> bool {
     unsafe { reovim_ins_compl_preinsert_effect(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_bs() -> i32 {
     unsafe { reovim_ins_compl_bs(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_has_autocomplete() -> bool {
     unsafe { reovim_ins_compl_has_autocomplete(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_addleader(c: i32) {
     unsafe { reovim_ins_compl_addleader(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_addfrommatch() {
     unsafe { reovim_ins_compl_addfrommatch(HOST) }
 }
@@ -1372,47 +1341,38 @@ pub unsafe extern "C" fn ins_compl_cancel() -> bool {
     unsafe { reovim_ins_compl_cancel(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_prep(c: i32) -> bool {
     unsafe { reovim_ins_compl_prep(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn did_set_completefunc(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_completefunc(args, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_buflocal_cfu_callback(buf: *mut c_void) {
     unsafe { reovim_set_buflocal_cfu_callback(buf, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn did_set_omnifunc(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_omnifunc(args, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_buflocal_ofu_callback(buf: *mut c_void) {
     unsafe { reovim_set_buflocal_ofu_callback(buf, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn clear_cpt_callbacks(callbacks: *mut *mut Callback, count: i32) {
     unsafe { reovim_clear_cpt_callbacks(callbacks, count, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_buflocal_cpt_callbacks(buf: *mut c_void) {
     unsafe { reovim_set_buflocal_cpt_callbacks(buf, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_cpt_callbacks(args: *mut OptionSet) -> i32 {
     unsafe { reovim_set_cpt_callbacks(args, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn did_set_thesaurusfunc(args: *mut OptionSet) -> *const u8 {
     unsafe { reovim_did_set_thesaurusfunc(args, HOST) }
 }
@@ -1467,12 +1427,10 @@ pub unsafe extern "C" fn f_complete_info(
     unsafe { reovim_f_complete_info(argvars, rettv, fptr, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_delete(new_leader: bool) {
     unsafe { reovim_ins_compl_delete(new_leader, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_compl_insert(move_cursor: bool, insert_prefix: bool) {
     unsafe { reovim_ins_compl_insert(move_cursor, insert_prefix, HOST) }
 }
@@ -1482,7 +1440,6 @@ pub unsafe extern "C" fn ins_compl_check_keys(frequency: i32, in_compl_func: boo
     unsafe { reovim_ins_compl_check_keys(frequency, in_compl_func, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_complete(c: i32, enable_pum: bool) -> i32 {
     unsafe { reovim_ins_complete(c, enable_pum, HOST) }
 }

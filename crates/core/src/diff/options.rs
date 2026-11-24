@@ -112,10 +112,6 @@ fn parse(option: &[u8]) -> Option<Options> {
     Some(values)
 }
 
-unsafe extern "C" {
-    static reovim_normal_mode_host: NormalHost;
-}
-
 pub(super) unsafe fn reovim_diffopt_changed(
     option: *const u8,
     tabs: &DiffTabs,
@@ -161,4 +157,9 @@ pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
 }
 pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
     flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
+}
+
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    static reovim_normal_mode_host: NormalHost;
 }

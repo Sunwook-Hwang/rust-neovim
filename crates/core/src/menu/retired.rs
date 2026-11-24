@@ -16,7 +16,8 @@ use super::ownership::Menu;
 use super::registry::reovim_ex_menu;
 use super::translation::ex_menutranslate_impl;
 use super::tree::reovim_menu_find;
-use crate::garray::{ArrayHost, GArray};
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
+use crate::garray::GArray;
 use crate::startup::globals_retired;
 use crate::value::{List, Value};
 use core::{
@@ -62,7 +63,7 @@ pub(super) use crate::value::typval_retired::{
 };
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_array_host: ArrayHost;
+
     pub(crate) static mut VIsual_active: bool;
 }
 
