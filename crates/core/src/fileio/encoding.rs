@@ -149,7 +149,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
         reovim_set_options_bin,
     };
     unsafe {
-        let w = &*h.windows;
+        let w = &*h.windows();
         if set {
             if !e.is_null() && (*e).force_ff != 0 {
                 reovim_set_fileformat(
@@ -157,7 +157,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
                     2,
                     h,
                 );
-            } else if **h.fileformats != 0 {
+            } else if **h.fileformats() != 0 {
                 reovim_set_fileformat(reovim_default_fileformat(h), 2, h);
             }
         }
@@ -181,7 +181,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
         if (*e).force_enc == 0 {
             return;
         }
-        let name = reovim_enc_canonize((*e).cmd.add((*e).force_enc as usize), h.mbyte);
+        let name = reovim_enc_canonize((*e).cmd.add((*e).force_enc as usize), h.mbyte());
         let val = OptionValue {
             kind: 2,
             data: OptionData {

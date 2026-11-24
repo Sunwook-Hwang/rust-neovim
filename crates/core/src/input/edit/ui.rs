@@ -32,14 +32,14 @@ pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
 pub(crate) unsafe fn grid_start(view: *mut c_void, row: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_start(view.cast(), row, (*m).grids)
+        crate::grid::controller::abi::reovim_grid_grid_line_start(view.cast(), row, (*m).grids())
     }
 }
 #[inline]
 pub(crate) unsafe fn grid_character(column: i32, attribute: *mut i32) -> u32 {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_getchar(column, attribute, (*m).grids)
+        crate::grid::controller::abi::reovim_grid_grid_line_getchar(column, attribute, (*m).grids())
     }
 }
 #[inline]
@@ -50,7 +50,7 @@ pub(crate) unsafe fn grid_put(column: i32, character: u32, attribute: i32) {
             column,
             character,
             attribute,
-            (*m).grids,
+            (*m).grids(),
         )
     }
 }
@@ -63,7 +63,7 @@ pub(crate) unsafe fn grid_text(column: i32, text: *const u8, length: i32, attrib
             text,
             length,
             attribute,
-            (*m).grids,
+            (*m).grids(),
         )
     }
 }
@@ -71,7 +71,7 @@ pub(crate) unsafe fn grid_text(column: i32, text: *const u8, length: i32, attrib
 pub(crate) unsafe fn grid_flush() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_flush((*m).grids)
+        crate::grid::controller::abi::reovim_grid_grid_line_flush((*m).grids())
     }
 }
 

@@ -126,7 +126,7 @@ impl<'a> Stream<'a> {
             if forced {
                 state.encoding = reovim_enc_canonize(
                     (*input.cmd).cmd.add((*input.cmd).force_enc as usize),
-                    messages.mbyte,
+                    messages.mbyte(),
                 );
                 state.owned = true;
             } else if *field::<i32>(current, crate::value::window::BUFFER_BINARY) != 0 {
@@ -141,8 +141,8 @@ impl<'a> Stream<'a> {
                 state.encoding = reovim_fileio_next_encoding(
                     &mut next,
                     &mut state.owned,
-                    &*messages.mbyte,
-                    messages.allocation,
+                    &*messages.mbyte(),
+                    messages.allocation(),
                 );
             }
             Self {
@@ -168,7 +168,7 @@ impl<'a> Stream<'a> {
             let h = read_host();
             let m = &*h.messages();
             let w = h.windows();
-            let o = &*m.options;
+            let o = &*m.options();
             let s = &mut self.state;
             let i = &self.input;
             if self.rewind {
@@ -201,19 +201,19 @@ impl<'a> Stream<'a> {
                 };
             } else if *field::<i32>(*w.current_buf, crate::value::window::BUFFER_BINARY) != 0 {
                 s.format = read_lines::UNIX;
-            } else if **o.fileformats == 0 {
+            } else if **o.fileformats() == 0 {
                 s.format = reovim_get_fileformat(*w.current_buf, o);
             } else {
                 s.format = read_lines::UNKNOWN;
             }
             if s.iconv != NO_ICONV {
-                (*m.mbyte).iconv_close(s.iconv);
+                (*m.mbyte()).iconv_close(s.iconv);
                 s.iconv = NO_ICONV;
             }
             if self.advance {
                 self.advance = false;
                 if s.owned {
-                    reovim_xfree(s.encoding.cast(), m.allocation);
+                    reovim_xfree(s.encoding.cast(), m.allocation());
                 }
                 if self.forced {
                     s.not_converted = true;
@@ -226,29 +226,29 @@ impl<'a> Stream<'a> {
                     s.encoding = reovim_fileio_next_encoding(
                         &mut self.next,
                         &mut s.owned,
-                        &*m.mbyte,
-                        m.allocation,
+                        &*m.mbyte(),
+                        m.allocation(),
                     );
                 }
                 if !s.temp.is_null() {
                     reovim_os_remove(s.temp);
-                    reovim_xfree(s.temp.cast(), m.allocation);
+                    reovim_xfree(s.temp.cast(), m.allocation());
                     s.temp = ptr::null_mut();
                 }
             }
             self.fio = 0;
-            s.converted = reovim_fileio_need_conversion(s.encoding, &*m.mbyte);
+            s.converted = reovim_fileio_need_conversion(s.encoding, &*m.mbyte());
             if s.converted {
                 self.fio = if CStr::from_ptr(s.encoding.cast()) == c"ucs-bom" {
                     UCS_BOM
                 } else {
-                    reovim_fileio_encoding_flags(s.encoding, &*m.mbyte)
+                    reovim_fileio_encoding_flags(s.encoding, &*m.mbyte())
                 };
                 if self.fio == 0 && !self.tried_iconv {
                     s.iconv = reovim_my_iconv_open(
                         c"utf-8".as_ptr().cast_mut().cast(),
                         s.encoding,
-                        m.mbyte,
+                        m.mbyte(),
                     );
                 }
                 if self.fio == 0 && s.iconv == NO_ICONV {
@@ -336,9 +336,11 @@ impl<'a> Stream<'a> {
             } else if !self.reuse {
                 let mut allocation = ptr::null_mut::<u8>();
                 while b.size >= 10 {
-                    allocation =
-                        reovim_verbose_try_malloc((b.size + b.linerest + 1) as usize, m.allocation)
-                            .cast();
+                    allocation = reovim_verbose_try_malloc(
+                        (b.size + b.linerest + 1) as usize,
+                        m.allocation(),
+                    )
+                    .cast();
                     if !allocation.is_null() {
                         break;
                     }
@@ -355,7 +357,7 @@ impl<'a> Stream<'a> {
                         b.linerest as usize,
                     );
                 }
-                reovim_xfree(b.buffer.cast(), m.allocation);
+                reovim_xfree(b.buffer.cast(), m.allocation());
                 b.buffer = allocation;
                 b.cursor = allocation.offset(b.linerest);
                 b.start = allocation;
@@ -419,7 +421,7 @@ impl<'a> Stream<'a> {
                         }
                         self.fio = 0;
                         if self.state.iconv != NO_ICONV {
-                            (*m.mbyte).iconv_close(self.state.iconv);
+                            (*m.mbyte()).iconv_close(self.state.iconv);
                             self.state.iconv = NO_ICONV;
                         }
                     }
@@ -447,7 +449,7 @@ impl<'a> Stream<'a> {
                         if self.fio == UCS_BOM {
                             -1
                         } else {
-                            reovim_fileio_encoding_flags(s.encoding, &*m.mbyte)
+                            reovim_fileio_encoding_flags(s.encoding, &*m.mbyte())
                         },
                     )
                 };
@@ -465,7 +467,7 @@ impl<'a> Stream<'a> {
                         self.advance = true;
                     } else {
                         if s.owned {
-                            reovim_xfree(s.encoding.cast(), m.allocation);
+                            reovim_xfree(s.encoding.cast(), m.allocation());
                         }
                         s.encoding = name;
                         s.owned = false;
@@ -532,7 +534,7 @@ impl<'a> Stream<'a> {
                         reovim_sha256_start(&mut self.state.hash);
                     }
                 }
-                while !self.state.error && !*m.interrupt {
+                while !self.state.error && !*m.interrupt() {
                     match self.refill(can_retry) {
                         Action::Stop => break 'retry,
                         Action::Retry => {

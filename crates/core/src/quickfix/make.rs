@@ -52,8 +52,8 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
             );
         }
         let m = &raw const retired::reovim_message_core_host;
-        if *retired::reovim_message_core_host.column == 0 {
-            *retired::reovim_message_core_host.did_out = false;
+        if *retired::reovim_message_core_host.column() == 0 {
+            *retired::reovim_message_core_host.did_out() = false;
         }
         message::reovim_msg_start(m);
         message::reovim_msg_puts(c":!".as_ptr().cast(), m);

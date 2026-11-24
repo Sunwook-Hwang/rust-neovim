@@ -151,14 +151,14 @@ unsafe fn load<T: Copy>(w: *mut c_void, offset: usize) -> T {
 unsafe fn string_width_with_options(text: *const u8, widths: &crate::unicode::WidthOptions) -> i32 {
     unsafe {
         let grid = &*grid_host();
-        let options = &*grid.options;
+        let options = &*grid.options();
         crate::text::reovim_text_screen_size(
             text,
             i32::MAX,
             widths,
-            options.unicode_property,
+            options.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *grid.arabic != 0 && *grid.bidi == 0,
+            *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
 }
@@ -355,7 +355,7 @@ unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
 }
 unsafe fn border_width() -> i32 {
     unsafe {
-        let value = *(*(*grid_host()).options).popup_border;
+        let value = *(*(*grid_host()).options()).popup_border();
         if *value == 0
             || equal(
                 value,
@@ -379,19 +379,19 @@ unsafe fn border_width() -> i32 {
 }
 unsafe fn window_attribute(kind: i32) -> i32 {
     unsafe {
-        let core = &*(*grid_host()).highlight;
-        let window = *(*(*grid_host()).windows).current_win;
-        let local = load::<*mut i32>(window, core.window_offsets[2]);
-        let attrs = if !local.is_null() && *core.ns_fast < 0 {
+        let core = &*(*grid_host()).highlight();
+        let window = *(*(*grid_host()).windows()).current_win;
+        let local = load::<*mut i32>(window, core.window_offsets()[2]);
+        let attrs = if !local.is_null() && *core.ns_fast() < 0 {
             local
         } else {
-            *core.active_attributes
+            *core.active_attributes()
         };
         *attrs.offset(kind as isize)
     }
 }
 unsafe fn combine(low: i32, high: i32) -> i32 {
-    unsafe { crate::highlight::core::hl_combine_attr(low, high, &*(*grid_host()).highlight) }
+    unsafe { crate::highlight::core::hl_combine_attr(low, high, &*(*grid_host()).highlight()) }
 }
 unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
     unsafe {
@@ -414,7 +414,7 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
         }
         let attrs = crate::allocation::reovim_xmalloc(
             core::mem::size_of::<i32>() * string_width(text) as usize,
-            (*grid_host()).allocation,
+            (*grid_host()).allocation(),
         )
         .cast::<i32>();
         let in_fuzzy = if *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0 {
@@ -428,7 +428,7 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
         if in_fuzzy {
             matches = crate::fuzzy::reovim_fuzzy_match_str_with_pos(text, leader, fuzzy_host());
             if matches.is_null() {
-                crate::allocation::reovim_xfree(attrs.cast(), (*grid_host()).allocation);
+                crate::allocation::reovim_xfree(attrs.cast(), (*grid_host()).allocation());
                 return ptr::null_mut();
             }
         }
@@ -480,12 +480,12 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
                 attr = combine(attr, user);
             }
             let grid = &*grid_host();
-            let options = &*grid.options;
+            let options = &*grid.options();
             let widths = crate::value::mbyte::retired::reovim_width_options();
             let cells = crate::unicode::reovim_unicode_ptr2cells(
                 position,
                 &widths,
-                options.unicode_property,
+                options.unicode_property(),
             );
             for i in 0..cells {
                 *attrs.add((cell_index + i) as usize) = attr;
@@ -496,13 +496,13 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
                 0,
                 false,
                 crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-                *grid.arabic != 0 && *grid.bidi == 0,
+                *grid.arabic() != 0 && *grid.bidi() == 0,
             ) as usize);
             character_position = character_position.wrapping_add(1);
         }
         if !matches.is_null() {
             crate::garray::reovim_ga_clear((*fuzzy_host()).arrays(), matches);
-            crate::allocation::reovim_xfree(matches.cast(), (*grid_host()).allocation);
+            crate::allocation::reovim_xfree(matches.cast(), (*grid_host()).allocation());
         }
         attrs
     }
@@ -524,7 +524,7 @@ unsafe fn grid_puts_with_attrs(
                 0,
                 false,
                 crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-                *grid.arabic != 0 && *grid.bidi == 0,
+                *grid.arabic() != 0 && *grid.bidi() == 0,
             );
             let index = if (*pum_state()).rightleft {
                 start + cells - col - 1
@@ -538,12 +538,12 @@ unsafe fn grid_puts_with_attrs(
                 *attrs.offset(index as isize),
                 grid_host(),
             );
-            let options = &*grid.options;
+            let options = &*grid.options();
             let widths = crate::value::mbyte::retired::reovim_width_options();
             col += crate::unicode::reovim_unicode_ptr2cells(
                 position,
                 &widths,
-                options.unicode_property,
+                options.unicode_property(),
             );
             position = position.add(length as usize);
         }
@@ -583,7 +583,7 @@ unsafe fn user_attribute(index: i32, kind: i32, attr: i32) -> i32 {
             crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                 attr,
                 user,
-                (*grid_host()).highlight,
+                (*grid_host()).highlight(),
             )
         } else {
             attr
@@ -598,7 +598,7 @@ unsafe fn check_clear() {
                 crate::ui::retired::ui_call_popupmenu_hide();
             } else {
                 crate::compositor::reovim_ui_comp_remove_grid(pum_grid(), comp_host());
-                if *(*ui_host()).extensions.add(6) {
+                if *(*ui_host()).extensions().add(6) {
                     crate::ui::retired::ui_call_win_close((*pum_grid()).handle as i64);
                     crate::ui::retired::ui_call_grid_destroy((*pum_grid()).handle as i64);
                 }
@@ -606,7 +606,7 @@ unsafe fn check_clear() {
             }
             (*s).drawn = false;
             (*s).external = false;
-            let windows = (*grid_host()).windows;
+            let windows = (*grid_host()).windows();
             let preview = crate::value::window::reovim_win_float_find_preview(windows);
             if !preview.is_null() {
                 crate::value::window::reovim_win_close(preview, false, false, windows);
@@ -660,7 +660,7 @@ unsafe fn position_at_mouse(minimum_width: i32) {
         );
         (*s).window_row_offset = 0;
         (*s).window_col_offset = 0;
-        if *(*ui_host()).extensions.add(6) && grid == 0 {
+        if *(*ui_host()).extensions().add(6) && grid == 0 {
             crate::cursor::mouse::reovim_mouse_find_win_outer(
                 &mut grid,
                 &mut row,
@@ -773,7 +773,7 @@ unsafe fn ui_flush() {
     unsafe {
         let s = pum_state();
         let grid = pum_grid();
-        if *(*ui_host()).extensions.add(6)
+        if *(*ui_host()).extensions().add(6)
             && (*s).drawn
             && !(*s).external
             && (*grid).handle != 0
@@ -815,7 +815,7 @@ unsafe fn event_info(dictionary: *mut crate::value::Dict) {
             row = (*s).row as f64;
             col = (*s).col as f64;
         }
-        let values = (*(*grid_host()).windows).values;
+        let values = (*(*grid_host()).windows()).values;
         crate::value::reovim_tv_dict_add_float(
             values,
             dictionary,
@@ -874,7 +874,7 @@ unsafe fn execute_menu(
 unsafe fn show_external(array: *mut PopupItem, size: i32, selected: i32, row: i32, col: i32) {
     use crate::decoration::{ApiData, ApiObject, ApiString};
     unsafe {
-        let options = &*(*grid_host()).options;
+        let options = &*(*grid_host()).options();
         let mut arena = crate::ui::Arena {
             current_block: ptr::null_mut(),
             position: 0,
@@ -932,11 +932,11 @@ unsafe fn display(
     unsafe {
         let state = pum_state();
         let grids = &*grid_host();
-        let w = &*grids.windows;
+        let w = &*grids.windows();
         if !(*state).visible {
-            (*state).external = *(*ui_host()).extensions.add(1)
+            (*state).external = *(*ui_host()).extensions().add(1)
                 || (*(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0
-                    && *(*ui_host()).extensions.add(3));
+                    && *(*ui_host()).extensions().add(3));
         }
         (*state).rightleft = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE == 0
             && load::<i32>(*w.current_win, crate::screen::WIN_RIGHTLEFT) != 0;
@@ -968,7 +968,7 @@ unsafe fn display(
             if command {
                 let command_window =
                     *(&raw const globals_retired::cmdline_win).cast::<*mut c_void>();
-                let external_command = *(*ui_host()).extensions;
+                let external_command = *(*ui_host()).extensions();
                 row = if !command_window.is_null() {
                     load(command_window, crate::value::window::WIN_WROW)
                 } else if external_command {
@@ -1009,10 +1009,10 @@ unsafe fn display(
                 (*state).anchor_grid = (*(*view).target).handle;
                 row += (*view).row;
                 col += (*view).col;
-                if (*view).target != grids.default {
+                if (*view).target != grids.default() {
                     row += load::<i32>(target, crate::value::window::WIN_ROW);
                     col += load::<i32>(target, crate::value::window::WIN_COL);
-                    if !*(*ui_host()).extensions.add(6) {
+                    if !*(*ui_host()).extensions().add(6) {
                         (*state).anchor_grid = 1;
                     } else {
                         (*state).window_row_offset = load(target, crate::value::window::WIN_ROW);
@@ -1082,8 +1082,8 @@ unsafe fn display(
 unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
     unsafe {
         let g = &*grid_host();
-        let w = &*g.windows;
-        let options = &*g.options;
+        let w = &*g.windows();
+        let options = &*g.options();
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let widths = crate::value::mbyte::retired::reovim_width_options();
         let line = crate::render::LineOptions {
@@ -1103,17 +1103,17 @@ unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
             i32::MAX,
             &line,
             &widths,
-            options.unicode_property,
+            options.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *g.arabic != 0 && *g.bidi == 0,
+            *g.arabic() != 0 && *g.bidi() == 0,
         )
     }
 }
 unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_width: *mut i32) {
     use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
     unsafe {
-        let options = &*(*grid_host()).options;
-        let allocation = &*(*grid_host()).allocation;
+        let options = &*(*grid_host()).options();
+        let allocation = &*(*grid_host()).allocation();
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let modifiable = buffer.cast::<u8>().add(PREVIEW_BUFFER[0]).cast::<i32>();
         modifiable.write(1);
@@ -1200,7 +1200,7 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
         );
         *(&raw mut globals_retired::textlock).cast::<i32>() = saved_lock;
         if error.kind != -1 {
-            crate::message::reovim_emsg(error.message, (*screen_host()).messages);
+            crate::message::reovim_emsg(error.message, (*screen_host()).messages());
             options.clear_error(&mut error);
         }
         let memory = options.cmdline_arena_finish(&mut arena);
@@ -1216,7 +1216,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         {
             return ptr::null_mut();
         }
-        let w = &*(*grid_host()).windows;
+        let w = &*(*grid_host()).windows();
         crate::autocmd::retired::block_autocmds();
         *w.redrawing_disabled += 1;
         *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
@@ -1295,7 +1295,7 @@ unsafe fn show_menu(
             crate::menu::retired::reovim_menu_native_tree_error(1, ptr::null());
             return;
         }
-        let allocation = &*(*grid_host()).allocation;
+        let allocation = &*(*grid_host()).allocation();
         let array = (allocation.calloc)((*state).size as usize, core::mem::size_of::<PopupItem>())
             .cast::<PopupItem>();
         let mut index = 0;
@@ -1310,7 +1310,7 @@ unsafe fn show_menu(
             };
             if !text.is_null() {
                 (*array.add(index)).text =
-                    crate::allocation::reovim_xstrdup(text, (*grid_host()).allocation);
+                    crate::allocation::reovim_xstrdup(text, (*grid_host()).allocation());
                 index += 1;
             }
             entry = (*entry).next;
@@ -1319,7 +1319,7 @@ unsafe fn show_menu(
         compute_size();
         (*state).scrollbar = 0;
         (*state).height = (*state).size;
-        let w = &*(*grid_host()).windows;
+        let w = &*(*grid_host()).windows();
         (*state).rightleft = load::<i32>(*w.current_win, crate::screen::WIN_RIGHTLEFT) != 0;
         position_at_mouse(20);
         (*state).selected = -1;
@@ -1389,7 +1389,7 @@ unsafe fn make_popup(
     config: *mut c_void,
 ) {
     unsafe {
-        let w = &*(*grid_host()).windows;
+        let w = &*(*grid_host()).windows();
         if mouse == 0 {
             let window = *w.current_win;
             let view = window
@@ -1409,11 +1409,11 @@ unsafe fn make_popup(
                 } else {
                     load::<i32>(window, crate::value::window::WIN_WCOL)
                 };
-            if *(*ui_host()).extensions.add(6) {
+            if *(*ui_host()).extensions().add(6) {
                 *(&raw const globals_retired::mouse_grid)
                     .cast::<i32>()
                     .cast_mut() = (*(*view).target).handle;
-            } else if (*view).target != (*grid_host()).default {
+            } else if (*view).target != (*grid_host()).default() {
                 *(&raw const globals_retired::mouse_grid)
                     .cast::<i32>()
                     .cast_mut() = 0;
@@ -1433,7 +1433,7 @@ unsafe fn make_popup(
 }
 unsafe fn enter_window(window: *mut c_void, undo: bool) {
     unsafe {
-        let w = &*(*grid_host()).windows;
+        let w = &*(*grid_host()).windows();
         crate::value::window::reovim_win_enter_ext(
             window,
             crate::value::window::ENTER_AUTOCMD
@@ -1449,15 +1449,15 @@ unsafe fn enter_window(window: *mut c_void, undo: bool) {
 }
 unsafe fn valid_window(window: *mut c_void) -> bool {
     unsafe {
-        let w = &*(*grid_host()).windows;
+        let w = &*(*grid_host()).windows();
         crate::value::window::reovim_tabpage_win_valid(*w.current_tab, window, w)
     }
 }
 unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool {
     unsafe {
         let s = pum_state();
-        let w = &*(*grid_host()).windows;
-        let options = &*(*grid_host()).options;
+        let w = &*(*grid_host()).windows();
+        let options = &*(*grid_host()).options();
         let mut resized = false;
         let context = ((*s).height / 2).min(3);
         let previous = (*s).selected;
@@ -1735,7 +1735,7 @@ unsafe fn advance(text: *const u8) -> usize {
             0,
             false,
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *g.arabic != 0 && *g.bidi == 0,
+            *g.arabic() != 0 && *g.bidi() == 0,
         ) as usize
     }
 }
@@ -1745,32 +1745,32 @@ unsafe fn pointer_cells(text: *const u8, utf_only: bool) -> i32 {
             return if utf_only {
                 1
             } else {
-                (*(*(*grid_host()).windows).text_host)
+                (*(*(*grid_host()).windows()).text_host)
                     .chartab()
                     .add(*text as usize)
                     .read() as i32
                     & 7
             };
         }
-        let options = &*(*grid_host()).options;
+        let options = &*(*grid_host()).options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(text, &widths, options.unicode_property)
+        crate::unicode::reovim_unicode_ptr2cells(text, &widths, options.unicode_property())
     }
 }
 
 unsafe fn utf_string_cells(text: *const u8) -> i32 {
     unsafe {
         let g = &*grid_host();
-        let options = &*g.options;
+        let options = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             text,
             0,
             false,
             &widths,
-            options.unicode_property,
+            options.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *g.arabic != 0 && *g.bidi == 0,
+            *g.arabic() != 0 && *g.bidi() == 0,
         ) as i32
     }
 }
@@ -1779,8 +1779,8 @@ unsafe fn redraw(config: *mut c_void) {
     unsafe {
         let s = pum_state();
         let g = &*grid_host();
-        let w = &*g.windows;
-        let options = &*g.options;
+        let w = &*g.windows();
+        let options = &*g.options();
         let highlights = RENDER_HIGHLIGHTS;
         let attr_scroll = window_attribute(highlights[0]);
         let attr_thumb = window_attribute(highlights[1]);
@@ -1817,17 +1817,17 @@ unsafe fn redraw(config: *mut c_void) {
             };
             if !crate::api::win_config::reovim_api_win_config_winborder(
                 config.cast(),
-                *options.popup_border,
+                *options.popup_border(),
                 &mut error,
             ) {
                 if error.kind != -1 {
-                    crate::message::reovim_emsg(error.message, (*screen_host()).messages);
+                    crate::message::reovim_emsg(error.message, (*screen_host()).messages());
                 }
                 options.clear_error(&mut error);
                 return;
             }
             if equal(
-                *options.popup_border,
+                *options.popup_border(),
                 *(&raw const globals_retired::opt_winborder_values)
                     .cast::<*const u8>()
                     .add(3),
@@ -1840,12 +1840,12 @@ unsafe fn redraw(config: *mut c_void) {
                 let blend = crate::highlight_group::reovim_syn_check_group(
                     c"PmenuShadow".as_ptr().cast(),
                     11,
-                    options.highlight_groups,
+                    options.highlight_groups(),
                 );
                 let through = crate::highlight_group::reovim_syn_check_group(
                     c"PmenuShadowThrough".as_ptr().cast(),
                     18,
-                    options.highlight_groups,
+                    options.highlight_groups(),
                 );
                 let ids = config
                     .cast::<u8>()
@@ -1867,7 +1867,7 @@ unsafe fn redraw(config: *mut c_void) {
                 .cast::<i32>();
             let attrs = config.cast::<u8>().add(BORDER_ATTRIBUTES).cast::<i32>();
             for i in 0..8 {
-                let mut attr = (*(*g.highlight).active_attributes)
+                let mut attr = (*(*g.highlight()).active_attributes())
                     .add(highlights[8] as usize)
                     .read();
                 if ids.add(i).read() != 0 {
@@ -1876,7 +1876,7 @@ unsafe fn redraw(config: *mut c_void) {
                         highlights[8],
                         ids.add(i).read(),
                         false,
-                        &*g.highlight,
+                        &*g.highlight(),
                     );
                 }
                 attrs.add(i).write(attr);
@@ -1938,7 +1938,7 @@ unsafe fn redraw(config: *mut c_void) {
         } else if invalid {
             grid::reovim_grid_grid_invalidate(pum_grid(), grid_host());
         }
-        if *(*ui_host()).extensions.add(6) {
+        if *(*ui_host()).extensions().add(6) {
             let offset = if (*s).above { -(*s).height } else { 0 };
             let anchor = if (*s).above { c"SW" } else { c"NW" };
             pum_float_position(
@@ -2069,7 +2069,7 @@ unsafe fn redraw(config: *mut c_void) {
                             let reversed = crate::text_unicode::reovim_text_reverse_clusters(
                                 translated,
                                 crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-                                *g.arabic != 0 && *g.bidi == 0,
+                                *g.arabic() != 0 && *g.bidi() == 0,
                                 text_alloc(),
                             );
                             let mut start = reversed;
@@ -2103,8 +2103,8 @@ unsafe fn redraw(config: *mut c_void) {
                             } else {
                                 grid_puts_with_attrs(col - cells + 1, cells, start, -1, attrs);
                             }
-                            ((*g.allocation).free)(reversed.cast());
-                            ((*g.allocation).free)(translated.cast());
+                            ((*g.allocation()).free)(reversed.cast());
+                            ((*g.allocation()).free)(translated.cast());
                             col -= width;
                         } else {
                             let mut cells = utf_string_cells(translated);
@@ -2139,11 +2139,11 @@ unsafe fn redraw(config: *mut c_void) {
                             } else {
                                 grid_puts_with_attrs(col, cells, translated, -1, attrs);
                             }
-                            ((*g.allocation).free)(translated.cast());
+                            ((*g.allocation()).free)(translated.cast());
                             col += width;
                         }
                         if !attrs.is_null() {
-                            ((*g.allocation).free)(attrs.cast());
+                            ((*g.allocation()).free)(attrs.cast());
                         }
                         if *text != b'\t' {
                             break;
@@ -2211,29 +2211,29 @@ unsafe fn redraw(config: *mut c_void) {
                 let left = col_off - (*s).width + 1;
                 grid::reovim_grid_grid_line_fill(left, col + 1, fill, original_attr, grid_host());
                 if needs_trunc {
-                    (*g.chars).add(left as usize).write(if trunc != 0 {
+                    (*g.chars()).add(left as usize).write(if trunc != 0 {
                         trunc
                     } else {
                         u32::from_ne_bytes([b'<', 0, 0, 0])
                     });
-                    (*g.attrs).add(left as usize).write(trunc_attr);
-                    if (*s).width > 1 && (*g.chars).add((left + 1) as usize).read() == 0 {
-                        (*g.chars).add((left + 1) as usize).write(fill);
+                    (*g.attrs()).add(left as usize).write(trunc_attr);
+                    if (*s).width > 1 && (*g.chars()).add((left + 1) as usize).read() == 0 {
+                        (*g.chars()).add((left + 1) as usize).write(fill);
                     }
                 }
             } else {
                 let right = col_off + (*s).width;
                 grid::reovim_grid_grid_line_fill(col, right, fill, original_attr, grid_host());
                 if needs_trunc {
-                    if (*s).width > 1 && (*g.chars).add((right - 1) as usize).read() == 0 {
-                        (*g.chars).add((right - 2) as usize).write(fill);
+                    if (*s).width > 1 && (*g.chars()).add((right - 1) as usize).read() == 0 {
+                        (*g.chars()).add((right - 2) as usize).write(fill);
                     }
-                    (*g.chars).add((right - 1) as usize).write(if trunc != 0 {
+                    (*g.chars()).add((right - 1) as usize).write(if trunc != 0 {
                         trunc
                     } else {
                         u32::from_ne_bytes([b'>', 0, 0, 0])
                     });
-                    (*g.attrs).add((right - 1) as usize).write(trunc_attr);
+                    (*g.attrs()).add((right - 1) as usize).write(trunc_attr);
                 }
             }
             if (*s).scrollbar > 0 {
@@ -2265,7 +2265,7 @@ unsafe fn redraw(config: *mut c_void) {
 // The caller supplies a Native WinConfig scratch value to preserve the C by-value call.
 unsafe fn adjust_info(window: *mut c_void, width: i32, scratch: *mut c_void) -> bool {
     unsafe {
-        let w = &*(*grid_host()).windows;
+        let w = &*(*grid_host()).windows();
         let config = window.cast::<u8>().add(crate::value::window::WIN_CONFIG);
         let state = pum_state();
         let col = (*state).col + (*state).width + 1 + border_width().max((*state).scrollbar);

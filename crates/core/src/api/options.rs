@@ -32,7 +32,7 @@ unsafe fn windows() -> &'static WindowHost {
     unsafe { &*vim::vim_hf::windows() }
 }
 unsafe fn options() -> *const OptionHost {
-    unsafe { (*vim::vim_hf::grids()).options }
+    unsafe { (*vim::vim_hf::grids()).options() }
 }
 unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
     unsafe { helpers::set_error(&*vim::vim_hf::helpers(), e, kind, text) }

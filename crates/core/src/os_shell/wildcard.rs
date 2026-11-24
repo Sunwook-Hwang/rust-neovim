@@ -56,7 +56,7 @@ unsafe extern "C" fn reovim_save_patterns(
         for (i, &pat) in pats.iter().enumerate() {
             let item = xstrdup(pat);
             halve_with(item, |p| {
-                reovim_rem_backslash(reovim_message_core_host.text, p)
+                reovim_rem_backslash(reovim_message_core_host.text(), p)
             });
             *(*out).add(i) = item;
         }
@@ -145,8 +145,8 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
                         ptr::null_mut(),
                         1,
                         ascii_alpha,
-                        msg.breaks,
-                        *msg.arabic != 0 && *msg.bidi == 0,
+                        msg.breaks(),
+                        *msg.arabic() != 0 && *msg.bidi() == 0,
                     ))
                     .starts_with(b"fish")
                 }

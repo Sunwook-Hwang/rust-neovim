@@ -24,7 +24,7 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
         let m = &*h.messages();
         if crate::value::normal_mode::retired::callbacks::key_typed() {
             crate::message::reovim_msg_ext_set_trigger(c"typed_cmd".as_ptr().cast(), m);
-            crate::completion::reovim_compute_cmdrow(m.options);
+            crate::completion::reovim_compute_cmdrow(m.options());
         }
         let ok = if lua {
             buffer::reovim_map_execute_lua(true, false, crate::input::state::state_hf::buffers())
@@ -38,7 +38,7 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
             && ((*oa).start.line > line_count(h)
                 || (*oa).start.col
                     > crate::value::normal_mode::retired::callbacks::line_len((*oa).start.line)
-                || *m.did_error != 0)
+                || *m.did_error() != 0)
         {
             clearopbeep(h, oa.cast());
         }
@@ -96,7 +96,7 @@ pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut
                     break;
                 }
             } else if c == 13 {
-                let win = &*(*(*h.messages()).screen).windows;
+                let win = &*(*(*h.messages()).screen()).windows();
                 crate::value::window::reovim_win_setheight_win(count, *h.current_win(), win);
                 break;
             } else if matches!(c, 104 | 108)
@@ -126,8 +126,8 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             return;
         }
         let m = &*h.messages();
-        let screen = &*m.screen;
-        let windows = &*screen.windows;
+        let screen = &*m.screen();
+        let windows = &*screen.windows();
         if !crate::value::window::reovim_check_can_set_curbuf_disabled(windows) {
             return;
         }
@@ -137,7 +137,7 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             clearop(h, oa.cast());
             return;
         }
-        if (*m.options).buffer_is_changed()
+        if (*m.options()).buffer_is_changed()
             && load::<i32>(*h.current_buf(), 136_usize) <= 1
             && !crate::value::normal_mode::retired::buf_hide(*h.current_buf())
         {
@@ -161,7 +161,7 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             crate::value::normal_mode::retired::callbacks::check_lnum();
             crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
         }
-        crate::allocation::reovim_xfree(path.cast(), m.allocation);
+        crate::allocation::reovim_xfree(path.cast(), m.allocation());
     }
 }
 export!(reovim_nv_gotofile,nv_gotofile,(cap:*mut Command)->());

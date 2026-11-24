@@ -33,7 +33,7 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
         if eol_pending
             && ((area != 0
                 && (*line).virtual_column == (*line).from_column
-                && (*(*screen_host()).visual_mode != 22
+                && (*(*screen_host()).visual_mode() != 22
                     || (*line).line
                         == (*(&raw mut crate::startup::globals_retired::VIsual)
                             .cast::<crate::value::mbyte::Position>())
@@ -110,7 +110,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
                 decoration_state(),
                 ptr::addr_of_mut!((*line).line_attribute),
                 (*line).column + i32::from(eol_pending && eol_offset == 0),
-                (*screen_host()).decorations,
+                (*screen_host()).decorations(),
             );
         }
         for i in (*line).column..width {

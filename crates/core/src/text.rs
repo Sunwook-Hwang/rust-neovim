@@ -812,15 +812,15 @@ pub unsafe extern "C" fn reovim_text_screen_size(
 pub(crate) unsafe fn vim_strsize(s: *const u8) -> i32 {
     unsafe {
         let m = &*crate::os_shell::message_host();
-        let o = &*m.options;
+        let o = &*m.options();
         let width = crate::value::mbyte::retired::reovim_width_options();
         reovim_text_screen_size(
             s,
             i32::MAX,
             &width,
-            o.unicode_property,
-            m.breaks,
-            *m.arabic != 0 && *m.bidi == 0,
+            o.unicode_property(),
+            m.breaks(),
+            *m.arabic() != 0 && *m.bidi() == 0,
         )
     }
 }

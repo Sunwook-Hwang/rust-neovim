@@ -192,7 +192,7 @@ macro_rules! export {
 #[inline]
 unsafe fn empty_option(h: &SyntaxHost) -> *mut u8 {
     if h.empty_option().is_null() {
-        REOVIM_OPTION_HOST.0.empty
+        REOVIM_OPTION_HOST.0.empty()
     } else {
         h.empty_option()
     }
@@ -200,7 +200,7 @@ unsafe fn empty_option(h: &SyntaxHost) -> *mut u8 {
 #[inline]
 unsafe fn include_link_ptr(h: &SyntaxHost) -> *mut i32 {
     if h.include_link().is_null() {
-        reovim_highlight_group_host.include_link.cast_mut()
+        reovim_highlight_group_host.include_link().cast_mut()
     } else {
         h.include_link()
     }
@@ -208,7 +208,7 @@ unsafe fn include_link_ptr(h: &SyntaxHost) -> *mut i32 {
 #[inline]
 unsafe fn include_default_ptr(h: &SyntaxHost) -> *mut i32 {
     if h.include_default().is_null() {
-        reovim_highlight_group_host.include_default.cast_mut()
+        reovim_highlight_group_host.include_default().cast_mut()
     } else {
         h.include_default()
     }
@@ -216,7 +216,7 @@ unsafe fn include_default_ptr(h: &SyntaxHost) -> *mut i32 {
 #[inline]
 unsafe fn include_none_ptr(h: &SyntaxHost) -> *mut i32 {
     if h.include_none().is_null() {
-        reovim_highlight_group_host.include_none.cast_mut()
+        reovim_highlight_group_host.include_none().cast_mut()
     } else {
         h.include_none()
     }
@@ -2706,8 +2706,8 @@ unsafe extern "C" fn reovim_syntax_check_group(pp: *const u8, len: usize) -> i32
 unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *const u8) {
     unsafe {
         snprintf(
-            reovim_message_core_host.error_buffer,
-            reovim_message_core_host.io_capacity,
+            reovim_message_core_host.error_buffer(),
+            reovim_message_core_host.io_capacity(),
             c"E890: Trailing char after ']': %s]%s".as_ptr().cast(),
             kw,
             tail,

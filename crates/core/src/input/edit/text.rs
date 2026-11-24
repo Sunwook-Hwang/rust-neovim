@@ -78,7 +78,7 @@ pub(crate) unsafe fn variable_string(index: i32) -> *mut u8 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let m = super::messages(e);
-        crate::value::expression::evaluator::vars::reovim_vars_get_string(index, (*m).vars)
+        crate::value::expression::evaluator::vars::reovim_vars_get_string(index, (*m).vars())
     }
 }
 #[inline]
@@ -97,7 +97,7 @@ pub(crate) unsafe fn show_character(character: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
         crate::input::edit::edit_hf::show_command(character);
-        crate::screen::reovim_setcursor((*m).screen)
+        crate::screen::reovim_setcursor((*m).screen())
     }
 }
 
@@ -105,8 +105,8 @@ pub(crate) unsafe fn show_character(character: i32) {
 pub(crate) unsafe fn redrawing() -> bool {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        let s = (*m).screen;
-        crate::screen::reovim_redrawing((*s).lazyredraw, (*s).do_redraw, s)
+        let s = (*m).screen();
+        crate::screen::reovim_redrawing((*s).lazyredraw(), (*s).do_redraw(), s)
     }
 }
 

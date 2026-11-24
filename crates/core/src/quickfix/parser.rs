@@ -431,7 +431,7 @@ unsafe fn field(
             }
             1 => {
                 let n = atol(p) as i32;
-                if crate::value::window::reovim_buflist_findnr(n, retired::option_host().windows)
+                if crate::value::window::reovim_buflist_findnr(n, retired::option_host().windows())
                     .is_null()
                 {
                     return 0;

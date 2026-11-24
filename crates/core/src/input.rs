@@ -53,7 +53,7 @@ impl InputHost {
                 text,
                 first,
                 last,
-                (*input_hf::messages()).options,
+                (*input_hf::messages()).options(),
             )
         }
     }
@@ -68,7 +68,7 @@ impl InputHost {
     ) -> *const u8 {
         unsafe {
             crate::value::control::reovim_value_string_checked(
-                (*input_hf::messages()).value_control,
+                (*input_hf::messages()).value_control(),
                 value,
             )
         }
@@ -81,7 +81,7 @@ impl InputHost {
     ) -> *const u8 {
         unsafe {
             crate::value::control::reovim_value_string_buffer(
-                (*input_hf::messages()).value_control,
+                (*input_hf::messages()).value_control(),
                 value,
                 buffer,
             )
@@ -90,7 +90,10 @@ impl InputHost {
     #[inline]
     pub(crate) unsafe fn value_number(&self, value: *const crate::value::Value) -> i64 {
         unsafe {
-            crate::value::control::reovim_value_number((*input_hf::messages()).value_control, value)
+            crate::value::control::reovim_value_number(
+                (*input_hf::messages()).value_control(),
+                value,
+            )
         }
     }
     #[inline]
@@ -101,7 +104,7 @@ impl InputHost {
     ) -> i64 {
         unsafe {
             crate::value::control::reovim_value_bool_checked(
-                (*input_hf::messages()).value_control,
+                (*input_hf::messages()).value_control(),
                 value,
                 error,
             )
@@ -167,7 +170,7 @@ impl InputHost {
                 c"\n      #  %s history".as_ptr().cast(),
                 core::ptr::null_mut(),
                 args.as_mut_ptr(),
-                (*input_hf::messages()).formatter,
+                (*input_hf::messages()).formatter(),
             );
             crate::message::reovim_msg_puts_title(input_hf::io_buffer(), input_hf::messages());
         }
@@ -201,7 +204,7 @@ impl InputHost {
         unsafe {
             crate::statusline::string_width(
                 text,
-                &*(*(*input_hf::messages()).options).completion_status,
+                &*(*(*input_hf::messages()).options()).completion_status(),
             )
         }
     }
@@ -217,16 +220,16 @@ impl InputHost {
 
     #[inline]
     pub(crate) unsafe fn allocate(&self, size: usize) -> *mut c_void {
-        unsafe { crate::allocation::reovim_xmalloc(size, (*input_hf::messages()).allocation) }
+        unsafe { crate::allocation::reovim_xmalloc(size, (*input_hf::messages()).allocation()) }
     }
     #[inline]
     pub(crate) unsafe fn free(&self, allocation: *mut c_void) {
-        unsafe { crate::allocation::reovim_xfree(allocation, (*input_hf::messages()).allocation) }
+        unsafe { crate::allocation::reovim_xfree(allocation, (*input_hf::messages()).allocation()) }
     }
     #[inline]
     pub(crate) unsafe fn save_string(&self, text: *const u8, length: usize) -> *mut u8 {
         unsafe {
-            crate::allocation::reovim_xstrnsave(text, length, (*input_hf::messages()).allocation)
+            crate::allocation::reovim_xstrnsave(text, length, (*input_hf::messages()).allocation())
         }
     }
 }
@@ -280,8 +283,11 @@ unsafe fn clear_entry(entry: *mut HistoryEntry) {
 }
 unsafe fn free_entry(entry: *mut HistoryEntry, h: &InputHost) {
     unsafe {
-        crate::allocation::reovim_xfree((*entry).string.cast(), (*input_hf::messages()).allocation);
-        crate::allocation::reovim_xfree((*entry).additional, (*input_hf::messages()).allocation);
+        crate::allocation::reovim_xfree(
+            (*entry).string.cast(),
+            (*input_hf::messages()).allocation(),
+        );
+        crate::allocation::reovim_xfree((*entry).additional, (*input_hf::messages()).allocation());
         clear_entry(entry);
     }
 }
@@ -305,7 +311,7 @@ unsafe fn initialize(h: &InputHost) {
             let output = if new_length > 0 {
                 crate::allocation::reovim_xmalloc(
                     new_length as usize * size_of::<HistoryEntry>(),
-                    (*input_hf::messages()).allocation,
+                    (*input_hf::messages()).allocation(),
                 )
                 .cast::<HistoryEntry>()
             } else {
@@ -349,7 +355,7 @@ unsafe fn initialize(h: &InputHost) {
                 );
             }
             *input_hf::indices().add(kind) = copied - 1;
-            crate::allocation::reovim_xfree(table.cast(), (*input_hf::messages()).allocation);
+            crate::allocation::reovim_xfree(table.cast(), (*input_hf::messages()).allocation());
             *input_hf::history().add(kind) = output;
         }
         *input_hf::length() = new_length;
@@ -395,7 +401,7 @@ unsafe fn contains(
                 }
                 crate::allocation::reovim_xfree(
                     saved.additional,
-                    (*input_hf::messages()).allocation,
+                    (*input_hf::messages()).allocation(),
                 );
                 let number = input_hf::numbers().add(kind as usize);
                 *number += 1;
@@ -473,7 +479,7 @@ export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mappin
     if *index == *input_hf::length() { *index = 0; }
     let entry = table.add(*index as usize);
     free_entry(entry,h);
-    (*entry).string = crate::allocation::reovim_xstrnsave(string,length+2, (*input_hf::messages()).allocation);
+    (*entry).string = crate::allocation::reovim_xstrnsave(string,length+2, (*input_hf::messages()).allocation());
     (*entry).timestamp = crate::os_time::entry_os_time();
     *(*entry).string.add(length+1) = separator as u8;
     (*entry).length = length;
@@ -680,9 +686,9 @@ export!(reovim_f_histget, (arguments:*mut crate::value::Value,result:*mut crate:
             h.value_number_checked(arguments.add(1),ptr::null_mut()) as i32
         };
         let index = calculate_index(kind,number,h);
-        if index < 0 { crate::allocation::reovim_xstrnsave(c"".as_ptr().cast(),0, (*input_hf::messages()).allocation) } else {
+        if index < 0 { crate::allocation::reovim_xstrnsave(c"".as_ptr().cast(),0, (*input_hf::messages()).allocation()) } else {
             let entry = (*input_hf::history().add(kind as usize)).add(index as usize);
-            crate::allocation::reovim_xstrnsave((*entry).string,(*entry).length, (*input_hf::messages()).allocation)
+            crate::allocation::reovim_xstrnsave((*entry).string,(*entry).length, (*input_hf::messages()).allocation())
         }
     };
     (*result).kind = 2;
@@ -755,7 +761,7 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
                     h.put_character(10);
                     let prefix = crate::foundations::cmdhist_retired::reovim_input_native_history_row(if index == newest { 62 } else { 32 },(*entry).number);
                     let output = input_hf::io_buffer().add(prefix as usize);
-                    if crate::statusline::string_width((*entry).string, &*(*(*input_hf::messages()).options).completion_status) > *input_hf::columns() - 10 {
+                    if crate::statusline::string_width((*entry).string, &*(*(*input_hf::messages()).options()).completion_status()) > *input_hf::columns() - 10 {
                         crate::message::reovim_trunc_string((*entry).string,output,*input_hf::columns()-10,IO_CAPACITY as i32-prefix, input_hf::messages());
                     } else {
                         crate::text::entry_xstrlcpy(output,(*entry).string,IO_CAPACITY-prefix as usize);

@@ -80,7 +80,7 @@ impl PatternHost {
                     b'\\' => {
                         let next = *p.add(1);
                         if next != 0 {
-                            let w = &*super::retired::REOVIM_OPTION_HOST.0.windows;
+                            let w = &*super::retired::REOVIM_OPTION_HOST.0.windows();
                             let is_dir = windows
                                 && no_backslash == 0
                                 && next != b'+'
@@ -169,7 +169,7 @@ impl PatternHost {
             let options = &super::retired::REOVIM_OPTION_HOST.0;
             let regex = &raw const crate::regex::reovim_regex_host;
             let mut m: Match = core::mem::zeroed();
-            m.ic = *options.file_ignore_case != 0;
+            m.ic = *options.file_ignore_case() != 0;
             m.prog = if prog.is_null() {
                 reovim_vim_regcomp(pat, 1, regex)
             } else {

@@ -110,8 +110,8 @@ impl Reader {
     unsafe fn read_formats(&self) -> Formats {
         unsafe {
             let f = CStr::from_ptr(
-                (*(*self.read_host().messages()).options)
-                    .fileformats
+                (*(*self.read_host().messages()).options())
+                    .fileformats()
                     .read()
                     .cast(),
             )
@@ -128,7 +128,7 @@ impl Reader {
             let read = read_host();
             let w = read.windows();
             let m = &*read.messages();
-            let o = &*m.options;
+            let o = &*m.options();
             let b = *w.current_buf;
             *read.autocmd_did_filetype(b) = false;
             *field::<i32>(b, crate::value::window::BUFFER_NOEOL_LINE) = 0;
@@ -189,10 +189,10 @@ impl Reader {
                     return Err(2);
                 }
             }
-            *m.scroll = i32::from(
+            *m.scroll() = i32::from(
                 !((reovim_shortmess(b'o'.into(), o) && retired::msg_listdo_overwrite() == 0
                     || *field::<bool>(*w.current_buf, crate::value::window::BUFFER_HELP))
-                    && *m.verbose_level == 0),
+                    && *m.verbose_level() == 0),
             );
             let name = self.i.name;
             let reject = |msg, status| {
@@ -200,7 +200,7 @@ impl Reader {
                     self.message(name, msg);
                 }
                 reovim_msg_end(m);
-                *m.scroll = self.saved_scroll;
+                *m.scroll() = self.saved_scroll;
                 Err(status)
             };
             if !name.is_null() && *name != 0 {
@@ -275,7 +275,7 @@ impl Reader {
                 self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
             }
             if self.i.fd < 0 {
-                *m.scroll = self.saved_scroll;
+                *m.scroll() = self.saved_scroll;
                 if !self.i.newfile() {
                     return Err(0);
                 }
@@ -311,7 +311,7 @@ impl Reader {
                         self.i.cmd,
                         super::retired::K_OPT_FILEENCODING,
                         o,
-                        m.allocation,
+                        m.allocation(),
                     );
                 }
                 self.event(2, self.short, *w.current_buf);
@@ -376,12 +376,12 @@ impl Reader {
             let old = set_start(*w.current_buf);
             self.i.formats = self.read_formats();
             if !self.i.buffer() {
-                let saved = *m.scroll;
-                let n = *m.scrolled;
+                let saved = *m.scroll();
+                let n = *m.scrolled();
                 if !self.i.stdin() {
                     close(self.i.fd);
                 }
-                *m.scroll = 1;
+                *m.scroll() = 1;
                 if self.i.filter() {
                     self.event(3, ptr::null_mut(), *w.current_buf);
                 } else if self.i.stdin() {
@@ -394,12 +394,12 @@ impl Reader {
                 self.i.formats = self.read_formats();
                 *field::<Position>(*w.current_buf, crate::value::window::BUFFER_OPERATION_START) =
                     old;
-                if *m.scrolled == n {
-                    *m.scroll = saved;
+                if *m.scrolled() == n {
+                    *m.scroll() = saved;
                 }
                 if reovim_aborting(read.exceptions()) {
                     *w.no_wait_return -= 1;
-                    *m.scroll = self.saved_scroll;
+                    *m.scroll() = self.saved_scroll;
                     *field::<i32>(*w.current_buf, crate::value::window::BUFFER_READONLY) = 1;
                     return Err(0);
                 }
@@ -410,7 +410,7 @@ impl Reader {
                     }
                     if changed || self.i.fd < 0 {
                         *w.no_wait_return -= 1;
-                        *m.scroll = self.saved_scroll;
+                        *m.scroll() = self.saved_scroll;
                         reovim_emsg(
                             super::retired::file_input_translation(if self.i.fd < 0 {
                                 8
@@ -436,7 +436,7 @@ impl Reader {
             {
                 self.message(self.short, 0);
             }
-            *m.scroll = 0;
+            *m.scroll() = 0;
             self.i.lines_before = *field::<i32>(*w.current_buf, crate::value::window::BUF_LINES);
             Ok(())
         }
@@ -473,7 +473,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
             i,
             short,
             silent,
-            saved_scroll: *(*read_host().messages()).scroll,
+            saved_scroll: *(*read_host().messages()).scroll(),
             kind: 0,
             was_empty: false,
         };

@@ -93,7 +93,7 @@ unsafe fn confirm_dialog(text: *mut u8) -> i32 {
             ptr::null_mut(),
             text,
             2,
-            (*crate::host_tables::ui()).messages,
+            (*crate::host_tables::ui()).messages(),
         )
     }
 }

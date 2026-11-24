@@ -10,7 +10,6 @@ use crate::{
     compositor::Grid,
     decoration::ApiString,
     maps::{MapHash, Set},
-    startup::globals_retired,
 };
 use core::{
     ffi::{c_char, c_void},
@@ -19,13 +18,12 @@ use core::{
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
-use crate::highlight::core::retired::reovim_highlight_core_host;
 
 /// `DEFAULT_GRID_HANDLE`.
 const DEFAULT_GRID_HANDLE: i32 = 1;
 
 // File-scope state of the retired file.
-static mut linebuf_size: usize = 0;
+pub(crate) static mut linebuf_size: usize = 0;
 static mut glyph_cache: Set = Set {
     hash: MapHash {
         buckets: 0,
@@ -38,17 +36,17 @@ static mut glyph_cache: Set = Set {
     },
     keys: ptr::null_mut(),
 };
-static mut grid_line_grid: *mut Grid = ptr::null_mut();
-static mut grid_line_row: i32 = -1;
-static mut grid_line_coloff: i32 = 0;
-static mut grid_line_maxcol: i32 = 0;
-static mut grid_line_first: i32 = i32::MAX;
-static mut grid_line_last: i32 = 0;
-static mut grid_line_clear_to: i32 = 0;
-static mut grid_line_bg_attr: i32 = 0;
-static mut grid_line_clear_attr: i32 = 0;
-static mut grid_line_flags: i32 = 0;
-static mut reovim_grid_last_handle: i32 = DEFAULT_GRID_HANDLE;
+pub(crate) static mut grid_line_grid: *mut Grid = ptr::null_mut();
+pub(crate) static mut grid_line_row: i32 = -1;
+pub(crate) static mut grid_line_coloff: i32 = 0;
+pub(crate) static mut grid_line_maxcol: i32 = 0;
+pub(crate) static mut grid_line_first: i32 = i32::MAX;
+pub(crate) static mut grid_line_last: i32 = 0;
+pub(crate) static mut grid_line_clear_to: i32 = 0;
+pub(crate) static mut grid_line_bg_attr: i32 = 0;
+pub(crate) static mut grid_line_clear_attr: i32 = 0;
+pub(crate) static mut grid_line_flags: i32 = 0;
+pub(crate) static mut reovim_grid_last_handle: i32 = DEFAULT_GRID_HANDLE;
 
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32 {
@@ -94,44 +92,9 @@ pub(super) unsafe extern "C" fn reovim_grid_glyph_clear() {
 }
 
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
 
 #[unsafe(no_mangle)]
-pub static reovim_grid_host: Host = Host {
-    size: &raw mut linebuf_size,
-    chars: (&raw mut globals_retired::linebuf_char).cast(),
-    attrs: (&raw mut globals_retired::linebuf_attr).cast(),
-    vcols: (&raw mut globals_retired::linebuf_vcol).cast(),
-    scratch: (&raw mut globals_retired::linebuf_scratch).cast(),
-    grid: &raw mut grid_line_grid,
-    row: &raw mut grid_line_row,
-    col: &raw mut grid_line_coloff,
-    max: &raw mut grid_line_maxcol,
-    first: &raw mut grid_line_first,
-    last: &raw mut grid_line_last,
-    clear: &raw mut grid_line_clear_to,
-    bg: &raw mut grid_line_bg_attr,
-    clear_attr: &raw mut grid_line_clear_attr,
-    flags: &raw mut grid_line_flags,
-    full_screen: (&raw const globals_retired::full_screen).cast(),
-    debug: (&raw const globals_retired::rdb_flags).cast(),
-    exmode: (&raw const globals_retired::exmode_active).cast(),
-    default: (&raw mut globals_retired::default_grid).cast(),
-    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    arabic: (&raw const globals_retired::p_arshape).cast(),
-    bidi: (&raw const globals_retired::p_tbidi).cast(),
-    options:
-        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
-            .cast(),
-    last_handle: &raw mut reovim_grid_last_handle,
-    highlight: &raw const reovim_highlight_core_host,
-    windows: &raw const crate::value::window::reovim_window_host.0,
-    resizing: (&raw const globals_retired::resizing_screen).cast(),
-    message_grid: (&raw mut globals_retired::msg_grid).cast(),
-    default_hl: (&raw mut globals_retired::hl_attr_active).cast(),
-    decoration: &raw const crate::decoration_retired::reovim_decoration_host,
-    ui: &raw const crate::ui::retired::reovim_ui_host,
-};
+pub static reovim_grid_host: Host = Host(0);
 
 const H: *const Host = &raw const reovim_grid_host;
 

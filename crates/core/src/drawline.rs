@@ -159,11 +159,11 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 unsafe fn window_attribute(w: *mut c_void, kind: i32) -> i32 {
     unsafe {
         let core = &*highlight_host();
-        let local = load::<*mut i32>(w, core.window_offsets[2]);
-        let attrs = if !local.is_null() && *core.ns_fast < 0 {
+        let local = load::<*mut i32>(w, core.window_offsets()[2]);
+        let attrs = if !local.is_null() && *core.ns_fast() < 0 {
             local
         } else {
-            *core.active_attributes
+            *core.active_attributes()
         };
         *attrs.offset(kind as isize)
     }
@@ -190,16 +190,16 @@ unsafe fn blend(base: i32, priority: i32, through: *mut bool) -> i32 {
     }
 }
 unsafe fn global_attribute(kind: i32) -> i32 {
-    unsafe { *(*highlight_host()).attributes.offset(kind as isize) }
+    unsafe { *(*highlight_host()).attributes().offset(kind as isize) }
 }
 unsafe fn text_cells(p: *const u8) -> i32 {
     unsafe {
         if *p < 128 {
             return 1;
         }
-        let options = &*(*grid_host()).options;
+        let options = &*(*grid_host()).options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(p, &widths, options.unicode_property)
+        crate::unicode::reovim_unicode_ptr2cells(p, &widths, options.unicode_property())
     }
 }
 unsafe fn cluster_length(p: *const u8) -> i32 {
@@ -216,7 +216,7 @@ unsafe fn cluster_length(p: *const u8) -> i32 {
             0,
             false,
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *grid.arabic != 0 && *grid.bidi == 0,
+            *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
 }
@@ -243,7 +243,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
                     b,
                     state,
                     crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-                    *grid.arabic != 0 && *grid.bidi == 0,
+                    *grid.arabic() != 0 && *grid.bidi() == 0,
                 )
             },
             |p, n| {
@@ -264,23 +264,23 @@ unsafe fn character_count(p: *const u8) -> i32 {
             0,
             false,
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *grid.arabic != 0 && *grid.bidi == 0,
+            *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
 }
 unsafe fn string_cells(p: *const u8) -> usize {
     unsafe {
         let grid = &*grid_host();
-        let options = &*grid.options;
+        let options = &*grid.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
             0,
             false,
             &widths,
-            options.unicode_property,
+            options.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *grid.arabic != 0 && *grid.bidi == 0,
+            *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
 }
@@ -440,7 +440,7 @@ pub(crate) unsafe fn reovim_get_extra_buf(size: usize) -> *mut u8 {
     unsafe {
         let size = size.max(64);
         if retired::extra_buf_size < size {
-            let alloc = (*(*screen_host()).messages).allocation;
+            let alloc = (*(*screen_host()).messages()).allocation();
             crate::allocation::reovim_xfree(retired::extra_buf.cast(), alloc);
             retired::extra_buf = crate::allocation::reovim_xmalloc(size, alloc).cast();
             retired::extra_buf_size = size;
@@ -665,7 +665,7 @@ unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::addr_of_mut!((*line).previous_number_attribute),
-                    (*screen_host()).decorations,
+                    (*screen_host()).decorations(),
                 );
                 if (*line).previous_number_attribute > 0 {
                     (*line).previous_number_attribute =
@@ -739,7 +739,7 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
                 && load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
                 && (*line).line == load::<i32>(win, crate::value::window::WIN_TOPLINE))
         {
-            if load::<i32>(win, (*(*screen_host()).decorations).win_min_sign_width()) == -2
+            if load::<i32>(win, (*(*screen_host()).decorations()).win_min_sign_width()) == -2
                 && (*line).sign_attributes[0].text[0] != 0
                 && (*line).row == (*line).start_row + (*line).filler_lines
                 && (*line).filler_todo <= 0
@@ -832,11 +832,11 @@ pub(crate) unsafe fn reovim_apply_cursorline_highlight(win: *mut c_void, line: *
         if attrs.rgb_fg_color == -1 && attrs.cterm_fg_color == 0 {
             (*line).low_priority_attribute = (*line).cursorline_attribute;
         } else {
-            if (*(*screen_host()).state & 0x10) == 0
+            if (*(*screen_host()).state() & 0x10) == 0
                 && crate::storage::buffer::reovim_buffer_type(
                     load::<*mut c_void>(win, crate::value::window::WIN_BUFFER),
                     2,
-                    (*(*screen_host()).status).storage_buffer(),
+                    (*(*screen_host()).status()).storage_buffer(),
                 )
                 && crate::quickfix::retired::qf_current_entry(win) == (*line).line
             {
@@ -1004,7 +1004,7 @@ pub(crate) unsafe fn reovim_handle_showbreak_and_filler(
                 window_attribute(win, DELETED_HIGHLIGHT),
             );
         }
-        let text = crate::options::reovim_get_showbreak_value(win, (*grid_host()).options);
+        let text = crate::options::reovim_get_showbreak_value(win, (*grid_host()).options());
         if *text != 0 && (*line).need_showbreak {
             let attr = combine((*line).cursorline_attribute, gap_attribute);
             let attr = combine(attr, window_attribute(win, ATTENTION_HIGHLIGHT));
@@ -1088,7 +1088,7 @@ pub(crate) unsafe fn reovim_handle_inline_virtual_text(
                             (*line).offset,
                             selected,
                             range,
-                            (*screen_host()).decorations,
+                            (*screen_host()).decorations(),
                         );
                     }
                     if (*range).start_row != (*state).row || (*range).kind != 2 {
@@ -1114,7 +1114,7 @@ pub(crate) unsafe fn reovim_handle_inline_virtual_text(
                     (*line).inline_text,
                     ptr::addr_of_mut!((*line).inline_index),
                     &mut attr,
-                    (*screen_host()).decorations,
+                    (*screen_host()).decorations(),
                 );
                 if text.is_null() {
                     continue;
@@ -1187,7 +1187,7 @@ pub(crate) unsafe fn reovim_draw_virt_text_item(
                     text,
                     &mut position,
                     &mut attribute,
-                    (*screen_host()).decorations,
+                    (*screen_host()).decorations(),
                 );
                 if source.is_null() {
                     break;
@@ -1415,7 +1415,7 @@ pub(crate) unsafe fn reovim_wlv_put_linebuf(
         }
         if (*line).row == 0
             && load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
-            && *crate::options::reovim_get_showbreak_value(win, (*grid_host()).options) == 0
+            && *crate::options::reovim_get_showbreak_value(win, (*grid_host()).options()) == 0
             && !(load::<i32>(win, crate::value::window::WIN_LIST) != 0
                 && load::<u32>(win, LIST_PRECEDES) != 0)
         {
@@ -1492,7 +1492,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 status.virtual_line_variable(),
                 0,
-                (*status.messages()).vars,
+                (*status.messages()).vars(),
             );
             let count = load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
             let width = crate::statusline::reovim_build_statuscol_str(
@@ -1523,7 +1523,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
             status.virtual_line_variable(),
             virtual_line as i64,
-            (*status.messages()).vars,
+            (*status.messages()).vars(),
         );
         let width = crate::statusline::reovim_build_statuscol_str(
             win,
@@ -1723,7 +1723,7 @@ pub(crate) unsafe fn reovim_drawline_free_all_mem() {
     unsafe {
         crate::allocation::reovim_xfree(
             retired::extra_buf.cast(),
-            (*(*screen_host()).messages).allocation,
+            (*(*screen_host()).messages()).allocation(),
         );
     }
 }

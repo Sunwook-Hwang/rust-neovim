@@ -1483,20 +1483,20 @@ unsafe fn execute(
                     growsize: 80,
                     data: ptr::null_mut(),
                 },
-                *messages.silent,
-                *messages.redirect_off,
-                *messages.capture,
-                *messages.column,
+                *messages.silent(),
+                *messages.redirect_off(),
+                *messages.capture(),
+                *messages.column(),
             );
             if opts.output {
-                *messages.capture.cast_mut() = &mut capture;
+                *messages.capture().cast_mut() = &mut capture;
             }
             let mut saved = mem::zeroed();
             helpers::reovim_api_try_enter(crate::api::vim::vim_hf::helpers(), &mut saved);
             if opts.output {
-                *messages.silent += 1;
-                *messages.redirect_off = false;
-                *messages.column = 0;
+                *messages.silent() += 1;
+                *messages.redirect_off() = false;
+                *messages.column() = 0;
             }
             let context = helpers::reovim_api_api_set_sctx(crate::api::vim::vim_hf::helpers(), id);
             dispatch::reovim_execute_cmd(
@@ -1507,10 +1507,10 @@ unsafe fn execute(
             );
             *crate::api::helpers::helpers_hf::script() = context;
             if opts.output {
-                *messages.capture.cast_mut() = old_capture;
-                *messages.silent = old_silent;
-                *messages.redirect_off = old_redir;
-                *messages.column = old_col;
+                *messages.capture().cast_mut() = old_capture;
+                *messages.silent() = old_silent;
+                *messages.redirect_off() = old_redir;
+                *messages.column() = old_col;
             }
             helpers::reovim_api_try_leave(crate::api::vim::vim_hf::helpers(), &saved, e);
             if (*e).kind == -1 && opts.output && capture.len > 1 {

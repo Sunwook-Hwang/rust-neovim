@@ -101,21 +101,21 @@ impl MappingReaderHost {
     pub(crate) unsafe fn redraw_command_line(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::completion::reovim_redrawcmdline((*m).options)
+            crate::completion::reovim_redrawcmdline((*m).options())
         }
     }
     #[inline]
     pub(crate) unsafe fn redraw_command(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::completion::reovim_redrawcmd((*m).options)
+            crate::completion::reovim_redrawcmd((*m).options())
         }
     }
     #[inline]
     pub(crate) unsafe fn beep(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_vim_beep(BEEP_FLAGS, (*m).ui)
+            crate::ui::reovim_vim_beep(BEEP_FLAGS, (*m).ui())
         }
     }
 }
@@ -586,14 +586,14 @@ impl ReaderHost {
     pub(crate) unsafe fn hide_mode(&self, force: bool) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_unshowmode(force, (*m).screen)
+            crate::screen::reovim_unshowmode(force, (*m).screen())
         }
     }
     #[inline]
     pub(crate) unsafe fn display_mode(&self) -> i32 {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_showmode((*m).screen)
+            crate::screen::reovim_showmode((*m).screen())
         }
     }
     #[inline]
@@ -605,7 +605,7 @@ impl ReaderHost {
                 );
                 !(*(line
                     .cast::<u8>()
-                    .add(*(*crate::host_tables::option()).cmdline_offsets)
+                    .add(*(*crate::host_tables::option()).cmdline_offsets())
                     .cast::<*mut u8>()))
                 .is_null()
             }
@@ -615,14 +615,14 @@ impl ReaderHost {
     pub(crate) unsafe fn put_command(&self, character: i8, shift: bool) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::completion::reovim_putcmdline(character, shift, (*m).options)
+            crate::completion::reovim_putcmdline(character, shift, (*m).options())
         }
     }
     #[inline]
     pub(crate) unsafe fn unput_command(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::completion::reovim_unputcmdline((*m).options)
+            crate::completion::reovim_unputcmdline((*m).options())
         }
     }
 }

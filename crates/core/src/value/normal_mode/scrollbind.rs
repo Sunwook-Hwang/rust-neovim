@@ -22,7 +22,7 @@ static mut PREVIOUS: PreviousView = PreviousView {
 
 unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
     unsafe {
-        let _windows = &*(*(*h.messages()).screen).windows;
+        let _windows = &*(*(*h.messages()).screen()).windows();
         let _viewport = &crate::cursor::viewport::retired::reovim_viewport_host;
         plines::reovim_plines_m_win_fill(
             win,
@@ -36,8 +36,8 @@ export!(reovim_get_vtopline,get_vtopline,(win:*mut c_void) -> i32);
 
 pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
     unsafe {
-        let screen = &*(*h.messages()).screen;
-        let windows = &*screen.windows;
+        let screen = &*(*h.messages()).screen();
+        let windows = &*screen.windows();
         let _view = &crate::cursor::viewport::retired::reovim_viewport_host;
         let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
         let original = *h.current_win();

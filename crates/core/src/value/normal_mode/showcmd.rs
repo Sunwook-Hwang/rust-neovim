@@ -7,11 +7,11 @@ const COLS: usize = 10;
 const CAPACITY: usize = 41;
 
 unsafe fn enabled(h: &NormalHost) -> bool {
-    unsafe { *(*(*h.messages()).screen).showcmd != 0 }
+    unsafe { *(*(*h.messages()).screen()).showcmd() != 0 }
 }
 
 unsafe fn external(h: &NormalHost) -> bool {
-    unsafe { crate::ui::reovim_ui_has(4_usize as i32, (*h.messages()).ui) }
+    unsafe { crate::ui::reovim_ui_has(4_usize as i32, (*h.messages()).ui()) }
 }
 
 unsafe fn limit(h: &NormalHost) -> usize {
@@ -21,52 +21,52 @@ unsafe fn limit(h: &NormalHost) -> usize {
 unsafe fn display_showcmd(h: &NormalHost) {
     unsafe {
         let m = &*h.messages();
-        let screen = &*m.screen;
+        let screen = &*m.screen();
         let clear = *h.showcmd() == 0;
         *h.showcmd_clear() = clear;
-        match **screen.showcmd_location {
+        match **screen.showcmd_location() {
             b's' => {
                 if clear {
                     *field::<bool>(*h.current_win(), 700_usize) = true;
                 } else {
-                    crate::statusline::reovim_win_redr_status(*h.current_win(), screen.status);
+                    crate::statusline::reovim_win_redr_status(*h.current_win(), screen.status());
                     crate::screen::reovim_setcursor(screen);
                 }
             }
             b't' => {
                 if clear {
-                    *(*screen.status).redraw_tabline() = true;
+                    *(*screen.status()).redraw_tabline() = true;
                 } else {
-                    crate::statusline::reovim_draw_tabline(screen.status);
+                    crate::statusline::reovim_draw_tabline(screen.status());
                     crate::screen::reovim_setcursor(screen);
                 }
             }
             _ if external(h) => {
                 crate::value::normal_mode::retired::callbacks::showcmd_message(h.showcmd())
             }
-            _ if *m.command_height != 0 => {
+            _ if *m.command_height() != 0 => {
                 crate::message::reovim_msg_grid_validate(m);
-                grid::reovim_grid_grid_line_start(m.view, *m.rows - 1, m.grids);
+                grid::reovim_grid_grid_line_start(m.view(), *m.rows() - 1, m.grids());
                 let width = if clear {
                     0
                 } else {
                     grid::reovim_grid_grid_line_puts(
-                        *m.ruler_column,
+                        *m.ruler_column(),
                         h.showcmd(),
                         -1,
                         crate::screen::retired::reovim_screen_message_highlight(),
-                        m.grids,
+                        m.grids(),
                     )
                 };
                 let spaces = c"          ".as_ptr().cast::<u8>();
                 grid::reovim_grid_grid_line_puts(
-                    *m.ruler_column + width,
+                    *m.ruler_column() + width,
                     spaces.add((width as usize).min(COLS)),
                     -1,
                     crate::screen::retired::reovim_screen_message_highlight(),
-                    m.grids,
+                    m.grids(),
                 );
-                grid::reovim_grid_grid_line_flush(m.grids);
+                grid::reovim_grid_grid_line_flush(m.grids());
             }
             _ => {}
         }
@@ -174,7 +174,7 @@ export!(reovim_clear_showcmd,clear_showcmd,() -> ());
 
 pub(super) unsafe fn add_to_showcmd(h: &NormalHost, c: i32) -> bool {
     unsafe {
-        if !enabled(h) || *(*h.messages()).silent != 0 || *h.ex_normal_busy() != 0 {
+        if !enabled(h) || *(*h.messages()).silent() != 0 || *h.ex_normal_busy() != 0 {
             return false;
         }
         if *h.showcmd_visual() {
@@ -191,17 +191,18 @@ pub(super) unsafe fn add_to_showcmd(h: &NormalHost, c: i32) -> bool {
             }
         }
         let mut encoded = [0u8; 7];
-        let text =
-            if c <= 0x7f || !crate::unicode::reovim_isprint(c, (*(*h.messages()).text).chartab()) {
-                let translated = crate::value::normal_mode::retired::transchar(c);
-                if *translated == b' ' {
-                    ptr::copy_nonoverlapping(c"<20>".as_ptr().cast(), translated, 5);
-                }
-                translated
-            } else {
-                crate::unicode::reovim_utf_char2bytes(c, encoded.as_mut_ptr());
-                encoded.as_mut_ptr()
-            };
+        let text = if c <= 0x7f
+            || !crate::unicode::reovim_isprint(c, (*(*h.messages()).text()).chartab())
+        {
+            let translated = crate::value::normal_mode::retired::transchar(c);
+            if *translated == b' ' {
+                ptr::copy_nonoverlapping(c"<20>".as_ptr().cast(), translated, 5);
+            }
+            translated
+        } else {
+            crate::unicode::reovim_utf_char2bytes(c, encoded.as_mut_ptr());
+            encoded.as_mut_ptr()
+        };
         let len = string_len(h.showcmd());
         let extra = string_len(text);
         let limit = limit(h);
@@ -225,7 +226,7 @@ export!(reovim_add_to_showcmd,add_to_showcmd,(c:i32) -> bool);
 unsafe fn add_to_showcmd_c(h: &NormalHost, c: i32) {
     unsafe {
         add_to_showcmd(h, c);
-        crate::screen::reovim_setcursor((*h.messages()).screen);
+        crate::screen::reovim_setcursor((*h.messages()).screen());
     }
 }
 export!(reovim_add_to_showcmd_c,add_to_showcmd_c,(c:i32) -> ());

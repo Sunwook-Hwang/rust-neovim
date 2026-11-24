@@ -16,7 +16,7 @@ unsafe fn nv_bracket_block(h: &NormalHost, cap: *mut Command, old: *const Positi
         } else {
             (*cap).next
         };
-        let search = (*(*h.messages()).options).completion_search;
+        let search = (*(*h.messages()).options()).completion_search();
         let find = || {
             let p = patterns::reovim_findmatchlimit(
                 oa.cast(),
@@ -178,7 +178,7 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
             b'p' | b'P' => visual_commands::nv_put_opt(h, cap, true),
             b'\'' | b'`' => {
                 use crate::value::marks;
-                let marks = (*(*(*h.messages()).screen).windows).marks_host;
+                let marks = (*(*(*h.messages()).screen()).windows()).marks_host;
                 let beginning = key == b'\'';
                 let mut mark =
                     marks::reovim_pos_to_mark(*h.current_buf(), ptr::null_mut(), *cursor(h), marks);
@@ -284,7 +284,7 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
         }
         if word.is_null() {
             let old = *cursor(h);
-            let off = (*(*h.messages()).options).completion_error_off;
+            let off = (*(*h.messages()).options()).completion_error_off();
             *off += 1;
             len = navigation::reovim_spell_navigation_move(
                 *h.current_win(),

@@ -590,7 +590,7 @@ pub(crate) mod retired {
                 fnum_list,
                 fnum_len,
                 p_su,
-                (*crate::host_tables::option()).empty,
+                (*crate::host_tables::option()).empty(),
                 state_host(),
             )
         }

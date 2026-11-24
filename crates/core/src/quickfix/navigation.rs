@@ -68,7 +68,7 @@ unsafe fn history_message(s: *mut Stack, index: i32, lead: *const u8) {
         message::reovim_trunc_string(
             text.as_ptr(),
             text.as_mut_ptr(),
-            *retired::reovim_message_core_host.columns - 1,
+            *retired::reovim_message_core_host.columns() - 1,
             1025,
             m,
         );

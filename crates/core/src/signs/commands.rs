@@ -75,7 +75,7 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
         };
         let ns = group_get_ns(group, h);
         message(0, ptr::null(), h);
-        while !buffer.is_null() && !*(*h.screen()).interrupted {
+        while !buffer.is_null() && !*(*h.screen()).interrupted() {
             if buf_has_signs(buffer, h) {
                 message(1, ptr::null(), h);
                 let name = *buffer

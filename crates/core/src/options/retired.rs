@@ -2406,149 +2406,607 @@ unsafe extern "C" fn check_chars_options() -> *const u8 {
 
 // Host tables.
 
+impl OptionHost {
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
+        (&raw const REOVIM_WINDOW_HOST.0).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty(&self) -> *mut u8 {
+        (&raw mut empty_string_option).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        c"E474: Invalid argument".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn status_keys(&self) -> *const u8 {
+        c"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn breakat_flags(&self) -> *mut u8 {
+        (&raw mut breakat_flags).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keymodel_start(&self) -> *mut bool {
+        (&raw mut km_startsel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn preview_active(&self) -> *const bool {
+        (&raw const cmdpreview).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn highlight_initial(&self) -> *const u8 {
+        c"8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn unsupported_option(&self) -> *const u8 {
+        c"E519: Option not supported".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn percent_error(&self) -> *const u8 {
+        c"E1577: Invalid format string, only one \"%s\" is allowed"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn fileformats(&self) -> *mut *mut u8 {
+        (&raw mut p_ffs).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn magic_override(&self) -> *const i32 {
+        ((&raw mut magic_overruled).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn state(&self) -> *const i32 {
+        (&raw mut State).cast_const().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn global_scrolloff(&self) -> *const i64 {
+        ((&raw mut p_so).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tabline_redraw(&self) -> *mut bool {
+        (&raw mut redraw_tabline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn modifiable_error(&self) -> *const u8 {
+        c"E21: Cannot make changes, 'modifiable' is off"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn leadtab_error(&self) -> *const u8 {
+        c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn name_buffer(&self) -> *mut u8 {
+        (&raw mut NameBuff).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn insert_mode_global(&self) -> *mut i64 {
+        (&raw mut p_iminsert).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_mode_global(&self) -> *mut i64 {
+        (&raw mut p_imsearch).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn io_buffer(&self) -> *mut u8 {
+        (&raw mut IObuff).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn window_border(&self) -> *mut *mut u8 {
+        (&raw mut p_winborder).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn popup_border(&self) -> *mut *mut u8 {
+        (&raw mut p_pumborder).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn sandbox_error(&self) -> *const u8 {
+        c"E48: Not allowed in sandbox".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn highlight_groups(&self) -> *const crate::highlight_group::GroupHost {
+        &raw const reovim_highlight_group_host
+    }
+    #[inline(always)]
+    pub(crate) fn positive_error(&self) -> *const u8 {
+        c"E487: Argument must be positive".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn height_error(&self) -> *const u8 {
+        c"E591: 'winheight' cannot be smaller than 'winminheight'"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn width_error(&self) -> *const u8 {
+        c"E592: 'winwidth' cannot be smaller than 'winminwidth'"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn scroll_error(&self) -> *const u8 {
+        c"E49: Invalid scroll size".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keys(&self) -> *const crate::keycodes::KeyHost {
+        &raw const reovim_key_host
+    }
+    #[inline(always)]
+    pub(crate) fn wild_character(&self) -> *mut i64 {
+        (&raw mut p_wc).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wild_character_mapping(&self) -> *mut i64 {
+        (&raw mut p_wcm).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn winbar_global(&self) -> *mut *mut u8 {
+        (&raw mut p_wbr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn secure_error(&self) -> *const u8 {
+        c"E523: Not allowed here".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn unknown_option_error(&self) -> *const u8 {
+        c"E518: Unknown option".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_context(&self) -> *const OptionContext {
+        (&raw mut current_sctx).cast_const().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn arabic_shape(&self) -> *const i32 {
+        (&raw const p_arshape).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn terminal_bidi(&self) -> *const i32 {
+        (&raw const p_tbidi).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn short_message_abbreviations(&self) -> *const u8 {
+        c"rmlw".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wildoption_flags(&self) -> *const u32 {
+        ((&raw mut wop_flags).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn fuzzy_blocked_contexts(&self) -> *const i32 {
+        FUZZY_BLOCKED_CONTEXTS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_contexts(&self) -> *const i32 {
+        COMPLETION_CONTEXTS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_commands(&self) -> *const i32 {
+        COMPLETION_COMMANDS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn file_ignore_case(&self) -> *const i32 {
+        (&raw const p_fic).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
+        (&raw const reovim_mbyte_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_offsets(&self) -> *const usize {
+        CMDLINE_OFFSETS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_stars(&self) -> *const i32 {
+        (&raw const cmdline_star).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_silent(&self) -> *const bool {
+        ((&raw mut cmd_silent).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_window_type(&self) -> *const i32 {
+        ((&raw mut cmdwin_type).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_window_level(&self) -> *const i32 {
+        ((&raw mut cmdwin_level).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn text_lock(&self) -> *const i32 {
+        (&raw mut textlock).cast_const().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn all_buffer_lock(&self) -> *const i32 {
+        ((&raw mut allbuf_lock).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn locked_buffer_error(&self) -> *const u8 {
+        c"E788: Not allowed to edit another buffer now"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn locked_all_buffer_error(&self) -> *const u8 {
+        c"E811: Not allowed to change buffer information now"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn key_typed(&self) -> *const bool {
+        (&raw mut KeyTyped).cast_const().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn exmode_active(&self) -> *const bool {
+        ((&raw mut exmode_active).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_lines_left(&self) -> *mut i32 {
+        (&raw mut lines_left).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_no_more(&self) -> *mut bool {
+        (&raw mut msg_no_more).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn skip_redraw(&self) -> *mut bool {
+        ((&raw const skip_redraw).cast_mut()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_redrawing(&self) -> *mut bool {
+        (&raw mut redrawing_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_was_drawn(&self) -> *mut bool {
+        (&raw mut cmdline_was_last_drawn).cast()
+    }
+    #[cfg(not(test))]
+    #[inline(always)]
+    pub(crate) fn unicode_property(&self) -> crate::unicode::Property {
+        crate::value::mbyte::retired::reovim_unicode_property
+    }
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) fn unicode_property(&self) -> crate::unicode::Property {
+        unsafe extern "C" fn test_prop(_c: i32) -> u32 {
+            0
+        }
+        test_prop
+    }
+    #[inline(always)]
+    pub(crate) fn option_completion_variables(&self) -> *const *const c_void {
+        COMPLETION_VARIABLES.0.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn option_trailing_error(&self) -> *const u8 {
+        c"E488: Trailing characters".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wildmenu_enabled(&self) -> *const i32 {
+        ((&raw mut p_wmnu).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wild_ignore_case(&self) -> *const i32 {
+        (&raw const p_wic).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_too_many(&self) -> *const u8 {
+        c"E77: Too many file names".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wildmenu_showing(&self) -> *mut i32 {
+        (&raw const wild_menu_showing).cast_mut().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wildmenu_saved_status(&self) -> *mut i32 {
+        (&raw mut save_p_ls).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn wildmenu_saved_height(&self) -> *const i32 {
+        ((&raw mut save_p_wmh).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn star_literal_contexts(&self) -> *const i32 {
+        STAR_LITERAL_CONTEXTS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn screen(&self) -> *const crate::screen::ScreenHost {
+        (&raw const reovim_screen_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_syntax(&self) -> *const crate::syntax::SyntaxHost {
+        (&raw const reovim_syntax_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_error_off(&self) -> *mut i32 {
+        (&raw mut emsg_off).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_message_silent(&self) -> *mut i32 {
+        (&raw mut msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_ignore_case(&self) -> *const i32 {
+        ((&raw mut p_ic).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_smart_case(&self) -> *const i32 {
+        ((&raw mut p_scs).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_search(&self) -> *const crate::search::patterns::SearchHost {
+        &raw const reovim_search_host
+    }
+    #[inline(always)]
+    pub(crate) fn completion_special_contexts(&self) -> *const i32 {
+        COMPLETION_SPECIAL_CONTEXTS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_search_last(&self) -> *const i32 {
+        (&raw const search_last_line).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_interrupt(&self) -> *mut bool {
+        (&raw mut got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_paste_mode(&self) -> *const i32 {
+        (&raw mut p_paste).cast_const().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_no_abbreviation(&self) -> *const bool {
+        ((&raw mut no_abbr).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_wildmode(&self) -> *const *mut u8 {
+        ((&raw mut p_wim).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_wildmode_flags(&self) -> *mut u8 {
+        (&raw mut wim_flags).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_wildmode_values(&self) -> *const u8 {
+        CMDLINE_WILDMODE_VALUES.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_command_ids(&self) -> *const i32 {
+        COMPLETION_COMMAND_IDS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_message_didany(&self) -> *mut bool {
+        (&raw mut msg_didany).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_address_offsets(&self) -> *const usize {
+        SEARCH_ADDRESS_OFFSETS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn search_incremental(&self) -> *const i32 {
+        ((&raw mut p_is).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_match_lines(&self) -> *const i32 {
+        ((&raw mut search_match_lines).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_match_end(&self) -> *const i32 {
+        ((&raw mut search_match_endcol).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_highlight_match(&self) -> *mut bool {
+        (&raw mut highlight_match).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_highlight_option(&self) -> *const i32 {
+        (&raw const p_hls).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn search_highlight_disabled(&self) -> *const bool {
+        ((&raw mut no_hlsearch).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_expression(&self) -> *const crate::value::expression::ExpressionHost {
+        (&raw const reovim_expression_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_trigger_key(&self) -> *const u8 {
+        CMDLINE_TRIGGER_KEY.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn command_normal_busy(&self) -> *const i32 {
+        ((&raw mut ex_normal_busy).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_typeahead_length(&self) -> *const i32 {
+        ((&raw const typebuf).cast_mut()).wrapping_add(24).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_redirect_off(&self) -> *mut bool {
+        (&raw mut redir_off).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_quit_more(&self) -> *mut bool {
+        (&raw mut quit_more).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_did_error(&self) -> *mut i32 {
+        (&raw mut did_emsg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_mouse_release_keys(&self) -> *const i32 {
+        COMMAND_MOUSE_RELEASE_KEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn command_preview_option(&self) -> *const *mut u8 {
+        (&raw const p_icm).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_evaluator(
+        &self,
+    ) -> *const crate::value::expression::evaluator::EvaluatorHost {
+        (&raw const reovim_evaluator_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_history_layout(&self) -> *const usize {
+        CMDLINE_HISTORY_LAYOUT.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_history_keys(&self) -> *const i32 {
+        CMDLINE_HISTORY_KEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_no_mapping(&self) -> *mut i32 {
+        (&raw mut no_mapping).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_allow_keys(&self) -> *mut i32 {
+        (&raw mut allow_keys).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_error_displayed(&self) -> *mut bool {
+        (&raw mut emsg_on_display).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_delete_keys(&self) -> *const i32 {
+        CMDLINE_DELETE_KEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdpreview_height(&self) -> *const i64 {
+        (&raw const p_cwh).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdpreview_modifiers(&self) -> *mut c_void {
+        (&raw mut cmdmod).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdpreview_errors_off(&self) -> *mut i32 {
+        (&raw mut emsg_off).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdpreview_errors_silent(&self) -> *mut i32 {
+        (&raw mut emsg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_color_utf8_lengths(&self) -> *const u8 {
+        (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_argument_flags(&self) -> *const u32 {
+        COMPLETION_ARGUMENT_FLAGS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_argument_commands(&self) -> *const i32 {
+        COMPLETION_ARGUMENT_COMMANDS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_status(&self) -> *const crate::statusline::StatusHost {
+        (&raw const crate::statusline::retired::reovim_status_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_message_grid_view(&self) -> *mut c_void {
+        (&raw mut msg_grid_adj).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_default_grid_view(&self) -> *mut c_void {
+        (&raw mut default_gridview).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_register_executing(&self) -> *const bool {
+        ((&raw mut exec_from_reg).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_message_didout(&self) -> *mut bool {
+        (&raw mut msg_didout).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_input_options_error(&self) -> *const u8 {
+        c"E5050: {opts} must be the only argument".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_scripts(&self) -> *const crate::garray::GArray {
+        (&raw mut script_items).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_context_rules(&self) -> *const crate::completion::CommandContextRule {
+        COMPLETION_CONTEXT_RULES.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_context_user_commands(&self) -> *const i32 {
+        COMPLETION_CONTEXT_USER_COMMANDS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_execute_keys(&self) -> *const i32 {
+        CMDLINE_EXECUTE_KEYS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_key_stuffed(&self) -> *const i32 {
+        (&raw const KeyStuffed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_global_busy(&self) -> *const i32 {
+        ((&raw mut global_busy).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_popup_finish(&self) -> *const bool {
+        (&raw mut pum_want).wrapping_byte_add(9).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_escape_option(&self) -> u8 {
+        120
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_rtl(&self) -> *const bool {
+        (&raw const cmdmsg_rl).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_key_rules(&self) -> *const crate::completion::CommandKeyRule {
+        CMDLINE_KEY_RULES.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_modifier_mask(&self) -> *mut i32 {
+        (&raw mut mod_mask).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_allow_reverse(&self) -> *const i32 {
+        ((&raw mut p_ari).cast_const()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_recursion_error(&self) -> *const u8 {
+        c"E169: Command too recursive".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_enter_constants(&self) -> *const i32 {
+        CMDLINE_ENTER_CONSTANTS.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_last_command(&self) -> *mut *mut u8 {
+        (&raw mut new_last_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_tabline(&self) -> *const *mut u8 {
+        (&raw const p_tal).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_shell_backslashes(&self) -> bool {
+        false
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_height(&self) -> *const i64 {
+        (&raw const p_cwh).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_constants(&self) -> *const i32 {
+        CMDWIN_CONSTANTS.as_ptr()
+    }
+}
+
 #[unsafe(export_name = "reovim_option_host")]
-pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
-    windows: (&raw const REOVIM_WINDOW_HOST.0).cast(),
-    empty: (&raw mut empty_string_option).cast(),
-    invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
-    status_keys: c"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@".as_ptr().cast(),
-    breakat_flags: (&raw mut breakat_flags).cast(),
-    keymodel_start: (&raw mut km_startsel).cast(),
-    preview_active: (&raw const cmdpreview).cast(),
-    highlight_initial: c"8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert".as_ptr().cast(),
-    unsupported_option: c"E519: Option not supported".as_ptr().cast(),
-    percent_error: c"E1577: Invalid format string, only one \"%s\" is allowed".as_ptr().cast(),
-    fileformats: (&raw mut p_ffs).cast(),
-    magic_override: ((&raw mut magic_overruled).cast_const()).cast(),
-    state: (&raw mut State).cast_const().cast(),
-    global_scrolloff: ((&raw mut p_so).cast_const()).cast(),
-    tabline_redraw: (&raw mut redraw_tabline).cast(),
-    modifiable_error: c"E21: Cannot make changes, 'modifiable' is off".as_ptr().cast(),
-    leadtab_error: c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified".as_ptr().cast(),
-    name_buffer: (&raw mut NameBuff).cast(),
-    insert_mode_global: (&raw mut p_iminsert).cast(),
-    search_mode_global: (&raw mut p_imsearch).cast(),
-    io_buffer: (&raw mut IObuff).cast(),
-    window_border: (&raw mut p_winborder).cast(),
-    popup_border: (&raw mut p_pumborder).cast(),
-    sandbox_error: c"E48: Not allowed in sandbox".as_ptr().cast(),
-    highlight_groups: &raw const reovim_highlight_group_host,
-    positive_error: c"E487: Argument must be positive".as_ptr().cast(),
-    height_error: c"E591: 'winheight' cannot be smaller than 'winminheight'".as_ptr().cast(),
-    width_error: c"E592: 'winwidth' cannot be smaller than 'winminwidth'".as_ptr().cast(),
-    scroll_error: c"E49: Invalid scroll size".as_ptr().cast(),
-    keys: &raw const reovim_key_host,
-    wild_character: (&raw mut p_wc).cast(),
-    wild_character_mapping: (&raw mut p_wcm).cast(),
-    winbar_global: (&raw mut p_wbr).cast(),
-    secure_error: c"E523: Not allowed here".as_ptr().cast(),
-    unknown_option_error: c"E518: Unknown option".as_ptr().cast(),
-    current_context: (&raw mut current_sctx).cast_const().cast(),
-    arabic_shape: (&raw const p_arshape).cast(),
-    terminal_bidi: (&raw const p_tbidi).cast(),
-    short_message_abbreviations: c"rmlw".as_ptr().cast(),
-    wildoption_flags: ((&raw mut wop_flags).cast_const()).cast(),
-    fuzzy_blocked_contexts: FUZZY_BLOCKED_CONTEXTS.as_ptr(),
-    completion_contexts: COMPLETION_CONTEXTS.as_ptr(),
-    completion_commands: COMPLETION_COMMANDS.as_ptr(),
-    file_ignore_case: (&raw const p_fic).cast(),
-    mbyte: (&raw const reovim_mbyte_host).cast(),
-    cmdline_offsets: CMDLINE_OFFSETS.as_ptr(),
-    cmdline_stars: (&raw const cmdline_star).cast(),
-    cmdline_silent: ((&raw mut cmd_silent).cast_const()).cast(),
-    cmdline_window_type: ((&raw mut cmdwin_type).cast_const()).cast(),
-    cmdline_window_level: ((&raw mut cmdwin_level).cast_const()).cast(),
-    text_lock: (&raw mut textlock).cast_const().cast(),
-    all_buffer_lock: ((&raw mut allbuf_lock).cast_const()).cast(),
-    locked_buffer_error: c"E788: Not allowed to edit another buffer now".as_ptr().cast(),
-    locked_all_buffer_error: c"E811: Not allowed to change buffer information now".as_ptr().cast(),
-    key_typed: (&raw mut KeyTyped).cast_const().cast(),
-    exmode_active: ((&raw mut exmode_active).cast_const()).cast(),
-    message_lines_left: (&raw mut lines_left).cast(),
-    message_no_more: (&raw mut msg_no_more).cast(),
-    skip_redraw: ((&raw const skip_redraw).cast_mut()).cast(),
-    cmdline_redrawing: (&raw mut redrawing_cmdline).cast(),
-    cmdline_was_drawn: (&raw mut cmdline_was_last_drawn).cast(),
-    unicode_property: crate::value::mbyte::retired::reovim_unicode_property,
-    option_completion_variables: COMPLETION_VARIABLES.0.as_ptr(),
-    option_trailing_error: c"E488: Trailing characters".as_ptr().cast(),
-    wildmenu_enabled: ((&raw mut p_wmnu).cast_const()).cast(),
-    wild_ignore_case: (&raw const p_wic).cast(),
-    completion_too_many: c"E77: Too many file names".as_ptr().cast(),
-    wildmenu_showing: (&raw const wild_menu_showing).cast_mut().cast(),
-    wildmenu_saved_status: (&raw mut save_p_ls).cast(),
-    wildmenu_saved_height: ((&raw mut save_p_wmh).cast_const()).cast(),
-    star_literal_contexts: STAR_LITERAL_CONTEXTS.as_ptr(),
-    screen: (&raw const reovim_screen_host).cast(),
-    completion_syntax: (&raw const reovim_syntax_host).cast(),
-    completion_error_off: (&raw mut emsg_off).cast(),
-    completion_message_silent: (&raw mut msg_silent).cast(),
-    completion_ignore_case: ((&raw mut p_ic).cast_const()).cast(),
-    completion_smart_case: ((&raw mut p_scs).cast_const()).cast(),
-    completion_search: &raw const reovim_search_host,
-    completion_special_contexts: COMPLETION_SPECIAL_CONTEXTS.as_ptr(),
-    completion_search_last: (&raw const search_last_line).cast(),
-    completion_interrupt: (&raw mut got_int).cast(),
-    cmdline_paste_mode: (&raw mut p_paste).cast_const().cast(),
-    cmdline_no_abbreviation: ((&raw mut no_abbr).cast_const()).cast(),
-    cmdline_wildmode: ((&raw mut p_wim).cast_const()).cast(),
-    cmdline_wildmode_flags: (&raw mut wim_flags).cast(),
-    cmdline_wildmode_values: CMDLINE_WILDMODE_VALUES.as_ptr(),
-    completion_command_ids: COMPLETION_COMMAND_IDS.as_ptr(),
-    completion_message_didany: (&raw mut msg_didany).cast(),
-    search_address_offsets: SEARCH_ADDRESS_OFFSETS.as_ptr(),
-    search_incremental: ((&raw mut p_is).cast_const()).cast(),
-    search_match_lines: ((&raw mut search_match_lines).cast_const()).cast(),
-    search_match_end: ((&raw mut search_match_endcol).cast_const()).cast(),
-    search_highlight_match: (&raw mut highlight_match).cast(),
-    search_highlight_option: (&raw const p_hls).cast(),
-    search_highlight_disabled: ((&raw mut no_hlsearch).cast_const()).cast(),
-    completion_expression: (&raw const reovim_expression_host).cast(),
-    cmdline_trigger_key: CMDLINE_TRIGGER_KEY.as_ptr(),
-    command_normal_busy: ((&raw mut ex_normal_busy).cast_const()).cast(),
-    command_typeahead_length: ((&raw const typebuf).cast_mut()).wrapping_add(24).cast(), // &typebuf.tb_len
-    command_redirect_off: (&raw mut redir_off).cast(),
-    command_quit_more: (&raw mut quit_more).cast(),
-    command_did_error: (&raw mut did_emsg).cast(),
-    command_mouse_release_keys: COMMAND_MOUSE_RELEASE_KEYS.as_ptr(),
-    command_preview_option: (&raw const p_icm).cast(),
-    command_evaluator: (&raw const reovim_evaluator_host).cast(),
-    cmdline_history_layout: CMDLINE_HISTORY_LAYOUT.as_ptr(),
-    cmdline_history_keys: CMDLINE_HISTORY_KEYS.as_ptr(),
-    cmdline_no_mapping: (&raw mut no_mapping).cast(),
-    cmdline_allow_keys: (&raw mut allow_keys).cast(),
-    cmdline_error_displayed: (&raw mut emsg_on_display).cast(),
-    cmdline_delete_keys: CMDLINE_DELETE_KEYS.as_ptr(),
-    cmdpreview_height: (&raw const p_cwh).cast(),
-    cmdpreview_modifiers: (&raw mut cmdmod).cast(),
-    cmdpreview_errors_off: (&raw mut emsg_off).cast(),
-    cmdpreview_errors_silent: (&raw mut emsg_silent).cast(),
-    cmdline_color_utf8_lengths: (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast(),
-    completion_argument_flags: COMPLETION_ARGUMENT_FLAGS.as_ptr(),
-    completion_argument_commands: COMPLETION_ARGUMENT_COMMANDS.as_ptr(),
-    completion_status: (&raw const crate::statusline::retired::reovim_status_host).cast(),
-    completion_message_grid_view: (&raw mut msg_grid_adj).cast(),
-    completion_default_grid_view: (&raw mut default_gridview).cast(),
-    cmdline_register_executing: ((&raw mut exec_from_reg).cast_const()).cast(),
-    cmdline_message_didout: (&raw mut msg_didout).cast(),
-    cmdline_input_options_error: c"E5050: {opts} must be the only argument".as_ptr().cast(),
-    completion_scripts: (&raw mut script_items).cast_const(),
-    completion_context_rules: COMPLETION_CONTEXT_RULES.as_ptr(),
-    completion_context_user_commands: COMPLETION_CONTEXT_USER_COMMANDS.as_ptr(),
-    cmdline_execute_keys: CMDLINE_EXECUTE_KEYS.as_ptr(),
-    cmdline_key_stuffed: (&raw const KeyStuffed).cast(),
-    cmdline_global_busy: ((&raw mut global_busy).cast_const()).cast(),
-    cmdline_popup_finish: (&raw mut pum_want).wrapping_byte_add(9).cast(), // &pum_want.finish
-    cmdline_escape_option: 120, // CPO_ESC
-    cmdline_rtl: (&raw const cmdmsg_rl).cast(),
-    cmdline_key_rules: CMDLINE_KEY_RULES.as_ptr(),
-    cmdline_modifier_mask: (&raw mut mod_mask).cast(),
-    cmdline_allow_reverse: ((&raw mut p_ari).cast_const()).cast(),
-    cmdline_recursion_error: c"E169: Command too recursive".as_ptr().cast(),
-    cmdline_enter_constants: CMDLINE_ENTER_CONSTANTS.as_ptr(),
-    cmdline_last_command: (&raw mut new_last_cmdline).cast(),
-    cmdline_tabline: (&raw const p_tal).cast(),
-    cmdline_shell_backslashes: false, // reovim_cmdline_shell_backslashes
-    cmdwin_height: (&raw const p_cwh).cast(),
-    cmdwin_constants: CMDWIN_CONSTANTS.as_ptr(),
-});
+pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost(0));

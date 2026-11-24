@@ -69,7 +69,7 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         let m = &*read.messages();
         let input = crate::input::prompt::prompt_hf::buffers();
         if !reovim_stuff_empty(input)
-            || *m.global_busy != 0
+            || *m.global_busy() != 0
             || reovim_typebuf_typed(input) == 0
             || *w.autocmd_busy
             || *field::<i32>(*w.current_buf, retired::ro_locked_offset()) > 0
@@ -101,9 +101,9 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         }
         *w.no_wait_return -= 1;
         *retired::need_check_timestamps_ptr() = false;
-        if *m.wait_return && did == 2 {
+        if *m.wait_return() && did == 2 {
             message::reovim_msg_puts(c"\n".as_ptr().cast(), m);
-            ui::reovim_ui_flush(m.ui);
+            ui::reovim_ui_flush(m.ui());
         }
         did
     }
@@ -123,9 +123,9 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
             retired::file_timestamp_translation(id)
         });
         let cap = length(name) + length(msg) + length(details) + 3;
-        let out = reovim_xmalloc(cap, m.allocation).cast::<u8>();
+        let out = reovim_xmalloc(cap, m.allocation()).cast::<u8>();
         let n = snprintf(out, cap, msg, name);
-        reovim_set_vim_var_string(m.evaluator, m.warning_index, out, n as isize);
+        reovim_set_vim_var_string(m.evaluator(), m.warning_index(), out, n as isize);
         let append = |format: &CStr| {
             if *details != 0 {
                 snprintf(
@@ -154,8 +154,8 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
                 3 => Reload::Detect,
                 _ => Reload::None,
             };
-        } else if *m.state > retired::MODE_NORMAL_BUSY
-            || (*m.state & m.command_mode) != 0
+        } else if *m.state() > retired::MODE_NORMAL_BUSY
+            || (*m.state() & m.command_mode()) != 0
             || *retired::already_warned_ptr()
         {
             append(c"; %s");
@@ -164,15 +164,15 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
         } else {
             if !*w.autocmd_busy {
                 message::reovim_msg_start(m);
-                message::reovim_msg_puts_hl(out, m.error_highlight, true, m);
+                message::reovim_msg_puts_hl(out, m.error_highlight(), true, m);
                 if *details != 0 {
-                    message::reovim_msg_puts_hl(details, m.warning_highlight, true, m);
+                    message::reovim_msg_puts_hl(details, m.warning_highlight(), true, m);
                 }
                 message::reovim_msg_clr_eos(m);
                 message::reovim_msg_end(m);
-                if *m.error_silent == 0
-                    && !*m.assert_fails
-                    && !ui::reovim_ui_has(retired::K_UI_MESSAGES, m.ui)
+                if *m.error_silent() == 0
+                    && !*m.assert_fails()
+                    && !ui::reovim_ui_has(retired::K_UI_MESSAGES, m.ui())
                 {
                     message::reovim_msg_delay(1004, true, m);
                     *w.redraw_cmdline = false;
@@ -180,8 +180,8 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
             }
             *retired::already_warned_ptr() = true;
         }
-        reovim_xfree(out.cast(), m.allocation);
-        reovim_xfree(name.cast(), m.allocation);
+        reovim_xfree(out.cast(), m.allocation());
+        reovim_xfree(name.cast(), m.allocation());
         (reload, error)
     }
 }
@@ -272,13 +272,13 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     let text = reason.text();
                     BUSY = true;
                     reovim_set_vim_var_string(
-                        m.evaluator,
+                        m.evaluator(),
                         retired::VV_FCS_REASON,
                         text.as_ptr().cast(),
                         text.to_bytes().len() as isize,
                     );
                     reovim_set_vim_var_string(
-                        m.evaluator,
+                        m.evaluator(),
                         retired::VV_FCS_CHOICE,
                         c"".as_ptr().cast(),
                         0,
@@ -300,7 +300,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                             message::reovim_emsg(retired::file_timestamp_translation(10), m);
                         }
                         match CStr::from_ptr(
-                            reovim_vars_get_string(retired::VV_FCS_CHOICE, m.vars).cast(),
+                            reovim_vars_get_string(retired::VV_FCS_CHOICE, m.vars()).cast(),
                         )
                         .to_bytes()
                         {

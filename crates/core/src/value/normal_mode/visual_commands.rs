@@ -40,7 +40,7 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
         }
         let ops = &*h.ops();
         if (*cap).count > 0 && *ops.resel_visual_mode() != 0 {
-            let screen = &*(*h.messages()).screen;
+            let screen = &*(*h.messages()).screen();
             let view = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             *h.visual() = *cursor(h);
             *h.visual_active() = true;
@@ -49,8 +49,8 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 may_start_select(h, i32::from(b'c'));
             }
             crate::value::normal_mode::retired::setmouse();
-            if *screen.show_mode_option != 0 && *(*h.messages()).silent == 0 {
-                *screen.redraw_cmdline = true;
+            if *screen.show_mode_option() != 0 && *(*h.messages()).silent() == 0 {
+                *screen.redraw_cmdline() = true;
             }
             let count = (*cap).count;
             let lines = *ops.resel_visual_line_count();
@@ -208,7 +208,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
     unsafe {
         let oa = (*cap).operator;
         let m = &*h.messages();
-        let reg = &*m.registers;
+        let reg = &*m.registers();
         let put = &*crate::input::register::reg_hf::put_host();
         let ops = &*h.ops();
         let fold_offset =
@@ -271,11 +271,11 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
                 (*cap).character = i32::from(b'd');
                 (*cap).next = 0;
                 (*oa).register = if cmd == b'P' { i32::from(b'_') } else { 0 };
-                *m.silent += 1;
+                *m.silent() += 1;
                 nv_operator(h, cap.cast());
                 crate::value::operators::reovim_do_pending_operator(cap.cast(), 0, false, ops);
                 empty = load::<i32>(*h.current_buf(), 40_usize) & 1 != 0;
-                *m.silent -= 1;
+                *m.silent() -= 1;
                 (*oa).register = name;
             }
             match *h.visual_mode() {
@@ -300,7 +300,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
         register::put::reovim_do_put((*oa).register, saved, dir, (*cap).count_one, flags, put);
         if !saved.is_null() {
             register::reovim_free_register(saved, reg);
-            crate::allocation::reovim_xfree(saved.cast(), m.allocation);
+            crate::allocation::reovim_xfree(saved.cast(), m.allocation());
         }
         if visual {
             if saved_fold != 0 {

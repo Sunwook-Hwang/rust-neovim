@@ -173,7 +173,7 @@ unsafe fn execute(e: *mut Exarg) {
             return;
         }
         let saved = *retired::p_cpo_ptr();
-        *retired::p_cpo_ptr() = retired::option_host().empty;
+        *retired::p_cpo_ptr() = retired::option_host().empty();
         let mut new = false;
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
             s = location(&mut new);
@@ -200,7 +200,7 @@ unsafe fn execute(e: *mut Exarg) {
             (*list).index = 1;
             super::reovim_qf_changed(list);
         }
-        if *retired::p_cpo_ptr() == retired::option_host().empty {
+        if *retired::p_cpo_ptr() == retired::option_host().empty() {
             *retired::p_cpo_ptr() = saved;
         } else {
             if **retired::p_cpo_ptr() == 0 {

@@ -69,7 +69,7 @@ impl Expansion {
     ) -> (usize, usize, *const u8) {
         unsafe {
             let text = &raw const crate::value::expression::text::retired::reovim_text_host;
-            let mb = &*(*crate::host_tables::option()).mbyte;
+            let mb = &*(*crate::host_tables::option()).mbyte();
             let mut index = 0;
             let mut start = 0;
             let mut wild = false;

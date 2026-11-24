@@ -125,7 +125,7 @@ impl BufferCommandHost {
     }
 }
 unsafe fn messages_host() -> *const crate::message::Host {
-    unsafe { (*crate::host_tables::screen()).messages }
+    unsafe { (*crate::host_tables::screen()).messages() }
 }
 unsafe fn buffer_message(kind: i32, arg: *const u8) -> bool {
     use crate::message::FormatArg;

@@ -58,15 +58,15 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             .add(crate::options::RIGHTLEFT_WINDOW)
             .cast::<i32>()
             != 0;
-        *msg.command_rightleft.cast_mut() = rl;
+        *msg.command_rightleft().cast_mut() = rl;
         message::reovim_msg_start(normal.messages());
-        *msg.message_row = *msg.rows - 1;
-        *msg.lines_left = *msg.rows;
+        *msg.message_row() = *msg.rows() - 1;
+        *msg.lines_left() = *msg.rows();
         // List the suggestions.
         reovim_spell_sugcommand_message(M_HEADER, sug.badlen, sug.badptr);
         message::reovim_msg_clr_eos(normal.messages());
         message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
-        *msg.scroll = 1;
+        *msg.scroll() = 1;
         let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
         let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
@@ -105,7 +105,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             if sug.badlen < stp.orglen {
                 reovim_spell_sugcommand_message(M_REPLACES, stp.orglen, sug.badptr);
             }
-            if *msg.verbose_level > 0 {
+            if *msg.verbose_level() > 0 {
                 // Add the score.
                 let line = if flags & (SPS_DOUBLE | SPS_BEST) != 0 {
                     format!(
@@ -122,28 +122,28 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
                 message::reovim_msg_advance(30, normal.messages());
                 put(&mut text, rl.then_some(1));
             }
-            if !ui::reovim_ui_has(4_usize as i32, msg.ui) || i < count - 1 {
+            if !ui::reovim_ui_has(4_usize as i32, msg.ui()) || i < count - 1 {
                 message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
             }
         }
         // Ask for choice.
         let mut mouse_used = false;
-        *msg.command_rightleft.cast_mut() = false;
-        *msg.column = 0;
+        *msg.command_rightleft().cast_mut() = false;
+        *msg.column() = 0;
         let mut selected = input_prompt::reovim_prompt_for_input(
             ptr::null_mut(),
             0,
             false,
             &mut mouse_used,
-            msg.prompt_input,
+            msg.prompt_input(),
         );
         if mouse_used {
             selected = count + 1
                 - (*crate::input::prompt::prompt_hf::command_row()
                     - *crate::input::buffer::buffer_hf::mouse_row());
         }
-        *msg.lines_left = *msg.rows;
-        *msg.scroll = msg_scroll_save;
+        *msg.lines_left() = *msg.rows();
+        *msg.scroll() = msg_scroll_save;
         selected
     }
 }
@@ -162,7 +162,7 @@ unsafe fn suggest(count: i32) {
         };
         let prev_cursor = *cursor();
         let mut badlen = 0;
-        let msg_scroll_save = *msg.scroll;
+        let msg_scroll_save = *msg.scroll();
         let wo_spell_save = *spell_slot();
 
         'skip: {
@@ -184,7 +184,7 @@ unsafe fn suggest(count: i32) {
                 // selection.
                 let visual = *normal.visual().cast::<Pos>();
                 if (*cursor()).lnum != visual.lnum {
-                    ui::reovim_vim_beep(msg.shell_bell << 1, msg.ui);
+                    ui::reovim_vim_beep(msg.shell_bell() << 1, msg.ui());
                     break 'skip;
                 }
                 badlen = (*cursor()).col - visual.col;
@@ -257,7 +257,7 @@ unsafe fn suggest(count: i32) {
             // Get the list of suggestions. Limit to 'lines' - 2 or the number in
             // 'spellsuggest', whatever is smaller.
             let mut sug = mem::zeroed::<SugInfo>();
-            let limit = sps_limit.min(*msg.rows - 2);
+            let limit = sps_limit.min(*msg.rows() - 2);
             suggest_drive::find_suggest(
                 line.add((*cursor()).col as usize),
                 badlen,

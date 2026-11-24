@@ -22,7 +22,7 @@ unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut
         } else {
             filename.cast_const()
         };
-        snprintf((*m).error_buffer, (*m).io_capacity, fmt, arg);
+        snprintf((*m).error_buffer(), (*m).io_capacity(), fmt, arg);
         crate::message::reovim_semsg(m);
     }
 }
@@ -33,10 +33,10 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
         }
         #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
         {
-            let fmt = ((*(*m).prompt_input).translate)(c"Before byte %ld".as_ptr().cast());
+            let fmt = ((*(*m).prompt_input()).translate)(c"Before byte %ld".as_ptr().cast());
             snprintf(
-                (*m).error_buffer,
-                (*m).io_capacity,
+                (*m).error_buffer(),
+                (*m).io_capacity(),
                 fmt,
                 offset as core::ffi::c_long,
             );
@@ -46,8 +46,8 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
             let fmt =
                 (crate::input::prompt::prompt_hf::translate)(c"Before byte %lld".as_ptr().cast());
             snprintf(
-                (*m).error_buffer,
-                (*m).io_capacity,
+                (*m).error_buffer(),
+                (*m).io_capacity(),
                 fmt,
                 offset as core::ffi::c_longlong,
             );
@@ -65,7 +65,7 @@ unsafe fn searching(m: *const crate::message::Host, filename: *mut u8) {
         } else {
             filename.cast_const()
         };
-        snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+        snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
         crate::message::reovim_smsg(0, m);
         crate::message::reovim_verbose_leave(m);
     }

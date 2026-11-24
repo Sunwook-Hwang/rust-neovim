@@ -80,7 +80,7 @@ pub(crate) unsafe fn autocommands() {
 pub(crate) unsafe fn update_screen() -> i32 {
     unsafe {
         let m = crate::input::input_hf::messages();
-        crate::screen::reovim_update_screen((*m).screen)
+        crate::screen::reovim_update_screen((*m).screen())
     }
 }
 #[inline]
@@ -110,7 +110,7 @@ pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
             end_value(),
         ];
         format(
-            (*m).io_buffer,
+            (*m).io_buffer(),
             crate::input::IO_CAPACITY,
             fmt,
             args.as_mut_ptr(),
@@ -169,7 +169,7 @@ pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
     unsafe {
         let m = crate::input::input_hf::messages();
         let mut line = 0;
-        crate::value::window::reovim_buflist_name_nr(0, name, &mut line, (*(*m).screen).windows)
+        crate::value::window::reovim_buflist_name_nr(0, name, &mut line, (*(*m).screen()).windows())
             != 0
     }
 }
@@ -554,7 +554,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
             if name
                 == value::mbyte::reovim_mb_tolower(
                     *(&raw const crate::startup::globals_retired::redir_reg).cast::<i32>(),
-                    (*super::reg_hf::options()).mbyte,
+                    (*super::reg_hf::options()).mbyte(),
                 )
                 || (*(&raw const crate::startup::globals_retired::redir_reg).cast::<i32>() == 34
                     && reg == *super::reg_hf::previous())

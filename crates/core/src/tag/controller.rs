@@ -73,20 +73,20 @@ unsafe fn formatted(m: *const crate::message::Host, code: i32, name: *const u8) 
                 c"E429: File \"%s\" does not exist".as_ptr().cast()
             };
             let fmt = (crate::input::prompt::prompt_hf::translate)(raw);
-            snprintf((*m).error_buffer, (*m).io_capacity, fmt, arg);
+            snprintf((*m).error_buffer(), (*m).io_capacity(), fmt, arg);
             crate::message::reovim_semsg(m);
         } else {
             let fmt = (crate::input::prompt::prompt_hf::translate)(
                 c"File \"%s\" does not exist".as_ptr().cast(),
             );
-            snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+            snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
             crate::message::reovim_smsg(0, m);
         }
     }
 }
 unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
     unsafe {
-        let cap = super::retired::reovim_message_core_host.io_capacity;
+        let cap = super::retired::reovim_message_core_host.io_capacity();
         let io = super::retired::iobuff_ptr();
         let fmt = super::display::translate(c"tag %d of %d%s".as_ptr().cast());
         let suffix = if more {
@@ -106,7 +106,7 @@ unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
 }
 unsafe fn swap_message(name: *const u8) -> usize {
     unsafe {
-        let cap = super::retired::reovim_message_core_host.io_capacity;
+        let cap = super::retired::reovim_message_core_host.io_capacity();
         let io = super::retired::iobuff_ptr();
         if cap == 0 {
             return 0;
@@ -148,7 +148,7 @@ pub(crate) unsafe fn reovim_tag_control(
         let w = super::retired::window_host();
         let wp = super::retired::window_host() as *const _;
         let message = &raw const super::retired::reovim_message_core_host;
-        let options = (*message).options;
+        let options = (*message).options();
         let _values = &super::retired::reovim_value_host;
         let marks = &raw const super::retired::reovim_mark_host;
         let cache = &raw mut CACHE;
@@ -186,7 +186,7 @@ pub(crate) unsafe fn reovim_tag_control(
             use_function = false;
         }
         let previous_count = (*cache).count;
-        if super::retired::nofile_fname != (*options).empty {
+        if super::retired::nofile_fname != (*options).empty() {
             crate::allocation::xfree(super::retired::nofile_fname.cast());
         }
         super::retired::nofile_fname = ptr::null_mut();
@@ -518,9 +518,9 @@ pub(crate) unsafe fn reovim_tag_control(
                             0,
                             false,
                             ptr::null_mut(),
-                            (*message).prompt_input,
+                            (*message).prompt_input(),
                         );
-                        if n <= 0 || n > (*cache).count || *(*message).interrupt {
+                        if n <= 0 || n > (*cache).count || *(*message).interrupt() {
                             if use_stack {
                                 ptr::copy_nonoverlapping(
                                     saved,
@@ -580,11 +580,11 @@ pub(crate) unsafe fn reovim_tag_control(
                                 if ic { WARNING_HIGHLIGHT } else { 0 },
                                 message,
                             );
-                            *(*message).scroll = 1;
+                            *(*message).scroll() = 1;
                         } else {
                             crate::message::reovim_give_warning(io, ic, true, message);
                         }
-                        if ic && *(*message).scrolled == 0 && *(*message).silent == 0 {
+                        if ic && *(*message).scrolled() == 0 && *(*message).silent() == 0 {
                             crate::message::reovim_msg_delay(1007, true, message);
                         }
                     }

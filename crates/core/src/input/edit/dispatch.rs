@@ -81,7 +81,7 @@ pub(crate) unsafe fn flush() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let m = super::messages(e);
-        crate::ui::reovim_ui_flush((*m).ui)
+        crate::ui::reovim_ui_flush((*m).ui())
     }
 }
 

@@ -176,16 +176,16 @@ unsafe fn defaults() -> Config {
 unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
     unsafe {
         let g = &*(&raw const reovim_grid_host).cast::<GridHost>();
-        let o = &*g.options;
+        let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             s,
             len,
             bounded,
             &widths,
-            o.unicode_property,
+            o.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *g.arabic != 0 && *g.bidi == 0,
+            *g.arabic() != 0 && *g.bidi() == 0,
         ) as i32
     }
 }
@@ -502,8 +502,9 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                     }
                     c.border_hl_ids = [0; 8];
                     if name == b"shadow" {
-                        let groups = (*(*(&raw const reovim_grid_host).cast::<GridHost>()).options)
-                            .highlight_groups;
+                        let groups = (*(*(&raw const reovim_grid_host).cast::<GridHost>())
+                            .options())
+                        .highlight_groups();
                         let blend = crate::highlight_group::reovim_syn_check_group(
                             c"FloatShadow".as_ptr().cast(),
                             11,
@@ -565,7 +566,7 @@ unsafe fn parse_winborder(c: *mut Config, value: *mut u8, e: *mut Error) -> bool
                     part.as_mut_ptr(),
                     part.len(),
                     c",".as_ptr().cast_mut().cast(),
-                    (*(&raw const reovim_grid_host).cast::<GridHost>()).options,
+                    (*(&raw const reovim_grid_host).cast::<GridHost>()).options(),
                 );
                 if n == 0 || part[0] == 0 {
                     helpers::reovim_api_api_free_array(helpers, chars);
@@ -734,7 +735,7 @@ unsafe fn parse_config_inner(
             if c.external
                 && !crate::ui::reovim_ui_has(
                     6,
-                    (*(&raw const reovim_grid_host).cast::<GridHost>()).ui,
+                    (*(&raw const reovim_grid_host).cast::<GridHost>()).ui(),
                 )
             {
                 fail(e, 1, b"UI doesn't support external windows");
@@ -843,7 +844,7 @@ unsafe fn parse_config_inner(
             }
         } else {
             let border =
-                *(*(*(&raw const reovim_grid_host).cast::<GridHost>()).options).window_border;
+                *(*(*(&raw const reovim_grid_host).cast::<GridHost>()).options()).window_border();
             if *border != 0
                 && (wp.is_null() || !read::<bool>(wp, crate::value::window::WIN_FLOATING))
                 && !parse_winborder(c, border, e)

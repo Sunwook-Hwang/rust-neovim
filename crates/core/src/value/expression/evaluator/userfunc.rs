@@ -166,12 +166,12 @@ unsafe fn end_warning(_h: &UserFunctionHost, arg: *const u8) {
             },
         ];
         crate::format::output::reovim_vsnprintf_typval(
-            (*mh).io_buffer,
-            (*mh).io_capacity,
+            (*mh).io_buffer(),
+            (*mh).io_capacity(),
             format,
             ptr::null_mut(),
             values.as_mut_ptr(),
-            (*mh).formatter,
+            (*mh).formatter(),
         );
         crate::message::reovim_swmsg(true, mh);
     }

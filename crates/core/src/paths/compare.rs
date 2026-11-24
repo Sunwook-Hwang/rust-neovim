@@ -40,7 +40,7 @@ pub(super) unsafe extern "C" fn reovim_path_compare(
     flags: u32,
 ) -> i32 {
     unsafe {
-        let mb = &*(*crate::host_tables::option()).mbyte;
+        let mb = &*(*crate::host_tables::option()).mbyte();
         let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
         let cluster =
             |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;
@@ -212,7 +212,7 @@ pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
                 strncmp(a.cast(), b.cast(), len)
             };
         }
-        let mb = &*(*crate::host_tables::option()).mbyte;
+        let mb = &*(*crate::host_tables::option()).mbyte();
         let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
         let cluster =
             |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;

@@ -26,7 +26,7 @@ use crate::{
     api::incoming::{reovim_api_direct_arena_dict, reovim_api_indirect_reovim_highlight_id_error},
     autocmd::apply_autocmds,
     decoration::{ApiDict, ApiError, ApiString},
-    decoration_provider::{REOVIM_DECOR_PROVIDER_HOST, reovim_message_core_host},
+    decoration_provider::REOVIM_DECOR_PROVIDER_HOST,
     garray::{ArrayHost, GArray},
     highlight::HlAttrs,
     maps::{Map, MapHash, Set},
@@ -47,7 +47,6 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 
 use crate::ffi::libc_ext::{atoi, strtol};
 use crate::foundations::garray_retired::reovim_array_host;
-use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
 #[allow(clashing_extern_declarations)]
@@ -3227,7 +3226,7 @@ pub static mut color_name_table: [ColorName; 708] = [
 
 // File-scope statics previously owned by `highlight_group.c`.
 
-static mut highlight_ga: GArray = GArray {
+pub(super) static mut highlight_ga: GArray = GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
@@ -3817,26 +3816,9 @@ unsafe extern "C" fn reovim_highlight_group_event(name: ApiString, attribute: i3
 }
 
 // SAFETY: both host tables are immutable and their pointers name process-lifetime objects.
-unsafe impl Sync for GroupHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_highlight_group_host: GroupHost = GroupHost {
-    groups: &raw mut highlight_ga,
-    normal_fg: (&raw mut globals_retired::normal_fg).cast_const().cast(),
-    normal_bg: (&raw mut globals_retired::normal_bg).cast_const().cast(),
-    colors: (&raw mut color_name_table).cast::<ColorName>().cast_const(),
-    include_none: (&raw const globals_retired::include_none).cast(),
-    include_default: (&raw const globals_retired::include_default).cast(),
-    include_link: (&raw const globals_retired::include_link).cast(),
-    normal_sp: (&raw mut globals_retired::normal_sp).cast(),
-    normal_cterm_bg: (&raw mut globals_retired::cterm_normal_bg_color).cast(),
-    need_changed: (&raw mut globals_retired::need_highlight_changed).cast(),
-    background: (&raw const globals_retired::p_bg).cast(),
-    user_attributes: (&raw mut globals_retired::highlight_user).cast(),
-    inactive_attributes: (&raw mut globals_retired::highlight_stlnc).cast(),
-    core: &raw const reovim_highlight_core_host,
-    messages: &raw const reovim_message_core_host,
-};
+pub static reovim_highlight_group_host: GroupHost = GroupHost(0);
 
 impl GroupHost {
     #[inline(always)]

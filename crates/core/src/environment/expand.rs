@@ -18,7 +18,7 @@ unsafe fn vim_is_id_c(c: i32) -> bool {
     unsafe {
         reovim_text_chartab(
             c,
-            (*reovim_message_core_host.text).chartab(),
+            (*reovim_message_core_host.text()).chartab(),
             CT_ID_CHAR,
             false,
         )
@@ -30,7 +30,7 @@ unsafe fn vim_is_file_c(c: i32) -> bool {
     unsafe {
         reovim_text_chartab(
             c,
-            (*reovim_message_core_host.text).chartab(),
+            (*reovim_message_core_host.text()).chartab(),
             CT_FNAME_CHAR,
             true,
         )
@@ -180,7 +180,7 @@ pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
             if src.starts_with(b"`=") {
                 let mut end = src.as_ptr().add(2).cast_mut();
                 reovim_skip_expr(
-                    reovim_message_core_host.evaluator,
+                    reovim_message_core_host.evaluator(),
                     &mut end,
                     ptr::null_mut(),
                 );

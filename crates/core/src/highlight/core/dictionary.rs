@@ -112,9 +112,9 @@ pub unsafe fn object_to_color(
                 }
                 let color = if rgb {
                     let mut dummy = 0;
-                    highlight_group::reovim_name_to_color(text.data, &mut dummy, h.groups)
+                    highlight_group::reovim_name_to_color(text.data, &mut dummy, h.groups())
                 } else {
-                    highlight_group::reovim_name_to_ctermcolor(text.data, h.groups)
+                    highlight_group::reovim_name_to_ctermcolor(text.data, h.groups())
                 };
                 if color < 0 {
                     crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(

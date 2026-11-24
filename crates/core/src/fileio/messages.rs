@@ -34,32 +34,32 @@ pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name:
 pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8) {
     unsafe {
         let h = &reovim_message_core_host;
-        let prev = *h.column;
-        if *h.silent != 0 {
+        let prev = *h.column();
+        if *h.silent() != 0 {
             return;
         }
-        quoted(h.io_buffer, h.io_capacity - 100, buf, name);
-        reovim_text_strlcat(h.io_buffer, text, h.io_capacity);
-        let scroll = *h.scroll;
-        if reovim_shortmess(b'O'.into(), h.options)
+        quoted(h.io_buffer(), h.io_capacity() - 100, buf, name);
+        reovim_text_strlcat(h.io_buffer(), text, h.io_capacity());
+        let scroll = *h.scroll();
+        if reovim_shortmess(b'O'.into(), h.options())
             && msg_listdo_overwrite() == 0
-            && !*h.exiting
-            && *h.verbose_level == 0
+            && !*h.exiting()
+            && *h.verbose_level() == 0
         {
-            *h.scroll = 0;
+            *h.scroll() = 0;
         }
-        if *h.scroll == 0 {
+        if *h.scroll() == 0 {
             reovim_msg_check_for_delay(false, h);
         }
         reovim_msg_start(h);
-        if prev != 0 && *h.column == 0 {
+        if prev != 0 && *h.column() == 0 {
             reovim_msg_putchar(i32::from(b'\r'), h);
         }
-        *h.scroll = scroll;
-        *h.scrolled_ignore = true;
+        *h.scroll() = scroll;
+        *h.scrolled_ignore() = true;
         if *text == 0 {
             reovim_msg_progress(
-                h.io_buffer,
+                h.io_buffer(),
                 c"bufwrite".as_ptr().cast(),
                 c"running".as_ptr().cast(),
                 0,
@@ -68,11 +68,11 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
                 h,
             );
         } else {
-            let msg = reovim_msg_may_trunc(false, h.io_buffer, h);
+            let msg = reovim_msg_may_trunc(false, h.io_buffer(), h);
             reovim_msg_outtrans(msg, 0, false, h);
         }
         reovim_msg_clr_eos(h);
-        *h.scrolled_ignore = false;
+        *h.scrolled_ignore() = false;
     }
 }
 
@@ -84,7 +84,7 @@ pub(super) unsafe fn format(eol: i32) -> bool {
         }
         let h = &reovim_message_core_host;
         let word = file_message_translation(eol, 0);
-        reovim_text_strlcat(h.io_buffer, word, h.io_capacity);
+        reovim_text_strlcat(h.io_buffer(), word, h.io_capacity());
         true
     }
 }
@@ -93,10 +93,10 @@ pub(super) unsafe fn count(insert: i32, lines: i32, bytes: i64) {
     unsafe {
         let h = &reovim_message_core_host;
         let sep = if insert != 0 { c" " } else { c"" }.as_ptr();
-        let n = length(h.io_buffer);
-        let tail = h.io_buffer.add(n);
-        let cap = h.io_capacity - n;
-        if reovim_shortmess(b'l'.into(), h.options) {
+        let n = length(h.io_buffer());
+        let tail = h.io_buffer().add(n);
+        let cap = h.io_capacity() - n;
+        if reovim_shortmess(b'l'.into(), h.options()) {
             snprintf(
                 tail,
                 cap,

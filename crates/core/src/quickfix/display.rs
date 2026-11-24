@@ -17,7 +17,7 @@ unsafe fn messages() -> *const message::Host {
 }
 unsafe fn append(a: *mut GArray, c: u8) {
     unsafe {
-        garray::grow((*messages()).arrays, a, 1);
+        garray::grow((*messages()).arrays(), a, 1);
         *(*a).data.add((*a).len as usize) = c;
         (*a).len += 1;
     }
@@ -83,7 +83,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         if filtered {
             return;
         }
-        if *(*m).column > 0 {
+        if *(*m).column() > 0 {
             message::reovim_msg_putchar(i32::from(b'\n'), m);
         }
         message::reovim_msg_outtrans(
@@ -104,7 +104,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             render::reovim_qf_render_range(a, e);
         }
         let types = render::reovim_qf_render_types(i32::from((*e).kind), (*e).number);
-        garray::concat((*m).arrays, a, types, garray::string_len(types));
+        garray::concat((*m).arrays(), a, types, garray::string_len(types));
         append(a, 0);
         if *(*a).data != 0 {
             message::reovim_msg_puts_hl((*a).data, retired::qfLine_hl_id, false, m);
@@ -149,7 +149,7 @@ unsafe fn list(e: *mut Exarg) {
             &mut arg,
             &mut first,
             &mut last,
-            (*messages()).options,
+            (*messages()).options(),
         ) == 0
             || *arg != 0
         {
@@ -218,7 +218,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         let w = retired::window_host();
         let m = messages();
         let a = render::reovim_qf_render_get();
-        if *(*m).scrolled == 0 {
+        if *(*m).scrolled() == 0 {
             crate::cursor::viewport::scroll::update_topline(*w.current_win);
             if *retired::must_redraw_ptr() != 0 {
                 crate::screen::update_screen();
@@ -241,22 +241,22 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
             types,
         )
         .max(0) as usize;
-        garray::concat((*m).arrays, a, io, length.min(retired::IOSIZE - 1));
+        garray::concat((*m).arrays(), a, io, length.min(retired::IOSIZE - 1));
         render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
         append(a, 0);
-        let scroll = *(*m).scroll;
+        let scroll = *(*m).scroll();
         if *w.current_buf == old
             && (*field::<crate::value::mbyte::Position>(*w.current_win, w.win_cursor)).line == line
         {
-            *(*m).scroll = 1;
-        } else if (*(*m).scrolled == 0 || (*(*m).command_height == 0 && *(*m).scrolled == 1))
-            && crate::options::reovim_shortmess(i32::from(b'O'), (*m).options)
+            *(*m).scroll() = 1;
+        } else if (*(*m).scrolled() == 0 || (*(*m).command_height() == 0 && *(*m).scrolled() == 1))
+            && crate::options::reovim_shortmess(i32::from(b'O'), (*m).options())
         {
-            *(*m).scroll = 0;
+            *(*m).scroll() = 0;
         }
         message::reovim_msg_ext_set_kind(c"quickfix".as_ptr().cast(), m);
         message::reovim_msg_keep((*a).data, 0, true, false, m);
-        *(*m).scroll = scroll;
+        *(*m).scroll() = scroll;
         render::reovim_qf_render_clear();
     }
 }

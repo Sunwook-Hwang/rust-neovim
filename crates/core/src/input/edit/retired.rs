@@ -122,10 +122,10 @@ pub(super) unsafe fn arrow_used() -> *mut bool {
     crate::input::buffer::buffer_hf::arrow_used().cast_mut()
 }
 pub(super) unsafe fn no_abbr() -> *const bool {
-    unsafe { (*host_tables::option()).cmdline_no_abbreviation }
+    unsafe { (*host_tables::option()).cmdline_no_abbreviation() }
 }
 pub(super) unsafe fn km_startsel() -> *const bool {
-    unsafe { (*host_tables::option()).keymodel_start }
+    unsafe { (*host_tables::option()).keymodel_start() }
 }
 pub(super) unsafe fn ins_at_eol() -> *mut bool {
     unsafe { (*host_tables::normal_mode()).ins_at_eol() }
@@ -155,7 +155,7 @@ pub(super) unsafe fn quit_host() -> *const crate::command::lifecycle::LifecycleH
     crate::command::ex_docmd_retired::reovim_normal_command_host.lifecycle
 }
 pub(super) unsafe fn p_ari() -> *const i32 {
-    unsafe { (*host_tables::option()).cmdline_allow_reverse }
+    unsafe { (*host_tables::option()).cmdline_allow_reverse() }
 }
 pub(super) unsafe fn cmdwin_type() -> *const i32 {
     unsafe { (*host_tables::window()).cmdwin_type }

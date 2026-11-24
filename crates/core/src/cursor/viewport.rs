@@ -111,7 +111,7 @@ pub(crate) unsafe fn col_off2(_h: &Host, w: *mut c_void) -> i32 {
         let status = load::<*mut u8>(w, W_P_STC);
         if (load::<i32>(w, W_P_NU) != 0 || load::<i32>(w, W_P_RNU) != 0 || *status != 0)
             && !crate::text_unicode::reovim_text_strchr(
-                *(*screen_host()).compatibility,
+                *(*screen_host()).compatibility(),
                 i32::from(b'n'),
             )
             .is_null()
@@ -144,7 +144,7 @@ pub(crate) unsafe fn col_offsets(h: &Host, w: *mut c_void) -> (i32, i32) {
             + load::<i32>(w, W_SCWIDTH) * 2;
         let continuation = if number != 0
             && !crate::text_unicode::reovim_text_strchr(
-                *(*screen_host()).compatibility,
+                *(*screen_host()).compatibility(),
                 i32::from(b'n'),
             )
             .is_null()
@@ -502,8 +502,8 @@ unsafe fn cache(_h: &Host, w: *mut c_void, index: i32) -> *mut screen::WindowLin
 unsafe fn cursor_rows(h: &Host, w: *mut c_void) {
     unsafe {
         let invalid = !screen::reovim_redrawing(
-            (*screen_host()).lazyredraw,
-            (*screen_host()).do_redraw,
+            (*screen_host()).lazyredraw(),
+            (*screen_host()).do_redraw(),
             screen_host(),
         ) || load::<i32>(w, W_LINES_VALID) == 0
             || (*cache(h, w, 0)).line > load::<i32>(w, crate::value::window::WIN_TOPLINE);

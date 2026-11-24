@@ -5015,7 +5015,7 @@ impl EvaluatorHost {
                 a2,
                 ptr::null_mut(),
                 a3,
-                (*lifecycle::message_host()).formatter,
+                (*lifecycle::message_host()).formatter(),
             )
         }
     }
@@ -5224,7 +5224,7 @@ impl EvaluatorHost {
                 a2,
                 ptr::null_mut(),
                 values.as_mut_ptr(),
-                (*lifecycle::message_host()).formatter,
+                (*lifecycle::message_host()).formatter(),
             );
         }
     }

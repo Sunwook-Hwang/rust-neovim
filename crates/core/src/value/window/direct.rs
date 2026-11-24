@@ -45,7 +45,7 @@ unsafe fn ui_host() -> *const crate::ui::UiHost {
 
 #[inline]
 unsafe fn screen_host() -> *const crate::screen::ScreenHost {
-    unsafe { (*opt_host()).screen }
+    unsafe { (*opt_host()).screen() }
 }
 
 #[inline]
@@ -917,7 +917,7 @@ impl WindowHost {
         unsafe {
             crate::input::prompt::reovim_ask_yesno(
                 c"Do you really want to write to it".as_ptr().cast(),
-                (*msg_host()).prompt_input,
+                (*msg_host()).prompt_input(),
             )
         }
     }
@@ -1047,13 +1047,17 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn remove_grid(&self, grid: *mut c_void) {
         unsafe {
-            crate::compositor::reovim_ui_comp_remove_grid(grid.cast(), (*msg_host()).compositor)
+            crate::compositor::reovim_ui_comp_remove_grid(grid.cast(), (*msg_host()).compositor())
         }
     }
     #[inline]
     pub(crate) unsafe fn adjust_layers(&self, index: usize, raise: bool) {
         unsafe {
-            crate::compositor::reovim_ui_comp_layers_adjust(index, raise, (*msg_host()).compositor)
+            crate::compositor::reovim_ui_comp_layers_adjust(
+                index,
+                raise,
+                (*msg_host()).compositor(),
+            )
         }
     }
     #[inline]
@@ -1075,7 +1079,7 @@ impl WindowHost {
                 width,
                 valid,
                 false,
-                (*msg_host()).compositor,
+                (*msg_host()).compositor(),
             );
         }
     }
@@ -1627,13 +1631,13 @@ impl WindowHost {
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
     #[inline]
     pub(crate) unsafe fn reset_syntax(&self, w: *mut c_void) {
-        unsafe { crate::syntax::reovim_reset_synblock(w, (*opt_host()).completion_syntax) }
+        unsafe { crate::syntax::reovim_reset_synblock(w, (*opt_host()).completion_syntax()) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_syntax(&self, buffer: *mut c_void) {
         unsafe {
             let syn = field::<crate::syntax::SynBlock>(buffer, super::BUF_SYNTAX);
-            crate::syntax::reovim_syntax_clear(syn, (*opt_host()).completion_syntax)
+            crate::syntax::reovim_syntax_clear(syn, (*opt_host()).completion_syntax())
         }
     }
     #[inline]
@@ -1670,7 +1674,7 @@ impl WindowHost {
             crate::statusline::reovim_stl_clear_click_defs(
                 p.cast(),
                 n,
-                (*opt_host()).completion_status,
+                (*opt_host()).completion_status(),
             )
         }
     }
@@ -1702,7 +1706,7 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                (*opt_host()).completion_status,
+                (*opt_host()).completion_status(),
             );
         }
     }
@@ -2172,7 +2176,7 @@ impl WindowHost {
     pub(crate) unsafe fn free_callback(&self, cb: *mut c_void) {
         unsafe {
             crate::value::expression::reovim_callback_free(
-                (*opt_host()).completion_expression,
+                (*opt_host()).completion_expression(),
                 cb.cast(),
             );
         }
@@ -2309,7 +2313,7 @@ impl WindowHost {
     pub(crate) unsafe fn title_redrawing(&self) -> bool {
         unsafe {
             let scr = screen_host();
-            crate::screen::reovim_redrawing((*scr).lazyredraw, (*scr).do_redraw, scr)
+            crate::screen::reovim_redrawing((*scr).lazyredraw(), (*scr).do_redraw(), scr)
         }
     }
     #[inline]
@@ -2452,12 +2456,12 @@ impl WindowHost {
         unsafe {
             let m = msg_host();
             let rows = *self.rows;
-            *(*m).message_row = rows - 1;
-            *(*m).column = *(*m).ruler_column;
+            *(*m).message_row() = rows - 1;
+            *(*m).column() = *(*m).ruler_column();
             crate::message::reovim_msg_clr_eos_force(m);
             crate::screen::reovim_comp_col(screen_host());
-            *(*m).message_row = rows - 1;
-            *(*m).column = 0;
+            *(*m).message_row() = rows - 1;
+            *(*m).column() = 0;
         }
     }
     #[inline]
@@ -2578,7 +2582,7 @@ impl WindowHost {
         unsafe {
             let m = msg_host();
             crate::message::emsg(c"W14: Warning: List of file names overflow".as_ptr().cast());
-            if *(*m).error_silent == 0 && !*(*m).assert_fails {
+            if *(*m).error_silent() == 0 && !*(*m).assert_fails() {
                 crate::message::reovim_msg_delay(3001, true, m);
             }
         }

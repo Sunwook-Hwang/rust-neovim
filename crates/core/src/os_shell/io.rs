@@ -157,12 +157,12 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
                 },
             ];
             reovim_vsnprintf_typval(
-                msg.io_buffer,
-                msg.io_capacity,
+                msg.io_buffer(),
+                msg.io_capacity(),
                 error,
                 ptr::null_mut(),
                 args.as_mut_ptr(),
-                msg.formatter,
+                msg.formatter(),
             );
             reovim_msg_schedule_semsg(msg);
         }

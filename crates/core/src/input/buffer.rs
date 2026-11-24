@@ -202,7 +202,7 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             crate::value::expression::evaluator::gc::reovim_gc_collect(
-                (*(*m).evaluator).gc(),
+                (*(*m).evaluator()).gc(),
                 testing,
             )
         }
@@ -276,7 +276,7 @@ impl BufferHost {
     pub(crate) unsafe fn set_cursor(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_setcursor((*m).screen)
+            crate::screen::reovim_setcursor((*m).screen())
         }
     }
     #[inline]
@@ -295,7 +295,7 @@ impl BufferHost {
                     1,
                     ptr::null_mut(),
                     error,
-                    (*(*m).ui).lua_runtime,
+                    (*(*m).ui()).lua_runtime(),
                 );
             }
         }
@@ -308,7 +308,7 @@ impl BufferHost {
     pub(crate) unsafe fn clear_error(&self, error: *mut crate::decoration::ApiError) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::decoration::clear_api_error(error, (*m).allocation)
+            crate::decoration::clear_api_error(error, (*m).allocation())
         }
     }
     #[inline]
@@ -334,7 +334,7 @@ impl BufferHost {
     pub(crate) unsafe fn flush_ui(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_flush((*m).ui)
+            crate::ui::reovim_ui_flush((*m).ui())
         }
     }
     #[inline]
@@ -344,7 +344,7 @@ impl BufferHost {
             crate::lua::converter::executor::reovim_lua_execute_on_key(
                 key,
                 typed,
-                (*(*m).ui).lua_runtime,
+                (*(*m).ui()).lua_runtime(),
             )
         }
     }
@@ -357,7 +357,7 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             crate::value::control::reovim_value_check_optional_dict(
-                (*m).value_control,
+                (*m).value_control(),
                 value,
                 number,
             )
@@ -368,9 +368,9 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             if busy {
-                crate::ui::reovim_ui_busy_start((*m).ui);
+                crate::ui::reovim_ui_busy_start((*m).ui());
             } else {
-                crate::ui::reovim_ui_busy_stop((*m).ui);
+                crate::ui::reovim_ui_busy_stop((*m).ui());
             }
         }
     }
@@ -378,7 +378,7 @@ impl BufferHost {
     pub(crate) unsafe fn cursor(&self, row: i32, column: i32) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_cursor_goto(row, column, (*m).ui)
+            crate::ui::reovim_ui_cursor_goto(row, column, (*m).ui())
         }
     }
     #[inline]
@@ -388,7 +388,7 @@ impl BufferHost {
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 index,
                 value,
-                (*m).vars,
+                (*m).vars(),
             )
         }
     }
@@ -418,12 +418,12 @@ unsafe fn format_error(
     unsafe {
         let fmt = (crate::input::prompt::prompt_hf::translate)(fmt);
         crate::format::output::reovim_vsnprintf_typval(
-            (*m).error_buffer,
+            (*m).error_buffer(),
             crate::input::IO_CAPACITY,
             fmt,
             ptr::null_mut(),
             args,
-            (*m).formatter,
+            (*m).formatter(),
         );
         crate::message::reovim_semsg(m);
     }

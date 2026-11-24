@@ -59,7 +59,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                 if crate::search::patterns::reovim_current_search(
                     (*cap).count_one,
                     key == i32::from(b'n'),
-                    (*m.options).completion_search,
+                    (*m.options()).completion_search(),
                 ) == 0
                 {
                     clearopbeep(h, oa.cast());
@@ -142,14 +142,14 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             Some(b's') => crate::command::lifecycle::reovim_cmd_sleep(
                 i64::from((*cap).count_one.wrapping_mul(1000)),
                 false,
-                m.sleep_host,
+                m.sleep_host(),
             ),
             Some(b'a') => crate::value::normal_mode::retired::callbacks::ascii_info(),
             Some(b'8') => {
                 if (*cap).count == 8 {
-                    crate::value::mbyte::reovim_utf_find_illegal(m.mbyte);
+                    crate::value::mbyte::reovim_utf_find_illegal(m.mbyte());
                 } else {
-                    crate::value::mbyte::reovim_show_utf8(m.mbyte);
+                    crate::value::mbyte::reovim_show_utf8(m.mbyte());
                 }
             }
             Some(b'<') => crate::message::reovim_show_sb_text(m),
@@ -329,7 +329,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                         crate::host_tables::scroll(),
                     ),
                 }
-                crate::screen::reovim_redraw_later(win(), 10, m.screen);
+                crate::screen::reovim_redraw_later(win(), 10, m.screen());
                 crate::value::window::reovim_set_fraction(win(), w);
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
@@ -380,7 +380,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     };
                     if load::<i32>(win(), crate::value::window::WIN_LEFTCOL) != col {
                         *field(win(), crate::value::window::WIN_LEFTCOL) = col;
-                        crate::screen::reovim_redraw_later(win(), 40, m.screen);
+                        crate::screen::reovim_redraw_later(win(), 40, m.screen());
                     }
                 }
             }

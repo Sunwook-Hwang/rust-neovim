@@ -93,13 +93,11 @@ pub(crate) mod msg {
 }
 
 pub(super) use crate::autocmd::retired::do_autocmd_uienter;
-use crate::cursor::shape_retired::reovim_cursor_shape_host;
 use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
 use crate::foundations::map_retired::u32_key::v_ptr::{
     map_del as map_del_uint32_t_ptr_t, map_put_ref as map_put_ref_uint32_t_ptr_t,
     map_ref as map_ref_uint32_t_ptr_t,
 };
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::startup::globals_retired::resize_events;
 
 // `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
@@ -124,9 +122,9 @@ use crate::api::ui::{
 };
 
 // File-scope state of retired `ui.c`.
-static mut uis: [*mut RemoteUi; MAX_UI_COUNT] = [ptr::null_mut(); MAX_UI_COUNT];
-static mut ui_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
-static mut ui_count: usize = 0;
+pub(super) static mut uis: [*mut RemoteUi; MAX_UI_COUNT] = [ptr::null_mut(); MAX_UI_COUNT];
+pub(super) static mut ui_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
+pub(super) static mut ui_count: usize = 0;
 pub(crate) static mut ui_mode_idx: i32 = SHAPE_IDX_N;
 pub(crate) static mut cursor_row: i32 = 0;
 pub(crate) static mut cursor_col: i32 = 0;
@@ -282,17 +280,9 @@ pub(super) unsafe fn reovim_ui_enqueue_refresh(
 }
 
 // SAFETY: the table is immutable; its pointers name process-lifetime objects and callbacks.
-unsafe impl Sync for UiHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_ui_host: UiHost = UiHost {
-    shape: &raw const reovim_cursor_shape_host,
-    clients: (&raw mut uis).cast(),
-    count: &raw mut ui_count,
-    extensions: (&raw mut ui_ext).cast(),
-    lua_runtime: &raw const reovim_lua_runtime_host,
-    messages: &raw const reovim_message_core_host,
-};
+pub static reovim_ui_host: UiHost = UiHost(0);
 
 // 36 public C entry points retired from `ui.c`.
 pub unsafe extern "C" fn ui_rgb_attached() -> bool {

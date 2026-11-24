@@ -108,21 +108,21 @@ pub(crate) unsafe fn indent_on() -> bool {
 pub(crate) unsafe fn show_mode() -> i32 {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_showmode((*m).screen)
+        crate::screen::reovim_showmode((*m).screen())
     }
 }
 #[inline]
 pub(crate) unsafe fn status_buffer() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_status_redraw_curbuf((*m).screen)
+        crate::screen::reovim_status_redraw_curbuf((*m).screen())
     }
 }
 #[inline]
 pub(crate) unsafe fn backspace_allowed(kind: i32) -> bool {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::options::reovim_can_bs(kind, (*m).options)
+        crate::options::reovim_can_bs(kind, (*m).options())
     }
 }
 #[inline]
@@ -130,7 +130,7 @@ pub(crate) unsafe fn set_variable(index: i32, value: *const u8, length: isize) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
         crate::value::expression::evaluator::reovim_set_vim_var_string(
-            (*m).evaluator,
+            (*m).evaluator(),
             index,
             value,
             length,
@@ -141,14 +141,14 @@ pub(crate) unsafe fn set_variable(index: i32, value: *const u8, length: isize) {
 pub(crate) unsafe fn cursor_shape() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::ui::reovim_ui_cursor_shape((*m).ui)
+        crate::ui::reovim_ui_cursor_shape((*m).ui())
     }
 }
 #[inline]
 pub(crate) unsafe fn set_cursor() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_setcursor((*m).screen)
+        crate::screen::reovim_setcursor((*m).screen())
     }
 }
 

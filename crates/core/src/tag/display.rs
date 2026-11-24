@@ -11,7 +11,7 @@ pub(super) unsafe fn translate(text: *const u8) -> *const u8 {
 }
 unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
     unsafe {
-        let cap = super::retired::reovim_message_core_host.io_capacity;
+        let cap = super::retired::reovim_message_core_host.io_capacity();
         let io = super::retired::iobuff_ptr();
         let arg = if name.is_null() {
             c"[NULL]".as_ptr().cast()
@@ -95,7 +95,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
 unsafe fn cells(p: *const u8) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_ptr2cells(
-            super::retired::reovim_message_core_host.text,
+            super::retired::reovim_message_core_host.text(),
             p,
         )
     }
@@ -118,11 +118,11 @@ pub(crate) unsafe fn reovim_tag_print_matches(
         let t = t.as_mut_ptr();
         super::parse_match(*matches, t);
         let mut taglen = ((*t).name_end.offset_from((*t).name).wrapping_add(2) as i32).max(18);
-        if taglen > (*m.columns).wrapping_sub(25) {
+        if taglen > (*m.columns()).wrapping_sub(25) {
             taglen = i32::MAX;
         }
-        if *m.column == 0 {
-            *m.did_out = false;
+        if *m.column() == 0 {
+            *m.did_out() = false;
         }
         crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), message);
         crate::message::reovim_msg_start(message);
@@ -141,7 +141,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             message,
         );
         let mut i = 0;
-        while i < count && !*m.interrupt {
+        while i < count && !*m.interrupt() {
             let record = *matches.add(i as usize);
             super::parse_match(record, t);
             let selected = !new_tag
@@ -177,10 +177,10 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                 crate::message::reovim_msg_outtrans(full, 5, false, message);
                 super::retired::reovim_regex_host.free(full.cast());
             }
-            if *m.column > 0 {
+            if *m.column() > 0 {
                 crate::message::reovim_msg_putchar(10, message);
             }
-            if *m.interrupt {
+            if *m.interrupt() {
                 break;
             }
             crate::message::reovim_msg_advance(15, message);
@@ -206,9 +206,9 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     }
                     let mut hl = 11;
                     while !matches!(*p, 0 | b'\r' | b'\n') {
-                        if (*m.column).wrapping_add(cells(p)) >= *m.columns {
+                        if (*m.column()).wrapping_add(cells(p)) >= *m.columns() {
                             crate::message::reovim_msg_putchar(10, message);
-                            if *m.interrupt {
+                            if *m.interrupt() {
                                 break;
                             }
                             crate::message::reovim_msg_advance(15, message);
@@ -229,9 +229,9 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                         }
                     }
                 }
-                if *m.column > 15 {
+                if *m.column() > 15 {
                     crate::message::reovim_msg_putchar(10, message);
-                    if *m.interrupt {
+                    if *m.interrupt() {
                         break;
                     }
                     crate::message::reovim_msg_advance(15, message);
@@ -254,10 +254,10 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             }
             while p != end {
                 let width = if *p == b'\t' { 1 } else { cells(p) };
-                if (*m.column).wrapping_add(width) > *m.columns {
+                if (*m.column()).wrapping_add(width) > *m.columns() {
                     crate::message::reovim_msg_putchar(10, message);
                 }
-                if *m.interrupt {
+                if *m.interrupt() {
                     break;
                 }
                 crate::message::reovim_msg_advance(15, message);
@@ -277,14 +277,14 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     break;
                 }
             }
-            if *m.column != 0 && (!*(*m.ui).extensions.add(4) || i < count - 1) {
+            if *m.column() != 0 && (!*(*m.ui()).extensions().add(4) || i < count - 1) {
                 crate::message::reovim_msg_putchar(10, message);
             }
             crate::input::os::reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());
             i += 1;
         }
-        if *m.interrupt {
-            *m.interrupt = false;
+        if *m.interrupt() {
+            *m.interrupt() = false;
         }
     }
 }

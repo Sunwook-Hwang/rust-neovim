@@ -60,7 +60,7 @@ impl ReadHost {
         unsafe { field(buffer, crate::autocmd::engine::BUFFER[3]) }
     }
     pub(crate) unsafe fn windows(&self) -> &WindowHost {
-        unsafe { &*(*(*self.messages()).options).windows }
+        unsafe { &*(*(*self.messages()).options()).windows() }
     }
     pub(super) unsafe extern "C-unwind" fn convert(
         &self,
@@ -76,7 +76,8 @@ impl ReadHost {
             } else {
                 close(*fd);
                 *fd = -1;
-                if reovim_vars_charconvert(enc, c"utf-8".as_ptr().cast(), name, temp, m.vars) == 0 {
+                if reovim_vars_charconvert(enc, c"utf-8".as_ptr().cast(), name, temp, m.vars()) == 0
+                {
                     Some(1)
                 } else {
                     *fd = reovim_os_open(temp, super::retired::O_RDONLY, 0);
@@ -87,7 +88,7 @@ impl ReadHost {
                 reovim_msg(super::retired::read_conversion_error(code), 0, m);
                 if !temp.is_null() {
                     reovim_os_remove(temp);
-                    reovim_xfree(temp.cast(), m.allocation);
+                    reovim_xfree(temp.cast(), m.allocation());
                     temp = ptr::null_mut();
                 }
             }
@@ -159,10 +160,10 @@ impl ReadHost {
                 let copy = reovim_xmemdupz(
                     reovim_ml_get_buf(from, n, self.lines()).cast(),
                     reovim_ml_get_length(from, n, self.lines()) as usize,
-                    (*self.messages()).allocation,
+                    (*self.messages()).allocation(),
                 );
                 ok = reovim_ml_append_current(n - 1, copy.cast(), 0, 0, self.lines());
-                reovim_xfree(copy.cast(), (*self.messages()).allocation);
+                reovim_xfree(copy.cast(), (*self.messages()).allocation());
                 if ok == 0 {
                     break;
                 }

@@ -322,7 +322,7 @@ unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c
     unsafe {
         let _h = viewport();
         let wh = &*crate::host_tables::window();
-        if *gridp == (*crate::screen::retired::reovim_screen_host.message_grid).handle {
+        if *gridp == (*crate::screen::retired::reovim_screen_host.message_grid()).handle {
             *rowp += *(&raw const crate::startup::globals_retired::msg_grid_pos).cast::<i32>();
             *gridp = 1;
         } else if *gridp > 1 {
@@ -359,7 +359,7 @@ unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c
             let grid = crate::compositor::reovim_ui_comp_mouse_focus(
                 *rowp,
                 *colp,
-                (*crate::screen::retired::reovim_screen_host.messages).compositor,
+                (*crate::screen::retired::reovim_screen_host.messages()).compositor(),
             );
             if grid == (&raw mut crate::startup::globals_retired::pum_grid).cast() {
                 *gridp = (*grid).handle;
@@ -571,7 +571,7 @@ unsafe fn check_grid(col: *mut i32, flags: *mut i32) {
         }
     }
 }
-mouse!(reovim_setmouse,()->(),{let ui=(*crate::screen::retired::reovim_screen_host.messages).ui;crate::ui::reovim_ui_cursor_shape(ui);crate::ui::reovim_ui_check_mouse(ui);});
+mouse!(reovim_setmouse,()->(),{let ui=(*crate::screen::retired::reovim_screen_host.messages()).ui();crate::ui::reovim_ui_cursor_shape(ui);crate::ui::reovim_ui_check_mouse(ui);});
 mouse!(reovim_is_mouse_key,(key:i32)->bool,{retired::reovim_mouse_keys.contains(&key)});
 mouse!(reovim_mouse_model_popup,()->bool,{**mouse_model()==b'p'});
 mouse!(reovim_set_mouse_topline,(w:*mut c_void)->(),{retired::orig_topline=load(w,crate::value::window::WIN_TOPLINE);retired::orig_topfill=load(w,crate::value::window::WIN_TOPFILL);});

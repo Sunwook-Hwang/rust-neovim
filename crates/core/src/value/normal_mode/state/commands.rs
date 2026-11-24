@@ -26,8 +26,8 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
                 previous,
                 (*s).c,
                 &mut state,
-                m.breaks,
-                *m.arabic != 0 && *m.bidi == 0,
+                m.breaks(),
+                *m.arabic() != 0 && *m.bidi() == 0,
             ) {
                 buffer::reovim_vungetc((*s).c, b);
                 break;
@@ -86,7 +86,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
         if !key.is_null() {
             if replace {
                 *h.state() = 0x110;
-                crate::ui::reovim_ui_cursor_shape_no_check_conceal(m.ui);
+                crate::ui::reovim_ui_cursor_shape_no_check_conceal(m.ui());
             }
             let mapped = lang && load::<i64>(*h.current_buf(), 7840_usize) == 1;
             if mapped {
@@ -103,7 +103,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
             (*s).need_flushbuf |= showcmd::add_to_showcmd(h, *key);
             if !literal {
                 if *key == 11 && ((*h.commands().add((*s).idx as usize)).flags & 8 != 0 || g) {
-                    let w = &*(*m.screen).windows;
+                    let w = &*(*m.screen()).windows();
                     if !core::ffi::CStr::from_ptr((*w.buffer_cpoptions).cast())
                         .to_bytes()
                         .contains(&b'D')
@@ -143,7 +143,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                     crate::command::lifecycle::reovim_cmd_sleep(
                         i64::from(wait.min(50)),
                         false,
-                        m.sleep_host,
+                        m.sleep_host(),
                     );
                     wait -= 50;
                 }
@@ -171,7 +171,7 @@ export!(reovim_normal_get_additional_char,normal_get_additional_char,(s:*mut Nor
 unsafe fn reset_register(h: &NormalHost) {
     unsafe {
         let reg =
-            crate::input::register::reovim_get_default_register_name((*h.messages()).registers);
+            crate::input::register::reovim_get_default_register_name((*h.messages()).registers());
         crate::value::normal_mode::retired::set_reg_var(reg);
     }
 }
@@ -179,7 +179,7 @@ unsafe fn reset_register(h: &NormalHost) {
 unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let m = &*h.messages();
-        let w = &*(*m.screen).windows;
+        let w = &*(*m.screen()).windows();
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let mut visual_op = false;
         if !(*s).command_finished {
@@ -209,7 +209,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
                 normal_redraw_mode_message(h, s);
             }
         }
-        *m.nowait = false;
+        *m.nowait() = false;
         if *h.finish_op() || visual_op {
             reset_register(h);
         }
@@ -222,7 +222,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
             || (*s).ca.character == i32::from(b'r')
             || ((*s).ca.character == i32::from(b'g') && (*s).ca.next == i32::from(b'r'))
         {
-            crate::ui::reovim_ui_cursor_shape(m.ui);
+            crate::ui::reovim_ui_cursor_shape(m.ui());
         }
         if (*s).oa.operation == OP_NOP
             && (*s).oa.register == 0
@@ -231,8 +231,8 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
             showcmd::clear_showcmd(h);
         }
         crate::value::marks::reovim_checkpcmark(w.marks_host);
-        crate::allocation::reovim_xfree((*s).ca.search.cast(), m.allocation);
-        crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win(), m.mbyte);
+        crate::allocation::reovim_xfree((*s).ca.search.cast(), m.allocation());
+        crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win(), m.mbyte());
         if (*s).toplevel && load::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) != 0
         {
             crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
@@ -300,7 +300,7 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
             normal_get_additional_char(h, s);
         }
         if (*s).need_flushbuf {
-            crate::ui::reovim_ui_flush(m.ui);
+            crate::ui::reovim_ui_flush(m.ui());
         }
         if (*s).ca.character != *h.keys().add(K_IGNORE)
             && (*s).ca.character != crate::input::state::EVENT_KEY
@@ -313,8 +313,8 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
             return false;
         }
         if (*s).ca.character != *h.keys().add(K_IGNORE) {
-            *m.did_out = false;
-            *m.column = 0;
+            *m.did_out() = false;
+            *m.column() = 0;
         }
         (*s).old_pos = *cursor(h);
         if !*h.visual_active() && *h.start_selection_keys() {
@@ -374,7 +374,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
                 buffer::reovim_ungetchars(len, b);
             }
             (*s).c = i32::from(if *h.restart_edit() != 0 { b'd' } else { b'c' });
-            *m.nowait = true;
+            *m.nowait() = true;
             (*s).old_mapped_len = 0;
         }
         (*s).need_flushbuf = showcmd::add_to_showcmd(h, (*s).c);

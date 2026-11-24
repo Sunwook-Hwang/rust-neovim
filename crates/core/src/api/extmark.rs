@@ -1752,16 +1752,16 @@ unsafe fn text_width(p: *const u8) -> usize {
         let g = &*(*(&raw const reovim_decoration_host)
             .cast::<crate::decoration::DecorationHost>())
         .grids();
-        let o = &*g.options;
+        let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
             0,
             false,
             &widths,
-            o.unicode_property,
+            o.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *g.arabic != 0 && *g.bidi == 0,
+            *g.arabic() != 0 && *g.bidi() == 0,
         )
     }
 }

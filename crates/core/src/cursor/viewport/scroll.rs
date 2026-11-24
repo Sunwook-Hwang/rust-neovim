@@ -1748,13 +1748,13 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
         let so = if *local >= 0 {
             local
         } else {
-            (*options_host()).global_scrolloff.cast_mut()
+            (*options_host()).global_scrolloff().cast_mut()
         };
         let saved = *so;
         if *wh.skip_update_topline {
             return;
         }
-        if (*(*screen_host()).default_grid).chars.is_null()
+        if (*(*screen_host()).default_grid()).chars.is_null()
             || load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) == 0
         {
             crate::cursor::reovim_check_cursor_lnum(w, cursor_host());

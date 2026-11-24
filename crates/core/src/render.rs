@@ -185,7 +185,7 @@ pub(crate) unsafe fn api_schar(
         }
         let h = &*host;
         let breaks = crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
-        let arabic = *h.arabic != 0 && *h.bidi == 0;
+        let arabic = *h.arabic() != 0 && *h.bidi() == 0;
         ptr2schar(
             p,
             firstc,

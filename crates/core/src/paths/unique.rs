@@ -31,7 +31,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
 ) {
     unsafe {
         let options = &(*crate::host_tables::option());
-        let mb = &*options.mbyte;
+        let mb = &*options.mbyte();
         let alloc = &raw const reovim_allocation_host;
         let arrays = &raw const reovim_array_host;
         let names = (*gap).data.cast::<*mut u8>();

@@ -312,7 +312,7 @@ unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32, h: &Host) -> usi
             let len = crate::grid::controller::abi::reovim_grid_schar_get(
                 buffer.add(position),
                 *text.add(i),
-                (*(*h.screen()).messages).grids,
+                (*(*h.screen()).messages()).grids(),
             );
             if len == 0 {
                 break;
@@ -356,7 +356,7 @@ unsafe fn init_sign_text(
                     crate::grid::controller::abi::reovim_grid_schar_from_buf(
                         p,
                         len,
-                        (*(*h.screen()).messages).grids,
+                        (*(*h.screen()).messages()).grids(),
                     )
                 },
             );
@@ -365,7 +365,7 @@ unsafe fn init_sign_text(
                 break;
             }
             let width =
-                crate::unicode::reovim_unicode_ptr2cells(s, &width_options, o.unicode_property);
+                crate::unicode::reovim_unicode_ptr2cells(s, &width_options, o.unicode_property());
             if width == 2 {
                 *output.offset(cells as isize + 1) = 0;
             }
@@ -465,7 +465,7 @@ unsafe fn sign_define_by_name(
                     (*sh).number_highlight = (*sp).number;
                     (*sh).cursorline_highlight = (*sp).cursorline;
                     if !redrawn {
-                        let windows = &*(*h.screen()).windows;
+                        let windows = &*(*h.screen()).windows();
                         let mut w = *windows.first_win;
                         while !w.is_null() {
                             let buffer = *w
@@ -1205,7 +1205,7 @@ const MESSAGE_END: value::Value = value::Value {
 };
 unsafe fn report_sign_error(code: i32, text: *const u8, h: &Host) {
     unsafe {
-        let m = &*(*h.screen()).messages;
+        let m = &*(*h.screen()).messages();
         let format = *h.error_texts().add(code as usize);
         if matches!(code, 2 | 4..=8 | 13) {
             crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(format), m);
@@ -1220,7 +1220,7 @@ unsafe fn report_invalid_id(id: i32, h: &Host) {
             *h.message_formats().add(6),
             message_number(id as i64),
             false,
-            &*(*h.screen()).messages,
+            &*(*h.screen()).messages(),
         );
     }
 }
@@ -1238,7 +1238,7 @@ unsafe fn message_format(
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            m.formatter,
+            m.formatter(),
         );
     }
 }
@@ -1252,7 +1252,7 @@ unsafe fn show_message(
     h: &Host,
 ) {
     unsafe {
-        let m = &*(*h.screen()).messages;
+        let m = &*(*h.screen()).messages();
         let translated = |index: usize| {
             (crate::input::prompt::prompt_hf::translate)(*h.message_formats().add(index))
         };
@@ -1310,8 +1310,8 @@ unsafe fn show_message(
             }
             4 => {
                 message_format(
-                    m.io_buffer,
-                    m.io_capacity,
+                    m.io_buffer(),
+                    m.io_capacity(),
                     c"sign %s".as_ptr().cast(),
                     &mut [message_string(text), MESSAGE_END],
                     m,

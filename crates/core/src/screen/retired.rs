@@ -19,8 +19,6 @@ use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
-use crate::decoration_provider::reovim_message_core_host;
-
 pub(super) use crate::terminal::retired::c_terminal_suspended as terminal_suspended;
 use crate::ui::retired::ui_call_win_extmark;
 pub(super) use crate::ui::retired::{ui_call_grid_clear, ui_call_msg_clear};
@@ -137,47 +135,10 @@ pub(super) unsafe extern "C" fn reovim_screen_draw_line(
 }
 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for ScreenHost {}
 
 /// `reovim_screen_host` of the retired `drawscreen.c`.
 #[unsafe(no_mangle)]
-pub static reovim_screen_host: ScreenHost = ScreenHost {
-    interrupted: (&raw mut globals::got_int).cast(),
-    display_flags: (&raw const globals::dy_flags).cast(),
-    dollar_column: (&raw const globals::dollar_vcol).cast(),
-    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
-    must_redraw: (&raw mut globals::must_redraw).cast(),
-    ruler: (&raw const globals::p_ru).cast(),
-    redraw_cmdline: (&raw mut globals::redraw_cmdline).cast(),
-    redraw_tabline: (&raw const globals::redraw_tabline).cast(),
-    decorations: &raw const crate::decoration_retired::reovim_decoration_host,
-    state: (&raw const globals::State).cast(),
-    ruler_column: (&raw mut globals::ru_col).cast(),
-    showcmd: (&raw const globals::p_sc).cast(),
-    showcmd_location: (&raw const globals::p_sloc).cast(),
-    columns: (&raw const globals::Columns).cast(),
-    default_view: (&raw const globals::default_gridview).cast(),
-    compatibility: (&raw const globals::p_cpo).cast(),
-    message_row: (&raw mut globals::msg_row).cast(),
-    message_col: (&raw mut globals::msg_col).cast(),
-    default_grid: (&raw mut globals::default_grid).cast(),
-    message_grid: (&raw mut globals::msg_grid).cast(),
-    rows: (&raw const globals::Rows).cast(),
-    tab_click_definitions: (&raw mut globals::tab_page_click_defs).cast(),
-    tab_click_count: (&raw mut globals::tab_page_click_defs_size).cast(),
-    updating_screen: (&raw const globals::updating_screen).cast(),
-    redrawing_disabled: (&raw mut globals::RedrawingDisabled).cast(),
-    highlights: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
-    syntax: &raw const crate::syntax::reovim_syntax_host,
-    providers: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast(),
-    visual_mode: (&raw const globals::VIsual_mode).cast(),
-    show_mode_option: (&raw const globals::p_smd).cast(),
-    edit_submode: (&raw const globals::edit_submode).cast(),
-    messages: (&raw const reovim_message_core_host).cast(),
-    status: &raw const crate::statusline::retired::reovim_status_host,
-    lazyredraw: (&raw const globals::p_lz).cast(),
-    do_redraw: (&raw const globals::do_redraw).cast(),
-};
+pub static reovim_screen_host: ScreenHost = ScreenHost(0);
 
 const HOST: *const ScreenHost = &raw const reovim_screen_host;
 
@@ -256,7 +217,7 @@ pub unsafe extern "C" fn check_screensize() {
 
 /// `min_rows_for_all_tabpages()` without the C trampoline.
 unsafe extern "C" fn min_rows() -> i32 {
-    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages(reovim_screen_host.windows) }
+    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages(reovim_screen_host.windows()) }
 }
 
 /// `bool redrawing(void)`: `reovim_redrawing(&p_lz, &do_redraw, &reovim_screen_host)`.
@@ -267,8 +228,8 @@ unsafe extern "C" fn min_rows() -> i32 {
 pub unsafe extern "C" fn redrawing() -> bool {
     unsafe {
         reovim_redrawing(
-            reovim_screen_host.lazyredraw,
-            reovim_screen_host.do_redraw,
+            reovim_screen_host.lazyredraw(),
+            reovim_screen_host.do_redraw(),
             HOST,
         )
     }

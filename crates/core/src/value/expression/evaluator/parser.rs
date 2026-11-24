@@ -96,7 +96,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                 *arg = (*arg).add(1);
                 if evaluate {
                     (*ret).kind = STRING;
-                    (*ret).data.string = crate::input::register::reovim_get_reg_contents(i32::from(**arg as i8), 2, (*lifecycle::message_host()).registers).cast();
+                    (*ret).data.string = crate::input::register::reovim_get_reg_contents(i32::from(**arg as i8), 2, (*lifecycle::message_host()).registers()).cast();
                 }
                 if **arg != 0 {
                     *arg = (*arg).add(1);
@@ -275,7 +275,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                         &mut modifiers,
                         flags,
                         ptr::null_mut(),
-                        (*lifecycle::message_host()).keys,
+                        (*lifecycle::message_host()).keys(),
                     ) != 0
                     {
                         p = cursor.cast_mut().sub(1);
@@ -375,7 +375,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                             flags,
                             false,
                             ptr::null_mut(),
-                            (*lifecycle::message_host()).keys,
+                            (*lifecycle::message_host()).keys(),
                         );
                         p = cursor.cast_mut();
                         if n != 0 {
@@ -1247,7 +1247,7 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
         let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
         let mut owned = ptr::null_mut();
         if !s.is_null() && !operation.is_null() && *operation == b'.' {
-            let previous = crate::input::register::reovim_get_reg_contents(register, 2, (*lifecycle::message_host()).registers).cast::<u8>();
+            let previous = crate::input::register::reovim_get_reg_contents(register, 2, (*lifecycle::message_host()).registers()).cast::<u8>();
             if !previous.is_null() {
                 let a = garray::string_len(previous);
                 let b = garray::string_len(s);
@@ -1261,7 +1261,7 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
         let out = if s.is_null() {
             ptr::null_mut()
         } else {
-            crate::input::register::reovim_write_reg_contents(register, s, garray::string_len(s) as isize, 0, (*lifecycle::message_host()).registers);
+            crate::input::register::reovim_write_reg_contents(register, s, garray::string_len(s) as isize, 0, (*lifecycle::message_host()).registers());
             arg.add(1)
         };
         crate::allocation::xfree(owned.cast());

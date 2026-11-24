@@ -45,7 +45,7 @@ unsafe fn fields<T: Copy>(p: *mut c_void, o: usize) -> T {
     unsafe { p.byte_add(o).cast::<T>().read() }
 }
 unsafe fn options() -> *const options::OptionHost {
-    unsafe { (*crate::api::vim::vim_hf::grids()).options }
+    unsafe { (*crate::api::vim::vim_hf::grids()).options() }
 }
 unsafe fn fail(e: *mut Error, text: &[u8]) {
     unsafe { helpers::set_error(helper(), e, 1, text) }
@@ -705,7 +705,7 @@ unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
             } else {
                 crate::message::reovim_msg((*v).items, 0, crate::api::vim::vim_hf::messages());
             }
-            if *(*crate::api::vim::vim_hf::messages()).silent == 0 {
+            if *(*crate::api::vim::vim_hf::messages()).silent() == 0 {
                 *(&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>() = true;
             }
             (*v).size = 0;
@@ -728,7 +728,7 @@ unsafe fn write(message: String, error: bool, writeln: bool) {
         *crate::api::vim::vim_hf::no_wait_return() += 1;
         let mut i = 0u32;
         while (i as usize) < message.size {
-            if *(*crate::api::vim::vim_hf::messages()).interrupt {
+            if *(*crate::api::vim::vim_hf::messages()).interrupt() {
                 break;
             }
             write_char(v, *message.data.add(i as usize), error);

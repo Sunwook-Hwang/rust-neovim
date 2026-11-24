@@ -112,8 +112,8 @@ unsafe fn start_streams(
 unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
     unsafe {
         let m = &reovim_message_core_host;
-        ui::reovim_ui_busy_start(m.ui);
-        ui::reovim_ui_flush(m.ui);
+        ui::reovim_ui_busy_start(m.ui());
+        ui::reovim_ui_flush(m.ui());
         if r.forward {
             msg::reovim_msg_sb_eol(m);
             msg::reovim_msg_start(m);
@@ -133,7 +133,7 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
             *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
             *(&raw mut crate::startup::globals_retired::msg_no_more).cast::<bool>() = false;
         }
-        ui::reovim_ui_busy_stop(m.ui);
+        ui::reovim_ui_busy_stop(m.ui());
         if !r.output.is_null() {
             *r.nread = buf.size;
             if buf.size == 0 {

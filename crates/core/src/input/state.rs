@@ -87,21 +87,21 @@ impl StateHost {
     pub(crate) unsafe fn flush(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_flush((*m).ui)
+            crate::ui::reovim_ui_flush((*m).ui())
         }
     }
     #[inline]
     pub(crate) unsafe fn update_screen(&self) -> i32 {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_update_screen((*m).screen)
+            crate::screen::reovim_update_screen((*m).screen())
         }
     }
     #[inline]
     pub(crate) unsafe fn set_cursor(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_setcursor((*m).screen)
+            crate::screen::reovim_setcursor((*m).screen())
         }
     }
     #[inline]
@@ -113,7 +113,7 @@ impl StateHost {
                 );
                 *(line
                     .cast::<u8>()
-                    .add(*(*crate::host_tables::option()).cmdline_offsets.add(23))
+                    .add(*(*crate::host_tables::option()).cmdline_offsets().add(23))
                     .cast::<bool>())
             }
         }

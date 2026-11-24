@@ -36,8 +36,8 @@ impl PromptHost {
     pub(crate) unsafe fn set_mouse(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_cursor_shape((*m).ui);
-            crate::ui::reovim_ui_check_mouse((*m).ui)
+            crate::ui::reovim_ui_cursor_shape((*m).ui());
+            crate::ui::reovim_ui_check_mouse((*m).ui())
         }
     }
 
@@ -45,14 +45,14 @@ impl PromptHost {
     pub(crate) unsafe fn flush(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_flush((*m).ui)
+            crate::ui::reovim_ui_flush((*m).ui())
         }
     }
     #[inline]
     pub(crate) unsafe fn external_messages(&self) -> bool {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_has(4, (*m).ui)
+            crate::ui::reovim_ui_has(4, (*m).ui())
         }
     }
     #[inline]
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
             }
         }
         *(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>() =
-            *(*crate::input::input_hf::messages()).scrolled != 0;
+            *(*crate::input::input_hf::messages()).scrolled() != 0;
         *prompt_hf::no_wait() -= 1;
         *mode = saved;
         h.set_mouse();
@@ -238,11 +238,11 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
         let h = &*host;
         let mut result = if one_key { 27 } else { 0 };
         let messages = crate::input::input_hf::messages();
-        let saved = if (*(*messages).kept).is_null() {
+        let saved = if (*(*messages).kept()).is_null() {
             ptr::null_mut()
         } else {
             allocation::reovim_xstrdup(
-                *(*messages).kept,
+                *(*messages).kept(),
                 (&raw const crate::foundations::memory_retired::reovim_allocation_host)
                     .cast::<crate::allocation::AllocationHost>(),
             )
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             );
         }
         if !saved.is_null() {
-            h.keep(saved, *(*messages).kept_highlight);
+            h.keep(saved, *(*messages).kept_highlight());
             allocation::reovim_xfree(
                 saved.cast(),
                 (&raw const crate::foundations::memory_retired::reovim_allocation_host)

@@ -8,7 +8,7 @@ use core::{mem, ptr};
 
 unsafe fn completion(w: *mut c_void, n: i32, current: bool) -> bool {
     unsafe {
-        *(*screen_host()).state & 0x10 != 0
+        *(*screen_host()).state() & 0x10 != 0
             && crate::input::complete::tail::reovim_ins_compl_win_active(w, complete_host())
             && (current
                 || crate::input::complete::reovim_ins_compl_lnum_in_range(n, complete_host()))
@@ -170,12 +170,12 @@ pub(crate) unsafe fn reovim_win_line(
             w,
             n - 1,
             decoration_state(),
-            screen.decorations,
+            screen.decorations(),
         );
         let mut has_decor = crate::decoration::reovim_decor_has_more_decorations(
             decoration_state(),
             n - 1,
-            screen.decorations,
+            screen.decorations(),
         );
         if has_decor {
             preparation.extra = true;
@@ -258,7 +258,7 @@ pub(crate) unsafe fn reovim_win_line(
                     && crate::decoration::reovim_decor_has_more_decorations(
                         decoration_state(),
                         n - 1,
-                        screen.decorations,
+                        screen.decorations(),
                     )
                 {
                     has_decor = true;
@@ -317,7 +317,7 @@ pub(crate) unsafe fn reovim_win_line(
                 {
                     crate::drawline::reovim_apply_cursorline_highlight(w, line);
                 }
-                if *screen.dollar_column >= 0
+                if *screen.dollar_column() >= 0
                     && current
                     && (*line).virtual_column >= *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
                 {
@@ -753,9 +753,12 @@ pub(crate) unsafe fn reovim_win_line(
                 }
             }
         }
-        crate::decoration::reovim_clear_virttext(&mut fold_virtual, screen.decorations);
-        crate::allocation::reovim_xfree(virtual_lines.items.cast(), (*screen.messages).allocation);
-        crate::allocation::reovim_xfree(fold_owned.cast(), (*screen.messages).allocation);
+        crate::decoration::reovim_clear_virttext(&mut fold_virtual, screen.decorations());
+        crate::allocation::reovim_xfree(
+            virtual_lines.items.cast(),
+            (*screen.messages()).allocation(),
+        );
+        crate::allocation::reovim_xfree(fold_owned.cast(), (*screen.messages()).allocation());
         (*line).row
     }
 }

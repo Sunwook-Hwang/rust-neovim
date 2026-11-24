@@ -54,7 +54,7 @@ pub(super) unsafe fn kernel_paint(
         let windows = &*windows_host();
         let grid = &*grid_host();
         let screen = &*screen_host();
-        let decor = screen.decorations;
+        let decor = screen.decorations();
         let ext =
             crate::drawline::reovim_get_lcs_ext(w, WINDOW_WRAP_FLAGS, LIST_EXT, INSECURE_WRAP);
         if ext != 0 && line.filler_todo <= 0 && line.column == width - 1 && !foldtext {
@@ -112,9 +112,9 @@ pub(super) unsafe fn kernel_paint(
                         crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(background, hl);
                     (normal.rgb_bg_color, normal.cterm_bg_color as i32)
                 } else {
-                    (*groups.normal_bg, *groups.normal_cterm_bg)
+                    (*groups.normal_bg(), *groups.normal_cterm_bg())
                 };
-                let normal = if crate::ui::reovim_ui_rgb_attached((*screen.messages).ui) {
+                let normal = if crate::ui::reovim_ui_rgb_attached((*screen.messages()).ui()) {
                     char_attr.rgb_bg_color == normal_bg
                 } else {
                     char_attr.cterm_bg_color as i32 == normal_cterm_bg

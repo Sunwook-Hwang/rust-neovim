@@ -11,10 +11,7 @@ use super::{
 };
 use ::core::ffi::c_void;
 
-use crate::{
-    api::{helpers, incoming, ui},
-    startup::globals_retired,
-};
+use crate::api::{helpers, incoming, ui};
 
 // C globals and host tables the original initializers named, and the generated C
 // functions the static callbacks called; other modules spell some of them with other
@@ -30,16 +27,16 @@ use crate::ui::retired::ui_call_hl_attr_define;
 pub(super) const HLF_COUNT: i32 = 76;
 pub(super) const MAX_TYPENR: i32 = 65535;
 /// `HLF_INACTIVE`, `HLF_NFLOAT`, `HLF_PNI`, `HLF_PST`, `HLF_BORDER` (highlight_defs.h).
-const HLF_INACTIVE: i32 = 60;
-const HLF_NFLOAT: i32 = 62;
-const HLF_PNI: i32 = 41;
-const HLF_PST: i32 = 50;
-const HLF_BORDER: i32 = 64;
+pub(super) const HLF_INACTIVE: i32 = 60;
+pub(super) const HLF_NFLOAT: i32 = 62;
+pub(super) const HLF_PNI: i32 = 41;
+pub(super) const HLF_PST: i32 = 50;
+pub(super) const HLF_BORDER: i32 = 64;
 /// `win_T` field offsets of the original initializer, in `window_offsets[]` order:
 /// w_ns_hl, w_ns_hl_active, w_ns_hl_attr, w_hl_needs_update, w_floating,
 /// w_config.external, w_hl_attr_normal, w_p_winbl, w_config.border,
 /// w_config.border_hl_ids, w_config.border_attr, w_config.shadow, w_hl_attr_normalnc.
-const WINDOW_OFFSETS: [usize; 13] = [
+pub(super) const WINDOW_OFFSETS: [usize; 13] = [
     24, 32, 40, 100, 10417, 10472, 92, 1192, 10488, 10748, 10780, 10489, 96,
 ];
 /// `KEYSET_OPTIDX_highlight__*` (generated keysets_defs.h), in the C `masks[]` order:
@@ -63,16 +60,16 @@ const fn masks() -> [u64; 32] {
 pub(super) const MASKS: [u64; 32] = masks();
 
 // File-scope state of the retired C file (`SET_INIT`/`MAP_INIT` are all zero).
-static mut hlstate_active: bool = false;
-static mut attr_entries: Set = unsafe { ::core::mem::zeroed() };
-static mut combine_attr_entries: Map = unsafe { ::core::mem::zeroed() };
-static mut blend_attr_entries: Map = unsafe { ::core::mem::zeroed() };
-static mut blendthrough_attr_entries: Map = unsafe { ::core::mem::zeroed() };
-static mut urls: Set = unsafe { ::core::mem::zeroed() };
-static mut ns_hls: Map = unsafe { ::core::mem::zeroed() };
-static mut ns_hl_attr: Map = unsafe { ::core::mem::zeroed() };
-static mut reovim_attribute_recursive: bool = false;
-static mut reovim_namespace_recursive: i32 = 0;
+pub(super) static mut hlstate_active: bool = false;
+pub(super) static mut attr_entries: Set = unsafe { ::core::mem::zeroed() };
+pub(super) static mut combine_attr_entries: Map = unsafe { ::core::mem::zeroed() };
+pub(super) static mut blend_attr_entries: Map = unsafe { ::core::mem::zeroed() };
+pub(super) static mut blendthrough_attr_entries: Map = unsafe { ::core::mem::zeroed() };
+pub(super) static mut urls: Set = unsafe { ::core::mem::zeroed() };
+pub(super) static mut ns_hls: Map = unsafe { ::core::mem::zeroed() };
+pub(super) static mut ns_hl_attr: Map = unsafe { ::core::mem::zeroed() };
+pub(super) static mut reovim_attribute_recursive: bool = false;
+pub(super) static mut reovim_namespace_recursive: i32 = 0;
 
 /// The static C callbacks `reovim_hl_cterm_definition`, `reovim_hl_define`,
 /// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three
@@ -123,41 +120,8 @@ pub(super) unsafe extern "C" fn hl_remote_define(
     unsafe { incoming::reovim_api_indirect_reovim_hl_remote_define(ui, id, rgb, cterm, info) }
 }
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
-unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
-pub static reovim_highlight_core_host: Host = Host {
-    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
-    arrays: (&raw const crate::profile_retired::reovim_array_host).cast(),
-    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
-    providers: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast(),
-    entries: &raw mut attr_entries,
-    combine: &raw mut combine_attr_entries,
-    blend: &raw mut blend_attr_entries,
-    through: &raw mut blendthrough_attr_entries,
-    urls: &raw mut urls,
-    namespace_colors: &raw mut ns_hls,
-    namespace_attrs: &raw mut ns_hl_attr,
-    active: &raw mut hlstate_active,
-    recursive: &raw mut reovim_attribute_recursive,
-    namespace_recursive: &raw mut reovim_namespace_recursive,
-    attributes: (&raw mut globals_retired::highlight_attr).cast(),
-    last_attributes: (&raw mut globals_retired::highlight_attr_last).cast(),
-    active_attributes: (&raw mut globals_retired::hl_attr_active).cast(),
-    names: (&raw const globals_retired::hlf_names).cast(),
-    constants: [HLF_INACTIVE, HLF_NFLOAT, HLF_PNI, HLF_PST, HLF_BORDER, 0],
-    ns_fast: (&raw const globals_retired::ns_hl_fast).cast(),
-    ns_win: (&raw mut globals_retired::ns_hl_win).cast(),
-    ns_global: (&raw const globals_retired::ns_hl_global).cast(),
-    ns_active: (&raw mut globals_retired::ns_hl_active).cast(),
-    need_changed: (&raw mut globals_retired::need_highlight_changed).cast(),
-    current_window: (&raw mut globals_retired::curwin).cast(),
-    popup_blend: (&raw const globals_retired::p_pb).cast(),
-    redraw_popup: (&raw mut globals_retired::must_redraw_pum).cast(),
-    window_offsets: WINDOW_OFFSETS,
-    too_many_text: c"E424: Too many different highlighting attributes in use"
-        .as_ptr()
-        .cast(),
-};
+pub static reovim_highlight_core_host: Host = Host(0);
 
 // C entry points of the retired file.
 const H: &Host = &reovim_highlight_core_host;

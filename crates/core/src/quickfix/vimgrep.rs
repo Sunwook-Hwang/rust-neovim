@@ -112,10 +112,10 @@ unsafe fn display(name: *mut u8) {
             crate::allocation::xfree(p.cast());
         }
         message::reovim_msg_clr_eos(msg);
-        *(*msg).did_out = false;
-        *(*msg).nowait = true;
-        *(*msg).column = 0;
-        ui::reovim_ui_flush((*msg).ui);
+        *(*msg).did_out() = false;
+        *(*msg).nowait() = true;
+        *(*msg).column() = 0;
+        ui::reovim_ui_flush((*msg).ui());
     }
 }
 unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {

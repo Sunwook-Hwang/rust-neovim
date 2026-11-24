@@ -50,7 +50,7 @@ impl Reader {
                 }
             }
             let mut no_eol = 0;
-            if !s.error && !*m.interrupt && s.tail != 0 {
+            if !s.error && !*m.interrupt() && s.tail != 0 {
                 if i.set_options {
                     *field::<i32>(*w.current_buf, crate::value::window::BUFFER_EOL) = 0;
                 }
@@ -84,20 +84,20 @@ impl Reader {
                         },
                     },
                 };
-                reovim_set_option_direct(super::retired::K_OPT_FILEENCODING, v, 2, 0, m.options);
+                reovim_set_option_direct(super::retired::K_OPT_FILEENCODING, v, 2, 0, m.options());
             }
             if s.owned {
-                reovim_xfree(s.encoding.cast(), m.allocation);
+                reovim_xfree(s.encoding.cast(), m.allocation());
             }
             if s.iconv != usize::MAX as *mut _ {
-                (*m.mbyte).iconv_close(s.iconv);
+                (*m.mbyte()).iconv_close(s.iconv);
             }
             if !i.buffer() && !i.stdin() {
                 close(s.fd);
             } else {
                 crate::filesystem::descriptors::os_set_cloexec(s.fd);
             }
-            reovim_xfree(s.buffer.cast(), m.allocation);
+            reovim_xfree(s.buffer.cast(), m.allocation());
             if i.stdin() {
                 close(s.fd);
                 if super::retired::stdin_fd() < 0 {
@@ -106,7 +106,7 @@ impl Reader {
             }
             if !s.temp.is_null() {
                 reovim_os_remove(s.temp);
-                reovim_xfree(s.temp.cast(), m.allocation);
+                reovim_xfree(s.temp.cast(), m.allocation());
             }
             *w.no_wait_return -= 1;
             if !super::retired::recoverymode() {
@@ -133,7 +133,7 @@ impl Reader {
                     *field::<i32>(*w.current_buf, crate::value::window::BUF_LINES) - before
                 };
                 if i.newfile() || i.buffer() {
-                    reovim_redraw_curbuf_later(super::retired::UPD_NOT_VALID, m.screen);
+                    reovim_redraw_curbuf_later(super::retired::UPD_NOT_VALID, m.screen());
                     reovim_diff_invalidate(*w.current_buf, crate::diff::diff_tabs());
                     reovim_fold_update_all(*w.current_win, &raw const reovim_fold_mutation_host);
                 } else if lines != 0 {
@@ -144,7 +144,7 @@ impl Reader {
                         &raw const reovim_storage_change_host,
                     );
                 }
-                if *m.interrupt {
+                if *m.interrupt() {
                     if i.flags & 0x10 == 0 {
                         self.message(self.short, 23);
                         if i.newfile() {
@@ -152,7 +152,7 @@ impl Reader {
                                 1;
                         }
                     }
-                    *m.scroll = self.saved_scroll;
+                    *m.scroll() = self.saved_scroll;
                     check_marks_read();
                     return self.end(1);
                 }
@@ -172,7 +172,7 @@ impl Reader {
                 }
                 reovim_undo_clear_line(*w.current_buf, &raw const reovim_storage_undo_host);
                 (*field::<Position>(*w.current_win, w.win_cursor)).line =
-                    i.from + if *m.exmode { lines } else { 1 };
+                    i.from + if *m.exmode() { lines } else { 1 };
                 reovim_check_cursor_lnum(*w.current_win, &raw const reovim_cursor_host);
                 reovim_beginline(5, &raw const reovim_insert_motion_host);
                 if super::retired::cmdmod() & crate::value::window::LOCK_MARKS_FLAG == 0 {
@@ -187,7 +187,7 @@ impl Reader {
                     }
                 }
             }
-            *m.scroll = self.saved_scroll;
+            *m.scroll() = self.saved_scroll;
             check_marks_read();
             *field::<i32>(*w.current_buf, crate::value::window::BUFFER_NOEOL_LINE) = no_eol;
             if i.flags & 0x20 != 0 {
@@ -199,15 +199,15 @@ impl Reader {
                 reovim_undo_read_file(ptr::null_mut(), hash.as_ptr(), i.name);
             }
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {
-                let saved = *m.scroll;
-                let n = *m.scrolled;
+                let saved = *m.scroll();
+                let n = *m.scrolled();
                 if i.set_options {
                     reovim_change_save_format(
                         *w.current_buf,
                         &raw const reovim_storage_change_host,
                     );
                 }
-                *m.scroll = 1;
+                *m.scroll() = 1;
                 if i.filter() {
                     self.event(7, ptr::null_mut(), *w.current_buf);
                 } else if i.newfile() || (i.buffer() && !self.short.is_null()) {
@@ -227,8 +227,8 @@ impl Reader {
                 } else {
                     self.event(9, self.short, ptr::null_mut());
                 }
-                if *m.scrolled == n {
-                    *m.scroll = saved;
+                if *m.scrolled() == n {
+                    *m.scroll() = saved;
                 }
                 if reovim_aborting(read.exceptions()) {
                     return 0;

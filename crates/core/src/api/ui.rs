@@ -1081,7 +1081,7 @@ unsafe fn set_option(
                 crate::options::reovim_set_tty_option(
                     c"term".as_ptr().cast(),
                     string,
-                    (*crate::ui::retired::reovim_ui_host.messages).options,
+                    (*crate::ui::retired::reovim_ui_host.messages()).options(),
                 );
                 (*ui).term_name = helpers::reovim_api_string_to_cstr(
                     (&raw const crate::api::helpers::reovim_api_helpers_host),
@@ -1488,8 +1488,8 @@ unsafe fn broadcast(h: &Host, _id: u64, content: String, _e: *mut crate::decorat
     unsafe {
         let mut i = 0;
         let mut any = false;
-        while i < *crate::ui::retired::reovim_ui_host.count {
-            let ui = *crate::ui::retired::reovim_ui_host.clients.add(i);
+        while i < *crate::ui::retired::reovim_ui_host.count() {
+            let ui = *crate::ui::retired::reovim_ui_host.clients().add(i);
             ui_send(h, ui.cast(), content);
             any = true;
             i += 1;

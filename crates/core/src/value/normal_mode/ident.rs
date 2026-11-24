@@ -53,12 +53,12 @@ unsafe fn find_ident_at_pos(
 ) -> usize {
     unsafe {
         let messages = &*h.messages();
-        let screen = &*messages.screen;
+        let screen = &*messages.screen();
         let buffer = load(win, crate::value::window::WIN_BUFFER);
         let line = crate::storage::memline::reovim_ml_get_buf(
             buffer,
             lnum,
-            (*(*screen.status).storage_buffer()).memline(),
+            (*(*screen.status()).storage_buffer()).memline(),
         );
         // 'iskeyword' always comes from the current buffer, even for another window.
         let chartab = field::<u64>(*h.current_buf(), 5592_usize);
@@ -100,7 +100,7 @@ unsafe fn find_ident_at_pos(
                 prev -= crate::value::mbyte::reovim_utf_head_off(
                     line,
                     line.add(prev as usize),
-                    messages.mbyte,
+                    messages.mbyte(),
                 );
                 let p = line.add(prev as usize);
                 let previous_kind = class(p);
@@ -243,7 +243,7 @@ unsafe fn find_decl(
     mut flags: i32,
 ) -> bool {
     unsafe {
-        let search = &*(*(*h.messages()).options).completion_search;
+        let search = &*(*(*h.messages()).options()).completion_search();
         // Preserve the spelling before moving the cursor, which can replace the cached line.
         let word_chars = crate::value::normal_mode::retired::vim_iswordp(word);
         let mut pattern = Vec::with_capacity(len + 7);
@@ -462,7 +462,7 @@ unsafe fn nv_k_getcmd(
         let Some(skip) = keyword_prefix(h, (*cap).count, &program, help, ex, &bytes, &mut prefix)
         else {
             *word = (*word).wrapping_add(n);
-            crate::allocation::reovim_xfree(buf.cast(), (*h.messages()).allocation);
+            crate::allocation::reovim_xfree(buf.cast(), (*h.messages()).allocation());
             return 0;
         };
         // nv_ident reserves twice the selected byte count plus the program and numeric prefix.
@@ -510,7 +510,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             }
         }
         let m = &*h.messages();
-        let search = &*(*m.options).completion_search;
+        let search = &*(*m.options()).completion_search();
         let local: *const u8 = load(*h.current_buf(), 10536_usize);
         let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg() } else { local }.cast())
             .to_bytes()
@@ -566,17 +566,17 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             let mut argument = bytes[skip..].to_vec();
             argument.push(0);
             let escaped = if ex {
-                crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0, m.options)
+                crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0, m.options())
             } else {
                 crate::value::expression::text::reovim_vim_strsave_shellescape(
-                    m.text,
+                    m.text(),
                     argument.as_ptr(),
                     true,
                     true,
                 )
             };
             command.extend_from_slice(CStr::from_ptr(escaped.cast()).to_bytes());
-            crate::allocation::reovim_xfree(escaped.cast(), m.allocation);
+            crate::allocation::reovim_xfree(escaped.cast(), m.allocation());
         } else {
             let escapes: &[u8] = if searching {
                 match (forward, search.magic_set()) {
@@ -622,7 +622,9 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 let end = p.add(len);
                 let last = if end > base {
                     let prev = end.sub(1);
-                    prev.sub(crate::value::mbyte::reovim_utf_head_off(base, prev, m.mbyte) as usize)
+                    prev.sub(
+                        crate::value::mbyte::reovim_utf_head_off(base, prev, m.mbyte()) as usize,
+                    )
                 } else {
                     end
                 };

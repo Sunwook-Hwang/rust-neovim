@@ -215,7 +215,7 @@ unsafe fn invoke(
         }
         clear_api_error(
             &mut error,
-            (*(*(*h.decorations()).screen()).messages).allocation,
+            (*(*(*h.decorations()).screen()).messages()).allocation(),
         );
         crate::api::incoming::reovim_api_direct_api_free_object(ret);
         false
@@ -622,7 +622,7 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             if *reference != LUA_NOREF {
                 crate::lua::converter::executor::reovim_lua_free_ref(
                     *reference,
-                    (*(*(*(*h.decorations()).screen()).messages).ui).lua_runtime,
+                    (*(*(*(*h.decorations()).screen()).messages()).ui()).lua_runtime(),
                 );
                 *reference = LUA_NOREF;
             }
@@ -640,7 +640,7 @@ pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
         }
         crate::allocation::reovim_xfree(
             (*h.providers()).items.cast(),
-            (*(*(*h.decorations()).screen()).messages).allocation,
+            (*(*(*h.decorations()).screen()).messages()).allocation(),
         );
         (*h.providers()).items = ptr::null_mut();
         (*h.providers()).size = 0;
@@ -861,10 +861,13 @@ unsafe fn clear_text(h: &DecorationHost, text: *mut NativeVec<VirtChunk>) {
         for i in 0..(*text).size {
             crate::allocation::reovim_xfree(
                 (*(*text).items.add(i)).text.cast(),
-                (*(*h.screen()).messages).allocation,
+                (*(*h.screen()).messages()).allocation(),
             );
         }
-        crate::allocation::reovim_xfree((*text).items.cast(), (*(*h.screen()).messages).allocation);
+        crate::allocation::reovim_xfree(
+            (*text).items.cast(),
+            (*(*h.screen()).messages()).allocation(),
+        );
         (*text).items = ptr::null_mut();
         (*text).size = 0;
         (*text).capacity = 0;
@@ -877,7 +880,7 @@ unsafe fn clear_lines(h: &DecorationHost, lines: *mut NativeVec<VirtLine>) {
         }
         crate::allocation::reovim_xfree(
             (*lines).items.cast(),
-            (*(*h.screen()).messages).allocation,
+            (*(*h.screen()).messages()).allocation(),
         );
         (*lines).items = ptr::null_mut();
         (*lines).size = 0;
@@ -914,7 +917,7 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
             }
             let old = vt;
             vt = (*vt).next;
-            crate::allocation::reovim_xfree(old.cast(), (*(*h.screen()).messages).allocation);
+            crate::allocation::reovim_xfree(old.cast(), (*(*h.screen()).messages()).allocation());
         }
         let mut index = first;
         while index != INVALID_DECOR {
@@ -922,7 +925,7 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
             if (*sh).flags & 1 != 0 {
                 crate::allocation::reovim_xfree(
                     (*sh).sign_name.cast(),
-                    (*(*h.screen()).messages).allocation,
+                    (*(*h.screen()).messages()).allocation(),
                 );
                 (*sh).sign_name = ptr::null_mut();
             }
@@ -930,7 +933,7 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
             if !(*sh).url.is_null() {
                 crate::allocation::reovim_xfree(
                     (*sh).url.cast_mut().cast(),
-                    (*(*h.screen()).messages).allocation,
+                    (*(*h.screen()).messages()).allocation(),
                 );
                 (*sh).url = ptr::null();
             }
@@ -1020,7 +1023,7 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
                     *attr = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                         *attr,
                         crate::highlight_group::boundary::reovim_group_syn_id2attr(chunk.highlight),
-                        (*h.groups()).core,
+                        (*h.groups()).core(),
                     );
                 }
             }
@@ -1811,7 +1814,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
                     clear_text(h, ptr::addr_of_mut!((*vt).data.text));
                     crate::allocation::reovim_xfree(
                         vt.cast(),
-                        (*(*h.screen()).messages).allocation,
+                        (*(*h.screen()).messages()).allocation(),
                     );
                 }
             }
@@ -2157,7 +2160,7 @@ unsafe fn redraw_col(
                     attr = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                         attr,
                         (*range).attr,
-                        (*h.groups()).core,
+                        (*h.groups()).core(),
                     );
                 }
                 if (*range).kind == 0 && (*range).data.sign.flags & 64 != 0 {
@@ -2180,7 +2183,7 @@ unsafe fn redraw_col(
                         attr = crate::highlight::core::abi::reovim_hlcore_hl_add_url(
                             attr,
                             sh.url,
-                            (*h.groups()).core,
+                            (*h.groups()).core(),
                         );
                     }
                 }
@@ -2202,12 +2205,12 @@ unsafe fn redraw_col(
                         clear_text(h, ptr::addr_of_mut!((*vt).data.text));
                         crate::allocation::reovim_xfree(
                             vt.cast(),
-                            (*(*h.screen()).messages).allocation,
+                            (*(*h.screen()).messages()).allocation(),
                         );
                     } else if (*range).kind == 0 {
                         crate::allocation::reovim_xfree(
                             (*range).data.sign.url.cast_mut().cast(),
-                            (*(*h.screen()).messages).allocation,
+                            (*(*h.screen()).messages()).allocation(),
                         );
                     }
                 }
@@ -2268,7 +2271,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
                 *attr = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
                     *attr,
                     (*range).attr,
-                    (*h.groups()).core,
+                    (*h.groups()).core(),
                 );
             }
         }
@@ -3320,7 +3323,7 @@ unsafe fn provider_call(
             if multi { 3 } else { 1 },
             core::ptr::null_mut(),
             error,
-            (*(*(*(*h.decorations()).screen()).messages).ui).lua_runtime,
+            (*(*(*(*h.decorations()).screen()).messages()).ui()).lua_runtime(),
         )
     }
 }

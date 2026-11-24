@@ -264,7 +264,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                                     0,
                                     m,
                                 );
-                                if *(*m).scrolled == 0 && *(*m).silent == 0 {
+                                if *(*m).scrolled() == 0 && *(*m).silent() == 0 {
                                     crate::message::reovim_msg_delay(1010, true, m);
                                 }
                             }

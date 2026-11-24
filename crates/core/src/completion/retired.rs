@@ -576,12 +576,7 @@ mod context_tests {
             "한글🙂é".as_bytes(),
             b"unknown",
         ];
-        let mut host = crate::options::inert_option_host();
-        host.completion_contexts = crate::options::retired::COMPLETION_CONTEXTS.as_ptr();
-        host.completion_commands = crate::options::retired::COMPLETION_COMMANDS.as_ptr();
-        host.completion_context_rules = crate::options::retired::COMPLETION_CONTEXT_RULES.as_ptr();
-        host.completion_context_user_commands =
-            crate::options::retired::COMPLETION_CONTEXT_USER_COMMANDS.as_ptr();
+        let host = crate::options::inert_option_host();
         let host = &raw const host;
         let mut checks = 0;
         for mode in 0..2 {

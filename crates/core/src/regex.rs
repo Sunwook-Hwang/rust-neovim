@@ -98,8 +98,8 @@ impl RegexHost {
         unsafe {
             let translated = (crate::input::prompt::prompt_hf::translate)(msg);
             snprintf(
-                reovim_message_core_host.error_buffer,
-                reovim_message_core_host.io_capacity,
+                reovim_message_core_host.error_buffer(),
+                reovim_message_core_host.io_capacity(),
                 translated,
                 arg,
             );
@@ -5459,8 +5459,8 @@ unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool 
 pub(crate) unsafe extern "C" fn reovim_regex_class_error(c: i64) {
     unsafe {
         snprintf(
-            reovim_message_core_host.error_buffer,
-            reovim_message_core_host.io_capacity,
+            reovim_message_core_host.error_buffer(),
+            reovim_message_core_host.io_capacity(),
             c"E877: (NFA regexp) Invalid character class: %lld"
                 .as_ptr()
                 .cast(),
@@ -5534,8 +5534,8 @@ pub(crate) unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c:
     };
     unsafe {
         let mh = &raw const reovim_message_core_host;
-        let buf = reovim_message_core_host.error_buffer;
-        let cap = reovim_message_core_host.io_capacity;
+        let buf = reovim_message_core_host.error_buffer();
+        let cap = reovim_message_core_host.io_capacity();
         match kind {
             0 => {
                 snprintf(

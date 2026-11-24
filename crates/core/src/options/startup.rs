@@ -35,14 +35,14 @@ startup!(reovim_set_init_1,(clean:bool),h,{
         lifecycle::reovim_set_string_default(*indices.add(5),runtime,false);
     }
     reovim_set_options_default(0,h);
-    let w=&*h.windows;
+    let w=&*h.windows();
     *field::<bool>(*w.current_buf,BUFFER_INITIALIZED)=true;
     for index in 0..3 {*field::<i32>(*w.current_buf,*buffer_sentinels.add(index)) = -1;}
     *field::<i64>(*w.current_buf,super::BUFFER_UNDOLEVELS) = -123456;
     reovim_check_buf_options(*w.current_buf,h);
     lifecycle::reovim_check_win_options(*w.current_win);
     reovim_check_options(h);
-    crate::value::window::reovim_last_status(false,h.windows);
+    crate::value::window::reovim_last_status(false,h.windows());
     reovim_didset_options(h);
     crate::spell::incoming::reovim_spell_table_init_direct();
     initial::reovim_set_init_expand_env();
@@ -66,8 +66,8 @@ startup!(reovim_set_init_2,(headless:bool),h,{
     h.compute_columns();
     let index=super::option_retired::STARTUP_INDICES[8];
     let window_value = (&raw mut crate::startup::globals_retired::p_window).cast::<i64>();
-    if !lifecycle::reovim_option_was_set(index) {*window_value= *(*h.windows).rows as i64-1;}
-    lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows).rows as i64-1}});
+    if !lifecycle::reovim_option_was_set(index) {*window_value= *(*h.windows()).rows as i64-1;}
+    lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows()).rows as i64-1}});
 });
 startup!(reovim_set_init_3, (), h, {
     h.parse_cursor_shape(2);
@@ -117,7 +117,7 @@ startup!(reovim_set_init_3, (), h, {
         }
     }
     crate::allocation::xfree(shell.cast());
-    if (*h.windows).buffer_empty(*(*h.windows).current_buf)
+    if (*h.windows()).buffer_empty(*(*h.windows()).current_buf)
         && lifecycle::reovim_option_was_set(super::FILEFORMATS_INDEX)
     {
         reovim_set_fileformat(reovim_default_fileformat(h), 2, h);

@@ -32,7 +32,7 @@ unsafe fn global_error(kind: i32) {
 
 unsafe fn global_message(kind: i32, pattern: *const u8) {
     unsafe {
-        let msg_host = (*crate::host_tables::ui()).messages;
+        let msg_host = (*crate::host_tables::ui()).messages();
         match kind {
             0 => {
                 crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0, msg_host);
@@ -185,7 +185,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
         let print = &reovim_printing_host;
         let file = &reovim_filename_host;
         let dispatch = &reovim_dispatch_host;
-        let msg_host = (*crate::host_tables::ui()).messages;
+        let msg_host = (*crate::host_tables::ui()).messages();
         let list = super::ex_docmd_retired::reovim_filename_oldfiles();
         let mut number = 0;
         if list.is_null() {
@@ -224,7 +224,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
                 0,
                 false,
                 ptr::null_mut(),
-                (*msg_host).prompt_input,
+                (*msg_host).prompt_input(),
             );
             crate::message::reovim_msg_starthere(msg_host);
             if number > 0 && number <= (*list).len {

@@ -128,7 +128,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         if (*st).status && (*st).separator {
             if crate::statusline::reovim_stl_connected(
                 wp,
-                crate::screen::retired::reovim_screen_host.status,
+                crate::screen::retired::reovim_screen_host.status(),
             ) {
                 (*st).separator = false;
             } else {
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 if (*st).status_offset != 0 && (*st).separator_offset != 0 {
                     if crate::statusline::reovim_stl_connected(
                         wp,
-                        crate::screen::retired::reovim_screen_host.status,
+                        crate::screen::retired::reovim_screen_host.status(),
                     ) {
                         (*st).separator_offset = 0;
                     } else {

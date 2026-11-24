@@ -263,7 +263,7 @@ impl CompleteHost {
                 self.search_options(),
                 self.last_pattern(),
                 ptr::null_mut(),
-                (*self.options()).completion_search,
+                (*self.options()).completion_search(),
             )
         }
     }
@@ -395,7 +395,7 @@ impl CompleteHost {
             let name = if name.is_null() {
                 crate::value::window::reovim_buf_spname(
                     buffer,
-                    (*(*crate::input::input_hf::messages()).screen).windows,
+                    (*(*crate::input::input_hf::messages()).screen()).windows(),
                 )
             } else if short.is_null() {
                 name
@@ -439,7 +439,7 @@ impl CompleteHost {
                 format,
                 ptr::null_mut(),
                 args,
-                m.formatter,
+                m.formatter(),
             );
         }
     }
@@ -510,7 +510,7 @@ impl CompleteHost {
                 pattern,
                 *self.ignore_case(),
                 *self.smart_case(),
-                (*self.options()).completion_search,
+                (*self.options()).completion_search(),
             )
         }
     }
@@ -518,7 +518,7 @@ impl CompleteHost {
     pub(crate) unsafe fn preview_window(&self) -> *mut c_void {
         unsafe {
             crate::value::window::reovim_win_float_find_preview(
-                (*(*crate::input::input_hf::messages()).screen).windows,
+                (*(*crate::input::input_hf::messages()).screen()).windows(),
             )
         }
     }
@@ -542,7 +542,7 @@ impl CompleteHost {
                 false,
                 crate::options::retired::rem_backslash,
                 crate::options::retired::utf8proc_grapheme_break_stateful,
-                *o.arabic_shape != 0 && *o.terminal_bidi == 0,
+                *o.arabic_shape() != 0 && *o.terminal_bidi() == 0,
                 crate::options::retired::xmalloc,
             )
         }
@@ -577,7 +577,7 @@ impl CompleteHost {
             crate::screen::reovim_redraw_winline(
                 window,
                 line,
-                (*crate::input::input_hf::messages()).screen,
+                (*crate::input::input_hf::messages()).screen(),
             )
         }
     }
@@ -652,7 +652,7 @@ impl CompleteHost {
                 position,
                 direction,
                 pattern,
-                (*self.options()).completion_search,
+                (*self.options()).completion_search(),
             )
         }
     }
@@ -683,7 +683,7 @@ impl CompleteHost {
     pub(crate) unsafe fn separator(&self, c: i32) -> bool {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::paths::reovim_path_separator(c, (*(*(*m).screen).status).path_flags(), false)
+            crate::paths::reovim_path_separator(c, (*(*(*m).screen()).status()).path_flags(), false)
         }
     }
     #[inline]
@@ -763,7 +763,7 @@ impl CompleteHost {
     pub(crate) unsafe fn completed_item(&self, dict: *mut Dict) {
         unsafe {
             crate::value::expression::evaluator::reovim_set_vim_var_dict(
-                (*crate::input::input_hf::messages()).evaluator,
+                (*crate::input::input_hf::messages()).evaluator(),
                 self.completed_item_index(),
                 dict,
             )
@@ -793,7 +793,7 @@ impl CompleteHost {
     #[inline]
     pub(crate) unsafe fn window_valid(&self, window: *const c_void) -> bool {
         unsafe {
-            let owner = (*(*crate::input::input_hf::messages()).screen).windows;
+            let owner = (*(*crate::input::input_hf::messages()).screen()).windows();
             crate::value::window::reovim_tabpage_win_valid(
                 *(*owner).current_tab,
                 window.cast_mut(),
@@ -804,7 +804,7 @@ impl CompleteHost {
     #[inline]
     pub(crate) unsafe fn path_tail(&self, text: *const u8) -> *mut u8 {
         unsafe {
-            let owner = &*(*(*crate::input::input_hf::messages()).screen).status;
+            let owner = &*(*(*crate::input::input_hf::messages()).screen()).status();
             crate::paths::reovim_path_tail(text, owner.path_flags(), owner.path_alpha())
         }
     }
@@ -858,7 +858,7 @@ impl CompleteHost {
             crate::screen::reovim_redraw_later(
                 window,
                 self.redraw_valid_kind(),
-                (*crate::input::input_hf::messages()).screen,
+                (*crate::input::input_hf::messages()).screen(),
             )
         }
     }
@@ -877,7 +877,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn beep(&self, flags: u32) {
-        unsafe { crate::ui::reovim_vim_beep(flags, (*crate::input::input_hf::messages()).ui) }
+        unsafe { crate::ui::reovim_vim_beep(flags, (*crate::input::input_hf::messages()).ui()) }
     }
     #[inline]
     pub(crate) unsafe fn message_delay(&self, milliseconds: u64, ignore: bool) {
@@ -920,7 +920,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn show_mode(&self) -> i32 {
-        unsafe { crate::screen::reovim_showmode((*crate::input::input_hf::messages()).screen) }
+        unsafe { crate::screen::reovim_showmode((*crate::input::input_hf::messages()).screen()) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_line(&self, buffer: *mut c_void, line: i32) -> *mut u8 {
@@ -941,7 +941,7 @@ impl CompleteHost {
         unsafe {
             crate::value::window::reovim_buf_valid(
                 buffer,
-                (*(*crate::input::input_hf::messages()).screen).windows,
+                (*(*crate::input::input_hf::messages()).screen()).windows(),
             )
         }
     }
@@ -1015,7 +1015,7 @@ export!(reovim_find_word_end,(text:*mut u8)->*mut u8,h,{
     if class>1 {
         let options=&*h.options();
         while *text!=0 {
-            text=text.add(crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape!=0 && *options.terminal_bidi==0) as usize);
+            text=text.add(crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape()!=0 && *options.terminal_bidi()==0) as usize);
             if h.word_class(text)!=class {break;}
         }
     }
@@ -1328,11 +1328,11 @@ export!(reovim_ins_compl_fixRedoBufForLeader,(argument:*mut u8)->(),h,{
     let original=(*h.original()).data;let mut length=0;
     if !original.is_null() {
         while *original.add(length)!=0 && *original.add(length)== *text.add(length) {length+=1;}
-        if length>0 {length-=crate::value::mbyte::reovim_utf_head_off(original,original.add(length),(*h.options()).mbyte) as usize;}
+        if length>0 {length-=crate::value::mbyte::reovim_utf_head_off(original,original.add(length),(*h.options()).mbyte()) as usize;}
         let options=&*h.options();let mut remainder=original.add(length);
         while *remainder!=0 {
             super::buffer::reovim_AppendCharToRedobuff(h.backspace(),h.buffers());
-            remainder=remainder.add(crate::grapheme::reovim_cluster_len(remainder,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape!=0 && *options.terminal_bidi==0) as usize);
+            remainder=remainder.add(crate::grapheme::reovim_cluster_len(remainder,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape()!=0 && *options.terminal_bidi()==0) as usize);
         }
     }
     super::buffer::reovim_AppendToRedobuffLit(text.add(length),-1,h.buffers());
@@ -1392,7 +1392,7 @@ export!(reovim_quote_meta,(destination:*mut u8,source:*mut u8,length:i32)->u32,h
         };
         if quote {size=size.wrapping_add(1);if !output.is_null() {*output=b'\\';output=output.add(1);}}
         if !output.is_null() {*output= *source;output=output.add(1);}
-        let trailing=crate::grapheme::reovim_cluster_len(source,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape!=0 && *options.terminal_bidi==0)-1;
+        let trailing=crate::grapheme::reovim_cluster_len(source,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape()!=0 && *options.terminal_bidi()==0)-1;
         if trailing>0 && left>=trailing {
             for _ in 0..trailing {left-=1;source=source.add(1);if !output.is_null() {*output= *source;output=output.add(1);}}
         }
@@ -1412,7 +1412,7 @@ unsafe fn advance_cluster(h: &CompleteHost, text: *mut u8) -> *mut u8 {
             0,
             false,
             crate::options::retired::utf8proc_grapheme_break_stateful,
-            *options.arabic_shape != 0 && *options.terminal_bidi == 0,
+            *options.arabic_shape() != 0 && *options.terminal_bidi() == 0,
         ) as usize)
     }
 }
@@ -1431,7 +1431,7 @@ export!(reovim_ins_compl_longest_match,(entry:*mut Match)->(),h,{
     let mut prefix=(*h.leader()).data;let mut text=(*entry).text.data;
     while *prefix!=0 {
         let mut left=crate::utf8::reovim_utf_ptr2char(prefix);let mut right=crate::utf8::reovim_utf_ptr2char(text);
-        if (*entry).flags & 16!=0 {left=crate::value::mbyte::reovim_mb_tolower(left,(*h.options()).mbyte);right=crate::value::mbyte::reovim_mb_tolower(right,(*h.options()).mbyte);}
+        if (*entry).flags & 16!=0 {left=crate::value::mbyte::reovim_mb_tolower(left,(*h.options()).mbyte());right=crate::value::mbyte::reovim_mb_tolower(right,(*h.options()).mbyte());}
         if left!=right {break;}
         prefix=advance_cluster(h,prefix);text=advance_cluster(h,text);
     }
@@ -1549,7 +1549,7 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
         if h.is_lower(character) {
             has_lower=true;
             if h.is_upper(*wide.add(index)) {
-                for suffix in original_count..character_count {*wide.add(suffix as usize)=crate::value::mbyte::reovim_mb_tolower(*wide.add(suffix as usize),(*h.options()).mbyte);}
+                for suffix in original_count..character_count {*wide.add(suffix as usize)=crate::value::mbyte::reovim_mb_tolower(*wide.add(suffix as usize),(*h.options()).mbyte());}
                 break;
             }
         }
@@ -1559,7 +1559,7 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
         for index in 0..minimum as usize {
             let character=crate::utf8::reovim_utf_ptr2char(source);source=advance_cluster(h,source);
             if was_letter && h.is_upper(character) && h.is_lower(*wide.add(index)) {
-                for suffix in original_count..character_count {*wide.add(suffix as usize)=crate::value::mbyte::reovim_mb_toupper(*wide.add(suffix as usize),(*h.options()).mbyte);}
+                for suffix in original_count..character_count {*wide.add(suffix as usize)=crate::value::mbyte::reovim_mb_toupper(*wide.add(suffix as usize),(*h.options()).mbyte());}
                 break;
             }
             was_letter=h.is_lower(character) || h.is_upper(character);
@@ -1568,8 +1568,8 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
     source=(*h.original()).data;
     for index in 0..minimum as usize {
         let character=crate::utf8::reovim_utf_ptr2char(source);source=advance_cluster(h,source);
-        if h.is_lower(character) {*wide.add(index)=crate::value::mbyte::reovim_mb_tolower(*wide.add(index),(*h.options()).mbyte);}
-        else if h.is_upper(character) {*wide.add(index)=crate::value::mbyte::reovim_mb_toupper(*wide.add(index),(*h.options()).mbyte);}
+        if h.is_lower(character) {*wide.add(index)=crate::value::mbyte::reovim_mb_tolower(*wide.add(index),(*h.options()).mbyte());}
+        else if h.is_upper(character) {*wide.add(index)=crate::value::mbyte::reovim_mb_toupper(*wide.add(index),(*h.options()).mbyte());}
     }
     let arrays=(*h.values()).array;
     let mut array=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:500,data:ptr::null_mut()};
@@ -2010,7 +2010,7 @@ export!(reovim_is_cpt_func_refresh_always,()->bool,h,{
     let sources= *h.sources() as *mut Source;for index in 0..*h.source_count() {if (*sources.add(index as usize)).refresh_always {return true;}}false
 });
 export!(reovim_find_word_start,(text:*mut u8)->*mut u8,h,{
-    let mut p=text;let _m=&*(*h.options()).mbyte;
+    let mut p=text;let _m=&*(*h.options()).mbyte();
     while *p!=0 && *p!=10 && h.word_class(p)<=1 {p=p.add(crate::grapheme::reovim_utfc_ptr2len(p,crate::value::mbyte::retired::utf_composinglike) as usize);}p
 });
 export!(reovim_find_line_end,(text:*mut u8)->*mut u8,h,{
@@ -2133,7 +2133,7 @@ export!(reovim_ins_compl_longest_insert,(prefix:*mut u8)->(),h,{
 export!(reovim_ins_compl_bs,()->i32,h,{
     if preinsert_effect(h) {reovim_ins_compl_delete(false,h);}
     let line=h.current_line();let mut p=line.add((*completion_cursor(h)).col as usize);
-    if p>line {p=p.sub(1);p=p.sub(crate::value::mbyte::reovim_utf_head_off(line,p,(*h.options()).mbyte) as usize);}
+    if p>line {p=p.sub(1);p=p.sub(crate::value::mbyte::reovim_utf_head_off(line,p,(*h.options()).mbyte()) as usize);}
     let offset=p.offset_from(line);let relative=offset as i32-*h.column();
     if relative<0 || (relative==0 && *h.mode()!=13) || *h.mode()==16 || (!h.allow_backspace(b's' as i32) && relative-*h.length()<0) {return h.backspace();}
     if (*completion_cursor(h)).col<= *h.column()+*h.length() || reovim_ins_compl_need_restart(h) {reovim_ins_compl_restart(h);}
@@ -2505,7 +2505,7 @@ export!(reovim_get_next_tag_completion,()->(),h,{
 unsafe fn previous_character(h: &CompleteHost, line: *mut u8, text: *mut u8) -> *mut u8 {
     unsafe {
         text.sub(
-            crate::value::mbyte::reovim_utf_head_off(line, text.sub(1), (*h.options()).mbyte)
+            crate::value::mbyte::reovim_utf_head_off(line, text.sub(1), (*h.options()).mbyte())
                 as usize
                 + 1,
         )
@@ -2542,9 +2542,9 @@ export!(reovim_get_normal_compl_info,(line:*mut u8,start:i32,column:i32)->i32,h,
         if start<0 || !word_pointer(h,previous_character(h,line,line.add((start+1) as usize))) {
             copy_pattern(h,b"\\<\\k\\k".as_ptr(),6);*h.column().cast_mut()+=column;*h.length()=0;*h.nonkeyword().cast_mut()=true;
         } else {
-            start-=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize),(*h.options()).mbyte);
+            start-=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize),(*h.options()).mbyte());
             let class=h.word_class(line.add(start as usize));
-            loop {start-=1;if start<0 {break;}let offset=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize),(*h.options()).mbyte);if class!=h.word_class(line.add((start-offset) as usize)) {break;}start-=offset;}
+            loop {start-=1;if start<0 {break;}let offset=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize),(*h.options()).mbyte());if class!=h.word_class(line.add((start-offset) as usize)) {break;}start-=offset;}
             start+=1;*h.column().cast_mut()+=start;*h.length()=column-start;
             if *h.length()==1 {
                 let text=(*h.input()).allocate(7).cast::<u8>();*text=b'\\';*text.add(1)=b'<';*text.add(2)=0;reovim_quote_meta(text.add(2),line.add(*h.column() as usize),1,h);

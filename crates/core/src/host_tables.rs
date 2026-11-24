@@ -153,7 +153,7 @@ pub(crate) unsafe fn commandline() -> *const crate::command::commandline::Comman
 }
 
 pub(crate) unsafe fn compositor() -> *const crate::compositor::CompositorHost {
-    reovim_message_core_host.compositor
+    reovim_message_core_host.compositor()
 }
 
 pub(crate) unsafe fn decode() -> *const crate::value::decode::DecodeHost {
@@ -185,7 +185,7 @@ pub(crate) unsafe fn highlight_core() -> *const crate::highlight::core::Host {
 }
 
 pub(crate) unsafe fn highlight_group() -> *const crate::highlight_group::GroupHost {
-    unsafe { (*option()).highlight_groups }
+    unsafe { (*option()).highlight_groups() }
 }
 
 pub(crate) unsafe fn mouse() -> *const crate::cursor::mouse::Host {
@@ -210,7 +210,7 @@ pub(crate) unsafe fn register() -> *const crate::input::register::RegisterHost {
 }
 
 pub(crate) unsafe fn screen() -> *const crate::screen::ScreenHost {
-    unsafe { (*option()).screen }
+    unsafe { (*option()).screen() }
 }
 
 pub(crate) unsafe fn state() -> *const crate::input::state::StateHost {
@@ -218,7 +218,7 @@ pub(crate) unsafe fn state() -> *const crate::input::state::StateHost {
 }
 
 pub(crate) unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
-    unsafe { (*option()).completion_syntax }
+    unsafe { (*option()).completion_syntax() }
 }
 
 pub(crate) unsafe fn user_function()

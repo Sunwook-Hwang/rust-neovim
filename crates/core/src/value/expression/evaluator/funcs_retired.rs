@@ -842,8 +842,8 @@ pub(crate) unsafe fn semsg_multiline(
             return true;
         }
         crate::message::format_to_buf(
-            (*h).multiline_buffer,
-            (*h).multiline_capacity,
+            (*h).multiline_buffer(),
+            (*h).multiline_capacity(),
             format.as_ptr().cast(),
             args,
         );

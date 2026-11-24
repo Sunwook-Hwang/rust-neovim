@@ -3157,7 +3157,7 @@ impl SearchHost {
     #[inline]
     unsafe fn show_count(&self, s: *mut u8) {
         unsafe {
-            *reovim_message_core_host.overwrite = true;
+            *reovim_message_core_host.overwrite() = true;
             crate::message::reovim_msg_ext_set_kind(
                 c"search_count".as_ptr().cast(),
                 &raw const reovim_message_core_host,
@@ -3322,7 +3322,7 @@ impl SearchHost {
                     );
                     crate::ui::reovim_ui_flush(&raw const reovim_ui_host);
                     crate::ui::reovim_ui_busy_stop(&raw const reovim_ui_host);
-                    *reovim_message_core_host.nowait = true;
+                    *reovim_message_core_host.nowait() = true;
                 }
                 _ => {}
             }

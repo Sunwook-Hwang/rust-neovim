@@ -290,14 +290,14 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
                         *bg_attrs.add(i),
                         *(*h.attrs()).add(i),
                         &mut thru,
-                        &*(*h.groups()).core,
+                        &*(*h.groups()).core(),
                     );
                     if width == 2 {
                         *(*h.attrs()).add(i + 1) = crate::highlight::core::hl_blend_attrs(
                             *bg_attrs.add(i + 1),
                             *(*h.attrs()).add(i + 1),
                             &mut thru,
-                            &*(*h.groups()).core,
+                            &*(*h.groups()).core(),
                         );
                     }
                     if thru {
@@ -437,8 +437,8 @@ macro_rules! internal {
 internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
     *h.composed_uis() -= 1;
     if *h.composed_uis() == 0 {
-        crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages).allocation); *h.chars() = ptr::null_mut();
-        crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages).allocation); *h.attrs() = ptr::null_mut();
+        crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages()).allocation()); *h.chars() = ptr::null_mut();
+        crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages()).allocation()); *h.attrs() = ptr::null_mut();
         *h.buffer_size() = 0;
     }
     (*ui).composed = false;
@@ -628,9 +628,9 @@ internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> 
         retired::ui_composed_call_grid_resize(1, width, height); retired::reovim_compositor_resized(width as i32, height as i32);
         let size = width as usize;
         if *h.buffer_size() != size {
-            crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages).allocation); crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages).allocation);
-            *h.chars() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<u32>()), (*(*h.ui()).messages).allocation).cast();
-            *h.attrs() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<i32>()), (*(*h.ui()).messages).allocation).cast();
+            crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages()).allocation()); crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages()).allocation());
+            *h.chars() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<u32>()), (*(*h.ui()).messages()).allocation()).cast();
+            *h.attrs() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<i32>()), (*(*h.ui()).messages()).allocation()).cast();
             *h.buffer_size() = size;
         }
     }
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn reovim_render_layout_grid(out: *mut usize, capacity: us
 export!(reovim_ui_comp_init, () -> (), h, {
  let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;*h.current()=h.default_grid();
 });
-export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast(), (*(*h.ui()).messages).allocation);crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages).allocation);crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages).allocation); });
+export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast(), (*(*h.ui()).messages()).allocation());crate::allocation::reovim_xfree((*h.chars()).cast(), (*(*h.ui()).messages()).allocation());crate::allocation::reovim_xfree((*h.attrs()).cast(), (*(*h.ui()).messages()).allocation()); });
 export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis()+=1;(*ui).composed=true; });
 export!(reovim_ui_comp_should_draw, () -> bool, h, { should_draw(h) });
 /// # Safety

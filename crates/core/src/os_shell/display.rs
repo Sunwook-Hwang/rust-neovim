@@ -29,7 +29,13 @@ unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
             return 1;
         }
         let h = &reovim_message_core_host;
-        crate::grapheme::reovim_cluster_len(p, size, true, h.breaks, *h.arabic != 0 && *h.bidi == 0)
+        crate::grapheme::reovim_cluster_len(
+            p,
+            size,
+            true,
+            h.breaks(),
+            *h.arabic() != 0 && *h.bidi() == 0,
+        )
     }
 }
 const THRESHOLD: usize = 10 * 1024;
@@ -77,7 +83,7 @@ pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> 
         message::reovim_msg_putchar(13, h);
         message::reovim_msg_puts(pulse.as_ptr(), h);
         message::reovim_msg_putchar(13, h);
-        ui::reovim_ui_flush(h.ui);
+        ui::reovim_ui_flush(h.ui());
         true
     }
 }
@@ -124,7 +130,7 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
             h,
         );
         xfree(text);
-        ui::reovim_ui_flush(h.ui);
+        ui::reovim_ui_flush(h.ui());
     }
 }
 unsafe extern "C" fn reovim_out_data_append_to_screen(
@@ -154,7 +160,7 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
         args[0] = copy;
         args[1] = ptr::without_provenance_mut(*count);
         args[2] = ptr::without_provenance_mut(fd as usize);
-        if ui::reovim_ui_has(UI_MESSAGES, reovim_message_core_host.ui) {
+        if ui::reovim_ui_has(UI_MESSAGES, reovim_message_core_host.ui()) {
             let fast_events = *proc_host::proc_hf::main_loop()
                 .byte_add(runtime::LOOP_FAST_EVENTS)
                 .cast::<*mut Queue>();

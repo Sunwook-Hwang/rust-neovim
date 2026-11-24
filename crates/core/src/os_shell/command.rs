@@ -93,7 +93,7 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             && flags & SHELL_OPT_SILENT == 0
         {
             message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast(), msg);
-            if !ui::reovim_ui_has(UI_MESSAGES, msg.ui) {
+            if !ui::reovim_ui_has(UI_MESSAGES, msg.ui()) {
                 message::reovim_msg_putchar(10, msg);
             }
             message::reovim_msg_puts(reovim_text_gettext(c"shell returned ".as_ptr().cast()), msg);
@@ -142,7 +142,7 @@ pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
             crate::tag::retired::tag_freematch();
             reovim_os_call_shell(cmd, flags, extra)
         };
-        reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars);
+        reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars());
         if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
             reovim_profile_child_exit(
                 &mut time,

@@ -436,49 +436,49 @@ impl OptionHost {
             crate::value::indent::reovim_briopt_check(
                 s,
                 w,
-                (*(*self.completion_status).lines()).indent,
+                (*(*self.completion_status()).lines()).indent,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn all_redraw(&self, kind: i32) {
-        unsafe { crate::screen::reovim_redraw_all_later(kind, self.screen) }
+        unsafe { crate::screen::reovim_redraw_all_later(kind, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_redraw(&self, kind: i32) {
-        unsafe { crate::screen::reovim_redraw_curbuf_later(kind, self.screen) }
+        unsafe { crate::screen::reovim_redraw_curbuf_later(kind, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn redraw_buffer_status(&self, buffer: *mut c_void) {
-        unsafe { crate::screen::reovim_redraw_buf_status_later(buffer, self.screen) }
+        unsafe { crate::screen::reovim_redraw_buf_status_later(buffer, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn redraw_buffer(&self, buffer: *mut c_void, kind: i32) {
-        unsafe { crate::screen::reovim_redraw_buf_later(buffer, kind, self.screen) }
+        unsafe { crate::screen::reovim_redraw_buf_later(buffer, kind, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn redraw_window_line(&self, window: *mut c_void, line: i32) {
-        unsafe { crate::screen::reovim_redraw_winline(window, line, self.screen) }
+        unsafe { crate::screen::reovim_redraw_winline(window, line, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn status_redraw_buffer(&self, buffer: *mut c_void) {
-        unsafe { crate::screen::reovim_status_redraw_buf(buffer, self.screen) }
+        unsafe { crate::screen::reovim_status_redraw_buf(buffer, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn compute_columns(&self) {
-        unsafe { crate::screen::reovim_comp_col(self.screen) }
+        unsafe { crate::screen::reovim_comp_col(self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn show_mode(&self) -> i32 {
-        unsafe { crate::screen::reovim_showmode(self.screen) }
+        unsafe { crate::screen::reovim_showmode(self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn status_redraw(&self) {
-        unsafe { crate::screen::reovim_status_redraw_curbuf(self.screen) }
+        unsafe { crate::screen::reovim_status_redraw_curbuf(self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn screen_resize(&self, width: i32, height: i32) {
-        unsafe { crate::screen::reovim_screen_resize(width, height, self.screen) }
+        unsafe { crate::screen::reovim_screen_resize(width, height, self.screen()) }
     }
     #[inline]
     pub(crate) unsafe fn glyph_from_char(&self, c: i32) -> u32 {
@@ -539,11 +539,13 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn init_highlight(&self, both: bool, reset: bool) {
-        unsafe { crate::highlight_group::reovim_init_highlight(both, reset, self.highlight_groups) }
+        unsafe {
+            crate::highlight_group::reovim_init_highlight(both, reset, self.highlight_groups())
+        }
     }
     #[inline]
     pub(crate) unsafe fn highlight_changed(&self) {
-        unsafe { crate::highlight_group::reovim_highlight_changed(self.highlight_groups) }
+        unsafe { crate::highlight_group::reovim_highlight_changed(self.highlight_groups()) }
     }
     #[inline]
     pub(crate) unsafe fn popup_drawn(&self) -> bool {
@@ -678,7 +680,7 @@ impl OptionHost {
             crate::signs::abi::reovim_sign_set_context_in_sign_cmd(
                 xp,
                 arg,
-                (*self.completion_status).signs(),
+                (*self.completion_status()).signs(),
             )
         }
     }
@@ -686,47 +688,47 @@ impl OptionHost {
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
     #[inline]
     pub(crate) unsafe fn validate_message_grid(&self) {
-        unsafe { crate::message::reovim_msg_grid_validate((*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_grid_validate((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_grid_validate(&self) {
-        unsafe { crate::message::reovim_msg_grid_validate((*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_grid_validate((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn messages_changed(&self) -> i32 {
-        unsafe { crate::message::reovim_messagesopt_changed((*self.screen).messages) }
+        unsafe { crate::message::reovim_messagesopt_changed((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn verbose_stop(&self) {
-        unsafe { crate::message::reovim_verbose_stop((*self.screen).messages) }
+        unsafe { crate::message::reovim_verbose_stop((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn verbose_open(&self) -> i32 {
-        unsafe { crate::message::reovim_verbose_open((*self.screen).messages) }
+        unsafe { crate::message::reovim_verbose_open((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn message_goto(&self, row: i32, col: i32) {
-        unsafe { crate::message::reovim_msg_cursor_goto(row, col, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_cursor_goto(row, col, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn message_clear(&self) {
-        unsafe { crate::message::reovim_msg_clr_eos((*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_clr_eos((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_clear_eos(&self) {
-        unsafe { crate::message::reovim_msg_clr_eos((*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_clr_eos((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn message_restart_cmdline(&self) {
-        unsafe { crate::message::reovim_sb_text_restart_cmdline((*self.screen).messages) }
+        unsafe { crate::message::reovim_sb_text_restart_cmdline((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_text_end(&self) {
-        unsafe { crate::message::reovim_sb_text_end_cmdline((*self.screen).messages) }
+        unsafe { crate::message::reovim_sb_text_end_cmdline((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn message_character(&self, c: i32) {
-        unsafe { crate::message::reovim_msg_putchar(c, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_putchar(c, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn message_text(
@@ -737,43 +739,49 @@ impl OptionHost {
         hist: bool,
     ) -> i32 {
         unsafe {
-            crate::message::reovim_msg_outtrans_len(text, len, hl, hist, (*self.screen).messages)
+            crate::message::reovim_msg_outtrans_len(
+                text,
+                len,
+                hl,
+                hist,
+                (*self.screen()).messages(),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn message_advance(&self, col: i32) {
-        unsafe { crate::message::reovim_msg_advance(col, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_advance(col, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_message_check(&self) {
-        unsafe { crate::message::reovim_msg_check((*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_check((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_prompt_text(&self, s: *const u8, hl: i32, hist: bool) {
-        unsafe { crate::message::reovim_msg_puts_hl(s, hl, hist, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_puts_hl(s, hl, hist, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_display_text(&self, s: *const u8, hl: i32, hist: bool) -> i32 {
-        unsafe { crate::message::reovim_msg_outtrans(s, hl, hist, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_outtrans(s, hl, hist, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_display_long(&self, s: *const u8, hl: i32) {
-        unsafe { crate::message::reovim_msg_outtrans_long(s, hl, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_outtrans_long(s, hl, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_display_plain(&self, s: *const u8) {
-        unsafe { crate::message::reovim_msg_puts(s, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_puts(s, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_message_kind(&self, kind: *const u8) {
-        unsafe { crate::message::reovim_msg_ext_set_kind(kind, (*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_ext_set_kind(kind, (*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn option_list_kind(&self) {
         unsafe {
             crate::message::reovim_msg_ext_set_kind(
                 c"list_cmd".as_ptr().cast(),
-                (*self.screen).messages,
+                (*self.screen()).messages(),
             )
         }
     }
@@ -786,29 +794,31 @@ impl OptionHost {
                 _ => c"\n--- Local option values ---".as_ptr().cast(),
             };
             let title = crate::options::retired::translate(raw);
-            crate::message::reovim_msg_puts_title(title, (*self.screen).messages);
+            crate::message::reovim_msg_puts_title(title, (*self.screen()).messages());
         }
     }
     #[inline]
     pub(crate) unsafe fn empty_message(&self) {
         unsafe {
-            let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0, (*self.screen).messages);
+            let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0, (*self.screen()).messages());
         }
     }
     #[inline]
     pub(crate) unsafe fn variable_error(&self) {
         unsafe {
             let msg = crate::options::retired::translate(c"E356: get_varp ERROR".as_ptr().cast());
-            crate::message::reovim_iemsg(msg, (*self.screen).messages);
+            crate::message::reovim_iemsg(msg, (*self.screen()).messages());
         }
     }
     #[inline]
     pub(crate) unsafe fn search_message_start(&self) {
-        unsafe { crate::message::reovim_msg_starthere((*self.screen).messages) }
+        unsafe { crate::message::reovim_msg_starthere((*self.screen()).messages()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_message_scroll_up(&self, throttle: bool, zerocmd: bool) {
-        unsafe { crate::message::reovim_msg_scroll_up(throttle, zerocmd, (*self.screen).messages) }
+        unsafe {
+            crate::message::reovim_msg_scroll_up(throttle, zerocmd, (*self.screen()).messages())
+        }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_message_puts_len(
@@ -818,23 +828,25 @@ impl OptionHost {
         hl: i32,
         hist: bool,
     ) {
-        unsafe { crate::message::reovim_msg_puts_len(s, len, hl, hist, (*self.screen).messages) }
+        unsafe {
+            crate::message::reovim_msg_puts_len(s, len, hl, hist, (*self.screen()).messages())
+        }
     }
     #[inline]
     pub(crate) unsafe fn cursor_shape(&self) {
-        unsafe { crate::ui::reovim_ui_cursor_shape((*(*self.screen).messages).ui) }
+        unsafe { crate::ui::reovim_ui_cursor_shape((*(*self.screen()).messages()).ui()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_ui_flush(&self) {
-        unsafe { crate::ui::reovim_ui_flush((*(*self.screen).messages).ui) }
+        unsafe { crate::ui::reovim_ui_flush((*(*self.screen()).messages()).ui()) }
     }
     #[inline]
     pub(crate) unsafe fn search_busy_start(&self) {
-        unsafe { crate::ui::reovim_ui_busy_start((*(*self.screen).messages).ui) }
+        unsafe { crate::ui::reovim_ui_busy_start((*(*self.screen()).messages()).ui()) }
     }
     #[inline]
     pub(crate) unsafe fn search_busy_stop(&self) {
-        unsafe { crate::ui::reovim_ui_busy_stop((*(*self.screen).messages).ui) }
+        unsafe { crate::ui::reovim_ui_busy_stop((*(*self.screen()).messages()).ui()) }
     }
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
@@ -924,19 +936,19 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn canon_encoding(&self, enc: *mut u8) -> *mut u8 {
-        unsafe { crate::value::mbyte::reovim_enc_canonize(enc, self.mbyte) }
+        unsafe { crate::value::mbyte::reovim_enc_canonize(enc, self.mbyte()) }
     }
     #[inline]
     pub(crate) unsafe fn reset_highlight_expansion(&self) {
-        unsafe { crate::syntax::reovim_reset_expand_highlight(self.completion_syntax) }
+        unsafe { crate::syntax::reovim_reset_expand_highlight(self.completion_syntax()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_save_search(&self) {
-        unsafe { crate::search::patterns::reovim_save_search_patterns(self.completion_search) }
+        unsafe { crate::search::patterns::reovim_save_search_patterns(self.completion_search()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_restore_search(&self) {
-        unsafe { crate::search::patterns::reovim_restore_search_patterns(self.completion_search) }
+        unsafe { crate::search::patterns::reovim_restore_search_patterns(self.completion_search()) }
     }
     #[inline]
     pub(crate) unsafe fn character(&self, p: *const u8) -> i32 {
@@ -956,7 +968,7 @@ impl OptionHost {
                 0,
                 false,
                 crate::options::retired::utf8proc_grapheme_break_stateful,
-                *self.arabic_shape != 0 && *self.terminal_bidi == 0,
+                *self.arabic_shape() != 0 && *self.terminal_bidi() == 0,
             )
         }
     }
@@ -968,8 +980,8 @@ impl OptionHost {
     pub(crate) unsafe fn init_chartab(&self) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_buf_init_chartab(
-                (*self.windows).text_host,
-                *(*self.windows).current_buf,
+                (*self.windows()).text_host,
+                *(*self.windows()).current_buf,
                 true,
             )
         }
@@ -978,7 +990,7 @@ impl OptionHost {
     pub(crate) unsafe fn buffer_chartab(&self, buf: *mut c_void, global: bool) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_buf_init_chartab(
-                (*self.windows).text_host,
+                (*self.windows()).text_host,
                 buf,
                 global,
             )
@@ -988,7 +1000,7 @@ impl OptionHost {
     pub(crate) unsafe fn check_keyword(&self, var: *mut u8) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_parse_isopt(
-                (*self.windows).text_host,
+                (*self.windows()).text_host,
                 var,
                 ptr::null_mut(),
                 true,
@@ -997,13 +1009,13 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn char_cells(&self, c: i32) -> i32 {
-        unsafe { crate::value::expression::text::reovim_char2cells((*self.windows).text_host, c) }
+        unsafe { crate::value::expression::text::reovim_char2cells((*self.windows()).text_host, c) }
     }
     #[inline]
     pub(crate) unsafe fn digits_int(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_getdigits_int(
-                (*self.windows).text_host,
+                (*self.windows()).text_host,
                 pp,
                 strict,
                 def,
@@ -1014,8 +1026,8 @@ impl OptionHost {
     pub(crate) unsafe fn completion_translate_byte(&self, c: i32) -> *mut u8 {
         unsafe {
             crate::value::expression::text::reovim_transchar_byte_buf(
-                (*self.windows).text_host,
-                *(*self.windows).current_buf,
+                (*self.windows()).text_host,
+                *(*self.windows()).current_buf,
                 c,
             )
         }
@@ -1042,7 +1054,7 @@ impl OptionHost {
     pub(crate) unsafe fn unlet(&self, name: *const u8, len: usize, force: bool) -> i32 {
         unsafe {
             crate::value::expression::evaluator::parser::reovim_do_unlet(
-                self.command_evaluator,
+                self.command_evaluator(),
                 name,
                 len,
                 force,
@@ -1055,7 +1067,7 @@ impl OptionHost {
             let eval_val: crate::value::expression::evaluator::OptionValue =
                 core::ptr::read((&raw const value).cast());
             crate::value::expression::evaluator::reovim_optval_as_tv(
-                self.command_evaluator,
+                self.command_evaluator(),
                 eval_val,
                 numbool,
             )
@@ -1065,7 +1077,7 @@ impl OptionHost {
     pub(crate) unsafe fn set_vim_string(&self, index: i32, value: *const u8, size: isize) {
         unsafe {
             crate::value::expression::evaluator::reovim_set_vim_var_string(
-                self.command_evaluator,
+                self.command_evaluator(),
                 index,
                 value,
                 size,
@@ -1074,13 +1086,13 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn callback_free(&self, cb: *mut Callback) {
-        unsafe { crate::value::expression::reovim_callback_free(self.completion_expression, cb) }
+        unsafe { crate::value::expression::reovim_callback_free(self.completion_expression(), cb) }
     }
     #[inline]
     pub(crate) unsafe fn callback_from_value(&self, cb: *mut Callback, arg: *const Value) -> bool {
         unsafe {
             crate::value::expression::evaluator::reovim_callback_from_typval(
-                self.command_evaluator,
+                self.command_evaluator(),
                 cb,
                 arg,
             )
@@ -1091,7 +1103,7 @@ impl OptionHost {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
                 name,
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1100,7 +1112,7 @@ impl OptionHost {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_get_string(
                 index,
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1110,7 +1122,7 @@ impl OptionHost {
             crate::value::expression::evaluator::vars::reovim_vars_set_value(
                 index,
                 value,
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1118,7 +1130,7 @@ impl OptionHost {
     pub(crate) unsafe fn reset_option_vars(&self) {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_reset_options(
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1134,7 +1146,7 @@ impl OptionHost {
                 command.cast(),
                 cmd,
                 script,
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1142,7 +1154,7 @@ impl OptionHost {
     pub(crate) unsafe fn cmdline_color_global_dictionary(&self) -> *mut Dict {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_get_global_dict(
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1151,7 +1163,7 @@ impl OptionHost {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_set_char(
                 c,
-                (*(*self.screen).messages).vars,
+                (*(*self.screen()).messages()).vars(),
             )
         }
     }
@@ -1159,7 +1171,7 @@ impl OptionHost {
     pub(crate) unsafe fn scriptlocal_name(&self, name: *mut u8) -> *mut u8 {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname(
-                (*(*(*self.screen).messages).vars).user(),
+                (*(*(*self.screen()).messages()).vars()).user(),
                 name,
             )
         }
@@ -1178,7 +1190,7 @@ impl OptionHost {
                 hi,
                 key,
                 hash,
-                (*(*(*self.screen).messages).vars).hash(),
+                (*(*(*self.screen()).messages()).vars()).hash(),
             )
         }
     }
@@ -1187,7 +1199,7 @@ impl OptionHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_set_sctx(
                 current.cast(),
-                (*(*(*self.screen).messages).ui).lua_runtime,
+                (*(*(*self.screen()).messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -1197,7 +1209,7 @@ impl OptionHost {
             crate::lua::converter::executor::reovim_lua_user_expand(
                 xp,
                 result,
-                (*(*(*self.screen).messages).ui).lua_runtime,
+                (*(*(*self.screen()).messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -1211,7 +1223,7 @@ impl OptionHost {
             crate::lua::converter::executor::reovim_lua_expand_get_matches(
                 count,
                 results,
-                (*(*(*self.screen).messages).ui).lua_runtime,
+                (*(*(*self.screen()).messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -1220,7 +1232,7 @@ impl OptionHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_expand_pat(
                 xp,
-                (*(*(*self.screen).messages).ui).lua_runtime,
+                (*(*(*self.screen()).messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -1471,7 +1483,7 @@ impl OptionHost {
     pub(crate) unsafe fn expression_map_locked(&self) -> bool {
         unsafe {
             crate::command::lifecycle::reovim_cmd_expression_locked(
-                (*(*self.screen).messages).sleep_host,
+                (*(*self.screen()).messages()).sleep_host(),
             )
         }
     }
@@ -1481,7 +1493,7 @@ impl OptionHost {
             crate::input::register::reovim_valid_yank_reg(
                 reg,
                 writing,
-                (*(*self.screen).messages).registers,
+                (*(*self.screen()).messages()).registers(),
             )
         }
     }
@@ -1499,7 +1511,7 @@ impl OptionHost {
                 output,
                 allocated,
                 error,
-                (*(*self.screen).messages).registers,
+                (*(*self.screen()).messages()).registers(),
             )
         }
     }
@@ -1515,20 +1527,22 @@ impl OptionHost {
                 reg,
                 literal,
                 remcr,
-                (*(*self.screen).messages).registers,
+                (*(*self.screen()).messages()).registers(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_expression_register(&self) -> i32 {
         unsafe {
-            crate::input::register::reovim_get_expr_register((*(*self.screen).messages).registers)
+            crate::input::register::reovim_get_expr_register(
+                (*(*self.screen()).messages()).registers(),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_expression_line(&self) -> *mut u8 {
         unsafe {
-            crate::input::register::reovim_get_expr_line((*(*self.screen).messages).registers)
+            crate::input::register::reovim_get_expr_line((*(*self.screen()).messages()).registers())
         }
     }
     #[inline]
@@ -1623,7 +1637,7 @@ impl OptionHost {
             crate::storage::buffer::reovim_buffer_type(
                 b,
                 4,
-                (*self.completion_status).storage_buffer(),
+                (*self.completion_status()).storage_buffer(),
             )
         }
     }
@@ -2089,7 +2103,7 @@ impl OptionHost {
     pub(crate) unsafe fn configure_float(&self, window: *mut c_void) {
         unsafe {
             let config = window.byte_add(crate::value::window::WIN_CONFIG);
-            crate::value::window::reovim_win_config_float(window, config, self.windows);
+            crate::value::window::reovim_win_config_float(window, config, self.windows());
         }
     }
     #[inline]
@@ -2113,7 +2127,7 @@ impl OptionHost {
             }
         }
         unsafe {
-            crate::screen::reovim_check_screensize(min_rows, MIN_COLUMNS, self.screen);
+            crate::screen::reovim_check_screensize(min_rows, MIN_COLUMNS, self.screen());
         }
     }
     #[inline]
@@ -2126,7 +2140,7 @@ impl OptionHost {
                     .as_ptr()
                     .cast(),
             );
-            let msgs = (*self.screen).messages;
+            let msgs = (*self.screen()).messages();
             crate::message::reovim_msg_source(HLF_W, msgs);
             crate::message::reovim_msg(warning, HLF_W, msgs);
             self.set_vim_string(VV_WARNINGMSG, warning, -1);

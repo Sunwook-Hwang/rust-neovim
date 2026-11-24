@@ -23,7 +23,7 @@ pub struct Header {
 pub(crate) unsafe fn cells(character: i32) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_char2cells(
-            (*crate::input::input_hf::messages()).text,
+            (*crate::input::input_hf::messages()).text(),
             character,
         )
     }
@@ -49,7 +49,7 @@ pub(crate) unsafe fn error(text: *const u8) -> bool {
 pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_getdigits_int32(
-            (*crate::input::input_hf::messages()).text,
+            (*crate::input::input_hf::messages()).text(),
             text,
             strict,
             default,
@@ -125,14 +125,14 @@ pub(crate) unsafe fn command(text: *const u8) -> i32 {
 #[inline]
 pub(crate) unsafe fn redraw() {
     unsafe {
-        crate::screen::reovim_status_redraw_curbuf((*crate::input::input_hf::messages()).screen)
+        crate::screen::reovim_status_redraw_curbuf((*crate::input::input_hf::messages()).screen())
     }
 }
 #[inline]
 pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
     unsafe {
         crate::value::expression::evaluator::reovim_eval_to_string_eap(
-            (*crate::input::input_hf::messages()).evaluator,
+            (*crate::input::input_hf::messages()).evaluator(),
             source,
             join,
             ptr::null_mut(),
@@ -190,7 +190,7 @@ unsafe fn format_value(out: *mut u8, capacity: usize, format: *const u8, value: 
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            (*crate::input::input_hf::messages()).formatter,
+            (*crate::input::input_hf::messages()).formatter(),
         )
     }
 }

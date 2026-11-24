@@ -18,7 +18,7 @@ unsafe fn duplicate(m: *const Host, field: *const u8) {
         } else {
             field
         };
-        snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+        snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
         crate::message::reovim_smsg(0, m);
         crate::message::reovim_verbose_leave(m);
     }

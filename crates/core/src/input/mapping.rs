@@ -168,7 +168,7 @@ impl MappingHost {
     unsafe fn word_character(&self, text: *const u8) -> bool {
         unsafe {
             crate::value::expression::text::reovim_vim_iswordp_buf(
-                (*crate::input::input_hf::messages()).text,
+                (*crate::input::input_hf::messages()).text(),
                 text,
                 *self.current_buffer(),
             )
@@ -249,7 +249,7 @@ impl MappingHost {
     unsafe fn find_function(&self, name: *const u8) -> *mut c_void {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_find_func(
-                (*(*crate::input::input_hf::messages()).vars).user(),
+                (*(*crate::input::input_hf::messages()).vars()).user(),
                 name,
             )
             .cast()
@@ -271,7 +271,7 @@ impl MappingHost {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_set_char(
                 character,
-                (*crate::input::input_hf::messages()).vars,
+                (*crate::input::input_hf::messages()).vars(),
             )
         }
     }
@@ -292,14 +292,14 @@ impl MappingHost {
                 format,
                 ptr::null_mut(),
                 args.as_mut_ptr(),
-                (*crate::input::input_hf::messages()).formatter,
+                (*crate::input::input_hf::messages()).formatter(),
             );
         }
     }
     unsafe fn missing_character(&self, output: *mut u8, capacity: usize, character: i32) {
         unsafe {
             let m = &*crate::input::input_hf::messages();
-            let t = &*m.text;
+            let t = &*m.text();
             let decoded = if character < 0 {
                 (-character) & 255
             } else {
@@ -314,7 +314,7 @@ impl MappingHost {
                 !buffer.is_null()
                     && decoded == 13
                     && crate::options::reovim_get_fileformat(buffer, self.options()) == 2,
-                *m.display_flags & m.uhex_mask != 0,
+                *m.display_flags() & m.uhex_mask() != 0,
             );
             let mut args = [string_value(translated), end_value()];
             self.format(
@@ -361,7 +361,7 @@ impl MappingHost {
                 end_value(),
             ];
             self.format(
-                m.io_buffer,
+                m.io_buffer(),
                 crate::input::IO_CAPACITY,
                 c"'langmap': Mapping from %.*s to %.*s will not work properly"
                     .as_ptr()
@@ -379,8 +379,8 @@ impl MappingHost {
             }
             let mut args = [string_value(text), end_value()];
             self.format(
-                m.multiline_buffer,
-                m.multiline_capacity,
+                m.multiline_buffer(),
+                m.multiline_capacity(),
                 c"E5108: %s".as_ptr().cast(),
                 &mut args,
             );
@@ -393,7 +393,7 @@ impl MappingHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_set_sctx(
                 context.cast(),
-                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -403,7 +403,7 @@ impl MappingHost {
             crate::lua::converter::executor::reovim_lua_funcref_str(
                 reference,
                 arena.cast(),
-                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -412,7 +412,7 @@ impl MappingHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_copy_ref(
                 reference,
-                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -421,7 +421,7 @@ impl MappingHost {
         unsafe {
             crate::lua::converter::executor::reovim_lua_free_ref(
                 reference,
-                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -443,7 +443,7 @@ impl MappingHost {
                 0,
                 ptr::null_mut(),
                 error,
-                (*(*crate::input::input_hf::messages()).ui).lua_runtime,
+                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
         }
     }
@@ -451,7 +451,7 @@ impl MappingHost {
     unsafe fn boolean(&self, value: *const Value) -> i64 {
         unsafe {
             crate::value::control::reovim_value_bool(
-                (*crate::input::input_hf::messages()).value_control,
+                (*crate::input::input_hf::messages()).value_control(),
                 value,
             )
         }
@@ -461,7 +461,7 @@ impl MappingHost {
         unsafe {
             crate::decoration::clear_api_error(
                 error,
-                (*crate::input::input_hf::messages()).allocation,
+                (*crate::input::input_hf::messages()).allocation(),
             )
         }
     }
@@ -469,7 +469,7 @@ impl MappingHost {
     unsafe fn eval_string(&self, source: *mut u8, join: bool, simple: bool) -> *mut u8 {
         unsafe {
             crate::value::expression::evaluator::reovim_eval_to_string_eap(
-                (*crate::input::input_hf::messages()).evaluator,
+                (*crate::input::input_hf::messages()).evaluator(),
                 source,
                 join,
                 ptr::null_mut(),
@@ -1450,7 +1450,7 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     put_pair(&mut dict,c"mode",api_text(mode));put_pair(&mut dict,c"abbr",api_number(i64::from(abbreviation)));put_pair(&mut dict,c"mode_bits",api_number((*entry).mode as i64));dict
 });
 export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let _values=(*(*h.options()).windows).values;
+    let _values=(*(*h.options()).windows()).values;
     let name=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
     let mode=if (*arguments.add(1)).kind==0 {c"nvo".as_ptr().cast()} else {
         let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),false);
@@ -1460,7 +1460,7 @@ export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::H
     (*result).data.number=i64::from(reovim_map_to_exists(name,mode,abbreviation,h));
 });
 export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->(),h,{
-    let values=(*(*h.options()).windows).values;(*result).kind=2;(*result).data.string=ptr::null_mut();
+    let values=(*(*h.options()).windows()).values;(*result).kind=2;(*result).data.string=ptr::null_mut();
     let keys=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false).cast_mut();if *keys==0 {return;}
     let mut buffer=[0u8;65];let mut abbreviation=false;let mut dictionary=false;
     let mode=if (*arguments.add(1)).kind!=0 {
@@ -1493,7 +1493,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
 export!(reovim_f_maparg,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,1,h)});
 export!(reovim_f_mapcheck,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,0,h)});
 export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let values=(*(*h.options()).windows).values;let abbreviation=(*arguments).kind!=0 && h.boolean(arguments)!=0;
+    let values=(*(*h.options()).windows()).values;let abbreviation=(*arguments).kind!=0 && h.boolean(arguments)!=0;
     crate::value::reovim_tv_list_alloc_ret(values,result,-1);
     for local in 0..=1 {
         for hash in 0..if abbreviation {1} else {256} {
@@ -1557,7 +1557,7 @@ export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
 
 export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
     if (*h.input()).check_secure() {return;}
-    let values=(*(*h.options()).windows).values;let mut number_buffer=[0u8;65];
+    let values=(*(*h.options()).windows()).values;let mut number_buffer=[0u8;65];
     let dictionary;let abbreviation;
     let mode_text=if (*arguments).kind==5 {
         dictionary=(*arguments).data.dict;
@@ -1613,9 +1613,11 @@ unsafe fn previous_character(h: &MappingHost, line: *mut u8, text: *mut u8) -> *
             return text;
         }
         let previous = text.sub(1);
-        previous.sub(
-            crate::value::mbyte::reovim_utf_head_off(line, previous, (*h.options()).mbyte) as usize,
-        )
+        previous.sub(crate::value::mbyte::reovim_utf_head_off(
+            line,
+            previous,
+            (*h.options()).mbyte(),
+        ) as usize)
     }
 }
 export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->bool,h,{
@@ -1643,7 +1645,7 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
             key=(*h.input()).save_string(key,CStr::from_ptr(key.cast()).count_bytes());
             crate::text_unicode::reovim_text_unescape_keys(key,128,254,88);key_length=CStr::from_ptr(key.cast()).count_bytes() as i32;
         }
-        let matched=(*entry).mode & *(*h.options()).state!=0 && key_length==length && strncmp(key.cast(),word.cast(),length as usize)==0;
+        let matched=(*entry).mode & *(*h.options()).state()!=0 && key_length==length && strncmp(key.cast(),word.cast(),length as usize)==0;
         if key!=(*entry).keys {(*h.input()).free(key.cast());}
         if matched {break;}
         if (*entry).next.is_null() {entry=global;global=ptr::null_mut();} else {entry=(*entry).next;}

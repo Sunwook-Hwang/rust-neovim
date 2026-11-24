@@ -77,7 +77,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(
 ) {
     unsafe {
         let h = &*host;
-        let msg_host = (*crate::host_tables::ui()).messages;
+        let msg_host = (*crate::host_tables::ui()).messages();
         let mut text = [0u8; 30];
         if field::<i32>(window(h), 0, h) != 0 || number {
             let width = crate::screen::reovim_number_width(window(h), crate::host_tables::screen())
@@ -106,7 +106,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
 ) {
     unsafe {
         let h = &*host;
-        let msg_host = (*crate::host_tables::ui()).messages;
+        let msg_host = (*crate::host_tables::ui()).messages();
         let saved = *h.silent;
         if crate::message::reovim_message_filtered(
             crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
@@ -168,7 +168,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let msg_host = (*crate::host_tables::ui()).messages;
+        let msg_host = (*crate::host_tables::ui()).messages();
         if ((i64::from(*h.substitutions) > *h.report
             && (*h.key_typed || *h.sub_lines > 1 || *h.report < 1))
             || count_only)
@@ -346,7 +346,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_copy(
         if *h.visual_active {
             super::ex_cmds_retired::check_pos(buffer(h), h.visual);
         }
-        crate::message::reovim_msgmore(count, (*crate::host_tables::ui()).messages);
+        crate::message::reovim_msgmore(count, (*crate::host_tables::ui()).messages());
     }
 }
 /// # Safety
@@ -415,7 +415,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
         if !reovim_sub_message(false, host) && buffer(h) == original {
             crate::message::reovim_msgmore(
                 super::ranges::lines(&*h.range) - old_count,
-                (*crate::host_tables::ui()).messages,
+                (*crate::host_tables::ui()).messages(),
             );
         }
     }

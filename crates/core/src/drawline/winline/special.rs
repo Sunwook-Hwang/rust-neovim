@@ -64,7 +64,7 @@ pub(super) unsafe fn kernel_special(
                 middle = tab_cell(w, 3);
                 last = tab_cell(w, 4);
             }
-            let showbreak = crate::options::reovim_get_showbreak_value(w, grid.options);
+            let showbreak = crate::options::reovim_get_showbreak_value(w, grid.options());
             if *showbreak != 0
                 && line.virtual_column == line.showbreak_column
                 && *field::<i32>(w, crate::value::window::WIN_WRAP) != 0
@@ -169,7 +169,7 @@ pub(super) unsafe fn kernel_special(
             && (*field::<i32>(w, crate::value::window::WIN_LIST) != 0
                 || ((line.from_column >= 0 || previous_start >= 0)
                     && line.to_column > line.virtual_column
-                    && *screen.visual_mode != 22
+                    && *screen.visual_mode() != 22
                     && line.column < width
                     && !(no_invert
                         && line.line
@@ -218,9 +218,11 @@ pub(super) unsafe fn kernel_special(
                 chartab,
                 *text_host.initialized(),
                 decoded == 13
-                    && crate::options::reovim_get_fileformat(buffer, (*screen.messages).options)
-                        == MAC_FORMAT,
-                *screen.display_flags & UHEX_FLAG != 0,
+                    && crate::options::reovim_get_fileformat(
+                        buffer,
+                        (*screen.messages()).options(),
+                    ) == MAC_FORMAT,
+                *screen.display_flags() & UHEX_FLAG != 0,
             );
             let n = crate::text::length(translated).min(line.extra.len() - 1);
             ptr::copy_nonoverlapping(translated, line.extra.as_mut_ptr(), n);
@@ -229,7 +231,7 @@ pub(super) unsafe fn kernel_special(
             if line.extra_count == 0 {
                 line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
             }
-            if *screen.display_flags & UHEX_FLAG != 0 && *field::<i32>(w, WIN_RIGHTLEFT) != 0 {
+            if *screen.display_flags() & UHEX_FLAG != 0 && *field::<i32>(w, WIN_RIGHTLEFT) != 0 {
                 crate::text::reovim_text_reverse(line.extra_pointer, ptr::null_mut());
             }
             line.extra_cell = 0;
@@ -255,7 +257,7 @@ pub(super) unsafe fn kernel_special(
             state.saved_attribute = line.character_attribute;
             state.cell = super::super::ascii_cell(state.code as u8);
         } else if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-            && (*screen.visual_mode == 22 || *screen.visual_mode == b'v' as i32)
+            && (*screen.visual_mode() == 22 || *screen.visual_mode() == b'v' as i32)
             && crate::foundations::state_retired::entry_virtual_active(w)
             && line.to_column != i32::MAX
             && line.virtual_column < line.to_column

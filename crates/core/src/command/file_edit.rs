@@ -551,7 +551,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
             }
             super::ex_cmds_retired::check_lnums(false);
             if old_buffer && !auto_buffer {
-                let msg_host = (*crate::host_tables::ui()).messages;
+                let msg_host = (*crate::host_tables::ui()).messages();
                 let saved = *n.scroll;
                 if super::ex_cmds_retired::shortmess(id(h, 17))
                     && *b.overwrite() == 0

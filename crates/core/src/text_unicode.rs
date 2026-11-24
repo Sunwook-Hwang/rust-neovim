@@ -1056,7 +1056,7 @@ unsafe extern "C" fn escape_alloc(size: usize) -> *mut u8 {
 
 unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
     unsafe {
-        crate::value::expression::text::reovim_rem_backslash(reovim_message_core_host.text, p)
+        crate::value::expression::text::reovim_rem_backslash(reovim_message_core_host.text(), p)
     }
 }
 
@@ -1076,8 +1076,8 @@ pub(crate) unsafe fn escape_text(
             cc,
             bsl,
             escape_rem_backslash,
-            msg.breaks,
-            *msg.arabic != 0 && *msg.bidi == 0,
+            msg.breaks(),
+            *msg.arabic() != 0 && *msg.bidi() == 0,
             escape_alloc,
         )
     }

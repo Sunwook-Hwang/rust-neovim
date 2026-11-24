@@ -903,7 +903,7 @@ unsafe fn color_map(h: &Host, arena: *mut Arena) -> Dict {
         let mut out =
             helpers::reovim_api_arena_dict(vim_hf::helpers(), arena, highlight_group::COLORS_COUNT);
         for i in 0..highlight_group::COLORS_COUNT {
-            let c = &*(*vim_hf::highlights()).colors.add(i);
+            let c = &*(*vim_hf::highlights()).colors().add(i);
             if c.name.is_null() {
                 break;
             }
@@ -1157,7 +1157,7 @@ unsafe fn get_highlight_ns(h: &Host, opts: *const NamespaceOptions, err: *mut Er
                 read::<i32>(win, crate::value::window::WIN_NS_HL) as i64
             }
         } else {
-            *(*vim_hf::highlight_core()).ns_global as i64
+            *(*vim_hf::highlight_core()).ns_global() as i64
         }
     }
 }
@@ -1167,14 +1167,14 @@ unsafe fn set_highlight_ns(h: &Host, ns: i64, err: *mut Error) {
             invalid_integer(h, err, c"namespace", ns);
             return;
         }
-        *(*vim_hf::highlight_core()).ns_global.cast_mut() = ns as i32;
+        *(*vim_hf::highlight_core()).ns_global().cast_mut() = ns as i32;
         hlcore::namespace::hl_check_ns(&*vim_hf::highlight_core());
         screen::reovim_redraw_all_later(UPD_NOT_VALID, vim_hf::screen());
     }
 }
 unsafe fn set_highlight_ns_fast(h: &Host, ns: i64, _err: *mut Error) {
     unsafe {
-        *(*vim_hf::highlight_core()).ns_fast.cast_mut() = ns as i32;
+        *(*vim_hf::highlight_core()).ns_fast().cast_mut() = ns as i32;
         hlcore::namespace::hl_check_ns(&*vim_hf::highlight_core());
     }
 }
@@ -1426,16 +1426,16 @@ unsafe fn strwidth(h: &Host, text: String, err: *mut Error) -> i64 {
             return 0;
         }
         let g = &*vim_hf::grids();
-        let o = &*g.options;
+        let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             text.data,
             0,
             false,
             &widths,
-            o.unicode_property,
+            o.unicode_property(),
             crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
-            *g.arabic != 0 && *g.bidi == 0,
+            *g.arabic() != 0 && *g.bidi() == 0,
         ) as i64
     }
 }
@@ -1743,7 +1743,7 @@ unsafe fn inspect_cell(
 ) -> Array {
     unsafe {
         let mut out = helpers::empty_array();
-        let mut g = (*vim_hf::grids()).default;
+        let mut g = (*vim_hf::grids()).default();
         let pum_grid =
             (&raw mut crate::startup::globals_retired::pum_grid).cast::<crate::compositor::Grid>();
         if grid == (*pum_grid).handle as i64 {
@@ -1818,7 +1818,7 @@ unsafe fn screenshot(_h: &Host, path: String) {
 unsafe fn invalidate_glyphs(h: &Host) {
     unsafe {
         crate::grid::controller::abi::reovim_grid_schar_cache_clear(vim_hf::grids());
-        *(*vim_hf::screen()).must_redraw = CLEAR_REDRAW;
+        *(*vim_hf::screen()).must_redraw() = CLEAR_REDRAW;
     }
 }
 unsafe fn unpack(_h: &Host, text: String, arena: *mut Arena, err: *mut Error) -> Object {
@@ -2048,7 +2048,7 @@ unsafe fn put_text(
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(vim_hf::helpers(), &mut saved);
         let visual = *(*vim_hf::windows()).visual_active;
-        let silent = (*crate::input::input_hf::messages()).silent;
+        let silent = (*crate::input::input_hf::messages()).silent();
         *silent += 1;
         register::put::reovim_do_put(
             0,
@@ -2245,13 +2245,14 @@ unsafe fn echo(
             data: opts.data,
             source: opts.source,
         };
-        let (saved_wait, saved_lines, saved_any) = (*m.wait_return, *m.lines_left, *m.did_any);
+        let (saved_wait, saved_lines, saved_any) =
+            (*m.wait_return(), *m.lines_left(), *m.did_any());
         let mut needs_clear = !history;
         if opts.truncate {
             *vim_hf::no_wait_return() += 1;
-            *m.lines_left = 0;
-            *m.did_any = true;
-            *m.no_more.cast_mut() = true;
+            *m.lines_left() = 0;
+            *m.did_any() = true;
+            *m.no_more().cast_mut() = true;
         }
         id = crate::message::reovim_msg_multihl(
             opts.id,
@@ -2264,11 +2265,11 @@ unsafe fn echo(
             vim_hf::messages(),
         );
         if opts.truncate {
-            *m.no_more.cast_mut() = false;
-            *m.did_any = saved_any;
-            *m.lines_left = saved_lines;
+            *m.no_more().cast_mut() = false;
+            *m.did_any() = saved_any;
+            *m.lines_left() = saved_lines;
             *vim_hf::no_wait_return() -= 1;
-            *m.wait_return = saved_wait;
+            *m.wait_return() = saved_wait;
         }
         if opts.verbose {
             crate::message::reovim_verbose_leave(vim_hf::messages());
@@ -2316,10 +2317,10 @@ unsafe fn redraw_status(h: &Host, win: *mut c_void, opts: *mut RedrawOptions, fl
             } else {
                 hlcore::namespace::win_check_ns_hl(win, &*vim_hf::highlight_core());
                 if (*opts).winbar {
-                    crate::statusline::reovim_win_redr_winbar(win, (*vim_hf::screen()).status);
+                    crate::statusline::reovim_win_redr_winbar(win, (*vim_hf::screen()).status());
                 }
                 if (*opts).statusline {
-                    crate::statusline::reovim_win_redr_status(win, (*vim_hf::screen()).status);
+                    crate::statusline::reovim_win_redr_status(win, (*vim_hf::screen()).status());
                 }
                 hlcore::namespace::win_check_ns_hl(ptr::null_mut(), &*vim_hf::highlight_core());
             }
@@ -2409,19 +2410,19 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         }
         let mut flush_ui = (*opts).flush;
         if (*opts).tabline {
-            if *s.redraw_tabline
+            if *s.redraw_tabline()
                 && read::<i32>(*w.first_win, crate::value::window::WIN_LINES_VALID) == 0
             {
                 (*opts).flush = true;
             } else {
-                crate::statusline::reovim_draw_tabline(s.status);
+                crate::statusline::reovim_draw_tabline(s.status());
             }
             flush_ui = true;
         }
-        let saved_lazy = *s.lazyredraw != 0;
-        let saved_disabled = *s.redrawing_disabled;
-        *s.redrawing_disabled = 0;
-        *s.lazyredraw.cast_mut() = 0;
+        let saved_lazy = *s.lazyredraw() != 0;
+        let saved_disabled = *s.redrawing_disabled();
+        *s.redrawing_disabled() = 0;
+        *s.lazyredraw().cast_mut() = 0;
         if (*opts).statuscolumn || (*opts).statusline || (*opts).winbar {
             if win.is_null() {
                 let mut wp = first_window(w, *w.current_tab);
@@ -2457,8 +2458,8 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         if flush_ui {
             crate::ui::reovim_ui_flush(vim_hf::ui());
         }
-        *s.redrawing_disabled = saved_disabled;
-        *s.lazyredraw.cast_mut() = i32::from(saved_lazy);
+        *s.redrawing_disabled() = saved_disabled;
+        *s.lazyredraw().cast_mut() = i32::from(saved_lazy);
     }
 }
 unsafe fn complete_set(
@@ -2555,7 +2556,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
             for offset in vim_hf::changedticks() {
                 buf.byte_add(offset).cast::<i64>().write(tick);
             }
-            let options = (*vim_hf::grids()).options;
+            let options = (*vim_hf::grids()).options();
             crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS, options);
             if scratch {
                 for (index, text) in [
@@ -2766,11 +2767,11 @@ unsafe fn eval_statusline(
     unsafe {
         let opts = &*opts;
         let w = &*vim_hf::windows();
-        let status = (*vim_hf::screen()).status;
+        let status = (*vim_hf::screen()).status();
         let s = &*status;
         if text.size < 2 || *text.data != b'%' || *text.data.add(1) != b'!' {
             let error =
-                crate::options::reovim_check_stl_option(text.data, (*vim_hf::grids()).options);
+                crate::options::reovim_check_stl_option(text.data, (*vim_hf::grids()).options());
             if !error.is_null() {
                 validation(h, err, helpers::bytes(error));
                 return helpers::empty_dict();
@@ -2850,7 +2851,7 @@ unsafe fn eval_statusline(
                 &mut line_id,
                 &mut cursor_id,
                 &mut number_id,
-                (*vim_hf::screen()).decorations,
+                (*vim_hf::screen()).decorations(),
             );
             column.signs = signs.as_mut_ptr();
             column.fold = fold_info_screen(win, line);
@@ -2880,7 +2881,7 @@ unsafe fn eval_statusline(
             } else {
                 vim_hf::statusline_groups()[5]
             };
-            let vars = (*vim_hf::messages()).vars;
+            let vars = (*vim_hf::messages()).vars();
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 s.line_variable(),
                 line as i64,

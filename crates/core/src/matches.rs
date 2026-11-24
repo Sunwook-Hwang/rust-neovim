@@ -209,10 +209,10 @@ unsafe fn window_attr(w: *mut c_void, n: i32) -> i32 {
     unsafe {
         let attrs = *field::<*mut i32>(w, 5);
         let hl = &*highlight_host();
-        *(if !attrs.is_null() && *hl.ns_fast < 0 {
+        *(if !attrs.is_null() && *hl.ns_fast() < 0 {
             attrs
         } else {
-            *hl.active_attributes
+            *hl.active_attributes()
         })
         .add(n as usize)
     }
@@ -996,7 +996,7 @@ pub unsafe fn match_add(
 
 unsafe fn report_match_error(code: i32, value: i64, text: *const u8) {
     unsafe {
-        let messages = &*(*screen_host()).messages;
+        let messages = &*(*screen_host()).messages();
         let format = *error_texts().add(code as usize);
         if matches!(code, 7..=9 | 15) {
             let text = if code == 15 {

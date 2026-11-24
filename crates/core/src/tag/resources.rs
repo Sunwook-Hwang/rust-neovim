@@ -40,7 +40,7 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
             }
         }
         if result == 0 {
-            (*options).invalid_argument
+            (*options).invalid_argument()
         } else {
             ptr::null()
         }

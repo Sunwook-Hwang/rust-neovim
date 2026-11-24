@@ -105,7 +105,7 @@ unsafe fn cursor_block(a0: bool) -> bool {
     unsafe {
         crate::cursor::shape::reovim_cursor_is_block_during_visual(
             a0,
-            (*(*(*screen_host()).messages).ui).shape,
+            (*(*(*screen_host()).messages()).ui()).shape(),
         )
     }
 }
@@ -162,7 +162,7 @@ pub(super) unsafe fn reovim_winline_visual(
                 (visual, current_cursor)
             };
             (*out).in_visual = n >= (*top).line && n <= (*bottom).line;
-            let mode = *(*screen_host()).visual_mode;
+            let mode = *(*screen_host()).visual_mode();
             if mode == 22 {
                 if (*out).in_visual {
                     (*line).from_column = *field::<i32>(w, WINDOW_OLD_FIRST);
@@ -189,7 +189,7 @@ pub(super) unsafe fn reovim_winline_visual(
                         }
                     }
                 }
-                if *(*screen_host()).visual_mode != b'V' as i32 && n == (*bottom).line {
+                if *(*screen_host()).visual_mode() != b'V' as i32 && n == (*bottom).line {
                     if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
                         == b'e'
                         && (*bottom).col == 0
@@ -731,7 +731,7 @@ pub(super) unsafe fn reovim_winline_highlights(
             &mut (*line).virtual_below,
             virtual_lines,
             true,
-            screen.decorations,
+            screen.decorations(),
         );
         (*line).filler_lines += (*line).virtual_line_count;
         if n == *field::<i32>(w, crate::value::window::WIN_TOPLINE) {
@@ -764,7 +764,7 @@ pub(super) unsafe fn reovim_winline_highlights(
             &mut sign_attr,
             &mut (*line).sign_cursorline_attribute,
             &mut (*line).sign_number_attribute,
-            screen.decorations,
+            screen.decorations(),
         );
         let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());
         let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
@@ -796,7 +796,7 @@ pub(super) unsafe fn reovim_winline_highlights(
         if crate::storage::buffer::reovim_buffer_type(
             *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
             2,
-            (*screen.status).storage_buffer(),
+            (*screen.status()).storage_buffer(),
         ) && crate::quickfix::retired::qf_current_entry(w) == n
         {
             (*line).line_attribute = attribute(w, QUICKFIX_ATTR);
@@ -985,7 +985,7 @@ pub(super) unsafe fn reovim_winline_margins(
                 true,
                 decoration_state(),
                 provider_end - 1,
-                screen.decorations,
+                screen.decorations(),
             );
         }
         if (*line).column >= view_width {
@@ -1258,7 +1258,7 @@ pub(super) unsafe fn kernel_area(
     out: &mut AreaState,
 ) {
     unsafe {
-        let decorations = (*screen_host()).decorations;
+        let decorations = (*screen_host()).decorations();
         if line.extra_count == 0 || !line.extra_for_extmark {
             line.reset_extra_attribute = false;
         }
@@ -1505,9 +1505,9 @@ unsafe fn text_cells(position: *const u8) -> i32 {
         if *position < 128 {
             return 1;
         }
-        let options = &*(*grid_host()).options;
+        let options = &*(*grid_host()).options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(position, &widths, options.unicode_property)
+        crate::unicode::reovim_unicode_ptr2cells(position, &widths, options.unicode_property())
     }
 }
 

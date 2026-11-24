@@ -280,8 +280,8 @@ pub(super) unsafe fn decode(
         let w = h.windows();
         let buffer = *w.current_buf;
         let reader = Decoder {
-            mbyte: &*(*h.messages()).mbyte,
-            allocation: (*h.messages()).allocation,
+            mbyte: &*(*h.messages()).mbyte(),
+            allocation: (*h.messages()).allocation(),
             lines_before: linecnt,
             current_line_count: (*field::<Lines>(buffer, crate::storage::memline::LINES_OFFSET))
                 .count,

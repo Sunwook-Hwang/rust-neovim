@@ -40,36 +40,134 @@ pub struct ColorItem {
     pub global: bool,
 }
 #[repr(C)]
-pub struct Host {
-    pub allocation: *const AllocationHost,
-    pub arrays: *const ArrayHost,
-    pub groups: *const GroupHost,
-    pub providers: *const ProviderHost,
-    pub entries: *mut Set,
-    pub combine: *mut Map,
-    pub blend: *mut Map,
-    pub through: *mut Map,
-    pub urls: *mut Set,
-    pub namespace_colors: *mut Map,
-    pub namespace_attrs: *mut Map,
-    pub active: *mut bool,
-    pub recursive: *mut bool,
-    pub namespace_recursive: *mut i32,
-    pub attributes: *mut i32,
-    pub last_attributes: *mut i32,
-    pub active_attributes: *mut *mut i32,
-    pub names: *const *const u8,
-    pub constants: [i32; 6],
-    pub ns_fast: *const i32,
-    pub ns_win: *mut i32,
-    pub ns_global: *const i32,
-    pub ns_active: *mut i32,
-    pub need_changed: *mut bool,
-    pub current_window: *mut *mut c_void,
-    pub popup_blend: *const i64,
-    pub redraw_popup: *mut bool,
-    pub window_offsets: [usize; 13],
-    pub too_many_text: *const u8,
+pub struct Host(pub u8);
+
+impl Host {
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn arrays(&self) -> *const ArrayHost {
+        (&raw const crate::profile_retired::reovim_array_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn groups(&self) -> *const GroupHost {
+        (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn providers(&self) -> *const ProviderHost {
+        (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn entries(&self) -> *mut Set {
+        &raw mut retired::attr_entries
+    }
+    #[inline(always)]
+    pub(crate) fn combine(&self) -> *mut Map {
+        &raw mut retired::combine_attr_entries
+    }
+    #[inline(always)]
+    pub(crate) fn blend(&self) -> *mut Map {
+        &raw mut retired::blend_attr_entries
+    }
+    #[inline(always)]
+    pub(crate) fn through(&self) -> *mut Map {
+        &raw mut retired::blendthrough_attr_entries
+    }
+    #[inline(always)]
+    pub(crate) fn urls(&self) -> *mut Set {
+        &raw mut retired::urls
+    }
+    #[inline(always)]
+    pub(crate) fn namespace_colors(&self) -> *mut Map {
+        &raw mut retired::ns_hls
+    }
+    #[inline(always)]
+    pub(crate) fn namespace_attrs(&self) -> *mut Map {
+        &raw mut retired::ns_hl_attr
+    }
+    #[inline(always)]
+    pub(crate) fn active(&self) -> *mut bool {
+        &raw mut retired::hlstate_active
+    }
+    #[inline(always)]
+    pub(crate) fn recursive(&self) -> *mut bool {
+        &raw mut retired::reovim_attribute_recursive
+    }
+    #[inline(always)]
+    pub(crate) fn namespace_recursive(&self) -> *mut i32 {
+        &raw mut retired::reovim_namespace_recursive
+    }
+    #[inline(always)]
+    pub(crate) fn attributes(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::highlight_attr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn last_attributes(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::highlight_attr_last).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn active_attributes(&self) -> *mut *mut i32 {
+        (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn names(&self) -> *const *const u8 {
+        (&raw const crate::startup::globals_retired::hlf_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn constants(&self) -> [i32; 6] {
+        [
+            retired::HLF_INACTIVE,
+            retired::HLF_NFLOAT,
+            retired::HLF_PNI,
+            retired::HLF_PST,
+            retired::HLF_BORDER,
+            0,
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn ns_fast(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::ns_hl_fast).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ns_win(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::ns_hl_win).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ns_global(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::ns_hl_global).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ns_active(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::ns_hl_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn need_changed(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_highlight_changed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_window(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn popup_blend(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_pb).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_popup(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::must_redraw_pum).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn window_offsets(&self) -> [usize; 13] {
+        retired::WINDOW_OFFSETS
+    }
+    #[inline(always)]
+    pub(crate) fn too_many_text(&self) -> *const u8 {
+        c"E424: Too many different highlighting attributes in use"
+            .as_ptr()
+            .cast()
+    }
 }
 pub fn empty_attrs() -> HlAttrs {
     HlAttrs {
@@ -94,14 +192,14 @@ fn entry(attrs: HlAttrs, kind: i32, id1: i32, id2: i32) -> Entry {
     }
 }
 unsafe fn read_entry(h: &Host, id: i32) -> Entry {
-    unsafe { *(*h.entries).keys.cast::<Entry>().add(id as usize) }
+    unsafe { *(*h.entries()).keys.cast::<Entry>().add(id as usize) }
 }
 unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
     unsafe { w.cast::<u8>().add(off).cast() }
 }
 unsafe fn clear_map(map: *mut Map, h: &Host) {
     unsafe {
-        maps::reovim_mh_clear(ptr::addr_of_mut!((*map).set.hash), h.arrays);
+        maps::reovim_mh_clear(ptr::addr_of_mut!((*map).set.hash), h.arrays());
     }
 }
 unsafe fn map_get<T: Copy>(
@@ -120,7 +218,7 @@ unsafe fn map_get<T: Copy>(
             kind,
             mem::size_of::<T>(),
             ptr::addr_of!(initial).cast(),
-            h.arrays,
+            h.arrays(),
         )
         .cast::<T>()
     }
@@ -175,7 +273,7 @@ unsafe fn map_put<T: Copy>(
             ptr::addr_of!(value).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            h.arrays,
+            h.arrays(),
         )
         .cast::<T>() = value;
     }
@@ -189,7 +287,7 @@ unsafe fn alloc_array(arena: *mut Arena, capacity: usize, h: &Host) -> ApiArray 
                 arena,
                 capacity * mem::size_of::<ApiObject>(),
                 true,
-                h.allocation,
+                h.allocation(),
             )
             .cast(),
         }
@@ -204,7 +302,7 @@ unsafe fn alloc_dict(arena: *mut Arena, capacity: usize, h: &Host) -> ApiDict {
                 arena,
                 capacity * mem::size_of::<ApiPair>(),
                 true,
-                h.allocation,
+                h.allocation(),
             )
             .cast(),
         }
@@ -266,12 +364,12 @@ pub unsafe fn highlight_init(h: &Host) {
         let key = entry(empty_attrs(), 7, 0, 0);
         let mut status = 0;
         maps::reovim_mh_put(
-            h.entries,
+            h.entries(),
             ptr::addr_of!(key).cast(),
             mem::size_of::<Entry>(),
             4,
             &mut status,
-            h.arrays,
+            h.arrays(),
         );
     }
 }
@@ -279,10 +377,10 @@ pub unsafe fn highlight_init(h: &Host) {
 /// Host remains valid through highlight rebuild callbacks.
 pub unsafe fn highlight_use_hlstate(h: &Host) -> bool {
     unsafe {
-        if *h.active {
+        if *h.active() {
             return false;
         }
-        *h.active = true;
+        *h.active() = true;
         clear_hl_tables(true, h);
         true
     }
@@ -291,28 +389,30 @@ pub unsafe fn highlight_use_hlstate(h: &Host) -> bool {
 /// Attribute/URL/maps and rebuild callbacks obey Native table ownership.
 pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
     unsafe {
-        for i in 0..(*h.urls).hash.keys {
-            let text = *(*h.urls).keys.cast::<*mut u8>().add(i as usize);
-            allocation::reovim_xfree(text.cast(), h.allocation);
+        for i in 0..(*h.urls()).hash.keys {
+            let text = *(*h.urls()).keys.cast::<*mut u8>().add(i as usize);
+            allocation::reovim_xfree(text.cast(), h.allocation());
         }
         if reinit {
-            maps::reovim_mh_clear(ptr::addr_of_mut!((*h.entries).hash), h.arrays);
+            maps::reovim_mh_clear(ptr::addr_of_mut!((*h.entries()).hash), h.arrays());
             highlight_init(h);
-            clear_map(h.combine, h);
-            clear_map(h.blend, h);
-            clear_map(h.through, h);
-            maps::reovim_mh_clear(ptr::addr_of_mut!((*h.urls).hash), h.arrays);
-            ptr::write_bytes(h.last_attributes, 0xff, retired::HLF_COUNT as usize);
-            highlight_group::reovim_highlight_attr_set_all(h.groups);
-            highlight_group::reovim_highlight_changed(h.groups);
-            crate::screen::reovim_screen_invalidate_highlights((*(*h.groups).messages).screen);
+            clear_map(h.combine(), h);
+            clear_map(h.blend(), h);
+            clear_map(h.through(), h);
+            maps::reovim_mh_clear(ptr::addr_of_mut!((*h.urls()).hash), h.arrays());
+            ptr::write_bytes(h.last_attributes(), 0xff, retired::HLF_COUNT as usize);
+            highlight_group::reovim_highlight_attr_set_all(h.groups());
+            highlight_group::reovim_highlight_changed(h.groups());
+            crate::screen::reovim_screen_invalidate_highlights(
+                (*(*h.groups()).messages()).screen(),
+            );
         } else {
-            maps::reovim_set_destroy(h.entries, h.arrays);
-            maps::reovim_map_destroy(h.combine, h.arrays);
-            maps::reovim_map_destroy(h.blend, h.arrays);
-            maps::reovim_map_destroy(h.through, h.arrays);
-            maps::reovim_map_destroy(h.namespace_colors, h.arrays);
-            maps::reovim_set_destroy(h.urls, h.arrays);
+            maps::reovim_set_destroy(h.entries(), h.arrays());
+            maps::reovim_map_destroy(h.combine(), h.arrays());
+            maps::reovim_map_destroy(h.blend(), h.arrays());
+            maps::reovim_map_destroy(h.through(), h.arrays());
+            maps::reovim_map_destroy(h.namespace_colors(), h.arrays());
+            maps::reovim_set_destroy(h.urls(), h.arrays());
         }
     }
 }
@@ -320,7 +420,7 @@ pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
 /// Entry is initialized in every byte; host remains live across recursive rebuild/UI events.
 pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
     unsafe {
-        if !*h.active {
+        if !*h.active() {
             value.kind = 0;
             value.id1 = 0;
             value.id2 = 0;
@@ -329,30 +429,30 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
         loop {
             let mut status = 0;
             let index = maps::reovim_mh_put(
-                h.entries,
+                h.entries(),
                 ptr::addr_of!(value).cast(),
                 mem::size_of::<Entry>(),
                 4,
                 &mut status,
-                h.arrays,
+                h.arrays(),
             );
             if status == 0 {
                 return index as i32;
             }
-            if (*h.entries).hash.keys > retired::MAX_TYPENR as u32 {
-                if *h.recursive || retried {
+            if (*h.entries()).hash.keys > retired::MAX_TYPENR as u32 {
+                if *h.recursive() || retried {
                     {
-                        let messages = &*(*h.groups).messages;
+                        let messages = &*(*h.groups()).messages();
                         crate::message::reovim_emsg(
-                            (crate::input::prompt::prompt_hf::translate)(h.too_many_text),
+                            (crate::input::prompt::prompt_hf::translate)(h.too_many_text()),
                             messages,
                         );
                     };
                     return 0;
                 }
-                *h.recursive = true;
+                *h.recursive() = true;
                 clear_hl_tables(true, h);
-                *h.recursive = false;
+                *h.recursive() = false;
                 if value.kind == 4 {
                     return 0;
                 }
@@ -371,8 +471,8 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
                 value.attr,
                 inspect,
             );
-            let memory = allocation::reovim_arena_finish(&mut arena, h.allocation);
-            allocation::reovim_arena_mem_free(memory, h.allocation);
+            let memory = allocation::reovim_arena_finish(&mut arena, h.allocation());
+            allocation::reovim_arena_mem_free(memory, h.allocation());
             return index as i32;
         }
     }
@@ -382,7 +482,7 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
 pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
     unsafe {
         let mut index = 1;
-        while index < (*h.entries).hash.keys {
+        while index < (*h.entries()).hash.keys {
             let mut arena = Arena {
                 block: ptr::null_mut(),
                 position: 0,
@@ -397,16 +497,16 @@ pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
                 attrs,
                 inspect,
             );
-            let memory = allocation::reovim_arena_finish(&mut arena, h.allocation);
-            allocation::reovim_arena_mem_free(memory, h.allocation);
+            let memory = allocation::reovim_arena_finish(&mut arena, h.allocation());
+            allocation::reovim_arena_mem_free(memory, h.allocation());
             index += 1;
         }
         for i in 0..retired::HLF_COUNT as usize {
-            let object = string(*h.names.add(i));
+            let object = string(*h.names().add(i));
             crate::highlight::core::retired::reovim_hl_remote_group(
                 ui,
                 object.data.string,
-                *h.attributes.add(i) as i64,
+                *h.attributes().add(i) as i64,
             );
         }
     }
@@ -439,7 +539,7 @@ pub unsafe fn hl_get_term_attr(attrs: *const HlAttrs, h: &Host) -> i32 {
 /// Host owns the entry table; invalid IDs return the Native default attributes.
 pub unsafe fn syn_attr2entry(id: i32, h: &Host) -> HlAttrs {
     unsafe {
-        if id <= 0 || id >= (*h.entries).hash.keys as i32 {
+        if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
             empty_attrs()
         } else {
             read_entry(h, id).attr
@@ -459,7 +559,7 @@ pub unsafe fn hl_get_attr_by_id(
         if id == 0 {
             return empty_dict();
         }
-        if id < 0 || id >= (*h.entries).hash.keys as i64 {
+        if id < 0 || id >= (*h.entries()).hash.keys as i64 {
             crate::highlight::core::retired::hl_invalid_attribute(error, id);
             return empty_dict();
         }
@@ -488,12 +588,12 @@ pub unsafe fn hl_get_ui_attr(
         let mut attrs = empty_attrs();
         let available =
             final_id > 0 && namespace::hl_ns_get_attrs(ns, final_id, &mut optional, &mut attrs, h);
-        if h.constants[2] <= index && index <= h.constants[3] {
-            if attrs.hl_blend == -1 && *h.popup_blend > 0 {
-                attrs.hl_blend = *h.popup_blend as i32;
+        if h.constants()[2] <= index && index <= h.constants()[3] {
+            if attrs.hl_blend == -1 && *h.popup_blend() > 0 {
+                attrs.hl_blend = *h.popup_blend() as i32;
             }
             if crate::popupmenu::reovim_pum_drawn() {
-                *h.redraw_popup = true;
+                *h.redraw_popup() = true;
             }
         }
         if optional && !available {
@@ -526,7 +626,7 @@ pub(crate) unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
             return low;
         }
         let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
-        cached_attribute(h.combine, tag)
+        cached_attribute(h.combine(), tag)
     }
 }
 /// # Safety
@@ -540,14 +640,14 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
             return low;
         }
         let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
-        let cached = cached_attribute(h.combine, tag);
+        let cached = cached_attribute(h.combine(), tag);
         if cached > 0 {
             return cached;
         }
         let attrs = combine(syn_attr2entry(low, h), syn_attr2entry(high, h));
         let id = get_attr_entry(entry(attrs, 4, low, high), h);
         if id > 0 {
-            map_put(h.combine, ptr::addr_of!(tag).cast(), 8, 1, id, h);
+            map_put(h.combine(), ptr::addr_of!(tag).cast(), 8, 1, id, h);
         }
         id
     }
@@ -556,13 +656,13 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
 /// Normal-color pointers and background option obey Native option lifetimes.
 pub unsafe fn get_colors_force(mut attrs: HlAttrs, h: &Host) -> HlAttrs {
     unsafe {
-        let group = &*h.groups;
+        let group = &*h.groups();
         reovim_hl_force_colors(
             &mut attrs,
-            *group.normal_fg,
-            *group.normal_bg,
-            *group.normal_sp,
-            **group.background == b'd',
+            *group.normal_fg(),
+            *group.normal_bg(),
+            *group.normal_sp(),
+            **group.background() == b'd',
         );
         attrs
     }
@@ -582,7 +682,7 @@ pub unsafe fn hl_blend_attrs(back: i32, front: i32, through: *mut bool, h: &Host
             return front;
         }
         let tag = ((back as u32 as u64) << 32) | (front as u32 as u64);
-        let map = if *through { h.through } else { h.blend };
+        let map = if *through { h.through() } else { h.blend() };
         let cached = cached_attribute(map, tag);
         if cached > 0 {
             return cached;
@@ -622,16 +722,16 @@ pub unsafe fn hl_add_url(id: i32, url: *const u8, h: &Host) -> i32 {
     unsafe {
         let mut status = 0;
         let index = maps::reovim_mh_put(
-            h.urls,
+            h.urls(),
             ptr::addr_of!(url).cast(),
             mem::size_of::<*const u8>(),
             2,
             &mut status,
-            h.arrays,
+            h.arrays(),
         );
         if status != 0 {
-            *(*h.urls).keys.cast::<*mut u8>().add(index as usize) =
-                allocation::reovim_xstrdup(url, h.allocation);
+            *(*h.urls()).keys.cast::<*mut u8>().add(index as usize) =
+                allocation::reovim_xstrdup(url, h.allocation());
         }
         let mut attrs = empty_attrs();
         attrs.url = index as i32;
@@ -643,15 +743,15 @@ pub unsafe fn hl_add_url(id: i32, url: *const u8, h: &Host) -> i32 {
 /// Index is a live URL-table entry.
 pub unsafe fn hl_get_url(index: u32, h: &Host) -> *const u8 {
     unsafe {
-        debug_assert!(!(*h.urls).keys.is_null());
-        *(*h.urls).keys.cast::<*const u8>().add(index as usize)
+        debug_assert!(!(*h.urls()).keys.is_null());
+        *(*h.urls()).keys.cast::<*const u8>().add(index as usize)
     }
 }
 /// # Safety
 /// ID table is live; composite entries form the Native acyclic composition history.
 pub unsafe fn hl_inspect_size(id: i32, h: &Host) -> usize {
     unsafe {
-        if id <= 0 || id >= (*h.entries).hash.keys as i32 {
+        if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
             return 0;
         }
         let value = read_entry(h, id);
@@ -666,7 +766,7 @@ pub unsafe fn hl_inspect_size(id: i32, h: &Host) -> usize {
 /// Array and arena have sufficient caller-owned capacity for the entry history.
 pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena, h: &Host) {
     unsafe {
-        if id <= 0 || id >= (*h.entries).hash.keys as i32 {
+        if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
             return;
         }
         let value = read_entry(h, id);
@@ -695,7 +795,7 @@ pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena, 
                 let name = if value.id1 == -1 {
                     c"Normal".as_ptr().cast()
                 } else {
-                    *h.names.add(value.id1 as usize)
+                    *h.names().add(value.id1 as usize)
                 };
                 put(&mut d, c"ui_name".as_ptr().cast(), string(name));
                 put(
@@ -743,10 +843,10 @@ pub unsafe fn hl_inspect(id: i32, arena: *mut Arena, h: &Host) -> ApiArray {
 /// Host and current window remain live through highlight callbacks.
 pub unsafe fn hl_invalidate_blends(h: &Host) {
     unsafe {
-        clear_map(h.blend, h);
-        clear_map(h.through, h);
-        highlight_group::reovim_highlight_changed(h.groups);
-        namespace::update_window_hl(*h.current_window, true, h);
+        clear_map(h.blend(), h);
+        clear_map(h.through(), h);
+        highlight_group::reovim_highlight_changed(h.groups());
+        namespace::update_window_hl(*h.current_window(), true, h);
     }
 }
 
@@ -764,7 +864,7 @@ unsafe fn call_definition(
             0,
             core::ptr::null_mut(),
             error,
-            (*(*(*h.groups).messages).ui).lua_runtime,
+            (*(*(*h.groups()).messages()).ui()).lua_runtime(),
         )
     }
 }

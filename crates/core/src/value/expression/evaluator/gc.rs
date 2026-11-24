@@ -151,7 +151,12 @@ marking!(garbage_collect_scriptvars,reovim_gc_scripts,(id:i32)->bool,{
  unsafe{let mut abort=false;let mut i=1;while i<=hosts::reovim_gc_script_count(){abort=abort || set_ref_in_ht(hosts::reovim_gc_script_table(i),id,ptr::null_mut());i+=1;}abort}
 });
 pub(crate) unsafe fn collect(testing: bool) -> bool {
-    unsafe { reovim_gc_collect((*crate::api::helpers::helpers_hf::evaluator()).gc(), testing) }
+    unsafe {
+        reovim_gc_collect(
+            (*crate::api::helpers::helpers_hf::evaluator()).gc(),
+            testing,
+        )
+    }
 }
 
 marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{

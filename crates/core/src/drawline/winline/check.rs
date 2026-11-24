@@ -42,8 +42,8 @@ pub struct State {
 
 unsafe fn break_at(byte: i32) -> bool {
     unsafe {
-        *(*(*grid_host()).options)
-            .breakat_flags
+        *(*(*grid_host()).options())
+            .breakat_flags()
             .add(byte as u8 as usize)
             != 0
     }

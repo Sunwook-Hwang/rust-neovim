@@ -6,7 +6,7 @@ pub unsafe extern "C" fn reovim_group_free_highlight() {
     unsafe {
         let groups = &super::retired::reovim_highlight_group_host;
         let alloc = &raw const crate::foundations::memory_retired::reovim_allocation_host;
-        garray::reovim_ga_clear(groups.array(), groups.groups);
+        garray::reovim_ga_clear(groups.array(), groups.groups());
         crate::maps::reovim_map_destroy(&raw mut super::retired::highlight_unames, groups.array());
         let memory =
             crate::allocation::reovim_arena_finish(&raw mut super::retired::highlight_arena, alloc);
@@ -56,10 +56,10 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
                 .offset((count / 11) as isize),
             id,
             false,
-            groups.messages,
+            groups.messages(),
         );
-        crate::message::reovim_msg_clr_eos(groups.messages);
-        crate::ui::reovim_ui_flush((*groups.messages).ui);
+        crate::message::reovim_msg_clr_eos(groups.messages());
+        crate::ui::reovim_ui_flush((*groups.messages()).ui());
         super::retired::os_delay(
             if count == 99 {
                 40
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
 /// # Safety
 /// Group array is live.
 pub unsafe extern "C" fn reovim_group_highlight_num_groups() -> i32 {
-    unsafe { (*super::retired::reovim_highlight_group_host.groups).len }
+    unsafe { (*super::retired::reovim_highlight_group_host.groups()).len }
 }
 /// # Safety
 /// Current window and namespace/group services obey their Native lifetimes.
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
 pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
     unsafe {
         let h = &super::retired::reovim_highlight_group_host;
-        if id <= 0 || id > (*h.groups).len {
+        if id <= 0 || id > (*h.groups()).len {
             c"".as_ptr().cast::<u8>().cast_mut()
         } else {
             (*group(h, id - 1)).name

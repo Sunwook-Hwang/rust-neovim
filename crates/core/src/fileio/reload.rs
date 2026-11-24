@@ -35,7 +35,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         let read = retired::read_host();
         let w = read.windows();
         let m = &*read.messages();
-        let o = &*m.options;
+        let o = &*m.options();
         let current = w.current_buf;
         let win = w.current_win;
         let old_ro = *field::<i32>(buf, crate::value::window::BUFFER_READONLY);
@@ -53,7 +53,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 **field::<*mut u8>(buf, crate::options::BUFFER_FORMAT),
                 *field::<i32>(buf, retired::bad_char_offset()),
                 *field::<i32>(buf, crate::options::BUFFER_BINARY) != 0,
-                m.allocation,
+                m.allocation(),
             );
         }
         let old_cursor = *field::<Position>(*win, w.win_cursor);
@@ -159,7 +159,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 *field::<bool>(*current, crate::value::window::BUFFER_MODIFIED_SET) = true;
             }
         }
-        reovim_xfree(ea.cmd.cast(), m.allocation);
+        reovim_xfree(ea.cmd.cast(), m.allocation());
         if backup_valid() {
             window::reovim_wipe_buffer(backup, false, w);
         }
