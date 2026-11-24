@@ -72,7 +72,7 @@ unsafe fn id(h: &DispatchHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
 }
 unsafe fn allocation(h: &DispatchHost) -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*h.range).lookup).arguments).allocation }
+    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
 }
 /// # Safety
 /// Modifiers refer to live Native state; only the initialized regprog slot is read from the capture structure.
@@ -240,7 +240,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
             *result = super::ex_docmd_retired::do_ucmd(e, preview);
         } else {
             (*e).errmsg = ptr::null_mut();
-            let definition = (*(*h.range).lookup).commands.add((*e).cmdidx as usize);
+            let definition = (*(*h.range).lookup()).commands().add((*e).cmdidx as usize);
             if preview {
                 let callback: unsafe extern "C-unwind" fn(*mut Exarg, i32, i32) -> i32 =
                     mem::transmute((*definition).preview);
@@ -283,7 +283,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
         reovim_apply_cmdmod(h.modifiers, host);
         let mut stack = mem::MaybeUninit::<ConditionalStack>::uninit();
         'execute: {
-            let buffer = *(*h.range).buffer;
+            let buffer = *(*h.range).buffer();
             let terminal = *buffer.cast::<u8>().add(*h.offsets).cast::<*mut c_void>();
             if !super::ex_docmd_retired::reovim_dispatch_modifiable(buffer)
                 && (*e).argt & id(h, 15) as u32 != 0
@@ -321,13 +321,13 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 && (*e).addr_type == id(h, 25)
             {
                 super::ex_docmd_retired::hasFolding(
-                    *(*h.range).window,
+                    *(*h.range).window(),
                     (*e).line1,
                     ptr::addr_of_mut!((*e).line1),
                     ptr::null_mut(),
                 );
                 super::ex_docmd_retired::hasFolding(
-                    *(*h.range).window,
+                    *(*h.range).window(),
                     (*e).line2,
                     ptr::null_mut(),
                     ptr::addr_of_mut!((*e).line2),

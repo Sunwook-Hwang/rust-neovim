@@ -66,7 +66,6 @@ use core::{
 const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
 const CMOD_FLAGS: usize = 0;
-const CMOD_TAB: usize = 8;
 
 #[inline(always)]
 fn s(text: &CStr) -> *const u8 {
@@ -529,11 +528,11 @@ static reovim_file_edit_ids: [i32; 21] = [
     256, 130, 1, 2, 7, 1, 2, 4, 32, 1, 128, 2, 8, 3, 16, 6, 5, 79, 70, 40, 49,
 ];
 
-static reovim_buffer_command_offsets: [usize; 25] = [
+pub(super) static reovim_buffer_command_offsets: [usize; 25] = [
     10616, 160, 176, 136, 168, 12480, 10176, 8, 40, 984, 10417, 10894, 10473, 140, 784, 1096, 776,
     0, 16, 8, 16, 10172, 10688, 10848, 40,
 ];
-static reovim_buffer_command_ids: [i32; 23] = [
+pub(super) static reovim_buffer_command_ids: [i32; 23] = [
     128, 26, 2, 0, 528, 455, 10, 40, 62, 228, 66, 234, 512, 1, 3, 4096, 1, 49, 1, 404, 161, 1, 110,
 ];
 
@@ -599,7 +598,6 @@ unsafe impl Sync for WriteHost {}
 unsafe impl Sync for WriteControllerHost {}
 unsafe impl Sync for ShellControllerHost {}
 unsafe impl Sync for FileEditHost {}
-unsafe impl Sync for BufferCommandHost {}
 
 pub static reovim_substitution_host: SubstitutionHost = SubstitutionHost {
     range: &raw const reovim_ex_range_host,
@@ -728,39 +726,7 @@ pub static reovim_file_edit_host: FileEditHost = FileEditHost {
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_buffer_command_host: BufferCommandHost = BufferCommandHost {
-    range: &raw const reovim_ex_range_host,
-    navigation: &raw const reovim_ex_navigation_host,
-    settings: &raw const reovim_ex_setting_host,
-    services: &raw const reovim_ex_service_host,
-    offsets: (&raw const reovim_buffer_command_offsets).cast(),
-    ids: (&raw const reovim_buffer_command_ids).cast(),
-    autowrite: (&raw const crate::startup::globals_retired::p_aw).cast::<i32>(),
-    autowrite_all: (&raw const crate::startup::globals_retired::p_awa).cast::<i32>(),
-    write: (&raw const crate::startup::globals_retired::p_write).cast::<i32>(),
-    confirm: (&raw const crate::startup::globals_retired::p_confirm).cast::<i32>(),
-    modifier_flags: ((&raw const crate::startup::globals_retired::cmdmod)
-        .cast::<NativeModifiers>())
-    .wrapping_byte_add(CMOD_FLAGS)
-    .cast(),
-    modifier_tab: ((&raw mut crate::startup::globals_retired::cmdmod).cast::<NativeModifiers>())
-        .wrapping_byte_add(CMOD_TAB)
-        .cast(),
-    exiting: (&raw mut crate::startup::globals_retired::exiting).cast::<bool>(),
-    get_busy: (&raw const crate::startup::globals_retired::vgetc_busy).cast::<i32>(),
-    message_row: (&raw mut crate::startup::globals_retired::msg_row).cast::<i32>(),
-    command_row: (&raw const crate::startup::globals_retired::cmdline_row).cast::<i32>(),
-    message_col: (&raw mut crate::startup::globals_retired::msg_col).cast::<i32>(),
-    message_out: (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>(),
-    message_any: (&raw const crate::startup::globals_retired::msg_didany).cast::<bool>(),
-    no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>(),
-    list_busy: (&raw mut crate::startup::globals_retired::listcmd_busy).cast::<bool>(),
-    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
-    overwrite: (&raw mut crate::startup::globals_retired::msg_listdo_overwrite).cast::<i32>(),
-    previous_window: (&raw const crate::startup::globals_retired::prevwin).cast::<*mut c_void>(),
-    no_check: (&raw mut crate::startup::globals_retired::no_check_timestamps).cast::<i32>(),
-    emsg_off: (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>(),
-};
+pub static reovim_buffer_command_host: BufferCommandHost = BufferCommandHost(0);
 
 // ============================================================================
 // Exported C entry points from `ex_cmds.c` (37 functions).

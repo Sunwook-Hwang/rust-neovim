@@ -75,7 +75,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection(host: *const Redire
 pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const RedirectionHost) {
     unsafe {
         let h = &*host;
-        let args = &*(*(*h.range).lookup).arguments;
+        let args = &*(*(*h.range).lookup()).arguments();
         let mut arg = (*e).arg;
         if strcasecmp(arg, c"END".as_ptr().cast()) == 0 {
             reovim_cmd_close_redirection(host);
@@ -95,7 +95,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                     return;
                 }
                 *h.file = reovim_cmd_open_output(name, (*e).forceit, mode, host);
-                crate::allocation::reovim_xfree(name.cast(), args.allocation);
+                crate::allocation::reovim_xfree(name.cast(), args.allocation());
             } else if *arg == b'@' {
                 reovim_cmd_close_redirection(host);
                 arg = arg.add(1);

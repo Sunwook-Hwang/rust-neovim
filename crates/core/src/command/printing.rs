@@ -56,16 +56,16 @@ unsafe fn slot<T>(p: *mut c_void, i: usize, h: &PrintingHost) -> *mut T {
     unsafe { p.cast::<u8>().add(*h.offsets.add(i)).cast() }
 }
 unsafe fn window(h: &PrintingHost) -> *mut c_void {
-    unsafe { *(*h.range).window }
+    unsafe { *(*h.range).window() }
 }
 unsafe fn buffer(h: &PrintingHost) -> *mut c_void {
-    unsafe { *(*h.range).buffer }
+    unsafe { *(*h.range).buffer() }
 }
 unsafe fn position(h: &PrintingHost) -> *mut Position {
     unsafe { cursor(&*h.operations) }
 }
 unsafe fn allocation(h: &PrintingHost) -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*h.range).lookup).arguments).allocation }
+    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
 }
 /// # Safety
 /// Native print services borrow the current line only for the duration of each callback.
@@ -360,7 +360,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(
         let h = &*host;
         (*position(h)).line = line;
         (*position(h)).col = 0;
-        ((*h.services).command)(
+        (*h.services).command(
             if *cmd == 0 || *cmd == b'\n' {
                 c"p".as_ptr().cast_mut().cast()
             } else {
@@ -431,7 +431,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
         if field::<i32>(window(h), 7, h) != 0 {
             return false;
         }
-        let mut w = *(*h.range).first_window;
+        let mut w = *(*h.range).first_window();
         while !w.is_null() {
             if field::<i32>(w, 7, h) != 0 {
                 crate::command::ex_docmd_retired::win_enter(w, undo);
@@ -439,7 +439,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
             }
             w = super::ranges::read(w, 5, &*h.range);
         }
-        let size = (*(*h.navigation).tag_preview).max(0);
+        let size = (*(*h.navigation).tag_preview()).max(0);
         if super::help::retired::win_split(size, 0) == 0 {
             return false;
         }
@@ -508,7 +508,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const P
         let line = (*e).line2;
         let mut size = if (*e).forceit != 0 {
             i64::from(*h.rows) - 1
-        } else if *(*h.range).first_window == *(*h.navigation).last_window {
+        } else if *(*h.range).first_window() == *(*h.navigation).last_window() {
             field::<i64>(window(h), 12, h) * 2
         } else {
             i64::from(field::<i32>(window(h), 13, h)) - 3
@@ -596,7 +596,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const P
             (*position(h)).line = target;
             (*position(h)).col = 0;
         }
-        *(*h.operations).no_reprint = true;
+        *(*h.operations).no_reprint() = true;
     }
 }
 unsafe fn separator(h: &PrintingHost) {

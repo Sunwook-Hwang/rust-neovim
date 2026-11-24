@@ -26,11 +26,11 @@ pub struct SettingHost {
     pub ids: *const i32,
 }
 unsafe fn allocation(h: &SettingHost) -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*h.range).lookup).arguments).allocation }
+    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
 }
 unsafe fn did_filetype(h: &SettingHost) -> *mut bool {
     unsafe {
-        (*(*h.range).buffer)
+        (*(*h.range).buffer())
             .cast::<u8>()
             .add(h.did_filetype_offset)
             .cast()

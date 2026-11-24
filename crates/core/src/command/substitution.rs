@@ -96,7 +96,7 @@ unsafe fn format_redir_pair(out: *mut u8, size: usize, opt: *const u8, name: *co
     }
 }
 unsafe fn allocation(h: &SubstitutionHost) -> *const AllocationHost {
-    unsafe { (*(*(*h.range).lookup).arguments).allocation }
+    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
 }
 unsafe fn id(h: &SubstitutionHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }

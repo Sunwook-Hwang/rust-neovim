@@ -113,7 +113,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
     unsafe {
         let h = &*host;
         let ui = &*h.ui;
-        let alloc = (*(*(*ui.range).lookup).arguments).allocation;
+        let alloc = (*(*(*ui.range).lookup()).arguments()).allocation();
         let mut err = error();
         if (*e).forceit == 0 {
             let mut args = [

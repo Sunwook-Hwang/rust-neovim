@@ -2,35 +2,76 @@
 use super::{
     operations::{OperationHost, cursor},
     ranges::{Exarg, RangeHost, lines, read},
-    settings::SettingHost,
 };
 use core::{ffi::c_void, ptr};
 #[repr(C)]
-pub struct FileHost {
-    pub range: *const RangeHost,
-    pub operations: *const OperationHost,
-    pub settings: *const SettingHost,
-    pub offsets: *const usize,
-    pub ids: *const i32,
-    pub shada: *mut *mut u8,
-    pub recovery: *mut bool,
-    pub autowrite: *const i32,
-    pub exmode: *const bool,
-    pub cpoptions: *const *mut u8,
-    pub alternate_read: u8,
-    pub pressed_return: *mut bool,
-    pub recover: unsafe extern "C-unwind" fn(bool),
-    pub check_name: unsafe extern "C" fn() -> i32,
-    pub line: unsafe extern "C" fn(i32) -> *mut u8,
+pub struct FileHost(pub u8);
+impl FileHost {
+    #[inline(always)]
+    pub(crate) fn range(&self) -> *const RangeHost {
+        &raw const super::ex_docmd_retired::reovim_ex_range_host
+    }
+    #[inline(always)]
+    pub(crate) fn operations(&self) -> *const OperationHost {
+        &raw const super::ex_docmd_retired::reovim_ex_operation_host
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        super::ex_docmd_retired::reovim_ex_file_offsets.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        super::ex_docmd_retired::reovim_ex_file_ids.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn shada(&self) -> *mut *mut u8 {
+        (&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn recovery(&self) -> *mut bool {
+        (&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn autowrite(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_awa).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn exmode(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::exmode_active).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn cpoptions(&self) -> *const *mut u8 {
+        (&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn alternate_read(&self) -> u8 {
+        97
+    }
+    #[inline(always)]
+    pub(crate) fn pressed_return(&self) -> *mut bool {
+        &raw mut super::ex_docmd_retired::ex_pressedreturn
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn recover(&self, checkext: bool) {
+        unsafe { crate::storage::memline::native::ml_recover(checkext) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn check_name(&self) -> i32 {
+        unsafe { crate::command::ex_cmds_retired::retired_check_fname() }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn line(&self, lnum: i32) -> *mut u8 {
+        unsafe { crate::storage::memline::native::ml_get(lnum) }
+    }
 }
 unsafe fn field<T: Copy>(p: *mut c_void, i: usize, h: &FileHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets.add(i)).cast::<T>() }
+    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
 }
 unsafe fn buffer(h: &FileHost) -> *mut c_void {
-    unsafe { *(*h.range).buffer }
+    unsafe { *(*h.range()).buffer() }
 }
 unsafe fn id(h: &FileHost, i: usize) -> i32 {
-    unsafe { *h.ids.add(i) }
+    unsafe { *h.ids().add(i) }
 }
 unsafe fn contains(mut p: *const u8, b: u8) -> bool {
     unsafe {
@@ -49,16 +90,16 @@ unsafe fn contains(mut p: *const u8, b: u8) -> bool {
 pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
-        let saved = *h.shada;
-        if **h.shada == 0 {
-            *h.shada = c"'100".as_ptr().cast_mut().cast();
+        let saved = *h.shada();
+        if **h.shada() == 0 {
+            *h.shada() = c"'100".as_ptr().cast_mut().cast();
         }
         if (*e).cmdidx == id(h, 0) || (*e).cmdidx == id(h, 1) {
             crate::shada::shada_read_everything((*e).arg, (*e).forceit != 0, false);
         } else {
             super::ex_docmd_retired::shada_write_file((*e).arg, (*e).forceit != 0);
         }
-        *h.shada = saved;
+        *h.shada() = saved;
     }
 }
 /// # Safety
@@ -67,9 +108,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg, host: *const File
 pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
-        *h.recovery = true;
-        let flags =
-            if *h.autowrite != 0 { 1 } else { 0 } | 2 | if (*e).forceit != 0 { 4 } else { 0 } | 16;
+        *h.recovery() = true;
+        let flags = if *h.autowrite() != 0 { 1 } else { 0 }
+            | 2
+            | if (*e).forceit != 0 { 4 } else { 0 }
+            | 16;
         if !super::ex_docmd_retired::check_changed(buffer(h), flags)
             && (*(*e).arg == 0
                 || crate::value::window::frame::direct::setfname(
@@ -79,9 +122,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg, host: *const Fi
                     true,
                 ) == 1)
         {
-            (h.recover)(true);
+            h.recover(true);
         }
-        *h.recovery = false;
+        *h.recovery() = false;
     }
 }
 /// # Safety
@@ -99,7 +142,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
             return;
         }
         let result = if *(*e).arg == 0 {
-            if (h.check_name)() == 0 {
+            if h.check_name() == 0 {
                 return;
             }
             crate::fileio::read::readfile(
@@ -113,7 +156,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
                 false,
             )
         } else {
-            if contains(*h.cpoptions, h.alternate_read) {
+            if contains(*h.cpoptions(), h.alternate_read()) {
                 super::ex_docmd_retired::setaltfname((*e).arg, (*e).arg, 1);
             }
             crate::fileio::read::readfile(
@@ -135,11 +178,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
                 );
             }
         } else {
-            if empty && *h.exmode {
-                let line = if (*e).line2 == 0 { lines(&*h.range) } else { 1 };
-                if *(h.line)(line) == 0 && super::ex_docmd_retired::u_savedel(line, 1) == 1 {
+            if empty && *h.exmode() {
+                let line = if (*e).line2 == 0 {
+                    lines(&*h.range())
+                } else {
+                    1
+                };
+                if *h.line(line) == 0 && super::ex_docmd_retired::u_savedel(line, 1) == 1 {
                     super::ex_docmd_retired::ml_delete(line);
-                    let p = cursor(&*h.operations);
+                    let p = cursor(&*h.operations());
                     if (*p).line > 1 && (*p).line >= line {
                         (*p).line -= 1;
                     }
@@ -160,7 +207,7 @@ pub unsafe extern "C" fn reovim_ex_other_file(
     unsafe {
         let h = &*host;
         if number != 0 {
-            return number != read::<i32>(buffer(h), 3, &*h.range);
+            return number != read::<i32>(buffer(h), 3, &*h.range());
         }
         if name.is_null() {
             return true;
@@ -209,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg, host: *const FileH
 pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const FileHost) {
     unsafe {
         let h = &*host;
-        let m = read::<*mut c_void>(buffer(h), 2, &*h.range);
+        let m = read::<*mut c_void>(buffer(h), 2, &*h.range());
         if m.is_null() || field::<*mut u8>(m, 3, h).is_null() {
             crate::message::smsg_bytes(0, b"No swap file");
         } else {
@@ -220,12 +267,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const 
 /// # Safety
 /// Host exposes the Native pressed-return flag.
 pub unsafe extern "C" fn reovim_get_pressedreturn(host: *const FileHost) -> bool {
-    unsafe { *(*host).pressed_return }
+    unsafe { *(*host).pressed_return() }
 }
 /// # Safety
 /// Host exposes the writable Native pressed-return flag.
 pub unsafe extern "C" fn reovim_set_pressedreturn(value: bool, host: *const FileHost) {
     unsafe {
-        *(*host).pressed_return = value;
+        *(*host).pressed_return() = value;
     }
 }

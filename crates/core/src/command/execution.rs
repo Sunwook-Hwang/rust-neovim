@@ -79,8 +79,8 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         let d = &*p.dispatch;
         let n = &*p.normal;
         let r = &*d.range;
-        let l = &*r.lookup;
-        let a = &*l.arguments;
+        let l = &*r.lookup();
+        let a = &*l.arguments();
         let f = &*d.filename;
         let life = &*n.exceptions;
         let ex = &*life.primitive();
@@ -91,11 +91,11 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         e.line2 = 1;
         *h.nesting += 1;
         let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
-        if *(*n.lifecycle).quit_more != 0
+        if *(*n.lifecycle).quit_more() != 0
             && !reovim_cmd_getline_equal(raw_getter, cookie, n.function_getter, n.lines)
             && !reovim_cmd_getline_equal(raw_getter, cookie, h.autocmd_getter, n.lines)
         {
-            *(*n.lifecycle).quit_more -= 1;
+            *(*n.lifecycle).quit_more() -= 1;
         }
         let mut saved_mods = MaybeUninit::<NativeModifiers>::uninit();
         ptr::copy_nonoverlapping(d.modifiers, saved_mods.as_mut_ptr(), 1);
@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 || *ex.thrown()
                 || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
                 as i32;
-            let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast(), r.lookup);
+            let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast(), r.lookup());
             reovim_ex_profile_command(&e, stack.cast(), getter, cookie, p.normal);
             if !*h.exiting {
                 (h.breakpoint)(&mut e);
@@ -147,7 +147,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 break 'command;
             }
             if !tail.is_null()
-                && e.cmdidx == l.count
+                && e.cmdidx == l.count()
                 && e.skip == 0
                 && (*e.cmd).is_ascii_uppercase()
                 && crate::autocmd::dispatch::direct::has_event(id(h, 15))
@@ -156,9 +156,12 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 while (*end).is_ascii_alphanumeric() {
                     end = end.add(1);
                 }
-                let name =
-                    reovim_xmemdupz(e.cmd.cast(), end.offset_from(e.cmd) as usize, a.allocation)
-                        .cast::<u8>();
+                let name = reovim_xmemdupz(
+                    e.cmd.cast(),
+                    end.offset_from(e.cmd) as usize,
+                    a.allocation(),
+                )
+                .cast::<u8>();
                 let result = i32::from(crate::autocmd::apply_autocmds(
                     id(h, 15),
                     name,
@@ -166,12 +169,12 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     true,
                     ptr::null_mut(),
                 ));
-                reovim_xfree(name.cast(), a.allocation);
+                reovim_xfree(name.cast(), a.allocation());
                 tail = if result != 0 && !reovim_aborting(life.primitive()) {
                     reovim_cmd_find_ex_command(
                         (&mut e as *mut Exarg).cast(),
                         ptr::null_mut(),
-                        r.lookup,
+                        r.lookup(),
                     )
                 } else {
                     e.cmd
@@ -183,7 +186,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 }
                 break 'command;
             }
-            if e.cmdidx == l.count {
+            if e.cmdidx == l.count() {
                 if e.skip == 0 {
                     copy_error(error_text(1), f.io, f.io_size);
                     let name = if after_modifier.is_null() {
@@ -200,22 +203,22 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 }
                 break 'command;
             }
-            let ni = reovim_cmd_is_ni(e.cmdidx, r.lookup);
+            let ni = reovim_cmd_is_ni(e.cmdidx, r.lookup());
             e.forceit =
-                reovim_cmd_parse_bang((&e as *const Exarg).cast(), &mut tail, l.arguments) as i32;
+                reovim_cmd_parse_bang((&e as *const Exarg).cast(), &mut tail, l.arguments()) as i32;
             if e.cmdidx >= 0 {
-                e.argt = (*l.commands.add(e.cmdidx as usize)).flags;
+                e.argt = (*l.commands().add(e.cmdidx as usize)).flags;
             }
             if e.skip == 0 {
                 if *d.sandbox != 0 && e.argt & 0x40000 == 0 {
                     error = error_text(2);
                     break 'command;
                 }
-                let terminal = *(*r.buffer)
+                let terminal = *(*r.buffer())
                     .cast::<u8>()
                     .add(h.terminal_offset)
                     .cast::<*mut c_void>();
-                if !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(*r.buffer)
+                if !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(*r.buffer())
                     && e.argt & 0x100000 != 0
                     && !(!terminal.is_null() && (e.cmdidx == id(h, 1) || e.cmdidx == id(h, 2)))
                 {
@@ -275,13 +278,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if (e.argt & 0x40 != 0 || e.addr_count >= 2) && *d.global_busy == 0 && e.addr_type == 0
             {
                 crate::command::ex_docmd_retired::hasFolding(
-                    *r.window,
+                    *r.window(),
                     e.line1,
                     &mut e.line1,
                     ptr::null_mut(),
                 );
                 crate::command::ex_docmd_retired::hasFolding(
-                    *r.window,
+                    *r.window(),
                     e.line2,
                     ptr::null_mut(),
                     &mut e.line2,
@@ -301,7 +304,8 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             if e.argt & 0x20000 != 0 {
                 while *e.arg == b'+' && *e.arg.add(1) == b'+' {
-                    if reovim_cmd_getargopt((&mut e as *mut Exarg).cast(), l.arguments) == 0 && !ni
+                    if reovim_cmd_getargopt((&mut e as *mut Exarg).cast(), l.arguments()) == 0
+                        && !ni
                     {
                         error = error_text(8);
                         break 'command;
@@ -338,7 +342,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 e.arg = reovim_text_skipwhite(e.arg);
             }
             if e.argt & 0x4000 != 0 && e.usefilter == 0 {
-                e.do_ecmd_cmd = reovim_cmd_getargcmd(&mut e.arg, l.arguments);
+                e.do_ecmd_cmd = reovim_cmd_getargcmd(&mut e.arg, l.arguments());
             }
             if e.argt & 0x100 != 0 && e.usefilter == 0 {
                 reovim_separate_nextcmd(&mut e, d.filename);
@@ -361,12 +365,12 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if e.argt & 0x20 != 0 && e.addr_count == 0 {
                 reovim_cmd_all_range(&mut e, d.range);
             }
-            reovim_cmd_parse_register((&mut e as *mut Exarg).cast(), l.arguments);
+            reovim_cmd_parse_register((&mut e as *mut Exarg).cast(), l.arguments());
             if reovim_cmd_parse_count(&mut e, &mut error, true, d.range) == 0 {
                 break 'command;
             }
             if e.argt & 0x200000 != 0 {
-                reovim_cmd_get_flags((&mut e as *mut Exarg).cast(), l.arguments);
+                reovim_cmd_get_flags((&mut e as *mut Exarg).cast(), l.arguments());
             }
             if !ni
                 && e.argt & 4 == 0
@@ -423,8 +427,8 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         }
         reovim_do_errthrow(
             stack.cast(),
-            if e.cmdidx != l.count && e.cmdidx >= 0 {
-                (*l.commands.add(e.cmdidx as usize)).name
+            if e.cmdidx != l.count() && e.cmdidx >= 0 {
+                (*l.commands().add(e.cmdidx as usize)).name
             } else {
                 ptr::null()
             },
@@ -438,7 +442,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             e.nextcmd = ptr::null_mut();
         }
         *h.nesting -= 1;
-        reovim_xfree(e.cmdline_tofree.cast(), a.allocation);
+        reovim_xfree(e.cmdline_tofree.cast(), a.allocation());
         e.nextcmd
     }
 }

@@ -2,15 +2,46 @@
 use super::{files::FileHost, lines::Getter, ranges::Exarg};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
-pub struct ServiceHost {
-    pub files: *const FileHost,
-    pub depth: *mut i32,
-    pub maximum_depth: *const i64,
-    pub end: unsafe extern "C" fn(),
-    pub command: unsafe extern "C-unwind" fn(*mut u8, Option<Getter>, *mut c_void, i32) -> i32,
-    pub command_flags: i32,
-    pub error_buffer: *mut u8,
-    pub error_capacity: usize,
+pub struct ServiceHost(pub u8);
+impl ServiceHost {
+    #[inline(always)]
+    pub(crate) fn files(&self) -> *const FileHost {
+        &raw const super::ex_docmd_retired::reovim_ex_file_host
+    }
+    #[inline(always)]
+    pub(crate) fn depth(&self) -> *mut i32 {
+        &raw mut super::ex_docmd_retired::cmdline_call_depth
+    }
+    #[inline(always)]
+    pub(crate) fn maximum_depth(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_mfd).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn end(&self) {
+        unsafe { crate::input::clipboard::end_batch_changes() }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn command(
+        &self,
+        cmdline: *mut u8,
+        fgetline: Option<Getter>,
+        cookie: *mut c_void,
+        flags: i32,
+    ) -> i32 {
+        unsafe { super::ex_docmd_retired::do_cmdline(cmdline, fgetline, cookie, flags) }
+    }
+    #[inline(always)]
+    pub(crate) fn command_flags(&self) -> i32 {
+        11
+    }
+    #[inline(always)]
+    pub(crate) fn error_buffer(&self) -> *mut u8 {
+        (&raw mut super::ex_docmd_retired::ex_error_buf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn error_capacity(&self) -> usize {
+        super::ex_docmd_retired::MSG_BUF_LEN
+    }
 }
 pub(super) unsafe fn format_single_string(
     out: *mut u8,
@@ -63,11 +94,11 @@ pub(super) unsafe fn format_single_string(
 pub unsafe extern "C" fn reovim_do_cmdline_start(host: *const ServiceHost) -> i32 {
     unsafe {
         let h = &*host;
-        assert!(*h.depth >= 0);
-        if *h.depth >= 200 && i64::from(*h.depth) >= *h.maximum_depth {
+        assert!(*h.depth() >= 0);
+        if *h.depth() >= 200 && i64::from(*h.depth()) >= *h.maximum_depth() {
             return 0;
         }
-        *h.depth += 1;
+        *h.depth() += 1;
         super::ex_docmd_retired::start_batch_changes();
         1
     }
@@ -77,9 +108,9 @@ pub unsafe extern "C" fn reovim_do_cmdline_start(host: *const ServiceHost) -> i3
 pub unsafe extern "C" fn reovim_do_cmdline_end(host: *const ServiceHost) {
     unsafe {
         let h = &*host;
-        *h.depth -= 1;
-        assert!(*h.depth >= 0);
-        (h.end)();
+        *h.depth() -= 1;
+        assert!(*h.depth() >= 0);
+        h.end();
     }
 }
 /// # Safety
@@ -90,7 +121,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        super::commandline::do_cmdline(command.cast_mut(), None, ptr::null_mut(), h.command_flags)
+        super::commandline::do_cmdline(command.cast_mut(), None, ptr::null_mut(), h.command_flags())
     }
 }
 /// # Safety
@@ -102,8 +133,8 @@ pub unsafe extern "C" fn reovim_ex_errmsg(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        format_single_string(h.error_buffer, h.error_capacity, message, arg);
-        h.error_buffer
+        format_single_string(h.error_buffer(), h.error_capacity(), message, arg);
+        h.error_buffer()
     }
 }
 /// # Safety
@@ -158,7 +189,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg, _host: *const Ser
 pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg, host: *const ServiceHost) {
     unsafe {
         let h = &*host;
-        super::ex_docmd_retired::ml_preserve(*(*(*h.files).range).buffer, true, true);
+        super::ex_docmd_retired::ml_preserve(*(*(*h.files()).range()).buffer(), true, true);
     }
 }
 

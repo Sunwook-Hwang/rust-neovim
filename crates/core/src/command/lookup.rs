@@ -25,23 +25,65 @@ pub struct Modifier {
     pub count: i32,
 }
 #[repr(C)]
-pub struct LookupHost {
-    pub arguments: *const ArgumentHost,
-    pub commands: *const Definition,
-    pub count: i32,
-    pub generated_count: i32,
-    pub index1: *const u16,
-    pub index2: *const u8,
-    pub modifiers: *const Modifier,
-    pub modifier_count: usize,
-    pub ids: *const i32,
-    pub functions: *const *const c_void,
-    pub get_string: unsafe extern "C-unwind" fn(*const Value) -> *const u8,
-    pub user_index: usize,
-    pub expand_nothing: i32,
+pub struct LookupHost(pub u8);
+impl LookupHost {
+    #[inline(always)]
+    pub(crate) fn arguments(&self) -> *const ArgumentHost {
+        &raw const super::ex_docmd_retired::reovim_ex_argument_host
+    }
+    #[inline(always)]
+    pub(crate) fn commands(&self) -> *const Definition {
+        super::ex_docmd_retired::CMDNAMES.0.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn count(&self) -> i32 {
+        super::ex_docmd_retired::CMD_SIZE
+    }
+    #[inline(always)]
+    pub(crate) fn generated_count(&self) -> i32 {
+        super::ex_docmd_retired::COMMAND_COUNT
+    }
+    #[inline(always)]
+    pub(crate) fn index1(&self) -> *const u16 {
+        super::ex_docmd_retired::CMDIDXS1.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn index2(&self) -> *const u8 {
+        super::ex_docmd_retired::CMDIDXS2.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn modifiers(&self) -> *const Modifier {
+        super::ex_docmd_retired::cmdmods.0.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn modifier_count(&self) -> usize {
+        24
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        super::ex_docmd_retired::reovim_ex_lookup_ids.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn functions(&self) -> *const *const c_void {
+        super::ex_docmd_retired::reovim_ex_lookup_functions
+            .0
+            .as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn get_string(&self, tv: *const Value) -> *const u8 {
+        unsafe { crate::value::typval_retired::entry_tv_get_string(tv.cast()).cast() }
+    }
+    #[inline(always)]
+    pub(crate) fn user_index(&self) -> usize {
+        156
+    }
+    #[inline(always)]
+    pub(crate) fn expand_nothing(&self) -> i32 {
+        super::ex_docmd_retired::EXPAND_NOTHING
+    }
 }
 unsafe fn command(e: *mut c_void, h: &LookupHost) -> *mut u8 {
-    unsafe { *field(e, 12, &*h.arguments) }
+    unsafe { *field(e, 12, &*h.arguments()) }
 }
 unsafe fn prefix(a: *const u8, b: *const u8, n: usize) -> bool {
     unsafe {
@@ -65,9 +107,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        let a = &*h.arguments;
+        let a = &*h.arguments();
         let mut p = command(e, h);
-        if reovim_cmd_one_letter(p, field(e, 1, a), h.arguments) != 0 {
+        if reovim_cmd_one_letter(p, field(e, 1, a), h.arguments()) != 0 {
             p = p.add(1);
             if !full.is_null() {
                 *full = 1;
@@ -109,29 +151,29 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 } else {
                     *command(e, h).add(1)
                 };
-                if h.generated_count != h.count {
+                if h.generated_count() != h.count() {
                     super::ex_docmd_retired::reovim_ex_lookup_fatal();
                 }
-                let mut index = i32::from(*h.index1.add((first - b'a') as usize));
+                let mut index = i32::from(*h.index1().add((first - b'a') as usize));
                 if second.is_ascii_lowercase() {
                     index += i32::from(
-                        *h.index2
+                        *h.index2()
                             .add((first - b'a') as usize * 26 + (second - b'a') as usize),
                     );
                 }
                 index
             } else if first.is_ascii_uppercase() {
-                *h.ids
+                *h.ids()
             } else {
-                *h.ids.add(1)
+                *h.ids().add(1)
             };
             *field::<i32>(e, 1, a) = index;
             assert!(index >= 0);
             if length == 3 && prefix(c"def".as_ptr().cast(), command(e, h), 3) {
-                *field::<i32>(e, 1, a) = h.count;
+                *field::<i32>(e, 1, a) = h.count();
             }
-            while *field::<i32>(e, 1, a) < h.count {
-                let entry = h.commands.add(*field::<i32>(e, 1, a) as usize);
+            while *field::<i32>(e, 1, a) < h.count() {
+                let entry = h.commands().add(*field::<i32>(e, 1, a) as usize);
                 if prefix((*entry).name, command(e, h), length as usize) {
                     if !full.is_null() && *(*entry).name.add(length as usize) == 0 {
                         *full = 1;
@@ -140,14 +182,14 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 }
                 *field::<i32>(e, 1, a) += 1;
             }
-            if *field::<i32>(e, 1, a) == h.count && (*command(e, h)).is_ascii_uppercase() {
+            if *field::<i32>(e, 1, a) == h.count() && (*command(e, h)).is_ascii_uppercase() {
                 while (*p).is_ascii_alphanumeric() {
                     p = p.add(1);
                 }
                 p = reovim_find_ucmd(e, p, full, ptr::null_mut(), ptr::null_mut());
             }
             if p == command(e, h) {
-                *field::<i32>(e, 1, a) = h.count;
+                *field::<i32>(e, 1, a) = h.count();
             }
         }
         p
@@ -162,8 +204,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_exists(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        for i in 0..h.modifier_count {
-            let m = &*h.modifiers.add(i);
+        for i in 0..h.modifier_count() {
+            let m = &*h.modifiers().add(i);
             let mut j = 0;
             while *name.add(j) != 0 {
                 if *name.add(j) != *m.name.add(j) {
@@ -175,7 +217,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_exists(
                 return if *m.name.add(j) == 0 { 2 } else { 1 };
             }
         }
-        let a = &*h.arguments;
+        let a = &*h.arguments();
         *field::<*const u8>(e, 12, a) = if matches!(*name, b'2' | b'3') {
             name.add(1)
         } else {
@@ -188,13 +230,13 @@ pub unsafe extern "C-unwind" fn reovim_cmd_exists(
         if p.is_null() {
             return 3;
         }
-        if (*name).is_ascii_digit() && *field::<i32>(e, 1, a) != *h.ids.add(2) {
+        if (*name).is_ascii_digit() && *field::<i32>(e, 1, a) != *h.ids().add(2) {
             return 0;
         }
         if *reovim_text_skipwhite(p) != 0 {
             return 0;
         }
-        if *field::<i32>(e, 1, a) == h.count {
+        if *field::<i32>(e, 1, a) == h.count() {
             0
         } else if full != 0 {
             2
@@ -213,12 +255,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(
     unsafe {
         let h = &*host;
         if length == 3 && prefix(c"def".as_ptr().cast(), cmd, 3) {
-            return h.count;
+            return h.count();
         }
         let mut index = 0;
-        if reovim_cmd_one_letter(cmd, &mut index, h.arguments) == 0 {
-            while index < h.count {
-                if prefix((*h.commands.add(index as usize)).name, cmd, length) {
+        if reovim_cmd_one_letter(cmd, &mut index, h.arguments()) == 0 {
+            while index < h.count() {
+                if prefix((*h.commands().add(index as usize)).name, cmd, length) {
                     break;
                 }
                 index += 1;
@@ -232,7 +274,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(
 pub unsafe extern "C-unwind" fn reovim_cmd_get_argt(index: i32, host: *const LookupHost) -> u32 {
     unsafe {
         let h = &*host;
-        (*h.commands.add(index as usize)).flags
+        (*h.commands().add(index as usize)).flags
     }
 }
 /// # Safety
@@ -240,10 +282,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_argt(index: i32, host: *const Loo
 pub unsafe extern "C-unwind" fn reovim_cmd_is_loclist(index: i32, host: *const LookupHost) -> bool {
     unsafe {
         let h = &*host;
-        if index < 0 || index >= h.count {
+        if index < 0 || index >= h.count() {
             false
         } else {
-            *(*h.commands.add(index as usize)).name == b'l'
+            *(*h.commands().add(index as usize)).name == b'l'
         }
     }
 }
@@ -255,8 +297,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_map(index: i32, host: *const Looku
         if index < 0 {
             return false;
         }
-        let function = (*h.commands.add(index as usize)).function;
-        core::slice::from_raw_parts(h.functions, 5).contains(&function)
+        let function = (*h.commands().add(index as usize)).function;
+        core::slice::from_raw_parts(h.functions(), 5).contains(&function)
     }
 }
 /// # Safety
@@ -265,8 +307,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_ni(index: i32, host: *const Lookup
     unsafe {
         let h = &*host;
         index >= 0
-            && core::slice::from_raw_parts(h.functions.add(5), 2)
-                .contains(&(*h.commands.add(index as usize)).function)
+            && core::slice::from_raw_parts(h.functions().add(5), 2)
+                .contains(&(*h.commands().add(index as usize)).function)
     }
 }
 /// # Safety
@@ -277,10 +319,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_after_range(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        let a = &*h.arguments;
+        let a = &*h.arguments();
         let saved = command(e, h);
         *field::<*mut u8>(e, 12, a) =
-            super::reovim_ex_range(saved, ptr::null_mut(), h.expand_nothing);
+            super::reovim_ex_range(saved, ptr::null_mut(), h.expand_nothing());
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut(), h);
         *field::<*mut u8>(e, 12, a) = saved;
         p
@@ -296,14 +338,14 @@ pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
 ) {
     unsafe {
         let h = &*host;
-        let mut name = (h.get_string)(arguments).cast_mut();
+        let mut name = h.get_string(arguments).cast_mut();
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
         while *name == b':' {
             name = name.add(1);
         }
-        name = super::reovim_ex_range(name, ptr::null_mut(), h.expand_nothing);
-        let a = &*h.arguments;
+        name = super::reovim_ex_range(name, ptr::null_mut(), h.expand_nothing());
+        let a = &*h.arguments();
         *field::<*mut u8>(e, 12, a) = if matches!(*name, b'2' | b'3') {
             name.add(1)
         } else {
@@ -313,15 +355,15 @@ pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
         *field::<i32>(e, 4, a) = 0;
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut(), h);
         let index = *field::<i32>(e, 1, a);
-        if p.is_null() || index == h.count {
+        if p.is_null() || index == h.count() {
             return;
         }
         let name = if index < 0 {
-            reovim_get_user_command_name(*e.cast::<u8>().add(h.user_index).cast::<i32>(), index)
+            reovim_get_user_command_name(*e.cast::<u8>().add(h.user_index()).cast::<i32>(), index)
         } else {
-            (*h.commands.add(index as usize)).name
+            (*h.commands().add(index as usize)).name
         };
-        (*result).data.string = reovim_xstrdup(name, (*h.arguments).allocation);
+        (*result).data.string = reovim_xstrdup(name, (*h.arguments()).allocation());
     }
 }
 /// # Safety
@@ -333,10 +375,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_name(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        if index >= h.count {
+        if index >= h.count() {
             reovim_expand_user_command_name(index)
         } else {
-            (*h.commands.add(index as usize)).name
+            (*h.commands().add(index as usize)).name
         }
     }
 }

@@ -172,7 +172,8 @@ unsafe fn edit_buffer(
         let id = (*l).id;
         let mut result = 1;
         if (*e).kind == 1 {
-            let buffers = (*(*(*retired::reovim_file_edit_host.editing).normal).lifecycle).buffers;
+            let buffers =
+                (*(*(*retired::reovim_file_edit_host.editing).normal).lifecycle).buffers();
             if !buffer_commands::reovim_cmd_can_abandon(*w.current_buf, force != 0, buffers) {
                 reovim_buffer_current_no_write(retired::storage_buffer_host());
                 return 0;

@@ -9,15 +9,31 @@ use core::{
     ptr,
 };
 #[repr(C)]
-pub struct ArgumentHost {
-    pub offsets: *const usize,
-    pub ids: *const i32,
-    pub allocation: *const AllocationHost,
-    pub dollar: *mut u8,
-    pub byte_lengths: *const u8,
+pub struct ArgumentHost(pub u8);
+impl ArgumentHost {
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        super::ex_docmd_retired::reovim_ex_argument_offsets.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        super::ex_docmd_retired::reovim_ex_argument_ids.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn dollar(&self) -> *mut u8 {
+        (&raw mut super::ex_docmd_retired::dollar_command).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn byte_lengths(&self) -> *const u8 {
+        ((&raw const crate::value::mbyte::retired::utf8len_tab).cast::<[u8; 256]>()).cast()
+    }
 }
 pub(super) unsafe fn field<T>(e: *mut c_void, i: usize, h: &ArgumentHost) -> *mut T {
-    unsafe { e.cast::<u8>().add(*h.offsets.add(i)).cast() }
+    unsafe { e.cast::<u8>().add(*h.offsets().add(i)).cast() }
 }
 unsafe fn arg(e: *mut c_void, h: &ArgumentHost) -> *mut u8 {
     unsafe { *field(e, 0, h) }
@@ -93,7 +109,7 @@ pub unsafe extern "C" fn reovim_cmd_one_letter(
     unsafe {
         let h = &*host;
         if *p == b'k' && (*p.add(1) != b'e' || (*p.add(1) == b'e' && *p.add(2) != b'e')) {
-            *index = *h.ids;
+            *index = *h.ids();
             return 1;
         }
         if *p == b's'
@@ -106,7 +122,7 @@ pub unsafe extern "C" fn reovim_cmd_one_letter(
                 || *p.add(1) == b'I'
                 || (*p.add(1) == b'r' && *p.add(2) != b'e'))
         {
-            *index = *h.ids.add(1);
+            *index = *h.ids().add(1);
             return 1;
         }
         0
@@ -116,7 +132,7 @@ pub unsafe extern "C" fn reovim_cmd_one_letter(
 /// Host IDs are the five Native expression command IDs.
 pub unsafe extern "C" fn reovim_cmd_has_expr_args(id: i32, host: *const ArgumentHost) -> bool {
     unsafe {
-        let ids = (*host).ids;
+        let ids = (*host).ids();
         id == *ids.add(6)
             || id == *ids.add(7)
             || id == *ids.add(8)
@@ -187,7 +203,7 @@ pub unsafe extern "C" fn reovim_cmd_getargcmd(
         if *p == b'+' {
             p = p.add(1);
             if space(*p) || *p == 0 {
-                command = h.dollar;
+                command = h.dollar();
             } else {
                 command = p;
                 p = reovim_cmd_skip_arg(command, true, host);
@@ -227,7 +243,7 @@ pub unsafe extern "C" fn reovim_cmd_parse_bang(
     unsafe {
         let h = &*host;
         let id = *field::<i32>(e.cast_mut(), 1, h);
-        if **pp == b'!' && !core::slice::from_raw_parts(h.ids.add(1), 3).contains(&id) {
+        if **pp == b'!' && !core::slice::from_raw_parts(h.ids().add(1), 3).contains(&id) {
             *pp = (*pp).add(1);
             true
         } else {
@@ -250,14 +266,17 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(
             && !(*field::<u32>(e, 2, h) & 0x400 != 0 && (*arg(e, h)).is_ascii_digit())
             && super::ex_docmd_retired::valid_yank_reg(
                 i32::from(*arg(e, h) as i8),
-                id >= 0 && id != *h.ids.add(4) && id != *h.ids.add(5),
+                id >= 0 && id != *h.ids().add(4) && id != *h.ids().add(5),
             )
         {
             *field::<i32>(e, 5, h) = i32::from(*arg(e, h));
             *field::<*mut u8>(e, 0, h) = arg(e, h).add(1);
             if *arg(e, h).sub(1) == b'=' && *arg(e, h) != 0 {
                 if *field::<i32>(e, 3, h) == 0 {
-                    super::ex_docmd_retired::set_expr_line(reovim_xstrdup(arg(e, h), h.allocation));
+                    super::ex_docmd_retired::set_expr_line(reovim_xstrdup(
+                        arg(e, h),
+                        h.allocation(),
+                    ));
                 }
                 *field::<*mut u8>(e, 0, h) =
                     arg(e, h).add(CStr::from_ptr(arg(e, h).cast()).count_bytes());
@@ -279,7 +298,7 @@ pub unsafe extern "C" fn reovim_cmd_get_bad_opt(
             -1
         } else if strcasecmp(p, c"drop".as_ptr().cast()) == 0 {
             -2
-        } else if *h.byte_lengths.add(*p as usize) == 1 && *p.add(1) == 0 {
+        } else if *h.byte_lengths().add(*p as usize) == 1 && *p.add(1) == 0 {
             i32::from(*p)
         } else {
             return 0;

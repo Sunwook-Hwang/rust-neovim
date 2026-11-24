@@ -71,13 +71,13 @@ unsafe fn slot<T>(p: *mut c_void, i: usize, h: &WriteHost) -> *mut T {
     unsafe { p.cast::<u8>().add(*h.offsets.add(i)).cast() }
 }
 unsafe fn buf(h: &WriteHost) -> *mut c_void {
-    unsafe { *(*h.range).buffer }
+    unsafe { *(*h.range).buffer() }
 }
 unsafe fn win(h: &WriteHost) -> *mut c_void {
-    unsafe { *(*h.range).window }
+    unsafe { *(*h.range).window() }
 }
 unsafe fn free(p: *mut u8, h: &WriteHost) {
-    unsafe { reovim_xfree(p.cast(), (*(*(*h.range).lookup).arguments).allocation) }
+    unsafe { reovim_xfree(p.cast(), (*(*(*h.range).lookup()).arguments()).allocation()) }
 }
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
@@ -117,7 +117,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(
 pub(crate) unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) -> bool {
     unsafe {
         let h = &*host;
-        if *(*h.buffers).write != 0 {
+        if *(*h.buffers).write() != 0 {
             return false;
         }
         write_error(3, ptr::null());
@@ -243,7 +243,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_rename(
                 (*cursor(&*h.operations)).line,
                 0,
             );
-            if !old.is_null() && *(*h.buffers).modifier_flags & id(h, 5) == 0 {
+            if !old.is_null() && *(*h.buffers).modifier_flags() & id(h, 5) == 0 {
                 *slot::<i32>(win(h), 5, h) = *slot::<i32>(old, 6, h);
             }
         }
@@ -302,7 +302,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             number != *slot::<i32>(buf(h), 6, h)
         };
         if other {
-            *(*h.buffers).no_wait += 1;
+            *(*h.buffers).no_wait() += 1;
         }
         let undo = (*crate::host_tables::storage_change()).undo();
         if other
@@ -312,18 +312,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             && crate::storage::undo::reovim_undo_current_changed(undo)
             && reovim_cmd_autowrite(buf(h), force, h.buffers) == 0
         {
-            if *(*h.buffers).confirm != 0 && *(*h.buffers).write != 0 {
+            if *(*h.buffers).confirm() != 0 && *(*h.buffers).write() != 0 {
                 reovim_cmd_dialog_changed(buf(h), false, h.buffers);
             }
             if crate::storage::undo::reovim_undo_current_changed(undo) {
-                *(*h.buffers).no_wait -= 1;
+                *(*h.buffers).no_wait() -= 1;
                 super::ex_cmds_retired::no_write_message();
                 free(owned, h);
                 return id(h, 8);
             }
         }
         if other {
-            *(*h.buffers).no_wait -= 1;
+            *(*h.buffers).no_wait() -= 1;
         }
         if set_mark {
             crate::command::ex_docmd_retired::setpcmark();

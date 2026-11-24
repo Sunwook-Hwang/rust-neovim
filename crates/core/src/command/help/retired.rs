@@ -100,9 +100,6 @@ unsafe extern "C-unwind" {
     ) -> i32;
 }
 
-/// `IOSIZE` and `MAXPATHL`.
-const IOSIZE: usize = 1025;
-const MAXPATHL: usize = 4096;
 /// `kOptValTypeString` (option_defs.h).
 const OPT_VAL_STRING: i32 = 2;
 /// `kObjectTypeString` (api/private/defs.h).
@@ -110,10 +107,6 @@ const OBJECT_STRING: i32 = 4;
 /// `kRetObject` and `kRetNilBool` (lua/executor.h).
 const RET_OBJECT: i32 = 0;
 const RET_NIL_BOOL: i32 = 1;
-/// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab)`.
-const CMOD_FLAGS: usize = 0;
-const CMOD_SPLIT: usize = 4;
-const CMOD_TAB: usize = 8;
 /// `offsetof(expand_T, xp_context)` and `sizeof(expand_T)`; the expand-directory callback
 /// keeps one `expand_T` on the stack.
 const XP_CONTEXT: usize = 8;
@@ -138,7 +131,7 @@ const _: () = assert!(size_of::<Expand>() == EXPAND_SIZE);
 /// `w_alt_fnum`, `0`, `b_help`, `b_p_isk`, `b_p_ts`, `w_p_list`, `b_p_ma`, `b_p_bin`,
 /// `w_p_nu`, `w_p_rnu`, `w_p_scb`, `w_p_crb`, `w_p_arab`, `w_p_rl`, `w_p_fen`, `w_p_diff`,
 /// `w_p_spell`.
-static reovim_help_offsets: [usize; 23] = [
+pub(super) static reovim_help_offsets: [usize; 23] = [
     8, 10894, 10473, 136, 444, 420, 768, 0, 11170, 10448, 10696, 948, 10584, 10136, 952, 956, 1096,
     1136, 808, 1008, 856, 824, 1036,
 ];
@@ -148,7 +141,7 @@ static reovim_help_offsets: [usize; 23] = [
 /// `ECMD_HIDE|ECMD_SET_HELP`, `CMOD_KEEPALT`, `DT_HELP`, `EW_FILE|EW_SILENT`, `kEqualFiles`,
 /// `DIP_ALL|DIP_DIR`, `EXPAND_DIRECTORIES`, `WILD_LIST_NOTFOUND|WILD_SILENT`,
 /// `WILD_EXPAND_FREE`.
-static reovim_help_ids: [i32; 20] = [
+pub(super) static reovim_help_ids: [i32; 20] = [
     295, 128, 300, 29, 154, 109, 2, 32, 16, 8, 0, 3, 256, 8, 34, 1, 3, 3, 65, 2,
 ];
 
@@ -252,39 +245,7 @@ pub(super) unsafe fn help_expand_directory(
     }
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for HelpHost {}
-
-pub static reovim_help_host: HelpHost = HelpHost {
-    range: &raw const reovim_ex_range_host,
-    navigation: &raw const reovim_ex_navigation_host,
-    services: &raw const reovim_ex_service_host,
-    array: &raw const reovim_array_host,
-    offsets: (&raw const reovim_help_offsets).cast(),
-    ids: (&raw const reovim_help_ids).cast(),
-    io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
-    io_size: IOSIZE,
-    name: (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
-    path_size: MAXPATHL,
-    language: (&raw const crate::startup::globals_retired::p_hlg).cast::<*mut u8>(),
-    runtime: (&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
-    helpfile: (&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>(),
-    key_typed: (&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>(),
-    restart: (&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>(),
-    modifier_tab: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
-        .wrapping_byte_add(CMOD_TAB)
-        .cast(),
-    modifier_split: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
-        .wrapping_byte_add(CMOD_SPLIT)
-        .cast(),
-    modifier_flags: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
-        .wrapping_byte_add(CMOD_FLAGS)
-        .cast(),
-    split_below: (&raw const crate::startup::globals_retired::p_sb).cast::<i32>(),
-    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
-    height: (&raw const crate::startup::globals_retired::p_hh).cast::<i64>(),
-    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
-};
+pub static reovim_help_host: HelpHost = HelpHost(0);
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 

@@ -44,18 +44,52 @@ pub struct Exarg {
     pub cstack: *mut c_void,
 }
 #[repr(C)]
-pub struct RangeHost {
-    pub lookup: *const LookupHost,
-    pub text: *const TextHost,
-    pub offsets: *const usize,
-    pub first_buffer: *mut *mut c_void,
-    pub last_buffer: *mut *mut c_void,
-    pub buffer: *mut *mut c_void,
-    pub window: *mut *mut c_void,
-    pub first_window: *mut *mut c_void,
-    pub tab: *mut *mut c_void,
-    pub first_tab: *mut *mut c_void,
-    pub ids: *const i32,
+pub struct RangeHost(pub u8);
+impl RangeHost {
+    #[inline(always)]
+    pub(crate) fn lookup(&self) -> *const LookupHost {
+        &raw const super::ex_docmd_retired::reovim_ex_lookup_host
+    }
+    #[inline(always)]
+    pub(crate) fn text(&self) -> *const TextHost {
+        &raw const crate::value::expression::text::retired::reovim_text_host
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        super::ex_docmd_retired::reovim_ex_range_offsets.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn first_buffer(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::firstbuf).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn last_buffer(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::lastbuf).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn window(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn first_window(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::firstwin).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn tab(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn first_tab(&self) -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn ids(&self) -> *const i32 {
+        super::ex_docmd_retired::reovim_ex_range_ids.as_ptr()
+    }
 }
 const LINES: i32 = 0;
 const WINDOWS: i32 = 1;
@@ -70,13 +104,13 @@ const UNSIGNED: i32 = 9;
 const OTHER: i32 = 10;
 const NONE: i32 = 11;
 pub(super) unsafe fn read<T: Copy>(p: *mut c_void, i: usize, h: &RangeHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets.add(i)).cast::<T>() }
+    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
 }
 pub(super) unsafe fn lines(h: &RangeHost) -> i32 {
-    unsafe { read(*h.buffer, 4, h) }
+    unsafe { read(*h.buffer(), 4, h) }
 }
 unsafe fn arguments(h: &RangeHost) -> i32 {
-    unsafe { read(read(*h.window, 8, h), 9, h) }
+    unsafe { read(read(*h.window(), 8, h), 9, h) }
 }
 unsafe fn loaded(p: *mut c_void, h: &RangeHost) -> bool {
     unsafe { !read::<*mut c_void>(p, 2, h).is_null() }
@@ -92,7 +126,7 @@ pub unsafe extern "C" fn reovim_cmd_current_window(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let mut p = *h.first_window;
+        let mut p = *h.first_window();
         let mut nr = 0;
         while !p.is_null() {
             nr += 1;
@@ -109,7 +143,7 @@ pub unsafe extern "C" fn reovim_cmd_current_window(
 pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void, host: *const RangeHost) -> i32 {
     unsafe {
         let h = &*host;
-        let mut p = *h.first_tab;
+        let mut p = *h.first_tab();
         let mut nr = 0;
         while !p.is_null() {
             nr += 1;
@@ -132,7 +166,7 @@ pub unsafe extern "C" fn reovim_cmd_buffer_count(
     unsafe {
         let h = &*host;
         let mut count = offset;
-        let mut b = *h.first_buffer;
+        let mut b = *h.first_buffer();
         while !read::<*mut c_void>(b, 0, h).is_null() && number(b, h) < line {
             b = read(b, 0, h);
         }
@@ -196,17 +230,17 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(
         if (*e).cmdidx < 0 {
             return;
         }
-        let l = &*h.lookup;
-        (*e).addr_type = if (*e).cmdidx != l.count {
-            (*l.commands.add((*e).cmdidx as usize)).address
+        let l = &*h.lookup();
+        (*e).addr_type = if (*e).cmdidx != l.count() {
+            (*l.commands().add((*e).cmdidx as usize)).address
         } else {
             LINES
         };
-        if (*e).cmdidx == *h.ids && !p.is_null() {
+        if (*e).cmdidx == *h.ids() && !p.is_null() {
             reovim_cmd_window_address(reovim_text_skipwhite(p), e);
         }
-        if ((*e).cmdidx == *h.ids.add(1) || (*e).cmdidx == *h.ids.add(2))
-            && crate::storage::buffer::bt_quickfix(*h.buffer)
+        if ((*e).cmdidx == *h.ids().add(1) || (*e).cmdidx == *h.ids().add(2))
+            && crate::storage::buffer::bt_quickfix(*h.buffer())
         {
             (*e).addr_type = OTHER;
         }
@@ -218,11 +252,11 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg, host: *const Ra
     unsafe {
         let h = &*host;
         match (*e).addr_type {
-            LINES | OTHER => read::<i32>(*h.window, 6, h).min(lines(h)),
-            WINDOWS => reovim_cmd_current_window(*h.window, host),
-            ARGUMENTS => (read::<i32>(*h.window, 7, h) + 1).min(arguments(h)),
-            LOADED | BUFFERS => number(*h.buffer, h),
-            TABS => reovim_cmd_current_tab(*h.tab, host),
+            LINES | OTHER => read::<i32>(*h.window(), 6, h).min(lines(h)),
+            WINDOWS => reovim_cmd_current_window(*h.window(), host),
+            ARGUMENTS => (read::<i32>(*h.window(), 7, h) + 1).min(arguments(h)),
+            LOADED | BUFFERS => number(*h.buffer(), h),
+            TABS => reovim_cmd_current_tab(*h.tab(), host),
             RELATIVE | UNSIGNED => 1,
             QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e) as i32,
             VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
@@ -239,20 +273,20 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg, host: *const
         match (*e).addr_type {
             LINES | OTHER => (*e).line2 = lines(h),
             LOADED => {
-                let mut b = *h.first_buffer;
+                let mut b = *h.first_buffer();
                 while !read::<*mut c_void>(b, 0, h).is_null() && !loaded(b, h) {
                     b = read(b, 0, h);
                 }
                 (*e).line1 = number(b, h);
-                b = *h.last_buffer;
+                b = *h.last_buffer();
                 while !read::<*mut c_void>(b, 1, h).is_null() && !loaded(b, h) {
                     b = read(b, 1, h);
                 }
                 (*e).line2 = number(b, h);
             }
             BUFFERS => {
-                (*e).line1 = number(*h.first_buffer, h);
-                (*e).line2 = number(*h.last_buffer, h);
+                (*e).line1 = number(*h.first_buffer(), h);
+                (*e).line2 = number(*h.last_buffer(), h);
             }
             WINDOWS => (*e).line2 = reovim_cmd_current_window(ptr::null(), host),
             TABS => (*e).line2 = reovim_cmd_current_tab(ptr::null(), host),
@@ -313,7 +347,7 @@ pub unsafe extern "C" fn reovim_cmd_set_count(
 pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg, host: *const RangeHost) {
     unsafe {
         let h = &*host;
-        let allocation = (*(*h.lookup).arguments).allocation;
+        let allocation = (*(*h.lookup()).arguments()).allocation();
         assert!(!(*e).args.is_null() && (*e).argc > 0);
         let oldargs = (*e).args;
         let oldlengths = (*e).arglens;
@@ -364,7 +398,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
             }
         }
         {
-            let n = reovim_getdigits_int32(h.text, &mut (*e).arg, false, i32::MAX);
+            let n = reovim_getdigits_int32(h.text(), &mut (*e).arg, false, i32::MAX);
             (*e).arg = reovim_text_skipwhite((*e).arg);
             if !(*e).args.is_null() {
                 assert!((*e).argc > 0 && (*e).arg >= *(*e).args);
@@ -415,7 +449,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
             let invalid = match (*e).addr_type {
                 LINES => {
                     let extra =
-                        i32::from((*e).cmdidx == *h.ids.add(3) || (*e).cmdidx == *h.ids.add(4));
+                        i32::from((*e).cmdidx == *h.ids().add(3) || (*e).cmdidx == *h.ids().add(4));
                     (*e).line2 > lines(h).wrapping_add(extra)
                 }
                 ARGUMENTS => {
@@ -426,7 +460,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
                     (*e).line1 < 1 || (*e).line2 > super::ex_docmd_retired::get_highest_fnum()
                 }
                 LOADED => {
-                    let mut b = *h.first_buffer;
+                    let mut b = *h.first_buffer();
                     while !loaded(b, h) {
                         let next = read::<*mut c_void>(b, 0, h);
                         if next.is_null() {
@@ -437,7 +471,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
                     if (*e).line1 < number(b, h) {
                         return super::ex_docmd_retired::reovim_ex_range_error(0);
                     }
-                    b = *h.last_buffer;
+                    b = *h.last_buffer();
                     while !loaded(b, h) {
                         let next = read::<*mut c_void>(b, 1, h);
                         if next.is_null() {

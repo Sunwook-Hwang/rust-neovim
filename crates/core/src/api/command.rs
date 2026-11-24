@@ -589,12 +589,12 @@ unsafe fn parse(
         }
         let p = &reovim_command_parser_host;
         let d = &*p.dispatch;
-        let lookup = &*(*d.range).lookup;
+        let lookup = &*(*d.range).lookup();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         let length = bytes(ea.arg).len();
         let mut args = helpers::empty_array();
         if ea.cmdidx != usercmd_retired::CMD_SIZE
-            && lookup::reovim_cmd_is_map(ea.cmdidx, (*d.range).lookup)
+            && lookup::reovim_cmd_is_map(ea.cmdidx, (*d.range).lookup())
             && *ea.arg != 0
         {
             args = parse_map(ea.arg, a);
@@ -652,7 +652,7 @@ unsafe fn parse(
         } else if !command.is_null() {
             (*command).name
         } else {
-            (*lookup.commands.add(ea.cmdidx as usize)).name
+            (*lookup.commands().add(ea.cmdidx as usize)).name
         };
         out.cmd = borrowed(name);
         out.present |= CMD_BITS[0];
@@ -1052,7 +1052,7 @@ unsafe fn execute(
         let p = &reovim_command_parser_host;
         let d = &*p.dispatch;
         let range = &*d.range;
-        let lookup = &*range.lookup;
+        let lookup = &*range.lookup();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         let alloc = helper().allocation;
         let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
@@ -1074,7 +1074,7 @@ unsafe fn execute(
             let mut found = lookup::reovim_cmd_find_ex_command(
                 (&mut ea as *mut Exarg).cast(),
                 ptr::null_mut(),
-                range.lookup,
+                range.lookup(),
             );
             if !found.is_null()
                 && ea.cmdidx == usercmd_retired::CMD_SIZE
@@ -1089,7 +1089,7 @@ unsafe fn execute(
                     lookup::reovim_cmd_find_ex_command(
                         (&mut ea as *mut Exarg).cast(),
                         ptr::null_mut(),
-                        range.lookup,
+                        range.lookup(),
                     )
                 } else {
                     ea.cmd
@@ -1112,7 +1112,7 @@ unsafe fn execute(
                 fail(e, 1, &text);
                 break 'command;
             }
-            if !range_only && lookup::reovim_cmd_is_ni(ea.cmdidx, range.lookup) {
+            if !range_only && lookup::reovim_cmd_is_ni(ea.cmdidx, range.lookup()) {
                 let mut text = b"Command not implemented: ".to_vec();
                 text.extend_from_slice(bytes(name));
                 fail(e, 1, &text);
@@ -1124,7 +1124,7 @@ unsafe fn execute(
                 {
                     registry::reovim_get_user_command_name(ea.useridx, ea.cmdidx)
                 } else {
-                    (*lookup.commands.add(ea.cmdidx as usize)).name
+                    (*lookup.commands().add(ea.cmdidx as usize)).name
                 };
                 if !bytes(full).starts_with(bytes(name)) {
                     let mut text = b"Invalid command: \"".to_vec();
@@ -1139,7 +1139,7 @@ unsafe fn execute(
             } else if ea.cmdidx != usercmd_retired::CMD_USER
                 && ea.cmdidx != usercmd_retired::CMD_USER_BUF
             {
-                ea.argt = (*lookup.commands.add(ea.cmdidx as usize)).flags;
+                ea.argt = (*lookup.commands().add(ea.cmdidx as usize)).flags;
             }
             let mut count_arg = false;
             if present(5) {
@@ -1461,16 +1461,16 @@ unsafe fn execute(
                     let old = ea.arg;
                     let status = arguments::reovim_cmd_getargopt(
                         (&mut ea as *mut Exarg).cast(),
-                        lookup.arguments,
+                        lookup.arguments(),
                     );
-                    if status == 0 && !lookup::reovim_cmd_is_ni(ea.cmdidx, range.lookup) {
+                    if status == 0 && !lookup::reovim_cmd_is_ni(ea.cmdidx, range.lookup()) {
                         invalid(e, c"argument ", old, 0);
                         break 'command;
                     }
                 }
             }
             if ea.argt & EXTRA_FLAGS[2] != 0 && ea.usefilter == 0 {
-                ea.do_ecmd_cmd = arguments::reovim_cmd_getargcmd(&mut ea.arg, lookup.arguments);
+                ea.do_ecmd_cmd = arguments::reovim_cmd_getargcmd(&mut ea.arg, lookup.arguments());
             }
             let messages = &*crate::api::vim::reovim_api_vim_host.messages;
             let (mut capture, old_silent, old_redir, old_capture, old_col) = (

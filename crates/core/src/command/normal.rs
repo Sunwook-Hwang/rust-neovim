@@ -88,7 +88,7 @@ unsafe fn slot<T>(p: *mut c_void, i: usize, h: &NormalCommandHost) -> *mut T {
     unsafe { p.cast::<u8>().add(*h.offsets.add(i)).cast() }
 }
 unsafe fn win(h: &NormalCommandHost) -> *mut c_void {
-    unsafe { *(*h.range).window }
+    unsafe { *(*h.range).window() }
 }
 /// # Safety
 /// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
@@ -224,7 +224,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg, host: *const NormalC
             if super::ex_docmd_retired::stuff_empty() && (*h.type_buffer).length <= old_len {
                 break;
             }
-            ((*h.services).command)(ptr::null_mut(), h.ex_getter, ptr::null_mut(), id(h, 1));
+            (*h.services).command(ptr::null_mut(), h.ex_getter, ptr::null_mut(), id(h, 1));
         }
         *h.from_register = old;
     }
@@ -276,7 +276,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const NormalCommandHost) {
     unsafe {
         let h = &*host;
-        if !(*slot::<*mut c_void>(*(*h.range).buffer, 0, h)).is_null() && *h.state & id(h, 2) != 0 {
+        if !(*slot::<*mut c_void>(*(*h.range).buffer(), 0, h)).is_null() && *h.state & id(h, 2) != 0
+        {
             emsg(
                 c"Can't re-enter normal mode from terminal mode"
                     .as_ptr()
@@ -309,7 +310,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const Nor
         if extra > 0 {
             arg = reovim_xmalloc(
                 string_len((*e).arg) + extra as usize + 1,
-                (*(*(*h.range).lookup).arguments).allocation,
+                (*(*(*h.range).lookup()).arguments()).allocation(),
             )
             .cast::<u8>();
             let mut len = 0;
@@ -366,7 +367,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const Nor
         *h.normal_busy -= 1;
         super::ex_docmd_retired::setmouse();
         super::ex_docmd_retired::ui_cursor_shape();
-        reovim_xfree(arg.cast(), (*(*(*h.range).lookup).arguments).allocation);
+        reovim_xfree(
+            arg.cast(),
+            (*(*(*h.range).lookup()).arguments()).allocation(),
+        );
     }
 }
 /// # Safety
@@ -413,7 +417,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
         let mut top = 1;
         if *slot::<i32>(win(h), 1, h) != 0 {
             top = super::ex_docmd_retired::get_vtopline(win(h));
-            let mut w = *(*h.range).first_window;
+            let mut w = *(*h.range).first_window();
             while !w.is_null() {
                 let b = *slot::<*mut c_void>(w, 3, h);
                 if *slot::<i32>(w, 1, h) != 0 && !b.is_null() {
@@ -425,7 +429,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
             }
             top = top.max(1);
         }
-        let mut w = *(*h.range).first_window;
+        let mut w = *(*h.range).first_window();
         while !w.is_null() {
             if *slot::<i32>(w, 1, h) != 0 {
                 let y = top - super::ex_docmd_retired::get_vtopline(w);
@@ -541,7 +545,7 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
         let mut messages = ptr::null_mut();
         let exception = (*primitive.current()).cast::<crate::ex_eval::lifecycle::Exception>();
         let file = &*h.filename;
-        let allocation = (*(*(*h.range).lookup).arguments).allocation;
+        let allocation = (*(*(*h.range).lookup()).arguments()).allocation();
         match (*exception).kind {
             0 => {
                 format_single_string(

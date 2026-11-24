@@ -54,7 +54,7 @@ static mut SORT_ABORT: bool = false;
 
 use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
 unsafe fn allocation() -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*reovim_printing_host.range).lookup).arguments).allocation }
+    unsafe { (*(*(*reovim_printing_host.range).lookup()).arguments()).allocation() }
 }
 
 unsafe fn reset() {
@@ -428,7 +428,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             }
             if changed || deleted != 0 {
                 crate::extmark::native::extmark_splice(
-                    *r.buffer,
+                    *r.buffer(),
                     (*e).line1 - 1,
                     0,
                     count as i32,
@@ -440,7 +440,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                     IDS[6],
                 );
                 crate::storage::change::views::changed_lines(
-                    *r.buffer,
+                    *r.buffer(),
                     (*e).line1,
                     0,
                     (*e).line2 + 1,
@@ -648,7 +648,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             crate::message::reovim_msgmore(-deleted, (*crate::host_tables::ui()).messages);
             if changed {
                 crate::storage::change::views::changed_lines(
-                    *r.buffer,
+                    *r.buffer(),
                     (*e).line1,
                     0,
                     (*e).line2 + 1,

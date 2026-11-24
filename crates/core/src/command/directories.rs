@@ -28,14 +28,14 @@ pub struct DirectoryHost {
     pub shorten: unsafe extern "C-unwind" fn(i32),
 }
 unsafe fn allocation(h: &DirectoryHost) -> *const AllocationHost {
-    unsafe { (*(*(*h.range).lookup).arguments).allocation }
+    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
 }
 unsafe fn slot(h: &DirectoryHost, tab: bool, index: usize) -> *mut *mut u8 {
     unsafe {
         let p = if tab {
-            *(*h.range).tab
+            *(*h.range).tab()
         } else {
-            *(*h.range).window
+            *(*h.range).window()
         };
         p.cast::<u8>().add(*h.offsets.add(index)).cast()
     }

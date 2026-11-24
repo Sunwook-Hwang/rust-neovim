@@ -128,8 +128,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             let line = (*cursor(&*print.operations)).line;
             let matched = crate::regex::reovim_vim_regexec_multi(
                 regex.as_mut_ptr(),
-                *range.window,
-                *range.buffer,
+                *range.window(),
+                *range.buffer(),
                 line,
                 0,
                 ptr::null_mut(),
@@ -146,8 +146,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             while line <= (*e).line2 && !*print.interrupted {
                 let matched = crate::regex::reovim_vim_regexec_multi(
                     regex.as_mut_ptr(),
-                    *range.window,
-                    *range.buffer,
+                    *range.window(),
+                    *range.buffer(),
                     line,
                     0,
                     ptr::null_mut(),
@@ -241,7 +241,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
                     ptr::null_mut(),
                     (*crate::host_tables::file_edit()).editing,
                 );
-                reovim_xfree(s.cast(), (*(*range.lookup).arguments).allocation);
+                reovim_xfree(s.cast(), (*(*range.lookup()).arguments()).allocation());
             }
         }
     }

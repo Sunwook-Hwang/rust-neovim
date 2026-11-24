@@ -247,7 +247,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
         } else {
             ptr::null_mut()
         };
-        let mut tab = *(*h.range).first_tab;
+        let mut tab = *(*h.range).first_tab();
         while !tab.is_null() {
             if *h.interrupted {
                 break;
@@ -259,8 +259,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
             count += 1;
             super::ex_docmd_retired::msg_outtrans(file.io, id(h, 2), false);
             os_breakcheck();
-            let mut w = if tab == *(*h.range).tab {
-                *(*h.range).first_window
+            let mut w = if tab == *(*h.range).tab() {
+                *(*h.range).first_window()
             } else {
                 *slot::<*mut c_void>(tab, 2, h)
             };
@@ -273,7 +273,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                     continue;
                 }
                 msg_putchar(10);
-                msg_putchar(i32::from(if w == *(*h.range).window {
+                msg_putchar(i32::from(if w == *(*h.range).window() {
                     b'>'
                 } else if w == last {
                     b'#'

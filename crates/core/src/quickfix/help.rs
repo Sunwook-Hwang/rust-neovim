@@ -46,21 +46,21 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
             return;
         }
         let mut line = 1i32;
-        while !crate::command::help::retired::vim_fgets(help.io, help.io_size as i32, fd)
+        while !crate::command::help::retired::vim_fgets(help.io(), help.io_size() as i32, fd)
             && !*retired::got_int_ptr()
         {
             if regex::reovim_vim_regexec_string(
                 m,
-                help.io,
+                help.io(),
                 0,
                 false,
                 &raw const crate::regex::reovim_regex_host,
             ) {
-                let mut n = string_len(help.io);
+                let mut n = string_len(help.io());
                 // Native compares plain char; retain the platform's signedness for high bytes.
-                while n > 0 && (i32::from(*help.io.add(n - 1) as c_char)) <= i32::from(b' ') {
+                while n > 0 && (i32::from(*help.io().add(n - 1) as c_char)) <= i32::from(b' ') {
                     n -= 1;
-                    *help.io.add(n) = 0;
+                    *help.io().add(n) = 0;
                 }
                 if flow::reovim_qf_add_entry(
                     list,
@@ -68,11 +68,11 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                     name,
                     ptr::null_mut(),
                     0,
-                    help.io,
+                    help.io(),
                     line,
                     0,
-                    (*m).start[0].offset_from(help.io) as i32 + 1,
-                    (*m).end[0].offset_from(help.io) as i32 + 1,
+                    (*m).start[0].offset_from(help.io()) as i32 + 1,
+                    (*m).end[0].offset_from(help.io()) as i32 + 1,
                     0,
                     ptr::null_mut(),
                     0,
@@ -132,16 +132,16 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
 unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
     unsafe {
         let help = &retired::reovim_help_host;
-        let mut p = *help.runtime;
+        let mut p = *help.runtime();
         while *p != 0 && !*retired::got_int_ptr() {
             options::reovim_copy_option_part(
                 &mut p,
-                help.name,
-                help.path_size,
+                help.name(),
+                help.path_size(),
                 c",".as_ptr().cast_mut().cast(),
                 retired::option_host() as *const _,
             );
-            directory(list, help.name, m, lang);
+            directory(list, help.name(), m, lang);
         }
     }
 }

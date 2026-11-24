@@ -41,12 +41,12 @@ unsafe fn id(h: &FeatureHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
 }
 unsafe fn window(h: &FeatureHost) -> *mut c_void {
-    unsafe { *(*(*h.settings).range).window }
+    unsafe { *(*(*h.settings).range).window() }
 }
 unsafe fn name(e: *mut Exarg, h: &FeatureHost) -> *mut u8 {
     unsafe {
-        (*(*(*(*h.settings).range).lookup)
-            .commands
+        (*(*(*(*h.settings).range).lookup())
+            .commands()
             .add((*e).cmdidx as usize))
         .name
     }
@@ -213,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg, host: *const Featu
     unsafe {
         let h = &*host;
         *h.postponed = -1;
-        *h.postponed_flags = *(*h.navigation).split;
+        *h.postponed_flags = *(*h.navigation).split();
         *h.postponed_tab = *h.split_tab;
         reovim_ex_tag_command(e, name(e, h).add(1), host);
         *h.postponed_flags = 0;
@@ -226,7 +226,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg, host: *const Featu
 pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg, host: *const FeatureHost) {
     unsafe {
         let h = &*host;
-        *(*h.navigation).tag_preview = *(*h.navigation).preview_height as i32;
+        *(*h.navigation).tag_preview() = *(*h.navigation).preview_height() as i32;
         reovim_ex_tag_command(e, name(e, h).add(1), host);
     }
 }
@@ -252,7 +252,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
         };
         let mut count = 1;
         if (*(*e).arg).is_ascii_digit() {
-            count = reovim_getdigits_int((*(*h.settings).range).text, &raw mut (*e).arg, false, 0);
+            count =
+                reovim_getdigits_int((*(*h.settings).range).text(), &raw mut (*e).arg, false, 0);
             (*e).arg = reovim_text_skipwhite((*e).arg);
         }
         if *(*e).arg == b'/' {
@@ -301,9 +302,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
 pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg, host: *const FeatureHost) {
     unsafe {
         let h = &*host;
-        *(*h.navigation).tag_preview = *(*h.navigation).preview_height as i32;
+        *(*h.navigation).tag_preview() = *(*h.navigation).preview_height() as i32;
         reovim_ex_findpat(e, host);
-        *(*h.navigation).tag_preview = 0;
+        *(*h.navigation).tag_preview() = 0;
     }
 }
 /// # Safety

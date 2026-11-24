@@ -156,10 +156,10 @@ unsafe fn slot<T>(p: *mut c_void, i: usize, h: &FilenameHost) -> *mut T {
     unsafe { p.cast::<u8>().add(*h.offsets.add(i)).cast() }
 }
 unsafe fn buf(h: &FilenameHost) -> *mut c_void {
-    unsafe { *(*h.range).buffer }
+    unsafe { *(*h.range).buffer() }
 }
 unsafe fn allocation(h: &FilenameHost) -> *const AllocationHost {
-    unsafe { (*(*(*h.range).lookup).arguments).allocation }
+    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
 }
 unsafe fn free(p: *mut u8, h: &FilenameHost) {
     unsafe { reovim_xfree(p.cast(), allocation(h)) }
@@ -370,7 +370,7 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
                 local
             };
             arg = crate::text::reovim_text_skipwhite(arg);
-            let mut new = reovim_strrep((*h.range).text, program, c"$*".as_ptr().cast(), arg);
+            let mut new = reovim_strrep((*h.range).text(), program, c"$*".as_ptr().cast(), arg);
             if new.is_null() {
                 let n = string_len(program);
                 let m = string_len(arg);
@@ -462,7 +462,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         if *p == b'<' {
                             p = p.add(1);
                         }
-                        let n = reovim_getdigits_int((*h.range).text, &mut p, false, 0);
+                        let n = reovim_getdigits_int((*h.range).text(), &mut p, false, 0);
                         if p == src.add(2) && *src.add(1) == b'-' {
                             p = p.sub(1);
                         }
