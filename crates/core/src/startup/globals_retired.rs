@@ -133,7 +133,6 @@ pub static mut caught_stack: Align8<8> = Align8([0; 8]);
 pub static mut cb_flags: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut ch_before_blocking_events: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut channels: Align8<48> = Align8([0; 48]);
 pub static mut check_cstack: Align8<2> = Align8([0; 2]);
 #[unsafe(no_mangle)]
@@ -202,7 +201,6 @@ pub static mut debug_mode: Align8<1> = Align8([0; 1]);
 #[unsafe(no_mangle)]
 pub static mut debug_tick: Align8<4> = Align8([0; 4]);
 pub static mut decor_items: Align8<24> = Align8([0; 24]);
-#[unsafe(no_mangle)]
 pub static mut decor_state: Align8<328> = Align8([0; 328]);
 #[unsafe(no_mangle)]
 pub static mut default_grid: Align8<96> = Align8([
@@ -256,7 +254,6 @@ pub static mut disable_fold_update: Align8<4> = Align8([0; 4]);
 pub static mut display_tick: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut do_profiling: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut do_redraw: Align8<1> = Align8([0; 1]);
 #[unsafe(no_mangle)]
 pub static mut dollar_vcol: Align8<4> = Align8([255, 255, 255, 255]);
@@ -493,12 +490,10 @@ pub static e_fsync: Align8<23> = Align8([
     69, 54, 54, 55, 58, 32, 70, 115, 121, 110, 99, 32, 102, 97, 105, 108, 101, 100, 58, 32, 37,
     115, 0,
 ]);
-#[unsafe(no_mangle)]
 pub static e_highlight_group_name_invalid_char: Align8<39> = Align8([
     69, 53, 50, 52, 56, 58, 32, 73, 110, 118, 97, 108, 105, 100, 32, 99, 104, 97, 114, 97, 99, 116,
     101, 114, 32, 105, 110, 32, 103, 114, 111, 117, 112, 32, 110, 97, 109, 101, 0,
 ]);
-#[unsafe(no_mangle)]
 pub static e_highlight_group_name_too_long: Align8<37> = Align8([
     69, 49, 50, 52, 57, 58, 32, 72, 105, 103, 104, 108, 105, 103, 104, 116, 32, 103, 114, 111, 117,
     112, 32, 110, 97, 109, 101, 32, 116, 111, 111, 32, 108, 111, 110, 103, 0,
@@ -507,7 +502,6 @@ pub static e_illvar: Align8<32> = Align8([
     69, 52, 54, 49, 58, 32, 73, 108, 108, 101, 103, 97, 108, 32, 118, 97, 114, 105, 97, 98, 108,
     101, 32, 110, 97, 109, 101, 58, 32, 37, 115, 0,
 ]);
-#[unsafe(no_mangle)]
 pub static e_intern2: Align8<25> = Align8([
     69, 54, 56, 53, 58, 32, 73, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58,
     32, 37, 115, 0,
@@ -859,7 +853,6 @@ pub static e_patnotf2: Align8<28> = Align8([
     69, 52, 56, 54, 58, 32, 80, 97, 116, 116, 101, 114, 110, 32, 110, 111, 116, 32, 102, 111, 117,
     110, 100, 58, 32, 37, 115, 0,
 ]);
-#[unsafe(no_mangle)]
 pub static e_positive: Align8<32> = Align8([
     69, 52, 56, 55, 58, 32, 65, 114, 103, 117, 109, 101, 110, 116, 32, 109, 117, 115, 116, 32, 98,
     101, 32, 112, 111, 115, 105, 116, 105, 118, 101, 0,
@@ -1019,7 +1012,6 @@ pub static e_using_float_as_string: Align8<32> = Align8([
     69, 56, 48, 54, 58, 32, 85, 115, 105, 110, 103, 32, 97, 32, 70, 108, 111, 97, 116, 32, 97, 115,
     32, 97, 32, 83, 116, 114, 105, 110, 103, 0,
 ]);
-#[unsafe(no_mangle)]
 pub static e_using_number_as_bool_nr: Align8<36> = Align8([
     69, 49, 48, 50, 51, 58, 32, 85, 115, 105, 110, 103, 32, 97, 32, 78, 117, 109, 98, 101, 114, 32,
     97, 115, 32, 97, 32, 66, 111, 111, 108, 58, 32, 37, 100, 0,
@@ -1032,7 +1024,6 @@ pub static e_val_too_large: Align8<27> = Align8([
     69, 49, 53, 49, 48, 58, 32, 86, 97, 108, 117, 101, 32, 116, 111, 111, 32, 108, 97, 114, 103,
     101, 58, 32, 37, 115, 0,
 ]);
-#[unsafe(no_mangle)]
 pub static e_val_too_large_len: Align8<29> = Align8([
     69, 49, 53, 49, 48, 58, 32, 86, 97, 108, 117, 101, 32, 116, 111, 111, 32, 108, 97, 114, 103,
     101, 58, 32, 37, 46, 42, 115, 0,
@@ -1201,15 +1192,11 @@ pub static mut grid_line_buf_char: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut grid_line_buf_size: Align8<8> = Align8([0; 8]);
 pub static mut headless_mode: Align8<1> = Align8([0; 1]);
-#[unsafe(no_mangle)]
 pub static mut highlight_attr: Align8<304> = Align8([0; 304]);
-#[unsafe(no_mangle)]
 pub static mut highlight_attr_last: Align8<304> = Align8([0; 304]);
 #[unsafe(no_mangle)]
 pub static mut highlight_match: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut highlight_stlnc: Align8<36> = Align8([0; 36]);
-#[unsafe(no_mangle)]
 pub static mut highlight_user: Align8<36> = Align8([0; 36]);
 #[unsafe(no_mangle)]
 pub static mut hl_attr_active: MutPtr = MutPtr((&raw mut highlight_attr).cast());
@@ -1219,7 +1206,6 @@ pub static hl_mode_str: [Ptr; 4] = [
     cstr(b"combine\0"),
     cstr(b"blend\0"),
 ];
-#[unsafe(no_mangle)]
 pub static mut hlf_names: [MutPtr; 76] = [
     MutPtr(ptr::null_mut()),
     cstr_mut(b"SpecialKey\0"),
@@ -1302,11 +1288,8 @@ pub static mut hlf_names: [MutPtr; 76] = [
 pub static mut ignore_script: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut in_assert_fails: Align8<2> = Align8([0; 2]);
-#[unsafe(no_mangle)]
 pub static mut include_default: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut include_link: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut include_none: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut info_message: Align8<1> = Align8([0; 1]);
@@ -1338,12 +1321,9 @@ pub static mut lastused_tabpage: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut lastwin: Align8<8> = Align8([0; 8]);
 pub static line_msg: Align8<7> = Align8([32, 108, 105, 110, 101, 32, 0]);
-#[unsafe(no_mangle)]
 pub static mut linebuf_attr: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut linebuf_char: Align8<8> = Align8([0; 8]);
 pub static mut linebuf_scratch: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut linebuf_vcol: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut lines_left: Align8<4> = Align8([255, 255, 255, 255]);
@@ -1386,7 +1366,6 @@ pub static mut msg_ext_need_clear: Align8<1> = Align8([0; 1]);
 pub static mut msg_ext_overwrite: Align8<1> = Align8([0; 1]);
 pub static mut msg_ext_skip_flush: Align8<1> = Align8([0; 1]);
 pub static mut msg_ext_skip_verbose: Align8<1> = Align8([0; 1]);
-#[unsafe(no_mangle)]
 pub static mut msg_grid: Align8<96> = Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
@@ -1415,7 +1394,6 @@ pub static mut msg_scrolled_at_flush: Align8<4> = Align8([0; 4]);
 pub static mut msg_scrolled_ign: Align8<1> = Align8([0; 1]);
 #[unsafe(no_mangle)]
 pub static mut msg_silent: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut must_redraw: Align8<4> = Align8([0; 4]);
 pub static mut must_redraw_pum: Align8<6> = Align8([0; 6]);
 #[unsafe(no_mangle)]
@@ -1428,7 +1406,6 @@ pub static mut need_clr_eos: Align8<2> = Align8([0; 2]);
 pub static mut need_diff_redraw: Align8<7> = Align8([0; 7]);
 #[unsafe(no_mangle)]
 pub static mut need_fileinfo: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut need_highlight_changed: Align8<1> = Align8([1]);
 #[unsafe(no_mangle)]
 pub static mut need_maketitle: Align8<4> = Align8([1, 0, 0, 0]);
@@ -1470,11 +1447,9 @@ pub static mut ns_hl_active: Align8<8> = Align8([0; 8]);
 pub static mut ns_hl_fast: Align8<8> = Align8([255, 255, 255, 255, 0, 0, 0, 0]);
 pub static mut ns_hl_global: Align8<4> = Align8([0; 4]);
 pub static mut ns_hl_win: Align8<4> = Align8([255, 255, 255, 255]);
-#[unsafe(no_mangle)]
 pub static mut nvim_testing: Align8<7> = Align8([0; 7]);
 #[unsafe(no_mangle)]
 pub static mut old_indent: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut on_print: Align8<16> = Align8([0; 16]);
 pub static mut opcount: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
@@ -2003,7 +1978,6 @@ pub static mut opt_wop_values: [MutPtr; 5] = [
     MutPtr(ptr::null_mut()),
 ];
 pub static mut orig_line_count: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut os_buf: Align8<4096> = Align8([0; 4096]);
 #[unsafe(no_mangle)]
 pub static mut p_ac: Align8<4> = Align8([0; 4]);
@@ -2676,7 +2650,6 @@ pub static mut redrawing_cmdline: Align8<1> = Align8([0; 1]);
 pub static mut reg_do_extmatch: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut reg_executing: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut reg_recorded: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static mut reg_recording: Align8<4> = Align8([0; 4]);
@@ -2742,7 +2715,6 @@ pub static mut ssop_flags: Align8<4> = Align8([0; 4]);
 pub static mut starting: Align8<4> = Align8([2, 0, 0, 0]);
 #[unsafe(no_mangle)]
 pub static mut stderr_isatty: Align8<2> = Align8([1, 0]);
-#[unsafe(no_mangle)]
 pub static mut stdin_fd: Align8<4> = Align8([255, 255, 255, 255]);
 #[unsafe(no_mangle)]
 pub static mut stdin_isatty: Align8<1> = Align8([1]);
@@ -2765,7 +2737,6 @@ pub static mut swb_flags: Align8<4> = Align8([0; 4]);
 pub static mut sys_menu: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut t_colors: Align8<4> = Align8([0, 1, 0, 0]);
-#[unsafe(no_mangle)]
 pub static mut tab_page_click_defs: Align8<8> = Align8([0; 8]);
 pub static mut tab_page_click_defs_size: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
