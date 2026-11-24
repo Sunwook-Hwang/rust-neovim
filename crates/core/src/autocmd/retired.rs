@@ -8,166 +8,37 @@
 use super::{
     EventName, MetadataHost,
     commands::{self, CommandHost},
-    context::{self, ContextHost, Windows},
+    context::{self, ContextHost},
     dispatch::{self, DispatchHost},
-    engine::{self, EngineHost, Getter},
+    engine::{self, EngineHost},
     execution::{self, ExecutionHost},
     groups::{self, GroupHost},
     registration::{self, ActiveCommand, RegistrationHost},
     registry::{self, RegistryHost},
     triggers::{self, TriggerHost},
 };
+use crate::startup::globals_retired as globals;
 use crate::{
-    allocation::AllocationHost,
     api::{autocmd::Commands, win_config::Config},
     decoration::{ApiError, ApiObject, ApiString},
-    garray::{ArrayHost, GArray, string_len},
-    hashtab::HashTable,
-    input::buffer::SavedRedo,
+    garray::string_len,
     maps::Map,
     value::{
-        Callback, Dict, Value,
-        expression::evaluator::{
-            AutoCommandSave, BufferReference, Position,
-            parser::{SavedEvent, ScriptContext},
-            userfunc::SavedCall,
-        },
-        mbyte::Position as MbytePosition,
+        Callback,
+        expression::evaluator::{AutoCommandSave, BufferReference, parser::ScriptContext},
     },
 };
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C-unwind" {
     // C globals the tables point at.
-    static mut p_ei: *mut u8;
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static mut curtab: *mut c_void;
-    static mut first_tabpage: *mut c_void;
-    static mut firstbuf: *mut c_void;
-    static mut firstwin: *mut c_void;
-    static mut lastwin: *mut c_void;
-    static mut prevwin: *mut c_void;
-    static mut autocmd_bufnr: i32;
-    static mut autocmd_busy: bool;
-    static mut autocmd_no_enter: i32;
-    static mut autocmd_no_leave: i32;
-    static mut autocmd_fname: *mut u8;
-    static mut autocmd_fname_full: bool;
-    static mut autocmd_match: *mut u8;
-    static mut au_pending_free_buf: *mut c_void;
-    static mut au_pending_free_win: *mut c_void;
-    static mut aucmd_win_vec: Windows;
-    static mut deferred_events: *mut crate::event::multiqueue::Queue;
-    static mut did_cursorhold: bool;
-    static mut last_mode: [u8; 4];
-    static mut last_cursormoved_win: *mut c_void;
-    static mut last_cursormoved: Position;
-    static mut current_sctx: ScriptContext;
-    static mut exestack: GArray;
-    static mut p_verbose: i64;
-    static mut globaldir: *mut u8;
-    static mut p_acd: i32;
-    static mut VIsual_active: bool;
-    static mut VIsual: MbytePosition;
-    static mut window_handles: Map;
-    static mut RedrawingDisabled: i32;
-    static mut do_profiling: i32;
-    static mut KeyTyped: bool;
-    static mut need_maketitle: bool;
-    static mut did_emsg: i32;
-    static mut got_int: bool;
-    static mut reg_recording: i32;
-    static mut typebuf: u8;
-    static mut msg_col: i32;
-    static mut main_loop: u8;
-    static mut starting: i32;
-    static mut secure: i32;
     #[cfg(windows)]
     static mut p_ssl: i32;
-    static reovim_expression_host: crate::value::expression::ExpressionHost;
-    static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: AllocationHost;
 
     // C functions the kernels call directly (formerly named by host fields).
-    pub(super) fn vim_regfree(prog: *mut c_void);
-    pub(super) fn buflist_findnr(number: i32) -> *mut c_void;
-    pub(super) fn file_pat_to_reg_pat(
-        pat: *const u8,
-        end: *const u8,
-        allow: *mut i8,
-        no_bslash: i32,
-    ) -> *mut u8;
-    pub(super) fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void;
-    pub(super) fn get_mode(buffer: *mut u8);
-    pub(super) fn unuse_tabpage(tab: *mut c_void);
-    pub(super) fn use_tabpage(tab: *mut c_void);
-    pub(super) fn snapshot_windows_scroll_size();
     pub(super) fn nlua_set_sctx(context: *mut ScriptContext);
-    pub(super) fn bt_prompt(buffer: *mut c_void) -> bool;
-    pub(super) fn win_alloc_aucmd_win(index: i32);
-    pub(super) fn win_init_empty(window: *mut c_void);
-    pub(super) fn win_append(after: *mut c_void, window: *mut c_void, tab: *mut c_void);
-    pub(super) fn win_enter(window: *mut c_void, undo_sync: bool);
-    pub(super) fn goto_tabpage_tp(tab: *mut c_void, trigger_enter: bool, trigger_leave: bool);
-    pub(super) fn win_goto(window: *mut c_void);
-    pub(super) fn win_remove(window: *mut c_void, tab: *mut c_void);
-    pub(super) fn ui_comp_remove_grid(grid: *mut c_void);
-    pub(super) fn ui_call_win_hide(grid: i64);
-    pub(super) fn grid_free(grid: *mut c_void);
-    pub(super) fn valid_tabpage_win(tab: *mut c_void) -> i32;
-    pub(super) fn close_tabpage(tab: *mut c_void);
-    pub(super) fn win_find_by_handle(handle: i32) -> *mut c_void;
-    pub(super) fn entering_window(window: *mut c_void);
-    pub(super) fn vars_clear(table: *mut HashTable);
-    pub(super) fn win_fix_current_dir();
-    pub(super) fn check_cursor(window: *mut c_void);
-    pub(super) fn check_pos(buffer: *mut c_void, position: *mut MbytePosition);
-    fn set_bufref(reference: *mut BufferReference, buffer: *mut c_void);
-    pub(super) fn bufref_valid(reference: *mut BufferReference) -> bool;
-    pub(super) fn do_modelines(flags: i32);
-    pub(super) fn find_buffer_by_handle(buffer: i64, err: *mut ApiError) -> *mut c_void;
-    pub(super) fn copy_object(object: ApiObject, arena: *mut c_void) -> ApiObject;
-    pub(super) fn api_free_object(object: ApiObject);
-    pub(super) fn object_to_vim(object: ApiObject, value: *mut Value, err: *mut ApiError);
-    pub(super) fn api_clear_error(err: *mut ApiError);
-    pub(super) fn get_v_event(saved: *mut SavedEvent) -> *mut Dict;
-    pub(super) fn restore_v_event(dict: *mut Dict, saved: *mut SavedEvent);
-    pub(super) fn tv_clear(value: *mut Value);
-    pub(super) fn estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
-    pub(super) fn estack_pop();
-    pub(super) fn prof_child_enter(time: *mut u64);
-    pub(super) fn prof_child_exit(time: *mut u64);
-    pub(super) fn save_funccal(saved: *mut SavedCall);
-    pub(super) fn restore_funccal();
-    pub(super) fn save_search_patterns();
-    pub(super) fn restore_search_patterns();
-    pub(super) fn saveRedobuff(saved: *mut SavedRedo);
-    pub(super) fn restoreRedobuff(saved: *mut SavedRedo);
-    pub(super) fn set_cmdarg(eap: *mut c_void, old: *mut u8) -> *mut u8;
-    pub(super) fn check_lnums(do_curwin: bool);
-    pub(super) fn check_lnums_nested(do_curwin: bool);
-    pub(super) fn reset_lnums();
-    pub(super) fn get_pressedreturn() -> bool;
-    pub(super) fn set_pressedreturn(value: bool);
-    pub(super) fn do_cmdline(
-        command: *mut u8,
-        getline: Getter,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32;
-    pub(super) fn match_file_pat(
-        pattern: *mut u8,
-        program: *mut *mut c_void,
-        fname: *mut u8,
-        sfname: *mut u8,
-        tail: *mut u8,
-        allow_dirs: i32,
-    ) -> bool;
-    pub(super) fn path_tail(fname: *const u8) -> *mut u8;
     #[cfg(windows)]
     pub(super) fn forward_slash(fname: *mut u8);
-    pub(super) fn line_breakcheck();
     pub(super) fn nlua_call_ref(
         reference: i32,
         name: *const u8,
@@ -176,15 +47,6 @@ unsafe extern "C-unwind" {
         arena: *mut c_void,
         err: *mut ApiError,
     ) -> ApiObject;
-    pub(super) fn should_abort(retcode: i32) -> bool;
-    fn aborting() -> bool;
-    pub(super) fn get_real_state() -> i32;
-    pub(super) fn ins_compl_active() -> bool;
-    pub(super) fn last_set_msg(context: ScriptContext);
-    pub(super) fn expand_env_save(source: *mut u8) -> *mut u8;
-    pub(super) fn expand_sfile(source: *mut u8) -> *mut u8;
-    pub(super) fn os_now() -> u64;
-    pub(super) fn check_timestamps(focus: i32) -> i32;
     fn msg_ext_set_kind(kind: *const u8);
     fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
 
@@ -193,8 +55,6 @@ unsafe extern "C-unwind" {
 unsafe extern "C" {
     // C functions the ported `static` callbacks and the kernels call, declared `extern "C"` as
     // elsewhere in the crate.
-    pub(super) fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    pub(super) fn FullName_save(fname: *const u8, force: bool) -> *mut u8;
     pub(super) fn verbose_enter();
     pub(super) fn verbose_leave();
     fn verbose_enter_scroll();
@@ -212,12 +72,84 @@ unsafe extern "C" {
     fn msg_advance(column: i32);
     fn msg_outtrans(text: *const u8, highlight: i32, history: bool) -> i32;
     fn msg_puts_title(text: *const u8);
-    fn get_vim_var_nr(index: i32) -> i64;
-    fn set_vim_var_nr(index: i32, value: i64);
-    fn get_vim_var_str(index: i32) -> *mut u8;
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
-    fn win_config_float(window: *mut c_void, config: Config);
 }
+
+pub(super) use crate::api::converter::entry_object_to_vim as object_to_vim;
+pub(super) use crate::api::helpers::entry_find_buffer_by_handle as find_buffer_by_handle;
+pub(super) use crate::command::ex_docmd_retired::do_cmdline;
+pub(super) use crate::command::ex_docmd_retired::expand_sfile;
+pub(super) use crate::command::ex_docmd_retired::get_pressedreturn;
+pub(super) use crate::command::ex_docmd_retired::set_pressedreturn;
+pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
+use crate::ex_eval::retired::c_aborting as aborting;
+pub(super) use crate::ex_eval::retired::c_should_abort as should_abort;
+pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
+pub(super) use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
+pub(super) use crate::fileio::retired::c_match_file_pat as match_file_pat;
+pub(super) use crate::input::buffer::retired::restoreRedobuff;
+pub(super) use crate::input::buffer::retired::saveRedobuff;
+pub(super) use crate::input::complete::retired::ins_compl_active;
+pub(super) use crate::input::os::retired::line_breakcheck;
+pub(super) use crate::os_time::entry_os_now as os_now;
+pub(super) use crate::regex::entry_vim_regcomp as vim_regcomp;
+pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
+pub(super) use crate::runtime::retired::c_estack_pop as estack_pop;
+pub(super) use crate::runtime::retired::c_estack_push as estack_push;
+pub(super) use crate::storage::buffer_retired::buflist_findnr;
+pub(super) use crate::storage::buffer_retired::bufref_valid;
+pub(super) use crate::storage::buffer_retired::do_modelines;
+use crate::storage::buffer_retired::set_bufref;
+pub(super) use crate::ui::retired::ui_call_win_hide;
+pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
+pub(super) use crate::value::window::retired::check_lnums;
+pub(super) use crate::value::window::retired::check_lnums_nested;
+pub(super) use crate::value::window::retired::close_tabpage;
+pub(super) use crate::value::window::retired::entering_window;
+pub(super) use crate::value::window::retired::goto_tabpage_tp;
+pub(super) use crate::value::window::retired::reset_lnums;
+pub(super) use crate::value::window::retired::snapshot_windows_scroll_size;
+pub(super) use crate::value::window::retired::unuse_tabpage;
+pub(super) use crate::value::window::retired::use_tabpage;
+pub(super) use crate::value::window::retired::valid_tabpage_win;
+pub(super) use crate::value::window::retired::win_alloc_aucmd_win;
+pub(super) use crate::value::window::retired::win_append;
+pub(super) use crate::value::window::retired::win_enter;
+pub(super) use crate::value::window::retired::win_find_by_handle;
+pub(super) use crate::value::window::retired::win_fix_current_dir;
+pub(super) use crate::value::window::retired::win_goto;
+pub(super) use crate::value::window::retired::win_init_empty;
+pub(super) use crate::value::window::retired::win_remove;
+
+pub(super) use crate::api::helpers::entry_api_clear_error as api_clear_error;
+pub(super) use crate::api::helpers::entry_api_free_object as api_free_object;
+pub(super) use crate::api::helpers::entry_copy_object as copy_object;
+pub(super) use crate::compositor::retired::entry_ui_comp_remove_grid as ui_comp_remove_grid;
+pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
+pub(super) use crate::cursor::retired::entry_check_pos as check_pos;
+pub(super) use crate::foundations::state_retired::entry_get_mode as get_mode;
+pub(super) use crate::foundations::state_retired::entry_get_real_state as get_real_state;
+pub(super) use crate::grid::retired::entry_grid_free as grid_free;
+pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
+pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
+pub(super) use crate::paths::retired::entry_path_tail as path_tail;
+pub(super) use crate::profile_retired::prof_child_enter;
+pub(super) use crate::profile_retired::prof_child_exit;
+pub(super) use crate::search::patterns::retired::entry_restore_search_patterns as restore_search_patterns;
+pub(super) use crate::search::patterns::retired::entry_save_search_patterns as save_search_patterns;
+pub(super) use crate::storage::buffer_retired::bt_prompt;
+pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_restore_funccal as restore_funccal;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_save_funccal as save_funccal;
+use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_nr as get_vim_var_nr;
+use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_cmdarg as set_cmdarg;
+use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_nr as set_vim_var_nr;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_vars_clear as vars_clear;
+
+pub(super) use crate::value::expression::evaluator::retired::get_v_event;
+pub(super) use crate::value::expression::evaluator::retired::restore_v_event;
+use crate::value::window::frame::entry_win_config_float as win_config_float;
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
 const NUM_EVENTS: usize = 145;
@@ -705,12 +637,12 @@ pub static reovim_autocmd_metadata_host: MetadataHost = MetadataHost {
     names: (&raw const EVENT_NAMES).cast(),
     indices: (&raw const EVENT_HASH).cast(),
     count: NUM_EVENTS as i32,
-    ignored: &raw const p_ei,
-    current_buffer: &raw const curbuf,
+    ignored: (&raw const globals::p_ei).cast(),
+    current_buffer: (&raw const globals::curbuf).cast(),
     // offsetof(buf_T, b_fnum), offsetof(buf_T, handle)
     buffer_number: 0,
     buffer_handle: 0,
-    autocmd_buffer: &raw const autocmd_bufnr,
+    autocmd_buffer: (&raw const globals::autocmd_bufnr).cast(),
 };
 
 /// `reovim_autocmd_registry_host` of the retired `autocmd.c`.
@@ -718,10 +650,12 @@ pub static reovim_autocmd_metadata_host: MetadataHost = MetadataHost {
 pub static reovim_autocmd_registry_host: RegistryHost = RegistryHost {
     commands: (&raw mut autocmds).cast(),
     count: NUM_EVENTS as i32,
-    busy: &raw const autocmd_busy,
+    busy: (&raw const globals::autocmd_busy).cast(),
     need_clean: &raw mut au_need_clean,
-    arrays: &raw const reovim_array_host,
-    expression: &raw const reovim_expression_host,
+    arrays: &raw const crate::foundations::garray_retired::reovim_array_host,
+    expression:
+        (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
+            .cast(),
     names: &raw mut map_augroup_name_to_id,
     ids: &raw mut map_augroup_id_to_name,
 };
@@ -744,23 +678,23 @@ pub static reovim_autocmd_registration_host: RegistrationHost = RegistrationHost
     // EVENT_MODECHANGED, EVENT_CURSORMOVED, EVENT_CURSORMOVEDI, EVENT_WINSCROLLED,
     // EVENT_WINRESIZED
     events: [84, 39, 41, 144, 143],
-    mode: (&raw mut last_mode).cast(),
-    window: &raw const curwin,
-    last_window: &raw mut last_cursormoved_win,
-    last_cursor: &raw mut last_cursormoved,
+    mode: (&raw mut globals::last_mode).cast(),
+    window: (&raw const globals::curwin).cast(),
+    last_window: (&raw mut globals::last_cursormoved_win).cast(),
+    last_cursor: (&raw mut globals::last_cursormoved).cast(),
     // offsetof(win_T, w_cursor)
     cursor: 136,
-    tab: &raw const curtab,
-    first_tab: &raw const first_tabpage,
+    tab: (&raw const globals::curtab).cast(),
+    first_tab: (&raw const globals::first_tabpage).cast(),
     // offsetof(tabpage_T, tp_next)
     next_tab: 8,
-    script: &raw const current_sctx,
-    stack: &raw const exestack,
+    script: (&raw const globals::current_sctx).cast(),
+    stack: &raw const crate::runtime::retired::exestack,
     // sizeof(estack_T), offsetof(estack_T, es_lnum)
     stack_item: 32,
     stack_line: 0,
     active: &raw const active_apc_list,
-    verbose: &raw const p_verbose,
+    verbose: (&raw const globals::p_verbose).cast(),
 };
 
 /// `reovim_autocmd_context_host` of the retired `autocmd.c`.
@@ -768,15 +702,15 @@ pub static reovim_autocmd_registration_host: RegistrationHost = RegistrationHost
 pub static reovim_autocmd_context_host: ContextHost = ContextHost {
     engine: &raw const reovim_autocmd_engine_host,
     command_host: &raw const reovim_autocmd_command_host,
-    windows: &raw mut aucmd_win_vec,
-    previous: &raw mut prevwin,
-    global_dir: &raw mut globaldir,
-    auto_dir: &raw mut p_acd,
-    visual: &raw mut VIsual_active,
-    visual_position: &raw mut VIsual,
-    buffers: &raw const firstbuf,
-    last_window: &raw const lastwin,
-    handles: &raw mut window_handles,
+    windows: (&raw mut globals::aucmd_win_vec).cast(),
+    previous: (&raw mut globals::prevwin).cast(),
+    global_dir: (&raw mut globals::globaldir).cast(),
+    auto_dir: (&raw mut globals::p_acd).cast(),
+    visual: (&raw mut globals::VIsual_active).cast(),
+    visual_position: (&raw mut globals::VIsual).cast(),
+    buffers: (&raw const globals::firstbuf).cast(),
+    last_window: (&raw const globals::lastwin).cast(),
+    handles: (&raw mut globals::window_handles).cast(),
     // offsetof(buf_T, b_prompt_insert / b_s / b_ml.ml_mfp / b_ml.ml_line_count / handle)
     buffer: [11220, 11264, 16, 8, 0],
     // offsetof(win_T, handle / w_s / w_localdir / w_grid_alloc), offsetof(ScreenGrid, chars /
@@ -786,7 +720,14 @@ pub static reovim_autocmd_context_host: ContextHost = ContextHost {
     tab_dir: 224,
     argument: 0,
     modeline_no_window: 16,
-    set_reference: set_bufref,
+    // SAFETY: same address and arguments (`bufref_T *`, `buf_T *`); only the unwind ABI
+    // and the Rust pointee type of the reference differ.
+    set_reference: unsafe {
+        core::mem::transmute::<
+            unsafe extern "C" fn(*mut crate::storage::buffer::Reference, *mut c_void),
+            unsafe extern "C-unwind" fn(*mut BufferReference, *mut c_void),
+        >(set_bufref)
+    },
 };
 
 /// `reovim_autocmd_engine_host` of the retired `autocmd.c`.
@@ -794,14 +735,14 @@ pub static reovim_autocmd_context_host: ContextHost = ContextHost {
 pub static reovim_autocmd_engine_host: EngineHost = EngineHost {
     execution: &raw const reovim_autocmd_execution_host,
     dispatch: &raw const reovim_autocmd_dispatch_host,
-    allocation: &raw const reovim_allocation_host,
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     nesting: &raw mut reovim_autocmd_nesting,
     shell_busy: &raw mut reovim_autocmd_shell_busy,
-    filename: &raw mut autocmd_fname,
-    filename_full: &raw mut autocmd_fname_full,
-    busy: &raw mut autocmd_busy,
-    no_enter: &raw const autocmd_no_enter,
-    no_leave: &raw const autocmd_no_leave,
+    filename: (&raw mut globals::autocmd_fname).cast(),
+    filename_full: (&raw mut globals::autocmd_fname_full).cast(),
+    busy: (&raw mut globals::autocmd_busy).cast(),
+    no_enter: (&raw const globals::autocmd_no_enter).cast(),
+    no_leave: (&raw const globals::autocmd_no_leave).cast(),
     flags: (&raw const ENGINE_FLAGS).cast(),
     // offsetof(buf_T, b_changed / b_did_filetype / b_keep_filetype / b_au_did_filetype /
     // b_nwindows / b_ffname / b_sfname / b_p_syn / b_p_ft / b_next)
@@ -809,14 +750,14 @@ pub static reovim_autocmd_engine_host: EngineHost = EngineHost {
     // offsetof(win_T, w_buffer / w_p_eiw / w_next), offsetof(tabpage_T, tp_firstwin)
     window: [8, 840, 112],
     tab_first: 40,
-    first_window: &raw const firstwin,
-    pending_buffer: &raw mut au_pending_free_buf,
-    pending_window: &raw mut au_pending_free_win,
-    redraw_disabled: &raw mut RedrawingDisabled,
-    profiling: &raw const do_profiling,
-    key_typed: &raw mut KeyTyped,
-    need_title: &raw mut need_maketitle,
-    did_emsg: &raw mut did_emsg,
+    first_window: (&raw const globals::firstwin).cast(),
+    pending_buffer: (&raw mut globals::au_pending_free_buf).cast(),
+    pending_window: (&raw mut globals::au_pending_free_win).cast(),
+    redraw_disabled: (&raw mut globals::RedrawingDisabled).cast(),
+    profiling: (&raw const globals::do_profiling).cast(),
+    key_typed: (&raw mut globals::KeyTyped).cast(),
+    need_title: (&raw mut globals::need_maketitle).cast(),
+    did_emsg: (&raw mut globals::did_emsg).cast(),
     // MAXPATHL, ETYPE_AUCMD, DOCMD_NOWAIT | DOCMD_VERBOSE | DOCMD_REPEAT,
     // offsetof(exarg_T, forceit)
     max_path: 4096,
@@ -830,14 +771,14 @@ pub static reovim_autocmd_engine_host: EngineHost = EngineHost {
 #[unsafe(no_mangle)]
 pub static reovim_autocmd_execution_host: ExecutionHost = ExecutionHost {
     registration: &raw const reovim_autocmd_registration_host,
-    interrupted: &raw const got_int,
+    interrupted: (&raw const globals::got_int).cast(),
     nested: &raw mut autocmd_nested,
-    script: &raw mut current_sctx,
+    script: (&raw mut globals::current_sctx).cast(),
     // offsetof(estack_T, es_name), offsetof(estack_T, es_info)
     stack_name: 8,
     stack_info: 24,
-    matched: &raw const autocmd_match,
-    number: &raw const autocmd_bufnr,
+    matched: (&raw const globals::autocmd_match).cast(),
+    number: (&raw const globals::autocmd_bufnr).cast(),
     response_changed: &raw mut termresponse_changed,
     // EVENT_TERMRESPONSE
     response_event: 123,
@@ -849,9 +790,11 @@ pub static reovim_autocmd_dispatch_host: DispatchHost = DispatchHost {
     groups: &raw const reovim_autocmd_group_host,
     blocked: &raw mut autocmd_blocked,
     response_changed: &raw mut termresponse_changed,
-    did_hold: &raw const did_cursorhold,
-    recording: &raw const reg_recording,
-    type_length: (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast(),
+    did_hold: (&raw const globals::did_cursorhold).cast(),
+    recording: (&raw const globals::reg_recording).cast(),
+    type_length: (&raw const globals::typebuf)
+        .wrapping_byte_add(TYPEBUF_LEN)
+        .cast(),
     // EVENT_CURSORHOLD, EVENT_CURSORHOLDI, EVENT_TERMRESPONSE, MODE_NORMAL_BUSY, MODE_INSERT
     events: [37, 38, 123],
     normal: 4097,
@@ -864,9 +807,9 @@ pub static reovim_autocmd_dispatch_host: DispatchHost = DispatchHost {
 #[unsafe(no_mangle)]
 pub static reovim_autocmd_command_host: CommandHost = CommandHost {
     registration: &raw const reovim_autocmd_registration_host,
-    interrupted: &raw const got_int,
-    column: &raw const msg_col,
-    verbose: &raw const p_verbose,
+    interrupted: (&raw const globals::got_int).cast(),
+    column: (&raw const globals::msg_col).cast(),
+    verbose: (&raw const globals::p_verbose).cast(),
     // HLF_E, HLF_T, HLF_8; EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING
     highlights: [6, 23, 1],
     contexts: [10, 2, 0],
@@ -879,10 +822,12 @@ pub static reovim_autocmd_command_host: CommandHost = CommandHost {
     shellslash: &raw mut p_ssl,
     #[cfg(not(windows))]
     shellslash: ptr::null_mut(),
-    allocation: &raw const reovim_allocation_host,
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     // &main_loop.events
-    parent: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
-    deferred: &raw mut deferred_events,
+    parent: (&raw const globals::main_loop)
+        .wrapping_byte_add(LOOP_EVENTS)
+        .cast(),
+    deferred: (&raw mut globals::deferred_events).cast(),
 };
 
 /// `reovim_autocmd_trigger_host` of the retired `autocmd.c`.
@@ -890,8 +835,8 @@ pub static reovim_autocmd_command_host: CommandHost = CommandHost {
 pub static reovim_autocmd_trigger_host: TriggerHost = TriggerHost {
     context: &raw const reovim_autocmd_context_host,
     pending: &raw mut pending_vimresume,
-    starting: &raw const starting,
-    secure: &raw mut secure,
+    starting: (&raw const globals::starting).cast(),
+    secure: (&raw mut globals::secure).cast(),
     ui_recursive: &raw mut reovim_autocmd_ui_recursive,
     focus_recursive: &raw mut reovim_autocmd_focus_recursive,
     last_time: &raw mut reovim_autocmd_focus_last_time,

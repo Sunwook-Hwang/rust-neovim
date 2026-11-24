@@ -243,7 +243,7 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
             );
             let grid = (*current).cast::<u8>().add(h.window[3]).cast::<c_void>();
             if !(*field::<*mut c_void>(grid, h.window[4])).is_null() {
-                super::retired::ui_comp_remove_grid(grid);
+                super::retired::ui_comp_remove_grid(grid.cast());
                 super::retired::ui_call_win_hide(*field::<i32>(
                     (*current).cast::<u8>().add(h.window[3]).cast(),
                     h.window[5],
@@ -291,7 +291,7 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
             if !saved.is_null() {
                 if *field::<i32>(*current, h.window[0]) == (*save).new_window
                     && *buffer != (*save).buffer.buffer
-                    && super::retired::bufref_valid(ptr::addr_of_mut!((*save).buffer))
+                    && super::retired::bufref_valid(ptr::addr_of_mut!((*save).buffer).cast())
                     && !(*field::<*mut c_void>((*save).buffer.buffer, h.buffer[2])).is_null()
                 {
                     let syntax = field::<*mut c_void>(*current, h.window[1]);
@@ -344,7 +344,7 @@ unsafe fn all(h: &ContextHost, eap: *mut c_void) {
                     });
                 }
                 restore(h, save.as_mut_ptr());
-                if result == 0 || !super::retired::bufref_valid(reference.as_mut_ptr()) {
+                if result == 0 || !super::retired::bufref_valid(reference.as_mut_ptr().cast()) {
                     result = 0;
                     break;
                 }
@@ -426,10 +426,11 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
             kind: 0,
             message: ptr::null_mut(),
         };
-        let buf = super::retired::find_buffer_by_handle((*ev).buffer, &mut error);
+        let buf = super::retired::find_buffer_by_handle((*ev).buffer as i32, &mut error);
         if !buf.is_null() {
             let mut saved_event = MaybeUninit::<SavedEvent>::uninit();
-            let event = super::retired::get_v_event(saved_event.as_mut_ptr());
+            let event: *mut crate::value::Dict =
+                super::retired::get_v_event(saved_event.as_mut_ptr().cast()).cast();
             let data = (*ev).data;
             if !data.is_null() && (*data).kind == 6 {
                 let mut i = 0;
@@ -468,7 +469,7 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
                 (*ev).data,
             );
             restore(h, save.as_mut_ptr());
-            super::retired::restore_v_event(event, saved_event.as_mut_ptr());
+            super::retired::restore_v_event(event.cast(), saved_event.as_mut_ptr().cast());
         }
         ((*r.arrays).free)((*ev).filename.cast());
         ((*r.arrays).free)((*ev).io.cast());

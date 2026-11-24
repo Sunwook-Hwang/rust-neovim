@@ -6,118 +6,27 @@
 //! function (checked by `tests/ui_retired_drawscreen_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    CursorPosition, FoldInfo, ScreenHost, SpellVars, WindowExtmark, reovim_comp_col,
-    reovim_compute_foldcolumn, reovim_conceal_check_cursor_line, reovim_conceal_cursor_line,
-    reovim_number_width, reovim_redraw_all_later, reovim_redraw_buf_later,
-    reovim_redraw_buf_line_later, reovim_redraw_buf_range_later, reovim_redraw_buf_status_later,
-    reovim_redraw_curbuf_later, reovim_redraw_custom_title_later, reovim_redraw_later,
-    reovim_redraw_statuslines, reovim_redraw_win_range_later, reovim_redraw_winline,
-    reovim_redrawing, reovim_set_must_redraw, reovim_status_redraw_all, reovim_status_redraw_buf,
-    reovim_win_cursorline_standout, reovim_win_redraw_last_status, reovim_win_update_cursorline,
+    FoldInfo, ScreenHost, SpellVars, WindowExtmark, reovim_comp_col, reovim_compute_foldcolumn,
+    reovim_conceal_check_cursor_line, reovim_conceal_cursor_line, reovim_number_width,
+    reovim_redraw_all_later, reovim_redraw_buf_later, reovim_redraw_buf_line_later,
+    reovim_redraw_buf_range_later, reovim_redraw_buf_status_later, reovim_redraw_curbuf_later,
+    reovim_redraw_custom_title_later, reovim_redraw_later, reovim_redraw_statuslines,
+    reovim_redraw_win_range_later, reovim_redraw_winline, reovim_redrawing, reovim_set_must_redraw,
+    reovim_status_redraw_all, reovim_status_redraw_buf, reovim_win_cursorline_standout,
+    reovim_win_redraw_last_status, reovim_win_update_cursorline,
 };
 use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
+use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
-    static reovim_window_host: u8;
-    static reovim_highlight_group_host: u8;
-    static reovim_decor_provider_host: u8;
     static reovim_message_core_host: u8;
-    static reovim_pum_host: u8;
-
-    static mut got_int: bool;
-    static mut win_extmark_arr: NativeVec<crate::drawline::retired::WinExtmark>;
-    static dy_flags: u32;
-    static mut decor_state: u8;
-    static dollar_vcol: i32;
-    static mut search_hl_has_cursor_lnum: i32;
-    static exiting: bool;
-    static redraw_not_allowed: bool;
-    static mut must_redraw: i32;
-    static p_ru: i32;
-    static mut redraw_cmdline: bool;
-    static redraw_tabline: bool;
-    static mut need_maketitle: bool;
-    static State: i32;
-    static p_wmw: i64;
-    static p_icon: i32;
-    static p_title: i32;
-    static stl_syntax: i32;
-    static mut sc_col: i32;
-    static mut ru_col: i32;
-    static ru_wid: i32;
-    static p_sc: i32;
-    static p_sloc: *mut u8;
-    static Columns: i32;
-    static default_gridview: u8;
-    static p_cpo: *mut u8;
-    static p_hls: i32;
-    static no_hlsearch: bool;
-    static mut screen_search_hl: u8;
-    static p_rdt: i64;
-    static global_busy: i32;
-    static msg_silent: i32;
-    static KeyTyped: bool;
-    static mut redraw_mode: bool;
-    static mut msg_row: i32;
-    static mut msg_col: i32;
-    static reg_recording: i32;
-    static mut default_grid: u8;
-    static mut msg_grid: u8;
-    static Rows: i32;
-    static starting: i32;
-    static mut tab_page_click_defs: *mut c_void;
-    static mut tab_page_click_defs_size: usize;
-    static mut ns_hl_fast: i32;
-    static mut clear_cmdline: bool;
-    static mut mode_displayed: bool;
-    static mut cmdline_was_last_drawn: bool;
-    static cmdline_row: i32;
-    static mut msg_didany: bool;
-    static mut msg_didout: bool;
-    static updating_screen: bool;
-    static exmode_active: bool;
-    static mut resizing_screen: bool;
-    static mut p_ch: i64;
-    static mut p_lines: i64;
-    static mut p_columns: i64;
-    static mut RedrawingDisabled: i32;
-    static need_diff_redraw: bool;
-    static mut display_tick: u64;
-    static mut msg_did_scroll: bool;
-    static mut msg_scrolled: i32;
-    static mut msg_scrolled_at_flush: i32;
-    static mut msg_grid_scroll_discount: i32;
-    static mut need_wait_return: bool;
-    static must_redraw_pum: bool;
-    static VIsual: CursorPosition;
-    static VIsual_mode: i32;
-    static p_smd: i32;
-    static restart_edit: i32;
-    static p_ri: i32;
-    static p_paste: i32;
-    static edit_submode: *mut u8;
-    static edit_submode_pre: *mut u8;
-    static edit_submode_extra: *mut u8;
-    static edit_submode_highl: i32;
-    static mut msg_no_more: bool;
-    static mut lines_left: i32;
-    static VIsual_select: bool;
-    static mut NameBuff: u8;
-    static p_lz: i32;
-    static do_redraw: bool;
-    static hl_attr_active: *mut i32;
-
-    pub(super) fn terminal_suspended(terminal: *mut c_void) -> bool;
-    fn ui_call_win_extmark(grid: i64, win: i32, ns_id: i64, mark_id: i64, row: i64, col: i64);
-    pub(super) fn ui_call_grid_clear(grid: i64);
-    fn ui_call_grid_resize(grid: i64, width: i64, height: i64);
-    pub(super) fn ui_call_msg_clear();
-    pub(super) fn may_show_intro() -> bool;
-    // `version/display.rs` declares it `C-unwind`; `screen.rs` calls this plain `C` declaration.
-    #[allow(clashing_extern_declarations)]
-    pub(super) fn intro_message(colon: bool);
 }
+
+pub(super) use crate::terminal::retired::c_terminal_suspended as terminal_suspended;
+pub(super) use crate::ui::retired::{ui_call_grid_clear, ui_call_msg_clear};
+use crate::ui::retired::{ui_call_grid_resize, ui_call_win_extmark};
+pub(super) use crate::version::retired::{intro_message, may_show_intro};
 
 // File-scope state of the retired file.
 /// `static bool redraw_popupmenu = false;`
@@ -175,7 +84,7 @@ unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) ->
         let attrs = if !own.is_null() && *h.fast_namespace < 0 {
             own
         } else {
-            hl_attr_active
+            *(&raw const globals::hl_attr_active).cast::<*mut i32>()
         };
         *attrs.offset(hl as isize)
     }
@@ -183,7 +92,7 @@ unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) ->
 /// `HL_ATTR(HLF_MSG)`
 unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
     // HLF_MSG
-    unsafe { *hl_attr_active.add(63) }
+    unsafe { *(*(&raw const globals::hl_attr_active).cast::<*mut i32>()).add(63) }
 }
 /// `ui_call_win_extmark(grid, win, ns, (Integer)mark, row, column);`
 pub(super) unsafe extern "C" fn reovim_screen_send_window_extmark(
@@ -236,9 +145,9 @@ unsafe impl Sync for ScreenHost {}
 /// `reovim_screen_host` of the retired `drawscreen.c`.
 #[unsafe(no_mangle)]
 pub static reovim_screen_host: ScreenHost = ScreenHost {
-    interrupted: &raw mut got_int,
+    interrupted: (&raw mut globals::got_int).cast(),
     recursive_update: &raw mut RECURSIVE_UPDATE,
-    window_extmarks: (&raw mut win_extmark_arr).cast::<NativeVec<WindowExtmark>>(),
+    window_extmarks: (&raw mut globals::win_extmark_arr).cast::<NativeVec<WindowExtmark>>(),
     suspended_text: &raw mut SUSPENDED_TEXT,
     // offsetof(win_T, w_display_tick / w_filler_rows / w_p_fcs_chars.lastline), HLF_AT, HLF_EOB
     window_display_tick: 704,
@@ -253,12 +162,12 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     window_last_number_cursor: 192,
     window_redraw_statuscolumn: 702,
     window_fold_text: 928,
-    display_flags: &raw const dy_flags,
+    display_flags: (&raw const globals::dy_flags).cast(),
     // kOptDyFlagLastline, kOptDyFlagTruncate
     display_lastline: 1,
     display_truncate: 2,
-    decoration_state: (&raw mut decor_state).cast(),
-    dollar_column: &raw const dollar_vcol,
+    decoration_state: (&raw mut globals::decor_state).cast(),
+    dollar_column: (&raw const globals::dollar_vcol).cast(),
     // offsetof(win_T, w_old_visual_mode, w_old_cursor_lnum, w_old_visual_lnum,
     // w_old_visual_col, w_old_curswant, w_old_cursor_fcol, w_old_cursor_lcol)
     old_visual_fields: [164, 168, 180, 184, 188, 172, 176],
@@ -281,15 +190,15 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     window_match_head: 9000,
     match_next: 0,
     match_program: 24,
-    cursor_search_line: &raw mut search_hl_has_cursor_lnum,
-    windows: (&raw const reovim_window_host).cast(),
-    exiting: &raw const exiting,
-    forbidden: &raw const redraw_not_allowed,
-    must_redraw: &raw mut must_redraw,
-    ruler: &raw const p_ru,
-    redraw_cmdline: &raw mut redraw_cmdline,
-    redraw_tabline: &raw const redraw_tabline,
-    need_title: &raw mut need_maketitle,
+    cursor_search_line: (&raw mut globals::search_hl_has_cursor_lnum).cast(),
+    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+    exiting: (&raw const globals::exiting).cast(),
+    forbidden: (&raw const globals::redraw_not_allowed).cast(),
+    must_redraw: (&raw mut globals::must_redraw).cast(),
+    ruler: (&raw const globals::p_ru).cast(),
+    redraw_cmdline: (&raw mut globals::redraw_cmdline).cast(),
+    redraw_tabline: (&raw const globals::redraw_tabline).cast(),
+    need_title: (&raw mut globals::need_maketitle).cast(),
     // offsetof(win_T, w_redraw_top / w_redraw_bot / w_grid_alloc.valid)
     win_redraw_top: 692,
     win_redraw_bot: 696,
@@ -299,8 +208,8 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     frame_row: 1,
     frame_col: 2,
     decorations: &raw const crate::decoration_retired::reovim_decoration_host,
-    state: &raw const State,
-    min_width: &raw const p_wmw,
+    state: (&raw const globals::State).cast(),
+    min_width: (&raw const globals::p_wmw).cast(),
     // offsetof(win_T, w_p_cocu / w_cursorline / w_p_nuw / w_nrwidth_width /
     // w_nrwidth_line_count / w_statuscol_line_count / w_maxscwidth / w_scwidth),
     // offsetof(buf_T, b_signcols.last_max)
@@ -314,23 +223,23 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     win_sign_width: 672,
     buf_sign_last_max: 12436,
     conceal_used: &raw const conceal_cursor_used,
-    icon: &raw const p_icon,
-    title: &raw const p_title,
-    status_syntax: &raw const stl_syntax,
+    icon: (&raw const globals::p_icon).cast(),
+    title: (&raw const globals::p_title).cast(),
+    status_syntax: (&raw const globals::stl_syntax).cast(),
     // VV_ECHOSPACE
     echo_space_index: 87,
-    command_column: &raw mut sc_col,
-    ruler_column: &raw mut ru_col,
-    ruler_width: &raw const ru_wid,
-    showcmd: &raw const p_sc,
-    showcmd_location: &raw const p_sloc,
-    columns: &raw const Columns,
+    command_column: (&raw mut globals::sc_col).cast(),
+    ruler_column: (&raw mut globals::ru_col).cast(),
+    ruler_width: (&raw const globals::ru_wid).cast(),
+    showcmd: (&raw const globals::p_sc).cast(),
+    showcmd_location: (&raw const globals::p_sloc).cast(),
+    columns: (&raw const globals::Columns).cast(),
     // offsetof(win_T, w_p_fcs_chars.vert / horiz / verthoriz / vertright / vertleft /
     // horizdown / horizup), offsetof(win_T, w_p_rl)
     win_separator_chars: [304, 292, 316, 312, 308, 300, 296],
     win_rightleft: 1008,
-    default_view: (&raw const default_gridview).cast(),
-    compatibility: &raw const p_cpo,
+    default_view: (&raw const globals::default_gridview).cast(),
+    compatibility: (&raw const globals::p_cpo).cast(),
     // HLF_C, HLF_FC, HLF_SC, HLF_N, HLF_COUNT
     separator_hl: 21,
     fold_hl: 29,
@@ -340,62 +249,64 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     // schar_from_ascii(' ')
     space: 32,
     window_highlight: reovim_screen_window_highlight,
-    highlight_search: &raw const p_hls,
-    no_highlight_search: &raw const no_hlsearch,
+    highlight_search: (&raw const globals::p_hls).cast(),
+    no_highlight_search: (&raw const globals::no_hlsearch).cast(),
     // &screen_search_hl.rm.regprog, &screen_search_hl.rm (both at offset 0 of match_T),
     // &screen_search_hl.tm (offsetof(match_T, tm))
-    search_program: (&raw mut screen_search_hl).cast(),
-    search_match: (&raw mut screen_search_hl).cast(),
-    search_timeout: (&raw mut screen_search_hl).wrapping_byte_add(224).cast(),
-    redraw_time: &raw const p_rdt,
-    global_busy: &raw const global_busy,
-    message_silent: &raw const msg_silent,
-    key_typed: &raw const KeyTyped,
-    redraw_mode: &raw mut redraw_mode,
-    message_row: &raw mut msg_row,
-    message_col: &raw mut msg_col,
-    recording_register: &raw const reg_recording,
+    search_program: (&raw mut globals::screen_search_hl).cast(),
+    search_match: (&raw mut globals::screen_search_hl).cast(),
+    search_timeout: (&raw mut globals::screen_search_hl)
+        .wrapping_byte_add(224)
+        .cast(),
+    redraw_time: (&raw const globals::p_rdt).cast(),
+    global_busy: (&raw const globals::global_busy).cast(),
+    message_silent: (&raw const globals::msg_silent).cast(),
+    key_typed: (&raw const globals::KeyTyped).cast(),
+    redraw_mode: (&raw mut globals::redraw_mode).cast(),
+    message_row: (&raw mut globals::msg_row).cast(),
+    message_col: (&raw mut globals::msg_col).cast(),
+    recording_register: (&raw const globals::reg_recording).cast(),
     // HLF_CM
     mode_highlight: 11,
-    default_grid: (&raw mut default_grid).cast(),
-    message_grid: (&raw mut msg_grid).cast(),
-    rows: &raw const Rows,
-    starting: &raw const starting,
+    default_grid: (&raw mut globals::default_grid).cast(),
+    message_grid: (&raw mut globals::msg_grid).cast(),
+    rows: (&raw const globals::Rows).cast(),
+    starting: (&raw const globals::starting).cast(),
     allocating_grid: &raw mut ALLOCATING_GRID,
-    tab_click_definitions: &raw mut tab_page_click_defs,
-    tab_click_count: &raw mut tab_page_click_defs_size,
-    fast_namespace: &raw mut ns_hl_fast,
-    clear_commandline: &raw mut clear_cmdline,
-    mode_displayed: &raw mut mode_displayed,
-    cmdline_last_drawn: &raw mut cmdline_was_last_drawn,
+    tab_click_definitions: (&raw mut globals::tab_page_click_defs).cast(),
+    tab_click_count: (&raw mut globals::tab_page_click_defs_size).cast(),
+    fast_namespace: (&raw mut globals::ns_hl_fast).cast(),
+    clear_commandline: (&raw mut globals::clear_cmdline).cast(),
+    mode_displayed: (&raw mut globals::mode_displayed).cast(),
+    cmdline_last_drawn: (&raw mut globals::cmdline_was_last_drawn).cast(),
     redraw_popup: &raw mut redraw_popupmenu,
-    command_row: &raw const cmdline_row,
-    message_didany: &raw mut msg_didany,
-    message_didout: &raw mut msg_didout,
+    command_row: (&raw const globals::cmdline_row).cast(),
+    message_didany: (&raw mut globals::msg_didany).cast(),
+    message_didout: (&raw mut globals::msg_didout).cast(),
     message_grid_invalid: &raw mut msg_grid_invalid,
     message_highlight: reovim_screen_message_highlight,
-    updating_screen: &raw const updating_screen,
-    exmode: &raw const exmode_active,
-    resizing_screen: &raw mut resizing_screen,
+    updating_screen: (&raw const globals::updating_screen).cast(),
+    exmode: (&raw const globals::exmode_active).cast(),
+    resizing_screen: (&raw mut globals::resizing_screen).cast(),
     resizing_autocmd: &raw mut resizing_autocmd,
-    command_height: &raw mut p_ch,
-    option_lines: &raw mut p_lines,
-    option_columns: &raw mut p_columns,
+    command_height: (&raw mut globals::p_ch).cast(),
+    option_lines: (&raw mut globals::p_lines).cast(),
+    option_columns: (&raw mut globals::p_columns).cast(),
     // offsetof(tabpage_T, tp_ch_used)
     tab_command_height: 72,
     resize_event: ui_call_grid_resize,
-    redrawing_disabled: &raw mut RedrawingDisabled,
+    redrawing_disabled: (&raw mut globals::RedrawingDisabled).cast(),
     may_intro: &raw mut MAY_INTRO,
-    need_diff_redraw: &raw const need_diff_redraw,
-    display_tick: &raw mut display_tick,
-    message_did_scroll: &raw mut msg_did_scroll,
-    message_scrolled: &raw mut msg_scrolled,
-    message_scrolled_flush: &raw mut msg_scrolled_at_flush,
-    message_discount: &raw mut msg_grid_scroll_discount,
-    need_wait_return: &raw mut need_wait_return,
-    highlights: (&raw const reovim_highlight_group_host).cast(),
+    need_diff_redraw: (&raw const globals::need_diff_redraw).cast(),
+    display_tick: (&raw mut globals::display_tick).cast(),
+    message_did_scroll: (&raw mut globals::msg_did_scroll).cast(),
+    message_scrolled: (&raw mut globals::msg_scrolled).cast(),
+    message_scrolled_flush: (&raw mut globals::msg_scrolled_at_flush).cast(),
+    message_discount: (&raw mut globals::msg_grid_scroll_discount).cast(),
+    need_wait_return: (&raw mut globals::need_wait_return).cast(),
+    highlights: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
     syntax: &raw const crate::syntax::reovim_syntax_host,
-    providers: (&raw const reovim_decor_provider_host).cast(),
+    providers: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast(),
     // offsetof(win_T, w_nrwidth), offsetof(buf_T, b_mod_set / b_mod_tick_syn / b_mod_tick_decor)
     win_current_nrwidth: 668,
     buffer_modified: 273,
@@ -404,7 +315,7 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     // offsetof(win_T, w_p_winbl / w_ns_hl_attr)
     win_blend: 1192,
     win_namespace_attrs: 40,
-    must_redraw_popup: &raw const must_redraw_pum,
+    must_redraw_popup: (&raw const globals::must_redraw_pum).cast(),
     // offsetof(win_T, w_stl_cursor / w_stl_virtcol / w_stl_topline / w_stl_line_count /
     // w_stl_topfill / w_stl_empty / w_stl_recording / w_stl_state / w_stl_visual_mode /
     // w_stl_visual_pos / w_p_wbr)
@@ -419,34 +330,34 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     win_status_visual_mode: 752,
     win_status_visual_position: 756,
     win_winbar: 1088,
-    visual_position: &raw const VIsual,
-    visual_mode: &raw const VIsual_mode,
-    show_mode_option: &raw const p_smd,
-    restart_edit: &raw const restart_edit,
-    reverse_insert: &raw const p_ri,
-    paste: &raw const p_paste,
-    edit_submode: &raw const edit_submode,
-    edit_submode_pre: &raw const edit_submode_pre,
-    edit_submode_extra: &raw const edit_submode_extra,
-    edit_submode_highlight: &raw const edit_submode_highl,
-    message_no_more: &raw mut msg_no_more,
-    lines_left: &raw mut lines_left,
-    visual_select: &raw const VIsual_select,
+    visual_position: (&raw const globals::VIsual).cast(),
+    visual_mode: (&raw const globals::VIsual_mode).cast(),
+    show_mode_option: (&raw const globals::p_smd).cast(),
+    restart_edit: (&raw const globals::restart_edit).cast(),
+    reverse_insert: (&raw const globals::p_ri).cast(),
+    paste: (&raw const globals::p_paste).cast(),
+    edit_submode: (&raw const globals::edit_submode).cast(),
+    edit_submode_pre: (&raw const globals::edit_submode_pre).cast(),
+    edit_submode_extra: (&raw const globals::edit_submode_extra).cast(),
+    edit_submode_highlight: (&raw const globals::edit_submode_highl).cast(),
+    message_no_more: (&raw mut globals::msg_no_more).cast(),
+    lines_left: (&raw mut globals::lines_left).cast(),
+    visual_select: (&raw const globals::VIsual_select).cast(),
     // offsetof(win_T, w_p_arab)
     win_arabic: 808,
-    name_buffer: &raw mut NameBuff,
+    name_buffer: (&raw mut globals::NameBuff).cast(),
     // MAXPATHL
     name_buffer_size: 4096,
     messages: (&raw const reovim_message_core_host).cast(),
     status: &raw const crate::statusline::retired::reovim_status_host,
-    popup: (&raw const reovim_pum_host).cast(),
-    lazyredraw: &raw const p_lz,
-    do_redraw: &raw const do_redraw,
+    popup: (&raw const crate::popupmenu::retired::reovim_pum_host).cast(),
+    lazyredraw: (&raw const globals::p_lz).cast(),
+    do_redraw: (&raw const globals::do_redraw).cast(),
     lifecycle: &raw const crate::decoration_retired::reovim_decoration_lifecycle_host,
     // MIN_COLUMNS
     min_columns: 12,
     matches: &raw const crate::matches::retired::reovim_match_host,
-    search_highlight: (&raw mut screen_search_hl).cast(),
+    search_highlight: (&raw mut globals::screen_search_hl).cast(),
 };
 
 const HOST: *const ScreenHost = &raw const reovim_screen_host;

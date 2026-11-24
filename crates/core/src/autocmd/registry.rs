@@ -26,7 +26,7 @@ pub(super) unsafe fn release(h: &RegistryHost, ac: *mut Command) {
             if (*pat).refs == 0 {
                 ((*h.arrays).free)((*pat).pattern.cast());
                 (*pat).pattern = ptr::null_mut();
-                super::retired::vim_regfree((*pat).regex);
+                super::retired::vim_regfree((*pat).regex.cast());
                 ((*h.arrays).free)(pat.cast());
             }
         }

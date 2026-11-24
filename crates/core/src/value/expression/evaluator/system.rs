@@ -93,7 +93,7 @@ system!(get_system_output_as_rettv,reovim_system_output,(h,args:*mut Value,ret:*
   let mut len=0;let input=save_tv_as_string(h,args.add(1),&mut len,false,false);if len<0{assert!(input.is_null());return;}
   let mut executable=true;let argv=tv_to_argv(h,args,ptr::null_mut(),&mut executable);
   if argv.is_null(){if !executable{hosts::reovim_system_shell_error(-1);}(values(h).free)(input.cast());return;}
-  if *h.verbose>3{let description=hosts::shell_argv_to_str(argv);hosts::reovim_system_verbose_message(description);(values(h).free)(description.cast());}
+  if *h.verbose>3{let description=hosts::shell_argv_to_str(argv.cast());hosts::reovim_system_verbose_message(description);(values(h).free)(description.cast());}
   let mut wait=core::mem::MaybeUninit::<u64>::uninit();if profiling{crate::profile_retired::prof_child_enter(wait.as_mut_ptr());}
   let mut read=0;let mut result=ptr::null_mut();let status=hosts::os_system(argv,input,len as usize,&mut result,&mut read);
   if profiling{crate::profile_retired::prof_child_exit(wait.as_mut_ptr());}(values(h).free)(input.cast());hosts::reovim_system_shell_error(i64::from(status));

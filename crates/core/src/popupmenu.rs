@@ -2297,4 +2297,4 @@ impl Host {
     }
 }
 
-mod retired;
+pub(crate) mod retired;

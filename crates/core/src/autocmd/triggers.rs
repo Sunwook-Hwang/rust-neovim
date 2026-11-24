@@ -64,14 +64,14 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),h,{
     *h.ui_recursive=true;
     let context=&*h.context;
     let mut saved=MaybeUninit::<SavedEvent>::uninit();
-    let dict=super::retired::get_v_event(saved.as_mut_ptr());
+    let dict:*mut crate::value::Dict=super::retired::get_v_event(saved.as_mut_ptr().cast()).cast();
     debug_assert!(chanid<i64::MAX as u64);
     let registry=&*(*(*(*context.engine).execution).registration).groups;
     let values=(*(*registry.registry).expression).value;
     value::reovim_tv_dict_add_nr(values,dict,c"chan".as_ptr().cast(),4,chanid as i64);
     value::reovim_tv_dict_set_keys_readonly(values,dict);
     apply(h,h.events[if attached{2}else{3}],current(h));
-    super::retired::restore_v_event(dict,saved.as_mut_ptr());
+    super::retired::restore_v_event(dict.cast(),saved.as_mut_ptr().cast());
     *h.ui_recursive=false;
 });
 export!(reovim_autocmd_focus,(gained:bool)->(),h,{

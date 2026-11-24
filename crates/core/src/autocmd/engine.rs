@@ -264,7 +264,7 @@ pub(super) unsafe fn apply(
                 apc.data = data;
                 let saved_bang = super::retired::reovim_autocmd_get_bang();
                 let saved_cmdarg = if !eap.is_null() {
-                    let s = super::retired::set_cmdarg(eap, ptr::null_mut());
+                    let s = super::retired::set_cmdarg(eap.cast(), ptr::null_mut());
                     super::retired::reovim_autocmd_set_bang(
                         *field::<i32>(eap, h.force_offset) as i64
                     );
@@ -282,7 +282,7 @@ pub(super) unsafe fn apply(
                 let pressed = super::retired::get_pressedreturn();
                 super::retired::do_cmdline(
                     ptr::null_mut(),
-                    h.getter,
+                    Some(h.getter),
                     ptr::addr_of_mut!(apc).cast(),
                     h.cmd_flags,
                 );

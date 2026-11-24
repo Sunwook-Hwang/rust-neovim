@@ -123,11 +123,11 @@ unsafe fn register(
                 let regex = super::retired::file_pat_to_reg_pat(
                     text,
                     text.add(length as usize),
-                    ptr::addr_of_mut!((*pat).allow_dirs),
+                    ptr::addr_of_mut!((*pat).allow_dirs).cast(),
                     1,
                 );
                 if !regex.is_null() {
-                    (*pat).regex = super::retired::vim_regcomp(regex, 1);
+                    (*pat).regex = super::retired::vim_regcomp(regex, 1).cast();
                 }
                 ((*r.arrays).free)(regex.cast());
                 if regex.is_null() || (*pat).regex.is_null() {

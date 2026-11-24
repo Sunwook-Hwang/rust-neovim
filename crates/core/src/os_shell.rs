@@ -1,9 +1,9 @@
 //! External commands, output and shell expansion.
-mod argv;
+pub(crate) mod argv;
 mod command;
 mod display;
 mod io;
-mod process;
+pub(crate) mod process;
 mod wildcard;
 pub(crate) use argv::reovim_shell_free_argv;
 #[cfg(not(windows))]

@@ -29,8 +29,8 @@ pub mod registration;
 pub mod registry;
 pub mod retired;
 pub mod triggers;
+use retired::reovim_autocmd_dispatch_host;
 unsafe extern "C" {
-    static reovim_autocmd_dispatch_host: dispatch::DispatchHost;
     fn atoi(p: *const u8) -> i32;
     fn snprintf(p: *mut u8, size: usize, format: *const u8, ...) -> i32;
     #[link_name = "strncmp"]
