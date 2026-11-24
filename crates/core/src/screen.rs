@@ -452,7 +452,7 @@ unsafe fn cursorline_standout(h: &ScreenHost, window: *mut c_void) -> bool {
         let d = &*h.decorations;
         load::<i32>(window, crate::value::window::WIN_CURSORLINE) != 0
             || (window == *w.current_win
-                && load::<i64>(window, d.win_conceallevel) > 0
+                && load::<i64>(window, d.win_conceallevel()) > 0
                 && !conceal_cursor(h, window))
     }
 }
@@ -496,7 +496,7 @@ pub unsafe extern "C" fn reovim_conceal_check_cursor_line(host: *const ScreenHos
         let w = &*h.windows;
         let d = &*h.decorations;
         let should = conceal_cursor(h, *w.current_win);
-        if load::<i64>(*w.current_win, d.win_conceallevel) <= 0 || *CONCEAL_USED == should {
+        if load::<i64>(*w.current_win, d.win_conceallevel()) <= 0 || *CONCEAL_USED == should {
             return;
         }
         let window = *w.current_win;
@@ -552,8 +552,8 @@ pub unsafe extern "C" fn reovim_number_width(window: *mut c_void, host: *const S
         }
         width = width.max(load::<i64>(window, WIN_NUMBER_WIDTH) as i32 - 1);
         if width < 2
-            && (d.meta_total)(load(window, crate::value::window::WIN_BUFFER), 3) != 0
-            && load::<i32>(window, d.win_min_sign_width) == -2
+            && d.meta_total(load(window, crate::value::window::WIN_BUFFER), 3) != 0
+            && load::<i32>(window, d.win_min_sign_width()) == -2
         {
             width = 2;
         }
@@ -571,13 +571,13 @@ pub unsafe extern "C" fn reovim_win_redraw_signcols(
         let h = &*host;
         let d = &*h.decorations;
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
-        if !load::<bool>(buffer, d.buf_sign_auto)
+        if !load::<bool>(buffer, d.buf_sign_auto())
             && (*load::<*const u8>(window, crate::value::window::WIN_STATUSCOLUMN) != 0
                 || (load::<i32>(window, WIN_MAX_SIGN_WIDTH) > 1
-                    && load::<i32>(window, d.win_min_sign_width)
+                    && load::<i32>(window, d.win_min_sign_width())
                         != load::<i32>(window, WIN_MAX_SIGN_WIDTH)))
         {
-            *field::<bool>(buffer, d.buf_sign_auto) = true;
+            *field::<bool>(buffer, d.buf_sign_auto()) = true;
             crate::decoration::reovim_buf_signcols_count_range(
                 buffer,
                 0,
@@ -587,8 +587,8 @@ pub unsafe extern "C" fn reovim_win_redraw_signcols(
                 h.decorations,
             );
         }
-        let maximum = field::<i32>(buffer, d.buf_sign_max);
-        let counts = field::<i32>(buffer, d.buf_sign_count);
+        let maximum = field::<i32>(buffer, d.buf_sign_max());
+        let counts = field::<i32>(buffer, d.buf_sign_count());
         while *maximum > 0 && *counts.add((*maximum - 1) as usize) == 0 {
             *maximum -= 1;
         }
@@ -597,14 +597,15 @@ pub unsafe extern "C" fn reovim_win_redraw_signcols(
             && *load::<*const u8>(window, crate::value::window::WIN_STATUSCOLUMN) != 0;
         if rebuild {
             *field::<i32>(window, WIN_NRWIDTH_LINE_COUNT) = 0;
-        } else if load::<i32>(window, d.win_min_sign_width) == 0
+        } else if load::<i32>(window, d.win_min_sign_width()) == 0
             && load::<i32>(window, WIN_MAX_SIGN_WIDTH) == 1
         {
-            width = i32::from((d.meta_total)(buffer, 3) > 0);
+            width = i32::from(d.meta_total(buffer, 3) > 0);
         }
         let old = load::<i32>(window, WIN_SIGN_WIDTH);
-        *field::<i32>(window, WIN_SIGN_WIDTH) =
-            0.max(load::<i32>(window, d.win_min_sign_width)).max(width);
+        *field::<i32>(window, WIN_SIGN_WIDTH) = 0
+            .max(load::<i32>(window, d.win_min_sign_width()))
+            .max(width);
         load::<i32>(window, WIN_SIGN_WIDTH) != old || rebuild
     }
 }
@@ -952,7 +953,7 @@ screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (),
         let mut col = load::<i32>(win, crate::value::window::WIN_WCOL);
         if load::<i32>(win, WIN_RIGHTLEFT) != 0 {
             let position = field::<i32>(win, w.win_cursor);
-            let cursor = crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), *position, (*(*h.status).storage_buffer).memline()).add(*position.add(1) as usize);
+            let cursor = crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), *position, (*(*h.status).storage_buffer()).memline()).add(*position.add(1) as usize);
             let width = if crate::statusline::cluster_cells(cursor, &*h.status) == 2 && crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(cursor), (*(*h.messages).text).chartab) { 2 } else { 1 };
             col = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - load::<i32>(win, crate::value::window::WIN_WCOL) - width;
         }
@@ -1275,7 +1276,7 @@ screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
     let state = crate::input::state::reovim_get_real_state(crate::input::digraph::retired::reovim_input_buffer_host.state);
     let win = *w.current_win;
     let position = load::<CursorPosition>(win, w.win_cursor);
-    let empty = (*h.state & 0x10) == 0 && *crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), position.line, (*(*h.status).storage_buffer).memline()) == 0;
+    let empty = (*h.state & 0x10) == 0 && *crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), position.line, (*(*h.status).storage_buffer()).memline()) == 0;
     w.validate_virtual_column(*w.current_win);
     let win = *w.current_win;
     let position = load::<CursorPosition>(win, w.win_cursor);
@@ -2680,7 +2681,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void, host: *const Screen
             }
             window = load(window, crate::value::window::WIN_NEXT);
         }
-        *field::<i32>(buffer, BUF_SIGN_LAST_MAX) = load(buffer, (*h.decorations).buf_sign_max);
+        *field::<i32>(buffer, BUF_SIGN_LAST_MAX) = load(buffer, (*h.decorations).buf_sign_max());
         h.validate_virtual_column(win);
         redraw_type = load(win, crate::value::window::WIN_REDRAW_TYPE);
         crate::matches::abi::reovim_match_init_search_hl(win, SEARCH_HIGHLIGHT, h.matches);

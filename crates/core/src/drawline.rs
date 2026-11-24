@@ -741,7 +741,7 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
                 && load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
                 && (*line).line == load::<i32>(win, crate::value::window::WIN_TOPLINE))
         {
-            if load::<i32>(win, (*(*screen_host()).decorations).win_min_sign_width) == -2
+            if load::<i32>(win, (*(*screen_host()).decorations).win_min_sign_width()) == -2
                 && (*line).sign_attributes[0].text[0] != 0
                 && (*line).row == (*line).start_row + (*line).filler_lines
                 && (*line).filler_todo <= 0
@@ -838,7 +838,7 @@ pub(crate) unsafe fn reovim_apply_cursorline_highlight(win: *mut c_void, line: *
                 && crate::storage::buffer::reovim_buffer_type(
                     load::<*mut c_void>(win, crate::value::window::WIN_BUFFER),
                     2,
-                    (*(*screen_host()).status).storage_buffer,
+                    (*(*screen_host()).status).storage_buffer(),
                 )
                 && crate::quickfix::retired::qf_current_entry(win) == (*line).line
             {
@@ -1484,7 +1484,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         } else {
             -1
         };
-        let mut buffer = vec![0u8; status.name_capacity];
+        let mut buffer = vec![0u8; status.name_capacity()];
         if load::<i32>(win, crate::screen::WIN_STATUSCOL_LINE_COUNT)
             != load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT)
         {
@@ -1492,9 +1492,9 @@ pub(crate) unsafe fn reovim_draw_statuscol(
                 .add(crate::screen::WIN_STATUSCOL_LINE_COUNT)
                 .cast::<i32>() = load(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
-                status.virtual_line_variable,
+                status.virtual_line_variable(),
                 0,
-                (*status.messages).vars,
+                (*status.messages()).vars,
             );
             let count = load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
             let width = crate::statusline::reovim_build_statuscol_str(
@@ -1523,9 +1523,9 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             }
         }
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
-            status.virtual_line_variable,
+            status.virtual_line_variable(),
             virtual_line as i64,
-            (*status.messages).vars,
+            (*status.messages()).vars,
         );
         let width = crate::statusline::reovim_build_statuscol_str(
             win,
@@ -1557,7 +1557,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             return;
         }
         let mut pointer = buffer.as_ptr();
-        let mut translated = vec![0u8; status.name_capacity];
+        let mut translated = vec![0u8; status.name_capacity()];
         let mut fold_columns = ptr::null();
         let length = buffer
             .iter()
@@ -1580,7 +1580,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
                 pointer,
                 (*record).start.cast_const().offset_from(pointer),
                 translated.as_mut_ptr(),
-                status.name_capacity,
+                status.name_capacity(),
                 true,
             );
             reovim_draw_col_buf(
@@ -1618,7 +1618,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             pointer,
             buffer.as_ptr().add(length).offset_from(pointer),
             translated.as_mut_ptr(),
-            status.name_capacity,
+            status.name_capacity(),
             true,
         );
         reovim_draw_col_buf(

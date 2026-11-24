@@ -4195,7 +4195,7 @@ export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut u8,s
         h.completion_grid_puts(0,buffer,-1,attribute);
         if !selected_start.is_null() && highlight {
             *selected_end=0;
-            let selected_attribute=((*h.completion_status).global_attribute)(crate::options::COMPLETION_SELECTED_HIGHLIGHT);
+            let selected_attribute=(*h.completion_status).global_attribute(crate::options::COMPLETION_SELECTED_HIGHLIGHT);
             h.completion_grid_puts(selected_column,selected_start,-1,selected_attribute);
         }
         crate::grid::controller::abi::reovim_grid_grid_line_fill(cells,*w.columns,fill,attribute, (*screen.messages).grids);crate::grid::controller::abi::reovim_grid_grid_line_flush((*screen.messages).grids);
@@ -4763,7 +4763,7 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
         if !*h.cmdline_silent && !*h.exmode_active {
             let mut found=false;let mut window = *w.first_win;
             while !window.is_null() {
-                if **(*h.completion_status).statusline!=0 || *load::<*const u8>(window,crate::value::window::WIN_STATUSLINE)!=0 || **h.winbar_global!=0 || *load::<*const u8>(window,crate::options::WINDOW_WINBAR)!=0 { *field::<bool>(window,crate::value::window::WIN_REDR_STATUS)=true;found=true; }
+                if **(*h.completion_status).statusline()!=0 || *load::<*const u8>(window,crate::value::window::WIN_STATUSLINE)!=0 || **h.winbar_global!=0 || *load::<*const u8>(window,crate::options::WINDOW_WINBAR)!=0 { *field::<bool>(window,crate::value::window::WIN_REDR_STATUS)=true;found=true; }
                 window=load(window,crate::value::window::WIN_NEXT);
             }
             if **h.cmdline_tabline!=0 { *h.tabline_redraw=true;found=true; }

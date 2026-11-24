@@ -73,7 +73,7 @@ unsafe fn decor_column(w: *mut c_void, n: i32, previous: *mut i32, col: i32) -> 
                 col,
                 n - 1,
                 -1,
-                (*dh).provider_host,
+                (*dh).provider_host(),
             );
             decoration::reovim_decor_redraw_line(w, n - 1, state, dh);
             *previous = n;

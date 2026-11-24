@@ -5,12 +5,11 @@
 //! Non-pointer Host values are the C expressions of the retired initializers, written as
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
-use crate::decoration::{self, DecorState, Provider, ProviderHost, ProviderVec};
+use crate::decoration::{self, Provider, ProviderHost, ProviderVec};
 pub(crate) use crate::decoration_retired::{
     reovim_decoration_host, reovim_decoration_lifecycle_host,
 };
 pub(crate) use crate::marktree::retired::REOVIM_MARKTREE_HOST as reovim_marktree_host;
-use crate::startup::globals_retired;
 pub(crate) use crate::startup::globals_retired::curbuf_splice_pending;
 use core::ffi::c_void;
 
@@ -20,9 +19,6 @@ pub struct SyncWrap<T>(pub T);
 // are only used from the editor thread.
 unsafe impl<T> Sync for SyncWrap<T> {}
 
-// The objects named by `reovim_decor_provider_host` and (via `pub(crate)`)
-// `reovim_extmark_host` in `crate::extmark::native`.
-use crate::highlight::core::retired::reovim_highlight_core_host;
 // `reovim_message_core_host` is defined in the private `message::retired`; this is the one
 // declaration the rest of the crate names it through.
 unsafe extern "C" {
@@ -31,7 +27,7 @@ unsafe extern "C" {
 pub(crate) use crate::startup::globals_retired::curbuf;
 
 /// `static kvec_t(DecorProvider) decor_providers = KV_INITIAL_VALUE;`
-static mut DECOR_PROVIDERS: ProviderVec = ProviderVec {
+pub(crate) static mut DECOR_PROVIDERS: ProviderVec = ProviderVec {
     size: 0,
     capacity: 0,
     items: core::ptr::null_mut(),
@@ -63,26 +59,7 @@ pub(crate) unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Pr
 }
 
 #[unsafe(export_name = "reovim_decor_provider_host")]
-pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(ProviderHost {
-    providers: &raw mut DECOR_PROVIDERS,
-    textlock: (&raw mut globals_retired::textlock).cast(),
-    display_tick: (&raw const globals_retired::display_tick).cast(),
-    running: (&raw mut globals_retired::decor_state)
-        .wrapping_byte_add(core::mem::offset_of!(DecorState, running_provider))
-        .cast(),
-    current_end: (&raw const globals_retired::decor_state)
-        .wrapping_byte_add(core::mem::offset_of!(DecorState, current_end))
-        .cast(),
-    future_begin: (&raw const globals_retired::decor_state)
-        .wrapping_byte_add(core::mem::offset_of!(DecorState, future_begin))
-        .cast(),
-    ranges_size: (&raw const globals_retired::decor_state)
-        .wrapping_byte_add(core::mem::offset_of!(DecorState, indices.size))
-        .cast(),
-    active_namespace: (&raw mut globals_retired::ns_hl_active).cast(),
-    decorations: (&raw const reovim_decoration_host).cast(),
-    highlight: (&raw const reovim_highlight_core_host).cast(),
-});
+pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(ProviderHost(0));
 const H: *const ProviderHost = &raw const REOVIM_DECOR_PROVIDER_HOST.0;
 
 /// # Safety

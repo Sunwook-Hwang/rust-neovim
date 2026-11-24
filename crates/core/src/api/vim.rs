@@ -2567,19 +2567,19 @@ unsafe fn eval_statusline(
             let mut fold = mem::zeroed();
             screen::reovim_win_update_cursorline(win, &mut fold, h.screen);
             column.sign_cursorline =
-                if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines) {
+                if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines()) {
                     cursor_id
                 } else {
                     0
                 };
-            scl_id = if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines) {
+            scl_id = if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines()) {
                 h.statusline_groups[0]
             } else {
                 h.statusline_groups[1]
             };
             stc_id = if number_id != 0 {
                 number_id
-            } else if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines) {
+            } else if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines()) {
                 h.statusline_groups[2]
             } else if read::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0 {
                 if line < read::<crate::value::mbyte::Position>(win, w.win_cursor).line {
@@ -2592,24 +2592,24 @@ unsafe fn eval_statusline(
             };
             let vars = (*h.messages).vars;
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
-                s.line_variable,
+                s.line_variable(),
                 line as i64,
                 vars,
             );
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
-                s.relative_line_variable,
-                (crate::cursor::reovim_get_cursor_rel_lnum(win, line, (*s.lines).cursor) as i64)
+                s.relative_line_variable(),
+                (crate::cursor::reovim_get_cursor_rel_lnum(win, line, (*s.lines()).cursor) as i64)
                     .abs(),
                 vars,
             );
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
-                s.virtual_line_variable,
+                s.virtual_line_variable(),
                 0,
                 vars,
             );
         } else if fill == 0 && !opts.tabline {
             if opts.winbar {
-                fill = read(win, s.winbar_character);
+                fill = read(win, s.winbar_character());
             } else {
                 let mut group = 0;
                 fill = crate::statusline::reovim_fillchar_status(&mut group, win, status);

@@ -776,14 +776,14 @@ unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
 unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
     unsafe {
         let ph = (*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>())
-            .provider_host;
+            .provider_host();
         let p = decoration::reovim_get_decor_provider(ns as i32, true, ph);
         assert!(!p.is_null());
         decoration::reovim_decor_provider_clear(p, ph);
         crate::screen::reovim_redraw_all_later(
             40,
             (*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>())
-                .screen,
+                .screen(),
         );
         let offsets = [
             mem::offset_of!(Provider, start),
@@ -931,7 +931,7 @@ unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
         let tree = field::<marktree::Tree>(
             b,
             (*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>())
-                .buf_marktree,
+                .buf_marktree(),
         );
         marktree::inspection::mt_inspect(
             tree,
@@ -1286,7 +1286,7 @@ unsafe fn set_mark(
                         &mut ch,
                         (*(&raw const reovim_decoration_host)
                             .cast::<crate::decoration::DecorationHost>())
-                        .grids,
+                        .grids(),
                     );
                     if hl.conceal_char == 0
                         || !crate::unicode::reovim_isprint(
@@ -1441,7 +1441,7 @@ unsafe fn set_mark(
                     o.sign_text.data,
                     (*(&raw const reovim_decoration_host)
                         .cast::<crate::decoration::DecorationHost>())
-                    .signs,
+                    .signs(),
                 ) == 0
                 {
                     helpers::invalid(
@@ -1707,7 +1707,7 @@ unsafe fn set_mark(
                     || !url.is_null()
                     || crate::grid::controller::abi::reovim_grid_schar_high(
                         hl.conceal_char,
-                        dh.grids,
+                        dh.grids(),
                     )
                 {
                     if has_hl {
@@ -1791,7 +1791,7 @@ unsafe fn text_width(p: *const u8) -> usize {
         }
         let g = &*(*(&raw const reovim_decoration_host)
             .cast::<crate::decoration::DecorationHost>())
-        .grids;
+        .grids();
         let o = &*g.options;
         let widths = (o.unicode_width_options)();
         crate::unicode::reovim_string_cells(

@@ -10,21 +10,19 @@ use super::{
 use crate::{decoration::ApiArray, startup::globals_retired};
 use core::{ffi::c_void, ptr};
 
-use crate::ffi::libc_ext::isalpha;
-
 // File-scope state of the retired file.
 /// `static bool did_show_ext_ruler = false;`
-static mut did_show_ext_ruler: bool = false;
+pub(super) static mut did_show_ext_ruler: bool = false;
 /// `static bool reovim_status_busy, reovim_winbar_busy, reovim_custom_status_busy;`
-static mut STATUS_BUSY: bool = false;
-static mut WINBAR_BUSY: bool = false;
-static mut CUSTOM_STATUS_BUSY: bool = false;
+pub(super) static mut STATUS_BUSY: bool = false;
+pub(super) static mut WINBAR_BUSY: bool = false;
+pub(super) static mut CUSTOM_STATUS_BUSY: bool = false;
 /// `static bool reovim_status_render_busy;`
-static mut RENDER_BUSY: bool = false;
+pub(super) static mut RENDER_BUSY: bool = false;
 /// `static int reovim_status_ruler_column = -1;`
-static mut RULER_COLUMN: i32 = -1;
+pub(super) static mut RULER_COLUMN: i32 = -1;
 /// `static ReovimBuilderState reovim_status_builder = { .capacity = 20 };`
-static mut BUILDER: BuilderState = BuilderState {
+pub(super) static mut BUILDER: BuilderState = BuilderState {
     capacity: 20,
     items: ptr::null_mut(),
     groups: ptr::null_mut(),
@@ -35,27 +33,27 @@ static mut BUILDER: BuilderState = BuilderState {
 };
 
 /// `STL_ALL`: every 'statusline' item flag, in the order of the C compound literal.
-static STL_ALL: [u8; 45] = *b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@\0";
+pub(super) static STL_ALL: [u8; 45] = *b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@\0";
 
 /// `N_("%" PRId64 ",")` for the target C library.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(target_vendor = "apple", windows))
 ))]
-static LINE_NUMBER_FORMAT: &[u8] = b"%ld,\0";
+pub(super) static LINE_NUMBER_FORMAT: &[u8] = b"%ld,\0";
 #[cfg(not(all(
     target_pointer_width = "64",
     not(any(target_vendor = "apple", windows))
 )))]
-static LINE_NUMBER_FORMAT: &[u8] = b"%lld,\0";
+pub(super) static LINE_NUMBER_FORMAT: &[u8] = b"%lld,\0";
 
 /// `0 | 1 (UNIX) | 2 (BACKSLASH_IN_FILENAME) | 4 (MSWIN)`.
 #[cfg(unix)]
-const PATH_FLAGS: u32 = 1;
+pub(super) const PATH_FLAGS: u32 = 1;
 #[cfg(windows)]
-const PATH_FLAGS: u32 = 2 | 4;
+pub(super) const PATH_FLAGS: u32 = 2 | 4;
 #[cfg(not(any(unix, windows)))]
-const PATH_FLAGS: u32 = 0;
+pub(super) const PATH_FLAGS: u32 = 0;
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
@@ -72,7 +70,7 @@ pub(super) unsafe extern "C" fn reovim_status_home_replace(
     }
 }
 /// `HL_ATTR(group)`
-unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
     unsafe {
         *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).offset(group as isize)
     }
@@ -101,56 +99,8 @@ pub(super) unsafe extern "C" fn reovim_status_translate_message(text: *const u8)
     text.cast_mut()
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for StatusHost {}
-
 /// `reovim_status_host` of the retired `statusline.c`.
-pub static reovim_status_host: StatusHost = StatusHost {
-    windows: (&raw const crate::value::window::reovim_window_host).cast(),
-    screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
-    status_busy: &raw mut STATUS_BUSY,
-    winbar_busy: &raw mut WINBAR_BUSY,
-    custom_busy: &raw mut CUSTOM_STATUS_BUSY,
-    wildmenu_showing: (&raw const globals_retired::wild_menu_showing).cast(),
-    name_buffer: (&raw mut globals_retired::NameBuff).cast(),
-    name_capacity: super::NAME_CAPACITY,
-    // VV_VIRTNUM, VV_LNUM, VV_RELNUM
-    virtual_line_variable: 103,
-    line_variable: 9,
-    relative_line_variable: 102,
-    render_busy: &raw mut RENDER_BUSY,
-    tabline: (&raw const globals_retired::p_tal).cast(),
-    statusline: (&raw const globals_retired::p_stl).cast(),
-    ruler_format: (&raw const globals_retired::p_ruf).cast(),
-    external_ruler: &raw mut did_show_ext_ruler,
-    // offsetof(win_T, w_p_fcs_chars.wbr)
-    winbar_character: 288,
-    // kOptTabline, kOptWinbar, kOptRulerformat, kOptStatusline
-    option_indices: [302, 355, 241, 294],
-    // HLF_TPF, HLF_WBR, HLF_WBRNC, HLF_MSG
-    groups: [54, 65, 66, 63],
-    message_view: (&raw mut globals_retired::msg_grid_adj).cast(),
-    global_attribute: reovim_status_global_attribute,
-    builder: &raw mut BUILDER,
-    redraw_forbidden: (&raw mut globals_retired::redraw_not_allowed).cast(),
-    typed_key: (&raw mut globals_retired::KeyTyped).cast(),
-    message_error_count: (&raw const globals_retired::did_emsg).cast(),
-    lines: (&raw const crate::drawline::retired::reovim_line_host).cast(),
-    allowed_items: STL_ALL.as_ptr(),
-    ruler_column_drawn: &raw mut RULER_COLUMN,
-    redraw_tabline: (&raw mut globals_retired::redraw_tabline).cast(),
-    terminal_colors: (&raw const globals_retired::t_colors).cast(),
-    // HLF_TP, HLF_TPS, HLF_T
-    tab_groups: [52, 53, 23],
-    showcmd_buffer: (&raw const globals_retired::showcmd_buf).cast(),
-    storage_buffer: (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
-    digraph: (&raw const crate::input::digraph::retired::reovim_digraph_host).cast(),
-    path_flags: PATH_FLAGS,
-    path_alpha: isalpha,
-    line_number_format: LINE_NUMBER_FORMAT.as_ptr(),
-    messages: (&raw const crate::decoration_provider::reovim_message_core_host).cast(),
-    signs: (&raw const crate::signs::retired::reovim_sign_host).cast(),
-};
+pub static reovim_status_host: StatusHost = StatusHost(0);
 
 const HOST: *const StatusHost = &raw const reovim_status_host;
 

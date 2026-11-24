@@ -446,7 +446,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         *h.count += 1;
         crate::options::reovim_ui_refresh_options((*h.messages).options);
         crate::storage::buffer::reovim_buffer_reset_title(
-            (*(*(*h.messages).options).completion_status).storage_buffer,
+            (*(*(*h.messages).options).completion_status).storage_buffer(),
         );
         let mut cwd = vec![0u8; MAXPATHL];
         let mut length = cwd.len();

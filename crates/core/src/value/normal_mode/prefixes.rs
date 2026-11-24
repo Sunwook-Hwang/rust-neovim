@@ -233,10 +233,10 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         let v = screen_motion::viewport(h);
         let w = &*v.windows;
         let q = &crate::fold::retired::reovim_fold_query_host;
-        let control = &*q.control;
-        let tree = &*control.tree;
-        let old_enabled = load::<i32>(*h.current_win, tree.enabled);
-        let mut old_level = i64::from(load::<i64>(*h.current_win, control.foldlevel) as i32);
+        let control = &*q.control();
+        let tree = &*control.tree();
+        let old_enabled = load::<i32>(*h.current_win, tree.enabled());
+        let mut old_level = i64::from(load::<i64>(*h.current_win, control.foldlevel()) as i32);
         let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(
             *h.current_win,
             (*v.scroll).options,
@@ -265,8 +265,8 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         }
         let win = || *h.current_win;
         let pos = || *cursor(h);
-        let enabled = || field::<i32>(win(), tree.enabled);
-        let level = || field::<i64>(win(), control.foldlevel);
+        let enabled = || field::<i32>(win(), tree.enabled());
+        let level = || field::<i64>(win(), control.foldlevel());
         let folded = || {
             crate::value::window::eval_retired::reovim_window_folding(
                 win(),
@@ -437,7 +437,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             Some(b'v') => fold::reovim_fold_open_cursor(q),
             Some(b'x' | b'X') => {
                 *enabled() = 1;
-                *field::<bool>(win(), tree.invalid) = true;
+                *field::<bool>(win(), tree.invalid()) = true;
                 if key == Some(b'x') {
                     fold::reovim_fold_new_level(q);
                     fold::reovim_fold_open_cursor(q);
@@ -498,7 +498,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                         && fold::reovim_fold_method_diff(other, tree)
                         && load::<i32>(other, crate::value::window::WIN_SCROLLBIND) != 0
                     {
-                        *field(other, tree.enabled) = *enabled();
+                        *field(other, tree.enabled()) = *enabled();
                         viewport::reovim_changed_window_setting(other, v);
                     }
                     other = load(other, crate::value::window::WIN_NEXT);

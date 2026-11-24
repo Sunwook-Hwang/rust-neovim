@@ -117,7 +117,7 @@ pub unsafe extern "C" fn reovim_win_lines_concealed(
         crate::decoration_retired::any_folding(window)
             || *window
                 .cast::<u8>()
-                .add((*h.decoration).win_conceallevel)
+                .add((*h.decoration).win_conceallevel())
                 .cast::<i64>()
                 >= 2
     }

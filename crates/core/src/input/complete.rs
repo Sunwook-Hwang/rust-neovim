@@ -683,7 +683,7 @@ impl CompleteHost {
     pub(crate) unsafe fn separator(&self, c: i32) -> bool {
         unsafe {
             let m = (*self.input()).messages;
-            crate::paths::reovim_path_separator(c, (*(*(*m).screen).status).path_flags, false)
+            crate::paths::reovim_path_separator(c, (*(*(*m).screen).status).path_flags(), false)
         }
     }
     #[inline]
@@ -810,7 +810,7 @@ impl CompleteHost {
     pub(crate) unsafe fn path_tail(&self, text: *const u8) -> *mut u8 {
         unsafe {
             let owner = &*(*(*(*self.input()).messages).screen).status;
-            crate::paths::reovim_path_tail(text, owner.path_flags, owner.path_alpha)
+            crate::paths::reovim_path_tail(text, owner.path_flags(), owner.path_alpha())
         }
     }
     #[inline]

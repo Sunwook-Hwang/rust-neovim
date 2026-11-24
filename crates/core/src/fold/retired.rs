@@ -49,13 +49,13 @@ pub(super) use crate::value::expression::text::retired::reovim_text_host;
 // C globals.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_array_host: u8;
+    pub(super) static reovim_array_host: u8;
     pub(super) static reovim_expression_host: u8;
 }
 
 // File-scope state of the retired C file.
 /// Set when redrawing is needed.
-static mut fold_changed: bool = false;
+pub(super) static mut fold_changed: bool = false;
 /// Lines between `invalid_top` and `invalid_bot` have an undefined fold level while the
 /// folds of the window being updated are rebuilt.
 pub(super) static mut invalid_top: i32 = 0;
@@ -191,45 +191,14 @@ pub static reovim_fold_native_callbacks: [Callback; 12] = [
     Callback(reovim_fold_native_diff_getter as *const ()),
 ];
 
-// Host tables of the retired file.
-// SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for MutationHost {}
-unsafe impl Sync for QueryHost {}
-unsafe impl Sync for ControlHost {}
-unsafe impl Sync for Host {}
-
 pub static reovim_fold_finish_host: u8 = 0;
 #[unsafe(no_mangle)]
-pub static reovim_fold_mutation_host: MutationHost = MutationHost {
-    query: &raw const reovim_fold_query_host,
-    disabled: (&raw const globals_retired::disable_fold_update).cast(),
-    diff_redraw: (&raw const globals_retired::need_diff_redraw).cast(),
-    interrupted: (&raw mut globals_retired::got_int).cast(),
-};
+pub static reovim_fold_mutation_host: MutationHost = MutationHost(0);
 #[unsafe(no_mangle)]
-pub static reovim_fold_query_host: QueryHost = QueryHost {
-    control: &raw const reovim_fold_control_host,
-    first_window: (&raw const globals_retired::firstwin).cast(),
-};
-pub static reovim_fold_control_host: ControlHost = ControlHost {
-    tree: &raw const reovim_fold_host,
-    current: (&raw const globals_retired::curwin).cast(),
-    foldclose: (&raw const globals_retired::p_fcl).cast(),
-    invalid_top: &raw const invalid_top,
-    invalid_bottom: &raw const invalid_bot,
-    previous_line: &raw const prev_lnum,
-    previous_level: &raw const prev_lnum_lvl,
-    foldlevel: W_P_FDL,
-};
+pub static reovim_fold_query_host: QueryHost = QueryHost(0);
+pub static reovim_fold_control_host: ControlHost = ControlHost(0);
 #[unsafe(no_mangle)]
-pub static reovim_fold_host: Host = Host {
-    arrays: (&raw const reovim_array_host).cast(),
-    changed: &raw mut fold_changed,
-    state: (&raw const globals_retired::State).cast(),
-    invalid: W_FOLDINVALID,
-    method: W_P_FDM,
-    enabled: W_P_FEN,
-};
+pub static reovim_fold_host: Host = Host(0);
 
 // C entry points of the retired file.
 const TREE: *const Host = &raw const reovim_fold_host;

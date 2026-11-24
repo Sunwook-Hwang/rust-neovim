@@ -39,7 +39,7 @@ pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
 };
 
 // File-scope state of the retired file.
-static mut composed_uis: i32 = 0;
+pub(super) static mut composed_uis: i32 = 0;
 /// `kvec_t(ScreenGrid *) layers` (non-static in C).
 #[unsafe(no_mangle)]
 pub static mut layers: Layers = Layers {
@@ -47,21 +47,21 @@ pub static mut layers: Layers = Layers {
     capacity: 0,
     items: ptr::null_mut(),
 };
-static mut bufsize: usize = 0;
-static mut linebuf: *mut u32 = ptr::null_mut();
-static mut attrbuf: *mut i32 = ptr::null_mut();
+pub(super) static mut bufsize: usize = 0;
+pub(super) static mut linebuf: *mut u32 = ptr::null_mut();
+pub(super) static mut attrbuf: *mut i32 = ptr::null_mut();
 static mut chk_width: i32 = 0;
 static mut chk_height: i32 = 0;
-static mut curgrid: *mut Grid = ptr::null_mut();
-static mut valid_screen: bool = true;
-static mut msg_current_row: i32 = i32::MAX;
-static mut msg_was_scrolled: bool = false;
-static mut msg_sep_row: i32 = -1;
-static mut msg_sep_char: u32 = SPACE;
-static mut dbghl_normal: i32 = 0;
-static mut dbghl_clear: i32 = 0;
-static mut dbghl_composed: i32 = 0;
-static mut dbghl_recompose: i32 = 0;
+pub(super) static mut curgrid: *mut Grid = ptr::null_mut();
+pub(super) static mut valid_screen: bool = true;
+pub(super) static mut msg_current_row: i32 = i32::MAX;
+pub(super) static mut msg_was_scrolled: bool = false;
+pub(super) static mut msg_sep_row: i32 = -1;
+pub(super) static mut msg_sep_char: u32 = SPACE;
+pub(super) static mut dbghl_normal: i32 = 0;
+pub(super) static mut dbghl_clear: i32 = 0;
+pub(super) static mut dbghl_composed: i32 = 0;
+pub(super) static mut dbghl_recompose: i32 = 0;
 
 // `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
@@ -123,36 +123,7 @@ pub(super) unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i3
     }
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for CompositorHost {}
-
-pub static reovim_compositor_host: CompositorHost = CompositorHost {
-    windows: &raw const crate::value::window::reovim_window_host,
-    layers: &raw mut layers,
-    current: &raw mut curgrid,
-    default_grid: (&raw mut globals_retired::default_grid).cast(),
-    message_grid: (&raw mut globals_retired::msg_grid).cast(),
-    composed_uis: &raw mut composed_uis,
-    screen_valid: &raw mut valid_screen,
-    message_row: &raw mut msg_current_row,
-    message_scrolled: &raw mut msg_was_scrolled,
-    separator_row: &raw mut msg_sep_row,
-    separator_char: &raw mut msg_sep_char,
-    buffer_size: &raw mut bufsize,
-    chars: &raw mut linebuf,
-    attrs: &raw mut attrbuf,
-    rows: (&raw const globals_retired::Rows).cast(),
-    columns: (&raw const globals_retired::Columns).cast(),
-    debug_flags: (&raw const globals_retired::rdb_flags).cast(),
-    write_delay: (&raw const globals_retired::p_wd).cast(),
-    debug_normal: &raw const dbghl_normal,
-    debug_clear: &raw const dbghl_clear,
-    debug_composed: &raw const dbghl_composed,
-    debug_recompose: &raw const dbghl_recompose,
-    ui: &raw const crate::ui::retired::reovim_ui_host,
-    groups: &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host,
-    grids: &raw const crate::grid::retired::reovim_grid_host,
-};
+pub static reovim_compositor_host: CompositorHost = CompositorHost(0);
 
 const H: *const CompositorHost = &raw const reovim_compositor_host;
 

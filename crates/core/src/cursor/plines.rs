@@ -94,7 +94,8 @@ pub(crate) unsafe fn init(
         (*ctx).indent_width = i32::MIN;
         (*ctx).tabstop = load::<i32>(w, W_P_LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0;
         if n > 0 {
-            let tree = field::<crate::marktree::Tree>(buffer(h, w), (*h.decorations).buf_marktree);
+            let tree =
+                field::<crate::marktree::Tree>(buffer(h, w), (*h.decorations).buf_marktree());
             if crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
                 tree,
                 n - 1,
@@ -292,7 +293,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                     }
                 }
                 crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                    field(b, (*h.decorations).buf_marktree),
+                    field(b, (*h.decorations).buf_marktree()),
                     it,
                     (*ctx).virtual_row + 1,
                     0,
@@ -804,7 +805,7 @@ export!(reovim_getvcols,(w:*mut c_void,p1:*mut Position,p2:*mut Position,left:*m
     *left=from1.min(from2);*right=if to2>to1 {if **(*h.cursor).selection==b'e'&&from2>to1 {from2-1} else {to2}} else {to1};
 });
 export!(reovim_win_may_fill,(w:*mut c_void)->bool,h,{
-    (load::<i32>(w,crate::value::window::WIN_DIFF)!=0&&self::retired::diffopt_filler())||(*field::<crate::marktree::Tree>(buffer(h,w),(*h.decorations).buf_marktree)).meta[1]!=0
+    (load::<i32>(w,crate::value::window::WIN_DIFF)!=0&&self::retired::diffopt_filler())||(*field::<crate::marktree::Tree>(buffer(h,w),(*h.decorations).buf_marktree())).meta[1]!=0
 });
 export!(reovim_win_get_fill,(w:*mut c_void,n:i32)->i32,h,{fill(h,w,n)});
 export!(reovim_plines_win,(w:*mut c_void,n:i32,limit:bool)->i32,h,{nofill(h,w,n,limit)+fill(h,w,n)});

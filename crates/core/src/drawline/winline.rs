@@ -795,7 +795,7 @@ pub(super) unsafe fn reovim_winline_highlights(
         if crate::storage::buffer::reovim_buffer_type(
             *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
             2,
-            (*screen.status).storage_buffer,
+            (*screen.status).storage_buffer(),
         ) && crate::quickfix::retired::qf_current_entry(w) == n
         {
             (*line).line_attribute = attribute(w, QUICKFIX_ATTR);

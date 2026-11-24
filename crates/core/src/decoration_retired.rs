@@ -15,7 +15,7 @@ use core::{ffi::c_void, mem, ptr};
 
 unsafe extern "C" {
     static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_grid_host: u8;
+    pub(crate) static reovim_grid_host: u8;
 }
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
 
@@ -30,7 +30,7 @@ pub static mut to_free_virt: *mut VirtText = ptr::null_mut();
 #[allow(non_upper_case_globals)]
 pub static mut to_free_sh: u32 = u32::MAX;
 /// `static int sign_add_id = 0;`
-static mut SIGN_ADD_ID: i32 = 0;
+pub(crate) static mut SIGN_ADD_ID: i32 = 0;
 
 // Values of the C enums the ported callbacks used.
 const K_MT_META_SIGN_TEXT: usize = 3;
@@ -58,7 +58,7 @@ unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
     unsafe {
         let tree = buffer
             .cast::<u8>()
-            .add(reovim_decoration_host.buf_marktree)
+            .add(12504)
             .cast::<crate::marktree::Tree>();
         (*tree).meta[index]
     }
@@ -82,7 +82,7 @@ pub(crate) unsafe extern "C" fn reserve_index(state: *mut DecorState) {
         push_slot(&raw mut (*state).indices);
     }
 }
-unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
+pub(crate) unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
     unsafe { meta(buffer, index as usize) }
 }
 /// `ns_in_win` (static inline in `api/extmark.h`).
@@ -172,7 +172,6 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
 }
 
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
-unsafe impl Sync for DecorationHost {}
 unsafe impl Sync for LifecycleHost {}
 
 /// `reovim_decoration_lifecycle_host` of the retired `decoration.c`.
@@ -188,39 +187,7 @@ pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
 /// `reovim_decoration_host` of the retired `decoration.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_decoration_host: DecorationHost = DecorationHost {
-    items: (&raw mut globals_retired::decor_items).cast(),
-    freelist: &raw mut decor_freelist,
-    pending_virtual: &raw mut to_free_virt,
-    pending_sign: &raw mut to_free_sh,
-    running: (&raw const globals_retired::decor_state)
-        .wrapping_byte_add(mem::offset_of!(DecorState, running_provider))
-        .cast(),
-    state_window: (&raw mut globals_retired::decor_state)
-        .wrapping_byte_add(mem::offset_of!(DecorState, window))
-        .cast(),
-    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
-    sign_add_id: &raw mut SIGN_ADD_ID,
-    win_min_sign_width: 676,
-    buf_sign_count: 12440,
-    buf_sign_max: 12432,
-    views: &raw const crate::storage::change::retired::reovim_storage_view_host,
-    buf_marktree: 12504,
-    win_conceallevel: 1128,
-    buf_sign_auto: 12476,
-    meta_total,
-    provider_host: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast(),
-    highlight_modes: (&raw const globals_retired::hl_mode_str).cast(),
-    virtual_positions: (&raw const globals_retired::virt_text_pos_str).cast(),
-    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
-        .cast(),
-    grids: (&raw const reovim_grid_host).cast(),
-    screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
-    marktree: (&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST).cast(),
-    lifecycle: &raw const reovim_decoration_lifecycle_host,
-    signs: (&raw const crate::signs::retired::reovim_sign_host).cast(),
-    extmarks: (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0).cast(),
-};
+pub static reovim_decoration_host: DecorationHost = DecorationHost(0);
 
 const HOST: *const DecorationHost = &raw const reovim_decoration_host;
 const LIFECYCLE: *const LifecycleHost = &raw const reovim_decoration_lifecycle_host;

@@ -211,7 +211,8 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
         let reg = &*m.registers;
         let put = &*reg.put_host;
         let ops = &*h.ops;
-        let fold_offset = (*(*crate::fold::retired::reovim_fold_query_host.control).tree).enabled;
+        let fold_offset =
+            (*(*crate::fold::retired::reovim_fold_query_host.control()).tree()).enabled();
         let saved_fold = load::<i32>(*h.current_win, fold_offset);
         if (*oa).operation != OP_NOP {
             if (*oa).operation == OP_DELETE && (*cap).character == i32::from(b'p') {

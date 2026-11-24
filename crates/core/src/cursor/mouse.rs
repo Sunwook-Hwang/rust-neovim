@@ -293,7 +293,7 @@ unsafe fn grid_window(s: &Host, gridp: *mut i32, rowp: *mut i32, colp: *mut i32)
         } else if *gridp > 1 {
             let w = crate::grid::controller::get_win_by_grid_handle(
                 *gridp,
-                &*(*(*h.text).decorations).grids,
+                &*(*(*h.text).decorations).grids(),
             );
             if !w.is_null()
                 && !(*field::<crate::compositor::Grid>(w, crate::value::window::WIN_GRID))

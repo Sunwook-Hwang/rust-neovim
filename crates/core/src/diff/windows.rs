@@ -153,7 +153,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
             *field::<i32>(win, crate::value::window::WIN_SKIPCOL) = 0;
         }
         if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
-            remember_text(win, folds.method, h.method);
+            remember_text(win, folds.method(), h.method);
         }
         let opts = (*tabs.view).options;
         let diff = OptionString {
@@ -174,7 +174,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         );
 
         if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
-            *field::<i32>(win, h.enabled) = load(win, folds.enabled);
+            *field::<i32>(win, h.enabled) = load(win, folds.enabled());
             *field::<i64>(win, h.level) = load(win, crate::value::window::WINDOW_FOLDLEVEL);
             remember_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column);
         }
@@ -184,7 +184,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
             *(&raw const crate::startup::globals_retired::diff_foldcolumn).cast::<i32>();
         debug_assert!((0..=9).contains(&diff_foldcolumn));
         *column = copy_text([b'0' + diff_foldcolumn as u8, 0].as_ptr());
-        *field::<i32>(win, folds.enabled) = 1;
+        *field::<i32>(win, folds.enabled()) = 1;
         *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = 0;
         fold::reovim_fold_update_all(win, &raw const reovim_fold_mutation_host);
         viewport::reovim_changed_window_setting(win, tabs.view);
@@ -224,13 +224,13 @@ unsafe fn restore_options(win: *mut c_void) {
             *field::<i32>(win, crate::value::window::WIN_WRAP) = 1;
             *field::<i32>(win, crate::value::window::WIN_LEFTCOL) = 0;
         }
-        restore_text(win, folds.method, h.method, c"manual");
+        restore_text(win, folds.method(), h.method, c"manual");
         restore_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column, c"0");
         if load::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) == 0 {
             *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = load(win, h.level);
         }
-        if load::<i32>(win, folds.enabled) != 0 {
-            *field::<i32>(win, folds.enabled) = if fold::reovim_fold_method_manual(win, folds) {
+        if load::<i32>(win, folds.enabled()) != 0 {
+            *field::<i32>(win, folds.enabled()) = if fold::reovim_fold_method_manual(win, folds) {
                 0
             } else {
                 load(win, h.enabled)

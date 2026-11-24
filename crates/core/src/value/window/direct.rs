@@ -1296,7 +1296,9 @@ impl WindowHost {
     // --- Fold ---
     #[inline]
     pub(crate) unsafe fn deepest_nesting(&self, w: *mut c_void) -> i32 {
-        unsafe { crate::fold::reovim_fold_deepest_window(w, super::reovim_fold_query_host.control) }
+        unsafe {
+            crate::fold::reovim_fold_deepest_window(w, super::reovim_fold_query_host.control())
+        }
     }
     #[inline]
     pub(crate) unsafe fn delete_folds(&self, b: *mut c_void, folds: *mut c_void) {

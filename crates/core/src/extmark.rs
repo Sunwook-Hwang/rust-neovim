@@ -114,7 +114,7 @@ unsafe fn field<T>(b: *mut c_void, offset: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(offset).cast() }
 }
 unsafe fn tree(b: *mut c_void, h: &Host) -> *mut Tree {
-    unsafe { field(b, (*h.decoration()).buf_marktree) }
+    unsafe { field(b, (*h.decoration()).buf_marktree()) }
 }
 unsafe fn namespaces(b: *mut c_void, _h: &Host) -> *mut Map {
     unsafe { field(b, Host::NAMESPACE) }
@@ -300,7 +300,7 @@ pub unsafe fn extmark_setraw(b: *mut c_void, id: u64, row: i32, col: i32, invali
         let (mut row1, mut row2) = (0, 0);
         let count_signs = key.flags & INVALID == 0
             && key.flags & (1 << 9) != 0
-            && *field::<bool>(b, (*h.decoration()).buf_sign_auto);
+            && *field::<bool>(b, (*h.decoration()).buf_sign_auto());
         if invalid {
             (*raw_key(&itr)).flags &= !INVALID;
             (*raw_key(&altitr)).flags &= !INVALID;
@@ -567,9 +567,9 @@ pub unsafe fn extmark_free_all(b: *mut c_void, h: &Host) {
             marktree_itr_next(tree(b, h), &mut itr);
         }
         marktree::marktree_clear(tree(b, h), &*h.tree());
-        *field::<i32>(b, (*h.decoration()).buf_sign_max) = 0;
+        *field::<i32>(b, (*h.decoration()).buf_sign_max()) = 0;
         ptr::write_bytes(
-            field::<i32>(b, (*h.decoration()).buf_sign_count),
+            field::<i32>(b, (*h.decoration()).buf_sign_count()),
             0,
             Host::SIGN_COUNT_LEN,
         );

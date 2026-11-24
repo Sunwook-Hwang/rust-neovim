@@ -275,8 +275,8 @@ unsafe fn normal_check_folds(h: &NormalHost, _s: *mut NormalState) {
     unsafe {
         crate::fold::finish::reovim_fold_visual();
         let query = &crate::fold::retired::reovim_fold_query_host;
-        let control = &*query.control;
-        if crate::fold::reovim_fold_any(*h.current_win, control.tree) != 0
+        let control = &*query.control();
+        if crate::fold::reovim_fold_any(*h.current_win, control.tree()) != 0
             && !buffer::reovim_char_avail((*h.input_state).buffers)
         {
             crate::fold::reovim_fold_check_close(control);

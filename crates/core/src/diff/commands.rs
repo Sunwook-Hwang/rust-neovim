@@ -125,8 +125,8 @@ unsafe fn finish(tabs: &DiffTabs) {
             let mut win = *w.first_win;
             while !win.is_null() {
                 if load::<i32>(win, crate::value::window::WIN_DIFF) != 0
-                    && *load::<*const u8>(win, reovim_fold_host.method) == b'd'
-                    && load::<i32>(win, reovim_fold_host.enabled) != 0
+                    && *load::<*const u8>(win, reovim_fold_host.method()) == b'd'
+                    && load::<i32>(win, reovim_fold_host.enabled()) != 0
                 {
                     fold::reovim_fold_update_all(win, &raw const reovim_fold_mutation_host);
                 }

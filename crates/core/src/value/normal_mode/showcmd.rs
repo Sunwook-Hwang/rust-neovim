@@ -35,7 +35,7 @@ unsafe fn display_showcmd(h: &NormalHost) {
             }
             b't' => {
                 if clear {
-                    *(*screen.status).redraw_tabline = true;
+                    *(*screen.status).redraw_tabline() = true;
                 } else {
                     crate::statusline::reovim_draw_tabline(screen.status);
                     crate::screen::reovim_setcursor(screen);

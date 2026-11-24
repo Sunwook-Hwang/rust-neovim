@@ -182,7 +182,7 @@ pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
         set_curswant_later(h, true);
         if crate::fold::reovim_fold_any(
             w,
-            (*crate::fold::retired::reovim_fold_query_host.control).tree,
+            (*crate::fold::retired::reovim_fold_query_host.control()).tree(),
         ) != 0
         {
             vp::reovim_validate_cheight(w, v);

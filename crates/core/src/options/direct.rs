@@ -436,7 +436,7 @@ impl OptionHost {
             crate::value::indent::reovim_briopt_check(
                 s,
                 w,
-                (*(*self.completion_status).lines).indent,
+                (*(*self.completion_status).lines()).indent,
             )
         }
     }
@@ -520,7 +520,7 @@ impl OptionHost {
     pub(crate) unsafe fn invalidate_blends(&self) {
         unsafe {
             crate::highlight::core::abi::reovim_hlcore_hl_invalidate_blends(
-                (*super::PROVIDERS).highlight,
+                (*super::PROVIDERS).highlight(),
             )
         }
     }
@@ -533,7 +533,7 @@ impl OptionHost {
                 attrs,
                 link,
                 ptr::null_mut(),
-                (*super::PROVIDERS).highlight,
+                (*super::PROVIDERS).highlight(),
             )
         }
     }
@@ -668,7 +668,7 @@ impl OptionHost {
             crate::signs::abi::reovim_sign_set_context_in_sign_cmd(
                 xp,
                 arg,
-                (*self.completion_status).signs,
+                (*self.completion_status).signs(),
             )
         }
     }
@@ -1624,7 +1624,7 @@ impl OptionHost {
             crate::storage::buffer::reovim_buffer_type(
                 b,
                 4,
-                (*self.completion_status).storage_buffer,
+                (*self.completion_status).storage_buffer(),
             )
         }
     }
