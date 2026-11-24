@@ -2832,7 +2832,6 @@ pub unsafe extern "C" fn reovim_get_coll_element(pp: *mut *mut u8, host: *const 
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_skip_anyof(p: *mut u8, host: *const RegexHost) -> *mut u8 {
     unsafe { skip_anyof(&*host, p) }
 }
@@ -2850,7 +2849,6 @@ pub unsafe extern "C" fn reovim_skip_regexp_err(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_skip_regexp_ex(
     startp: *mut u8,
     dirc: i32,
@@ -2935,7 +2933,6 @@ pub unsafe extern "C" fn reovim_read_limits(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_reg_getline_common(
     lnum: i32,
     flags: i32,
@@ -3041,7 +3038,6 @@ pub unsafe extern "C" fn reovim_cstrncmp(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cstrchr(s: *const u8, c: i32, host: *const RegexHost) -> *mut u8 {
     unsafe { cstrchr(&*host, s, c) }
 }
@@ -3128,7 +3124,6 @@ pub unsafe extern "C" fn reovim_re_put_uint32(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_regnext(p: *mut u8, host: *const RegexHost) -> *mut u8 {
     unsafe { regnext(&*host, p) }
 }
@@ -3272,7 +3267,6 @@ pub unsafe extern "C" fn reovim_re_num_cmp(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_nfa_regcomp_start(
     expr: *mut u8,
     re_flags: i32,
@@ -3312,7 +3306,6 @@ pub unsafe extern "C" fn reovim_nfa_get_match_text(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_realloc_post_list(host: *const RegexHost) {
     unsafe { realloc_post_list(&*host) }
 }
@@ -3486,7 +3479,6 @@ pub unsafe extern "C" fn reovim_pim_equal(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_has_state_with_pos(
     l: *mut StateList,
     state: *mut State,
@@ -4784,7 +4776,6 @@ unsafe fn vim_regexec_multi(
 }
 /// # Safety
 /// Compiler expression and shared host state follow the pinned editor contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vim_regcomp(
     expr: *const u8,
     flags: i32,
@@ -4801,7 +4792,6 @@ pub unsafe extern "C" fn reovim_report_re_switch(pattern: *const u8, host: *cons
 }
 /// # Safety
 /// Match, terminated input and host state follow the pinned editor contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vim_regexec_string(
     m: *mut Match,
     line: *const u8,
@@ -5824,25 +5814,21 @@ pub static reovim_regex_boundary_host: boundaries::BoundaryHost = boundaries::Bo
 
 /// # Safety
 /// Retains Neovim's C `re_multiline` entry point contract.
-#[unsafe(export_name = "re_multiline")]
 pub unsafe extern "C" fn entry_re_multiline(prog: *const Prog) -> i32 {
     unsafe { boundaries::reovim_regex_multiline(prog, &reovim_regex_boundary_host) }
 }
 /// # Safety
 /// Retains Neovim's C `skip_regexp` entry point contract.
-#[unsafe(export_name = "skip_regexp")]
 pub unsafe extern "C" fn entry_skip_regexp(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
     unsafe { boundaries::reovim_regex_skip(startp, delim, magic, &reovim_regex_boundary_host) }
 }
 /// # Safety
 /// Retains Neovim's C `skip_regexp_err` entry point contract.
-#[unsafe(export_name = "skip_regexp_err")]
 pub unsafe extern "C" fn entry_skip_regexp_err(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
     unsafe { skip_regexp_err(&reovim_regex_host, startp, delim, magic) }
 }
 /// # Safety
 /// Retains Neovim's C `skip_regexp_ex` entry point contract.
-#[unsafe(export_name = "skip_regexp_ex")]
 pub unsafe extern "C" fn entry_skip_regexp_ex(
     startp: *mut u8,
     dirc: i32,
@@ -5865,13 +5851,11 @@ pub unsafe extern "C" fn entry_skip_regexp_ex(
 }
 /// # Safety
 /// Retains Neovim's C `ref_extmatch` entry point contract.
-#[unsafe(export_name = "ref_extmatch")]
 pub unsafe extern "C" fn entry_ref_extmatch(em: *mut ExtMatch) -> *mut ExtMatch {
     unsafe { ref_extmatch(&reovim_regex_host, em) }
 }
 /// # Safety
 /// Retains Neovim's C `unref_extmatch` entry point contract.
-#[unsafe(export_name = "unref_extmatch")]
 pub unsafe extern "C" fn entry_unref_extmatch(em: *mut ExtMatch) {
     unsafe { unref_extmatch(&reovim_regex_host, em) }
 }
@@ -5883,7 +5867,6 @@ pub unsafe extern "C" fn entry_regtilde(source: *mut u8, magic: i32, preview: bo
 }
 /// # Safety
 /// Retains Neovim's C `vim_regsub` entry point contract.
-#[unsafe(export_name = "vim_regsub")]
 pub unsafe extern "C" fn entry_vim_regsub(
     rmp: *mut Match,
     source: *mut u8,
@@ -5898,7 +5881,6 @@ pub unsafe extern "C" fn entry_vim_regsub(
 }
 /// # Safety
 /// Retains Neovim's C `vim_regsub_multi` entry point contract.
-#[unsafe(export_name = "vim_regsub_multi")]
 pub unsafe extern "C" fn entry_vim_regsub_multi(
     rmp: *mut MultiMatch,
     lnum: i32,
@@ -5921,25 +5903,21 @@ pub unsafe extern "C" fn entry_vim_regsub_multi(
 }
 /// # Safety
 /// Retains Neovim's C `free_resub_eval_result` entry point contract.
-#[unsafe(export_name = "free_resub_eval_result")]
 pub unsafe extern "C" fn entry_free_resub_eval_result() {
     unsafe { free_resub_eval_result(&reovim_regex_host) }
 }
 /// # Safety
 /// Retains Neovim's C `reg_submatch` entry point contract.
-#[unsafe(export_name = "reg_submatch")]
 pub unsafe extern "C" fn entry_reg_submatch(no: i32) -> *mut u8 {
     unsafe { reg_submatch(&reovim_regex_host, no) }
 }
 /// # Safety
 /// Retains Neovim's C `reg_submatch_list` entry point contract.
-#[unsafe(export_name = "reg_submatch_list")]
 pub unsafe extern "C" fn entry_reg_submatch_list(no: i32) -> *mut crate::value::List {
     unsafe { reg_submatch_list(&reovim_regex_host, no) }
 }
 /// # Safety
 /// Retains Neovim's C `vim_regcomp_had_eol` entry point contract.
-#[unsafe(export_name = "vim_regcomp_had_eol")]
 pub unsafe extern "C" fn entry_vim_regcomp_had_eol() -> i32 {
     unsafe { boundaries::reovim_regex_had_eol(&reovim_regex_boundary_host) }
 }
@@ -5951,19 +5929,16 @@ pub unsafe extern "C" fn entry_vim_regcomp(expr_arg: *const u8, re_flags: i32) -
 }
 /// # Safety
 /// Retains Neovim's C `vim_regfree` entry point contract.
-#[unsafe(export_name = "vim_regfree")]
 pub unsafe extern "C" fn entry_vim_regfree(prog: *mut Prog) {
     unsafe { boundaries::reovim_regex_free_program(prog, &reovim_regex_boundary_host) }
 }
 /// # Safety
 /// Retains Neovim's C `free_regexp_stuff` entry point contract.
-#[unsafe(export_name = "free_regexp_stuff")]
 pub unsafe extern "C" fn entry_free_regexp_stuff() {
     unsafe { boundaries::reovim_regex_free_scratch(&reovim_regex_boundary_host) }
 }
 /// # Safety
 /// Retains Neovim's C `vim_regexec_prog` entry point contract.
-#[unsafe(export_name = "vim_regexec_prog")]
 pub unsafe extern "C" fn entry_vim_regexec_prog(
     prog: *mut *mut Prog,
     ignore_case: bool,
@@ -5982,20 +5957,17 @@ pub unsafe extern "C" fn entry_vim_regexec_prog(
 }
 /// # Safety
 /// Retains Neovim's C `vim_regexec` entry point contract.
-#[unsafe(export_name = "vim_regexec")]
 pub unsafe extern "C" fn entry_vim_regexec(rmp: *mut Match, line: *const u8, col: i32) -> bool {
     unsafe { boundaries::reovim_regex_exec(rmp, line, col, &reovim_regex_boundary_host) }
 }
 /// # Safety
 /// Retains Neovim's C `vim_regexec_nl` entry point contract.
-#[unsafe(export_name = "vim_regexec_nl")]
 pub unsafe extern "C" fn entry_vim_regexec_nl(rmp: *mut Match, line: *const u8, col: i32) -> bool {
     unsafe { boundaries::reovim_regex_exec_newlines(rmp, line, col, &reovim_regex_boundary_host) }
 }
 /// # Safety
 /// Retains Neovim's C `vim_regexec_multi` entry point contract.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(export_name = "vim_regexec_multi")]
 pub unsafe extern "C" fn entry_vim_regexec_multi(
     rmp: *mut MultiMatch,
     win: *mut c_void,

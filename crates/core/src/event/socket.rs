@@ -457,7 +457,6 @@ fn scratch_words(bytes: usize) -> usize {
 
 /// # Safety
 /// Retains Neovim's C `socket_connect` entry point contract.
-#[unsafe(export_name = "socket_connect")]
 pub unsafe extern "C" fn entry_socket_connect(
     loop_: *mut c_void,
     s: *mut c_void,

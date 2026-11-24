@@ -3,7 +3,12 @@
 //! previously hosted in `event/libuv_proc.c` (`reovim_event_runtime_host`, `reovim_stream_host`,
 //! `reovim_rstream_host`, `reovim_wstream_host`, `reovim_proc_host`, `reovim_socket_host`).
 //! `reovim_server_host` is Rust-internal.
-#![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
+#![allow(
+    non_upper_case_globals,
+    non_snake_case,
+    clippy::missing_safety_doc,
+    dead_code
+)]
 
 use super::{reovim_event_libuv_proc_libuv_proc_close, reovim_event_libuv_proc_libuv_proc_spawn};
 use crate::{
@@ -582,12 +587,10 @@ pub static reovim_server_host: server::Host = server::Host {
     windows: cfg!(windows),
 };
 
-#[unsafe(export_name = "libuv_proc_spawn")]
 pub unsafe extern "C" fn libuv_proc_spawn(uvproc: *mut c_void) -> i32 {
     unsafe { reovim_event_libuv_proc_libuv_proc_spawn(uvproc, &raw const reovim_libuv_proc_host) }
 }
 
-#[unsafe(export_name = "libuv_proc_close")]
 pub unsafe extern "C" fn libuv_proc_close(uvproc: *mut c_void) {
     unsafe { reovim_event_libuv_proc_libuv_proc_close(uvproc, &raw const reovim_libuv_proc_host) }
 }

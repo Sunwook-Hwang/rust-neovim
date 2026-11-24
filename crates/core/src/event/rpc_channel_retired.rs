@@ -291,7 +291,6 @@ pub unsafe extern "C" fn rpc_init() {
 ///
 /// # Safety
 /// `channel` is a live `Channel` pointer.
-#[unsafe(export_name = "rpc_start")]
 pub unsafe extern "C" fn rpc_start(channel: *mut c_void) {
     unsafe { reovim_rpc_channel_rpc_start(channel, host()) }
 }
@@ -300,7 +299,6 @@ pub unsafe extern "C" fn rpc_start(channel: *mut c_void) {
 ///
 /// # Safety
 /// `name` is a NUL-terminated string and `args` follows the C API `Array` contract.
-#[unsafe(export_name = "rpc_send_event")]
 pub unsafe extern "C" fn rpc_send_event(id: u64, name: *const u8, args: Array) -> bool {
     unsafe { reovim_rpc_channel_rpc_send_event(id, name, args, host()) }
 }
@@ -324,7 +322,6 @@ pub unsafe extern "C" fn rpc_send_call(
 ///
 /// # Safety
 /// `buffer` is an owned `WBuffer` transferred to the channel.
-#[unsafe(export_name = "rpc_write_raw")]
 pub unsafe extern "C" fn rpc_write_raw(id: u64, buffer: *mut wstream::Buffer) -> bool {
     unsafe { reovim_rpc_channel_rpc_write_raw(id, buffer, host()) }
 }
@@ -366,7 +363,6 @@ pub unsafe extern "C" fn serialize_response(
 ///
 /// # Safety
 /// `info` ownership transfers to the channel.
-#[unsafe(export_name = "rpc_set_client_info")]
 pub unsafe extern "C" fn rpc_set_client_info(id: u64, info: Dict) {
     unsafe { reovim_rpc_channel_rpc_set_client_info(id, info, host()) }
 }
@@ -383,7 +379,6 @@ pub unsafe extern "C" fn rpc_client_info(chan: *mut c_void) -> Dict {
 ///
 /// # Safety
 /// `chan` is a live `Channel` pointer and `key` is NUL-terminated.
-#[unsafe(export_name = "get_client_info")]
 pub unsafe extern "C" fn get_client_info(chan: *mut c_void, key: *const u8) -> *const u8 {
     unsafe { reovim_rpc_channel_get_client_info(chan, key, host()) }
 }
@@ -393,7 +388,6 @@ pub unsafe extern "C" fn get_client_info(chan: *mut c_void, key: *const u8) -> *
 ///
 /// # Safety
 /// Called during `EXITFREE` shutdown.
-#[unsafe(export_name = "rpc_free_all_mem")]
 pub unsafe extern "C" fn rpc_free_all_mem() {
     unsafe { super::reovim_rpc_channel_rpc_free_all_mem(host()) }
 }

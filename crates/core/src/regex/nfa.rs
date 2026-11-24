@@ -1,4 +1,5 @@
 //! NFA state expansion and capture handling use the same borrowed executor state.
+#![allow(dead_code)]
 use super::*;
 mod op;
 use op::*;
@@ -1430,7 +1431,6 @@ pub(super) unsafe fn re2post(h: &RegexHost) -> *mut i32 {
 }
 /// # Safety
 /// Host contains live canonical parser/postfix slots with original allocation ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_regex_re2post(host: *const RegexHost) -> *mut i32 {
     unsafe { re2post(&*host) }
 }

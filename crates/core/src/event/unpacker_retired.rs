@@ -3,6 +3,7 @@
 //! live here. Every entry point calls the Rust unpacker kernel with the table directly;
 //! every scalar of the table is the value of the original C initializer and every pointer
 //! names the same object or function (checked by `tests/evalrpc_retired_msgpack_verify.py`).
+#![allow(dead_code)]
 use super::unpacker::{
     Bytes, Hash, Host, Parser, Reader, Token, UiHandler, Unpacker, Walk, reovim_unpack,
     reovim_unpack_array, reovim_unpack_integer, reovim_unpack_keydict, reovim_unpack_skip,
@@ -105,7 +106,6 @@ pub(super) const EXT_OBJECT_TYPE_MAX: i32 = 10 - EXT_OBJECT_TYPE_SHIFT;
 ///
 /// # Safety
 /// `key[..size]` is readable; `kind` is in `0..5`.
-#[unsafe(export_name = "reovim_unpacker_key_error")]
 pub unsafe extern "C" fn reovim_unpacker_key_error(
     kind: i32,
     key: *const u8,
@@ -159,35 +159,30 @@ pub unsafe extern "C" fn unpack(
 
 /// # Safety
 /// `p` points to writable `Unpacker` storage.
-#[unsafe(export_name = "unpacker_init")]
 pub unsafe extern "C" fn unpacker_init(p: *mut Unpacker) {
     unsafe { reovim_unpacker_init(p, host()) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
-#[unsafe(export_name = "unpacker_teardown")]
 pub unsafe extern "C" fn unpacker_teardown(p: *mut Unpacker) {
     unsafe { reovim_unpacker_teardown(p, host()) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
-#[unsafe(export_name = "unpacker_parse_header")]
 pub unsafe extern "C" fn unpacker_parse_header(p: *mut Unpacker) -> bool {
     unsafe { reovim_unpacker_parse_header(p, host()) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
-#[unsafe(export_name = "unpacker_advance")]
 pub unsafe extern "C" fn unpacker_advance(p: *mut Unpacker) -> bool {
     unsafe { reovim_unpacker_advance(p, host()) }
 }
 
 /// # Safety
 /// `p` was initialized by `unpacker_init`.
-#[unsafe(export_name = "unpacker_parse_redraw")]
 pub unsafe extern "C" fn unpacker_parse_redraw(p: *mut Unpacker) -> bool {
     unsafe { reovim_unpacker_parse_redraw(p, host()) }
 }
@@ -219,7 +214,6 @@ pub unsafe extern "C" fn unpack_integer(
 
 /// # Safety
 /// `result` is writable.
-#[unsafe(export_name = "unpack_uint_or_sint")]
 pub unsafe extern "C" fn unpack_uint_or_sint(token: Token, result: *mut i64) -> bool {
     unsafe { reovim_unpack_uint_or_sint(token, result, host()) }
 }

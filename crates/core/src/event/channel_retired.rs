@@ -1,7 +1,12 @@
 //! Retired `channel.c` (`REOVIM_RUST_CORE`): exports `reovim_channel_host` and all 23 non-static
 //! C entry points (`channel_free_all_mem` under `feature = "exitfree"`), owning the file-scope
 //! statics (`did_stdio`, `next_chan_id`) and static host callbacks previously in `channel.c`.
-#![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
+#![allow(
+    non_upper_case_globals,
+    non_snake_case,
+    clippy::missing_safety_doc,
+    dead_code
+)]
 
 use super::{
     Host, TerminalOptions, reovim_channel_callback_reader_free,
@@ -258,7 +263,6 @@ fn host() -> *const Host {
 
 // All 23 non-static C entry points of the retired `channel.c`.
 
-#[unsafe(export_name = "channel_teardown")]
 pub unsafe extern "C" fn channel_teardown() {
     unsafe { reovim_channel_channel_teardown(host()) }
 }
@@ -269,42 +273,34 @@ pub unsafe extern "C" fn channel_free_all_mem() {
     unsafe { super::reovim_channel_channel_free_all_mem(host()) }
 }
 
-#[unsafe(export_name = "channel_close")]
 pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
     unsafe { reovim_channel_channel_close(id, part, error, host()) }
 }
 
-#[unsafe(export_name = "channel_init")]
 pub unsafe extern "C" fn channel_init() {
     unsafe { reovim_channel_channel_init(host()) }
 }
 
-#[unsafe(export_name = "channel_alloc")]
 pub unsafe extern "C" fn channel_alloc(kind: i32) -> *mut c_void {
     unsafe { reovim_channel_channel_alloc(kind, host()) }
 }
 
-#[unsafe(export_name = "channel_create_event")]
 pub unsafe extern "C" fn channel_create_event(chan: *mut c_void, ext_source: *const u8) {
     unsafe { reovim_channel_channel_create_event(chan, ext_source, host()) }
 }
 
-#[unsafe(export_name = "channel_incref")]
 pub unsafe extern "C" fn channel_incref(chan: *mut c_void) {
     unsafe { reovim_channel_channel_incref(chan, host()) }
 }
 
-#[unsafe(export_name = "channel_decref")]
 pub unsafe extern "C" fn channel_decref(chan: *mut c_void) {
     unsafe { reovim_channel_channel_decref(chan, host()) }
 }
 
-#[unsafe(export_name = "callback_reader_free")]
 pub unsafe extern "C" fn callback_reader_free(reader: *mut Reader) {
     unsafe { reovim_channel_callback_reader_free(reader, host()) }
 }
 
-#[unsafe(export_name = "callback_reader_start")]
 pub unsafe extern "C" fn callback_reader_start(reader: *mut Reader, kind: *const u8) {
     unsafe { reovim_channel_callback_reader_start(reader, kind, host()) }
 }
@@ -350,7 +346,6 @@ pub unsafe extern "C" fn channel_job_start(
     }
 }
 
-#[unsafe(export_name = "channel_connect")]
 pub unsafe extern "C" fn channel_connect(
     tcp: bool,
     address: *const u8,
@@ -375,7 +370,6 @@ pub unsafe extern "C" fn channel_connect(
     }
 }
 
-#[unsafe(export_name = "channel_from_connection")]
 pub unsafe extern "C" fn channel_from_connection(watcher: *mut c_void) {
     unsafe { reovim_channel_channel_from_connection(watcher, host()) }
 }
@@ -388,7 +382,6 @@ pub unsafe extern "C" fn channel_from_stdio(
     unsafe { reovim_channel_channel_from_stdio(rpc, &raw const on_output, error, host()) }
 }
 
-#[unsafe(export_name = "channel_send")]
 pub unsafe extern "C" fn channel_send(
     id: u64,
     data: *mut u8,
@@ -399,7 +392,6 @@ pub unsafe extern "C" fn channel_send(
     unsafe { reovim_channel_channel_send(id, data, len, data_owned, error, host()) }
 }
 
-#[unsafe(export_name = "on_channel_data")]
 pub unsafe extern "C" fn on_channel_data(
     stream: *mut c_void,
     buf: *const u8,
@@ -410,7 +402,6 @@ pub unsafe extern "C" fn on_channel_data(
     unsafe { reovim_channel_on_channel_data(stream, buf, count, data, eof, host()) }
 }
 
-#[unsafe(export_name = "on_job_stderr")]
 pub unsafe extern "C" fn on_job_stderr(
     stream: *mut c_void,
     buf: *const u8,
@@ -421,32 +412,26 @@ pub unsafe extern "C" fn on_job_stderr(
     unsafe { reovim_channel_on_job_stderr(stream, buf, count, data, eof, host()) }
 }
 
-#[unsafe(export_name = "channel_reader_callbacks")]
 pub unsafe extern "C" fn channel_reader_callbacks(chan: *mut c_void, reader: *mut Reader) {
     unsafe { reovim_channel_channel_reader_callbacks(chan, reader, host()) }
 }
 
-#[unsafe(export_name = "channel_terminal_alloc")]
 pub unsafe extern "C" fn channel_terminal_alloc(buf: *mut c_void, chan: *mut c_void) {
     unsafe { reovim_channel_channel_terminal_alloc(buf, chan, host()) }
 }
 
-#[unsafe(export_name = "channel_info_changed")]
 pub unsafe extern "C" fn channel_info_changed(chan: *mut c_void, new_chan: bool) {
     unsafe { reovim_channel_channel_info_changed(chan, new_chan, host()) }
 }
 
-#[unsafe(export_name = "channel_job_running")]
 pub unsafe extern "C" fn channel_job_running(id: u64) -> bool {
     unsafe { reovim_channel_channel_job_running(id, host()) }
 }
 
-#[unsafe(export_name = "channel_info")]
 pub unsafe extern "C" fn channel_info(id: u64, arena: *mut Arena) -> ApiDict {
     unsafe { reovim_channel_channel_info(id, arena, host()) }
 }
 
-#[unsafe(export_name = "channel_all_info")]
 pub unsafe extern "C" fn channel_all_info(arena: *mut Arena) -> Array {
     unsafe { reovim_channel_channel_all_info(arena, host()) }
 }
