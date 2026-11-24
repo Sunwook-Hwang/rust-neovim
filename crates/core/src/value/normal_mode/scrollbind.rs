@@ -53,7 +53,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
             if win != original && load::<i32>(win, windows.win_scrollbind) != 0 {
                 if sync_v {
                     if diff && load::<i32>(win, windows.win_diff) != 0 {
-                        (h.diff_set_topline)(original, win);
+                        crate::value::normal_mode::retired::diff_set_topline(original, win);
                     } else {
                         *field::<i32>(win, bind_pos) += vertical;
                         let current = get_vtopline(h, win);

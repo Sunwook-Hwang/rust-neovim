@@ -136,7 +136,7 @@ const B_META_INLINE: usize = 12504 + 8;
 // `static` C callbacks of the retired file, ported one to one.
 /// `RESET_FMARK(&curbuf->b_last_insert, curwin->w_cursor, curbuf->b_fnum,
 /// mark_view_make(curwin, curwin->w_cursor))`.
-unsafe extern "C" fn reovim_insert_exit_mark() {
+pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
     unsafe {
         let h = host_tables::mark();
         let m = &*h;
@@ -162,7 +162,7 @@ unsafe extern "C" fn reovim_insert_exit_mark() {
     }
 }
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.
-unsafe extern "C" fn reovim_insert_inline_text() -> bool {
+pub(super) unsafe extern "C" fn reovim_insert_inline_text() -> bool {
     unsafe {
         *(*(*host_tables::mark()).current_buf)
             .cast::<u8>()
@@ -173,12 +173,12 @@ unsafe extern "C" fn reovim_insert_inline_text() -> bool {
 }
 
 /// `linetabsize_str(s)`, the plines.h inline: `linetabsize_col(0, s)`.
-unsafe extern "C" fn reovim_insert_line_width(s: *mut u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_insert_line_width(s: *mut u8) -> i32 {
     unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
 }
 
 /// `check_timestamps(focus)`, through the message host's pointer to the same C function.
-unsafe extern "C" fn reovim_insert_timestamps(focus: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_insert_timestamps(focus: i32) -> i32 {
     unsafe { ((*message_core()).check_timestamps)(focus) }
 }
 
@@ -311,7 +311,6 @@ pub static reovim_insert_arrow_host: arrow::ArrowHost = arrow::ArrowHost {
     no_abbreviation: ptr::null(), // &no_abbr, read through option().cmdline_no_abbreviation
     mappings: (&raw const reovim_mapping_host).cast(),
     line_count_offset: 8, // offsetof(buf_T,b_ml.ml_line_count)
-    line_width: reovim_insert_line_width,
     lifecycle: &raw const reovim_insert_lifecycle_host,
 };
 #[unsafe(no_mangle)]
@@ -459,8 +458,6 @@ pub static reovim_insert_escape_host: escape::EscapeHost = escape::EscapeHost {
     recording: ptr::null(), // &reg_recording, read through input_buffer().recording_register
     show_mode: (&raw const p_smd).cast(),
     command_height: ptr::null(), // &p_ch, read through window().command_height
-    mark_insert: reovim_insert_exit_mark,
-    inline_text: reovim_insert_inline_text,
 };
 #[unsafe(no_mangle)]
 pub static reovim_insert_redraw_host: redraw::RedrawHost = redraw::RedrawHost {
@@ -510,7 +507,6 @@ pub static reovim_insert_machine_host: machine::MachineHost = machine::MachineHo
     need_timestamps: (&raw const need_check_timestamps).cast(),
     message_scroll: (&raw mut msg_scroll).cast(),
     fold_insert: 256, // kOptFdoFlagInsert
-    timestamps: reovim_insert_timestamps,
     dispatch: &raw const reovim_insert_dispatch_host,
 };
 #[unsafe(no_mangle)]

@@ -46,7 +46,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             }
             Some(b'r') => nv_vreplace(h, raw),
             Some(b'&') => {
-                (h.execute_ex)(c"%s//~/&".as_ptr().cast());
+                crate::value::normal_mode::retired::do_cmdline_cmd(c"%s//~/&".as_ptr().cast());
             }
             Some(b'v') => nv_gv_cmd(h, raw),
             Some(b'V') => *h.visual_reselect = 0,
@@ -91,11 +91,13 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                 (*oa).inclusive = false;
                 let length = plines::reovim_linetabsize(*h.current_win, (*cursor(h)).line, v.text);
                 let count = (*cap).count;
-                (h.coladvance)(if (1..=100).contains(&count) {
-                    length.wrapping_mul(count) / 100
-                } else {
-                    length / 2
-                });
+                crate::value::normal_mode::retired::callbacks::col_advance(
+                    if (1..=100).contains(&count) {
+                        length.wrapping_mul(count) / 100
+                    } else {
+                        length / 2
+                    },
+                );
                 set_curswant_later(h, true);
             }
             Some(b'_') => nv_g_underscore_cmd(h, raw),
@@ -117,7 +119,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             Some(7) => crate::value::operators::reovim_cursor_pos_info(ptr::null_mut(), h.ops),
             Some(b'i') => nv_gi_cmd(h, raw),
             Some(b'I') => {
-                (h.beginline)(0);
+                crate::value::normal_mode::retired::beginline(0);
                 if !checkclearopq(h, oa.cast()) {
                     invoke_edit(h, raw, 0, i32::from(b'g'), 0);
                 }
@@ -134,7 +136,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                 false,
                 m.sleep_host,
             ),
-            Some(b'a') => (h.ascii_info)(),
+            Some(b'a') => crate::value::normal_mode::retired::callbacks::ascii_info(),
             Some(b'8') => {
                 if (*cap).count == 8 {
                     crate::value::mbyte::reovim_utf_find_illegal(m.mbyte);
@@ -157,11 +159,11 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             Some(b'p' | b'P') => nv_put(h, raw),
             Some(b'o') => {
                 (*oa).inclusive = false;
-                (h.go_byte)((*cap).count);
+                crate::value::normal_mode::retired::goto_byte((*cap).count);
             }
             Some(b'Q') => {
                 if !state::check_text_locked(h, oa.cast()) && !checkclearopq(h, oa.cast()) {
-                    (h.exmode_enter)();
+                    crate::value::normal_mode::retired::do_exmode();
                 }
             }
             Some(b',' | b';') => {
@@ -172,7 +174,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             }
             Some(b't' | b'T') => {
                 if !checkclearop(h, oa.cast()) {
-                    (h.goto_tabpage)(if k == Some(b't') {
+                    crate::value::normal_mode::retired::goto_tabpage(if k == Some(b't') {
                         (*cap).count
                     } else {
                         -(*cap).count_one
@@ -188,11 +190,13 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             }
             Some(b'+' | b'-') => {
                 if !checkclearopq(h, oa.cast()) {
-                    (h.undo_timeline)(if k == Some(b'-') {
-                        -(*cap).count_one
-                    } else {
-                        (*cap).count_one
-                    });
+                    crate::value::normal_mode::retired::callbacks::undo_timeline(
+                        if k == Some(b'-') {
+                            -(*cap).count_one
+                        } else {
+                            (*cap).count_one
+                        },
+                    );
                 }
             }
             _ if key == *h.keys.add(K_IGNORE) => {}
@@ -251,9 +255,9 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         ) && (*cap).count != 0
             && (*cap).count != (*cursor(h)).line
         {
-            (h.setpcmark)();
+            crate::value::normal_mode::retired::setpcmark();
             (*cursor(h)).line = (*cap).count.min(line_count(h));
-            (h.check_cursor_col)();
+            crate::value::normal_mode::retired::callbacks::check_col();
         }
         let win = || *h.current_win;
         let pos = || *cursor(h);
@@ -284,7 +288,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     }
                 }
                 if !matches!(dispatch, Some(b't' | b'z' | b'b')) {
-                    (h.beginline)(BL_WHITE | BL_FIX);
+                    crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
                 }
                 match dispatch {
                     Some(b'.' | b'z') => {
@@ -314,7 +318,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     } else {
                         left.wrapping_add(dist)
                     };
-                    (h.set_leftcol)(next);
+                    crate::value::normal_mode::retired::set_leftcol(next);
                 }
             }
             Some(b's' | b'e') => {
@@ -352,7 +356,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             Some(b'P' | b'p') => nv_put(h, cap.cast()),
             Some(b'y') => nv_operator(h, cap.cast()),
             Some(b'F' | b'f') => {
-                if (h.fold_allowed)(true) != 0 {
+                if crate::value::normal_mode::retired::foldManualAllowed(true) != 0 {
                     (*cap).next = i32::from(b'f');
                     nv_operator(h, cap.cast());
                     *enabled() = 1;
@@ -365,11 +369,11 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                 }
             }
             Some(b'd' | b'D') => {
-                if (h.fold_allowed)(false) != 0 {
+                if crate::value::normal_mode::retired::foldManualAllowed(false) != 0 {
                     if *h.visual_active {
                         nv_operator(h, cap.cast());
                     } else {
-                        (h.fold_delete)(
+                        crate::value::normal_mode::retired::deleteFold(
                             win(),
                             pos().line,
                             pos().line,
@@ -384,9 +388,15 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     fold::reovim_fold_clear(win(), tree);
                     viewport::reovim_changed_window_setting(win(), v);
                 } else if fold::reovim_fold_method_marker(win(), tree) {
-                    (h.fold_delete)(win(), 1, line_count(h), 1, false);
+                    crate::value::normal_mode::retired::deleteFold(
+                        win(),
+                        1,
+                        line_count(h),
+                        1,
+                        false,
+                    );
                 } else {
-                    (h.fold_erase_error)();
+                    crate::value::normal_mode::retired::callbacks::fold_erase_error();
                 }
             }
             Some(b'n') => *enabled() = 0,
@@ -443,7 +453,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                 }
             }
             Some(b'j' | b'k') => {
-                if (h.fold_move)(
+                if crate::value::normal_mode::retired::foldMoveTo(
                     true,
                     if key == Some(b'j') { FORWARD } else { BACKWARD },
                     count,
@@ -459,7 +469,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             }
             Some(b'=') => {
                 if !checkclearop(h, oa.cast()) {
-                    (h.spell_suggest)((*cap).count);
+                    crate::value::normal_mode::retired::spell_suggest((*cap).count);
                 }
             }
             _ => clearopbeep(h, oa.cast()),

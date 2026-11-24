@@ -56,8 +56,6 @@ pub struct RegisterHost {
     pub recording_events: [i32; 3],
     pub current_buffer: *const *mut c_void,
     pub filename_offset: usize,
-    pub search_pattern: unsafe extern "C" fn() -> *mut u8,
-    pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
     pub put_host: *const put::PutHost,
     pub operator_register_offset: usize,
     pub controller: *const controller::ControllerHost,
@@ -864,11 +862,11 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         35=>*output=h.alternate_filename(error),
         61=>{*output=reovim_get_expr_line(h);*allocated=true;}
         58=>{if (*h.last_command).is_null() && error {h.execution_error(1);}*output= *h.last_command;}
-        47=>{if (h.search_pattern)().is_null() && error {h.execution_error(3);}*output=(h.search_pattern)();}
+        47=>{if retired::last_search_pat().is_null() && error {h.execution_error(3);}*output=retired::last_search_pat();}
         46=>{*output=super::edit::reovim_get_last_insert_save((*(*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).lifecycle).arrow).edit);*allocated=true;if (*output).is_null() && error {h.execution_error(2);}}
         6|16=>{
             if !error {return false;}
-            *output=(h.cursor_filename)(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
+            *output=retired::file_name_at_cursor(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
         }
         23|1=>{
             if !error {return false;}

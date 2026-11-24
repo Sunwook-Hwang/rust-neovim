@@ -57,8 +57,8 @@ unsafe extern "C" {
     static e_noprevre: u8;
     static e_resulting_text_too_long: u8;
 
-    fn last_search_pat() -> *mut u8;
-    fn file_name_at_cursor(options: i32, count: i32, file_lnum: *mut i32) -> *mut u8;
+    pub(super) fn last_search_pat() -> *mut u8;
+    pub(super) fn file_name_at_cursor(options: i32, count: i32, file_lnum: *mut i32) -> *mut u8;
 }
 
 /// `NUM_REGISTERS`
@@ -124,7 +124,7 @@ static mut reovim_register_expression_depth: i32 = 0;
 static mut reovim_yank_recursive: bool = false;
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
-unsafe extern "C" fn reovim_register_plural(
+pub(super) unsafe extern "C" fn reovim_register_plural(
     one: *const u8,
     many: *const u8,
     count: usize,
@@ -168,8 +168,6 @@ pub static reovim_register_host: RegisterHost = RegisterHost {
     recording_events: RECORDING_EVENTS,
     current_buffer: &raw const curbuf,
     filename_offset: BUF_FNAME,
-    search_pattern: last_search_pat,
-    cursor_filename: file_name_at_cursor,
     put_host: &raw const reovim_register_put_host,
     operator_register_offset: OPARG_REGNAME,
     controller: &raw const reovim_register_controller_host,
@@ -212,7 +210,6 @@ pub static reovim_register_controller_host: ControllerHost = ControllerHost {
         concat!("%", prid64!(), " line yanked%s\0").as_ptr(),
         concat!("%", prid64!(), " lines yanked%s\0").as_ptr(),
     ],
-    plural: reovim_register_plural,
 };
 
 #[unsafe(no_mangle)]

@@ -33,7 +33,6 @@ pub struct ControllerHost {
     pub redirect_register: *const i32,
     pub highlight: i32,
     pub yank_formats: [*const u8; 4],
-    pub plural: unsafe extern "C" fn(*const u8, *const u8, usize) -> *const u8,
 }
 impl ControllerHost {
     #[inline]
@@ -123,7 +122,7 @@ impl ControllerHost {
                 );
             }
             let offset = if motion == 2 { 0 } else { 2 };
-            let fmt = (self.plural)(
+            let fmt = super::retired::reovim_register_plural(
                 self.yank_formats[offset],
                 self.yank_formats[offset + 1],
                 lines,
@@ -615,14 +614,14 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, host: *const Control
                 super::reovim_dis_msg(name, false, r);
             }
         }
-        let search = (r.search_pattern)();
+        let search = super::retired::last_search_pat();
         if !search.is_null()
             && (argument.is_null() || contains(argument, b'/'))
             && !*input.interrupted
             && !h.filter(search)
         {
             h.put_string(c"\n  c  \"/   ".as_ptr().cast());
-            super::reovim_dis_msg((r.search_pattern)(), false, r);
+            super::reovim_dis_msg(super::retired::last_search_pat(), false, r);
         }
         let expression = *r.expression;
         if !expression.is_null()

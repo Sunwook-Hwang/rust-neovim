@@ -32,12 +32,12 @@ const _: () = {
     assert!(offset_of!(NormalState, mapped_len) == 200 && offset_of!(NormalState, old_pos) == 220);
 };
 
-unsafe fn normal_state_init(h: &NormalHost, s: *mut NormalState) {
+unsafe fn normal_state_init(_h: &NormalHost, s: *mut NormalState) {
     unsafe {
         ptr::write_bytes(s, 0, 1);
         (&raw mut (*s).state).write(VimState {
-            check: Some(h.normal_check),
-            execute: h.normal_execute,
+            check: Some(crate::value::normal_mode::retired::normal_check),
+            execute: crate::value::normal_mode::retired::normal_execute,
         });
     }
 }
@@ -68,7 +68,7 @@ unsafe fn normal_prepare(h: &NormalHost, s: *mut NormalState) {
         if h.finish_op.replace(finishing) != finishing {
             crate::ui::reovim_ui_cursor_shape((*h.messages).ui);
         }
-        (h.may_trigger_modechanged)();
+        crate::value::normal_mode::retired::may_trigger_modechanged();
         (*s).set_prevcount = !*h.finish_op && (*s).oa.register == 0;
         if (*s).set_prevcount {
             (*ca).operator_count = 0;
@@ -179,7 +179,7 @@ unsafe fn normal_handle_special_visual_command(h: &NormalHost, s: *mut NormalSta
             && *h.mod_mask & MOD_MASK_SHIFT == 0
         {
             end_visual_mode(h);
-            (h.redraw_inverted)();
+            crate::value::normal_mode::retired::callbacks::redraw_inverted();
         }
         if *h.start_selection_keys {
             let flags = (*h.commands.add((*s).idx as usize)).flags;
@@ -363,13 +363,13 @@ unsafe fn normal_need_redraw_mode_message(h: &NormalHost, s: *mut NormalState) -
             && (*h.clear_cmdline || *m.redraw_command)
             && (*m.did_out || (*m.did_any && *m.scroll != 0))
             && !*m.nowait
-            && (h.key_typed)();
+            && crate::value::normal_mode::retired::callbacks::key_typed();
         (mode_overwrites_message
             || (restart && !*h.visual_active && *m.scroll != 0 && *m.error_displayed))
             && (*s).oa.register == 0
             && (*s).ca.result & CA_COMMAND_BUSY == 0
-            && (h.stuff_empty)()
-            && (h.typebuf_typed)()
+            && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
+            && crate::value::normal_mode::retired::callbacks::typed()
             && *m.error_silent == 0
             && !*m.assert_fails
             && !*m.did_wait
@@ -478,15 +478,15 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
         if *m.skip_redraw || *h.exmode {
             *m.skip_redraw = false;
             crate::screen::reovim_setcursor(m.screen);
-        } else if *m.do_redraw || (h.stuff_empty)() {
-            (h.terminal_refresh)();
+        } else if *m.do_redraw || crate::value::normal_mode::retired::callbacks::stuff_is_empty() {
+            crate::value::normal_mode::retired::terminal_check_refresh();
             update_normal_cursor(h);
             crate::value::normal_events::reovim_normal_check_change_events(h.change_events);
             normal_check_safe_state(h, s);
             if load::<i32>(*w.current_tab, h.tab_diff_update) != 0
                 || load::<i32>(*w.current_tab, w.tab_diff_invalid) != 0
             {
-                (h.update_diffs)();
+                crate::value::normal_mode::retired::callbacks::update_diffs();
                 *field::<i32>(*w.current_tab, h.tab_diff_update) = 0;
             }
             if *w.diff_scrollbind {
@@ -496,7 +496,7 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             normal_check_folds(h, s);
             normal_redraw(h, s);
             *m.do_redraw = false;
-            (h.finish_startup_timing)();
+            crate::value::normal_mode::retired::callbacks::finish_startup_timing();
             crate::value::window::reovim_may_make_initial_scroll_size_snapshot(w);
         }
         *h.may_garbage_collect = !(*s).cmdwin && !(*s).noexmode;
@@ -505,7 +505,7 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             if (*s).noexmode {
                 return 0;
             }
-            (h.exmode_enter)();
+            crate::value::normal_mode::retired::do_exmode();
             return -1;
         }
         if (*s).cmdwin && *h.cmdwin_result != 0 {

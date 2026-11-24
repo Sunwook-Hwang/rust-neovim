@@ -40,7 +40,9 @@ unsafe fn display_showcmd(h: &NormalHost) {
                     crate::screen::reovim_setcursor(screen);
                 }
             }
-            _ if external(h) => (h.showcmd_message)(h.showcmd),
+            _ if external(h) => {
+                crate::value::normal_mode::retired::callbacks::showcmd_message(h.showcmd)
+            }
             _ if *m.command_height != 0 => {
                 crate::message::reovim_msg_grid_validate(m);
                 grid::reovim_grid_grid_line_start(m.view, *m.rows - 1, m.grids);
@@ -105,7 +107,12 @@ unsafe fn selection_size(h: &NormalHost) {
             let saved = h.showbreak.replace(h.empty_option);
             let local = field::<*mut u8>(*h.current_win, h.win_showbreak).replace(h.empty_option);
             let (mut left, mut right) = (0, 0);
-            (h.getvcols)(cursor(h), h.visual, &mut left, &mut right);
+            crate::value::normal_mode::retired::callbacks::vcols(
+                cursor(h),
+                h.visual,
+                &mut left,
+                &mut right,
+            );
             *h.showbreak = saved;
             *field::<*mut u8>(*h.current_win, h.win_showbreak) = local;
             snprintf(
@@ -123,12 +130,12 @@ unsafe fn selection_size(h: &NormalHost) {
             } else {
                 (cursor(h), h.visual)
             };
-            let mut p = (h.pos_ptr)(first);
-            let end = (h.pos_ptr)(last);
+            let mut p = crate::value::normal_mode::retired::ml_get_pos(first);
+            let end = crate::value::normal_mode::retired::ml_get_pos(last);
             let (mut chars, mut bytes) = (0i32, 0i32);
             while p < end || (p == end && **h.selection != b'e') {
                 chars += 1;
-                let len = (h.utfc_ptr2len)(p.cast());
+                let len = crate::value::normal_mode::retired::callbacks::char_len(p.cast());
                 if len == 0 {
                     bytes += 1;
                     break;
@@ -187,7 +194,7 @@ pub(super) unsafe fn add_to_showcmd(h: &NormalHost, c: i32) -> bool {
         let mut encoded = [0u8; 7];
         let text = if c <= 0x7f || !crate::unicode::reovim_isprint(c, (*(*h.messages).text).chartab)
         {
-            let translated = (h.transchar)(c);
+            let translated = crate::value::normal_mode::retired::transchar(c);
             if *translated == b' ' {
                 ptr::copy_nonoverlapping(c"<20>".as_ptr().cast(), translated, 5);
             }

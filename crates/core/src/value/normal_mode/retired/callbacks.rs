@@ -145,32 +145,35 @@ unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn simplify(key: i32, modifiers: *mut i32) -> i32 {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn simplify(
+    key: i32,
+    modifiers: *mut i32,
+) -> i32 {
     unsafe { simplify_key(key, modifiers) }
 }
-pub(super) unsafe extern "C-unwind" fn help() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn help() {
     unsafe { ex_help(ptr::null_mut()) }
 }
-pub(super) unsafe extern "C-unwind" fn prompt_not_editable() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn prompt_not_editable() -> bool {
     unsafe { bt_prompt(curbuf) && !prompt_curpos_editable() }
 }
-pub(super) unsafe extern "C-unwind" fn page_scroll(dir: i32, count: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn page_scroll(dir: i32, count: i32) {
     unsafe {
         pagescroll(dir, count, false);
     }
 }
-pub(super) unsafe extern "C-unwind" fn exec_recorded() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_recorded() -> bool {
     unsafe { do_execreg(reg_recorded, 0, 0, 0) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn show_mode() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_mode() {
     unsafe {
         showmode();
     }
 }
-pub(super) unsafe extern "C-unwind" fn file_info(fullname: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn file_info(fullname: i32) {
     unsafe { fileinfo(fullname, 0, true) }
 }
-pub(super) unsafe extern "C-unwind" fn clear_syntax_and_redraw() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_syntax_and_redraw() {
     unsafe {
         syn_stack_free_all(*at::<*mut c_void>(curwin, W_S));
         // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
@@ -182,57 +185,67 @@ pub(super) unsafe extern "C-unwind" fn clear_syntax_and_redraw() {
         redraw_later(curwin, UPD_CLEAR);
     }
 }
-pub(super) unsafe extern "C-unwind" fn edit_alternate(n: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn edit_alternate(n: i32) {
     unsafe {
         buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
     }
 }
-pub(super) unsafe extern "C-unwind" fn tag_pop(count: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tag_pop(count: i32) {
     unsafe { do_tag(c"".as_ptr(), DT_POP, count, 0, true) }
 }
 pub(super) unsafe extern "C-unwind" fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
     unsafe { cursor_up(n, upd_topline) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn beginline_white_fix() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn beginline_white_fix() {
     unsafe { beginline(BL_WHITE_FIX) }
 }
-pub(super) unsafe extern "C-unwind" fn set_mark(c: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn set_mark(c: i32) -> bool {
     unsafe { setmark(c) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn find_par(pincl: *mut bool, dir: i32, count: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_par(
+    pincl: *mut bool,
+    dir: i32,
+    count: i32,
+) -> bool {
     unsafe { findpar(pincl, dir, count, 0, false) }
 }
-pub(super) unsafe extern "C-unwind" fn fdo_block_typed() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_block_typed() -> bool {
     unsafe { (fdo_flags & FDO_FLAG_BLOCK) != 0 && KeyTyped }
 }
-pub(super) unsafe extern "C-unwind" fn mark_move(fm: *mut c_void, flags: i32) -> i32 {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn mark_move(
+    fm: *mut c_void,
+    flags: i32,
+) -> i32 {
     unsafe { mark_move_to(fm, flags) }
 }
-pub(super) unsafe extern "C-unwind" fn fdo_has(flag: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_has(flag: i32) -> bool {
     unsafe { (fdo_flags & flag as u32) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn key_typed() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn key_typed() -> bool {
     unsafe { KeyTyped }
 }
-pub(super) unsafe extern "C-unwind" fn buf_quickfix() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_quickfix() -> bool {
     unsafe { bt_quickfix(curbuf) }
 }
-pub(super) unsafe extern "C-unwind" fn view_result() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn view_result() {
     unsafe { qf_view_result(false) }
 }
-pub(super) unsafe extern "C-unwind" fn buf_prompt() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_prompt() -> bool {
     unsafe { bt_prompt(curbuf) }
 }
-pub(super) unsafe extern "C-unwind" fn curpos_editable() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn curpos_editable() -> bool {
     unsafe { prompt_curpos_editable() }
 }
 pub(super) unsafe extern "C-unwind" fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
     unsafe { cursor_down(n, upd_topline) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_cmdline(
+    firstc: i32,
+    count: i32,
+) -> *mut c_char {
     unsafe { getcmdline(firstc, count, 0, true) }
 }
-pub(super) unsafe extern "C-unwind" fn search(
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search(
     oap: *mut c_void,
     dir: i32,
     pat: *mut c_char,
@@ -260,54 +273,64 @@ pub(super) unsafe extern "C-unwind" fn search(
         i
     }
 }
-pub(super) unsafe extern "C-unwind" fn redraw_for_hlsearch() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_for_hlsearch() {
     unsafe {
         if p_hls != 0 && !no_hlsearch && win_hl_attr(curwin, HLF_LC) != win_hl_attr(curwin, HLF_L) {
             redraw_later(curwin, UPD_SOME_VALID);
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn check_cursor_cb() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_cursor_cb() {
     unsafe { check_cursor(curwin) }
 }
-pub(super) unsafe extern "C-unwind" fn search_char(cap: *mut c_void, t_cmd: bool) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search_char(
+    cap: *mut c_void,
+    t_cmd: bool,
+) -> bool {
     unsafe { searchc(cap, t_cmd) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn find_match(oap: *mut c_void) -> *mut Pos {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_match(
+    oap: *mut c_void,
+) -> *mut Pos {
     unsafe { findmatch(oap, 0) }
 }
-pub(super) unsafe extern "C-unwind" fn find_sent(dir: i32, count: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_sent(
+    dir: i32,
+    count: i32,
+) -> bool {
     unsafe { findsent(dir, count) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn modifiable() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn modifiable() -> bool {
     unsafe { *at::<i32>(curbuf, B_P_MA) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn emsg_modifiable() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_modifiable() {
     unsafe {
         emsg(&raw const e_modifiable);
     }
 }
-pub(super) unsafe extern "C-unwind" fn coladvance_viscol() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_viscol() {
     unsafe {
         coladvance(curwin, getviscol());
     }
 }
-pub(super) unsafe extern "C-unwind" fn literal() -> i32 {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn literal() -> i32 {
     unsafe { get_literal(false) }
 }
-pub(super) unsafe extern "C-unwind" fn jop_view() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jop_view() -> bool {
     unsafe { (jop_flags & OPT_JOP_FLAG_VIEW) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn get_mark(name: i32) -> *mut c_void {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_mark(name: i32) -> *mut c_void {
     unsafe { mark_get(curbuf, curwin, ptr::null_mut(), K_MARK_ALL, name) }
 }
-pub(super) unsafe extern "C-unwind" fn changelist(count: i32) -> *mut c_void {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist(
+    count: i32,
+) -> *mut c_void {
     unsafe { get_changelist(curbuf, curwin, count) }
 }
-pub(super) unsafe extern "C-unwind" fn jumplist(count: i32) -> *mut c_void {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jumplist(count: i32) -> *mut c_void {
     unsafe { get_jumplist(curwin, count) }
 }
-pub(super) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
     unsafe {
         if *at::<i32>(curbuf, B_CHANGELISTLEN) == 0 {
             emsg(text(E_CHANGELIST_IS_EMPTY));
@@ -318,15 +341,18 @@ pub(super) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn suspend() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn suspend() {
     unsafe {
         do_cmdline_cmd(c"st".as_ptr().cast());
     }
 }
-pub(super) unsafe extern "C-unwind" fn redo(count: i32, old_redo: bool) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redo(
+    count: i32,
+    old_redo: bool,
+) -> bool {
     unsafe { start_redo(count, old_redo) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn read_select_register() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_register() {
     unsafe {
         no_mapping += 1;
         let mut reg = plain_vgetc();
@@ -355,52 +381,61 @@ pub(super) unsafe extern "C-unwind" fn read_select_register() {
         VIsual_select_reg = if valid_yank_reg(reg, true) { reg } else { 0 };
     }
 }
-pub(super) unsafe extern "C-unwind" fn tildeop() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tildeop() -> bool {
     unsafe { p_to != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn is_change(op: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn is_change(op: i32) -> bool {
     unsafe { op_is_change(op) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn set_op_string(s: *const c_char, len: isize) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn set_op_string(
+    s: *const c_char,
+    len: isize,
+) {
     unsafe { set_vim_var_string(VV_OP, s, len) }
 }
-pub(super) unsafe extern "C-unwind" fn col_advance(col: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn col_advance(col: i32) {
     unsafe {
         coladvance(curwin, col);
     }
 }
-pub(super) unsafe extern "C-unwind" fn back_word(count: i32, bigword: bool) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn back_word(
+    count: i32,
+    bigword: bool,
+) -> bool {
     unsafe { bck_word(count, bigword, false) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn ve_onemore() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_onemore() -> bool {
     unsafe { ((reovim_cursor_host.ve_flags)(curwin) & VE_FLAG_ONEMORE) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn one_left() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_left() -> bool {
     unsafe { oneleft() != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn one_right() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_right() -> bool {
     unsafe { oneright() != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn whichwrap_has(c: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn whichwrap_has(c: i32) -> bool {
     unsafe { !vim_strchr(p_ww, c).is_null() }
 }
-pub(super) unsafe extern "C-unwind" fn line_empty(lnum: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn line_empty(lnum: i32) -> bool {
     unsafe { *ml_get(lnum) == 0 }
 }
-pub(super) unsafe extern "C-unwind" fn char_len(p: *const c_char) -> i32 {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_len(p: *const c_char) -> i32 {
     unsafe { utfc_ptr2len(p) }
 }
-pub(super) unsafe extern "C-unwind" fn halfpage(dir: i32, count: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn halfpage(dir: i32, count: i32) {
     unsafe {
         pagescroll(dir, count, true);
     }
 }
-pub(super) unsafe extern "C-unwind" fn join(count: usize, insert_space: bool) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn join(
+    count: usize,
+    insert_space: bool,
+) {
     unsafe {
         do_join(count, insert_space, true, true, true);
     }
 }
-pub(super) unsafe extern "C-unwind" fn prompt_before_start() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn prompt_before_start() -> bool {
     unsafe {
         let h = host();
         bt_prompt(curbuf)
@@ -408,30 +443,30 @@ pub(super) unsafe extern "C-unwind" fn prompt_before_start() -> bool {
                 < (*at::<Pos>(curbuf, h.buf_prompt_start)).line
     }
 }
-pub(super) unsafe extern "C-unwind" fn exec_register(regname: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_register(regname: i32) -> bool {
     unsafe { do_execreg(regname, 0, 0, 0) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn emsg_cmdwin_open() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_cmdwin_open() {
     unsafe {
         emsg(text(E_CMDLINE_WINDOW_ALREADY_OPEN));
     }
 }
-pub(super) unsafe extern "C-unwind" fn record(c: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn record(c: i32) -> bool {
     unsafe { do_record(c) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn handle_k_event() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn handle_k_event() {
     unsafe {
         state_handle_k_event();
         finish_op = false;
     }
 }
-pub(super) unsafe extern "C-unwind" fn ve_all() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_all() -> bool {
     unsafe { (reovim_cursor_host.ve_flags)(curwin) == VE_FLAG_ALL }
 }
-pub(super) unsafe extern "C-unwind" fn save_changedtick_i() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_changedtick_i() {
     unsafe { *at::<i64>(curbuf, B_LAST_CHANGEDTICK_I) = *at::<i64>(curbuf, B_CHANGEDTICK) }
 }
-pub(super) unsafe extern "C-unwind" fn move_to_fold_edge(first: bool) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn move_to_fold_edge(first: bool) {
     unsafe {
         let lnum = &raw mut (*at::<Pos>(curwin, host().win_cursor)).line;
         if first {
@@ -441,10 +476,10 @@ pub(super) unsafe extern "C-unwind" fn move_to_fold_edge(first: bool) {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn save(top: i32, bot: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save(top: i32, bot: i32) -> bool {
     unsafe { u_save(top, bot) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn open(dir: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn open(dir: i32) -> bool {
     unsafe {
         let flags = if has_format_option(FO_OPEN_COMS) {
             OPENLINE_DO_COM
@@ -454,7 +489,7 @@ pub(super) unsafe extern "C-unwind" fn open(dir: i32) -> bool {
         open_line(dir, flags, 0, ptr::null_mut())
     }
 }
-pub(super) unsafe extern "C-unwind" fn invalidate_cursorline_row() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn invalidate_cursorline_row() {
     unsafe {
         if win_cursorline_standout(curwin) {
             // force redraw of cursorline
@@ -462,19 +497,27 @@ pub(super) unsafe extern "C-unwind" fn invalidate_cursorline_row() {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn check_lnum() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_lnum() {
     unsafe { check_cursor_lnum(curwin) }
 }
-pub(super) unsafe extern "C-unwind" fn cpo_changew() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn cpo_changew() -> bool {
     unsafe { !vim_strchr(p_cpo, CPO_CHANGEW).is_null() }
 }
-pub(super) unsafe extern "C-unwind" fn word_end(count: i32, bigword: bool, stop: bool) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn word_end(
+    count: i32,
+    bigword: bool,
+    stop: bool,
+) -> bool {
     unsafe { end_word(count, bigword, stop, false) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn word_forward(count: i32, bigword: bool, eol: bool) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn word_forward(
+    count: i32,
+    bigword: bool,
+    eol: bool,
+) -> bool {
     unsafe { fwd_word(count, bigword, eol) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn vcols(
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn vcols(
     pos1: *mut Pos,
     pos2: *mut Pos,
     left: *mut i32,
@@ -482,19 +525,23 @@ pub(super) unsafe extern "C-unwind" fn vcols(
 ) {
     unsafe { getvcols(curwin, pos1, pos2, left, right) }
 }
-pub(super) unsafe extern "C-unwind" fn save_cursor() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_cursor() -> bool {
     unsafe { u_save_cursor() != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn save_sub(lnum: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_sub(lnum: i32) -> bool {
     unsafe { u_savesub(lnum) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn clear_line() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_line() {
     unsafe { u_clearline(curbuf) }
 }
-pub(super) unsafe extern "C-unwind" fn lines_changed(lnum: i32, col: i32, lnume: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn lines_changed(
+    lnum: i32,
+    col: i32,
+    lnume: i32,
+) {
     unsafe { changed_lines(curbuf, lnum, col, lnume, 0, true) }
 }
-pub(super) unsafe extern "C-unwind" fn exit_hint() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
     unsafe {
         if anyBufIsChanged() {
             msg(
@@ -506,30 +553,30 @@ pub(super) unsafe extern "C-unwind" fn exit_hint() {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
     unsafe { ex_normal_busy != 0 && typebuf_was_empty }
 }
-pub(super) unsafe extern "C-unwind" fn check_col() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_col() {
     unsafe { check_cursor_col(curwin) }
 }
-pub(super) unsafe extern "C-unwind" fn beep_esc() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn beep_esc() {
     unsafe { vim_beep(BO_FLAG_ESC) }
 }
-pub(super) unsafe extern "C-unwind" fn can_insert() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn can_insert() -> bool {
     unsafe {
         *at::<i32>(curbuf, B_P_MA) != 0 || !(*at::<*mut c_void>(curbuf, B_TERMINAL)).is_null()
     }
 }
-pub(super) unsafe extern "C-unwind" fn ve_block() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_block() -> bool {
     unsafe { ((reovim_cursor_host.ve_flags)(curwin) & VE_FLAG_BLOCK) != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn coladvance_virtcol() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_virtcol() {
     unsafe {
         validate_virtcol(curwin);
         coladvance(curwin, *at::<i32>(curwin, W_VIRTCOL));
     }
 }
-pub(super) unsafe extern "C-unwind" fn visual_start_redraw() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redraw() {
     unsafe {
         if p_smd != 0 && msg_silent == 0 {
             redraw_cmdline = true; // show visual mode later
@@ -544,10 +591,10 @@ pub(super) unsafe extern "C-unwind" fn visual_start_redraw() {
         redraw_curbuf_later(UPD_VALID);
     }
 }
-pub(super) unsafe extern "C-unwind" fn topline() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn topline() {
     unsafe { update_topline(curwin) }
 }
-pub(super) unsafe extern "C-unwind" fn end_visual_save() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() {
     unsafe {
         let h = host();
         setmouse();
@@ -561,41 +608,43 @@ pub(super) unsafe extern "C-unwind" fn end_visual_save() {
         *at::<i32>(curbuf, h.buf_visual_mode_eval) = VIsual_mode;
     }
 }
-pub(super) unsafe extern "C-unwind" fn start_visual(c: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn start_visual(c: i32) {
     unsafe { super::n_start_visual_mode(c) }
 }
-pub(super) unsafe extern "C-unwind" fn stuff_is_empty() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn stuff_is_empty() -> bool {
     unsafe { stuff_empty() }
 }
-pub(super) unsafe extern "C-unwind" fn typed() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn typed() -> bool {
     unsafe { typebuf_typed() != 0 }
 }
-pub(super) unsafe extern "C-unwind" fn selectmode_has(c: i32) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn selectmode_has(c: i32) -> bool {
     unsafe { !vim_strchr(p_slm, c).is_null() }
 }
-pub(super) unsafe extern "C-unwind" fn adjust_pos(pos: *mut Pos) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn adjust_pos(pos: *mut Pos) {
     unsafe { (reovim_cursor_host.adjust)(curbuf, pos) }
 }
-pub(super) unsafe extern "C-unwind" fn virtual_is_active() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn virtual_is_active() -> bool {
     unsafe { (reovim_cursor_host.virtual_active)(curwin) }
 }
-pub(super) unsafe extern "C-unwind" fn char_cells_minus_one(pos: *mut Pos) -> i32 {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_cells_minus_one(
+    pos: *mut Pos,
+) -> i32 {
     unsafe {
         let (mut cs, mut ce) = (0, 0);
         getvcol(curwin, pos, &raw mut cs, ptr::null_mut(), &raw mut ce);
         ce - cs
     }
 }
-pub(super) unsafe extern "C-unwind" fn line_len(lnum: i32) -> i32 {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn line_len(lnum: i32) -> i32 {
     unsafe { ml_get_len(lnum) }
 }
-pub(super) unsafe extern "C-unwind" fn redo_number(n: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redo_number(n: i32) {
     unsafe { AppendNumberToRedobuff(n) }
 }
-pub(super) unsafe extern "C-unwind" fn redraw_inverted() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_inverted() {
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
-pub(super) unsafe extern "C-unwind" fn showcmd_message(command: *const u8) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn showcmd_message(command: *const u8) {
     unsafe {
         let zero = ApiObject {
             kind: OBJECT_INTEGER,
@@ -634,7 +683,7 @@ pub(super) unsafe extern "C-unwind" fn showcmd_message(command: *const u8) {
         ui_call_msg_showcmd(content_array);
     }
 }
-pub(super) unsafe extern "C-unwind" fn ident_missing(string: bool) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ident_missing(string: bool) {
     unsafe {
         if string {
             emsg(c"E348: No string under cursor".as_ptr());
@@ -643,20 +692,25 @@ pub(super) unsafe extern "C-unwind" fn ident_missing(string: bool) {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn ex_input(key: bool, keep: bool) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_input(
+    key: bool,
+    keep: bool,
+) -> bool {
     unsafe {
         let getline: LineGetter = if key { getcmdkeycmd } else { getexline };
         let flags = if keep { DOCMD_KEEPLINE } else { 0 };
         do_cmdline(ptr::null_mut(), getline, ptr::null_mut(), flags) != 0
     }
 }
-pub(super) unsafe extern "C-unwind" fn comment_leader(line: *mut u8) -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
+    line: *mut u8,
+) -> bool {
     unsafe { get_leader_len(line.cast(), ptr::null_mut(), false, true) > 0 }
 }
-pub(super) unsafe extern "C-unwind" fn show_search_count() -> bool {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
     unsafe { messaging() && msg_silent == 0 && !shortmess(SHM_SEARCHCOUNT) }
 }
-pub(super) unsafe extern "C-unwind" fn keyword_terminal_map() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn keyword_terminal_map() {
     unsafe {
         add_map(
             c"<esc>".as_ptr(),
@@ -666,10 +720,10 @@ pub(super) unsafe extern "C-unwind" fn keyword_terminal_map() {
         )
     }
 }
-pub(super) unsafe extern "C-unwind" fn update_diffs() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn update_diffs() {
     unsafe { ex_diffupdate(ptr::null_mut()) }
 }
-pub(super) unsafe extern "C-unwind" fn finish_startup_timing() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn finish_startup_timing() {
     unsafe {
         if !time_fd.is_null() {
             // TIME_MSG("first screen update"); its own NULL check is already satisfied.
@@ -678,13 +732,13 @@ pub(super) unsafe extern "C-unwind" fn finish_startup_timing() {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn ascii_info() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ascii_info() {
     unsafe { do_ascii(ptr::null_mut()) }
 }
-pub(super) unsafe extern "C-unwind" fn undo_timeline(step: i32) {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn undo_timeline(step: i32) {
     unsafe { undo_time(step, false, false, false) }
 }
-pub(super) unsafe extern "C-unwind" fn fold_erase_error() {
+pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fold_erase_error() {
     unsafe {
         emsg(c"E352: Cannot erase folds with current 'foldmethod'".as_ptr());
     }

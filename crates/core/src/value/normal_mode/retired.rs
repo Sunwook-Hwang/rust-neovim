@@ -5,7 +5,7 @@
 //! original C initializer on the build target, and every pointer names the same
 //! object (checked by `tests/normal_retired_normal_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-mod callbacks;
+pub(super) mod callbacks;
 use super::{NormalHost, Pos};
 use crate::decoration::ApiArray;
 use crate::input::state::VimState;
@@ -58,10 +58,10 @@ entry!("set_cursor_for_append_to_line",entry_set_cursor_for_append_to_line,()->(
 entry!("normal_cmd",entry_normal_cmd,(oap:*mut c_void,toplevel:bool)->(),super::state::reovim_normal_cmd(oap.cast(), toplevel, HOST));
 
 // The static C functions `normal.c` named in `nv_cmds` and the host table.
-unsafe extern "C" fn normal_execute(state: *mut VimState, key: i32) -> i32 {
+pub(super) unsafe extern "C" fn normal_execute(state: *mut VimState, key: i32) -> i32 {
     unsafe { super::state::commands::reovim_normal_execute(state.cast(), key, HOST) }
 }
-unsafe extern "C" fn normal_check(state: *mut VimState) -> i32 {
+pub(super) unsafe extern "C" fn normal_check(state: *mut VimState) -> i32 {
     unsafe { super::state::reovim_normal_check(state.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_ignore(cap: *mut c_void) {
@@ -121,7 +121,7 @@ unsafe extern "C-unwind" fn nv_scroll(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_right(cap: *mut c_void) {
     unsafe { super::reovim_nv_right(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_left(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_left(cap: *mut c_void) {
     unsafe { super::reovim_nv_left(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_up(cap: *mut c_void) {
@@ -133,7 +133,7 @@ unsafe extern "C-unwind" fn nv_down(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_end(cap: *mut c_void) {
     unsafe { super::reovim_nv_end(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_dollar(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_dollar(cap: *mut c_void) {
     unsafe { super::reovim_nv_dollar(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_search(cap: *mut c_void) {
@@ -169,13 +169,13 @@ unsafe extern "C-unwind" fn nv_kundo(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_replace(cap: *mut c_void) {
     unsafe { super::replace::reovim_nv_replace(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn v_swap_corners(cmdchar: i32) {
+pub(super) unsafe extern "C-unwind" fn v_swap_corners(cmdchar: i32) {
     unsafe { super::reovim_v_swap_corners(cmdchar, HOST) }
 }
 unsafe extern "C-unwind" fn nv_Replace(cap: *mut c_void) {
     unsafe { super::reovim_nv_Replace(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn n_swapchar(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn n_swapchar(cap: *mut c_void) {
     unsafe { super::reovim_n_swapchar(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_subst(cap: *mut c_void) {
@@ -190,7 +190,7 @@ unsafe extern "C-unwind" fn nv_optrans(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_gomark(cap: *mut c_void) {
     unsafe { super::reovim_nv_gomark(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_pcmark(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_pcmark(cap: *mut c_void) {
     unsafe { super::reovim_nv_pcmark(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_regname(cap: *mut c_void) {
@@ -223,7 +223,7 @@ unsafe extern "C-unwind" fn nv_Undo(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_tilde(cap: *mut c_void) {
     unsafe { super::reovim_nv_tilde(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_operator(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_operator(cap: *mut c_void) {
     unsafe { super::reovim_nv_operator(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_lineop(cap: *mut c_void) {
@@ -238,7 +238,7 @@ unsafe extern "C-unwind" fn nv_pipe(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_bck_word(cap: *mut c_void) {
     unsafe { super::reovim_nv_bck_word(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_wordcmd(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_wordcmd(cap: *mut c_void) {
     unsafe { super::reovim_nv_wordcmd(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_beginline(cap: *mut c_void) {
@@ -247,7 +247,7 @@ unsafe extern "C-unwind" fn nv_beginline(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_select(cap: *mut c_void) {
     unsafe { super::reovim_nv_select(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_goto(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_goto(cap: *mut c_void) {
     unsafe { super::reovim_nv_goto(cap.cast(), HOST) }
 }
 unsafe extern "C-unwind" fn nv_normal(cap: *mut c_void) {
@@ -256,10 +256,15 @@ unsafe extern "C-unwind" fn nv_normal(cap: *mut c_void) {
 unsafe extern "C-unwind" fn nv_esc(cap: *mut c_void) {
     unsafe { super::reovim_nv_esc(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn nv_edit(cap: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn nv_edit(cap: *mut c_void) {
     unsafe { super::reovim_nv_edit(cap.cast(), HOST) }
 }
-unsafe extern "C-unwind" fn invoke_edit(cap: *mut c_void, repl: i32, cmd: i32, startln: i32) {
+pub(super) unsafe extern "C-unwind" fn invoke_edit(
+    cap: *mut c_void,
+    repl: i32,
+    cmd: i32,
+    startln: i32,
+) {
     unsafe { super::reovim_invoke_edit(cap.cast(), repl, cmd, startln, HOST) }
 }
 unsafe extern "C-unwind" fn nv_record(cap: *mut c_void) {
@@ -352,7 +357,7 @@ unsafe extern "C-unwind" {
     fn do_tag(tag: *const c_char, kind: i32, count: i32, forceit: i32, verbose: bool);
     fn cursor_up(n: i32, upd_topline: bool) -> i32;
     fn cursor_down(n: i32, upd_topline: bool) -> i32;
-    fn beginline(flags: i32);
+    pub(super) fn beginline(flags: i32);
     fn setmark(c: i32) -> i32;
     fn findpar(pincl: *mut bool, dir: i32, count: i32, what: i32, both: bool) -> bool;
     fn mark_move_to(fm: *mut c_void, flags: i32) -> i32;
@@ -388,7 +393,7 @@ unsafe extern "C-unwind" {
     ) -> *mut c_void;
     fn get_changelist(buf: *mut c_void, win: *mut c_void, count: i32) -> *mut c_void;
     fn get_jumplist(win: *mut c_void, count: i32) -> *mut c_void;
-    fn do_cmdline_cmd(cmd: *const u8) -> i32;
+    pub(super) fn do_cmdline_cmd(cmd: *const u8) -> i32;
     fn do_cmdline(
         cmdline: *mut c_char,
         getline: LineGetter,
@@ -402,7 +407,7 @@ unsafe extern "C-unwind" {
     fn plain_vgetc() -> i32;
     fn typebuf_maplen() -> i32;
     fn langmap_adjust_mb(c: i32) -> i32;
-    fn valid_yank_reg(regname: i32, writing: bool) -> bool;
+    pub(super) fn valid_yank_reg(regname: i32, writing: bool) -> bool;
     fn op_is_change(op: i32) -> i32;
     fn set_vim_var_string(idx: i32, val: *const c_char, len: isize);
     fn bck_word(count: i32, bigword: bool, stop: bool) -> i32;
@@ -438,7 +443,7 @@ unsafe extern "C-unwind" {
     fn vim_beep(val: u32);
     fn validate_virtcol(wp: *mut c_void);
     fn update_topline(wp: *mut c_void);
-    fn setmouse();
+    pub(super) fn setmouse();
     fn stuff_empty() -> bool;
     fn typebuf_typed() -> i32;
     fn AppendNumberToRedobuff(n: i32);
@@ -507,65 +512,65 @@ unsafe extern "C-unwind" {
     static mut showcmd_buf: u8;
     fn nv_mouse(cap: *mut c_void);
     fn nv_mousescroll(cap: *mut c_void);
-    fn AppendCharToRedobuff(a0: i32);
-    fn AppendToRedobuff(a0: *const c_char);
-    fn ResetRedobuff();
-    fn adjust_cursor_eol();
+    pub(super) fn AppendCharToRedobuff(a0: i32);
+    pub(super) fn AppendToRedobuff(a0: *const c_char);
+    pub(super) fn ResetRedobuff();
+    pub(super) fn adjust_cursor_eol();
     fn beep_flush();
-    fn buf_hide(a0: *mut c_void) -> bool;
-    fn conceal_check_cursor_line();
-    fn deleteFold(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: bool);
-    fn diff_move_to(a0: i32, a1: i32) -> i32;
-    fn diff_set_topline(a0: *mut c_void, a1: *mut c_void);
-    fn do_exmode();
-    fn do_window(a0: i32, a1: i32, a2: i32);
-    fn edit(a0: i32, a1: bool, a2: i32) -> bool;
-    fn foldAdjustVisual();
-    fn foldManualAllowed(a0: bool) -> i32;
-    fn foldMoveTo(a0: bool, a1: i32, a2: i32) -> i32;
-    fn foldOpenCursor();
-    fn foldUpdateAfterInsert();
-    fn gchar_cursor() -> i32;
+    pub(super) fn buf_hide(a0: *mut c_void) -> bool;
+    pub(super) fn conceal_check_cursor_line();
+    pub(super) fn deleteFold(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: bool);
+    pub(super) fn diff_move_to(a0: i32, a1: i32) -> i32;
+    pub(super) fn diff_set_topline(a0: *mut c_void, a1: *mut c_void);
+    pub(super) fn do_exmode();
+    pub(super) fn do_window(a0: i32, a1: i32, a2: i32);
+    pub(super) fn edit(a0: i32, a1: bool, a2: i32) -> bool;
+    pub(super) fn foldAdjustVisual();
+    pub(super) fn foldManualAllowed(a0: bool) -> i32;
+    pub(super) fn foldMoveTo(a0: bool, a1: i32, a2: i32) -> i32;
+    pub(super) fn foldOpenCursor();
+    pub(super) fn foldUpdateAfterInsert();
+    pub(super) fn gchar_cursor() -> i32;
     fn get_cursor_line_len() -> i32;
     fn get_cursor_line_ptr() -> *mut c_char;
-    fn get_cursor_pos_ptr() -> *mut c_char;
-    fn get_expr_register() -> i32;
-    fn get_extra_op_char(a0: i32) -> i32;
-    fn get_op_char(a0: i32) -> i32;
-    fn get_op_type(a0: i32, a1: i32) -> i32;
-    fn goto_byte(a0: i32);
-    fn goto_tabpage(a0: i32);
-    fn goto_tabpage_lastused() -> bool;
-    fn grab_file_name(a0: i32, a1: *mut i32) -> *mut u8;
-    fn inc_cursor() -> i32;
-    fn line_breakcheck();
-    fn may_trigger_modechanged();
-    fn mb_adjust_cursor();
-    fn mb_charlen(a0: *const u8) -> i32;
-    fn ml_get_pos(a0: *const Pos) -> *mut u8;
-    fn nv_diffgetput(a0: bool, a1: usize);
-    fn op_addsub(a0: *mut c_void, a1: i32, a2: bool);
-    fn paste_repeat(a0: i32);
-    fn prompt_invoke_callback();
-    fn reset_search_dir();
-    fn scroll_redraw(a0: i32, a1: i32);
-    fn set_leftcol(a0: i32) -> bool;
-    fn set_reg_var(a0: i32);
-    fn set_vcount(a0: i64, a1: i64, a2: bool);
-    fn setpcmark();
-    fn spell_suggest(a0: i32);
-    fn stuffReadbuff(a0: *const c_char);
-    fn stuffcharReadbuff(a0: i32);
-    fn stuffnumReadbuff(a0: i32);
-    fn swapchar(a0: i32, a1: *mut Pos) -> bool;
-    fn terminal_check_refresh();
-    fn transchar(a0: i32) -> *mut u8;
-    fn u_redo(a0: i32);
-    fn u_undo(a0: i32);
-    fn u_undoline();
-    fn utf_ptr2cells(a0: *const u8) -> i32;
-    fn vim_iswordp(a0: *mut u8) -> bool;
-    fn vim_strsize(a0: *const u8) -> i32;
+    pub(super) fn get_cursor_pos_ptr() -> *mut c_char;
+    pub(super) fn get_expr_register() -> i32;
+    pub(super) fn get_extra_op_char(a0: i32) -> i32;
+    pub(super) fn get_op_char(a0: i32) -> i32;
+    pub(super) fn get_op_type(a0: i32, a1: i32) -> i32;
+    pub(super) fn goto_byte(a0: i32);
+    pub(super) fn goto_tabpage(a0: i32);
+    pub(super) fn goto_tabpage_lastused() -> bool;
+    pub(super) fn grab_file_name(a0: i32, a1: *mut i32) -> *mut u8;
+    pub(super) fn inc_cursor() -> i32;
+    pub(super) fn line_breakcheck();
+    pub(super) fn may_trigger_modechanged();
+    pub(super) fn mb_adjust_cursor();
+    pub(super) fn mb_charlen(a0: *const u8) -> i32;
+    pub(super) fn ml_get_pos(a0: *const Pos) -> *mut u8;
+    pub(super) fn nv_diffgetput(a0: bool, a1: usize);
+    pub(super) fn op_addsub(a0: *mut c_void, a1: i32, a2: bool);
+    pub(super) fn paste_repeat(a0: i32);
+    pub(super) fn prompt_invoke_callback();
+    pub(super) fn reset_search_dir();
+    pub(super) fn scroll_redraw(a0: i32, a1: i32);
+    pub(super) fn set_leftcol(a0: i32) -> bool;
+    pub(super) fn set_reg_var(a0: i32);
+    pub(super) fn set_vcount(a0: i64, a1: i64, a2: bool);
+    pub(super) fn setpcmark();
+    pub(super) fn spell_suggest(a0: i32);
+    pub(super) fn stuffReadbuff(a0: *const c_char);
+    pub(super) fn stuffcharReadbuff(a0: i32);
+    pub(super) fn stuffnumReadbuff(a0: i32);
+    pub(super) fn swapchar(a0: i32, a1: *mut Pos) -> bool;
+    pub(super) fn terminal_check_refresh();
+    pub(super) fn transchar(a0: i32) -> *mut u8;
+    pub(super) fn u_redo(a0: i32);
+    pub(super) fn u_undo(a0: i32);
+    pub(super) fn u_undoline();
+    pub(super) fn utf_ptr2cells(a0: *const u8) -> i32;
+    pub(super) fn vim_iswordp(a0: *mut u8) -> bool;
+    pub(super) fn vim_strsize(a0: *const u8) -> i32;
 }
 
 /// `struct nv_cmd` of normal.c.
@@ -1777,11 +1782,9 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     motion_force: (&raw mut motion_force).cast(),
     visual_active: (&raw mut VIsual_active).cast(),
     beep_flush,
-    prep_redo_num2: entry_prep_redo_num2,
     visual_reselect: (&raw mut VIsual_reselect).cast(),
     op_inclusive: 17,
     visual_select: (&raw mut VIsual_select).cast(),
-    gchar_cursor,
     op_prev_opcount: 72,
     op_prev_count0: 76,
     op_motion_type: 8,
@@ -1805,37 +1808,7 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     mod_mask: (&raw mut mod_mask).cast(),
     got_int: (&raw mut got_int).cast(),
     restart_visual_select: (&raw mut restart_VIsual_select).cast(),
-    set_vcount,
-    redo_string: AppendToRedobuff,
-    simplify_key: callbacks::simplify,
-    ex_help: callbacks::help,
-    prompt_not_editable: callbacks::prompt_not_editable,
-    op_addsub,
-    nv_operator,
-    nv_left,
-    nv_pcmark,
-    nv_goto,
-    nv_dollar,
-    goto_tabpage,
-    pagescroll: callbacks::page_scroll,
-    scroll_redraw,
-    exec_recorded: callbacks::exec_recorded,
-    line_breakcheck,
-    showmode: callbacks::show_mode,
-    fileinfo: callbacks::file_info,
-    clear_syntax_and_redraw: callbacks::clear_syntax_and_redraw,
-    edit_alternate: callbacks::edit_alternate,
-    tag_pop: callbacks::tag_pop,
     cursor_up: callbacks::cursor_up_cb,
-    beginline_white_fix: callbacks::beginline_white_fix,
-    setmark: callbacks::set_mark,
-    findpar: callbacks::find_par,
-    fdo_block_typed: callbacks::fdo_block_typed,
-    fold_open_cursor: foldOpenCursor,
-    u_undo,
-    mark_move_to: callbacks::mark_move,
-    stuff_number: stuffnumReadbuff,
-    stuff_string: stuffReadbuff,
     cap_searchbuf: 80,
     cap_extra_char: 56,
     op_start: 20,
@@ -1847,87 +1820,13 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     arrow_used: (&raw const arrow_used).cast(),
     ins_at_eol: (&raw mut ins_at_eol).cast(),
     visual_select_reg: (&raw mut VIsual_select_reg).cast(),
-    fdo_has: callbacks::fdo_has,
-    key_typed: callbacks::key_typed,
-    bt_quickfix: callbacks::buf_quickfix,
-    qf_view_result: callbacks::view_result,
-    bt_prompt: callbacks::buf_prompt,
-    prompt_curpos_editable: callbacks::curpos_editable,
-    prompt_invoke_callback,
     cursor_down: callbacks::cursor_down_cb,
-    beginline,
-    getcmdline: callbacks::get_cmdline,
-    do_search: callbacks::search,
-    redraw_for_hlsearch: callbacks::redraw_for_hlsearch,
-    check_cursor: callbacks::check_cursor_cb,
-    searchc: callbacks::search_char,
-    setpcmark,
-    findmatch: callbacks::find_match,
-    findsent: callbacks::find_sent,
-    modifiable: callbacks::modifiable,
-    emsg_modifiable: callbacks::emsg_modifiable,
-    coladvance_viscol: callbacks::coladvance_viscol,
-    invoke_edit,
-    n_swapchar,
-    get_literal: callbacks::literal,
-    stuff_char: stuffcharReadbuff,
-    jop_view: callbacks::jop_view,
-    mark_get: callbacks::get_mark,
-    goto_tabpage_lastused,
-    get_changelist: callbacks::changelist,
-    get_jumplist: callbacks::jumplist,
-    changelist_error: callbacks::changelist_error,
-    get_expr_register,
-    valid_yank_reg,
-    set_reg_var,
-    do_window,
-    suspend: callbacks::suspend,
-    start_redo: callbacks::redo,
-    read_select_register: callbacks::read_select_register,
-    u_redo,
-    u_undoline,
-    tildeop: callbacks::tildeop,
-    get_op_type,
-    op_is_change: callbacks::is_change,
-    set_op_string: callbacks::set_op_string,
-    get_op_char,
-    get_extra_op_char,
-    coladvance: callbacks::col_advance,
-    bck_word: callbacks::back_word,
-    ve_onemore: callbacks::ve_onemore,
-    mb_adjust_cursor,
     buf_last_insert: 1504,
     reg_executing: (&raw const reg_executing).cast(),
     may_garbage_collect: (&raw mut may_garbage_collect).cast(),
     state: (&raw mut State).cast(),
-    oneleft: callbacks::one_left,
-    oneright: callbacks::one_right,
-    whichwrap_has: callbacks::whichwrap_has,
-    line_empty: callbacks::line_empty,
-    cursor_pos_ptr: get_cursor_pos_ptr,
     cursor_line_ptr: get_cursor_line_ptr,
     cursor_line_len: get_cursor_line_len,
-    utfc_ptr2len: callbacks::char_len,
-    nv_wordcmd,
-    nv_edit,
-    halfpage: callbacks::halfpage,
-    do_join: callbacks::join,
-    nv_diffgetput,
-    v_swap_corners,
-    prompt_before_start: callbacks::prompt_before_start,
-    paste_repeat,
-    exec_register: callbacks::exec_register,
-    emsg_cmdwin_open: callbacks::emsg_cmdwin_open,
-    do_record: callbacks::record,
-    handle_k_event: callbacks::handle_k_event,
-    ve_all: callbacks::ve_all,
-    save_changedtick_i: callbacks::save_changedtick_i,
-    edit,
-    move_to_fold_edge: callbacks::move_to_fold_edge,
-    u_save: callbacks::save,
-    open_line: callbacks::open,
-    invalidate_cursorline_row: callbacks::invalidate_cursorline_row,
-    check_cursor_lnum: callbacks::check_lnum,
     buf_op_start: 7704,
     buf_op_end: 7728,
     buf_visual_start: 1424,
@@ -1935,57 +1834,18 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     buf_visual_curswant: 1452,
     buf_visual_mode_eval: 1456,
     redraw_mode: (&raw mut redraw_mode).cast(),
-    cpo_changew: callbacks::cpo_changew,
-    end_word: callbacks::word_end,
-    fwd_word: callbacks::word_forward,
-    getvcols: callbacks::vcols,
-    u_save_cursor: callbacks::save_cursor,
-    swapchar,
-    u_savesub: callbacks::save_sub,
-    u_clearline: callbacks::clear_line,
-    changed_lines: callbacks::lines_changed,
-    msg_exit_hint: callbacks::exit_hint,
-    ex_normal_typebuf_empty: callbacks::ex_normal_typebuf_empty,
-    check_cursor_col: callbacks::check_col,
-    beep_esc: callbacks::beep_esc,
-    can_insert: callbacks::can_insert,
-    ve_block: callbacks::ve_block,
-    coladvance_virtcol: callbacks::coladvance_virtcol,
-    fold_adjust_visual: foldAdjustVisual,
-    setmouse,
-    conceal_check_cursor_line,
-    visual_start_redraw: callbacks::visual_start_redraw,
-    update_topline: callbacks::topline,
-    end_visual_save: callbacks::end_visual_save,
-    adjust_cursor_eol,
-    may_trigger_modechanged,
     mode_displayed: (&raw const mode_displayed).cast(),
     clear_cmdline: (&raw mut clear_cmdline).cast(),
-    n_start_visual_mode: callbacks::start_visual,
-    inc_cursor,
-    stuff_empty: callbacks::stuff_is_empty,
-    typebuf_typed: callbacks::typed,
-    selectmode_has: callbacks::selectmode_has,
     current_win: (&raw mut curwin).cast(),
     win_cursor: 136,
     visual: (&raw mut VIsual).cast(),
     selection: (&raw const p_sel).cast(),
     visual_select_exclu_adj: (&raw mut VIsual_select_exclu_adj).cast(),
-    mb_adjustpos: callbacks::adjust_pos,
-    virtual_active: callbacks::virtual_is_active,
-    char_cells_minus_one: callbacks::char_cells_minus_one,
-    line_len: callbacks::line_len,
-    reset_redobuff: ResetRedobuff,
-    redo_char: AppendCharToRedobuff,
-    redo_number: callbacks::redo_number,
     end_visual_mode: entry_end_visual_mode,
-    redraw_inverted: callbacks::redraw_inverted,
     input_state: (&raw const reovim_state_host).cast(),
     folds: (&raw const reovim_fold_finish_host).cast(),
     messages: (&raw const reovim_message_core_host).cast(),
     command_line: (&raw const reovim_command_boundary_host).cast(),
-    normal_check,
-    normal_execute,
     opcount: (&raw mut opcount).cast(),
     commands: (&raw const NV_CMDS).cast(),
     command_index: (&raw const NV_CMD_IDX).cast(),
@@ -2009,17 +1869,10 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     ui_messages: 4,
     showcmd_ignored: (&raw const SHOWCMD_IGNORED).cast(),
     ex_normal_busy: (&raw const ex_normal_busy).cast(),
-    transchar,
-    pos_ptr: ml_get_pos,
-    showcmd_message: callbacks::showcmd_message,
     no_zero_mapping: (&raw mut no_zero_mapping).cast(),
     buf_keyword_table: 5592,
-    ident_missing: callbacks::ident_missing,
     scroll_options: (&raw const p_sbo).cast(),
     did_syncbind: (&raw mut did_syncbind).cast(),
-    diff_set_topline,
-    str_cells: vim_strsize,
-    utf_cells: utf_ptr2cells,
     end_key: 4294953152,
     keypad_end: 4294953909,
     ops: (&raw const reovim_ops_host).cast(),
@@ -2029,51 +1882,26 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     buf_ml_flags: 40,
     smarttab: (&raw const p_sta).cast(),
     buf_expandtab: 10388,
-    char_count: mb_charlen,
-    update_insert_folds: foldUpdateAfterInsert,
     command_key: 4294940419,
     lua_key: 4294940675,
-    ex_input: callbacks::ex_input,
-    execute_ex: do_cmdline_cmd,
-    word_ptr: vim_iswordp,
-    comment_leader: callbacks::comment_leader,
-    reset_search_dir,
-    show_search_count: callbacks::show_search_count,
-    grab_file: grab_file_name,
-    hide_buffer: buf_hide,
     buf_nwindows: 136,
     keywordprg: (&raw const p_kp).cast(),
     buf_keywordprg: 10536,
     tag_at_cursor: (&raw mut g_tag_at_cursor).cast(),
-    keyword_terminal_map: callbacks::keyword_terminal_map,
     spell_navigation: (&raw const reovim_spell_navigation_host).cast(),
     word_list: (&raw const reovim_spell_wordlist_host).cast(),
     path_search: (&raw const reovim_search_path_host).cast(),
-    fold_move: foldMoveTo,
     mouse_click: (&raw const reovim_mouse_click_host).cast(),
     right_release: -13565isize as usize,
     left_mouse: -11517isize as usize,
-    diff_move: diff_move_to,
     change_events: (&raw const NORMAL_EVENTS).cast(),
     tab_diff_update: 164,
-    update_diffs: callbacks::update_diffs,
-    terminal_refresh: terminal_check_refresh,
-    exmode_enter: do_exmode,
-    finish_startup_timing: callbacks::finish_startup_timing,
     zero_key: -22783isize as usize,
     keypad_enter: -16715isize as usize,
     buf_iminsert: 7840,
     did_cursorhold: (&raw mut did_cursorhold).cast(),
     no_undo_sync: (&raw mut no_u_sync).cast(),
     keypad_home: -12619isize as usize,
-    go_byte: goto_byte,
-    ascii_info: callbacks::ascii_info,
-    undo_timeline: callbacks::undo_timeline,
-    set_leftcol,
-    fold_allowed: foldManualAllowed,
-    fold_delete: deleteFold,
-    fold_erase_error: callbacks::fold_erase_error,
-    spell_suggest,
 };
 
 /// A callback address; immutable and process-lifetime.

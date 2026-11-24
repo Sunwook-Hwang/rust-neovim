@@ -69,7 +69,8 @@ unsafe fn find_ident_at_pos(
                 crate::input::edit::reovim_input_unicode_property,
             )
         };
-        let width = |p: *const u8| (h.utfc_ptr2len)(p.cast());
+        let width =
+            |p: *const u8| crate::value::normal_mode::retired::callbacks::char_len(p.cast());
         let eval = flags & EVAL != 0;
         let mut pass = i32::from(flags & IDENT == 0);
         let mut col;
@@ -122,7 +123,7 @@ unsafe fn find_ident_at_pos(
         }
         let word = line.add(col as usize);
         if *word == 0 || (pass == 0 && kind != 2) {
-            (h.ident_missing)(flags & STRING != 0);
+            crate::value::normal_mode::retired::callbacks::ident_missing(flags & STRING != 0);
             return 0;
         }
         *text = word;
@@ -244,7 +245,7 @@ unsafe fn find_decl(
     unsafe {
         let search = &*(*(*h.messages).options).completion_search;
         // Preserve the spelling before moving the cursor, which can replace the cached line.
-        let word_chars = (h.word_ptr)(word);
+        let word_chars = crate::value::normal_mode::retired::vim_iswordp(word);
         let mut pattern = Vec::with_capacity(len + 7);
         pattern.extend_from_slice(br"\V");
         if word_chars {
@@ -264,7 +265,7 @@ unsafe fn find_decl(
         if !local
             || !textobject::reovim_findpar(&mut inclusive, BACKWARD, 1, i32::from(b'{'), false)
         {
-            (h.setpcmark)();
+            crate::value::normal_mode::retired::setpcmark();
             (*cursor(h)).line = 1;
             paragraph_line = 1;
         } else {
@@ -319,7 +320,9 @@ unsafe fn find_decl(
                     continue;
                 }
             }
-            if (h.comment_leader)((h.cursor_line_ptr)().cast()) {
+            if crate::value::normal_mode::retired::callbacks::comment_leader(
+                (h.cursor_line_ptr)().cast(),
+            ) {
                 (*cursor(h)).line += 1;
                 (*cursor(h)).col = 0;
                 continue;
@@ -343,7 +346,7 @@ unsafe fn find_decl(
         };
         if found {
             set_curswant_later(h, true);
-            (h.reset_search_dir)();
+            crate::value::normal_mode::retired::reset_search_dir();
         } else {
             *cursor(h) = origin;
         }
@@ -371,10 +374,13 @@ pub(super) unsafe fn nv_gd(h: &NormalHost, oa: *mut OperatorArguments, next: i32
             clearopbeep(h, oa.cast());
             return;
         }
-        if (h.fdo_has)(*h.fdo_ids.add(1)) && (h.key_typed)() && (*oa).operation == OP_NOP {
-            (h.fold_open_cursor)();
+        if crate::value::normal_mode::retired::callbacks::fdo_has(*h.fdo_ids.add(1))
+            && crate::value::normal_mode::retired::callbacks::key_typed()
+            && (*oa).operation == OP_NOP
+        {
+            crate::value::normal_mode::retired::foldOpenCursor();
         }
-        if (h.show_search_count)() {
+        if crate::value::normal_mode::retired::callbacks::show_search_count() {
             *h.clear_cmdline = true;
         }
     }
@@ -384,7 +390,7 @@ export!(reovim_nv_gd,nv_gd,(oa:*mut OperatorArguments,next:i32,this_block:i32)->
 // Build the keyword command while the selected text and 'keywordprg' are owned by
 // the caller. Opening a terminal tab can run autocommands that replace either.
 unsafe fn keyword_prefix(
-    h: &NormalHost,
+    _h: &NormalHost,
     count: i32,
     program: &[u8],
     help: bool,
@@ -408,14 +414,14 @@ unsafe fn keyword_prefix(
         }
         let skip = word.iter().take_while(|&&b| b == b'-').count();
         if skip == word.len() {
-            (h.ident_missing)(false);
+            crate::value::normal_mode::retired::callbacks::ident_missing(false);
             return None;
         }
         let man = matches!(program, b"man" | b"man -s");
         if count != 0 && !man {
             out.extend_from_slice(format!(".,.+{}", count - 1).as_bytes());
         }
-        (h.execute_ex)(c"tabnew".as_ptr().cast());
+        crate::value::normal_mode::retired::do_cmdline_cmd(c"tabnew".as_ptr().cast());
         out.extend_from_slice(b"terminal ");
         out.extend_from_slice(if count == 0 && program == b"man -s" {
             b"man"
@@ -514,7 +520,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 first = first.add(1);
             }
             if *first == 0 {
-                (h.ident_missing)(false);
+                crate::value::normal_mode::retired::callbacks::ident_missing(false);
                 return;
             }
         }
@@ -522,9 +528,9 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         let mut command = Vec::with_capacity(2 * len + 30 + kp.len());
         let mut skip = 0;
         if searching {
-            (h.setpcmark)();
+            crate::value::normal_mode::retired::setpcmark();
             (*cursor(h)).col = p.offset_from((h.cursor_line_ptr)().cast()) as i32;
-            if !g && (h.word_ptr)(p) {
+            if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
                 command.extend_from_slice(br"\<");
             }
             *search.no_smartcase = true;
@@ -591,7 +597,9 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 if escapes.contains(&terminated[i]) {
                     command.push(b'\\');
                 }
-                let step = ((h.utfc_ptr2len)(terminated.as_ptr().add(i).cast()) as usize)
+                let step = (crate::value::normal_mode::retired::callbacks::char_len(
+                    terminated.as_ptr().add(i).cast(),
+                ) as usize)
                     .max(1)
                     .min(len - i);
                 command.extend_from_slice(&terminated[i..i + step]);
@@ -608,7 +616,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 } else {
                     end
                 };
-                if (h.word_ptr)(last) {
+                if crate::value::normal_mode::retired::vim_iswordp(last) {
                     command.extend_from_slice(br"\>");
                 }
             }
@@ -628,11 +636,11 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         } else {
             command.push(0);
             *h.tag_at_cursor = true;
-            (h.execute_ex)(command.as_ptr());
+            crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr());
             *h.tag_at_cursor = false;
             if keyword && !ex && !help {
                 *h.restart_edit = i32::from(b'i');
-                (h.keyword_terminal_map)();
+                crate::value::normal_mode::retired::callbacks::keyword_terminal_map();
             }
         }
     }

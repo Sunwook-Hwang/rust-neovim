@@ -81,7 +81,6 @@ pub struct MappingHost {
     pub keys: *const crate::keycodes::KeyHost,
     pub compatibility: *const *mut u8,
     pub current_script: *const MappingScriptContext,
-    pub source_line: unsafe extern "C" fn() -> i32,
     pub mapped_control_c: *mut i32,
     pub buffer_control_c: usize,
     pub expansion_modes: *mut i32,
@@ -790,7 +789,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                                         (*entry).expression=i8::from((*args).expression);
                                         (*entry).replace_keycodes=(*args).replace_keycodes;
                                         (*entry).script= *h.current_script;
-                                        (*entry).script.line=(*entry).script.line.wrapping_add((h.source_line)());
+                                        (*entry).script.line=(*entry).script.line.wrapping_add(retired::reovim_mapping_source_line());
                                         h.lua_script(ptr::addr_of_mut!((*entry).script));
                                         (*entry).description=(*args).description;
                                         *result_slot=entry;did_it=true;
@@ -907,7 +906,7 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
         (*entry).script.id=script_id;(*entry).script.line=line;
     } else {
         (*entry).script= *h.current_script;
-        (*entry).script.line=(*entry).script.line.wrapping_add((h.source_line)());
+        (*entry).script.line=(*entry).script.line.wrapping_add(retired::reovim_mapping_source_line());
         h.lua_script(ptr::addr_of_mut!((*entry).script));
     }
     (*entry).description=(*args).description;

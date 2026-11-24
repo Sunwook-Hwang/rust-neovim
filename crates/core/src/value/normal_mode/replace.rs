@@ -12,13 +12,13 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
         if checkclearop(h, oa.cast()) {
             return;
         }
-        if (h.prompt_not_editable)() {
+        if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
             clearopbeep(h, oa.cast());
             return;
         }
         let mut literal = 0;
         if matches!((*cap).next, 22 | 17) {
-            (*cap).next = (h.get_literal)();
+            (*cap).next = crate::value::normal_mode::retired::callbacks::literal();
             if (*cap).next <= 127 {
                 literal = CTRL_V;
             }
@@ -46,11 +46,11 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
         let insert = &*put.insert;
         let edit = (*(*(*insert.controller).lifecycle).arrow).edit;
         let view = &*(*(*(*m.screen).windows).mouse).viewport;
-        if (h.virtual_active)() {
-            if !(h.u_save_cursor)() {
+        if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
+            if !crate::value::normal_mode::retired::callbacks::save_cursor() {
                 return;
             }
-            let chr = (h.gchar_cursor)();
+            let chr = crate::value::normal_mode::retired::gchar_cursor();
             if matches!(chr, 0 | 9) {
                 let mut context =
                     core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
@@ -66,7 +66,9 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             }
         }
         if (cursor::reovim_get_cursor_pos_len(view.cursor) as usize) < count as u32 as usize
-            || (h.char_count)((h.cursor_pos_ptr)().cast()) < count
+            || crate::value::normal_mode::retired::mb_charlen(
+                crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
+            ) < count
         {
             clearopbeep(h, oa.cast());
             return;
@@ -75,28 +77,30 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             && c == 9
             && (load::<i32>(*h.current_buf, h.buf_expandtab) != 0 || *h.smarttab != 0)
         {
-            (h.stuff_number)(count);
+            crate::value::normal_mode::retired::stuffnumReadbuff(count);
             for key in [i32::from(b'R'), 9, 27] {
-                (h.stuff_char)(key);
+                crate::value::normal_mode::retired::stuffcharReadbuff(key);
             }
             return;
         }
-        if !(h.u_save_cursor)() {
+        if !crate::value::normal_mode::retired::callbacks::save_cursor() {
             return;
         }
         if literal == 0 && matches!(c, 10 | 13) {
             change::reovim_change_delete_characters(count, 0, put.changes);
-            (h.stuff_char)(13);
-            (h.stuff_char)(27);
+            crate::value::normal_mode::retired::stuffcharReadbuff(13);
+            crate::value::normal_mode::retired::stuffcharReadbuff(27);
             invoke_edit(h, cap.cast(), 1, i32::from(b'r'), 0);
         } else {
             prep_redo(h, (*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
             *field::<Position>(*h.current_buf, h.buf_op_start) = *cursor(h);
             let state = *h.state;
             if (*cap).composing_length > 0 {
-                (h.redo_string)((&raw const (*cap).composing).cast());
+                crate::value::normal_mode::retired::AppendToRedobuff(
+                    (&raw const (*cap).composing).cast(),
+                );
             } else {
-                (h.redo_char)(c);
+                crate::value::normal_mode::retired::AppendCharToRedobuff(c);
             }
             for _ in 0..count {
                 *h.state = 0x110; // MODE_REPLACE
@@ -120,12 +124,12 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
                 *h.state = state;
             }
             (*cursor(h)).col -= 1;
-            (h.mb_adjust_cursor)();
+            crate::value::normal_mode::retired::mb_adjust_cursor();
             *field::<Position>(*h.current_buf, h.buf_op_end) = *cursor(h);
             set_curswant_later(h, true);
             edit::reovim_set_last_insert(c, edit);
         }
-        (h.update_insert_folds)();
+        crate::value::normal_mode::retired::foldUpdateAfterInsert();
     }
 }
 export!(reovim_nv_replace,nv_replace,(cap:*mut Command)->());

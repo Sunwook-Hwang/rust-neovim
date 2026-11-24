@@ -32,10 +32,10 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 end_visual_mode(h);
             } else {
                 *h.visual_mode = mode;
-                (h.showmode)();
-                (h.may_trigger_modechanged)();
+                crate::value::normal_mode::retired::callbacks::show_mode();
+                crate::value::normal_mode::retired::may_trigger_modechanged();
             }
-            (h.redraw_inverted)();
+            crate::value::normal_mode::retired::callbacks::redraw_inverted();
             return;
         }
         let ops = &*h.ops;
@@ -48,7 +48,7 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
             if (*cap).argument == 0 {
                 may_start_select(h, i32::from(b'c'));
             }
-            (h.setmouse)();
+            crate::value::normal_mode::retired::setmouse();
             if *screen.show_mode_option != 0 && *(*h.messages).silent == 0 {
                 *screen.redraw_cmdline = true;
             }
@@ -58,7 +58,7 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 (*cursor(h)).line = (*cursor(h))
                     .line
                     .wrapping_add(lines.wrapping_mul(count).wrapping_sub(1));
-                (h.check_cursor)();
+                crate::value::normal_mode::retired::callbacks::check_cursor_cb();
             }
             *h.visual_mode = *ops.resel_visual_mode;
             let want = field::<i32>(*h.current_win, h.win_curswant);
@@ -72,11 +72,11 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 } else {
                     *want = col;
                 }
-                (h.coladvance)(*want);
+                crate::value::normal_mode::retired::callbacks::col_advance(*want);
             }
             if col == MAXCOL {
                 *want = MAXCOL;
-                (h.coladvance)(MAXCOL);
+                crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             } else if *h.visual_mode == CTRL_V {
                 let line = (*cursor(h)).line;
                 (*cursor(h)).line = (*h.visual).line;
@@ -88,11 +88,11 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 if **h.selection == b'e' {
                     *want = (*want).wrapping_add(1);
                 }
-                (h.coladvance)(*want);
+                crate::value::normal_mode::retired::callbacks::col_advance(*want);
             } else {
                 set_curswant_later(h, true);
             }
-            (h.redraw_inverted)();
+            crate::value::normal_mode::retired::callbacks::redraw_inverted();
         } else {
             if (*cap).argument == 0 {
                 may_start_select(h, i32::from(b'c'));
@@ -145,12 +145,14 @@ pub(super) unsafe fn get_visual_text(
             } else {
                 (h.visual, cur)
             };
-            *out = (h.pos_ptr)(first);
+            *out = crate::value::normal_mode::retired::ml_get_pos(first);
             *length = if **out == 0 {
                 0
             } else {
                 let diff = ((*last).col - (*first).col) as usize;
-                diff + (h.utfc_ptr2len)((*out).add(diff).cast()) as usize
+                diff + crate::value::normal_mode::retired::callbacks::char_len(
+                    (*out).add(diff).cast(),
+                ) as usize
             };
         }
         reset_visual_and_resel(h);
@@ -214,13 +216,16 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
         if (*oa).operation != OP_NOP {
             if (*oa).operation == OP_DELETE && (*cap).character == i32::from(b'p') {
                 clearop(h, oa.cast());
-                (h.nv_diffgetput)(true, (*cap).operator_count as usize);
+                crate::value::normal_mode::retired::nv_diffgetput(
+                    true,
+                    (*cap).operator_count as usize,
+                );
             } else {
                 clearopbeep(h, oa.cast());
             }
             return;
         }
-        if (h.prompt_not_editable)() {
+        if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
             let start = load::<Position>(*h.current_buf, h.buf_prompt_start);
             if (*cursor(h)).line != start.line {
                 clearopbeep(h, oa.cast());
@@ -319,7 +324,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
             );
             if (*cursor(h)).line > line_count(h) {
                 (*cursor(h)).line = line_count(h);
-                (h.coladvance)(MAXCOL);
+                crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             }
         }
         (ops.auto_format)();

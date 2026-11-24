@@ -64,7 +64,7 @@ unsafe fn nv_bracket_block(h: &NormalHost, cap: *mut Command, old: *const Positi
                     }
                     break;
                 }
-                let c = (h.gchar_cursor)();
+                let c = crate::value::normal_mode::retired::gchar_cursor();
                 if c != i32::from(b'{') && c != i32::from(b'}') {
                     continue;
                 }
@@ -89,11 +89,13 @@ unsafe fn nv_bracket_block(h: &NormalHost, cap: *mut Command, old: *const Positi
             }
         }
         if let Some(pos) = destination {
-            (h.setpcmark)();
+            crate::value::normal_mode::retired::setpcmark();
             *cursor(h) = pos;
             set_curswant_later(h, true);
-            if (h.fdo_block_typed)() && (*oa).operation == OP_NOP {
-                (h.fold_open_cursor)();
+            if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
+                && (*oa).operation == OP_NOP
+            {
+                crate::value::normal_mode::retired::foldOpenCursor();
             }
         }
     }
@@ -165,9 +167,11 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                 ) {
                     clearopbeep(h, oa.cast());
                 } else if (*oa).operation == OP_NOP {
-                    (h.beginline)(BL_WHITE | BL_FIX);
-                    if (h.fdo_block_typed)() && (*oa).operation == OP_NOP {
-                        (h.fold_open_cursor)();
+                    crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
+                    if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
+                        && (*oa).operation == OP_NOP
+                    {
+                        crate::value::normal_mode::retired::foldOpenCursor();
                     }
                 }
             }
@@ -194,16 +198,16 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
             }
             b'z' | b'c' => {
                 let moved = if key == b'z' {
-                    (h.fold_move)(false, direction, count)
+                    crate::value::normal_mode::retired::foldMoveTo(false, direction, count)
                 } else {
-                    (h.diff_move)(direction, count)
+                    crate::value::normal_mode::retired::diff_move_to(direction, count)
                 };
                 if moved == 0 {
                     clearopbeep(h, oa.cast());
                 }
             }
             b'r' | b's' | b'S' => {
-                (h.setpcmark)();
+                crate::value::normal_mode::retired::setpcmark();
                 let kind = match key {
                     b's' => 0,
                     b'r' => 2,
@@ -225,10 +229,12 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                     set_curswant_later(h, true);
                 }
                 if (*oa).operation == OP_NOP
-                    && (h.fdo_has)(*h.fdo_ids.add(FDO_SEARCH))
-                    && (h.key_typed)()
+                    && crate::value::normal_mode::retired::callbacks::fdo_has(
+                        *h.fdo_ids.add(FDO_SEARCH),
+                    )
+                    && crate::value::normal_mode::retired::callbacks::key_typed()
                 {
-                    (h.fold_open_cursor)();
+                    crate::value::normal_mode::retired::foldOpenCursor();
                 }
             }
             _ if (h.right_release as i32..=h.left_mouse as i32).contains(&code) => {
@@ -290,7 +296,7 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
             );
             *off -= 1;
             if len != 0 && (*cursor(h)).col <= old.col {
-                word = (h.pos_ptr)(cursor(h));
+                word = crate::value::normal_mode::retired::ml_get_pos(cursor(h));
             }
             *cursor(h) = old;
         }

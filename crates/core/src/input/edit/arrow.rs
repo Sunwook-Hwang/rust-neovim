@@ -19,7 +19,6 @@ pub struct ArrowHost {
     pub no_abbreviation: *const bool,
     pub mappings: *const super::super::mapping::MappingHost,
     pub line_count_offset: usize,
-    pub line_width: unsafe extern "C" fn(*mut u8) -> i32,
     pub lifecycle: *const super::lifecycle::LifecycleHost,
 }
 impl ArrowHost {
@@ -65,7 +64,7 @@ controller!(reovim_stop_arrow,()->i32,h,{
  let e=&*h.edit;let b=&*e.buffers;let need=e.need_undo.cast_mut();
  if *super::retired::arrow_used(){
   *h.start= *cursor(e);if (*h.start).col>(*h.original_start).col&&!*need{*h.update_original=false;}
-  *h.start_width=(h.line_width)(current_line(h));
+  *h.start_width=crate::input::edit::retired::reovim_insert_line_width(current_line(h));
   if crate::storage::undo::reovim_undo_save_cursor(h.undo)==1{*super::retired::arrow_used()=false;*need=false;}
   *h.indent_column=0;
   if *(*b.state).mode&0x200!=0{*h.original_lines= *buffer(e).add(h.line_count_offset).cast::<i32>();*h.changed_lines=1;}

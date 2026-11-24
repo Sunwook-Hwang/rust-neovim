@@ -15,28 +15,29 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
             (*oa).motion = 0;
             (*oa).inclusive = false;
         } else if (*cap).count != 0 && !key && !lua {
-            (h.stuff_char)(i32::from(b'.'));
+            crate::value::normal_mode::retired::stuffcharReadbuff(i32::from(b'.'));
             if (*cap).count > 1 {
-                (h.stuff_string)(c",.+".as_ptr());
-                (h.stuff_number)((*cap).count - 1);
+                crate::value::normal_mode::retired::stuffReadbuff(c",.+".as_ptr());
+                crate::value::normal_mode::retired::stuffnumReadbuff((*cap).count - 1);
             }
         }
         let m = &*h.messages;
-        if (h.key_typed)() {
+        if crate::value::normal_mode::retired::callbacks::key_typed() {
             crate::message::reovim_msg_ext_set_trigger(c"typed_cmd".as_ptr().cast(), m);
             crate::completion::reovim_compute_cmdrow(m.options);
         }
         let ok = if lua {
             buffer::reovim_map_execute_lua(true, false, (*h.input_state).buffers)
         } else {
-            (h.ex_input)(key, (*oa).operation != OP_NOP)
+            crate::value::normal_mode::retired::callbacks::ex_input(key, (*oa).operation != OP_NOP)
         };
         crate::message::reovim_msg_ext_set_trigger(c"".as_ptr().cast(), m);
         if !ok {
             clearop(h, oa.cast());
         } else if (*oa).operation != OP_NOP
             && ((*oa).start.line > line_count(h)
-                || (*oa).start.col > (h.line_len)((*oa).start.line)
+                || (*oa).start.col
+                    > crate::value::normal_mode::retired::callbacks::line_len((*oa).start.line)
                 || *m.did_error != 0)
         {
             clearopbeep(h, oa.cast());
@@ -63,7 +64,7 @@ unsafe fn nv_zet_upper(h: &NormalHost, cap: *mut Command) {
                 return;
             }
         };
-        (h.execute_ex)(command.as_ptr().cast());
+        crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr().cast());
     }
 }
 export!(reovim_nv_Zet,nv_zet_upper,(cap:*mut Command)->());
@@ -131,32 +132,32 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             return;
         }
         let mut line = -1;
-        let path = (h.grab_file)((*cap).count_one, &mut line);
+        let path = crate::value::normal_mode::retired::grab_file_name((*cap).count_one, &mut line);
         if path.is_null() {
             clearop(h, oa.cast());
             return;
         }
         if (*m.options).buffer_is_changed()
             && load::<i32>(*h.current_buf, h.buf_nwindows) <= 1
-            && !(h.hide_buffer)(*h.current_buf)
+            && !crate::value::normal_mode::retired::buf_hide(*h.current_buf)
         {
             (windows.buffer_autowrite)(*h.current_buf);
         }
-        (h.setpcmark)();
+        crate::value::normal_mode::retired::setpcmark();
         let result = crate::command::file_edit::reovim_do_ecmd(
             0,
             path,
             ptr::null_mut(),
             ptr::null_mut(),
             -1,
-            i32::from((h.hide_buffer)(*h.current_buf)),
+            i32::from(crate::value::normal_mode::retired::buf_hide(*h.current_buf)),
             *h.current_win,
             (*screen.popup).file_edit,
         );
         if result == 1 && (*cap).next == i32::from(b'F') && line >= 0 {
             (*cursor(h)).line = line;
-            (h.check_cursor_lnum)();
-            (h.beginline)(BL_SOL | BL_FIX);
+            crate::value::normal_mode::retired::callbacks::check_lnum();
+            crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
         }
         crate::allocation::reovim_xfree(path.cast(), m.allocation);
     }

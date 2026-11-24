@@ -115,7 +115,8 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
                 (*a.start).col = 0;
             }
         }
-        *a.start_width = (a.line_width)(super::arrow::current_line(a));
+        *a.start_width =
+            crate::input::edit::retired::reovim_insert_line_width(super::arrow::current_line(a));
         *t.blank_column.cast_mut() = m.max_column;
         if !*l.auto_indent {
             *a.indent_column = 0;
@@ -154,7 +155,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         }
         super::super::state::reovim_may_trigger_modechanged(b.state);
         *mhost.stop.cast_mut() = false;
-        if l.character() == 9 || (esc.inline_text)() {
+        if l.character() == 9 || crate::input::edit::retired::reovim_insert_inline_text() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(esc.window_valid)

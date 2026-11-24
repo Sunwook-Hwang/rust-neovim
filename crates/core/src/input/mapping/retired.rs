@@ -110,7 +110,7 @@ const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 
 /// `static linenr_T reovim_mapping_source_line(void) { return SOURCING_LNUM; }`
-unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
+pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
     unsafe {
         let stack = &raw const exestack;
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
@@ -130,7 +130,6 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     keys: &raw const reovim_key_host,
     compatibility: (&raw mut p_cpo).cast_const(),
     current_script: &raw const current_sctx,
-    source_line: reovim_mapping_source_line,
     mapped_control_c: &raw mut mapped_ctrl_c,
     buffer_control_c: B_MAPPED_CTRL_C,
     expansion_modes: &raw mut expand_mapmodes,
@@ -302,4 +301,4 @@ ex_entry! {
     ex_abclear => 1;
 }
 
-const _: () = assert!(size_of::<MappingHost>() == 416);
+const _: () = assert!(size_of::<MappingHost>() == 408);

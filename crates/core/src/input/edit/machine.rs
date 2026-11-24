@@ -22,7 +22,6 @@ pub struct MachineHost {
     pub need_timestamps: *const bool,
     pub message_scroll: *mut i32,
     pub fold_insert: u32,
-    pub timestamps: unsafe extern "C" fn(i32) -> i32,
     pub dispatch: *const super::dispatch::DispatchHost,
 }
 impl MachineHost {
@@ -271,7 +270,7 @@ pub unsafe extern "C" fn reovim_insert_check(
         if buffer::reovim_stuff_empty(b) {
             *h.did_timestamps = false;
             if *h.need_timestamps {
-                (h.timestamps)(0);
+                crate::input::edit::retired::reovim_insert_timestamps(0);
             }
         }
         *h.message_scroll = 0;

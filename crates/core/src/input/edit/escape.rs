@@ -13,8 +13,6 @@ pub struct EscapeHost {
     pub recording: *const i32,
     pub show_mode: *const i32,
     pub command_height: *const i64,
-    pub mark_insert: unsafe extern "C" fn(),
-    pub inline_text: unsafe extern "C" fn() -> bool,
 }
 impl EscapeHost {
     #[inline]
@@ -113,7 +111,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
                 .cast::<bool>() = true;
         }
         if *h.command_flags & h.keep_jumps == 0 {
-            (h.mark_insert)();
+            crate::input::edit::retired::reovim_insert_exit_mark();
         }
         if !no_move
             && ((*cursor(e)).col != 0 || (*cursor(e)).extra > 0)
@@ -136,7 +134,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
         }
         *(*b.state).mode.cast_mut() = 1;
         super::super::state::reovim_may_trigger_modechanged(b.state);
-        if l.character() == 9 || (h.inline_text)() {
+        if l.character() == 9 || crate::input::edit::retired::reovim_insert_inline_text() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(h.window_valid)

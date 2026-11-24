@@ -165,7 +165,7 @@ export!(reovim_normal_get_additional_char,normal_get_additional_char,(s:*mut Nor
 unsafe fn reset_register(h: &NormalHost) {
     unsafe {
         let reg = crate::input::register::reovim_get_default_register_name((*h.messages).registers);
-        (h.set_reg_var)(reg);
+        crate::value::normal_mode::retired::set_reg_var(reg);
     }
 }
 
@@ -208,7 +208,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         let finished = *h.finish_op;
         if (*s).oa.operation == OP_NOP {
             *h.finish_op = false;
-            (h.may_trigger_modechanged)();
+            crate::value::normal_mode::retired::may_trigger_modechanged();
         }
         if finished
             || (*s).ca.character == i32::from(b'r')
@@ -237,18 +237,18 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         if (*s).oa.operation == OP_NOP
             && (resume_edit() || *h.restart_visual_select == 1)
             && (*s).ca.result & CA_COMMAND_BUSY == 0
-            && (h.stuff_empty)()
+            && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
             && (*s).oa.register == 0
         {
             if *h.restart_visual_select == 1 {
                 *h.visual_select = true;
                 *h.visual_select_reg = 0;
-                (h.may_trigger_modechanged)();
-                (h.showmode)();
+                crate::value::normal_mode::retired::may_trigger_modechanged();
+                crate::value::normal_mode::retired::callbacks::show_mode();
                 *h.restart_visual_select = 0;
             }
             if resume_edit() {
-                (h.edit)(*h.restart_edit, false, 1);
+                crate::value::normal_mode::retired::edit(*h.restart_edit, false, 1);
             }
         }
         if *h.restart_visual_select == 2 {
@@ -382,7 +382,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
         ca.operator_count = ca.count;
         ca.count_one = if ca.count == 0 { 1 } else { ca.count };
         if (*s).toplevel && buffer::reovim_readbuf1_empty(b) {
-            (h.set_vcount)(
+            crate::value::normal_mode::retired::set_vcount(
                 i64::from(ca.count),
                 i64::from(ca.count_one),
                 (*s).set_prevcount,

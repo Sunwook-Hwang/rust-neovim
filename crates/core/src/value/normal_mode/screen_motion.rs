@@ -88,28 +88,32 @@ pub(super) unsafe fn nv_screengo(
                 }
             }
         }
-        (h.coladvance)(if (h.virtual_active)() && at_end {
-            MAXCOL
-        } else {
-            *want
-        });
+        crate::value::normal_mode::retired::callbacks::col_advance(
+            if crate::value::normal_mode::retired::callbacks::virtual_is_active() && at_end {
+                MAXCOL
+            } else {
+                *want
+            },
+        );
         if (*pos).col > 0 && load::<i32>(w, windows.win_wrap) != 0 {
             vp::reovim_validate_virtcol(w, v);
             let mut col = *virt;
             if col > first {
                 let showbreak = crate::options::reovim_get_showbreak_value(w, v.options);
                 if *showbreak != 0 {
-                    col -= (h.str_cells)(showbreak);
+                    col -= crate::value::normal_mode::retired::vim_strsize(showbreak);
                 }
             }
-            let code = crate::utf8::reovim_utf_ptr2char((h.cursor_pos_ptr)().cast());
+            let code = crate::utf8::reovim_utf_ptr2char(
+                crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
+            );
             if dir == FORWARD
                 && col < *want
                 && *want <= first
                 && code > 255
                 && !crate::unicode::reovim_isprint(code, (*(*h.messages).text).chartab)
             {
-                (h.oneright)();
+                crate::value::normal_mode::retired::callbacks::one_right();
             }
             if col > *want
                 && (if *want < first {
@@ -170,9 +174,11 @@ pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
                 })
                 / 2;
         }
-        (h.coladvance)(col);
+        crate::value::normal_mode::retired::callbacks::col_advance(col);
         if (*cap).next == i32::from(b'^') {
-            while matches!((h.gchar_cursor)(), 9 | 32) && (h.oneright)() {}
+            while matches!(crate::value::normal_mode::retired::gchar_cursor(), 9 | 32)
+                && crate::value::normal_mode::retired::callbacks::one_right()
+            {}
             *field::<i32>(w, v.win_valid) &= !2;
         }
         set_curswant_later(h, true);
@@ -213,7 +219,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
                 if *virt >= first && cont != 0 {
                     col += ((*virt - first) / cont + 1) * cont;
                 }
-                (h.coladvance)(col);
+                crate::value::normal_mode::retired::callbacks::col_advance(col);
                 vp::reovim_update_curswant_force(v);
                 if (*pos).col > 0 && *virt > col {
                     (*pos).col -= 1;
@@ -226,8 +232,12 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
                 (h.cursor_down)(count - 1, false);
             }
             let end = load::<i32>(w, windows.win_leftcol) + first;
-            (h.coladvance)(end - 1);
-            if (*pos).col > 0 && (h.utf_cells)((h.cursor_pos_ptr)().cast()) > 1 {
+            crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
+            if (*pos).col > 0
+                && crate::value::normal_mode::retired::utf_ptr2cells(
+                    crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
+                ) > 1
+            {
                 let mut col = 0;
                 plines::reovim_getvvcol(w, pos, ptr::null_mut(), ptr::null_mut(), &mut col, v.text);
                 if col >= load::<i32>(w, windows.win_leftcol) + first {
@@ -237,7 +247,11 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
             vp::reovim_update_curswant_force(v);
         }
         if (*cap).next == h.end_key as i32 || (*cap).next == h.keypad_end as i32 {
-            while matches!((h.gchar_cursor)(), 0 | 9 | 32) && (h.oneleft)() {}
+            while matches!(
+                crate::value::normal_mode::retired::gchar_cursor(),
+                0 | 9 | 32
+            ) && crate::value::normal_mode::retired::callbacks::one_left()
+            {}
             *field::<i32>(w, v.win_valid) &= !2;
         }
     }
@@ -251,7 +265,7 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
         let w = *h.current_win;
         let oa = (*cap).operator;
         (*oa).motion = 1;
-        (h.setpcmark)();
+        crate::value::normal_mode::retired::setpcmark();
         let pos = cursor(h);
         let top = || load::<i32>(w, windows.win_topline);
         let bottom = || load::<i32>(w, windows.win_botline);
@@ -332,7 +346,7 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
         if (*oa).operation == OP_NOP {
             vp::scroll::reovim_cursor_correct(w, v.scroll);
         }
-        (h.beginline)(BL_SOL | BL_FIX);
+        crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
     }
 }
 export!(reovim_nv_scroll,nv_scroll,(cap:*mut Command)->());
