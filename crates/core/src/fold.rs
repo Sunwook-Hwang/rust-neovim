@@ -1462,18 +1462,9 @@ pub struct FoldLine {
     pub end: i32,
     pub previous_end: i32,
 }
-unsafe extern "C" {
-    #[link_name = "strstr"]
-    fn marker_strstr(string: *const u8, needle: *const u8) -> *mut u8;
-    #[link_name = "strncmp"]
-    fn marker_compare_native(
-        a: *const core::ffi::c_char,
-        b: *const core::ffi::c_char,
-        length: usize,
-    ) -> i32;
-    #[link_name = "atoi"]
-    fn marker_number(string: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::{
+    atoi as marker_number, strncmp as marker_compare_native, strstr as marker_strstr,
+};
 unsafe fn marker_compare(a: *const u8, b: *const u8, length: usize) -> i32 {
     unsafe { marker_compare_native(a.cast(), b.cast(), length) }
 }

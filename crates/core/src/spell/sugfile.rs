@@ -22,11 +22,7 @@ const EOF: i32 = -1;
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
 
-use crate::ffi::libc_ext::fclose;
-use crate::ffi::libc_ext::fwrite;
-unsafe extern "C" {
-    fn fputc(c: i32, fd: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::{fclose, fputc, fwrite};
 pub(super) unsafe fn say(spin: *const c_void, text: *const u8) {
     unsafe {
         let verbose = *at::<i32>(spin.cast_mut(), OFF_SI_VERBOSE) != 0;

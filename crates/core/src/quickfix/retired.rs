@@ -140,17 +140,10 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
 use crate::ffi::libc_ext::__errno_location;
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::__error;
-pub(super) use crate::ffi::libc_ext::fclose;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
 pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fn __errno_location() -> *mut i32;
-    pub(super) fn fgets(buf: *mut u8, size: i32, file: *mut c_void) -> *mut u8;
-    pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    pub(super) fn ferror(file: *mut c_void) -> i32;
-}
 
 pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
     unsafe {
@@ -199,9 +192,13 @@ pub(super) unsafe fn reovim_qf_input_errno() -> *mut i32 {
     unsafe {
         __error()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     unsafe {
         __errno_location()
+    }
+    #[cfg(windows)]
+    unsafe {
+        _errno()
     }
 }
 

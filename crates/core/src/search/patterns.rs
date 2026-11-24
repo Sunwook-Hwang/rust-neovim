@@ -2012,15 +2012,13 @@ use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
 
-unsafe extern "C" {
-    fn atol(source: *const u8) -> i64;
-    #[cfg(target_vendor = "apple")]
-    fn __error() -> *mut i32;
-    #[cfg(all(unix, not(target_vendor = "apple")))]
-    fn __errno_location() -> *mut i32;
-    #[cfg(windows)]
-    fn _errno() -> *mut i32;
-}
+#[cfg(all(unix, not(target_vendor = "apple")))]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_vendor = "apple")]
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+use crate::ffi::libc_ext::atol;
 #[allow(clippy::too_many_arguments)]
 unsafe fn do_search(
     h: &SearchHost,
@@ -2127,7 +2125,10 @@ unsafe fn do_search(
                 if (*p).is_ascii_digit() || matches!(*p, 43 | 45) {
                     (*slot).offset.amount = if (*p).is_ascii_digit() || (*p.add(1)).is_ascii_digit()
                     {
-                        atol(p)
+                        #[allow(clippy::unnecessary_cast)]
+                        {
+                            atol(p) as i64
+                        }
                     } else if *p == 45 {
                         -1
                     } else {

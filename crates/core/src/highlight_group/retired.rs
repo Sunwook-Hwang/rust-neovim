@@ -49,11 +49,8 @@ use crate::ffi::libc_ext::{atoi, strtol};
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    fn strncasecmp(left: *const u8, right: *const u8, count: usize) -> i32;
-}
+pub(crate) use crate::ffi::libc_ext::strcasecmp;
+use crate::ffi::libc_ext::strncasecmp;
 
 // Verified offsets and constants (from C build headers).
 const K_OPT_BACKGROUND: i32 = 13;
