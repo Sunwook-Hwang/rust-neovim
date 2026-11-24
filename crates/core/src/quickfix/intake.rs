@@ -152,9 +152,9 @@ unsafe fn file(e: *mut Exarg) {
             s = *field(
                 win,
                 if properties::ll_window(win) {
-                    owner.window_reference
+                    crate::quickfix::OFF_WIN_LL_REF
                 } else {
-                    owner.window_list
+                    crate::quickfix::OFF_WIN_LL
                 },
             );
             if s.is_null() {

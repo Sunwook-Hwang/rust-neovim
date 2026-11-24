@@ -31,11 +31,7 @@ pub(crate) struct ReadHost {
     pub(crate) exceptions: *const ExceptionHost,
     pub(crate) lines: *const Lines,
     pub(super) temp: *const TempHost,
-    pub(super) read_only: i32,
     pub(super) events: [i32; 4],
-    pub(crate) not_edited: i32,
-    pub(super) changed_error: unsafe extern "C-unwind" fn(),
-    pub(super) conversion_error: unsafe extern "C" fn(i32) -> *const u8,
 }
 
 impl ReadHost {
@@ -63,12 +59,12 @@ impl ReadHost {
                 if reovim_vars_charconvert(enc, c"utf-8".as_ptr().cast(), name, temp, m.vars) == 0 {
                     Some(1)
                 } else {
-                    *fd = reovim_os_open(temp, self.read_only, 0);
+                    *fd = reovim_os_open(temp, super::retired::O_RDONLY, 0);
                     (*fd < 0).then_some(2)
                 }
             };
             if let Some(code) = error {
-                reovim_msg((self.conversion_error)(code), 0, m);
+                reovim_msg(super::retired::read_conversion_error(code), 0, m);
                 if !temp.is_null() {
                     reovim_os_remove(temp);
                     reovim_xfree(temp.cast(), m.allocation);
@@ -76,7 +72,7 @@ impl ReadHost {
                 }
             }
             if *fd < 0 {
-                *fd = reovim_os_open(name, self.read_only, 0);
+                *fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
             }
             temp
         }
@@ -103,11 +99,11 @@ impl ReadHost {
                 return 0;
             }
             if *w.current_buf != orig {
-                (self.changed_error)();
+                super::retired::read_changed_error();
                 return 0;
             }
             if reovim_setfname(*w.current_buf, name, short, false, w) != 0 {
-                *field::<i32>(*w.current_buf, w.buffer_flags) |= self.not_edited;
+                *field::<i32>(*w.current_buf, w.buffer_flags) |= super::retired::BF_NOTEDITED;
             }
             apply(self.events[2]);
             if *field::<i32>(*w.current_buf, w.buf_listed) != 0 {

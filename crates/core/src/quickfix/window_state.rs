@@ -9,10 +9,7 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn sync_parent(w: *mut c_void) {
     unsafe {
-        let p = properties::reovim_qf_find_file_window(*field(
-            w,
-            retired::reovim_quickfix_host.window_reference,
-        ));
+        let p = properties::reovim_qf_find_file_window(*field(w, crate::quickfix::OFF_WIN_LL_REF));
         if !p.is_null() {
             *field::<i64>(p, WINDOW_HISTORY) = *field(w, WINDOW_HISTORY)
         }
@@ -20,15 +17,14 @@ unsafe fn sync_parent(w: *mut c_void) {
 }
 unsafe fn sync_reference(p: *mut c_void) {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let s = *field::<*mut Stack>(p, owner.window_list);
+        let s = *field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL);
         if s.is_null() {
             return;
         }
         let windows = &retired::reovim_window_host;
         let mut w = *windows.first_win;
         while !w.is_null() {
-            if *field::<*mut Stack>(w, owner.window_reference) == s
+            if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
                 && crate::storage::buffer::reovim_buffer_type(
                     *field(w, windows.win_buffer),
                     2,
@@ -76,7 +72,7 @@ unsafe fn current(w: *mut c_void) -> i32 {
         let mut s = *owner.global;
         assert!(!s.is_null());
         if properties::ll_window(w) {
-            s = *field(w, owner.window_reference)
+            s = *field(w, crate::quickfix::OFF_WIN_LL_REF)
         }
         (*(*s).lists.add((*s).current as usize)).index
     }
@@ -93,9 +89,9 @@ unsafe fn valid(w: *mut c_void, id: u32) -> bool {
             s = *field(
                 w,
                 if properties::ll_window(w) {
-                    owner.window_reference
+                    crate::quickfix::OFF_WIN_LL_REF
                 } else {
-                    owner.window_list
+                    crate::quickfix::OFF_WIN_LL
                 },
             );
         }
@@ -122,7 +118,7 @@ unsafe fn adjust(
             return false;
         }
         if !w.is_null() {
-            s = *field(w, o.window_list);
+            s = *field(w, crate::quickfix::OFF_WIN_LL);
             if s.is_null() {
                 return false;
             }

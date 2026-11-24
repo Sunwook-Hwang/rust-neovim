@@ -175,7 +175,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             let full = super::files::reovim_tag_full_filename(t, frame);
             if !full.is_null() {
                 crate::message::reovim_msg_outtrans(full, 5, false, message);
-                (super::retired::reovim_regex_host.free)(full.cast());
+                super::retired::reovim_regex_host.free(full.cast());
             }
             if *m.column > 0 {
                 crate::message::reovim_msg_putchar(10, message);
@@ -302,8 +302,8 @@ pub(crate) unsafe fn reovim_tag_location_list(
         let r = &super::retired::reovim_regex_host;
         let v = r.values;
         let mut name = [0u8; 129];
-        let fname = (r.alloc)(super::files::MAX_PATH + 1).cast::<u8>();
-        let cmd = (r.alloc)((COMMAND_SIZE + 1) as usize).cast::<u8>();
+        let fname = r.alloc(super::files::MAX_PATH + 1).cast::<u8>();
+        let cmd = r.alloc((COMMAND_SIZE + 1) as usize).cast::<u8>();
         let list = value::reovim_tv_list_alloc(v, 0);
         let mut t = MaybeUninit::<Pointers>::uninit();
         let t = t.as_mut_ptr();
@@ -317,7 +317,7 @@ pub(crate) unsafe fn reovim_tag_location_list(
                 continue;
             }
             crate::text::reovim_text_strlcpy(fname, full, super::files::MAX_PATH);
-            (r.free)(full.cast());
+            r.free(full.cast());
             let mut line = 0;
             if (*(*t).command).is_ascii_digit() {
                 line = atoi((*t).command.cast());
@@ -388,8 +388,8 @@ pub(crate) unsafe fn reovim_tag_location_list(
             ptr::null_mut(),
         );
         value::reovim_tv_list_free(v, list);
-        (r.free)(fname.cast());
-        (r.free)(cmd.cast());
+        r.free(fname.cast());
+        r.free(cmd.cast());
         1
     }
 }

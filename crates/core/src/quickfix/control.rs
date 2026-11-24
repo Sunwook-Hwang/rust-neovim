@@ -231,11 +231,10 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
 }
 unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
         let buffer = *w
             .add(retired::reovim_window_host.win_buffer)
             .cast::<*mut c_void>();
-        let reference = *w.add(owner.window_reference).cast::<*mut Stack>();
+        let reference = *w.add(crate::quickfix::OFF_WIN_LL_REF).cast::<*mut Stack>();
         if crate::storage::buffer::reovim_buffer_type(
             buffer,
             2,
@@ -244,7 +243,7 @@ unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
         {
             reference
         } else {
-            *w.add(owner.window_list).cast::<*mut Stack>()
+            *w.add(crate::quickfix::OFF_WIN_LL).cast::<*mut Stack>()
         }
     }
 }
@@ -255,7 +254,7 @@ unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
             return;
         }
         let owner = &retired::reovim_quickfix_host;
-        let slot = to.add(owner.window_list).cast::<*mut Stack>();
+        let slot = to.add(crate::quickfix::OFF_WIN_LL).cast::<*mut Stack>();
         let from_history = *from.add(WINDOW_HISTORY).cast::<i64>();
         *slot = super::reovim_qf_alloc_stack(1, from_history as i32, owner);
         *to.add(WINDOW_HISTORY).cast::<i64>() = (**slot).capacity as i64;

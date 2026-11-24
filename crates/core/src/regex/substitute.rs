@@ -58,14 +58,14 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     if len < capacity as usize {
                         ptr::copy_nonoverlapping(*slot, dest, len + 1);
                         out += len;
-                        (h.free)((*slot).cast());
+                        h.free((*slot).cast());
                         *slot = ptr::null_mut();
                     }
                 }
             } else {
                 let previous = *h.can_submatch;
                 let mut saved = core::mem::MaybeUninit::<SubMatch>::uninit();
-                (h.free)((*slot).cast());
+                h.free((*slot).cast());
                 *slot = ptr::null_mut();
                 if previous {
                     ptr::copy_nonoverlapping(h.rsm, saved.as_mut_ptr(), 1);
@@ -137,7 +137,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     }
                     if slash && flags & 4 != 0 {
                         let text = crate::regex::reovim_regex_escape_backslash(*slot);
-                        (h.free)((*slot).cast());
+                        h.free((*slot).cast());
                         *slot = text;
                     }
                     out += garray::string_len(*slot);
@@ -486,7 +486,7 @@ unsafe fn vim_regsub_multi(
         (*h.rex).maxline = ptr::read(
             (*h.current_buf)
                 .cast::<u8>()
-                .add(h.buffer_line_count)
+                .add(h.buffer_line_count())
                 .cast::<i32>(),
         ) - line;
         (*h.rex).linebreak = false;

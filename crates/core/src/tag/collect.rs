@@ -107,7 +107,7 @@ unsafe fn add(
             *(*t).name_end = 0;
             let len = (*t).name_end.offset_from((*t).name) as usize;
             let size = len + 15;
-            record = (r.alloc)(size).cast::<u8>();
+            record = r.alloc(size).cast::<u8>();
             ptr::copy_nonoverlapping((*t).name, record, len + 1);
             *record.add(len) = b'@';
             let lang = ptr::addr_of!((*s).language).cast::<u8>();
@@ -136,7 +136,7 @@ unsafe fn add(
                 let size = end.offset_from(command);
                 if size > 2 {
                     let len = (size - 2) as usize;
-                    record = (r.alloc)(len + 2).cast();
+                    record = r.alloc(len + 2).cast();
                     ptr::copy_nonoverlapping(command.add(2), record, len);
                     *record.add(len) = 0;
                 } else {
@@ -145,7 +145,7 @@ unsafe fn add(
                 (*s).search_pattern = false;
             } else {
                 let len = (*t).name_end.offset_from((*t).name) as usize;
-                record = (r.alloc)(len + 2).cast();
+                record = r.alloc(len + 2).cast();
                 ptr::copy_nonoverlapping((*t).name, record, len);
                 *record.add(len) = 0;
                 if super::retired::State & 16 != 0 {
@@ -156,7 +156,7 @@ unsafe fn add(
             let prefix = crate::text::length((*s).filename);
             let line_len = crate::text::length((*s).line);
             let len = prefix + line_len + 3;
-            record = (r.alloc)(len + 2).cast::<u8>();
+            record = r.alloc(len + 2).cast::<u8>();
             *record = (bucket + 1) as u8;
             ptr::copy_nonoverlapping((*s).filename, record.add(1), prefix + 1);
             if crate::paths::native_paths().backslash_filenames() {
@@ -186,7 +186,7 @@ unsafe fn add(
                 (*array).len += 1;
                 (*s).count += 1;
             } else {
-                (r.free)(record.cast());
+                r.free(record.cast());
             }
         }
     }
@@ -241,8 +241,8 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
             }
             if *(*s).line.offset(((*s).line_size - 2) as isize) != 0 {
                 (*s).line_size *= 2;
-                (r.free)((*s).line.cast());
-                (*s).line = (r.alloc)((*s).line_size as usize).cast();
+                r.free((*s).line.cast());
+                (*s).line = r.alloc((*s).line_size as usize).cast();
                 if (*s).state == 4 || (*s).state == 1 {
                     super::retired::vim_ignored =
                         super::stream::seek_file((*s).file, info.current, 0);

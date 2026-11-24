@@ -52,9 +52,9 @@ pub(crate) unsafe fn reovim_tag_jump(
         let old_typed = *s.key_typed;
         let preview = *w.tag_preview;
         let len = super::packed_len(source) + 1;
-        let line = (r.alloc)(len).cast::<u8>();
+        let line = r.alloc(len).cast::<u8>();
         ptr::copy(source, line, len);
-        let pattern = (r.alloc)(LINE_SIZE).cast::<u8>();
+        let pattern = r.alloc(LINE_SIZE).cast::<u8>();
         let mut owned_filename = ptr::null_mut();
         let mut full = ptr::null_mut();
         let mut ret = 0;
@@ -93,9 +93,9 @@ pub(crate) unsafe fn reovim_tag_jump(
                 )
             {
                 ret = 99;
-                (r.free)(super::retired::nofile_fname.cast());
+                r.free(super::retired::nofile_fname.cast());
                 let n = crate::text::length(filename) + 1;
-                super::retired::nofile_fname = (r.alloc)(n).cast();
+                super::retired::nofile_fname = r.alloc(n).cast();
                 ptr::copy_nonoverlapping(filename, super::retired::nofile_fname, n);
                 break 'work;
             }
@@ -345,10 +345,10 @@ pub(crate) unsafe fn reovim_tag_jump(
             }
         }
         *w.tag_preview = 0;
-        (r.free)(line.cast());
-        (r.free)(pattern.cast());
-        (r.free)(owned_filename.cast());
-        (r.free)(full.cast());
+        r.free(line.cast());
+        r.free(pattern.cast());
+        r.free(owned_filename.cast());
+        r.free(full.cast());
         ret
     }
 }

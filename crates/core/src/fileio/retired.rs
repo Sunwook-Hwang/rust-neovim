@@ -1,13 +1,7 @@
 //! Direct C entry points, globals (`vim_tempdir_dp`, `reovim_file_pattern_host`), and host structs for retired `fileio.c`.
 use super::{
-    encoding,
-    messages::MessageHost,
-    names,
-    patterns::PatternHost,
-    read::{self, Host as InputHost},
-    read_stream::StreamHost,
-    read_support::ReadHost,
-    reload, stdio, timestamps,
+    encoding, messages, names, patterns::PatternHost, read, read_support::ReadHost, reload, stdio,
+    timestamps,
 };
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
@@ -37,7 +31,6 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
 pub(super) const MAXPATHL: usize = 1024;
@@ -49,9 +42,9 @@ pub(super) const MAXPATHL: usize = 1024;
 pub(super) const BASENAMELEN: usize = 250;
 const TEMP_FILE_PATH_MAXLEN: usize = 256;
 const NAMEBUFF_SIZE: usize = 4096;
-const BF_NOTEDITED: i32 = 8;
-const UPD_NOT_VALID: i32 = 40;
-const K_OPT_FILEENCODING: i32 = 92;
+pub(super) const BF_NOTEDITED: i32 = 8;
+pub(super) const UPD_NOT_VALID: i32 = 40;
+pub(super) const K_OPT_FILEENCODING: i32 = 92;
 pub(super) const VV_FCS_REASON: i32 = 38;
 pub(super) const VV_FCS_CHOICE: i32 = 39;
 pub(super) const MODE_NORMAL_BUSY: i32 = 4097;
@@ -61,31 +54,31 @@ const UV_FS_COPYFILE_EXCL: i32 = 1;
 const UV_EOF: i32 = -4095;
 
 #[cfg(unix)]
-const O_RDONLY: i32 = 0;
+pub(super) const O_RDONLY: i32 = 0;
 #[cfg(windows)]
-const O_RDONLY: i32 = 0;
+pub(super) const O_RDONLY: i32 = 0;
 
 #[cfg(unix)]
-const EINTR: i32 = 4;
+pub(super) const EINTR: i32 = 4;
 #[cfg(windows)]
-const EINTR: i32 = 4;
+pub(super) const EINTR: i32 = 4;
 
 #[cfg(unix)]
-const UV_ENOENT: i32 = -2;
+pub(super) const UV_ENOENT: i32 = -2;
 #[cfg(windows)]
-const UV_ENOENT: i32 = -4058;
+pub(super) const UV_ENOENT: i32 = -4058;
 
 #[cfg(unix)]
-const UV_EFBIG: i32 = -27;
+pub(super) const UV_EFBIG: i32 = -27;
 #[cfg(windows)]
-const UV_EFBIG: i32 = -4037;
+pub(super) const UV_EFBIG: i32 = -4037;
 
 #[cfg(target_os = "macos")]
-const UV_EOVERFLOW: i32 = -84;
+pub(super) const UV_EOVERFLOW: i32 = -84;
 #[cfg(all(unix, not(target_os = "macos")))]
-const UV_EOVERFLOW: i32 = -75;
+pub(super) const UV_EOVERFLOW: i32 = -75;
 #[cfg(windows)]
-const UV_EOVERFLOW: i32 = UV_EFBIG;
+pub(super) const UV_EOVERFLOW: i32 = UV_EFBIG;
 
 const S_IFMT: u64 = 0o170000;
 const S_IFREG: u64 = 0o100000;
@@ -180,19 +173,19 @@ unsafe extern "C" {
     static reovim_memline_host: MemlineHost;
     static reovim_mbyte_host: MbyteHost;
     static reovim_screen_host: ScreenHost;
-    static reovim_message_core_host: MessageCoreHost;
+    pub(super) static reovim_message_core_host: MessageCoreHost;
     static reovim_autocmd_dispatch_host: DispatchHost;
     static reovim_ex_exception_host: ExceptionHost;
     static mut NameBuff: u8;
-    static p_fencs: *mut u8;
-    static p_ccv: *mut u8;
+    pub(super) static p_fencs: *mut u8;
+    pub(super) static p_ccv: *mut u8;
     static p_fic: i32;
     static p_ar: i32;
     static p_ur: i64;
-    static msg_listdo_overwrite: i32;
-    static stdin_fd: i32;
-    static recoverymode: bool;
-    static cmdmod: i32;
+    pub(super) static msg_listdo_overwrite: i32;
+    pub(super) static stdin_fd: i32;
+    pub(super) static recoverymode: bool;
+    pub(super) static cmdmod: i32;
     static no_check_timestamps: i32;
     static mut did_check_timestamps: bool;
     static mut need_check_timestamps: bool;
@@ -242,11 +235,11 @@ unsafe fn errno_ptr() -> *const i32 {
     }
 }
 
-unsafe extern "C" fn read_errno_address() -> *const i32 {
+pub(super) unsafe extern "C" fn read_errno_address() -> *const i32 {
     unsafe { errno_ptr() }
 }
 
-unsafe extern "C" fn pattern_brace_error(missing_open: bool) {
+pub(super) unsafe extern "C" fn pattern_brace_error(missing_open: bool) {
     unsafe {
         if missing_open {
             emsg(c"E219: Missing {.".as_ptr().cast());
@@ -256,7 +249,7 @@ unsafe extern "C" fn pattern_brace_error(missing_open: bool) {
     }
 }
 
-unsafe extern "C-unwind" fn read_changed_error() {
+pub(super) unsafe extern "C-unwind" fn read_changed_error() {
     unsafe {
         emsg(
             c"E812: Autocommands changed buffer or buffer name"
@@ -266,7 +259,7 @@ unsafe extern "C-unwind" fn read_changed_error() {
     }
 }
 
-unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
+pub(super) unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
     match id {
         0 => c"Can't find temp file for conversion".as_ptr().cast(),
         1 => c"Conversion with 'charconvert' failed".as_ptr().cast(),
@@ -274,17 +267,17 @@ unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
     }
 }
 
-unsafe extern "C" fn read_rewind(fd: i32) -> bool {
+pub(super) unsafe extern "C" fn read_rewind(fd: i32) -> bool {
     unsafe { lseek(fd, 0, 0) == 0 }
 }
 
-unsafe extern "C-unwind" fn read_failed_conversion() {
+pub(super) unsafe extern "C-unwind" fn read_failed_conversion() {
     unsafe {
         emsg(c"E202: Conversion made file unreadable!".as_ptr().cast());
     }
 }
 
-unsafe extern "C" fn file_message_translation(id: i32, count: i64) -> *const u8 {
+pub(super) unsafe extern "C" fn file_message_translation(id: i32, count: i64) -> *const u8 {
     match id {
         0 => c"[unix]".as_ptr().cast(),
         1 => c"[dos]".as_ptr().cast(),
@@ -307,7 +300,7 @@ unsafe extern "C" fn file_message_translation(id: i32, count: i64) -> *const u8 
     }
 }
 
-unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
+pub(super) unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
     let mode = (perm as u64) & S_IFMT;
     if mode == S_IFREG {
         0
@@ -324,14 +317,14 @@ unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
     }
 }
 
-unsafe extern "C" fn file_restore_stdin() {
+pub(super) unsafe extern "C" fn file_restore_stdin() {
     #[cfg(unix)]
     unsafe {
         let _ = dup(2);
     }
 }
 
-unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
+pub(super) unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
     const MESSAGES: &[&CStr] = &[
         c"",
         c"Illegal file name",
@@ -542,18 +535,11 @@ pub static reovim_file_pattern_host: PatternHost = PatternHost {
     paths: &raw const reovim_native_path_host,
     options: &raw const reovim_option_host,
     allocation: &raw const reovim_allocation_host,
-    brace_error: pattern_brace_error,
 };
 
 unsafe impl Sync for PatternHost {}
 unsafe impl Send for ReadHost {}
 unsafe impl Sync for ReadHost {}
-unsafe impl Send for StreamHost {}
-unsafe impl Sync for StreamHost {}
-unsafe impl Send for MessageHost {}
-unsafe impl Sync for MessageHost {}
-unsafe impl Send for InputHost {}
-unsafe impl Sync for InputHost {}
 
 static DIRECTORY_HOST: DirectoryHostInit = DirectoryHostInit {
     arrays: &raw const reovim_array_host,
@@ -669,91 +655,39 @@ static READ_HOST: ReadHost = ReadHost {
     exceptions: &raw const reovim_ex_exception_host,
     lines: &raw const reovim_memline_host,
     temp: (&raw const TEMP_HOST).cast(),
-    read_only: O_RDONLY,
     events: [
         EVENT_BUFDELETE,
         EVENT_BUFWIPEOUT,
         EVENT_BUFNEW,
         EVENT_BUFADD,
     ],
-    not_edited: BF_NOTEDITED,
-    changed_error: read_changed_error,
-    conversion_error: read_conversion_error,
 };
 
-static MESSAGE_HOST: MessageHost = MessageHost {
-    messages: &raw const reovim_message_core_host,
-    list_overwrite: &raw const msg_listdo_overwrite,
-    crnl: cfg!(windows),
-    translate: file_message_translation,
-};
+pub(super) const INPUT_EVENTS: [i32; 11] = [
+    EVENT_BUFREADCMD,
+    EVENT_FILEREADCMD,
+    EVENT_BUFNEWFILE,
+    EVENT_FILTERREADPRE,
+    EVENT_STDINREADPRE,
+    EVENT_BUFREADPRE,
+    EVENT_FILEREADPRE,
+    EVENT_FILTERREADPOST,
+    EVENT_BUFREADPOST,
+    EVENT_FILEREADPOST,
+    EVENT_FILETYPE,
+];
 
-static STREAM_HOST: OnceLock<StreamHost> = OnceLock::new();
-static INPUT_HOST: OnceLock<InputHost> = OnceLock::new();
-
-fn stream_host() -> &'static StreamHost {
-    STREAM_HOST.get_or_init(|| unsafe {
-        StreamHost {
-            read: &READ_HOST,
-            encodings: &raw const p_fencs,
-            charconvert: &raw const p_ccv,
-            bad_char: reovim_window_host.buffer_start_encoding + size_of::<*mut c_void>(),
-            rewind: read_rewind,
-            errno: read_errno_address,
-            interrupted: EINTR,
-            failed_convert: read_failed_conversion,
-        }
-    })
-}
-
-pub(super) fn input_host() -> &'static InputHost {
-    INPUT_HOST.get_or_init(|| unsafe {
-        let orig_size = reovim_window_host.read_mtime_ns + 8;
-        let orig_mode = reovim_window_host.read_mtime_ns + 16;
+pub(super) unsafe fn deleted_offsets() -> [usize; 4] {
+    unsafe {
         let del0 = reovim_memline_host.deleted_bytes;
         let del1 = reovim_memline_host.deleted_bytes2;
-        InputHost {
-            stream: stream_host(),
-            messages: &MESSAGE_HOST,
-            paths: &raw const reovim_native_path_host,
-            stdin_fd: &raw const stdin_fd,
-            recovery: &raw const recoverymode,
-            cmod: &raw const cmdmod,
-            maxpath: MAXPATHL,
-            time: reovim_window_host.buffer_modified_seconds,
-            nsec: reovim_window_host.buffer_modified_nanoseconds,
-            original_size: orig_size,
-            mode: orig_mode,
-            deleted: [
-                del0,
-                del1,
-                del1 + size_of::<usize>(),
-                del1 + 2 * size_of::<usize>(),
-            ],
-            events: [
-                EVENT_BUFREADCMD,
-                EVENT_FILEREADCMD,
-                EVENT_BUFNEWFILE,
-                EVENT_FILTERREADPRE,
-                EVENT_STDINREADPRE,
-                EVENT_BUFREADPRE,
-                EVENT_FILEREADPRE,
-                EVENT_FILTERREADPOST,
-                EVENT_BUFREADPOST,
-                EVENT_FILEREADPOST,
-                EVENT_FILETYPE,
-            ],
-            encoding_id: K_OPT_FILEENCODING,
-            not_found: UV_ENOENT,
-            too_big: UV_EFBIG,
-            overflow: UV_EOVERFLOW,
-            redraw: UPD_NOT_VALID,
-            kind: file_input_kind,
-            translate: file_input_translation,
-            cloexec: crate::filesystem::descriptors::os_set_cloexec,
-            restore_stdin: file_restore_stdin,
-        }
-    })
+        [
+            del0,
+            del1,
+            del1 + size_of::<usize>(),
+            del1 + 2 * size_of::<usize>(),
+        ]
+    }
 }
 
 unsafe fn remove_recursive(name: *const u8) -> i32 {
@@ -819,7 +753,7 @@ pub unsafe extern "C-unwind" fn c_add_quoted_fname(
     buf: *const c_void,
     fname: *const u8,
 ) {
-    unsafe { MESSAGE_HOST.quoted(ret_buf, buf_len, buf.cast_mut(), fname) }
+    unsafe { messages::quoted(ret_buf, buf_len, buf.cast_mut(), fname) }
 }
 #[unsafe(export_name = "buf_check_timestamp")]
 pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
@@ -869,7 +803,7 @@ pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
 }
 #[unsafe(export_name = "filemess")]
 pub unsafe extern "C-unwind" fn c_filemess(buf: *mut c_void, name: *const u8, s: *const u8) {
-    unsafe { MESSAGE_HOST.message(buf, name, s) }
+    unsafe { messages::message(buf, name, s) }
 }
 #[unsafe(export_name = "get2c")]
 pub unsafe extern "C" fn c_get2c(fd: *mut c_void) -> i32 {
@@ -925,11 +859,11 @@ pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot
 }
 #[unsafe(export_name = "msg_add_fileformat")]
 pub unsafe extern "C-unwind" fn c_msg_add_fileformat(eol_type: i32) -> bool {
-    unsafe { MESSAGE_HOST.format(eol_type) }
+    unsafe { messages::format(eol_type) }
 }
 #[unsafe(export_name = "msg_add_lines")]
 pub unsafe extern "C-unwind" fn c_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64) {
-    unsafe { MESSAGE_HOST.count(insert_space, lnum, nchars) }
+    unsafe { messages::count(insert_space, lnum, nchars) }
 }
 #[unsafe(export_name = "need_conversion")]
 pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {

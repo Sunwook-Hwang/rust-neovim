@@ -247,7 +247,7 @@ unsafe fn view(split: bool) {
         let mut s = *owner.global;
         assert!(!s.is_null());
         if properties::ll_window(*w.current_win) {
-            s = *field(*w.current_win, owner.window_reference);
+            s = *field(*w.current_win, crate::quickfix::OFF_WIN_LL_REF);
         }
         if (*current(s)).count <= 0 {
             navigation_error(0);

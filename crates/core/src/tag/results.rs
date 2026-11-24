@@ -37,7 +37,7 @@ pub(crate) unsafe fn reovim_tag_expand(
     unsafe {
         let r = &super::retired::reovim_regex_host;
         let mut size = 100;
-        let mut buffer = (r.alloc)(size).cast::<u8>();
+        let mut buffer = r.alloc(size).cast::<u8>();
         let slash = *pat == b'/';
         let flags = 4 | 32 | 256 | if names { 2 } else { 0 } | if slash { 0 } else { 8 };
         let filename = *super::retired::curbuf
@@ -83,7 +83,7 @@ pub(crate) unsafe fn reovim_tag_expand(
                 i += 1;
             }
         }
-        (r.free)(buffer.cast());
+        r.free(buffer.cast());
         result
     }
 }
@@ -97,7 +97,7 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const 
             }
             return 0;
         }
-        let buffer = (r.alloc)(super::files::MAX_PATH).cast::<u8>();
+        let buffer = r.alloc(super::files::MAX_PATH).cast::<u8>();
         let mut len = 0;
         if !start.is_null() {
             if end.is_null() {
@@ -113,7 +113,7 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const 
         *buffer.add(len) = 0;
         let result =
             value::reovim_tv_dict_add_str_len(v, d, key, crate::text::length(key), buffer, -1);
-        (r.free)(buffer.cast());
+        r.free(buffer.cast());
         result
     }
 }
@@ -147,12 +147,12 @@ pub(crate) unsafe fn reovim_tag_get_results(
         for i in 0..count {
             let record = *matches.add(i as usize);
             if super::parse_match(record, t) == 0 {
-                (r.free)(record.cast());
+                r.free(record.cast());
                 continue;
             }
             let static_tag = super::static_tag(t);
             if prefix((*t).name, c"!_TAG_".as_ptr().cast(), 6) {
-                (r.free)(record.cast());
+                r.free(record.cast());
                 continue;
             }
             let d = value::reovim_tv_dict_alloc(v);
@@ -181,7 +181,7 @@ pub(crate) unsafe fn reovim_tag_get_results(
             {
                 result = 0;
             }
-            (r.free)(full.cast());
+            r.free(full.cast());
             if !(*t).command_end.is_null() {
                 let mut p = (*t).command_end.add(3);
                 while !matches!(*p, 0 | b'\n' | b'\r') {
@@ -221,9 +221,9 @@ pub(crate) unsafe fn reovim_tag_get_results(
                     p = p.add(crate::utf8::reovim_utf_ptr2len(p) as usize);
                 }
             }
-            (r.free)(record.cast());
+            r.free(record.cast());
         }
-        (r.free)(matches.cast());
+        r.free(matches.cast());
         result
     }
 }

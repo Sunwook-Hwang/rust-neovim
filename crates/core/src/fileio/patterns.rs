@@ -13,7 +13,6 @@ pub(crate) struct PatternHost {
     pub(super) paths: *const NativePathHost,
     pub(super) options: *const OptionHost,
     pub(super) allocation: *const AllocationHost,
-    pub(super) brace_error: unsafe extern "C" fn(bool),
 }
 
 impl PatternHost {
@@ -152,7 +151,7 @@ impl PatternHost {
             }
             append(&[0]);
             if nested != 0 {
-                (self.brace_error)(nested < 0);
+                super::retired::pattern_brace_error(nested < 0);
                 reovim_xfree(out.cast(), self.allocation);
                 return ptr::null_mut();
             }

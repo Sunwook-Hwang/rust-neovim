@@ -13,10 +13,10 @@ unsafe fn location(w: *mut c_void) -> *mut Stack {
     unsafe {
         let o = owner();
         if properties::ll_window(w) {
-            return *field(w, o.window_reference);
+            return *field(w, crate::quickfix::OFF_WIN_LL_REF);
         }
-        super::reovim_qf_free_location(field(w, o.window_reference), o);
-        let slot = field::<*mut Stack>(w, o.window_list);
+        super::reovim_qf_free_location(field(w, crate::quickfix::OFF_WIN_LL_REF), o);
+        let slot = field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
         if (*slot).is_null() {
             *slot = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32, o)
         }
@@ -25,7 +25,7 @@ unsafe fn location(w: *mut c_void) -> *mut Stack {
 }
 unsafe fn set_location(w: *mut c_void, s: *mut Stack) {
     unsafe {
-        *field(w, owner().window_list) = s;
+        *field(w, crate::quickfix::OFF_WIN_LL) = s;
         (*s).refs = (*s).refs.wrapping_add(1);
     }
 }
@@ -53,8 +53,8 @@ unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
         } else if !qfwin.is_null() {
             let new = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32, o);
             (*new).buffer = *field::<i32>(*field(qfwin, windows.win_buffer), windows.buf_number);
-            super::reovim_qf_free_location(field(qfwin, o.window_reference), o);
-            *field(qfwin, o.window_reference) = new;
+            super::reovim_qf_free_location(field(qfwin, crate::quickfix::OFF_WIN_LL_REF), o);
+            *field(qfwin, crate::quickfix::OFF_WIN_LL_REF) = new;
             if w != qfwin {
                 set_location(w, new)
             }
@@ -183,12 +183,12 @@ unsafe fn mark(id: i32) -> bool {
                 *field(tab, windows.tab_first)
             };
             while !w.is_null() {
-                let s = *field::<*mut Stack>(w, o.window_list);
+                let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
                 if !s.is_null() && (mark_context(s, id) || mark_users(s, id)) {
                     return true;
                 }
                 if properties::ll_window(w) {
-                    let s = *field::<*mut Stack>(w, o.window_reference);
+                    let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF);
                     if (*s).refs == 1 && (mark_context(s, id) || mark_users(s, id)) {
                         return true;
                     }

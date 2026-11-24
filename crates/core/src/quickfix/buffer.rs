@@ -203,7 +203,7 @@ unsafe fn update(s: *mut Stack, old: *mut Entry) {
         let mut winid = 0;
         let owner = &retired::reovim_quickfix_host;
         if (*s).kind == 1 {
-            let w = if *field::<*mut Stack>(*wh.current_win, owner.window_list) == s {
+            let w = if *field::<*mut Stack>(*wh.current_win, crate::quickfix::OFF_WIN_LL) == s {
                 *wh.current_win
             } else {
                 let mut w = properties::reovim_qf_find_file_window(s);

@@ -40,7 +40,7 @@ unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
         let r = &super::retired::reovim_regex_host;
         let size = crate::text::length(text) + 1;
-        let result = (r.alloc)(size).cast();
+        let result = r.alloc(size).cast();
         ptr::copy_nonoverlapping(text, result, size);
         result
     }
@@ -87,7 +87,7 @@ pub(super) unsafe fn expand(
         {
             let tail = crate::paths::path_tail(tag_file);
             if tail != tag_file {
-                result = (r.alloc)(MAX_PATH).cast::<u8>();
+                result = r.alloc(MAX_PATH).cast::<u8>();
                 let offset = tail.offset_from(tag_file) as usize;
                 ptr::copy_nonoverlapping(tag_file, result, offset);
                 crate::text::reovim_text_strlcpy(result.add(offset), filename, MAX_PATH - offset);
@@ -98,7 +98,7 @@ pub(super) unsafe fn expand(
         } else {
             result = duplicate(filename);
         }
-        (r.free)(expanded.cast());
+        r.free(expanded.cast());
         result
     }
 }
@@ -117,7 +117,7 @@ pub(crate) unsafe fn reovim_tag_current_file(
         *end = 0;
         let fullname = expand(filename, tag_file, true, frame);
         let result = super::retired::path_full_compare(fullname, buffer_file, true, true) & 1;
-        (super::retired::reovim_regex_host.free)(fullname.cast());
+        super::retired::reovim_regex_host.free(fullname.cast());
         *end = saved;
         result
     }
@@ -133,13 +133,13 @@ pub(crate) unsafe fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_
 }
 pub(crate) unsafe fn reovim_tag_free_match() {
     unsafe {
-        (super::retired::reovim_regex_host.free)(super::retired::tagmatchname.cast());
+        super::retired::reovim_regex_host.free(super::retired::tagmatchname.cast());
         super::retired::tagmatchname = ptr::null_mut();
     }
 }
 pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
     unsafe {
-        (super::retired::reovim_regex_host.free)((*name).tags.cast());
+        super::retired::reovim_regex_host.free((*name).tags.cast());
         super::retired::vim_findfile_cleanup((*name).context);
         (*name).context = ptr::null_mut();
         crate::garray::reovim_ga_clear_strings(

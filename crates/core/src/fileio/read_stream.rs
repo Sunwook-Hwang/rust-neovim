@@ -3,7 +3,7 @@ use super::{
     encoding::*,
     read_block::Block,
     read_lines::{self, Formats, LineBlock, LineInput, ScanResult},
-    read_support::ReadHost,
+    retired::{p_ccv, p_fencs, read_host},
 };
 use crate::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree},
@@ -21,17 +21,6 @@ use core::{
 };
 const UCS_BOM: i32 = 0x4000;
 const NO_ICONV: *mut c_void = usize::MAX as *mut c_void;
-#[repr(C)]
-pub(super) struct StreamHost {
-    pub(super) read: *const ReadHost,
-    pub(super) encodings: *const *mut u8,
-    pub(super) charconvert: *const *mut u8,
-    pub(super) bad_char: usize,
-    pub(super) rewind: unsafe extern "C" fn(i32) -> bool,
-    pub(super) errno: unsafe extern "C" fn() -> *const i32,
-    pub(super) interrupted: i32,
-    pub(super) failed_convert: unsafe extern "C-unwind" fn(),
-}
 #[repr(C)]
 pub(super) struct Input {
     pub(super) name: *mut u8,
@@ -89,7 +78,6 @@ pub(super) struct Output {
     pub(super) hash: Context,
 }
 pub(super) struct Stream<'a> {
-    h: &'a StreamHost,
     pub(super) input: &'a mut Input,
     pub(super) state: Output,
     block: Block,
@@ -112,9 +100,9 @@ enum Action {
     Stop,
 }
 impl<'a> Stream<'a> {
-    pub(super) unsafe fn new(input: &'a mut Input, h: &'a StreamHost) -> Self {
+    pub(super) unsafe fn new(input: &'a mut Input) -> Self {
         unsafe {
-            let read = &*h.read;
+            let read = read_host();
             let messages = &*read.messages;
             let w = read.windows();
             let o = &*messages.options;
@@ -129,10 +117,10 @@ impl<'a> Stream<'a> {
             if !input.cmd.is_null() && (*input.cmd).bad_char != 0 {
                 state.bad = (*input.cmd).bad_char;
                 if input.set_options {
-                    *field::<i32>(current, h.bad_char) = state.bad;
+                    *field::<i32>(current, super::retired::bad_char_offset()) = state.bad;
                 }
             } else {
-                *field::<i32>(current, h.bad_char) = 0;
+                *field::<i32>(current, super::retired::bad_char_offset()) = 0;
             }
             let forced = !input.cmd.is_null() && (*input.cmd).force_enc != 0;
             let mut next = ptr::null_mut();
@@ -147,10 +135,10 @@ impl<'a> Stream<'a> {
             } else if *field::<bool>(current, w.buffer_help) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
-            } else if **h.encodings == 0 {
+            } else if *p_fencs == 0 {
                 state.encoding = *field::<*mut u8>(current, o.buffer_encoding);
             } else {
-                next = *h.encodings;
+                next = p_fencs;
                 state.encoding = reovim_fileio_next_encoding(
                     &mut next,
                     &mut state.owned,
@@ -159,7 +147,6 @@ impl<'a> Stream<'a> {
                 );
             }
             Self {
-                h,
                 input,
                 state,
                 block: Block::default(),
@@ -179,7 +166,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn prepare(&mut self) -> Action {
         unsafe {
-            let h = &*self.h.read;
+            let h = read_host();
             let m = &*h.messages;
             let w = h.windows();
             let o = &*m.options;
@@ -189,7 +176,7 @@ impl<'a> Stream<'a> {
                 if i.buffer() {
                     self.buffer_line = 1;
                     self.buffer_col = 0;
-                } else if i.stdin() || !(self.h.rewind)(s.fd) {
+                } else if i.stdin() || !super::retired::read_rewind(s.fd) {
                     s.error = true;
                     return Action::Stop;
                 }
@@ -268,7 +255,7 @@ impl<'a> Stream<'a> {
                 if self.fio == 0 && s.iconv == NO_ICONV {
                     if !self.input.stdin()
                         && !self.input.buffer()
-                        && **self.h.charconvert != 0
+                        && *p_ccv != 0
                         && !self.input.fifo()
                     {
                         self.tried_iconv = false;
@@ -279,7 +266,7 @@ impl<'a> Stream<'a> {
                             return Action::Run;
                         }
                         if s.fd < 0 {
-                            (self.h.failed_convert)();
+                            super::retired::read_failed_conversion();
                             s.error = true;
                             return Action::Stop;
                         }
@@ -296,7 +283,7 @@ impl<'a> Stream<'a> {
             if self.buffer_line > self.input.from {
                 return 0;
             }
-            let h = &*self.h.read;
+            let h = read_host();
             let w = h.windows();
             let b = &mut self.block;
             let mut total = 0;
@@ -330,7 +317,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn refill(&mut self, can_retry: bool) -> Action {
         unsafe {
-            let h = &*self.h.read;
+            let h = read_host();
             let m = &*h.messages;
             let w = h.windows();
             let b = &mut self.block;
@@ -397,8 +384,8 @@ impl<'a> Stream<'a> {
                         self.state.fd,
                         b.cursor,
                         b.size as usize,
-                        (self.h.errno)(),
-                        self.h.interrupted,
+                        super::retired::read_errno_address(),
+                        super::retired::EINTR,
                     )
                 };
                 let b = &mut self.block;
@@ -497,7 +484,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn retry_encoding(&mut self) {
         unsafe {
-            if **self.h.charconvert != 0 && self.state.iconv != NO_ICONV {
+            if *p_ccv != 0 && self.state.iconv != NO_ICONV {
                 self.tried_iconv = true;
             } else {
                 self.advance = true;
@@ -507,7 +494,7 @@ impl<'a> Stream<'a> {
     }
     pub(super) unsafe fn run(mut self) -> Output {
         unsafe {
-            let read = &*self.h.read;
+            let read = read_host();
             let m = &*read.messages;
             let w = read.windows();
             'retry: loop {
@@ -595,7 +582,7 @@ impl<'a> Stream<'a> {
                         } else {
                             ptr::null_mut()
                         },
-                        rewind: self.h.rewind,
+                        rewind: super::retired::read_rewind,
                     };
                     let result = lines.scan(&input, read);
                     b.cursor = lines.cursor;

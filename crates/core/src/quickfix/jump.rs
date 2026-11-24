@@ -73,11 +73,10 @@ unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
 unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
     unsafe {
         let w = &retired::reovim_window_host;
-        let owner = &retired::reovim_quickfix_host;
         let reference: *mut Stack = if new {
             ptr::null_mut()
         } else {
-            *field(*w.current_win, owner.window_reference)
+            *field(*w.current_win, crate::quickfix::OFF_WIN_LL_REF)
         };
         let mut selected = ptr::null_mut();
         let mut usable = false;
@@ -96,7 +95,8 @@ unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
                 return 0;
             }
             *opened = true;
-        } else if !(*field::<*mut Stack>(*w.current_win, owner.window_reference)).is_null() {
+        } else if !(*field::<*mut Stack>(*w.current_win, crate::quickfix::OFF_WIN_LL_REF)).is_null()
+        {
             open::reovim_qf_open_location_file(selected, number, reference);
         } else {
             open::reovim_qf_open_quick_file(number);
@@ -219,9 +219,7 @@ unsafe fn edit_buffer(
         }
         if kind == 1 {
             let p = window::reovim_win_id2wp(previous, w);
-            if p.is_null()
-                && *field::<*mut Stack>(*w.current_win, retired::reovim_quickfix_host.window_list)
-                    != s
+            if p.is_null() && *field::<*mut Stack>(*w.current_win, crate::quickfix::OFF_WIN_LL) != s
             {
                 jump_error(4);
                 *opened = false;

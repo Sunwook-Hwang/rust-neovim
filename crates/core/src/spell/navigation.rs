@@ -3,76 +3,68 @@ use super::{
     characters,
     lookup::{self, OFF_B_CAP_PROG},
     retired::{
-        HLF_SPB, HLF_SPR, curwin, reovim_allocation_host, reovim_mbyte_host, reovim_option_host,
-        reovim_regex_boundary_host, reovim_text_host,
+        HLF_COUNT, HLF_SPB, HLF_SPR, OPT_SPO_FLAG_NOPLAINBUFFER, curwin, entry_spell_suggest_list,
+        got_int, p_ws, reovim_allocation_host, reovim_mbyte_host, reovim_memline_host,
+        reovim_option_host, reovim_os_input_host, reovim_regex_boundary_host,
+        reovim_spell_navigation_warning, reovim_syntax_host, reovim_text_host,
+        spell_expand_need_cap,
     },
 };
 use crate::{
     allocation, decoration, decoration_lifecycle,
+    decoration_retired::reovim_decoration_lifecycle_host,
     garray::GArray,
-    input::os::{self, OsHost},
+    input::os,
     options,
     regex::{self, boundaries},
-    storage::memline::{self, Host as MemlineHost},
-    syntax::{self, SyntaxHost},
-    text,
+    storage::memline,
+    syntax, text,
     value::{
         expression::text as value_text,
         mbyte::{self, Position},
     },
 };
 use core::{ffi::c_void, mem, ptr};
+
+const OFF_W_BUFFER: usize = 8;
+const OFF_W_CURSOR: usize = 136;
+const OFF_B_ML_LINE_COUNT: usize = 8;
+const OFF_B_P_SPO_FLAGS: usize = 1120;
+
 #[repr(C)]
 pub struct NavigationHost {
-    pub lines: *const MemlineHost,
-    pub syntax: *const SyntaxHost,
-    pub decorations: *const decoration_lifecycle::Host,
-    pub input: *const OsHost,
-    pub offsets: [usize; 4],
-    pub no_plain: u32,
-    pub attribute_count: i32,
-    pub interrupted: *const bool,
-    pub wrapscan: *const i32,
-    pub need_cap: *mut bool,
-    pub suggest: unsafe extern "C-unwind" fn(*mut GArray, *mut u8, i32, bool, bool),
-    pub warning: unsafe extern "C-unwind" fn(bool),
+    pub(super) _unused: u8,
 }
 unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(off).cast() }
 }
-unsafe fn buffer(h: &NavigationHost, w: *mut c_void) -> *mut c_void {
-    unsafe { *field(w, h.offsets[0]) }
+unsafe fn buffer(w: *mut c_void) -> *mut c_void {
+    unsafe { *field(w, OFF_W_BUFFER) }
 }
-unsafe fn cursor(h: &NavigationHost, w: *mut c_void) -> *mut Position {
-    unsafe { field(w, h.offsets[1]) }
+unsafe fn cursor(w: *mut c_void) -> *mut Position {
+    unsafe { field(w, OFF_W_CURSOR) }
 }
-unsafe fn lines(h: &NavigationHost, w: *mut c_void) -> i32 {
-    unsafe { *field(buffer(h, w), h.offsets[2]) }
+unsafe fn lines(w: *mut c_void) -> i32 {
+    unsafe { *field(buffer(w), OFF_B_ML_LINE_COUNT) }
 }
-unsafe fn line(h: &NavigationHost, w: *mut c_void, n: i32) -> *mut u8 {
-    unsafe { memline::reovim_ml_get_buf(buffer(h, w), n, h.lines) }
+unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
+    unsafe { memline::reovim_ml_get_buf(buffer(w), n, &raw const reovim_memline_host) }
 }
 unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
     unsafe {
         p.sub(mbyte::reovim_utf_head_off(base, p.sub(1), &raw const reovim_mbyte_host) as usize + 1)
     }
 }
-unsafe fn can_syntax(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> bool {
+unsafe fn can_syntax(w: *mut c_void, n: i32, col: i32) -> bool {
     unsafe {
         let mut can = false;
-        syntax::reovim_syn_get_id(w, n, col, 0, &mut can, 0, h.syntax);
+        syntax::reovim_syn_get_id(w, n, col, 0, &mut can, 0, &raw const reovim_syntax_host);
         can
     }
 }
-unsafe fn decor_column(
-    h: &NavigationHost,
-    w: *mut c_void,
-    n: i32,
-    previous: *mut i32,
-    col: i32,
-) -> i32 {
+unsafe fn decor_column(w: *mut c_void, n: i32, previous: *mut i32, col: i32) -> i32 {
     unsafe {
-        let life = &*h.decorations;
+        let life = &reovim_decoration_lifecycle_host;
         let dh = life.decoration;
         let state = life.state;
         if *previous != n {
@@ -94,14 +86,14 @@ unsafe fn decor_column(
         (*state).spell
     }
 }
-unsafe fn needs_cap(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> bool {
+unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
     unsafe {
         if (*field::<*mut regex::Prog>(characters::syntax(w), OFF_B_CAP_PROG)).is_null() {
             return false;
         }
         let mut result = false;
         let mut input = if col != 0 {
-            line(h, w, n)
+            line(w, n)
         } else {
             ptr::null_mut()
         };
@@ -111,7 +103,7 @@ unsafe fn needs_cap(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> boo
             if n == 1 {
                 result = true;
             } else {
-                input = line(h, w, n - 1);
+                input = line(w, n - 1);
                 if *text::reovim_text_skipwhite(input) == 0 {
                     result = true;
                 } else {
@@ -155,7 +147,6 @@ unsafe fn needs_cap(h: &NavigationHost, w: *mut c_void, n: i32, col: i32) -> boo
     }
 }
 unsafe fn move_to(
-    h: &NavigationHost,
     w: *mut c_void,
     dir: i32,
     behavior: i32,
@@ -168,26 +159,28 @@ unsafe fn move_to(
         }
         let mut found: Position = mem::zeroed();
         let mut found_len = 0;
-        let mut attr = h.attribute_count;
-        let has_syntax = syntax::reovim_syntax_present(w, h.syntax);
+        let mut attr = HLF_COUNT;
+        let has_syntax = syntax::reovim_syntax_present(w, &raw const reovim_syntax_host);
         let mut data: *mut u8 = ptr::null_mut();
         let mut capacity = 0;
         let mut skip = 0;
         let mut capcol: i32 = -1;
         let mut found_one = false;
         let mut wrapped = false;
-        let mut n = (*cursor(h, w)).line;
+        let mut n = (*cursor(w)).line;
         let mut decor_line = -1;
-        let state = (*h.decorations).state;
+        let state = reovim_decoration_lifecycle_host.state;
         let saved = ptr::read(state);
         ptr::write(state, mem::zeroed());
         let result = 'search: {
             loop {
-                if *h.interrupted {
+                if got_int {
                     break;
                 }
-                let mut input = line(h, w, n);
-                let mut length = memline::reovim_ml_get_length(buffer(h, w), n, h.lines) as usize;
+                let mut input = line(w, n);
+                let mut length =
+                    memline::reovim_ml_get_length(buffer(w), n, &raw const reovim_memline_host)
+                        as usize;
                 if capacity < length + 256 {
                     allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
                     capacity = length + 256;
@@ -201,17 +194,17 @@ unsafe fn move_to(
                     capcol = text::reovim_text_white_columns(input) as i32;
                 } else if current_line && w == curwin {
                     let column = text::reovim_text_white_columns(input) as i32;
-                    if needs_cap(h, curwin, n, column) {
+                    if needs_cap(curwin, n, column) {
                         capcol = column;
                     }
-                    input = line(h, w, n);
+                    input = line(w, n);
                 }
                 let empty = *text::reovim_text_skipwhite(input) == 0;
                 ptr::copy_nonoverlapping(input, data, text::length(input) + 1);
-                if n < lines(h, w) {
+                if n < lines(w) {
                     characters::reovim_spell_cat_line(
                         data.add(text::length(data)),
-                        line(h, w, n + 1),
+                        line(w, n + 1),
                         254,
                     );
                 }
@@ -219,43 +212,43 @@ unsafe fn move_to(
                 let end = data.add(length);
                 while p < end {
                     if dir == -1
-                        && n == (*cursor(h, w)).line
+                        && n == (*cursor(w)).line
                         && !wrapped
-                        && p.offset_from(data) as i32 >= (*cursor(h, w)).col
+                        && p.offset_from(data) as i32 >= (*cursor(w)).col
                     {
                         break;
                     }
-                    attr = h.attribute_count;
+                    attr = HLF_COUNT;
                     length = lookup::reovim_spell_lookup_check(w, p, &mut attr, &mut capcol, false);
-                    if attr != h.attribute_count
+                    if attr != HLF_COUNT
                         && (behavior == 0
                             || (behavior == 1 && attr == HLF_SPB)
                             || (behavior == 2 && attr == HLF_SPR))
                     {
                         if dir == -1
-                            || n != (*cursor(h, w)).line
+                            || n != (*cursor(w)).line
                             || wrapped
                             || (p.offset_from(data)
                                 + if current_line { length as isize } else { 0 })
                                 as i32
-                                > (*cursor(h, w)).col
+                                > (*cursor(w)).col
                         {
                             let col = p.offset_from(data) as i32;
-                            let no_plain = *field::<u32>(characters::syntax(w), h.offsets[3])
-                                & h.no_plain
+                            let no_plain = *field::<u32>(characters::syntax(w), OFF_B_P_SPO_FLAGS)
+                                & OPT_SPO_FLAG_NOPLAINBUFFER
                                 != 0;
                             let mut allowed = !no_plain;
-                            match decor_column(h, w, n, &mut decor_line, col) {
+                            match decor_column(w, n, &mut decor_line, col) {
                                 1 => allowed = true,
                                 0 => allowed = false,
                                 _ => {
                                     if has_syntax {
-                                        allowed = can_syntax(h, w, n, col);
+                                        allowed = can_syntax(w, n, col);
                                     }
                                 }
                             }
                             if !allowed {
-                                attr = h.attribute_count;
+                                attr = HLF_COUNT;
                             }
                             if allowed {
                                 found_one = true;
@@ -265,7 +258,7 @@ unsafe fn move_to(
                                     extra: 0,
                                 };
                                 if dir == 1 {
-                                    *cursor(h, w) = found;
+                                    *cursor(w) = found;
                                     if !attribute.is_null() {
                                         *attribute = attr;
                                     }
@@ -284,41 +277,41 @@ unsafe fn move_to(
                     capcol -= length as i32;
                 }
                 if dir == -1 && found.line != 0 {
-                    *cursor(h, w) = found;
+                    *cursor(w) = found;
                     break 'search found_len;
                 }
-                if current_line || n == (*cursor(h, w)).line && wrapped {
+                if current_line || n == (*cursor(w)).line && wrapped {
                     break;
                 }
                 if dir == -1 {
                     if n > 1 {
                         n -= 1;
-                    } else if *h.wrapscan == 0 {
+                    } else if p_ws == 0 {
                         break;
                     } else {
-                        n = lines(h, w);
+                        n = lines(w);
                         wrapped = true;
                         if !options::reovim_shortmess(b's'.into(), &raw const reovim_option_host) {
-                            (h.warning)(true);
+                            reovim_spell_navigation_warning(true);
                         }
                     }
                     capcol = -1;
                 } else {
-                    if n < lines(h, w) {
+                    if n < lines(w) {
                         n += 1;
-                    } else if *h.wrapscan == 0 {
+                    } else if p_ws == 0 {
                         break;
                     } else {
                         n = 1;
                         wrapped = true;
                         if !options::reovim_shortmess(b's'.into(), &raw const reovim_option_host) {
-                            (h.warning)(false);
+                            reovim_spell_navigation_warning(false);
                         }
                     }
-                    if n == (*cursor(h, w)).line && !found_one {
+                    if n == (*cursor(w)).line && !found_one {
                         break;
                     }
-                    skip = if attr == h.attribute_count {
+                    skip = if attr == HLF_COUNT {
                         p.offset_from(end) as i32
                     } else {
                         0
@@ -328,23 +321,26 @@ unsafe fn move_to(
                         capcol = 0;
                     }
                 }
-                os::reovim_line_breakcheck(h.input);
+                os::reovim_line_breakcheck(&raw const reovim_os_input_host);
             }
             0
         };
-        decoration_lifecycle::reovim_decor_state_free(state, h.decorations);
+        decoration_lifecycle::reovim_decor_state_free(
+            state,
+            &raw const reovim_decoration_lifecycle_host,
+        );
         ptr::write(state, saved);
         allocation::reovim_xfree(data.cast(), &raw const reovim_allocation_host);
         result
     }
 }
-unsafe fn word_start(h: &NavigationHost, start: i32) -> i32 {
+unsafe fn word_start(start: i32) -> i32 {
     unsafe {
         let w = curwin;
         if characters::reovim_spell_no_check(w) {
             return start;
         }
-        let input = line(h, w, (*cursor(h, w)).line);
+        let input = line(w, (*cursor(w)).line);
         let mut p = input.add(start as usize);
         while p > input {
             p = back(input, p);
@@ -364,16 +360,16 @@ unsafe fn word_start(h: &NavigationHost, start: i32) -> i32 {
         col
     }
 }
-unsafe fn expand_cap(h: &NavigationHost, col: i32) {
+unsafe fn expand_cap(col: i32) {
     unsafe {
         let w = curwin;
-        *h.need_cap = needs_cap(h, w, (*cursor(h, w)).line, col);
+        spell_expand_need_cap = needs_cap(w, (*cursor(w)).line, col);
     }
 }
-unsafe fn expand(h: &NavigationHost, _n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
+unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
     unsafe {
         let mut array: GArray = mem::zeroed();
-        (h.suggest)(&mut array, pattern, 100, *h.need_cap, true);
+        entry_spell_suggest_list(&mut array, pattern, 100, spell_expand_need_cap, true);
         *matches = array.data.cast();
         array.len
     }
@@ -381,7 +377,7 @@ unsafe fn expand(h: &NavigationHost, _n: i32, pattern: *mut u8, matches: *mut *m
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live editor state and preserves original callback and buffer contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const NavigationHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*_host:*const NavigationHost)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_navigation_decor,decor_column,(w:*mut c_void,n:i32,d:*mut i32,c:i32)->i32);
 export!(reovim_spell_navigation_syntax,can_syntax,(w:*mut c_void,n:i32,c:i32)->bool);

@@ -97,7 +97,7 @@ unsafe extern "C" {
     fn ui_call_hl_group_set(name: ApiString, hl_id: i32);
     fn reovim_api_direct_arena_dict(arena: *mut UiArena, size: usize) -> ApiDict;
     fn reovim_api_indirect_reovim_highlight_id_error(err: *mut ApiError);
-    fn os_delay(ms: u64, ignoreinput: bool);
+    pub(super) fn os_delay(ms: u64, ignoreinput: bool);
 }
 
 // Verified offsets and constants (from C build headers).
@@ -4209,7 +4209,6 @@ pub static reovim_highlight_group_boundary_host: BoundaryHost = BoundaryHost {
     names: &raw mut highlight_unames,
     arena: &raw mut highlight_arena,
     initial_commandline: highlight_init_cmdline.as_ptr().cast(),
-    delay: os_delay,
 };
 
 // All 31 non-static C entry points of `highlight_group.c`.

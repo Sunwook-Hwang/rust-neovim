@@ -193,7 +193,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 let buf = ptr::read(win.cast::<u8>().add(h.window_buffer).cast::<*mut c_void>());
                 if multi
                     && (n <= 0
-                        || n > ptr::read(buf.cast::<u8>().add(h.buffer_line_count).cast::<i32>()))
+                        || n > ptr::read(buf.cast::<u8>().add(h.buffer_line_count()).cast::<i32>()))
                 {
                     n = 1;
                 }

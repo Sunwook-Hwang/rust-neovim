@@ -4,7 +4,11 @@ use super::builder;
 use super::characters::{OFF_B_LANGP, OFF_B_P_SPL};
 use super::dictionary::OFF_BUF_LANGP;
 use super::language::OFF_B_P_SPF;
-use super::retired::{curbuf, curwin, reovim_option_host, reovim_screen_host};
+use super::retired::{
+    SPELL_ADD_BAD, SPELL_ADD_RARE, curbuf, curwin, int_wordlist, reovim_option_host,
+    reovim_screen_host, reovim_spell_wordlist_changed, reovim_spell_wordlist_find_buffer,
+    reovim_spell_wordlist_message, reovim_spell_wordlist_reload, reovim_spell_wordlist_set,
+};
 use core::{ffi::CStr, ffi::c_void, ptr};
 
 const MAXWLEN: usize = 254;
@@ -22,15 +26,7 @@ const M_ADDED: i32 = 8;
 
 #[repr(C)]
 pub struct WordListHost {
-    /// `(kind, fname, word, len, number)`
-    pub message: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, i32, i32),
-    pub int_wordlist: *mut *mut u8,
-    pub find_buffer: unsafe extern "C" fn(*mut u8) -> *mut c_void,
-    pub buffer_changed: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub buffer_reload: unsafe extern "C-unwind" fn(*mut c_void),
-    pub set_spellfile: unsafe extern "C-unwind" fn(*const u8),
-    pub add_bad: i32,
-    pub add_rare: i32,
+    pub(super) _unused: u8,
 }
 unsafe extern "C" {
     fn ftell(fd: *mut c_void) -> core::ffi::c_long;
@@ -41,7 +37,7 @@ unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
 }
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
-unsafe fn init_spellfile(h: &WordListHost) {
+unsafe fn init_spellfile() {
     unsafe {
         let win_syn = super::characters::syntax(curwin);
         let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
@@ -122,15 +118,15 @@ unsafe fn init_spellfile(h: &WordListHost) {
         buf.extend_from_slice(b".add");
         buf.truncate(MAXPATHL - 1);
         buf.push(0);
-        (h.set_spellfile)(buf.as_ptr());
+        reovim_spell_wordlist_set(buf.as_ptr());
     }
 }
 /// Add `word[len]` to 'spellfile' entry `idx` (0 for the internal word list), or comment
 /// it out when `undo`; then rebuild the matching .spl file.
-unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
+unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
     unsafe {
         if !super::wordtree::valid_word(word, word.add(len as usize)) {
-            (h.message)(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
+            reovim_spell_wordlist_message(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
             return;
         }
         let get_spellfile = || -> *mut u8 {
@@ -143,21 +139,21 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
         let mut fname: *mut u8;
         if idx == 0 {
             // use internal wordlist
-            if (*h.int_wordlist).is_null() {
-                *h.int_wordlist = crate::filesystem::tempdir::tempname();
-                if (*h.int_wordlist).is_null() {
+            if int_wordlist.is_null() {
+                int_wordlist = crate::filesystem::tempdir::tempname();
+                if int_wordlist.is_null() {
                     return;
                 }
             }
-            fname = *h.int_wordlist;
+            fname = int_wordlist;
         } else {
             // If 'spellfile' isn't set figure out a good default value.
             if *get_spellfile() == 0 {
-                init_spellfile(h);
+                init_spellfile();
                 new_spf = true;
             }
             if *get_spellfile() == 0 {
-                (h.message)(M_NOTSET, ptr::null(), ptr::null(), 0, 0);
+                reovim_spell_wordlist_message(M_NOTSET, ptr::null(), ptr::null(), 0, 0);
                 return;
             }
             let mut spf = get_spellfile();
@@ -174,15 +170,15 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
                     break;
                 }
                 if *spf == 0 {
-                    (h.message)(M_NO_ENTRY, ptr::null(), ptr::null(), 0, idx);
+                    reovim_spell_wordlist_message(M_NO_ENTRY, ptr::null(), ptr::null(), 0, idx);
                     return;
                 }
                 i += 1;
             }
             // Check that the user isn't editing the .add file somewhere.
-            buffer = (h.find_buffer)(fnamebuf.as_mut_ptr());
-            if !buffer.is_null() && (h.buffer_changed)(buffer) {
-                (h.message)(M_BUFLOADED, ptr::null(), ptr::null(), 0, 0);
+            buffer = reovim_spell_wordlist_find_buffer(fnamebuf.as_mut_ptr());
+            if !buffer.is_null() && reovim_spell_wordlist_changed(buffer) {
+                reovim_spell_wordlist_message(M_BUFLOADED, ptr::null(), ptr::null(), 0, 0);
                 return;
             }
             fname = fnamebuf.as_mut_ptr();
@@ -190,7 +186,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
 
         // Whether the list file was opened; the original tests its (closed) handle.
         let mut opened = false;
-        if what == h.add_bad || undo {
+        if what == SPELL_ADD_BAD || undo {
             // When the word appears as good word we need to remove that one, since its flags
             // sort before the one with WF_BANNED.
             let mut fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
@@ -220,11 +216,11 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
                         if fseek(fd, fpos, SEEK_SET) == 0 {
                             fputc(i32::from(b'#'), fd);
                             if undo {
-                                (h.message)(M_REMOVED, fname, word, len, 0);
+                                reovim_spell_wordlist_message(M_REMOVED, fname, word, len, 0);
                             }
                         }
                         if fseek(fd, fpos_next, SEEK_SET) != 0 {
-                            (h.message)(M_SEEK, ptr::null(), ptr::null(), 0, 0);
+                            reovim_spell_wordlist_message(M_SEEK, ptr::null(), ptr::null(), 0, 0);
                             break;
                         }
                     }
@@ -268,13 +264,13 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
             }
             opened = !fd.is_null();
             if fd.is_null() {
-                (h.message)(M_NOTOPEN, fname, ptr::null(), 0, 0);
+                reovim_spell_wordlist_message(M_NOTOPEN, fname, ptr::null(), 0, 0);
             } else {
                 let text = CStr::from_ptr(word.cast()).to_bytes();
                 let text = &text[..text.len().min(len as usize)];
-                let suffix: &[u8] = if what == h.add_bad {
+                let suffix: &[u8] = if what == SPELL_ADD_BAD {
                     b"/!\n"
-                } else if what == h.add_rare {
+                } else if what == SPELL_ADD_RARE {
                     b"/?\n"
                 } else {
                     b"\n"
@@ -285,7 +281,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
                     }
                 }
                 fclose(fd);
-                (h.message)(M_ADDED, fname, word, len, 0);
+                reovim_spell_wordlist_message(M_ADDED, fname, word, len, 0);
             }
         }
 
@@ -294,7 +290,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
             builder::build(1, &mut fname, false, true, true);
             // If the .add file is edited somewhere, reload it.
             if !buffer.is_null() {
-                (h.buffer_reload)(buffer);
+                reovim_spell_wordlist_reload(buffer);
             }
             crate::screen::reovim_redraw_all_later(35, &raw const reovim_screen_host);
         }
@@ -308,12 +304,12 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
     what: i32,
     idx: i32,
     undo: bool,
-    host: *const WordListHost,
+    _host: *const WordListHost,
 ) {
-    unsafe { add_word(&*host, word, len, what, idx, undo) }
+    unsafe { add_word(word, len, what, idx, undo) }
 }
 /// # Safety
 /// Host is the Native word-list Host.
-pub unsafe extern "C-unwind" fn reovim_spell_wordlist_init_spellfile(host: *const WordListHost) {
-    unsafe { init_spellfile(&*host) }
+pub unsafe extern "C-unwind" fn reovim_spell_wordlist_init_spellfile(_host: *const WordListHost) {
+    unsafe { init_spellfile() }
 }

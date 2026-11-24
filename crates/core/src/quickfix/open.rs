@@ -130,8 +130,7 @@ unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut St
             }
         }
         window::reovim_win_goto(p, w);
-        if (*field::<*mut Stack>(p, retired::reovim_quickfix_host.window_list)).is_null()
-            && !reference.is_null()
+        if (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL)).is_null() && !reference.is_null()
         {
             lifecycle::reovim_qf_set_location(p, reference);
         }
@@ -153,8 +152,7 @@ unsafe fn goto_quick_file(number: i32) {
                 previous
             };
             if is_type(*field(p, w.win_buffer), 2)
-                && (*field::<*mut Stack>(p, retired::reovim_quickfix_host.window_reference))
-                    .is_null()
+                && (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL_REF)).is_null()
             {
                 let previous = *w.prev_win;
                 if retired::swb_flags & USE_LAST != 0
@@ -260,10 +258,7 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         }
         reset();
         if (*s).kind == 1 {
-            *field::<*mut Stack>(
-                *w.current_win,
-                retired::reovim_quickfix_host.window_reference,
-            ) = s;
+            *field::<*mut Stack>(*w.current_win, crate::quickfix::OFF_WIN_LL_REF) = s;
             (*s).refs += 1;
         }
         if old != *w.current_win {

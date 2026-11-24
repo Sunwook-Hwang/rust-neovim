@@ -16,7 +16,6 @@ unsafe fn string(d: *mut Dict, key: &[u8], s: *const u8) -> i32 {
 }
 pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
         let b = *w
             .cast::<u8>()
             .add(retired::reovim_window_host.win_buffer)
@@ -27,7 +26,7 @@ pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
             &raw const retired::reovim_storage_buffer_host,
         ) && !(*w
             .cast::<u8>()
-            .add(owner.window_reference)
+            .add(crate::quickfix::OFF_WIN_LL_REF)
             .cast::<*mut Stack>())
         .is_null()
     }
@@ -40,9 +39,9 @@ unsafe fn stack(w: *const c_void) -> *mut Stack {
         } else {
             *w.cast::<u8>()
                 .add(if ll_window(w) {
-                    owner.window_reference
+                    crate::quickfix::OFF_WIN_LL_REF
                 } else {
-                    owner.window_list
+                    crate::quickfix::OFF_WIN_LL
                 })
                 .cast::<*mut Stack>()
         }
@@ -50,7 +49,6 @@ unsafe fn stack(w: *const c_void) -> *mut Stack {
 }
 unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
         let b = *w
             .cast::<u8>()
             .add(retired::reovim_window_host.win_buffer)
@@ -64,7 +62,7 @@ unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
         {
             let r = *w
                 .cast::<u8>()
-                .add(owner.window_reference)
+                .add(crate::quickfix::OFF_WIN_LL_REF)
                 .cast::<*const Stack>();
             if ((*s).kind == 0 && r.is_null()) || ((*s).kind == 1 && r == s) {
                 return 1;
@@ -93,10 +91,13 @@ unsafe fn find_window(s: *const Stack) -> *mut c_void {
 }
 unsafe fn find_file_window(s: *const Stack) -> *mut c_void {
     unsafe {
-        let owner = &retired::reovim_quickfix_host;
         let mut w = first_window();
         while !w.is_null() {
-            if *w.cast::<u8>().add(owner.window_list).cast::<*const Stack>() == s
+            if *w
+                .cast::<u8>()
+                .add(crate::quickfix::OFF_WIN_LL)
+                .cast::<*const Stack>()
+                == s
                 && !crate::storage::buffer::reovim_buffer_type(
                     *w.cast::<u8>()
                         .add(retired::reovim_window_host.win_buffer)

@@ -29,7 +29,7 @@ unsafe fn location(new: *mut bool) -> *mut Stack {
         let mut s: *mut Stack = if p.is_null() {
             ptr::null_mut()
         } else {
-            *field(p, owner.window_list)
+            *field(p, crate::quickfix::OFF_WIN_LL)
         };
         if s.is_null() {
             s = super::reovim_qf_alloc_stack(1, 1, owner);
@@ -241,7 +241,7 @@ unsafe fn execute(e: *mut Exarg) {
         }
         super::reovim_qf_decrement_busy(owner);
         if (*e).cmdidx == IDS[1] {
-            let slot = field::<*mut Stack>(*w.current_win, owner.window_list);
+            let slot = field::<*mut Stack>(*w.current_win, crate::quickfix::OFF_WIN_LL);
             if !open::is_type(*field(*w.current_win, w.win_buffer), 0) || *slot == s {
                 if new {
                     super::reovim_qf_free_location(&mut s, owner);

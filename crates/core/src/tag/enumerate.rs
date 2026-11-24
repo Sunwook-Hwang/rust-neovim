@@ -44,7 +44,7 @@ unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
         while i < count {
             let src = *names.add(i as usize);
             let len = crate::text::length(src) + 1;
-            let copy = (r.alloc)(len).cast::<u8>();
+            let copy = r.alloc(len).cast::<u8>();
             ptr::copy_nonoverlapping(src, copy, len);
             if crate::paths::native_paths().backslash_filenames() {
                 super::files::adjust_slashes(copy);
@@ -138,7 +138,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 super::retired::p_tags
             };
             let len = crate::text::length(src) + 1;
-            (*n).tags = (r.alloc)(len).cast();
+            (*n).tags = r.alloc(len).cast();
             ptr::copy_nonoverlapping(src, (*n).tags, len);
             (*n).next = (*n).tags;
         }
@@ -196,7 +196,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             }
         }
         ptr::copy_nonoverlapping(result, buf, crate::text::length(result) + 1);
-        (r.free)(result.cast());
+        r.free(result.cast());
         1
     }
 }

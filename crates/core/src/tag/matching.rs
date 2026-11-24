@@ -197,7 +197,8 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
         let r = &super::retired::reovim_regex_host;
         let names = (*s).flags & 2 != 0;
         let results = if (*s).count > 0 {
-            (r.alloc)((*s).count as usize * mem::size_of::<*mut u8>()).cast::<*mut u8>()
+            r.alloc((*s).count as usize * mem::size_of::<*mut u8>())
+                .cast::<*mut u8>()
         } else {
             ptr::null_mut()
         };
@@ -210,7 +211,7 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
                     .cast::<*mut u8>()
                     .add(index as usize);
                 if results.is_null() {
-                    (r.free)(record.cast());
+                    r.free(record.cast());
                 } else {
                     if !names {
                         *record = (*record).wrapping_sub(1);

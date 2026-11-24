@@ -1,11 +1,10 @@
 //! Open file and buffer input, bracket the read with autocommands, and preserve swap state.
 use super::{
-    encoding,
-    messages::MessageHost,
-    names,
+    encoding, messages as file_messages, names,
     read_lines::Formats,
-    read_stream::{Input, Stream, StreamHost},
+    read_stream::{Input, Stream},
     read_support::ReadHost,
+    retired::{self, read_host},
 };
 use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
@@ -16,7 +15,6 @@ use crate::{
     },
     message::{reovim_emsg, reovim_msg_end},
     options::{field, reovim_shortmess},
-    paths::NativePathHost,
     storage::{
         change::{ChangeHost, reovim_change_save_format},
         memfile::MemFile,
@@ -44,36 +42,10 @@ pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
 }
 
 pub(crate) unsafe fn temp_host() -> *const crate::filesystem::tempdir::TempHost {
-    unsafe { (*(*super::retired::input_host().stream).read).temp }
+    read_host().temp
 }
 pub(super) use crate::shada::reovim_check_marks_read as check_marks_read;
-#[repr(C)]
-pub(super) struct Host {
-    pub(super) stream: *const StreamHost,
-    pub(super) messages: *const MessageHost,
-    pub(super) paths: *const NativePathHost,
-    pub(super) stdin_fd: *const i32,
-    pub(super) recovery: *const bool,
-    pub(super) cmod: *const i32,
-    pub(super) maxpath: usize,
-    pub(super) time: usize,
-    pub(super) nsec: usize,
-    pub(super) original_size: usize,
-    pub(super) mode: usize,
-    pub(super) deleted: [usize; 4],
-    pub(super) events: [i32; 11],
-    pub(super) encoding_id: i32,
-    pub(super) not_found: i32,
-    pub(super) too_big: i32,
-    pub(super) overflow: i32,
-    pub(super) redraw: i32,
-    pub(super) kind: unsafe extern "C" fn(i32) -> i32,
-    pub(super) translate: unsafe extern "C" fn(i32) -> *const u8,
-    pub(super) cloexec: unsafe extern "C" fn(i32) -> i32,
-    pub(super) restore_stdin: unsafe extern "C" fn(),
-}
-pub(super) struct Reader<'a> {
-    pub(super) h: &'a Host,
+pub(super) struct Reader {
     pub(super) i: Input,
     pub(super) short: *mut u8,
     pub(super) silent: bool,
@@ -98,14 +70,14 @@ impl Names {
         }
     }
 }
-impl Reader<'_> {
-    pub(super) unsafe fn read_host(&self) -> &ReadHost {
-        unsafe { &*(*self.h.stream).read }
+impl Reader {
+    pub(super) unsafe fn read_host(&self) -> &'static ReadHost {
+        read_host()
     }
     pub(super) unsafe fn event(&self, n: usize, name: *mut u8, buf: *mut c_void) -> bool {
         unsafe {
             reovim_autocmd_apply_exarg(
-                self.h.events[n],
+                retired::INPUT_EVENTS[n],
                 name,
                 self.short,
                 false,
@@ -117,10 +89,10 @@ impl Reader<'_> {
     }
     pub(super) unsafe fn message(&self, name: *mut u8, id: i32) {
         unsafe {
-            (*self.h.messages).message(
+            file_messages::message(
                 *self.read_host().windows().current_buf,
                 name,
-                (self.h.translate)(id),
+                retired::file_input_translation(id),
             );
         }
     }
@@ -152,7 +124,7 @@ impl Reader<'_> {
     }
     unsafe fn prepare(&mut self) -> Result<(), i32> {
         unsafe {
-            let read = &*(*self.h.stream).read;
+            let read = read_host();
             let w = read.windows();
             let m = &*read.messages;
             let o = &*m.options;
@@ -205,7 +177,8 @@ impl Reader<'_> {
                 if intercepted {
                     let ok = !reovim_aborting(read.exceptions);
                     if ok && self.i.newfile() {
-                        *field::<i32>(*w.current_buf, w.buffer_flags) &= !read.not_edited;
+                        *field::<i32>(*w.current_buf, w.buffer_flags) &=
+                            !super::retired::BF_NOTEDITED;
                     }
                     return Err(i32::from(ok));
                 }
@@ -215,7 +188,7 @@ impl Reader<'_> {
                 }
             }
             *m.scroll = i32::from(
-                !((reovim_shortmess(b'o'.into(), o) && *(*self.h.messages).list_overwrite == 0
+                !((reovim_shortmess(b'o'.into(), o) && retired::msg_listdo_overwrite == 0
                     || *field::<bool>(*w.current_buf, w.buffer_help))
                     && *m.verbose_level == 0),
             );
@@ -230,10 +203,10 @@ impl Reader<'_> {
             };
             if !name.is_null() && *name != 0 {
                 let len = length(name);
-                if len >= self.h.maxpath {
+                if len >= super::retired::MAXPATHL {
                     return reject(1, 0);
                 }
-                if (*self.h.paths).after_separator(name, name.add(len)) {
+                if retired::paths().after_separator(name, name.add(len)) {
                     return reject(2, 2);
                 }
             }
@@ -242,7 +215,7 @@ impl Reader<'_> {
             } else {
                 reovim_os_getperm(name)
             };
-            let kind = (self.h.kind)(perm);
+            let kind = super::retired::file_input_kind(perm);
             if !self.i.stdin()
                 && !self.i.buffer()
                 && !self.i.fifo()
@@ -271,10 +244,10 @@ impl Reader<'_> {
                 reovim_os_fileinfo(name, &mut info);
                 let (sec, ns) = info.modified_time();
                 super::reovim_fileio_store_metadata(
-                    field(b, self.h.time),
-                    field(b, self.h.nsec),
-                    field(b, self.h.original_size),
-                    field(b, self.h.mode),
+                    field(b, w.buffer_modified_seconds),
+                    field(b, w.buffer_modified_nanoseconds),
+                    field(b, w.read_mtime_ns + 8),
+                    field(b, super::retired::orig_mode_offset()),
                     sec,
                     ns,
                     info.size,
@@ -294,15 +267,16 @@ impl Reader<'_> {
                     || *w.readonly_mode
                     || perm & 0o222 == 0
                     || reovim_os_file_is_writable(name) == 0;
-                self.i.fd = reovim_os_open(name, read.read_only, 0);
+                self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
             }
             if self.i.fd < 0 {
                 *m.scroll = self.saved_scroll;
                 if !self.i.newfile() {
                     return Err(0);
                 }
-                if perm != self.h.not_found {
-                    let big = self.i.fd == self.h.too_big || self.i.fd == self.h.overflow;
+                if perm != super::retired::UV_ENOENT {
+                    let big = self.i.fd == super::retired::UV_EFBIG
+                        || self.i.fd == super::retired::UV_EOVERFLOW;
                     self.message(self.short, if big { 6 } else { 7 });
                     *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
                     return Err(0);
@@ -311,14 +285,14 @@ impl Reader<'_> {
                 if !reovim_bt_dontwrite(b, w) {
                     reovim_storage_check_swap(true, &raw const reovim_storage_lifecycle_host);
                     if names.changed(w) {
-                        (read.changed_error)();
+                        super::retired::read_changed_error();
                         return Err(0);
                     }
                 }
                 if !self.silent {
                     self.message(
                         self.short,
-                        if (*self.h.paths).directory_exists(name) {
+                        if retired::paths().directory_exists(name) {
                             4
                         } else {
                             5
@@ -329,7 +303,7 @@ impl Reader<'_> {
                 if !self.i.cmd.is_null() {
                     encoding::reovim_fileio_set_encoding(
                         self.i.cmd,
-                        self.h.encoding_id,
+                        super::retired::K_OPT_FILEENCODING,
                         o,
                         m.allocation,
                     );
@@ -357,7 +331,7 @@ impl Reader<'_> {
                     &raw const reovim_storage_lifecycle_host,
                 );
                 if !self.i.stdin() && names.changed(w) {
-                    (read.changed_error)();
+                    super::retired::read_changed_error();
                     if !self.i.buffer() {
                         close(self.i.fd);
                     }
@@ -422,19 +396,26 @@ impl Reader<'_> {
                 if !self.i.stdin() {
                     let changed = names.changed(w);
                     if !changed {
-                        self.i.fd = reovim_os_open(name, read.read_only, 0);
+                        self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
                     }
                     if changed || self.i.fd < 0 {
                         *w.no_wait_return -= 1;
                         *m.scroll = self.saved_scroll;
-                        reovim_emsg((self.h.translate)(if self.i.fd < 0 { 8 } else { 9 }), m);
+                        reovim_emsg(
+                            super::retired::file_input_translation(if self.i.fd < 0 {
+                                8
+                            } else {
+                                9
+                            }),
+                            m,
+                        );
                         *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
                         return Err(0);
                     }
                 }
             }
             self.was_empty = *field::<i32>(*w.current_buf, w.buffer_mlflags) & w.empty_ml_flag != 0;
-            if !*self.h.recovery
+            if !retired::recoverymode
                 && !self.i.filter()
                 && self.i.flags & 0x10 == 0
                 && !self.silent
@@ -460,8 +441,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
     silent: bool,
 ) -> i32 {
     unsafe {
-        let h = super::retired::input_host();
-        let stream = &*h.stream;
         let i = Input {
             name,
             cmd,
@@ -469,7 +448,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
             skip,
             count,
             flags,
-            fd: (*h.stdin_fd).max(0),
+            fd: retired::stdin_fd.max(0),
             lines_before: 0,
             formats: Formats {
                 unix: 0,
@@ -479,18 +458,17 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
             set_options: flags & 9 != 0 || (!cmd.is_null() && (*cmd).read_edit != 0),
         };
         let mut r = Reader {
-            h,
             i,
             short,
             silent,
-            saved_scroll: *(*(*stream.read).messages).scroll,
+            saved_scroll: *(*read_host().messages).scroll,
             kind: 0,
             was_empty: false,
         };
         if let Err(status) = r.prepare() {
             return r.end(status);
         }
-        let out = Stream::new(&mut r.i, stream).run();
+        let out = Stream::new(&mut r.i).run();
         r.finish(out)
     }
 }

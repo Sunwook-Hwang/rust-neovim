@@ -20,7 +20,6 @@ use crate::{
     autocmd::dispatch::DispatchHost,
     command::{printing::PrintingHost, ranges::Exarg, services::ServiceHost},
     decoration::ApiString,
-    decoration_retired::reovim_decoration_lifecycle_host,
     garray::{GArray, string_len},
     hashtab::HashHost,
     input::{complete::CompleteHost, os::OsHost},
@@ -145,7 +144,7 @@ pub(super) const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
 pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
 pub(super) const OPT_SPO_FLAG_CAMEL: u32 = 1;
-const OPT_SPO_FLAG_NOPLAINBUFFER: u32 = 2;
+pub(super) const OPT_SPO_FLAG_NOPLAINBUFFER: u32 = 2;
 pub(crate) const HLF_SPB: i32 = 37;
 pub(crate) const HLF_SPC: i32 = 38;
 pub(crate) const HLF_SPR: i32 = 39;
@@ -233,7 +232,7 @@ pub static mut repl_to: *mut u8 = ptr::null_mut();
 // ============================================================================
 
 pub(super) static mut reovim_spell_language_recursive: bool = false;
-static mut spell_expand_need_cap: bool = false;
+pub(super) static mut spell_expand_need_cap: bool = false;
 pub(super) static mut compress_start: i32 = 30000;
 pub(super) static mut compress_inc: i32 = 100;
 pub(super) static mut compress_added: i32 = 500000;
@@ -245,7 +244,7 @@ pub(super) static mut sps_limit: i32 = 9999;
 // Static callbacks ported from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================
 
-unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
     let text = if backwards {
         c"search hit TOP, continuing at BOTTOM"
     } else {
@@ -503,7 +502,7 @@ pub(super) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_voi
     }
 }
 
-unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
+pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     kind: i32,
     fname: *const u8,
     word: *const u8,
@@ -579,7 +578,7 @@ unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     }
 }
 
-unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
+pub(super) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
     unsafe {
         let buf = buflist_findname_exp(fname);
         if buf.is_null() {
@@ -590,18 +589,18 @@ unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c
     }
 }
 
-unsafe extern "C" fn reovim_spell_wordlist_changed(buf: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn reovim_spell_wordlist_changed(buf: *mut c_void) -> bool {
     unsafe { bufIsChanged(buf) }
 }
 
-unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
     unsafe {
         let orig_mode = *buf.cast::<u8>().add(BUF_ORIG_MODE).cast::<i32>();
         buf_reload(buf, orig_mode, false);
     }
 }
 
-unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
     unsafe {
         let val = OptVal {
             kind: OPT_VAL_STRING,
@@ -725,36 +724,13 @@ pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
     }
 }
 
-/// Referenced by `normal.c`.
+/// Referenced by `normal.c` (`normal_mode` retired).
 #[unsafe(no_mangle)]
-pub static reovim_spell_navigation_host: NavigationHost = NavigationHost {
-    lines: &raw const reovim_memline_host,
-    syntax: &raw const reovim_syntax_host,
-    decorations: &raw const reovim_decoration_lifecycle_host,
-    input: &raw const reovim_os_input_host,
-    // win_T.w_buffer, win_T.w_cursor, buf_T.b_ml + ml_line_count, synblock_T.b_p_spo_flags
-    offsets: [8, 136, 8, 1120],
-    no_plain: OPT_SPO_FLAG_NOPLAINBUFFER,
-    attribute_count: HLF_COUNT,
-    interrupted: &raw const got_int,
-    wrapscan: &raw const p_ws,
-    need_cap: &raw mut spell_expand_need_cap,
-    suggest: entry_spell_suggest_list,
-    warning: reovim_spell_navigation_warning,
-};
+pub static reovim_spell_navigation_host: NavigationHost = NavigationHost { _unused: 0 };
 
-/// Referenced by `normal.c`.
+/// Referenced by `normal.c` (`normal_mode` retired).
 #[unsafe(no_mangle)]
-pub static reovim_spell_wordlist_host: WordListHost = WordListHost {
-    message: reovim_spell_wordlist_message,
-    int_wordlist: &raw mut int_wordlist,
-    find_buffer: reovim_spell_wordlist_find_buffer,
-    buffer_changed: reovim_spell_wordlist_changed,
-    buffer_reload: reovim_spell_wordlist_reload,
-    set_spellfile: reovim_spell_wordlist_set,
-    add_bad: SPELL_ADD_BAD,
-    add_rare: SPELL_ADD_RARE,
-};
+pub static reovim_spell_wordlist_host: WordListHost = WordListHost { _unused: 0 };
 
 // ============================================================================
 // Exported C entry points from spell.c (49 functions)

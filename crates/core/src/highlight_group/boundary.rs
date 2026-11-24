@@ -7,7 +7,6 @@ pub struct BoundaryHost {
     pub names: *mut crate::maps::Map,
     pub arena: *mut crate::allocation::Arena,
     pub initial_commandline: *const *const u8,
-    pub delay: unsafe extern "C" fn(u64, bool),
 }
 /// # Safety
 /// Host owns the Native group array, name map and arena, with no live consumers.
@@ -74,7 +73,7 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(
         );
         crate::message::reovim_msg_clr_eos((*h.groups).messages);
         crate::ui::reovim_ui_flush((*(*h.groups).messages).ui);
-        (h.delay)(
+        super::retired::os_delay(
             if count == 99 {
                 40
             } else {

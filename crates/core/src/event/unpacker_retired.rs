@@ -20,20 +20,20 @@ use core::ffi::{c_int, c_void};
 use core::mem::transmute;
 
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_grid_host: GridHost;
-    static grid_line_buf_size: usize;
-    static mut grid_line_buf_char: *mut u32;
-    static mut grid_line_buf_attr: *mut i32;
+    pub(super) static reovim_allocation_host: AllocationHost;
+    pub(super) static reovim_grid_host: GridHost;
+    pub(super) static grid_line_buf_size: usize;
+    pub(super) static mut grid_line_buf_char: *mut u32;
+    pub(super) static mut grid_line_buf_attr: *mut i32;
 
-    fn mpack_tokbuf_init(reader: *mut Reader);
-    fn mpack_read(
+    pub(super) fn mpack_tokbuf_init(reader: *mut Reader);
+    pub(super) fn mpack_read(
         reader: *mut Reader,
         data: *mut *const u8,
         size: *mut usize,
         token: *mut Token,
     ) -> i32;
-    fn mpack_rtoken(data: *mut *const u8, size: *mut usize, token: *mut Token) -> i32;
+    pub(super) fn mpack_rtoken(data: *mut *const u8, size: *mut usize, token: *mut Token) -> i32;
     // Declared exactly as `value::decode::msgpack` does; the table field uses this
     // module's identical `mpack_parser_t` mirror (transmuted below).
     fn mpack_parser_init(parser: *mut DecodeParser, capacity: u32);
@@ -44,25 +44,51 @@ unsafe extern "C" {
         enter: unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
         exit: unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
     ) -> i32;
-    fn ui_client_get_redraw_handler(name: *const u8, size: usize, error: *mut Error) -> UiHandler;
-    fn handle_ui_client_redraw(
+    pub(super) fn ui_client_get_redraw_handler(
+        name: *const u8,
+        size: usize,
+        error: *mut Error,
+    ) -> UiHandler;
+    pub(super) fn handle_ui_client_redraw(
         channel: u64,
         args: Array,
         arena: *mut Arena,
         error: *mut Error,
     ) -> Object;
-    fn ui_client_event_grid_line(args: Array);
+    pub(super) fn ui_client_event_grid_line(args: Array);
     fn arena_printf(arena: *mut c_void, format: *const u8, ...) -> String;
 }
 
+pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
+    unsafe { mpack_parser_init(parser.cast(), capacity) }
+}
+
+pub(super) unsafe fn parse(
+    parser: *mut Parser,
+    data: *mut *const u8,
+    size: *mut usize,
+    enter: Walk,
+    exit: Walk,
+) -> i32 {
+    unsafe {
+        mpack_parse(
+            parser.cast(),
+            data,
+            size,
+            transmute::<Walk, unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode)>(enter),
+            transmute::<Walk, unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode)>(exit),
+        )
+    }
+}
+
 // `ErrorType` and `EXT_OBJECT_TYPE_*` values of api/private/defs.h.
-const K_ERROR_TYPE_NONE: i32 = -1;
-const K_ERROR_TYPE_EXCEPTION: i32 = 0;
-const K_ERROR_TYPE_VALIDATION: i32 = 1;
+pub(super) const K_ERROR_TYPE_NONE: i32 = -1;
+pub(super) const K_ERROR_TYPE_EXCEPTION: i32 = 0;
+pub(super) const K_ERROR_TYPE_VALIDATION: i32 = 1;
 /// `EXT_OBJECT_TYPE_SHIFT` = `kObjectTypeBuffer`.
-const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
+pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 /// `EXT_OBJECT_TYPE_MAX` = `kObjectTypeTabpage - EXT_OBJECT_TYPE_SHIFT`.
-const EXT_OBJECT_TYPE_MAX: i32 = 10 - EXT_OBJECT_TYPE_SHIFT;
+pub(super) const EXT_OBJECT_TYPE_MAX: i32 = 10 - EXT_OBJECT_TYPE_SHIFT;
 
 /// `static char *reovim_unpacker_key_error(int kind, const char *key, size_t size)`:
 /// `arena_printf(NULL, formats[kind], (int)size, key).data` (an xmalloc'd string).
@@ -101,50 +127,7 @@ unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_unpacker_host: Host = Host {
-    allocation: &raw const reovim_allocation_host,
     grid: &raw const reovim_grid_host,
-    // SAFETY: both parser types mirror the same C `mpack_parser_t`/`mpack_node_t`.
-    parser_init: unsafe {
-        transmute::<
-            unsafe extern "C" fn(*mut DecodeParser, u32),
-            unsafe extern "C" fn(*mut Parser, u32),
-        >(mpack_parser_init)
-    },
-    reader_init: mpack_tokbuf_init,
-    read: mpack_read,
-    token: mpack_rtoken,
-    parse: unsafe {
-        transmute::<
-            unsafe extern "C" fn(
-                *mut DecodeParser,
-                *mut *const u8,
-                *mut usize,
-                unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
-                unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode),
-            ) -> i32,
-            unsafe extern "C" fn(*mut Parser, *mut *const u8, *mut usize, Walk, Walk) -> i32,
-        >(mpack_parse)
-    },
-    handler: crate::api::dispatch::reovim_api_dispatch_native,
-    ui_handler: ui_client_get_redraw_handler,
-    // SAFETY: the Rust callback the C table named, with the field's C ABI.
-    error: unsafe {
-        transmute::<
-            unsafe extern "C-unwind" fn(*mut Error, i32, *const u8),
-            unsafe extern "C" fn(*mut Error, i32, *const u8),
-        >(crate::api::incoming::reovim_api_indirect_reovim_unpacker_error)
-    },
-    key_error: reovim_unpacker_key_error,
-    redraw: handle_ui_client_redraw,
-    grid_line: ui_client_event_grid_line,
-    line_size: &raw const grid_line_buf_size,
-    line_chars: &raw mut grid_line_buf_char,
-    line_attrs: &raw mut grid_line_buf_attr,
-    exception: K_ERROR_TYPE_EXCEPTION,
-    validation: K_ERROR_TYPE_VALIDATION,
-    error_none: K_ERROR_TYPE_NONE,
-    ext_shift: EXT_OBJECT_TYPE_SHIFT,
-    ext_max: EXT_OBJECT_TYPE_MAX,
 };
 
 fn host() -> *const Host {

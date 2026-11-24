@@ -34,7 +34,7 @@ unsafe extern "C" {
     static reovim_insert_motion_host: MotionHost;
     static reovim_fold_mutation_host: MutationHost;
 }
-impl Reader<'_> {
+impl Reader {
     pub(super) unsafe fn finish(&self, mut s: Output) -> i32 {
         unsafe {
             let read = self.read_host();
@@ -90,7 +90,7 @@ impl Reader<'_> {
                         },
                     },
                 };
-                reovim_set_option_direct(self.h.encoding_id, v, 2, 0, m.options);
+                reovim_set_option_direct(super::retired::K_OPT_FILEENCODING, v, 2, 0, m.options);
             }
             if s.owned {
                 reovim_xfree(s.encoding.cast(), m.allocation);
@@ -101,13 +101,13 @@ impl Reader<'_> {
             if !i.buffer() && !i.stdin() {
                 close(s.fd);
             } else {
-                (self.h.cloexec)(s.fd);
+                crate::filesystem::descriptors::os_set_cloexec(s.fd);
             }
             reovim_xfree(s.buffer.cast(), m.allocation);
             if i.stdin() {
                 close(s.fd);
-                if *self.h.stdin_fd < 0 {
-                    (self.h.restore_stdin)();
+                if super::retired::stdin_fd < 0 {
+                    super::retired::file_restore_stdin();
                 }
             }
             if !s.temp.is_null() {
@@ -115,7 +115,7 @@ impl Reader<'_> {
                 reovim_xfree(s.temp.cast(), m.allocation);
             }
             *w.no_wait_return -= 1;
-            if !*self.h.recovery {
+            if !super::retired::recoverymode {
                 let mut before = i.lines_before;
                 if i.newfile()
                     && self.was_empty
@@ -128,7 +128,7 @@ impl Reader<'_> {
                     );
                     before -= 1;
                 }
-                for offset in self.h.deleted {
+                for offset in super::retired::deleted_offsets() {
                     *field::<usize>(*w.current_buf, offset) = 0;
                 }
                 let lines = if s.bytes == 0 {
@@ -137,7 +137,7 @@ impl Reader<'_> {
                     *field::<i32>(*w.current_buf, w.buf_lines) - before
                 };
                 if i.newfile() || i.buffer() {
-                    reovim_redraw_curbuf_later(self.h.redraw, m.screen);
+                    reovim_redraw_curbuf_later(super::retired::UPD_NOT_VALID, m.screen);
                     reovim_diff_invalidate(*w.current_buf, crate::diff::diff_tabs());
                     reovim_fold_update_all(*w.current_win, &raw const reovim_fold_mutation_host);
                 } else if lines != 0 {
@@ -161,14 +161,13 @@ impl Reader<'_> {
                 }
                 if !i.filter() && i.flags & 0x10 == 0 && !self.silent {
                     super::read_report::report(
-                        &*self.h.messages,
                         &s,
                         i,
                         self.short,
                         lines,
                         no_eol,
                         self.kind,
-                        self.h.translate,
+                        super::retired::file_input_translation,
                     );
                 }
                 if i.newfile() && (s.error || s.conv_error != 0 || (s.illegal > 0 && s.bad != -1)) {
@@ -179,7 +178,7 @@ impl Reader<'_> {
                     i.from + if *m.exmode { lines } else { 1 };
                 reovim_check_cursor_lnum(*w.current_win, &raw const reovim_cursor_host);
                 reovim_beginline(5, &raw const reovim_insert_motion_host);
-                if *self.h.cmod & w.lock_marks_flag == 0 {
+                if super::retired::cmdmod & w.lock_marks_flag == 0 {
                     let b = *w.current_buf;
                     for (offset, lnum) in [
                         (w.buffer_operation_start, i.from + 1),
@@ -220,7 +219,7 @@ impl Reader<'_> {
                     let ft = *field::<*mut u8>(b, w.buffer_filetype);
                     if !*read.autocmd_did_filetype(b) && *ft != 0 {
                         reovim_autocmd_apply(
-                            self.h.events[10],
+                            super::retired::INPUT_EVENTS[10],
                             ft,
                             *field::<*mut u8>(b, w.buf_fname),
                             true,
@@ -238,7 +237,7 @@ impl Reader<'_> {
                     return 0;
                 }
             }
-            self.end(i32::from(!(*self.h.recovery && s.error)))
+            self.end(i32::from(!(super::retired::recoverymode && s.error)))
         }
     }
 }

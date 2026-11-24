@@ -133,7 +133,7 @@ pub(super) unsafe fn nfa_regmatch(
         let bytes = len as usize * size_of::<Thread>();
         let mut lists: [StateList; 2] = core::mem::zeroed();
         for list in &mut lists {
-            list.threads = (h.alloc)(bytes).cast();
+            list.threads = h.alloc(bytes).cast();
             list.len = len;
         }
         lists[0].id = (*h.rex).listid + 1;
@@ -604,8 +604,9 @@ pub(super) unsafe fn nfa_regmatch(
                                 *win.cast::<u8>().add(h.window_buffer).cast::<*mut c_void>();
                             let mut found = false;
                             if op == 1 && col - 1 > (*state).val && col > 100 {
-                                let ts = (*buffer.cast::<u8>().add(h.buffer_tabstop).cast::<i64>())
-                                    .max(4);
+                                let ts =
+                                    (*buffer.cast::<u8>().add(h.buffer_tabstop()).cast::<i64>())
+                                        .max(4);
                                 found = col as i64 > (*state).val as i64 * ts;
                             }
                             if !found {
@@ -619,7 +620,7 @@ pub(super) unsafe fn nfa_regmatch(
                                         || line
                                             > *buffer
                                                 .cast::<u8>()
-                                                .add(h.buffer_line_count)
+                                                .add(h.buffer_line_count())
                                                 .cast::<i32>())
                                 {
                                     line = 1;
@@ -849,9 +850,9 @@ pub(super) unsafe fn nfa_regmatch(
                 }
             }
         }
-        (h.free)(lists[0].threads.cast());
-        (h.free)(lists[1].threads.cast());
-        (h.free)(ids.cast());
+        h.free(lists[0].threads.cast());
+        h.free(lists[1].threads.cast());
+        h.free(ids.cast());
         *h.matched
     }
 }

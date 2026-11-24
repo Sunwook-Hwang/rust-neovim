@@ -481,7 +481,7 @@ unsafe fn addstate_here(
                     );
                     return ptr::null_mut();
                 }
-                let new = (h.alloc)(bytes).cast::<Thread>();
+                let new = h.alloc(bytes).cast::<Thread>();
                 (*l).len = len;
                 ptr::copy_nonoverlapping((*l).threads, new, idx as usize);
                 ptr::copy_nonoverlapping(
@@ -494,7 +494,7 @@ unsafe fn addstate_here(
                     new.add((idx + count) as usize),
                     ((*l).n - count - idx - 1) as usize,
                 );
-                (h.free)((*l).threads.cast());
+                h.free((*l).threads.cast());
                 (*l).threads = new;
             } else {
                 ptr::copy(
@@ -792,8 +792,8 @@ unsafe fn recursive_regmatch(
         let restore = *h.nfa_ll_index == 1;
         if restore {
             if (*ids).is_null() || *ids_len < (*prog).states {
-                (h.free)((*ids).cast());
-                *ids = (h.alloc)((*prog).states as usize * size_of::<i32>()).cast();
+                h.free((*ids).cast());
+                *ids = h.alloc((*prog).states as usize * size_of::<i32>()).cast();
                 *ids_len = (*prog).states;
             }
             nfa_save_listids(h, prog, *ids);
@@ -1448,12 +1448,12 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
             }
             post2nfa(h, postfix, *h.post_ptr, 1);
             let size = offset_of!(NfaProg, state) + size_of::<State>() * *h.nstate as usize;
-            prog = (h.alloc)(size).cast();
+            prog = h.alloc(size).cast();
             *h.state_ptr = prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast();
             (*prog).in_use = false;
             (*prog).start = post2nfa(h, postfix, *h.post_ptr, 0);
             if (*prog).start.is_null() {
-                (h.free)(prog.cast());
+                h.free(prog.cast());
                 prog = ptr::null_mut();
                 break 'compile;
             }
@@ -1469,10 +1469,10 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
             (*prog).text = nfa_get_match_text(h, (*prog).start);
             (*prog).zgroups = *h.re_has_z;
             let len = garray::string_len(expr);
-            (*prog).pattern = (h.alloc)(len + 1).cast();
+            (*prog).pattern = h.alloc(len + 1).cast();
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
         }
-        (h.free)((*h.post_start).cast());
+        h.free((*h.post_start).cast());
         *h.post_start = ptr::null_mut();
         *h.post_ptr = ptr::null_mut();
         *h.post_end = ptr::null_mut();
@@ -1520,7 +1520,9 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
             *h.nstate += 1;
             return ptr::null_mut();
         }
-        let stack = (h.alloc)((*h.nstate as usize + 1) * size_of::<Frag>()).cast::<Frag>();
+        let stack = h
+            .alloc((*h.nstate as usize + 1) * size_of::<Frag>())
+            .cast::<Frag>();
         let mut stackp = stack;
         let stack_end = stack.add(*h.nstate as usize + 1);
         let result = 'build: {
@@ -1746,7 +1748,7 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
             patch(h, e.out, matched);
             e.start
         };
-        (h.free)(stack.cast());
+        h.free(stack.cast());
         result
     }
 }

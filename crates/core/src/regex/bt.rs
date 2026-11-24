@@ -361,13 +361,15 @@ pub(super) unsafe fn bt_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mu
         if reg(h, 0, &mut compiled).is_null() {
             return ptr::null_mut();
         }
-        let prog = (h.alloc)(h.bt_program_offset + *h.regsize as usize).cast::<BtProg>();
+        let prog = h
+            .alloc(h.bt_program_offset() + *h.regsize as usize)
+            .cast::<BtProg>();
         (*prog).in_use = false;
         regcomp_start(h, expr, flags);
-        *h.regcode = prog.cast::<u8>().add(h.bt_program_offset);
+        *h.regcode = prog.cast::<u8>().add(h.bt_program_offset());
         regc(h, 0o234);
         if reg(h, 0, &mut compiled).is_null() || *h.reg_toolong != 0 {
-            (h.free)(prog.cast());
+            h.free(prog.cast());
             if *h.reg_toolong != 0 {
                 message(h, c"E339: Pattern too long".as_ptr().cast());
             }
@@ -385,7 +387,7 @@ pub(super) unsafe fn bt_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mu
             (*prog).flags |= 16;
         }
         (*prog).zgroups = *h.re_has_z as u8;
-        let mut scan = prog.cast::<u8>().add(h.bt_program_offset + 1);
+        let mut scan = prog.cast::<u8>().add(h.bt_program_offset() + 1);
         if *regnext(h, scan) == END as u8 {
             scan = scan.add(3);
             if matches!(*scan, 1 | 201) {
@@ -452,7 +454,7 @@ unsafe fn regtry(
         (*r).clear_z = i32::from((*prog).zgroups == 1);
         if !execution::regmatch(
             h,
-            prog.cast::<u8>().add(h.bt_program_offset + 1),
+            prog.cast::<u8>().add(h.bt_program_offset() + 1),
             tm,
             timed_out,
         ) {
@@ -503,7 +505,7 @@ unsafe fn regtry(
                     }
                     (a, b.offset_from(a) as usize)
                 };
-                let out = (h.alloc)(len + 1).cast::<u8>();
+                let out = h.alloc(len + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(start, out, len);
                 *out.add(len) = 0;
                 (**h.ext_out).matches[i] = out;
@@ -525,7 +527,7 @@ pub(super) unsafe fn bt_regexec_both(
 ) -> i32 {
     unsafe {
         let array_host = (*h.values).array;
-        for (array, size, initial) in [(h.regstack, 1, 2048), (h.backpos, h.backpos_size, 64)] {
+        for (array, size, initial) in [(h.regstack, 1, 2048), (h.backpos, h.backpos_size(), 64)] {
             if (*array).data.is_null() {
                 garray::reovim_ga_init(array_host, array, size, initial);
                 garray::grow(array_host, array, initial);
@@ -635,7 +637,7 @@ pub(super) unsafe fn bt_regexec_both(
             }
         }
         if *h.reg_tofreelen > 400 {
-            (h.free)((*h.reg_tofree).cast());
+            h.free((*h.reg_tofree).cast());
             *h.reg_tofree = ptr::null_mut();
         }
         for (array, initial) in [(h.regstack, 2048), (h.backpos, 64)] {

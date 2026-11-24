@@ -86,6 +86,9 @@ pub struct Delete {
     pub next: *mut Delete,
     pub stack: *mut Stack,
 }
+pub(crate) const OFF_WIN_LL: usize = 10928;
+pub(crate) const OFF_WIN_LL_REF: usize = 10936;
+
 #[repr(C)]
 pub struct Host {
     pub values: *const ValueHost,
@@ -95,8 +98,6 @@ pub struct Host {
     pub last_id: *mut u32,
     pub busy: *mut i32,
     pub delete_queue: *mut *mut Delete,
-    pub window_list: usize,
-    pub window_reference: usize,
     pub abort_on_internal: bool,
 }
 pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
@@ -367,8 +368,8 @@ unsafe fn free_all(h: &Host, window: *mut c_void) {
                 free_stack_items(h, stack);
             }
         } else {
-            free_location(h, window.cast::<u8>().add(h.window_list).cast());
-            free_location(h, window.cast::<u8>().add(h.window_reference).cast());
+            free_location(h, window.cast::<u8>().add(OFF_WIN_LL).cast());
+            free_location(h, window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
         }
     }
 }
@@ -527,8 +528,6 @@ crate::foundations::layout!(
         last_id,
         busy,
         delete_queue,
-        window_list,
-        window_reference,
         abort_on_internal
     }
 );

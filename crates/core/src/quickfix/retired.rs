@@ -267,8 +267,6 @@ pub static reovim_quickfix_host: Host = Host {
     last_id: &raw mut last_qf_id,
     busy: &raw mut quickfix_busy,
     delete_queue: &raw mut qf_delq_head,
-    window_list: 10928,
-    window_reference: 10936,
     abort_on_internal: false,
 };
 

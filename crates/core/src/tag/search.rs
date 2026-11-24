@@ -101,7 +101,7 @@ pub(crate) unsafe fn reovim_tag_find(
                 && (*pat.add(len - 1)).is_ascii_alphabetic()
             {
                 let size = len - 3;
-                saved_pat = (r.alloc)(size + 1).cast::<u8>();
+                saved_pat = r.alloc(size + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(pat, saved_pat, size);
                 *saved_pat.add(size) = 0;
                 (*s).language_find = pat.add(len - 2);
@@ -192,7 +192,7 @@ pub(crate) unsafe fn reovim_tag_find(
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>() = saved_help;
-        (r.free)(saved_pat.cast());
+        r.free(saved_pat.cast());
         super::retired::p_ic = saved_ic;
         result
     }

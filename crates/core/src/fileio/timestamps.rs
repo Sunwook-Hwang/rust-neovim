@@ -219,7 +219,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         let mut stat = Stat::default();
         let mut exists = false;
         let slop = u64::from(cfg!(any(target_os = "linux", windows)));
-        let changed = *flags & read.not_edited == 0 && prev != 0 && {
+        let changed = *flags & retired::BF_NOTEDITED == 0 && prev != 0 && {
             exists = reovim_os_fileinfo(full, &mut stat);
             let (time, nsec) = stat.modified_time();
             !exists

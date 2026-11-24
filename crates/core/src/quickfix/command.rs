@@ -57,9 +57,9 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
             s = *field(
                 w,
                 if properties::ll_window(w) {
-                    o.window_reference
+                    crate::quickfix::OFF_WIN_LL_REF
                 } else {
-                    o.window_list
+                    crate::quickfix::OFF_WIN_LL
                 },
             );
             if s.is_null() {
