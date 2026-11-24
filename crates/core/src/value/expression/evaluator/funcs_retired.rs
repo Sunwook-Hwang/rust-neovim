@@ -790,14 +790,12 @@ pub unsafe extern "C" fn find_internal_func(name: *const u8) -> *const Def {
 
 /// # Safety
 /// As the C function: `fdef` is an entry of the builtin table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn check_internal_func(fdef: *const Def, argcount: i32) -> i32 {
     unsafe { reovim_check_internal_func(&raw const reovim_evaluator_host, fdef.cast(), argcount) }
 }
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn call_internal_func(
     fname: *const u8,
     argcount: i32,
@@ -817,7 +815,6 @@ pub unsafe extern "C" fn call_internal_func(
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn call_internal_method(
     fname: *const u8,
     argcount: i32,

@@ -28,7 +28,6 @@ macro_rules! initial {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$s:ident,$h:ident,$body:block)=>{
         /// # Safety
         /// Native storage, returned environment ownership and platform services obey the original contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const InitialHost)->$ret {
             unsafe {let $s=&*host;let $h=&*$s.base;$body}
         }

@@ -3200,28 +3200,6 @@ unsafe fn win_equal_rec(
         }
     }
 }
-// The public ABI mirrors the original recursive controller's argument list.
-/// # Safety
-/// Frame and window objects follow the pinned editor layout and remain live during traversal.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_win_equal_rec(
-    next: *mut c_void,
-    current: bool,
-    frame: *mut c_void,
-    direction: i32,
-    col: i32,
-    row: i32,
-    width: i32,
-    height: i32,
-    host: *const WindowHost,
-) {
-    unsafe {
-        win_equal_rec(
-            &*host, next, current, frame, direction, col, row, width, height,
-        );
-    }
-}
 unsafe fn win_equal(h: &WindowHost, next: *mut c_void, current: bool, mut direction: i32) {
     unsafe {
         if direction == 0 {

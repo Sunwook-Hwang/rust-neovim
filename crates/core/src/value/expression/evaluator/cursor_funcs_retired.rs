@@ -42,13 +42,6 @@ pub static reovim_cursor_builtin_host: CursorHost = CursorHost {
     visual_mode: 1456,
 };
 
-/// # Safety
-/// As the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn get_optional_window(argvars: *mut Value, idx: i32) -> *mut u8 {
-    unsafe { super::reovim_get_optional_window(&reovim_cursor_builtin_host, argvars, idx) }
-}
-
 funcs_retired::builtin_wrappers!(&raw const reovim_cursor_builtin_host;
     f_byte2line => super::reovim_f_byte2line,
     f_charcol => super::reovim_f_charcol,

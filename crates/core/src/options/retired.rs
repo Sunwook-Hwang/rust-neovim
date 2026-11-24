@@ -1734,51 +1734,15 @@ pub(crate) unsafe extern "C" fn cmdline_color_error(
 }
 
 // C entry points of the retired file.
-
-/// `void didset_string_options(void)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn didset_string_options() {
-    unsafe { super::reovim_didset_string_options(option_host()) }
-}
-/// `char *illegal_char(char *errbuf, size_t errbuflen, int c)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn illegal_char(buffer: *mut u8, capacity: usize, character: i32) -> *mut u8 {
-    unsafe { super::reovim_illegal_char(buffer, capacity, character, option_host()) }
-}
-/// `void check_buf_options(buf_T *buf)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn check_buf_options(buffer: *mut c_void) {
-    unsafe { super::reovim_check_buf_options(buffer, option_host()) }
-}
 /// `void free_string_option(char *p)`
 #[unsafe(no_mangle)]
 unsafe extern "C" fn free_string_option(value: *mut u8) {
     unsafe { super::strings::reovim_free_string_option(value, string_host()) }
 }
-/// `void clear_string_option(char **pp)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn clear_string_option(value: *mut *mut u8) {
-    unsafe { super::reovim_clear_string_option(value, option_host()) }
-}
 /// `void check_string_option(char **pp)`
 #[unsafe(no_mangle)]
 unsafe extern "C" fn check_string_option(slot: *mut *mut u8) {
     unsafe { super::strings::reovim_check_string_option(slot, string_host()) }
-}
-/// `int check_signcolumn(char *scl, win_T *wp)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn check_signcolumn(value: *mut u8, window: *mut c_void) -> i32 {
-    unsafe { super::reovim_check_signcolumn(value, window, option_host()) }
-}
-/// `const char *check_stl_option(char *s)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn check_stl_option(value: *const u8) -> *const u8 {
-    unsafe { super::reovim_check_stl_option(value, option_host()) }
-}
-/// `bool check_illegal_path_names(char *val, uint32_t flags)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn check_illegal_path_names(value: *const u8, flags: u32) -> bool {
-    unsafe { super::reovim_check_illegal_path_names(value, flags, option_host()) }
 }
 /// `int expand_set_str_generic(optexpand_T *args, int *numMatches, char ***matches)`
 #[unsafe(no_mangle)]
@@ -2308,20 +2272,6 @@ unsafe extern "C" fn expand_set_winhighlight(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn check_ff_value(value: *mut u8) -> i32 {
     unsafe { super::strings::reovim_check_ff_value(value, string_host()) }
-}
-/// `const char *set_chars_option(win_T *wp, const char *value, CharsOption what, bool apply, char *errbuf, size_t errbuflen)`
-#[unsafe(no_mangle)]
-unsafe extern "C" fn set_chars_option(
-    window: *mut c_void,
-    value: *const u8,
-    what: i32,
-    apply: bool,
-    error: *mut u8,
-    capacity: usize,
-) -> *const u8 {
-    unsafe {
-        super::reovim_set_chars_option(window, value, what, apply, error, capacity, option_host())
-    }
 }
 /// `char *get_fillchars_name(expand_T *xp, int idx)`
 #[unsafe(no_mangle)]

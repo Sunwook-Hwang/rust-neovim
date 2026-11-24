@@ -48,19 +48,16 @@ pub unsafe extern "C" fn reovim_builtin_interrupt_process(pid: i32) -> i32 {
 }
 /// `OpenProcess(PROCESS_ALL_ACCESS, 0, pid)`.
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_open_process(pid: i32) -> *mut c_void {
     unsafe { OpenProcess(0x001F_FFFF, 0, pid as u32) }
 }
 /// `DebugBreakProcess(process)`.
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_break_process(process: *mut c_void) -> i32 {
     unsafe { DebugBreakProcess(process) }
 }
 /// `CloseHandle(process)`.
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_close_process(process: *mut c_void) -> i32 {
     unsafe { CloseHandle(process) }
 }

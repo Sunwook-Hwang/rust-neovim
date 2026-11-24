@@ -120,7 +120,6 @@ unsafe fn must_redraw(h: &ScreenHost, kind: i32) {
 }
 /// # Safety
 /// Window is live or null only while exiting; host points to native editor state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_later(
     window: *mut c_void,
     kind: i32,
@@ -132,7 +131,6 @@ pub unsafe extern "C" fn reovim_redraw_later(
 }
 /// # Safety
 /// Host points to live native editor redraw state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_must_redraw(kind: i32, host: *const ScreenHost) {
     unsafe {
         must_redraw(&*host, kind);
@@ -140,7 +138,6 @@ pub unsafe extern "C" fn reovim_set_must_redraw(kind: i32, host: *const ScreenHo
 }
 /// # Safety
 /// Host points to native editor windows and redraw state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_all_later(kind: i32, host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -154,7 +151,6 @@ pub unsafe extern "C" fn reovim_redraw_all_later(kind: i32, host: *const ScreenH
 }
 /// # Safety
 /// Host points to native window grids and redraw state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_screen_invalidate_highlights(host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -168,7 +164,6 @@ pub unsafe extern "C" fn reovim_screen_invalidate_highlights(host: *const Screen
 }
 /// # Safety
 /// Buffer and host belong to the native editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_buf_later(
     buffer: *mut c_void,
     kind: i32,
@@ -188,7 +183,6 @@ pub unsafe extern "C" fn reovim_redraw_buf_later(
 }
 /// # Safety
 /// Host points to a live current buffer and editor windows.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_curbuf_later(kind: i32, host: *const ScreenHost) {
     unsafe {
         reovim_redraw_buf_later(*(*(*host).windows).current_buf, kind, host);
@@ -212,7 +206,6 @@ unsafe fn schedule_range(h: &ScreenHost, window: *mut c_void, start: i32, end: i
 }
 /// # Safety
 /// Window and host point to native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_win_range_later(
     window: *mut c_void,
     start: i32,
@@ -225,7 +218,6 @@ pub unsafe extern "C" fn reovim_redraw_win_range_later(
 }
 /// # Safety
 /// Window and host point to native editor storage.
-#[unsafe(export_name = "reovim_redrawWinline")]
 pub unsafe extern "C" fn reovim_redraw_winline(
     window: *mut c_void,
     line: i32,
@@ -237,7 +229,6 @@ pub unsafe extern "C" fn reovim_redraw_winline(
 }
 /// # Safety
 /// Buffer and host point to native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_buf_line_later(
     buffer: *mut c_void,
     line: i32,
@@ -262,7 +253,6 @@ pub unsafe extern "C" fn reovim_redraw_buf_line_later(
 }
 /// # Safety
 /// Buffer and host point to native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_buf_range_later(
     buffer: *mut c_void,
     start: i32,
@@ -283,7 +273,6 @@ pub unsafe extern "C" fn reovim_redraw_buf_range_later(
 }
 /// # Safety
 /// Buffer and host point to native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_buf_status_later(
     buffer: *mut c_void,
     host: *const ScreenHost,
@@ -308,7 +297,6 @@ pub unsafe extern "C" fn reovim_redraw_buf_status_later(
 }
 /// # Safety
 /// Host points to native windows and statusline configuration.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_status_redraw_all(host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -329,7 +317,6 @@ pub unsafe extern "C" fn reovim_status_redraw_all(host: *const ScreenHost) {
 }
 /// # Safety
 /// Buffer and host point to native editor windows and redraw flags.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_status_redraw_buf(buffer: *mut c_void, host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -359,7 +346,6 @@ pub unsafe extern "C" fn reovim_status_redraw_buf(buffer: *mut c_void, host: *co
 }
 /// # Safety
 /// Host points to native windows and title/tabline redraw flags.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_statuslines(host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -417,7 +403,6 @@ unsafe fn last_status(h: &ScreenHost, mut frame: *mut c_void) {
 }
 /// # Safety
 /// Frame is a non-null native frame tree; host points to live editor state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_redraw_last_status(
     frame: *const c_void,
     host: *const ScreenHost,
@@ -462,7 +447,6 @@ unsafe fn conceal_cursor(h: &ScreenHost, window: *mut c_void) -> bool {
 }
 /// # Safety
 /// Window and host point to live native editor mode and conceal options.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_conceal_cursor_line(
     window: *const c_void,
     host: *const ScreenHost,
@@ -481,7 +465,6 @@ unsafe fn cursorline_standout(h: &ScreenHost, window: *mut c_void) -> bool {
 }
 /// # Safety
 /// Window and host point to native editor options and mode state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_cursorline_standout(
     window: *const c_void,
     host: *const ScreenHost,
@@ -490,7 +473,6 @@ pub unsafe extern "C" fn reovim_win_cursorline_standout(
 }
 /// # Safety
 /// Window and fold-info output reference live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_cursorline(
     window: *mut c_void,
     info: *mut FoldInfo,
@@ -514,7 +496,6 @@ pub unsafe extern "C" fn reovim_win_update_cursorline(
 }
 /// # Safety
 /// Host references the active native current window and cursor/conceal state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_conceal_check_cursor_line(host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -540,7 +521,6 @@ pub unsafe extern "C" fn reovim_conceal_check_cursor_line(host: *const ScreenHos
 }
 /// # Safety
 /// Window and host point to live native number/status column caches.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_number_width(window: *mut c_void, host: *const ScreenHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -587,7 +567,6 @@ pub unsafe extern "C" fn reovim_number_width(window: *mut c_void, host: *const S
 }
 /// # Safety
 /// Window and host reference native sign-width caches and decoration marktree.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_redraw_signcols(
     window: *mut c_void,
     host: *const ScreenHost,
@@ -636,7 +615,6 @@ pub unsafe extern "C" fn reovim_win_redraw_signcols(
 }
 /// # Safety
 /// Window and host point to native fold-column and minimum-width options.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_compute_foldcolumn(
     window: *mut c_void,
     col: i32,
@@ -656,7 +634,6 @@ pub unsafe extern "C" fn reovim_compute_foldcolumn(
 }
 /// # Safety
 /// Host references native title/icon flags and the pending title-update slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redraw_custom_title_later(_h: *const ScreenHost) -> bool {
     unsafe {
         if (*ICON != 0 && *STATUS_SYNTAX & 1 != 0) || (*TITLE != 0 && *STATUS_SYNTAX & 2 != 0) {
@@ -669,7 +646,6 @@ pub unsafe extern "C" fn reovim_redraw_custom_title_later(_h: *const ScreenHost)
 }
 /// # Safety
 /// Host references live command/ruler geometry and option state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_comp_col(host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -1443,7 +1419,6 @@ pub struct WindowLine {
 /// # Safety
 /// Window/buffer and output state reference live native redraw storage.
 /// This is a region of win_update, not a separately counted original function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_modified_range(
     win: *mut c_void,
     buffer: *mut c_void,
@@ -1575,7 +1550,6 @@ pub unsafe extern "C" fn reovim_win_update_modified_range(
 
 /// # Safety
 /// Native redraw fields, line cache and buffer/window pointers remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_top_rows(
     win: *mut c_void,
     buffer: *mut c_void,
@@ -1625,7 +1599,6 @@ unsafe fn window_lines(h: &ScreenHost, win: *mut c_void) -> *mut WindowLine {
 }
 /// # Safety
 /// Native line-cache allocation includes its sentinel entry and window redraw state stays live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_scroll_cache(
     win: *mut c_void,
     redraw_type: *mut i32,
@@ -1796,7 +1769,6 @@ pub unsafe extern "C" fn reovim_win_update_scroll_cache(
 
 /// # Safety
 /// Window line-cache and Visual globals remain live and callbacks follow native column contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_visual(
     win: *mut c_void,
     buffer: *mut c_void,
@@ -1974,7 +1946,6 @@ pub unsafe extern "C" fn reovim_win_update_visual(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_prepare(
     win: *mut c_void,
     redraw_type: i32,
@@ -2004,7 +1975,6 @@ pub unsafe extern "C" fn reovim_win_update_prepare(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_skip_column(win: *mut c_void, host: *const ScreenHost) {
     unsafe {
         let h = &*host;
@@ -2026,7 +1996,6 @@ pub unsafe extern "C" fn reovim_win_update_skip_column(win: *mut c_void, host: *
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_modified_scroll(
     win: *mut c_void,
     line: i32,
@@ -2192,7 +2161,6 @@ unsafe fn restart_statuscolumn(h: &ScreenHost, win: *mut c_void, state: &mut Upd
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_rows(
     win: *mut c_void,
     buffer: *mut c_void,
@@ -2448,7 +2416,6 @@ pub unsafe extern "C" fn reovim_win_update_rows(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update_bottom(
     win: *mut c_void,
     buffer: *mut c_void,
@@ -2629,7 +2596,6 @@ pub struct SpellVars {
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_win_update(win: *mut c_void, host: *const ScreenHost) {
     unsafe {
         let h = &*host;

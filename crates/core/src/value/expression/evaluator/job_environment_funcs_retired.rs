@@ -79,7 +79,6 @@ pub static reovim_job_environment_host: Host = Host {
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn create_environment(
     job_env: *const DictItem,
     clear_env: bool,
