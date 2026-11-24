@@ -12,7 +12,6 @@ thread_local! {
 static IN_RECORD: AtomicBool = AtomicBool::new(false);
 static REPORTED_RECURSION: AtomicBool = AtomicBool::new(false);
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_log_lock() {
     HELD.with_borrow_mut(|held| match held {
         Some((_, depth)) => *depth += 1,
@@ -20,7 +19,6 @@ pub extern "C" fn reovim_log_lock() {
     });
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_log_unlock() {
     HELD.with_borrow_mut(|held| match held {
         Some((_, 1)) => *held = None,
@@ -31,7 +29,6 @@ pub extern "C" fn reovim_log_unlock() {
 
 /// # Safety
 /// The path buffer and warning sink belong to this editor's startup invocation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_init(
     path: *mut c_char,
     size: usize,
@@ -72,7 +69,6 @@ pub struct Streams {
 /// # Safety
 /// The native va_list in the record lives until this call returns. The skip
 /// counter and stream operations use the same editor state as the caller.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_logmsg(
     record: &Record,
     streams: &Streams,
@@ -177,7 +173,6 @@ pub struct Output {
 
 /// # Safety
 /// The native va_list belongs to the caller until the record has been flushed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_write_record(
     stream: *mut c_void,
     record: &Record,
@@ -190,7 +185,6 @@ pub unsafe extern "C" fn reovim_log_write_record(
 /// # Safety
 /// A null `cause` requests the trace header. Otherwise `cause` and `path`
 /// point to live native strings describing the error opening the log.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_notice(
     stream: *mut c_void,
     function: *const u8,

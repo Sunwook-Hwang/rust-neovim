@@ -645,14 +645,6 @@ pub unsafe extern "C" fn c_expand_rt_dir(
 ) -> i32 {
     unsafe { complete::reovim_expand_rt_dir(pat, flags, num_file, file, dirnames.cast()) }
 }
-#[unsafe(export_name = "add_pack_start_dirs")]
-pub unsafe extern "C" fn c_add_pack_start_dirs() {
-    unsafe { pack::reovim_add_pack_start_dirs() }
-}
-#[unsafe(export_name = "autoload_name")]
-pub unsafe extern "C" fn c_autoload_name(name: *const u8, name_len: usize) -> *mut u8 {
-    unsafe { autoload::reovim_autoload_name(name, name_len) }
-}
 #[unsafe(export_name = "cmd_source_buffer")]
 pub unsafe extern "C-unwind" fn c_cmd_source_buffer(eap: *const Exarg, ex_lua: bool) {
     unsafe { commands::reovim_cmd_source_buffer(eap, ex_lua) }
@@ -676,16 +668,6 @@ pub unsafe extern "C" fn c_do_in_path(
 ) -> i32 {
     unsafe { search::reovim_do_in_path(path, prefix, name, flags, callback, cookie) }
 }
-#[unsafe(export_name = "do_in_path_and_pp")]
-pub unsafe extern "C" fn c_do_in_path_and_pp(
-    path: *mut u8,
-    name: *mut u8,
-    flags: i32,
-    callback: SearchCallback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe { source::reovim_do_in_path_and_pp(path, name, flags, callback, cookie) }
-}
 #[unsafe(export_name = "do_in_runtimepath")]
 pub unsafe extern "C" fn c_do_in_runtimepath(
     name: *mut u8,
@@ -707,10 +689,6 @@ pub unsafe extern "C-unwind" fn c_do_source(
 #[unsafe(export_name = "do_source_str")]
 pub unsafe extern "C-unwind" fn c_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32 {
     unsafe { commands::reovim_do_source_str(str_, traceback_name) }
-}
-#[unsafe(export_name = "estack_init")]
-pub unsafe extern "C" fn c_estack_init() {
-    unsafe { super::reovim_estack_init() }
 }
 #[unsafe(export_name = "estack_pop")]
 pub unsafe extern "C" fn c_estack_pop() {
@@ -788,10 +766,6 @@ pub unsafe extern "C" fn c_f_getstacktrace(
 pub unsafe extern "C" fn c_find_script_by_name(name: *const u8) -> i32 {
     unsafe { scripts::reovim_find_script_by_name(name) }
 }
-#[unsafe(export_name = "free_autoload_scriptnames")]
-pub unsafe extern "C" fn c_free_autoload_scriptnames() {
-    unsafe { autoload::reovim_free_autoload_scriptnames() }
-}
 #[unsafe(export_name = "get_lib_dir")]
 pub unsafe extern "C" fn c_get_lib_dir() -> *mut u8 {
     unsafe { defaults::reovim_get_lib_dir() }
@@ -820,10 +794,6 @@ pub unsafe extern "C-unwind" fn c_getsourceline(
 pub unsafe extern "C" fn c_load_plugins() {
     unsafe { pack::reovim_load_plugins() }
 }
-#[unsafe(export_name = "load_start_packages")]
-pub unsafe extern "C" fn c_load_start_packages() {
-    unsafe { pack::reovim_load_start_packages() }
-}
 #[unsafe(export_name = "new_script_item")]
 pub unsafe extern "C" fn c_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void {
     unsafe { scripts::reovim_new_script_item(name, sid_out) }
@@ -837,25 +807,9 @@ pub unsafe extern "C" fn c_runtime_get_named(
 ) -> ApiArray {
     unsafe { named::reovim_runtime_get_named(lua, pat, all, arena) }
 }
-#[unsafe(export_name = "runtime_get_named_thread")]
-pub unsafe extern "C" fn c_runtime_get_named_thread(
-    lua: bool,
-    pat: ApiArray,
-    all: bool,
-) -> ApiArray {
-    unsafe { named::reovim_runtime_get_named_thread(lua, pat, all) }
-}
-#[unsafe(export_name = "runtime_init")]
-pub unsafe extern "C" fn c_runtime_init() {
-    unsafe { cache::reovim_runtime_init() }
-}
 #[unsafe(export_name = "runtime_inspect")]
 pub unsafe extern "C" fn c_runtime_inspect(arena: *mut Arena) -> ApiArray {
     unsafe { named::reovim_runtime_inspect(arena) }
-}
-#[unsafe(export_name = "runtime_search_path_validate")]
-pub unsafe extern "C" fn c_runtime_search_path_validate() {
-    unsafe { cache::reovim_runtime_search_path_validate() }
 }
 #[unsafe(export_name = "runtimepath_default")]
 pub unsafe extern "C" fn c_runtimepath_default(clean_arg: bool) -> *mut u8 {
@@ -883,26 +837,6 @@ pub unsafe extern "C" fn c_set_context_in_runtime_cmd(xp: *mut c_void, arg: *con
         );
     }
 }
-#[unsafe(export_name = "source_breakpoint")]
-pub unsafe extern "C" fn c_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
-    unsafe { lines::reovim_source_breakpoint(cookie) }
-}
-#[unsafe(export_name = "source_dbg_tick")]
-pub unsafe extern "C" fn c_source_dbg_tick(cookie: *mut c_void) -> *mut i32 {
-    unsafe { lines::reovim_source_dbg_tick(cookie) }
-}
-#[unsafe(export_name = "source_finished")]
-pub unsafe extern "C" fn c_source_finished(fgetline: Option<Getter>, cookie: *mut c_void) -> bool {
-    unsafe { lines::reovim_source_finished(fgetline, cookie) }
-}
-#[unsafe(export_name = "source_in_path_vim_lua")]
-pub unsafe extern "C" fn c_source_in_path_vim_lua(path: *mut u8, name: *mut u8, flags: i32) -> i32 {
-    unsafe { source::reovim_source_in_path_vim_lua(path, name, flags) }
-}
-#[unsafe(export_name = "source_level")]
-pub unsafe extern "C" fn c_source_level(cookie: *mut c_void) -> i32 {
-    unsafe { lines::reovim_source_level(cookie) }
-}
 #[unsafe(export_name = "source_runtime")]
 pub unsafe extern "C" fn c_source_runtime(name: *mut u8, flags: i32) -> i32 {
     unsafe { source::reovim_source_runtime(name, flags) }
@@ -918,8 +852,4 @@ pub unsafe extern "C" fn c_sourcing_a_script(eap: *mut Exarg) -> i32 {
 #[unsafe(export_name = "stacktrace_create")]
 pub unsafe extern "C" fn c_stacktrace_create() -> *mut List {
     unsafe { super::reovim_stacktrace_create() }
-}
-#[unsafe(export_name = "update_runtime_search_path_thread")]
-pub unsafe extern "C" fn c_update_runtime_search_path_thread(force: bool) {
-    unsafe { cache::reovim_update_runtime_search_path_thread(force) }
 }

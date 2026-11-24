@@ -236,7 +236,6 @@ pub unsafe extern "C" fn log_uv_handles(loop_: *mut c_void) {
 
 /// # Safety
 /// Returns an open `FILE *` or `stderr`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn open_log_file() -> *mut c_void {
     unsafe {
         super::reovim_open_log_file(
@@ -270,7 +269,6 @@ unsafe extern "C" fn reovim_log_trace_header(
 /// # Safety
 /// `log_file` is a valid `FILE *` and `func_name` is a NUL-terminated string.
 #[cfg(unix)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn log_callstack_to_file(
     log_file: *mut c_void,
     func_name: *const c_char,

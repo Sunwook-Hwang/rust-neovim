@@ -1,7 +1,6 @@
 //! Retired `src/nvim/strings.c` symbols, backed directly by `crate::text`, `crate::format`,
 //! `crate::value::expression::text`, and `crate::allocation`.
 
-use super::strings_retired_prep;
 use crate::allocation::AllocationHost;
 use crate::format::output::{Argument, FormatHost};
 use crate::value::expression::evaluator::EvaluatorHost;
@@ -33,94 +32,10 @@ pub static reovim_text_type_names: TypeNames = TypeNames([
 ]);
 
 /// # Safety
-/// `spec` points to a NUL-terminated format substring.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_text_host_format_type(spec: *const u8) -> i32 {
-    unsafe { crate::format::reovim_text_format_type(spec) }
-}
-
-/// # Safety
 /// `message` points to a NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
     message.cast_mut()
-}
-
-/// # Safety
-/// `one` and `two` are NUL-terminated strings when used by the selected `kind`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_text_format_error(
-    kind: i32,
-    arg: i32,
-    one: *const u8,
-    two: *const u8,
-) {
-    use crate::message::{FormatArg, semsg_fmt};
-    unsafe {
-        match kind {
-            0 => {
-                semsg_fmt(
-                    c"E1505: Invalid format specifier: %s".as_ptr().cast(),
-                    &[FormatArg::Str(one)],
-                );
-            }
-            1 => {
-                semsg_fmt(
-                    c"E1502: Positional argument %d used as field width reused as different type: %s/%s"
-                        .as_ptr()
-                        .cast(),
-                    &[
-                        FormatArg::Signed(i64::from(arg)),
-                        FormatArg::Str(one),
-                        FormatArg::Str(two),
-                    ],
-                );
-            }
-            2 => {
-                semsg_fmt(
-                    c"E1504: Positional argument %d type used inconsistently: %s/%s"
-                        .as_ptr()
-                        .cast(),
-                    &[
-                        FormatArg::Signed(i64::from(arg)),
-                        FormatArg::Str(one),
-                        FormatArg::Str(two),
-                    ],
-                );
-            }
-            3 => {
-                semsg_fmt(
-                    c"E1510: Value too large: %.*s".as_ptr().cast(),
-                    &[FormatArg::Signed(i64::from(arg)), FormatArg::Str(one)],
-                );
-            }
-            4 => {
-                semsg_fmt(
-                    c"E1500: Cannot mix positional and non-positional arguments: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[FormatArg::Str(one)],
-                );
-            }
-            5 => {
-                semsg_fmt(
-                    c"E1501: format argument %d unused in $-style format: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[FormatArg::Signed(i64::from(arg)), FormatArg::Str(one)],
-                );
-            }
-            6 => {
-                semsg_fmt(
-                    c"E1503: Positional argument %d out of bounds: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[FormatArg::Signed(i64::from(arg)), FormatArg::Str(one)],
-                );
-            }
-            _ => {}
-        }
-    }
 }
 
 unsafe extern "C" {
@@ -271,20 +186,6 @@ pub unsafe extern "C" fn vim_strsave_shellescape(
 }
 
 /// # Safety
-/// `string` is a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vim_strsave_up(string: *const u8) -> *mut u8 {
-    unsafe { super::reovim_save_upper(string, 0, false, &raw const reovim_allocation_host) }
-}
-
-/// # Safety
-/// `string` has `len` readable bytes or is NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vim_strnsave_up(string: *const u8, len: usize) -> *mut u8 {
-    unsafe { super::reovim_save_upper(string, len, true, &raw const reovim_allocation_host) }
-}
-
-/// # Safety
 /// `orig` is a NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn strcase_save(orig: *const u8, upper: bool) -> *mut u8 {
@@ -335,36 +236,6 @@ pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn strrep(src: *const u8, what: *const u8, rep: *const u8) -> *mut u8 {
     unsafe { expr_text::reovim_strrep(&raw const reovim_text_host, src, what, rep) }
-}
-
-// --- Keyvalue comparators --------------------------------------------------------------
-
-/// # Safety
-/// `a` and `b` point to valid `keyvalue_T` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmp_keyvalue_value(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { strings_retired_prep::cmp_keyvalue_value(a, b) }
-}
-
-/// # Safety
-/// `a` and `b` point to valid `keyvalue_T` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmp_keyvalue_value_i(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { strings_retired_prep::cmp_keyvalue_value_i(a, b) }
-}
-
-/// # Safety
-/// `a` and `b` point to valid `keyvalue_T` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmp_keyvalue_value_n(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { strings_retired_prep::cmp_keyvalue_value_n(a, b) }
-}
-
-/// # Safety
-/// `a` and `b` point to valid `keyvalue_T` entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmp_keyvalue_value_ni(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { strings_retired_prep::cmp_keyvalue_value_ni(a, b) }
 }
 
 // --- Vimscript string builtins ---------------------------------------------------------

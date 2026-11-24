@@ -46,10 +46,8 @@ static mut was_safe: bool = false;
 
 /// `reovim_state_log_safe_transition`: `DLOG(...)` compiles to nothing without
 /// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_state_native_log_safe_transition(_safe: bool) {}
 /// `reovim_state_log_safe_reset`: `DLOG(...)`, empty without NVIM_LOG_DEBUG.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.

@@ -421,16 +421,6 @@ pub(super) fn restore() -> &'static RestoreLayout {
     })
 }
 
-#[unsafe(export_name = "check_marks_read")]
-pub unsafe extern "C" fn c_check_marks_read() {
-    unsafe { super::reovim_check_marks_read() }
-}
-
-#[unsafe(export_name = "find_shada_parameter")]
-pub unsafe extern "C" fn c_find_shada_parameter(kind: i32) -> *mut u8 {
-    unsafe { super::reovim_find_shada_parameter(kind) }
-}
-
 #[unsafe(export_name = "get_shada_parameter")]
 pub unsafe extern "C" fn c_get_shada_parameter(kind: i32) -> i32 {
     unsafe { super::reovim_get_shada_parameter(kind) }
@@ -460,20 +450,6 @@ pub unsafe extern "C" fn c_shada_encode_buflist() -> ApiString {
 #[unsafe(export_name = "shada_encode_gvars")]
 pub unsafe extern "C" fn c_shada_encode_gvars() -> ApiString {
     unsafe { pack::reovim_shada_encode_gvars() }
-}
-
-#[unsafe(export_name = "shada_read_everything")]
-pub unsafe extern "C" fn c_shada_read_everything(
-    path: *const u8,
-    force: bool,
-    missing_ok: bool,
-) -> i32 {
-    unsafe { super::reovim_shada_read_everything(path, force, missing_ok) }
-}
-
-#[unsafe(export_name = "shada_read_marks")]
-pub unsafe extern "C" fn c_shada_read_marks() -> i32 {
-    unsafe { super::reovim_shada_read_marks() }
 }
 
 #[unsafe(export_name = "shada_read_string")]
