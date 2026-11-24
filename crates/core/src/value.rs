@@ -106,6 +106,9 @@ pub static mut GC_FIRST_DICT: *mut Dict = ptr::null_mut();
 /// Head of list of all lists (retires `eval/gc.c`).
 #[unsafe(export_name = "gc_first_list")]
 pub static mut GC_FIRST_LIST: *mut List = ptr::null_mut();
+/// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
+pub(crate) const TV_CSTRING: usize = (-2isize) as usize;
+pub(crate) const TV_TRANSLATE: usize = (-1isize) as usize;
 /// Host services operate on C allocations; kernels retain no Rust references across callbacks.
 #[repr(C)]
 pub struct ValueHost {
@@ -119,8 +122,6 @@ pub struct ValueHost {
     pub str_errors: *const *const u8,
     pub intern_error: *const u8,
     pub list_index_error: *const u8,
-    pub hash_remove: unsafe extern "C" fn(*mut HashTable, *mut HashItem),
-    pub notify: unsafe extern "C" fn(*mut Dict, *const u8, *mut Value, *mut Value),
     pub translate_text: unsafe extern "C" fn(*const u8) -> *const u8,
     pub empty: *const u8,
     pub gc_list: *mut *mut List,
@@ -128,8 +129,6 @@ pub struct ValueHost {
     pub in_free: *const bool,
     pub got_int: *const bool,
     pub removed: *const u8,
-    pub cstring: usize,
-    pub translate: usize,
 }
 impl ValueHost {
     #[inline]
@@ -915,7 +914,7 @@ kernel!(list_assign, reovim_tv_list_assign_range, (host: *const ValueHost, dest:
         let first_li = list_find_index(host, dest, &mut idx1);
         let mut idx = idx1; let mut dest_li = first_li; let mut src_li = first(src);
         while !src_li.is_null() && !dest_li.is_null() {
-            if (crate::value::typval_retired::reovim_value_lock)((*dest_li).value.lock, varname, host.cstring) { return 0; }
+            if (crate::value::typval_retired::reovim_value_lock)((*dest_li).value.lock, varname, TV_CSTRING) { return 0; }
             src_li = (*src_li).next;
             if src_li.is_null() || (!empty_idx2 && idx2 == idx) { break; }
             dest_li = (*dest_li).next; idx += 1;
@@ -1055,7 +1054,7 @@ kernel!(dict_free_contents, reovim_tv_dict_free_contents, (host: *const ValueHos
         let table = ptr::addr_of_mut!((*d).table);
         crate::hashtab::reovim_hash_lock(table); assert!((*table).locked > 0);
         each_dict(host, d, |slot, di| {
-            (host.hash_remove)(table, slot); dict_item_free(host, di); true
+            crate::foundations::hashtab_retired::entry_hash_remove(table, slot); dict_item_free(host, di); true
         });
         let q = ptr::addr_of_mut!((*d).watchers);
         loop {
@@ -1096,7 +1095,7 @@ kernel!(dict_item_remove, reovim_tv_dict_item_remove, (host: *const ValueHost, d
         let hi = crate::hashtab::reovim_hash_find((*table).array, (*table).mask, key, host.removed);
         if (*hi).key.is_null() || (*hi).key == host.removed {
             (crate::value::typval_retired::reovim_value_string_error)(host.intern_error, c"tv_dict_item_remove()".as_ptr().cast());
-        } else { (host.hash_remove)(table, hi); }
+        } else { crate::foundations::hashtab_retired::entry_hash_remove(table, hi); }
         dict_item_free(host, item);
     }
 });
@@ -1306,7 +1305,7 @@ kernel!(dict_clear, reovim_tv_dict_clear, (host: *const ValueHost, d: *mut Dict)
     // SAFETY: lock blocks rehash; preserve C's clear-before-hash-remove ordering.
     unsafe {
         let table = ptr::addr_of_mut!((*d).table); crate::hashtab::reovim_hash_lock(table); assert!((*table).locked > 0);
-        each_dict(host, d, |slot, di| { dict_item_free(host, di); (host.hash_remove)(table, slot); true });
+        each_dict(host, d, |slot, di| { dict_item_free(host, di); crate::foundations::hashtab_retired::entry_hash_remove(table, slot); true });
         (crate::foundations::hashtab_retired::entry_hash_unlock)(table);
     }
 });
@@ -1468,7 +1467,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (host: *const ValueHost, args: *mut 
     // SAFETY: argument validation precedes byte access; copied removed range owns an independent buffer.
     unsafe {
         let b = (*args).data.blob;
-        if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, host.translate) { return; }
+        if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, TV_TRANSLATE) { return; }
         let mut error = false; let mut idx = value_number(host, args.add(1), &mut error);
         if error { return; }
         let len = blob_len(b); if idx < 0 { idx = i64::from(len).wrapping_add(idx); }
@@ -1578,13 +1577,13 @@ kernel!(dict_extend, reovim_tv_dict_extend, (host: *const ValueHost, d1: *mut Di
             if di1.is_null() {
                 if *action == b'm' {
                     if dict_add(host, d1, di2) == 1 {
-                        (host.hash_remove)(ptr::addr_of_mut!((*d2).table), slot);
-                        (host.notify)(d1, key, ptr::addr_of_mut!((*di2).value), ptr::null_mut());
+                        crate::foundations::hashtab_retired::entry_hash_remove(ptr::addr_of_mut!((*d2).table), slot);
+                        crate::value::typval_retired::entry_tv_dict_watcher_notify(d1, key, ptr::addr_of_mut!((*di2).value), ptr::null_mut());
                     }
                 } else {
                     let new_di = dict_item_copy(host, di2);
                     if dict_add(host, d1, new_di) == 0 { dict_item_free(host, new_di); }
-                    else if watched { (host.notify)(d1, dict_key(new_di), ptr::addr_of_mut!((*new_di).value), ptr::null_mut()); }
+                    else if watched { crate::value::typval_retired::entry_tv_dict_watcher_notify(d1, dict_key(new_di), ptr::addr_of_mut!((*new_di).value), ptr::null_mut()); }
                 }
             } else if *action == b'e' {
                 (crate::value::typval_retired::reovim_value_string_error)(c"E737: Key already exists: %s".as_ptr().cast(), key); return false;
@@ -1597,7 +1596,7 @@ kernel!(dict_extend, reovim_tv_dict_extend, (host: *const ValueHost, d1: *mut Di
                 clear_value(host, ptr::addr_of_mut!((*di1).value));
                 value_copy(host, ptr::addr_of!((*di2).value), ptr::addr_of_mut!((*di1).value));
                 if watched {
-                    (host.notify)(d1, dict_key(di1), ptr::addr_of_mut!((*di1).value), old.as_mut_ptr());
+                    crate::value::typval_retired::entry_tv_dict_watcher_notify(d1, dict_key(di1), ptr::addr_of_mut!((*di1).value), old.as_mut_ptr());
                     clear_value(host, old.as_mut_ptr());
                 }
             }

@@ -1969,7 +1969,7 @@ function!(ex_function,reovim_user_ex_function,(h,command:*mut ExCommand)->(),{
             }else{
                 if (*dp).new_key.is_null() && (*command).force==0{(crate::value::typval_retired::reovim_value_message)(c"E717: Dictionary entry already exists".as_ptr().cast());cleanup=1;break 'define;}
                 let lock=if (*dp).item.is_null(){(*(*dp).dict).lock}else{(*(*dp).item).value.lock};
-                if (crate::value::typval_retired::reovim_value_lock)(lock,(*command).arg,v.cstring){cleanup=1;break 'define;}
+                if (crate::value::typval_retired::reovim_value_lock)(lock,(*command).arg,crate::value::TV_CSTRING){cleanup=1;break 'define;}
                 (v.free)(key.cast());*d.number=(*d.number).wrapping_add(1);
                 let value=i64::from(*d.number);let mut magnitude=value.unsigned_abs();let mut digits=[0u8;10];let mut n=0;
                 loop{digits[n]=b'0'+(magnitude%10) as u8;n+=1;magnitude/=10;if magnitude==0{break;}}

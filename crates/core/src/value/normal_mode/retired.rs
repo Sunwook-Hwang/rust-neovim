@@ -1729,14 +1729,9 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     word_list: (&raw const crate::spell::retired::reovim_spell_wordlist_host).cast(),
     path_search: (&raw const crate::search::patterns::retired::reovim_search_path_host).cast(),
     mouse_click: (&raw const crate::cursor::mouse::retired::reovim_mouse_click_host).cast(),
-    right_release: -13565isize as usize,
-    left_mouse: -11517isize as usize,
     change_events: (&raw const NORMAL_EVENTS).cast(),
-    zero_key: -22783isize as usize,
-    keypad_enter: -16715isize as usize,
     did_cursorhold: (&raw mut globals::did_cursorhold).cast(),
     no_undo_sync: (&raw mut globals::no_u_sync).cast(),
-    keypad_home: -12619isize as usize,
 };
 
 /// A callback address; immutable and process-lifetime.

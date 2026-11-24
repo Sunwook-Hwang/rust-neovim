@@ -1947,10 +1947,10 @@ unsafe fn variable_error(e: &EvaluatorFrame<'_>, message: *const u8, name: *cons
     unsafe {
         let mut name = name;
         let mut len = len;
-        if len == e.values().translate {
+        if len == crate::value::TV_TRANSLATE {
             name = (e.values().translate_text)(name);
             len = garray::string_len(name);
-        } else if len == e.values().cstring {
+        } else if len == crate::value::TV_CSTRING {
             len = garray::string_len(name);
         }
         crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
@@ -2165,7 +2165,7 @@ evaluation!(restore_vimvar, reovim_restore_vimvar, (e: *const EvaluatorHost, ind
         if empty_slot(e, slot) {
             crate::value::expression::evaluator::retired::hosts::internal_error(c"restore_vimvar()".as_ptr().cast());
         } else {
-            (e.values().hash_remove)(table, slot);
+            crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
         }
     }
 });
@@ -3070,7 +3070,7 @@ evaluation!(f_dictwatcheradd, reovim_f_dictwatcheradd, (e: *const EvaluatorHost,
                 e,
                 e.readonly_var,
                 c"dictwatcheradd() argument".as_ptr().cast(),
-                e.values().translate,
+                crate::value::TV_TRANSLATE,
             );
             return;
         }

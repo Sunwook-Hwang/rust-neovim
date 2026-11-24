@@ -20,7 +20,7 @@ use crate::cursor::retired::{
     entry_get_cursor_line_ptr as get_cursor_line_ptr, reovim_cursor_host,
 };
 use crate::extmark::native::extmark_splice_cols;
-use crate::ffi::libc_ext::{atoi, strtol};
+use crate::ffi::libc_ext::strtol;
 use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::edit::retired::{
     entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
@@ -60,12 +60,6 @@ use crate::value::operators::retired::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
 
-unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xmalloc(size) }
-}
-unsafe extern "C" fn xfree(p: *mut c_void) {
-    unsafe { crate::allocation::xfree(p) }
-}
 #[inline]
 pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {
     unsafe { crate::value::expression::evaluator::retired::eval_to_number(expr.cast(), simple) }
@@ -430,12 +424,8 @@ unsafe impl Sync for IndentEditHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_indent_host: IndentHost = IndentHost {
-    alloc: xmalloc,
-    free: xfree,
     message: native_message,
     message_arg: native_message_arg,
-    strtol: native_strtol,
-    atoi,
     tabstop: native_tabstop,
 };
 

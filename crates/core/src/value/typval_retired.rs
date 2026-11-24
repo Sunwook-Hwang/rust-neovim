@@ -10,7 +10,6 @@ use crate::ffi::libc_ext::qsort;
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
-use crate::foundations::hashtab_retired::entry_hash_remove as hash_remove;
 use crate::lua::converter::executor::retired::api_free_luaref;
 use crate::value::expression::evaluator::parser::encoding::retired::encode_bool_var_names;
 use crate::value::expression::evaluator::parser::encoding::retired::encode_special_var_names;
@@ -252,8 +251,6 @@ pub static reovim_value_host: ValueHost = ValueHost {
     str_errors: (&raw const STR_ERRORS).cast(),
     intern_error: c"E685: Internal error: %s".as_ptr().cast(),
     list_index_error: c"E684: List index out of range: %lld".as_ptr().cast(),
-    hash_remove,
-    notify: entry_tv_dict_watcher_notify,
     translate_text: reovim_value_translate,
     empty: c"".as_ptr().cast(),
     gc_list: &raw mut GC_FIRST_LIST,
@@ -261,8 +258,6 @@ pub static reovim_value_host: ValueHost = ValueHost {
     in_free: &raw const tv_in_free_unref_items,
     got_int: (&raw const crate::startup::globals_retired::got_int).cast(),
     removed: &raw const hash_removed,
-    cstring: (-2isize) as usize,
-    translate: (-1isize) as usize,
 };
 
 impl ValueHost {

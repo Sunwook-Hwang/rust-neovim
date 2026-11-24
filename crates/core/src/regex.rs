@@ -2476,12 +2476,8 @@ unsafe fn shape(
 }
 #[repr(C)]
 pub struct IndentHost {
-    pub alloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub free: unsafe extern "C" fn(*mut c_void),
     pub message: unsafe extern "C" fn(*const u8),
     pub message_arg: unsafe extern "C" fn(*const u8, *const u8),
-    pub strtol: unsafe extern "C" fn(*const u8, *mut *mut u8, i32) -> i64,
-    pub atoi: unsafe extern "C" fn(*const u8) -> i32,
     pub tabstop: unsafe extern "C" fn() -> i32,
 }
 unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> bool {
@@ -2514,7 +2510,7 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
             }
             p = p.add(1);
         }
-        *array = (h.alloc)((count + 1) * size_of::<i32>()).cast();
+        *array = crate::ffi::libc_ext::malloc((count + 1) * size_of::<i32>()).cast();
         **array = count as i32;
         p = var;
         let mut i = 1;
@@ -2522,7 +2518,7 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
             let n = atoi(p);
             if n <= 0 || n > 9999 {
                 (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), p);
-                (h.free)((*array).cast());
+                crate::ffi::libc_ext::free((*array).cast());
                 *array = ptr::null_mut();
                 return false;
             }
@@ -2675,13 +2671,13 @@ unsafe fn tabstop_eq(_h: &IndentHost, a: *const i32, b: *const i32) -> bool {
         true
     }
 }
-unsafe fn tabstop_copy(h: &IndentHost, a: *const i32) -> *mut i32 {
+unsafe fn tabstop_copy(_h: &IndentHost, a: *const i32) -> *mut i32 {
     unsafe {
         if a.is_null() {
             return ptr::null_mut();
         }
         let count = (*a + 1) as usize;
-        let p = (h.alloc)(count * size_of::<i32>()).cast::<i32>();
+        let p = crate::ffi::libc_ext::malloc(count * size_of::<i32>()).cast::<i32>();
         ptr::copy_nonoverlapping(a, p, count);
         p
     }
@@ -2696,27 +2692,10 @@ unsafe fn tabstop_first(_h: &IndentHost, a: *mut i32) -> i32 {
 #[cfg(test)]
 mod indent_host_tests {
     use super::*;
-    use std::alloc::{Layout, alloc, dealloc};
-    use std::collections::HashMap;
     use std::sync::{LazyLock, Mutex};
 
-    static ALLOCS: LazyLock<Mutex<HashMap<usize, Layout>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
     static ERRORS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-    unsafe extern "C" fn test_alloc(size: usize) -> *mut c_void {
-        let layout = Layout::from_size_align(size.max(1), 8).unwrap();
-        let ptr = unsafe { alloc(layout) };
-        ALLOCS.lock().unwrap().insert(ptr as usize, layout);
-        ptr.cast()
-    }
-    unsafe extern "C" fn test_free(ptr: *mut c_void) {
-        if ptr.is_null() {
-            return;
-        }
-        let layout = ALLOCS.lock().unwrap().remove(&(ptr as usize)).unwrap();
-        unsafe { dealloc(ptr.cast(), layout) };
-    }
     unsafe extern "C" fn test_msg(msg: *const u8) {
         let s = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }
             .to_string_lossy()
@@ -2728,24 +2707,15 @@ mod indent_host_tests {
         let a = unsafe { std::ffi::CStr::from_ptr(arg.cast()) }.to_string_lossy();
         ERRORS.lock().unwrap().push(format!("{m}:{a}"));
     }
-    unsafe extern "C" fn panic_strtol(_: *const u8, _: *mut *mut u8, _: i32) -> i64 {
-        panic!("IndentHost.strtol callback should be collapsed to direct libc strtol");
-    }
-    unsafe extern "C" fn panic_atoi(_: *const u8) -> i32 {
-        panic!("IndentHost.atoi callback should be collapsed to direct libc atoi");
-    }
+
     unsafe extern "C" fn test_tabstop() -> i32 {
         8
     }
 
     fn host() -> IndentHost {
         IndentHost {
-            alloc: test_alloc,
-            free: test_free,
             message: test_msg,
             message_arg: test_msg_arg,
-            strtol: panic_strtol,
-            atoi: panic_atoi,
             tabstop: test_tabstop,
         }
     }
@@ -2766,8 +2736,8 @@ mod indent_host_tests {
             assert_eq!(tabstop_start(&h, 6, 8, arr), 4);
             let copy = tabstop_copy(&h, arr);
             assert!(tabstop_eq(&h, arr, copy));
-            test_free(copy.cast());
-            test_free(arr.cast());
+            crate::ffi::libc_ext::free(copy.cast());
+            crate::ffi::libc_ext::free(arr.cast());
 
             let mut zero = *b"0\0";
             assert!(tabstop_set(&h, zero.as_mut_ptr(), &mut arr));
@@ -4150,7 +4120,7 @@ mod layout_tests {
 
         assert_eq!(offset_of!(AChar, c), 0);
         assert_eq!(offset_of!(ArabicHost, table), 0);
-        assert_eq!(offset_of!(IndentHost, alloc), 0);
+        assert_eq!(offset_of!(IndentHost, message), 0);
     }
 }
 kernel!(skip_to_start,(h,c:i32,col:*mut i32)->i32, {

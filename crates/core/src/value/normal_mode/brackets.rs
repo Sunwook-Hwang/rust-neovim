@@ -237,7 +237,7 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                     crate::value::normal_mode::retired::foldOpenCursor();
                 }
             }
-            _ if (h.right_release as i32..=h.left_mouse as i32).contains(&code) => {
+            _ if (super::KEY_RIGHT_RELEASE..=super::KEY_LEFT_MOUSE).contains(&code) => {
                 crate::cursor::mouse::click::reovim_do_mouse(
                     oa,
                     code,

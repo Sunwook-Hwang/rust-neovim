@@ -520,7 +520,6 @@ unsafe fn do_uniq(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
 }
 unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort: bool) {
     unsafe {
-        let v = &*h.values();
         if (*args).kind != LIST {
             (crate::value::typval_retired::reovim_value_string_error)(
                 h.list_error(),
@@ -546,7 +545,7 @@ unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort:
                 } else {
                     c"uniq() argument".as_ptr().cast()
                 },
-                v.translate,
+                crate::value::TV_TRANSLATE,
             ) {
                 break 'operation;
             }

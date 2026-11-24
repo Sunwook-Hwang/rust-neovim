@@ -552,7 +552,6 @@ pub static reovim_mbyte_host: MbyteHost = MbyteHost {
     arabic: (&raw const crate::startup::globals_retired::p_arshape).cast::<i32>(),
     bidi: (&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>(),
     io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
-    io_size: IOSIZE,
     utf8_lengths_zero: utf8len_tab_zero.as_ptr(),
     iscomposing: utf_iscomposing_legacy,
     current_buf: ((&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),

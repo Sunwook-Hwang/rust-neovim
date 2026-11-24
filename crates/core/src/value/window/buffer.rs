@@ -774,7 +774,7 @@ unsafe fn buf_open_scratch(h: &WindowHost, number: i32, name: *mut u8) -> i32 {
     }
 }
 export!(reovim_buf_open_scratch,buf_open_scratch,(number:i32,name:*mut u8)->i32);
-unsafe fn buf_set_changedtick(h: &WindowHost, buffer: *mut c_void, tick: i64) {
+unsafe fn buf_set_changedtick(_h: &WindowHost, buffer: *mut c_void, tick: i64) {
     unsafe {
         let value = field::<Value>(buffer, crate::value::window::BUFFER_TICK_VALUE);
         let mut old = *value;
@@ -783,7 +783,7 @@ unsafe fn buf_set_changedtick(h: &WindowHost, buffer: *mut c_void, tick: i64) {
         let queue = ptr::addr_of_mut!((*dictionary).watchers);
         if (*queue).next != queue {
             *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
-            ((*h.values).notify)(
+            crate::value::typval_retired::entry_tv_dict_watcher_notify(
                 dictionary,
                 field::<u8>(buffer, super::BUFFER_TICK_KEY),
                 value,
@@ -950,7 +950,7 @@ unsafe fn free_buffer_stuff(h: &WindowHost, buffer: *mut c_void, flags: i32) {
             (*h.values).removed,
         );
         debug_assert!(!tick.is_null());
-        ((*h.values).hash_remove)(table, tick);
+        crate::foundations::hashtab_retired::entry_hash_remove(table, tick);
         h.vars_clear(table);
         crate::hashtab::reovim_hash_init(table);
         if flags & 2 != 0 {
@@ -3590,13 +3590,12 @@ unsafe fn do_buffer_ext(
             buffer = ptr::null_mut();
             fallback = ptr::null_mut();
             let preferred = super::AUTOCOMMAND_NEW_BUFFER.cast::<BufferRef>();
-            let marks = &*h.marks_host;
             if !(*preferred).buffer.is_null()
                 && bufref_valid(h, preferred)
                 && load::<i32>((*preferred).buffer, super::BUFFER_SPLIT_LOCK) == 0
             {
                 buffer = (*preferred).buffer;
-            } else if load::<i32>(*h.current_win, marks.win_jump_len) > 0 {
+            } else if load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN) > 0 {
                 if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
                     crate::value::marks::reovim_mark_jumplist_forget_file(
                         *h.current_win,
@@ -3604,24 +3603,24 @@ unsafe fn do_buffer_ext(
                         h.marks_host,
                     );
                 }
-                if load::<i32>(*h.current_win, marks.win_jump_len) > 0 {
-                    let mut index = load::<i32>(*h.current_win, marks.win_jump_idx);
+                if load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN) > 0 {
+                    let mut index = load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_IDX);
                     if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                        if index == load::<i32>(*h.current_win, marks.win_jump_len) {
-                            index = load::<i32>(*h.current_win, marks.win_jump_len) - 1;
-                            *field::<i32>(*h.current_win, marks.win_jump_idx) = index;
+                        if index == load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN) {
+                            index = load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN) - 1;
+                            *field::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_IDX) = index;
                         }
                     } else {
                         index -= 1;
                         if index < 0 {
-                            index = load::<i32>(*h.current_win, marks.win_jump_len) - 1;
+                            index = load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN) - 1;
                         }
                     }
                     let initial_index = index;
                     while *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0
-                        || index != load::<i32>(*h.current_win, marks.win_jump_idx)
+                        || index != load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_IDX)
                     {
-                        let jump = field::<u8>(*h.current_win, marks.win_jump)
+                        let jump = field::<u8>(*h.current_win, crate::value::window::WIN_JUMPLIST)
                             .add(index as usize * super::EXTENDED_MARK_SIZE);
                         buffer = buflist_findnr(h, load(jump.cast(), super::EXTENDED_MARK_NUMBER));
                         if !buffer.is_null() {
@@ -3640,20 +3639,20 @@ unsafe fn do_buffer_ext(
                         }
                         if !buffer.is_null() {
                             if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                                *field::<i32>(*h.current_win, marks.win_jump_idx) = index;
+                                *field::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_IDX) = index;
                                 update_jumplist = false;
                             }
                             break;
                         }
                         if index == 0
-                            && load::<i32>(*h.current_win, marks.win_jump_idx)
-                                == load::<i32>(*h.current_win, marks.win_jump_len)
+                            && load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_IDX)
+                                == load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN)
                         {
                             break;
                         }
                         index -= 1;
                         if index < 0 {
-                            index = load::<i32>(*h.current_win, marks.win_jump_len) - 1;
+                            index = load::<i32>(*h.current_win, crate::value::window::WIN_JUMPLIST_LEN) - 1;
                         }
                         if index == initial_index {
                             break;

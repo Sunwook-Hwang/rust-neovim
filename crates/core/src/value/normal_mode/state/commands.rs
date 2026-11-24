@@ -347,13 +347,13 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
             (*s).old_mapped_len = buffer::reovim_typebuf_maplen(b);
         }
         if (*s).c == 0 {
-            (*s).c = h.zero_key as i32;
+            (*s).c = crate::value::normal_mode::KEY_ZERO;
         }
         if *h.visual_active
             && *h.visual_select
             && (crate::options::retired::vim_isprintc((*s).c)
                 || matches!((*s).c, 10 | 13)
-                || (*s).c == h.keypad_enter as i32)
+                || (*s).c == crate::value::normal_mode::KEY_KEYPAD_ENTER)
         {
             let len = buffer::reovim_ins_char_typebuf(
                 *crate::input::buffer::buffer_hf::original_character(),

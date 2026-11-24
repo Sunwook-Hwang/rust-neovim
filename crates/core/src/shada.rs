@@ -15,7 +15,6 @@ pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
         write_file::reovim_shada_write_file(path.cast(), nomerge, part.as_mut_ptr())
     }
 }
-use crate::value::marks::retired::reovim_mark_host;
 use crate::value::mbyte::retired::mb_strnicmp;
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},

@@ -70,14 +70,9 @@ pub struct NormalHost {
     pub word_list: *const crate::spell::wordlist::WordListHost,
     pub path_search: *const crate::search::patterns::PathHost,
     pub mouse_click: *const crate::cursor::mouse::click::Host,
-    pub right_release: usize,
-    pub left_mouse: usize,
     pub change_events: *const crate::value::normal_events::NormalEvents,
-    pub zero_key: usize,
-    pub keypad_enter: usize,
     pub did_cursorhold: *mut bool,
     pub no_undo_sync: *mut i32,
-    pub keypad_home: usize,
 }
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
@@ -403,6 +398,12 @@ const CTRL_V: i32 = 22;
 const MAXCOL: i32 = 0x7fff_ffff;
 // Indexes into the host key table.
 const K_S_RIGHT: usize = 0;
+/// Special key codes formerly carried as `NormalHost` fields (TERMCAP2KEY values).
+pub(crate) const KEY_RIGHT_RELEASE: i32 = -13565;
+pub(crate) const KEY_LEFT_MOUSE: i32 = -11517;
+pub(crate) const KEY_ZERO: i32 = -22783;
+pub(crate) const KEY_KEYPAD_ENTER: i32 = -16715;
+pub(crate) const KEY_KEYPAD_HOME: i32 = -12619;
 const K_DEL: usize = 12;
 const K_KDEL: usize = 13;
 

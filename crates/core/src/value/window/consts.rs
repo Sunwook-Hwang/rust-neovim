@@ -1198,3 +1198,8 @@ pub(crate) const BUFFER_MODIFIED_NANOSECONDS: usize = 336;
 pub(crate) const ENTER_AUTOCMD: i32 = 8;
 /// `WEE_TRIGGER_LEAVE_AUTOCMDS`
 pub(crate) const LEAVE_AUTOCMD: i32 = 16;
+
+/// `win_T` jumplist layout (formerly `MarkHost::win_jump*` fields).
+pub(crate) const WIN_JUMPLIST: usize = 4184;
+pub(crate) const WIN_JUMPLIST_LEN: usize = 8984;
+pub(crate) const WIN_JUMPLIST_IDX: usize = 8988;

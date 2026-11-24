@@ -229,8 +229,8 @@ expression!(value_check_lock, reovim_value_check_lock, (e: *const ExpressionHost
             (crate::value::typval_retired::reovim_value_message)(if lock == 1 { c"E741: Value is locked" } else { c"E742: Cannot change value" }.as_ptr().cast());
         } else {
             let mut name = name; let mut len = name_len;
-            if len == values(e).translate { name = (values(e).translate_text)(name); len = garray::string_len(name); }
-            else if len == values(e).cstring { len = garray::string_len(name); }
+            if len == crate::value::TV_TRANSLATE { name = (values(e).translate_text)(name); len = garray::string_len(name); }
+            else if len == crate::value::TV_CSTRING { len = garray::string_len(name); }
             crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(if lock == 1 { c"E741: Value is locked: %.*s" } else { c"E742: Cannot change value of %.*s" }.as_ptr().cast(), len as i32, name);
         }
         true
@@ -607,7 +607,7 @@ expression!(flatten_common, reovim_flatten_common, (e: *const ExpressionHost, ar
         if depth<0 { (crate::value::typval_retired::reovim_value_message)(c"E900: maxdepth must be non-negative number".as_ptr().cast()); return; }
         let mut l=(*args).data.list; (*ret).kind=LIST; (*ret).data.list=l; if l.is_null() { return; }
         if make_copy { l=list_copy(values(e),ptr::null(),l,false,crate::value::expression::evaluator::retired::get_copyID()); (*ret).data.list=l; if l.is_null() { return; } }
-        else { if value_check_lock(e,(*l).lock,c"flatten() argument".as_ptr().cast(),values(e).translate) { return; } (*l).refs+=1; }
+        else { if value_check_lock(e,(*l).lock,c"flatten() argument".as_ptr().cast(),crate::value::TV_TRANSLATE) { return; } (*l).refs+=1; }
         list_flatten(values(e),l,ptr::null_mut(),i64::from((*l).len),i64::from(depth));
     }
 });
@@ -827,7 +827,7 @@ expression!(f_repeat, reovim_f_repeat, (e: *const ExpressionHost, args: *mut Val
 expression!(tv_list_remove, reovim_tv_list_remove, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, message: *const u8) -> (), {
     // SAFETY: returned item/range transfers existing node ownership; it is not copied or prematurely cleared.
     unsafe {
-        let l=(*args).data.list; if value_check_lock(e,if l.is_null() { 2 } else { (*l).lock },message,values(e).translate) { return; }
+        let l=(*args).data.list; if value_check_lock(e,if l.is_null() { 2 } else { (*l).lock },message,crate::value::TV_TRANSLATE) { return; }
         let mut error=false; let idx=value_number(values(e),args.add(1),&mut error); if error { return; }
         let item=list_find(values(e),l,idx as i32); if item.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,idx); return; }
         if (*args.add(2)).kind==UNKNOWN { list_drop(values(e),l,item,item); ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ret,1); (values(e).free)(item.cast()); return; }
@@ -843,7 +843,7 @@ expression!(extend_list, reovim_extend_list, (e: *const ExpressionHost, args: *m
     // SAFETY: new-copy failure/error cleanup and original-list locking occur before any insertion.
     unsafe {
         let mut one=(*args).data.list; let two=(*args.add(1)).data.list;
-        if !is_new && value_check_lock(e,if one.is_null() { 2 } else { (*one).lock },message,values(e).translate) { return; }
+        if !is_new && value_check_lock(e,if one.is_null() { 2 } else { (*one).lock },message,crate::value::TV_TRANSLATE) { return; }
         if is_new { one=list_copy(values(e),ptr::null(),one,false,crate::value::expression::evaluator::retired::get_copyID()); if one.is_null() { return; } }
         let mut item=ptr::null_mut(); let mut error=false;
         if (*args.add(2)).kind!=UNKNOWN {
@@ -860,9 +860,9 @@ expression!(extend_dict, reovim_extend_dict, (e: *const ExpressionHost, args: *m
     // SAFETY: action buffer stays live through extension and error reporting; copies own their initial reference.
     unsafe {
         let mut one=(*args).data.dict; let two=(*args.add(1)).data.dict;
-        if one.is_null() { assert!(value_check_lock(e,2,message,values(e).translate)); return; }
+        if one.is_null() { assert!(value_check_lock(e,2,message,crate::value::TV_TRANSLATE)); return; }
         if two.is_null() { copy_temporary(values(e),args,ret); return; }
-        if !is_new && value_check_lock(e,(*one).lock,message,values(e).translate) { return; }
+        if !is_new && value_check_lock(e,(*one).lock,message,crate::value::TV_TRANSLATE) { return; }
         if is_new { one=dict_copy(values(e),ptr::null(),one,false,crate::value::expression::evaluator::retired::get_copyID()); if one.is_null() { return; } }
         let mut buf=[0u8;65]; let mut action=c"force".as_ptr().cast::<u8>();
         if (*args.add(2)).kind!=UNKNOWN {
@@ -887,8 +887,8 @@ expression!(f_add, reovim_f_add, (e: *const ExpressionHost, args: *mut Value, re
     unsafe {
         (*ret).data.number=1; let message=c"add() argument".as_ptr().cast();
         match (*args).kind {
-            LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null() {2}else{(*l).lock},message,values(e).translate) { list_append_tv(values(e),l,args.add(1)); copy_temporary(values(e),args,ret); } },
-            BLOB=>{ let b=(*args).data.blob; if !b.is_null() && !value_check_lock(e,(*b).lock,message,values(e).translate) { let mut error=false; let n=value_number(values(e),args.add(1),&mut error); if !error { garray::reovim_ga_append(values(e).array,ptr::addr_of_mut!((*b).array),n as u8); copy_temporary(values(e),args,ret); } } },
+            LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null() {2}else{(*l).lock},message,crate::value::TV_TRANSLATE) { list_append_tv(values(e),l,args.add(1)); copy_temporary(values(e),args,ret); } },
+            BLOB=>{ let b=(*args).data.blob; if !b.is_null() && !value_check_lock(e,(*b).lock,message,crate::value::TV_TRANSLATE) { let mut error=false; let n=value_number(values(e),args.add(1),&mut error); if !error { garray::reovim_ga_append(values(e).array,ptr::addr_of_mut!((*b).array),n as u8); copy_temporary(values(e),args,ret); } } },
             _=>(crate::value::typval_retired::reovim_value_message)(c"E897: List or Blob required".as_ptr().cast()),
         }
     }
@@ -898,7 +898,7 @@ expression!(f_insert, reovim_f_insert, (e: *const ExpressionHost, args: *mut Val
     unsafe {
         let message=c"insert() argument".as_ptr().cast(); let mut error=false;
         if (*args).kind==BLOB {
-            let b=(*args).data.blob; if b.is_null() || value_check_lock(e,(*b).lock,message,values(e).translate) { return; }
+            let b=(*args).data.blob; if b.is_null() || value_check_lock(e,(*b).lock,message,crate::value::TV_TRANSLATE) { return; }
             let len=blob_len(b); let mut before=0;
             if (*args.add(2)).kind!=UNKNOWN {
                 before=value_number(values(e),args.add(2),&mut error) as i32; if error { return; }
@@ -910,7 +910,7 @@ expression!(f_insert, reovim_f_insert, (e: *const ExpressionHost, args: *mut Val
             ptr::copy(p.add(before as usize),p.add(before as usize+1),(len-before) as usize); *p.add(before as usize)=n as u8; (*b).array.len+=1; copy_temporary(values(e),args,ret);
         } else if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_string_error)(c"E899: Argument of %s must be a List or Blob".as_ptr().cast(),c"insert()".as_ptr().cast()); }
         else {
-            let l=(*args).data.list; if value_check_lock(e,if l.is_null(){2}else{(*l).lock},message,values(e).translate) { return; }
+            let l=(*args).data.list; if value_check_lock(e,if l.is_null(){2}else{(*l).lock},message,crate::value::TV_TRANSLATE) { return; }
             let before=if (*args.add(2)).kind==UNKNOWN {0}else{value_number(values(e),args.add(2),&mut error)}; if error { return; }
             let item=if before==i64::from(list_len(l)) { ptr::null_mut() } else { let p=list_find(values(e),l,before as i32); if p.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,before); return; } p };
             list_insert_tv(values(e),l,args.add(1),item); copy_temporary(values(e),args,ret);
@@ -931,7 +931,7 @@ expression!(f_reverse, reovim_f_reverse, (e: *const ExpressionHost, args: *mut V
                 blob_set_ret(ret, b);
             }
             STRING=>{ (*ret).kind=STRING; (*ret).data.string=if (*args).data.string.is_null(){ptr::null_mut()}else{crate::text_unicode::reovim_text_reverse_clusters((*args).data.string,crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,*e.arabic != 0 && *e.termbidi == 0,crate::value::expression::evaluator::retired::hosts::xmalloc)}; },
-            LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null(){2}else{(*l).lock},c"reverse() argument".as_ptr().cast(),values(e).translate) { list_reverse(values(e),l); (*ret).kind=LIST; (*ret).data.list=l; if !l.is_null(){(*l).refs+=1;} } },
+            LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null(){2}else{(*l).lock},c"reverse() argument".as_ptr().cast(),crate::value::TV_TRANSLATE) { list_reverse(values(e),l); (*ret).kind=LIST; (*ret).data.list=l; if !l.is_null(){(*l).refs+=1;} } },
             _=>unreachable!(),
         }
     }
@@ -1099,11 +1099,11 @@ expression!(tv_dict_remove, reovim_tv_dict_remove, (e: *const ExpressionHost, ar
     // SAFETY: value ownership moves before item removal; watcher notification follows deletion as in C.
     unsafe {
         if (*args.add(2)).kind!=UNKNOWN { (crate::value::typval_retired::reovim_value_string_error)(c"E118: Too many arguments for function: %s".as_ptr().cast(),c"remove()".as_ptr().cast()); return; }
-        let d=(*args).data.dict; if d.is_null() || value_check_lock(e,(*d).lock,message,values(e).translate) { return; }
+        let d=(*args).data.dict; if d.is_null() || value_check_lock(e,(*d).lock,message,crate::value::TV_TRANSLATE) { return; }
         let mut buf=[0u8;65]; let key=value_string(values(e),args.add(1),buf.as_mut_ptr()); if key.is_null() { return; }
         let item=dict_find(values(e),d,key,-1);
         if item.is_null() { (crate::value::typval_retired::reovim_value_string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),key); return; }
-        if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*item).flags,message,values(e).translate) || (crate::value::typval_retired::reovim_value_readonly)((*item).flags,message,values(e).translate) { return; }
+        if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*item).flags,message,crate::value::TV_TRANSLATE) || (crate::value::typval_retired::reovim_value_readonly)((*item).flags,message,crate::value::TV_TRANSLATE) { return; }
         ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ret,1); ptr::write(ptr::addr_of_mut!((*item).value),Value{kind:UNKNOWN,lock:0,data:Payload{number:0}});
         dict_item_remove(values(e),d,item);
         let head=ptr::addr_of_mut!((*d).watchers); if (*head).next!=head { tv_dict_watcher_notify(e,d,key,ptr::null_mut(),ret); }
@@ -1276,7 +1276,7 @@ unsafe fn filter_map_list_mode<const MODE: i32>(
             (*ret).data.list = ptr::null_mut();
         }
         if l.is_null()
-            || (MODE == 0 && value_check_lock(e, (*l).lock, message, values(e).translate))
+            || (MODE == 0 && value_check_lock(e, (*l).lock, message, crate::value::TV_TRANSLATE))
         {
             return;
         }
@@ -1294,7 +1294,9 @@ unsafe fn filter_map_list_mode<const MODE: i32>(
         let mut index = 0i32;
         let mut item = first(l);
         while !item.is_null() {
-            if MODE == 1 && value_check_lock(e, (*item).value.lock, message, values(e).translate) {
+            if MODE == 1
+                && value_check_lock(e, (*item).value.lock, message, crate::value::TV_TRANSLATE)
+            {
                 break;
             }
             (*key).data.number = i64::from(index);
@@ -1357,7 +1359,7 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
             (*ret).data.dict = ptr::null_mut();
         }
         if d.is_null()
-            || (MODE == 0 && value_check_lock(e, (*d).lock, message, values(e).translate))
+            || (MODE == 0 && value_check_lock(e, (*d).lock, message, crate::value::TV_TRANSLATE))
         {
             return;
         }
@@ -1374,11 +1376,11 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
         crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d).table));
         each_dict(values(e), d, |_, di| {
             if MODE == 1
-                && (value_check_lock(e, (*di).value.lock, message, values(e).translate)
+                && (value_check_lock(e, (*di).value.lock, message, crate::value::TV_TRANSLATE)
                     || (crate::value::typval_retired::reovim_value_readonly)(
                         (*di).flags,
                         message,
-                        values(e).translate,
+                        crate::value::TV_TRANSLATE,
                     ))
             {
                 return false;
@@ -1419,8 +1421,8 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
                     return false;
                 }
             } else if MODE == 0 && remove {
-                if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*di).flags, message, values(e).translate)
-                    || (crate::value::typval_retired::reovim_value_readonly)((*di).flags, message, values(e).translate)
+                if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*di).flags, message, crate::value::TV_TRANSLATE)
+                    || (crate::value::typval_retired::reovim_value_readonly)((*di).flags, message, crate::value::TV_TRANSLATE)
                 {
                     return false;
                 }
@@ -1457,7 +1459,7 @@ unsafe fn filter_map_blob_mode<const MODE: i32>(
             (*ret).data.blob = ptr::null_mut();
         }
         if b.is_null()
-            || (MODE == 0 && value_check_lock(e, (*b).lock, message, values(e).translate))
+            || (MODE == 0 && value_check_lock(e, (*b).lock, message, crate::value::TV_TRANSLATE))
         {
             return;
         }

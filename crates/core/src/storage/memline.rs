@@ -1974,7 +1974,6 @@ mod tests {
             arabic,
             bidi,
             io: ptr::null_mut(),
-            io_size: 0,
             utf8_lengths_zero: ptr::null(),
             iscomposing: false_i32,
             current_buf: ptr::null(),

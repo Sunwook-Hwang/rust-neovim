@@ -21,7 +21,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             i32::from(b'k')
         } else if key == *h.keys.add(K_DOWN) {
             i32::from(b'j')
-        } else if key == *h.keys.add(K_HOME) || key == h.keypad_home as i32 {
+        } else if key == *h.keys.add(K_HOME) || key == super::KEY_KEYPAD_HOME {
             i32::from(b'0')
         } else if key == *h.keys.add(K_END) || key == 4294953909_usize as i32 {
             i32::from(b'$')
@@ -276,7 +276,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             )
         };
         let count = (*cap).count_one;
-        let dispatch = if code == h.keypad_enter as i32 {
+        let dispatch = if code == super::KEY_KEYPAD_ENTER {
             Some(13)
         } else if code == *h.keys.add(K_LEFT) {
             Some(b'h')

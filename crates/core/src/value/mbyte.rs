@@ -63,7 +63,6 @@ pub struct MbyteHost {
     pub arabic: *const i32,
     pub bidi: *const i32,
     pub io: *mut u8,
-    pub io_size: usize,
     pub utf8_lengths_zero: *const u8,
     pub iscomposing: unsafe extern "C" fn(i32) -> bool,
     pub current_buf: *const *mut c_void,
