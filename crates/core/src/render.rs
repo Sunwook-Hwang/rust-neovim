@@ -106,7 +106,6 @@ unsafe fn store_first(
 /// # Safety
 /// `p` is NUL-terminated, firstc is writable; callbacks obey Neovim composing
 /// and glyph-store contracts and never retain temporary pointers or unwind.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_ptr2schar(
     p: *const u8,
     firstc: *mut i32,
@@ -128,7 +127,6 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar(
 
 /// # Safety
 /// Same host input/output contract as reovim_utfc_ptr2schar; breaks implements utf8proc.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
     p: *const u8,
     firstc: *mut i32,
@@ -202,7 +200,6 @@ pub(crate) unsafe fn api_schar(
 /// # Safety
 /// p is NUL-terminated through the complete cluster; its byte length fits i32.
 /// length/firstc are distinct writable outputs. Callbacks obey screen-character contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_decode(
     p: *const u8,
     length: *mut i32,
@@ -226,7 +223,6 @@ pub unsafe extern "C" fn reovim_utfc_decode(
 
 /// # Safety
 /// Same readable inputs and outputs as reovim_utfc_decode; breaks is utf8proc's predicate.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_decode_direct(
     p: *const u8,
     length: *mut i32,
@@ -308,7 +304,6 @@ pub(crate) unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
 /// # Safety
 /// `p` must be terminated or readable through the specified cluster's len bytes
 /// and any decoding boundary. len is nonnegative. Callbacks obey the above contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_ptrlen2schar(
     p: *const u8,
     len: i32,
@@ -332,7 +327,6 @@ pub unsafe extern "C" fn reovim_utfc_ptrlen2schar(
 
 /// # Safety
 /// Same host input/output contract as reovim_utfc_ptrlen2schar; breaks implements utf8proc.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_ptrlen2schar_direct(
     p: *const u8,
     len: i32,
@@ -421,7 +415,6 @@ pub(crate) unsafe fn char_info(p: *mut u8) -> StrCharInfo {
 /// Every position selected by the host traversal must be readable. With malformed
 /// input, C's raw lead-length advance can skip a NUL and needs readable padding.
 /// compose implements utf_iscomposing without retaining state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_next_impl(
     cur: StrCharInfo,
     compose: ComposeCodes,
@@ -432,7 +425,6 @@ pub unsafe extern "C" fn reovim_utfc_next_impl(
 
 /// # Safety
 /// Same malformed-input traversal contract as reovim_utfc_next_impl; breaks is utf8proc.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_next_direct(
     cur: StrCharInfo,
     breaks: crate::grapheme::Break,
@@ -482,7 +474,6 @@ unsafe fn next_impl<C: FnMut(i32, i32, *mut i32) -> bool>(
 /// # Safety
 /// vts is NULL or a count followed by that many positive tab widths. ts is
 /// nonnegative, and cumulative widths must fit i32, matching the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
     // SAFETY: caller supplies valid tabstop settings and array.
     unsafe {
@@ -503,7 +494,6 @@ pub unsafe extern "C" fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
     if vcol < width1 - 1 {
         false
@@ -532,7 +522,6 @@ pub struct LineOptions {
 /// options and its chartab (256 bytes)/vartabs are readable.
 /// width and compose obey the C width/composing rules, do not mutate these inputs,
 /// retain pointers or unwind. start/limit are C column values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linesize_fast(
     line: *mut u8,
     start: i32,
@@ -718,7 +707,6 @@ pub unsafe extern "C" fn reovim_utf_cells(
 /// # Safety
 /// p is terminated through its first character and any emoji variation selector.
 /// Callbacks obey reovim_utf_cells' contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_ptr2cells(
     p: *const u8,
     emoji: bool,
@@ -751,7 +739,6 @@ pub unsafe extern "C" fn reovim_utf_ptr2cells(
 /// For positive size p is terminated through the first character and a possible
 /// variation selector: C can decode beyond size after its bounded length check.
 /// Callbacks obey reovim_utf_cells' contract. Nonpositive size reads no memory.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_ptr2cells_len(
     p: *const u8,
     size: i32,
