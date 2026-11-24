@@ -2,13 +2,13 @@
 //! (`extra_buf`, `extra_buf_size`, the margin cache), and its native helper callbacks.
 #![allow(non_upper_case_globals)]
 use super::MarginCache;
+use crate::ffi::libc_ext::snprintf;
 use crate::screen::{FoldInfo, SpellVars};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn xrealloc(pointer: *mut c_void, size: usize) -> *mut c_void;
 }
 /// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.

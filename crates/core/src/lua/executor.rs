@@ -7,6 +7,15 @@ use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_runtime_error, reovim_api_indirect_reovim_lua_try_enter,
     reovim_api_indirect_reovim_lua_try_leave,
 };
+use crate::ffi::luajit::{
+    lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
+    lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata, lua_pcall,
+    lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfield,
+    lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata, luaL_callmeta,
+    luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_error,
+    luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref,
+    luaL_where,
+};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
@@ -60,51 +69,6 @@ pub struct RuntimeHost {
     modifier_offsets: [usize; 4],
     split_flags: [i32; 6],
     modifier_flags: [i32; 14],
-}
-unsafe extern "C-unwind" {
-    fn lua_getfield(state: *mut State, index: i32, key: *const u8);
-    fn lua_setfield(state: *mut State, index: i32, key: *const u8);
-    fn lua_remove(state: *mut State, index: i32);
-    fn lua_insert(state: *mut State, index: i32);
-    fn lua_replace(state: *mut State, index: i32);
-    fn lua_pcall(state: *mut State, nargs: i32, nresults: i32, handler: i32) -> i32;
-    fn luaL_getmetafield(state: *mut State, index: i32, key: *const u8) -> i32;
-    fn luaL_callmeta(state: *mut State, index: i32, key: *const u8) -> i32;
-    fn luaL_loadbuffer(state: *mut State, text: *const u8, length: usize, name: *const u8) -> i32;
-    fn luaL_ref(state: *mut State, index: i32) -> i32;
-    fn luaL_unref(state: *mut State, index: i32, reference: i32);
-    fn lua_error(state: *mut State) -> i32;
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn lua_newuserdata(state: *mut State, size: usize) -> *mut c_void;
-    fn lua_touserdata(state: *mut State, index: i32) -> *mut c_void;
-    fn lua_pushcclosure(
-        state: *mut State,
-        function: unsafe extern "C-unwind" fn(*mut State) -> i32,
-        upvalues: i32,
-    );
-    fn lua_pushlightuserdata(state: *mut State, value: *mut c_void);
-    fn luaL_checklstring(state: *mut State, index: i32, size: *mut usize) -> *const u8;
-    fn luaL_checkinteger(state: *mut State, index: i32) -> isize;
-    fn luaL_checknumber(state: *mut State, index: i32) -> f64;
-    fn lua_tointeger(state: *mut State, index: i32) -> isize;
-    fn luaL_checktype(state: *mut State, index: i32, kind: i32);
-    fn luaL_newstate() -> *mut State;
-    fn luaL_openlibs(state: *mut State);
-    fn lua_close(state: *mut State);
-    fn lua_setmetatable(state: *mut State, index: i32) -> i32;
-    fn lua_getstack(state: *mut State, level: i32, info: *mut c_void) -> i32;
-    fn lua_getinfo(state: *mut State, what: *const u8, info: *mut c_void) -> i32;
-    fn luaL_where(state: *mut State, level: i32);
-    fn lua_concat(state: *mut State, count: i32);
-    fn lua_isstring(state: *mut State, index: i32) -> i32;
-    fn lua_isnumber(state: *mut State, index: i32) -> i32;
-    fn lua_call(state: *mut State, args: i32, results: i32);
-    fn lua_iscfunction(state: *mut State, index: i32) -> i32;
-    fn lua_tocfunction(
-        state: *mut State,
-        index: i32,
-    ) -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32>;
-
 }
 macro_rules! runtime {
     ($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{

@@ -7,6 +7,14 @@
 //! by `tests/lua_retired_executor_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
+pub(super) use crate::ffi::libc_ext::exit;
+use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, snprintf, stderr};
+use crate::ffi::libuv::{uv_thread_equal, uv_thread_self};
+use crate::ffi::luajit::lua_close;
+pub(super) use crate::ffi::luv::luaopen_luv;
+use crate::ffi::luv::{
+    luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread, luv_set_thread_cb,
+};
 use crate::garray::GArray;
 use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
@@ -17,9 +25,6 @@ use core::mem::size_of;
 // of them with other pointee types or the other unwind ABI.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
-
     pub(super) fn multiqueue_empty(queue: *mut c_void) -> bool;
     pub(super) fn multiqueue_process_events(queue: *mut c_void);
     pub(super) fn time_push(rel: *mut u64, start: *mut u64);
@@ -27,7 +32,6 @@ unsafe extern "C-unwind" {
     pub(super) fn vim_unescape_ks(text: *mut u8);
     pub(super) fn nlua_add_api_functions(state: *mut State);
     pub(super) fn nlua_init_types(state: *mut State);
-    pub(super) fn luaopen_luv(state: *mut State) -> i32;
     pub(super) fn fix_fname(name: *const u8) -> *mut u8;
     pub(super) fn u_save(top: i32, bottom: i32) -> i32;
     pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
@@ -36,8 +40,6 @@ unsafe extern "C-unwind" {
     pub(super) fn redraw_curbuf_later(kind: i32);
     pub(super) fn msg_putchar(c: i32);
 
-    fn lua_close(state: *mut State);
-    fn pthread_exit(value: *mut c_void) -> !;
     fn multiqueue_put_event(queue: *mut c_void, event: Event);
     fn loop_schedule_deferred(event_loop: *mut c_void, event: Event);
     fn time_watcher_init(event_loop: *mut c_void, timer: *mut c_void, data: *mut c_void);
@@ -56,26 +58,12 @@ unsafe extern "C-unwind" {
     ) -> ApiObject;
     fn time_msg(message: *const u8, start: *const u64);
     fn emsg(text: *const u8) -> bool;
-    fn fputs(text: *const u8, stream: *mut c_void) -> i32;
-    fn luv_set_loop(state: *mut State, uv_loop: *mut c_void);
-    fn luv_set_callback(state: *mut State, pcall: CfPcall);
-    fn luv_set_thread(state: *mut State, pcall: CfPcall);
-    fn luv_set_cthread(state: *mut State, cpcall: CfCpcall);
-    fn luv_set_thread_cb(
-        acquire: unsafe extern "C-unwind" fn() -> *mut State,
-        release: unsafe extern "C-unwind" fn(*mut State),
-    );
-    fn uv_thread_self() -> usize;
-    fn uv_thread_equal(left: *const usize, right: *const usize) -> i32;
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     // Declared with the plain C ABI, as elsewhere in the crate; the table stores them as the
     // `C-unwind` pointers its fields name (same machine ABI).
     pub(super) fn time_pop(start: u64);
-    pub(super) fn exit(status: i32) -> !;
-    fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
-    fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
@@ -109,13 +97,6 @@ use crate::ui::retired::ui_has;
 pub(super) use crate::ui::retired::{ui_add_cb, ui_flush, ui_remove_cb};
 pub(super) use crate::value::expression::evaluator::funcs_retired::find_internal_func;
 
-type CfPcall = unsafe extern "C-unwind" fn(*mut State, i32, i32, i32) -> i32;
-type CfCpcall = unsafe extern "C-unwind" fn(
-    *mut State,
-    unsafe extern "C-unwind" fn(*mut State) -> i32,
-    *mut c_void,
-    i32,
-) -> i32;
 type TimeCallback = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void);
 type LuaFunction = unsafe extern "C-unwind" fn(*mut State) -> i32;
 

@@ -5,6 +5,7 @@
 //! object or function (checked by `tests/input_retired_mapping_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{MapBlock, MappingHost};
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired as globals;
 use crate::{
     decoration::{ApiArray, ApiError, ApiString},
@@ -23,7 +24,6 @@ use core::{ffi::c_void, ptr};
 unsafe extern "C" {
     static reovim_expression_host: crate::value::expression::ExpressionHost;
     static reovim_message_host: crate::value::expression::evaluator::message::MessageHost;
-    fn utf8proc_grapheme_break_stateful(first: i32, second: i32, state: *mut i32) -> bool;
 }
 
 /// `offsetof(buf_T, …)`, `offsetof(expand_T, …)` and `offsetof(ufunc_T, …)` of the

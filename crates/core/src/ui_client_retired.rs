@@ -13,6 +13,9 @@ use super::{
     reovim_ui_client_get_redraw_handler, reovim_ui_client_run, reovim_ui_client_start_server,
     reovim_ui_client_stop,
 };
+use crate::ffi::libc_ext::close;
+#[cfg(not(windows))]
+use crate::ffi::libc_ext::dup;
 use crate::{
     allocation::{AllocationHost, Arena},
     decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
@@ -92,9 +95,6 @@ unsafe extern "C" {
         env: *mut c_void,
         status_out: *mut i64,
     ) -> *mut c_void;
-    fn close(fd: i32) -> i32;
-    #[cfg(not(windows))]
-    fn dup(fd: i32) -> i32;
     #[cfg(windows)]
     fn os_open_conin_fd();
     fn multiqueue_put_event(self_: *mut c_void, event: Event);

@@ -1,5 +1,6 @@
 //! Normal-mode command display, including Visual selection sizes.
 use super::*;
+use crate::ffi::libc_ext::snprintf;
 use crate::{garray::string_len, grid::controller::abi as grid};
 
 const COLS: usize = 10;
@@ -72,10 +73,6 @@ unsafe fn display_showcmd(h: &NormalHost) {
     }
 }
 export!(reovim_display_showcmd,display_showcmd,() -> ());
-
-unsafe extern "C" {
-    fn snprintf(dst: *mut u8, n: usize, format: *const u8, ...) -> i32;
-}
 
 unsafe fn selection_size(h: &NormalHost) {
     unsafe {

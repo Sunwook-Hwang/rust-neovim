@@ -2,10 +2,8 @@
 #[path = "ui_retired.rs"]
 pub(crate) mod retired;
 use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::ffi::libuv::uv_cwd;
 use core::ffi::c_void;
-unsafe extern "C" {
-    fn uv_cwd(buffer: *mut u8, size: *mut usize) -> i32;
-}
 const EXT_COUNT: usize = 10;
 const GLOBAL_COUNT: usize = 5;
 /// `MAX_UI_COUNT` (`ui.c`).

@@ -4,6 +4,7 @@ use super::{
     os::{self, OsHost},
 };
 use crate::allocation::{self};
+use crate::ffi::libc_ext::{atoi, snprintf};
 use core::{ffi::c_void, ptr};
 mod retired;
 #[repr(C)]
@@ -65,10 +66,6 @@ const K_LEFTMOUSE: i32 = -11517;
 /// `K_ZERO` = `TERMCAP2KEY(KS_ZERO, KE_FILLER)`.
 const K_ZERO: i32 = -22783;
 
-unsafe extern "C" {
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn atoi(text: *const u8) -> i32;
-}
 /// # Safety
 /// Native global state and prompt services are live; prompt callbacks may reenter.
 #[unsafe(no_mangle)]

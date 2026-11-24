@@ -8,9 +8,14 @@ unsafe extern "C" {
     pub(crate) fn atoi(s: *const u8) -> i32;
     pub(crate) fn atol(s: *const u8) -> c_long;
     pub(crate) fn calloc(count: usize, size: usize) -> *mut c_void;
+    pub(crate) fn close(fd: i32) -> i32;
+    #[cfg(not(windows))]
+    pub(crate) fn dup(fd: i32) -> i32;
+    pub(crate) fn exit(status: i32) -> !;
     pub(crate) fn fclose(file: *mut c_void) -> i32;
     pub(crate) fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     pub(crate) fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
+    pub(crate) fn fputs(text: *const u8, stream: *mut c_void) -> i32;
     pub(crate) fn free(ptr: *mut c_void);
     pub(crate) fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void)
     -> usize;
@@ -44,6 +49,8 @@ unsafe extern "C" {
     );
     pub(crate) fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     pub(crate) fn setlocale(category: i32, locale: *const u8) -> *const u8;
+    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
+    pub(crate) static stderr: *mut c_void;
     pub(crate) fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
     pub(crate) fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
     pub(crate) fn strchr(s: *const u8, c: i32) -> *mut u8;
@@ -71,4 +78,11 @@ unsafe extern "C" {
     pub(crate) fn _errno() -> *mut i32;
     #[cfg(windows)]
     pub(crate) fn _putenv_s(name: *const u8, value: *const u8) -> i32;
+}
+
+// `pthread_exit` force-unwinds the calling thread, so it keeps the `C-unwind` ABI its callers
+// declared.
+#[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "C-unwind" {
+    pub(crate) fn pthread_exit(value: *mut c_void) -> !;
 }

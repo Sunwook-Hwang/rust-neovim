@@ -146,6 +146,8 @@ unsafe extern "C" {
     pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
     pub(crate) fn uv_sleep(ms: u32);
     pub(crate) fn uv_strerror(err: i32) -> *const u8;
+    pub(crate) fn uv_thread_equal(left: *const usize, right: *const usize) -> i32;
+    pub(crate) fn uv_thread_self() -> usize;
     pub(crate) fn uv_tty_get_winsize(handle: *mut c_void, width: *mut i32, height: *mut i32)
     -> i32;
     pub(crate) fn uv_tty_init(loop_: *mut c_void, tty: *mut c_void, fd: i32, readable: i32) -> i32;
