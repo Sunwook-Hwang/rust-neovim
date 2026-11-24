@@ -1,14 +1,12 @@
 //! Redraw scheduling traverses native windows without C forwarding between Rust kernels.
+use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+use crate::fold::retired::reovim_fold_host;
+use crate::fold::retired::reovim_fold_query_host;
+use crate::regex::reovim_regex_boundary_host;
+use crate::value::normal_mode::retired::reovim_normal_mode_host;
 use crate::value::window::WindowHost;
 use core::ffi::c_void;
 use core::ptr;
-unsafe extern "C" {
-    static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    static reovim_fold_host: crate::fold::Host;
-    static reovim_fold_query_host: crate::fold::QueryHost;
-    static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-}
 unsafe fn fold_info_direct(win: *mut c_void, line: i32) -> FoldInfo {
     let info =
         unsafe { crate::fold::reovim_fold_info(win, line, &raw const reovim_fold_query_host) };

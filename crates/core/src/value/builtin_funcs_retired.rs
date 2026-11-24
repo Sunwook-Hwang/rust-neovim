@@ -13,7 +13,6 @@ const TYPEBUF_LEN: usize = 24;
 pub(crate) const SIGINT: i32 = 2;
 
 /// Reports a failed `serverstart()`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_server_error(result: i32) {
     unsafe {
         let text = if result > 0 {
@@ -28,7 +27,6 @@ pub unsafe extern "C" fn reovim_builtin_server_error(result: i32) {
     }
 }
 /// `uv_random(NULL, NULL, bytes, size, 0, NULL)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_random(bytes: *mut u8, size: usize) -> i32 {
     unsafe {
         uv_random(
@@ -42,7 +40,6 @@ pub unsafe extern "C" fn reovim_builtin_random(bytes: *mut u8, size: usize) -> i
     }
 }
 /// `uv_kill(pid, SIGINT)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_interrupt_process(pid: i32) -> i32 {
     unsafe { uv_kill(pid, SIGINT) }
 }
@@ -62,14 +59,12 @@ pub unsafe extern "C" fn reovim_builtin_close_process(process: *mut c_void) -> i
     unsafe { CloseHandle(process) }
 }
 /// `recover_names(NULL, false, list, 0, NULL)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_swap_names(list: *mut List) {
     unsafe {
         recover_names(ptr::null_mut(), false, list, 0, ptr::null_mut());
     }
 }
 /// `tv_get_buf(arg, diff)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_builtin_find_buffer(arg: *mut Value, diff: bool) -> *mut c_void {
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
     unsafe { buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff)) }
@@ -92,19 +87,19 @@ impl BuiltinHost {
     }
     #[inline(always)]
     pub(crate) fn invalid_argument(&self) -> *const u8 {
-        &raw const e_invarg
+        (&raw const e_invarg).cast()
     }
     #[inline(always)]
     pub(crate) fn typebuf_length(&self) -> *const i32 {
-        (&raw const typebuf).wrapping_add(TYPEBUF_LEN).cast()
+        (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast()
     }
     #[inline(always)]
     pub(crate) fn autocmd_busy(&self) -> *const bool {
-        &raw const autocmd_busy
+        (&raw const autocmd_busy).cast()
     }
     #[inline(always)]
     pub(crate) fn message_scrolled(&self) -> *const i32 {
-        &raw const msg_scrolled
+        (&raw const msg_scrolled).cast()
     }
     #[inline(always)]
     pub(crate) fn search_keep(&self) -> i32 {
@@ -116,7 +111,7 @@ impl BuiltinHost {
     }
     #[inline(always)]
     pub(crate) fn current_buffer(&self) -> *mut *mut c_void {
-        &raw mut curbuf
+        (&raw mut curbuf).cast()
     }
     #[inline(always)]
     pub(crate) fn buffer_number(&self) -> usize {
@@ -132,15 +127,15 @@ impl BuiltinHost {
     }
     #[inline(always)]
     pub(crate) fn getchar_busy(&self) -> *const i32 {
-        &raw const vgetc_busy
+        (&raw const vgetc_busy).cast()
     }
     #[inline(always)]
     pub(crate) fn wild_menu(&self) -> *const i32 {
-        &raw const wild_menu_showing
+        (&raw const wild_menu_showing).cast()
     }
     #[inline(always)]
     pub(crate) fn state(&self) -> *const i32 {
-        &raw const State
+        (&raw const State).cast()
     }
     #[inline(always)]
     pub(crate) fn command_mode(&self) -> i32 {
@@ -148,7 +143,7 @@ impl BuiltinHost {
     }
     #[inline(always)]
     pub(crate) fn current_window(&self) -> *mut *mut c_void {
-        &raw mut curwin
+        (&raw mut curwin).cast()
     }
     #[inline(always)]
     pub(crate) fn buffer_offsets(&self) -> [usize; 6] {
@@ -172,11 +167,11 @@ impl BuiltinHost {
     }
     #[inline(always)]
     pub(crate) fn emsg_off(&self) -> *mut i32 {
-        &raw mut emsg_off
+        (&raw mut emsg_off).cast()
     }
     #[inline(always)]
     pub(crate) fn ignored(&self) -> *mut i32 {
-        &raw mut vim_ignored
+        (&raw mut vim_ignored).cast()
     }
     #[inline(always)]
     pub(crate) fn block_offsets(&self) -> [usize; 4] {

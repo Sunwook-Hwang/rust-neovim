@@ -39,7 +39,6 @@ unsafe extern "C" {
     pub(crate) fn internal_error(where_str: *const u8);
     pub(crate) fn api_new_luaref(original_ref: i32) -> i32;
     pub(crate) fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8;
-    pub(crate) fn is_option_hidden(index: i32) -> bool;
     pub(crate) fn nlua_is_deferred_safe() -> bool;
     pub(crate) fn msg_ext_set_append(append: bool);
     pub(crate) fn msg_ext_set_kind(kind: *const u8);
@@ -61,6 +60,7 @@ unsafe extern "C" {
     fn msg_end() -> bool;
     fn emsg_multiline(text: *const u8, kind: *const u8, highlight: i32, multiline: bool) -> bool;
 }
+pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 
 pub(crate) use crate::runtime::retired::exestack;
 pub(crate) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::reovim_buffer_builtin_host;

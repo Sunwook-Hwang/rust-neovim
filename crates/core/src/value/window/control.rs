@@ -4,7 +4,6 @@ use super::*;
 pub struct ControlHost {
     pub windows: *const WindowHost,
     pub commandline: *const crate::completion::boundary::BoundaryHost,
-    pub trace: Option<unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32)>,
 }
 macro_rules! control {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block) => {
@@ -95,12 +94,14 @@ control!(reovim_window_layout_lock,()->(),h,{let _=h;*retired::reovim_window_spl
 control!(reovim_window_layout_unlock,()->(),h,{let _=h;*retired::reovim_window_split_lock()-=1;*retired::reovim_window_close_lock()-=1;});
 unsafe fn log_frame(control: &ControlHost, frame: *mut c_void) {
     unsafe {
-        let Some(trace) = control.trace else {
+        // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
+        // field was NULL otherwise).
+        if !cfg!(debug_assertions) {
             return;
-        };
+        }
         let h = &*control.windows;
         let w = load::<*mut c_void>(frame, h.frame_win);
-        trace(
+        retired::reovim_window_frame_trace(
             0,
             i32::from(load::<u8>(frame, h.frame_layout)),
             load(frame, h.frame_width),
@@ -124,10 +125,10 @@ unsafe fn log_frame(control: &ControlHost, frame: *mut c_void) {
         let child = load::<*mut c_void>(frame, h.frame_child);
         let next = load::<*mut c_void>(frame, h.frame_next);
         if !child.is_null() {
-            trace(1, 0, 0, 0, 0, 0, 0);
+            retired::reovim_window_frame_trace(1, 0, 0, 0, 0, 0, 0);
             log_frame(control, child);
             if !next.is_null() {
-                trace(2, 0, 0, 0, 0, 0, 0);
+                retired::reovim_window_frame_trace(2, 0, 0, 0, 0, 0, 0);
             }
         }
         if !next.is_null() {
@@ -150,7 +151,6 @@ pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity:
         core::mem::align_of::<ControlHost>(),
         core::mem::offset_of!(ControlHost, windows),
         core::mem::offset_of!(ControlHost, commandline),
-        core::mem::offset_of!(ControlHost, trace),
     ];
     if !out.is_null() && capacity >= DATA.len() {
         unsafe {

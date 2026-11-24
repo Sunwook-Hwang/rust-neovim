@@ -1,29 +1,15 @@
 //! Startup and teardown controllers preserve Native service and ownership order.
 use super::*;
+// Batch 24 z2: former `StartupHost` scalar field, initialized in `option_retired.rs`.
+/// `offsetof(buf_T,b_p_initialized)`
+pub(crate) const BUFFER_INITIALIZED: usize = 7888;
 #[repr(C)]
 pub struct StartupHost {
     pub initial: *const initial::InitialHost,
     pub indices: *const i32,
-    pub buffer_initialized: usize,
     pub buffer_sentinels: *const usize,
     pub window_value: *mut i64,
-    pub language_map: unsafe extern "C" fn(),
-    pub state_path: unsafe extern "C" fn(*const u8, usize, bool) -> *mut u8,
-    pub runtime_path: unsafe extern "C" fn(bool) -> *mut u8,
-    pub reallocate: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    pub spell_chartab: unsafe extern "C" fn(),
-    pub environment_exists: unsafe extern "C" fn(*const u8, bool) -> bool,
-    pub save_file_format: unsafe extern "C" fn(*mut c_void),
-    pub language_init: unsafe extern "C" fn(),
-    pub message_language: unsafe extern "C" fn() -> *mut u8,
-    pub gettext_codeset: Option<unsafe extern "C" fn()>,
-    pub runtime_log: unsafe extern "C" fn(),
 
-    pub invocation_tail: unsafe extern "C" fn(*const u8, *mut usize) -> *const u8,
-    pub filename_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub free_operator: Option<unsafe extern "C" fn()>,
-    pub free_tag: Option<unsafe extern "C" fn()>,
-    pub free_find: Option<unsafe extern "C" fn()>,
     pub clear_strings: *const *mut *mut u8,
 }
 macro_rules! startup {
@@ -37,27 +23,27 @@ macro_rules! startup {
     };
 }
 startup!(reovim_set_init_1,(clean:bool),s,a,h,{
-    (s.language_map)();
+    super::option_retired::langmap_init();
     lifecycle::reovim_alloc_options_default(h.table);
     initial::reovim_set_init_default_shell(s.initial);
     initial::reovim_set_init_default_backupskip(s.initial);
     initial::reovim_set_init_default_cdpath(s.initial);
-    let backup=(s.state_path)(c"backup".as_ptr().cast(),2,true);let length=bytes(backup).len();
-    let backup=(s.reallocate)(backup.cast(),length+3).cast::<u8>();
+    let backup=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(c"backup".as_ptr().cast(),2,true);let length=bytes(backup).len();
+    let backup=crate::allocation::xrealloc(backup.cast(),length+3).cast::<u8>();
     ptr::copy(backup,backup.add(2),length+1);ptr::copy_nonoverlapping(b".,".as_ptr(),backup,2);
     lifecycle::reovim_set_string_default(*s.indices,backup,true,h.table);
     for (slot,name) in [(1,c"view"),(2,c"swap"),(3,c"undo")] {
-        let value=(s.state_path)(name.as_ptr().cast(),2,true);
+        let value=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(name.as_ptr().cast(),2,true);
         lifecycle::reovim_set_string_default(*s.indices.add(slot),value,true,h.table);
     }
-    let runtime=(s.runtime_path)(clean);
+    let runtime=crate::runtime::retired::c_runtimepath_default(clean);
     if !runtime.is_null() {
         lifecycle::reovim_set_string_default(*s.indices.add(4),runtime,true,h.table);
         lifecycle::reovim_set_string_default(*s.indices.add(5),runtime,false,h.table);
     }
     reovim_set_options_default(0,h);
     let w=&*h.windows;
-    *field::<bool>(*w.current_buf,s.buffer_initialized)=true;
+    *field::<bool>(*w.current_buf,BUFFER_INITIALIZED)=true;
     for index in 0..3 {*field::<i32>(*w.current_buf,*s.buffer_sentinels.add(index)) = -1;}
     *field::<i64>(*w.current_buf,super::BUFFER_UNDOLEVELS) = -123456;
     reovim_check_buf_options(*w.current_buf,h);
@@ -65,25 +51,25 @@ startup!(reovim_set_init_1,(clean:bool),s,a,h,{
     reovim_check_options(h);
     crate::value::window::reovim_last_status(false,h.windows);
     reovim_didset_options(h);
-    (s.spell_chartab)();
+    crate::spell::incoming::reovim_spell_table_init_direct();
     initial::reovim_set_init_expand_env(s.initial);
-    if (s.environment_exists)(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
+    if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
         reovim_set_option_value_give_err(*s.indices.add(6),OptionValue{kind:0,data:OptionData{boolean:0}},0,h);
     }
-    (s.save_file_format)(*w.current_buf);
-    if (s.environment_exists)(c"MLTERM".as_ptr().cast(),false) {
+    crate::storage::change::retired::save_file_ff(*w.current_buf);
+    if crate::environment::access::reovim_os_env_exists(c"MLTERM".as_ptr().cast(),false) {
         reovim_set_option_value_give_err(*s.indices.add(7),OptionValue{kind:0,data:OptionData{boolean:1}},0,h);
     }
     reovim_didset_options2(h);
-    (s.language_init)();
+    crate::environment::locale::lang_init();
     initial::reovim_set_init_fenc_default(s.initial);
-    if let Some(bind)=s.gettext_codeset {bind();}
-    initial::reovim_set_helplang_default((s.message_language)(),s.initial);
+    // init_gettext_codeset: a `NULL` host entry (HAVE_WORKING_LIBINTL is unset).
+    initial::reovim_set_helplang_default(crate::environment::locale::get_mess_lang(),s.initial);
     let _=a;
 });
 startup!(reovim_set_init_2,(headless:bool),s,a,h,{
     let _=(headless,a);
-    (s.runtime_log)();
+    // ILOG("startup runtimepath/packpath value: %s", p_rtp): empty without NVIM_LOG_DEBUG.
     if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX,h.table) {reovim_set_option_default(super::SCROLL_INDEX,2,h);}
     h.compute_columns();
     let index=*s.indices.add(8);
@@ -97,10 +83,10 @@ startup!(reovim_set_init_3, (), s, a, h, {
     let do_redir = !lifecycle::reovim_option_was_set(redir, h.table);
     let do_pipe = !lifecycle::reovim_option_was_set(pipe, h.table);
     let mut length = 0;
-    let tail = (s.invocation_tail)(*a.shell, &mut length);
+    let tail = crate::paths::retired::entry_invocation_path_tail(*a.shell, &mut length);
     let shell = duplicate_option_text(h, core::slice::from_raw_parts(tail, length));
-    let csh = (s.filename_compare)(shell, c"csh".as_ptr().cast()) == 0
-        || (s.filename_compare)(shell, c"tcsh".as_ptr().cast()) == 0;
+    let csh = crate::paths::retired::entry_path_fnamecmp(shell, c"csh".as_ptr().cast()) == 0
+        || crate::paths::retired::entry_path_fnamecmp(shell, c"tcsh".as_ptr().cast()) == 0;
     let known = !csh
         && [
             c"sh",
@@ -115,7 +101,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
             c"dash",
         ]
         .iter()
-        .any(|name| (s.filename_compare)(shell, name.as_ptr().cast()) == 0);
+        .any(|name| crate::paths::retired::entry_path_fnamecmp(shell, name.as_ptr().cast()) == 0);
     if csh || known {
         for (index, enabled, text) in [
             (pipe, do_pipe, if csh { c"|& tee" } else { c"2>&1| tee" }),
@@ -162,9 +148,13 @@ startup!(reovim_free_all_options, (), s, a, h, {
         }
         reovim_optval_free(load(option_ptr(h, index), super::OPTION_DEFAULT), h);
     }
-    s.free_operator.unwrap_unchecked()();
-    s.free_tag.unwrap_unchecked()();
-    s.free_find.unwrap_unchecked()();
+    // Only `free_all_options` (EXITFREE) calls this; the host entries were NULL otherwise.
+    #[cfg(feature = "exitfree")]
+    {
+        super::option_retired::free_operatorfunc_option();
+        super::option_retired::free_tagfunc_option();
+        super::option_retired::free_findfunc_option();
+    }
     for index in 0..3 {
         let slot = *s.clear_strings.add(index);
         ((*(*h.windows).values).free)((*slot).cast());
@@ -176,25 +166,8 @@ crate::foundations::layout!(
     StartupHost {
         initial,
         indices,
-        buffer_initialized,
         buffer_sentinels,
         window_value,
-        language_map,
-        state_path,
-        runtime_path,
-        reallocate,
-        spell_chartab,
-        environment_exists,
-        save_file_format,
-        language_init,
-        message_language,
-        gettext_codeset,
-        runtime_log,
-        invocation_tail,
-        filename_compare,
-        free_operator,
-        free_tag,
-        free_find,
         clear_strings
     }
 );

@@ -1,6 +1,6 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
-mod retired;
+pub(crate) mod retired;
 #[repr(C)]
 pub struct BufferHost {
     pub buf_vars: usize,

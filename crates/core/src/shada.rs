@@ -5,7 +5,7 @@ mod merge;
 mod pack;
 mod parse;
 mod restore;
-mod retired;
+pub(crate) mod retired;
 mod snapshots;
 mod write_file;
 

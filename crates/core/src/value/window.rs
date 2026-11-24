@@ -600,47 +600,46 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
     }
 }
 export!(reovim_get_framelayout,get_framelayout,(fr:*mut c_void,l:*mut List,outer:bool)->());
+pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+pub(super) use crate::command::ex_cmds_retired::reovim_buffer_command_host;
+pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
+pub(super) use crate::decoration_retired::reovim_decoration_host;
+pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 use crate::ffi::libc_ext::{qsort, strtol};
 pub(super) use crate::ffi::libuv::uv_strerror;
+pub(super) use crate::fileio::retired::reovim_file_pattern_host;
+pub(super) use crate::fold::retired::reovim_fold_host;
+pub(super) use crate::fold::retired::reovim_fold_mutation_host;
+pub(super) use crate::fold::retired::reovim_fold_query_host;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::input::buffer::retired::reovim_input_buffer_host;
+pub(super) use crate::input::complete::retired::reovim_complete_host;
+pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
+pub(super) use crate::input::mapping::retired::reovim_mapping_host;
+pub(super) use crate::input::os::retired::reovim_os_input_host;
+pub(super) use crate::regex::reovim_regex_boundary_host;
+pub(super) use crate::regex::reovim_regex_host;
+pub(super) use crate::startup::globals_retired::need_diff_redraw;
+pub(super) use crate::storage::buffer_retired::reovim_storage_buffer_host;
+pub(super) use crate::storage::change::retired::reovim_storage_change_host;
+pub(super) use crate::storage::change::retired::reovim_storage_notify_host;
+pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
+pub(super) use crate::storage::updates::reovim_storage_update_host;
+pub(super) use crate::ui::retired::reovim_ui_host;
+pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
 unsafe extern "C" {
     pub(crate) static reovim_window_host: WindowHost;
     pub(super) static reovim_option_host: crate::options::OptionHost;
     pub(super) static reovim_option_string_host: crate::options::strings::StringHost;
     pub(super) static reovim_message_core_host: crate::message::Host;
-    pub(super) static reovim_ui_host: crate::ui::UiHost;
-    pub(super) static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    pub(super) static reovim_fold_host: crate::fold::Host;
-    pub(super) static reovim_fold_query_host: crate::fold::QueryHost;
-    pub(super) static reovim_fold_mutation_host: crate::fold::MutationHost;
-    pub(super) static reovim_storage_buffer_host: crate::storage::buffer::Host;
-    pub(super) static reovim_storage_change_host: crate::storage::change::ChangeHost;
-    pub(super) static reovim_storage_notify_host: crate::storage::change::notify::NotifyHost;
     pub(super) static reovim_storage_lifecycle_host:
         crate::storage::memline::lifecycle::LifecycleHost;
-    pub(super) static reovim_storage_undo_host: crate::storage::undo::UndoHost;
-    pub(super) static reovim_storage_update_host: crate::storage::updates::UpdateHost;
     pub(super) static reovim_memline_host: crate::storage::memline::Host;
-    pub(super) static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    pub(super) static mut need_diff_redraw: bool;
-    pub(super) static reovim_allocation_host: crate::allocation::AllocationHost;
-    pub(super) static reovim_input_buffer_host: crate::input::buffer::BufferHost;
-    pub(super) static reovim_os_input_host: crate::input::os::OsHost;
-    pub(super) static reovim_insert_motion_host: crate::input::edit::motion::MotionHost;
-    pub(super) static reovim_regex_host: crate::regex::RegexHost;
     pub(super) static reovim_extmark_host: crate::extmark::Host;
-    pub(super) static reovim_ex_service_host: crate::command::services::ServiceHost;
-    pub(super) static reovim_ex_cleanup_host: crate::ex_eval::cleanup::CleanupHost;
-    pub(super) static reovim_decoration_host: crate::decoration::DecorationHost;
-    pub(super) static reovim_ex_navigation_host: crate::command::navigation::NavigationHost;
-    pub(super) static reovim_buffer_command_host:
-        crate::command::buffer_commands::BufferCommandHost;
-    pub(super) static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-    pub(super) static reovim_complete_host: crate::input::complete::CompleteHost;
-    pub(super) static reovim_mapping_host: crate::input::mapping::MappingHost;
-    pub(super) static reovim_write_host: crate::command::write_commands::WriteHost;
-    pub(super) static reovim_file_pattern_host: crate::fileio::patterns::PatternHost;
 }
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {

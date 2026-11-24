@@ -915,7 +915,7 @@ impl OptionHost {
                 args,
                 count,
                 matches,
-                &raw const reovim_option_string_host,
+                &raw const REOVIM_OPTION_STRING_HOST.0,
             )
         }
     }
@@ -1642,7 +1642,7 @@ impl OptionHost {
         unsafe {
             crate::storage::memline::lifecycle::reovim_storage_open_file(
                 b,
-                &raw const reovim_storage_lifecycle_host,
+                &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
             )
         }
     }
@@ -1652,7 +1652,7 @@ impl OptionHost {
             crate::storage::memline::lifecycle::reovim_storage_all(
                 0,
                 false,
-                &raw const reovim_storage_lifecycle_host,
+                &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
             )
         }
     }
@@ -1661,7 +1661,7 @@ impl OptionHost {
         unsafe {
             crate::storage::memline::lifecycle::reovim_storage_set_flags(
                 b,
-                &raw const reovim_storage_lifecycle_host,
+                &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
             )
         }
     }
@@ -1716,14 +1716,14 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_current_line(&self, line: i32) -> *mut u8 {
-        unsafe { crate::storage::memline::reovim_ml_get(line, &raw const reovim_memline_host) }
+        unsafe { crate::storage::memline::reovim_ml_get(line, &raw const REOVIM_MEMLINE_HOST.0) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_position_increase(&self, lp: *mut Position) -> i32 {
         unsafe {
             crate::storage::memline::reovim_ml_increment_skip(
                 lp.cast(),
-                &raw const reovim_memline_host,
+                &raw const REOVIM_MEMLINE_HOST.0,
             )
         }
     }
@@ -1732,7 +1732,7 @@ impl OptionHost {
         unsafe {
             crate::storage::memline::reovim_ml_decrement_skip(
                 lp.cast(),
-                &raw const reovim_memline_host,
+                &raw const REOVIM_MEMLINE_HOST.0,
             )
         }
     }
@@ -1750,7 +1750,7 @@ impl OptionHost {
                 line,
                 len,
                 i32::from(newfile),
-                &raw const reovim_memline_host,
+                &raw const REOVIM_MEMLINE_HOST.0,
             )
         }
     }
@@ -1761,7 +1761,7 @@ impl OptionHost {
                 lnum,
                 line,
                 copy,
-                &raw const reovim_memline_host,
+                &raw const REOVIM_MEMLINE_HOST.0,
             )
         }
     }

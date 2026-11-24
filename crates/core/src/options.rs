@@ -6,25 +6,23 @@ use crate::ffi::libc_ext::{fprintf, fputs, snprintf, strncmp};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
-unsafe extern "C" {
-    static reovim_allocation_host: crate::allocation::AllocationHost;
-    static reovim_autocmd_context_host: crate::autocmd::context::ContextHost;
-    static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    static reovim_command_parser_host: crate::command::parser::ParserHost;
-    static reovim_fold_host: crate::fold::Host;
-    static reovim_fold_mutation_host: crate::fold::MutationHost;
-    static reovim_fold_query_host: crate::fold::QueryHost;
-    static reovim_input_host: crate::input::InputHost;
-    static reovim_memfile_host: crate::storage::memfile::Host;
-    static reovim_memline_host: crate::storage::memline::Host;
-    static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    static reovim_option_string_host: strings::StringHost;
-    static reovim_os_input_host: crate::input::os::OsHost;
-    static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-    static reovim_storage_change_host: crate::storage::change::ChangeHost;
-    static reovim_storage_lifecycle_host: crate::storage::memline::lifecycle::LifecycleHost;
-    static reovim_write_host: crate::command::write_commands::WriteHost;
-}
+use crate::autocmd::retired::reovim_autocmd_context_host;
+use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+use crate::command::ex_cmds_retired::reovim_write_host;
+use crate::command::ex_docmd_retired::reovim_command_parser_host;
+use crate::fold::retired::reovim_fold_host;
+use crate::fold::retired::reovim_fold_mutation_host;
+use crate::fold::retired::reovim_fold_query_host;
+use crate::foundations::cmdhist_retired::reovim_input_host;
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::input::os::retired::reovim_os_input_host;
+use crate::options::retired::REOVIM_OPTION_STRING_HOST;
+use crate::regex::reovim_regex_boundary_host;
+use crate::storage::change::retired::reovim_storage_change_host;
+use crate::storage::memfile::reovim_memfile_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
+use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST;
+use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
 #[repr(C)]
 pub struct OptionHost {

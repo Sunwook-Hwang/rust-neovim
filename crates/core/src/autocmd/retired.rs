@@ -56,18 +56,23 @@ unsafe extern "C" {
     pub(super) fn verbose_leave();
     fn verbose_enter_scroll();
     fn verbose_leave_scroll();
-    fn emsg(text: *const u8) -> bool;
     // semsg/smsg moved to crate::message::{semsg_fmt, smsg_fmt}
     fn give_warning(text: *const core::ffi::c_char, highlight: bool, history: bool);
     fn msg_start();
     fn msg_puts(text: *const u8);
     fn msg_clr_eos();
     fn msg_end() -> bool;
-    fn msg_putchar(c: i32);
     fn msg_advance(column: i32);
     fn msg_outtrans(text: *const u8, highlight: i32, history: bool) -> i32;
     fn msg_puts_title(text: *const u8);
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
+}
+
+unsafe extern "C" fn emsg(a0: *const u8) -> bool {
+    unsafe { crate::message::emsg(a0) }
+}
+unsafe extern "C" fn msg_putchar(a0: i32) {
+    unsafe { crate::message::msg_putchar(a0) }
 }
 
 pub(super) use crate::api::converter::entry_object_to_vim as object_to_vim;

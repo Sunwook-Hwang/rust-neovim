@@ -1,28 +1,34 @@
 //! Environment-derived option defaults retain Native allocation ownership.
 use super::*;
+
+// Batch 24 z2: former `InitialHost` scalar fields, initialized in `option_retired.rs`.
+/// `kOptHelplang`
+pub(crate) const HELP_INDEX: i32 = 130;
+/// `kOptShell`
+pub(crate) const SHELL_INDEX: i32 = 256;
+/// `kOptBackupskip`
+pub(crate) const BACKUP_INDEX: i32 = 19;
+/// `kOptCdpath`
+pub(crate) const CDPATH_INDEX: i32 = 33;
+/// 1: UNIX, 2: BACKSLASH_IN_FILENAME, 4: MSWIN.
+pub(crate) const PATH_FLAGS: u32 = if cfg!(windows) { 2 | 4 } else { 1 };
+/// `STRNICMP`: `strncasecmp` on Unix, `_strnicmp` on Windows.
+#[cfg(windows)]
+use crate::ffi::libc_ext::_strnicmp as prefix_compare;
+#[cfg(unix)]
+use crate::ffi::libc_ext::strncasecmp as prefix_compare;
 #[repr(C)]
 pub struct InitialHost {
     pub base: *const OptionHost,
     pub shell: *mut *mut u8,
     pub help_language: *mut *mut u8,
     pub file_encoding: *mut *mut u8,
-    pub help_index: i32,
-    pub shell_index: i32,
-    pub backup_index: i32,
-    pub cdpath_index: i32,
-    pub os_environment: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub locale_encoding: unsafe extern "C" fn() -> *mut u8,
-    pub prefix_compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
     pub separator: *const u8,
     pub temporary: *const u8,
-    pub path_flags: u32,
     pub slash: *const i32,
     pub separator_normal: *mut u8,
     pub separator_other: *mut u8,
     pub separator_string: *mut u8,
-    pub buffer_adjust: Option<unsafe extern "C" fn()>,
-    pub argument_adjust: Option<unsafe extern "C" fn()>,
-    pub scripts_adjust: Option<unsafe extern "C" fn()>,
 }
 macro_rules! initial {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$s:ident,$h:ident,$body:block)=>{
@@ -47,28 +53,30 @@ initial!(reovim_did_set_shellslash,()->*const u8,s,h,{
     *s.separator_normal=if slash {b'/'}else{b'\\'};
     *s.separator_other=if slash {b'\\'}else{b'/'};
     *s.separator_string= *s.separator_normal;
-    s.buffer_adjust.unwrap_unchecked()();s.argument_adjust.unwrap_unchecked()();s.scripts_adjust.unwrap_unchecked()();ptr::null()
+    // buf_adjust / alist_adjust / scripts_adjust (BACKSLASH_IN_FILENAME) were `NULL` host
+    // entries: Windows is not built, so this is never reached (as before).
+    core::hint::unreachable_unchecked()
 });
 initial!(reovim_set_helplang_default,(language:*const u8)->(),s,h,{
     if language.is_null() {return;}
     let length=bytes(language).len();
-    if length<2 || lifecycle::reovim_option_was_set(s.help_index,h.table) {return;}
+    if length<2 || lifecycle::reovim_option_was_set(HELP_INDEX,h.table) {return;}
     free_option(h,*s.help_language);
     let text=duplicate_option_text(h,core::slice::from_raw_parts(language,length));*s.help_language=text;
-    if (s.prefix_compare)(text,c"zh_".as_ptr().cast(),3)==0 && length>=5 {
+    if prefix_compare(text,c"zh_".as_ptr().cast(),3)==0 && length>=5 {
         *text=(*text.add(3)).to_ascii_lowercase();*text.add(1)=(*text.add(4)).to_ascii_lowercase();
     }else if *text==b'C' {*text=b'e';*text.add(1)=b'n';}
     *text.add(2)=0;
 });
 initial!(reovim_set_init_default_shell,()->(),s,h,{
-    let shell=(s.os_environment)(c"SHELL".as_ptr().cast());
+    let shell=crate::environment::access::reovim_os_getenv(c"SHELL".as_ptr().cast());
     if !shell.is_null() {
         let source=bytes(shell);
         if source.contains(&b' ') {
             let text=((*(*h.windows).values).malloc)(source.len()+3).cast::<u8>();
             *text=b'"';ptr::copy_nonoverlapping(source.as_ptr(),text.add(1),source.len());*text.add(source.len()+1)=b'"';*text.add(source.len()+2)=0;
-            lifecycle::reovim_set_string_default(s.shell_index,text,true,h.table);
-        }else {lifecycle::reovim_set_string_default(s.shell_index,shell,false,h.table);}
+            lifecycle::reovim_set_string_default(SHELL_INDEX,text,true,h.table);
+        }else {lifecycle::reovim_set_string_default(SHELL_INDEX,shell,false,h.table);}
         ((*(*h.windows).values).free)(shell.cast());
     }
 });
@@ -77,11 +85,11 @@ initial!(reovim_set_init_default_cdpath,()->(),s,h,{
     if value.is_null() {return;}
     let source=bytes(value);let text=((*(*h.windows).values).malloc)(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;
     for &character in source {
-        if crate::paths::reovim_path_list_separator(character as i32,s.path_flags) {*text.add(length)=b',';length+=1;}
+        if crate::paths::reovim_path_list_separator(character as i32,PATH_FLAGS) {*text.add(length)=b',';length+=1;}
         else {if matches!(character,b' '|b',') {*text.add(length)=b'\\';length+=1;}*text.add(length)=character;length+=1;}
     }
     *text.add(length)=0;
-    lifecycle::reovim_change_option_default(s.cdpath_index,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:length}}},h.table);
+    lifecycle::reovim_change_option_default(CDPATH_INDEX,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:length}}},h.table);
     ((*(*h.windows).values).free)(value.cast());
 });
 initial!(reovim_set_init_default_backupskip,()->(),s,h,{
@@ -91,11 +99,11 @@ initial!(reovim_set_init_default_backupskip,()->(),s,h,{
         let value=if temporary {s.temporary.cast_mut()} else {crate::options::retired::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1].as_ptr().cast())};
         if !value.is_null() && *value!=0 {
             let source=bytes(value);
-            let trailing=!temporary && crate::paths::reovim_path_after_separator(value,value.add(source.len()),s.path_flags)!=0;
+            let trailing=!temporary && crate::paths::reovim_path_after_separator(value,value.add(source.len()),PATH_FLAGS)!=0;
             item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
             if !trailing {item.extend_from_slice(bytes(s.separator));}
             item.push(b'*');let length=item.len();item.push(0);
-            let flags=load::<u32>(option_ptr(h,s.backup_index),super::OPTION_FLAGS);
+            let flags=load::<u32>(option_ptr(h,BACKUP_INDEX),super::OPTION_FLAGS);
             if reovim_find_dup_item(output.as_ptr(),item.as_ptr(),length,flags,h).is_null() {
                 output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
             }
@@ -104,7 +112,7 @@ initial!(reovim_set_init_default_backupskip,()->(),s,h,{
     }
     drop(item);
     if output.len()>1 {
-        let text=duplicate_option_text(h,&output[..output.len()-1]);lifecycle::reovim_set_string_default(s.backup_index,text,true,h.table);
+        let text=duplicate_option_text(h,&output[..output.len()-1]);lifecycle::reovim_set_string_default(BACKUP_INDEX,text,true,h.table);
     }
 });
 initial!(reovim_set_init_expand_env,()->(),s,h,{
@@ -121,7 +129,7 @@ initial!(reovim_set_init_expand_env,()->(),s,h,{
     }
 });
 initial!(reovim_set_init_fenc_default,()->(),s,h,{
-    let encoding=(s.locale_encoding)();*s.file_encoding=if encoding.is_null() {duplicate_option_text(h,b"utf-8")}else{encoding};
+    let encoding=crate::value::mbyte::retired::enc_locale();*s.file_encoding=if encoding.is_null() {duplicate_option_text(h,b"utf-8")}else{encoding};
 });
 crate::foundations::layout!(
     reovim_option_initial_layout,
@@ -130,22 +138,11 @@ crate::foundations::layout!(
         shell,
         help_language,
         file_encoding,
-        help_index,
-        shell_index,
-        backup_index,
-        cdpath_index,
-        os_environment,
-        locale_encoding,
-        prefix_compare,
         separator,
         temporary,
-        path_flags,
         slash,
         separator_normal,
         separator_other,
-        separator_string,
-        buffer_adjust,
-        argument_adjust,
-        scripts_adjust
+        separator_string
     }
 );

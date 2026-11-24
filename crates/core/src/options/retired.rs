@@ -18,275 +18,212 @@ use crate::message::{semsg_fmt, smsg_fmt};
 
 // The C globals and functions the tables and helpers name. Other modules declare some of
 // them with other pointee types.
+use crate::highlight_group::retired::reovim_highlight_group_host;
+use crate::keycodes::retired::reovim_key_host;
+pub(crate) use crate::options::option_retired::p_vfile;
+use crate::options::option_retired::reovim_option_lifecycle_host;
+use crate::regex::reovim_regex_host;
+use crate::runtime::retired::exestack;
+use crate::runtime::retired::script_items;
+use crate::screen::retired::reovim_screen_host;
+use crate::search::patterns::retired::reovim_search_host;
+use crate::startup::globals_retired::IObuff;
+use crate::startup::globals_retired::KeyStuffed;
+use crate::startup::globals_retired::KeyTyped;
+use crate::startup::globals_retired::NameBuff;
+pub(crate) use crate::startup::globals_retired::Rows;
+use crate::startup::globals_retired::State;
+pub(crate) use crate::startup::globals_retired::VIsual_active;
+use crate::startup::globals_retired::allbuf_lock;
+use crate::startup::globals_retired::allow_keys;
+pub(crate) use crate::startup::globals_retired::bkc_flags;
+use crate::startup::globals_retired::breakat_flags;
+pub(crate) use crate::startup::globals_retired::cia_flags;
+use crate::startup::globals_retired::cmd_silent;
+use crate::startup::globals_retired::cmdline_star;
+use crate::startup::globals_retired::cmdline_was_last_drawn;
+pub(crate) use crate::startup::globals_retired::cmdmod;
+use crate::startup::globals_retired::cmdmsg_rl;
+use crate::startup::globals_retired::cmdpreview;
+use crate::startup::globals_retired::cmdwin_level;
+use crate::startup::globals_retired::cmdwin_type;
+pub(crate) use crate::startup::globals_retired::cot_flags;
+use crate::startup::globals_retired::current_sctx;
+use crate::startup::globals_retired::default_gridview;
+use crate::startup::globals_retired::did_emsg;
+pub(crate) use crate::startup::globals_retired::didset_vim;
+pub(crate) use crate::startup::globals_retired::didset_vimruntime;
+use crate::startup::globals_retired::empty_string_option;
+use crate::startup::globals_retired::emsg_off;
+use crate::startup::globals_retired::emsg_on_display;
+use crate::startup::globals_retired::emsg_silent;
+pub(crate) use crate::startup::globals_retired::escape_chars;
+use crate::startup::globals_retired::ex_normal_busy;
+use crate::startup::globals_retired::exec_from_reg;
+use crate::startup::globals_retired::exmode_active;
+use crate::startup::globals_retired::global_busy;
+use crate::startup::globals_retired::got_int;
+use crate::startup::globals_retired::highlight_match;
+pub(crate) use crate::startup::globals_retired::info_message;
+use crate::startup::globals_retired::km_startsel;
+pub(crate) use crate::startup::globals_retired::km_stopsel;
+use crate::startup::globals_retired::lines_left;
+use crate::startup::globals_retired::magic_overruled;
+use crate::startup::globals_retired::mod_mask;
+use crate::startup::globals_retired::msg_didany;
+use crate::startup::globals_retired::msg_didout;
+use crate::startup::globals_retired::msg_grid_adj;
+use crate::startup::globals_retired::msg_no_more;
+use crate::startup::globals_retired::msg_silent;
+pub(crate) use crate::startup::globals_retired::need_maketitle;
+use crate::startup::globals_retired::new_last_cmdline;
+use crate::startup::globals_retired::no_abbr;
+use crate::startup::globals_retired::no_hlsearch;
+use crate::startup::globals_retired::no_mapping;
+use crate::startup::globals_retired::opt_bh_values;
+pub(crate) use crate::startup::globals_retired::opt_bkc_values;
+pub(crate) use crate::startup::globals_retired::opt_bt_values;
+pub(crate) use crate::startup::globals_retired::opt_cot_values;
+pub(crate) use crate::startup::globals_retired::opt_dip_algorithm_values;
+pub(crate) use crate::startup::globals_retired::opt_dip_inline_values;
+use crate::startup::globals_retired::opt_ff_values;
+pub(crate) use crate::startup::globals_retired::opt_scl_values;
+pub(crate) use crate::startup::globals_retired::opt_spo_values;
+pub(crate) use crate::startup::globals_retired::opt_ssop_values;
+pub(crate) use crate::startup::globals_retired::opt_tc_values;
+pub(crate) use crate::startup::globals_retired::opt_ve_values;
+use crate::startup::globals_retired::p_ari;
+use crate::startup::globals_retired::p_arshape;
+use crate::startup::globals_retired::p_bdir;
+pub(crate) use crate::startup::globals_retired::p_bex;
+pub(crate) use crate::startup::globals_retired::p_bg;
+pub(crate) use crate::startup::globals_retired::p_bin;
+pub(crate) use crate::startup::globals_retired::p_bkc;
+pub(crate) use crate::startup::globals_retired::p_breakat;
+pub(crate) use crate::startup::globals_retired::p_bs;
+use crate::startup::globals_retired::p_cdpath;
+pub(crate) use crate::startup::globals_retired::p_cedit;
+pub(crate) use crate::startup::globals_retired::p_chi;
+pub(crate) use crate::startup::globals_retired::p_cia;
+pub(crate) use crate::startup::globals_retired::p_columns;
+pub(crate) use crate::startup::globals_retired::p_cot;
+use crate::startup::globals_retired::p_cwh;
+pub(crate) use crate::startup::globals_retired::p_deco;
+use crate::startup::globals_retired::p_dir;
+pub(crate) use crate::startup::globals_retired::p_ea;
+use crate::startup::globals_retired::p_ei;
+pub(crate) use crate::startup::globals_retired::p_enc;
+pub(crate) use crate::startup::globals_retired::p_ep;
+pub(crate) use crate::startup::globals_retired::p_fcs;
+pub(crate) use crate::startup::globals_retired::p_fenc;
+pub(crate) use crate::startup::globals_retired::p_ff;
+use crate::startup::globals_retired::p_ffs;
+pub(crate) use crate::startup::globals_retired::p_ffu;
+use crate::startup::globals_retired::p_fic;
+pub(crate) use crate::startup::globals_retired::p_flp;
+use crate::startup::globals_retired::p_ft;
+pub(crate) use crate::startup::globals_retired::p_hh;
+pub(crate) use crate::startup::globals_retired::p_hlg;
+pub(crate) use crate::startup::globals_retired::p_hls;
+use crate::startup::globals_retired::p_ic;
+use crate::startup::globals_retired::p_icm;
+use crate::startup::globals_retired::p_iminsert;
+use crate::startup::globals_retired::p_imsearch;
+use crate::startup::globals_retired::p_is;
+pub(crate) use crate::startup::globals_retired::p_isk;
+use crate::startup::globals_retired::p_keymap;
+pub(crate) use crate::startup::globals_retired::p_km;
+pub(crate) use crate::startup::globals_retired::p_kp;
+pub(crate) use crate::startup::globals_retired::p_lcs;
+pub(crate) use crate::startup::globals_retired::p_lines;
+pub(crate) use crate::startup::globals_retired::p_ma;
+pub(crate) use crate::startup::globals_retired::p_magic;
+pub(crate) use crate::startup::globals_retired::p_mle;
+pub(crate) use crate::startup::globals_retired::p_mouse;
+pub(crate) use crate::startup::globals_retired::p_mousescroll;
+pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
+pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
+use crate::startup::globals_retired::p_paste;
+pub(crate) use crate::startup::globals_retired::p_path;
+pub(crate) use crate::startup::globals_retired::p_pm;
+use crate::startup::globals_retired::p_pp;
+use crate::startup::globals_retired::p_pumborder;
+use crate::startup::globals_retired::p_ri;
+use crate::startup::globals_retired::p_rtp;
+use crate::startup::globals_retired::p_ru;
+pub(crate) use crate::startup::globals_retired::p_ruf;
+pub(crate) use crate::startup::globals_retired::p_sbr;
+use crate::startup::globals_retired::p_scs;
+pub(crate) use crate::startup::globals_retired::p_shada;
+pub(crate) use crate::startup::globals_retired::p_shm;
+pub(crate) use crate::startup::globals_retired::p_sj;
+use crate::startup::globals_retired::p_sm;
+use crate::startup::globals_retired::p_so;
+pub(crate) use crate::startup::globals_retired::p_sps;
+use crate::startup::globals_retired::p_sta;
+use crate::startup::globals_retired::p_syn;
+pub(crate) use crate::startup::globals_retired::p_tags;
+use crate::startup::globals_retired::p_tal;
+use crate::startup::globals_retired::p_tbidi;
+pub(crate) use crate::startup::globals_retired::p_tc;
+pub(crate) use crate::startup::globals_retired::p_titlelen;
+pub(crate) use crate::startup::globals_retired::p_ts;
+pub(crate) use crate::startup::globals_retired::p_uc;
+pub(crate) use crate::startup::globals_retired::p_udf;
+pub(crate) use crate::startup::globals_retired::p_ul;
+use crate::startup::globals_retired::p_vdir;
+pub(crate) use crate::startup::globals_retired::p_ve;
+pub(crate) use crate::startup::globals_retired::p_verbose;
+pub(crate) use crate::startup::globals_retired::p_vts;
+use crate::startup::globals_retired::p_wbr;
+use crate::startup::globals_retired::p_wc;
+use crate::startup::globals_retired::p_wcm;
+pub(crate) use crate::startup::globals_retired::p_wh;
+use crate::startup::globals_retired::p_wic;
+use crate::startup::globals_retired::p_wim;
+use crate::startup::globals_retired::p_winborder;
+pub(crate) use crate::startup::globals_retired::p_window;
+pub(crate) use crate::startup::globals_retired::p_wiw;
+pub(crate) use crate::startup::globals_retired::p_wmh;
+use crate::startup::globals_retired::p_wmnu;
+pub(crate) use crate::startup::globals_retired::p_wmw;
+use crate::startup::globals_retired::pum_want;
+use crate::startup::globals_retired::quit_more;
+pub(crate) use crate::startup::globals_retired::readonlymode;
+use crate::startup::globals_retired::redir_off;
+use crate::startup::globals_retired::redraw_tabline;
+use crate::startup::globals_retired::redrawing_cmdline;
+pub(crate) use crate::startup::globals_retired::ru_wid;
+pub(crate) use crate::startup::globals_retired::sandbox;
+use crate::startup::globals_retired::save_p_ls;
+use crate::startup::globals_retired::save_p_wmh;
+use crate::startup::globals_retired::search_last_line;
+use crate::startup::globals_retired::search_match_endcol;
+use crate::startup::globals_retired::search_match_lines;
+pub(crate) use crate::startup::globals_retired::secure;
+pub(crate) use crate::startup::globals_retired::silent_mode;
+use crate::startup::globals_retired::skip_redraw;
+pub(crate) use crate::startup::globals_retired::spo_flags;
+pub(crate) use crate::startup::globals_retired::ssop_flags;
+pub(crate) use crate::startup::globals_retired::starting;
+pub(crate) use crate::startup::globals_retired::stl_syntax;
+pub(crate) use crate::startup::globals_retired::t_colors;
+pub(crate) use crate::startup::globals_retired::tc_flags;
+use crate::startup::globals_retired::textlock;
+use crate::startup::globals_retired::typebuf;
+pub(crate) use crate::startup::globals_retired::updating_screen;
+pub(crate) use crate::startup::globals_retired::ve_flags;
+use crate::startup::globals_retired::wild_menu_showing;
+use crate::startup::globals_retired::wim_flags;
+use crate::startup::globals_retired::wop_flags;
+use crate::syntax::reovim_syntax_host;
+use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::mbyte::retired::reovim_mbyte_host;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static mut allbuf_lock: i32;
-    static mut allow_keys: i32;
-    pub(crate) static mut bkc_flags: u32;
-    static mut breakat_flags: u8;
-    pub(crate) static cia_flags: u8;
-    static mut cmd_silent: bool;
-    static cmdline_star: i32;
-    static mut cmdline_was_last_drawn: bool;
-    pub(crate) static mut cmdmod: u8;
-    static cmdmsg_rl: bool;
-    static cmdpreview: bool;
-    static mut cmdwin_level: i32;
-    static mut cmdwin_type: i32;
-    pub(crate) static cot_flags: u32;
-    static mut current_sctx: u8;
-    static mut default_gridview: u8;
-    static mut did_emsg: i32;
-    pub(crate) static mut didset_vim: bool;
-    pub(crate) static mut didset_vimruntime: bool;
-    static mut empty_string_option: u8;
-    static mut emsg_off: i32;
-    static mut emsg_on_display: bool;
-    static mut emsg_silent: u8;
-    pub(crate) static mut escape_chars: *mut u8;
-    static mut ex_normal_busy: i32;
-    static mut exec_from_reg: bool;
-    static mut exmode_active: bool;
-    static mut global_busy: i32;
-    static mut got_int: bool;
-    static mut highlight_match: u8;
-    pub(crate) static mut info_message: bool;
-    static mut IObuff: u8;
-    static KeyStuffed: i32;
-    static mut KeyTyped: u8;
-    static mut km_startsel: bool;
-    pub(crate) static mut km_stopsel: bool;
-    static mut lines_left: i32;
-    static mut magic_overruled: i32;
-    static mut mod_mask: i32;
-    static mut msg_didany: bool;
-    static mut msg_didout: bool;
-    static mut msg_grid_adj: u8;
-    static mut msg_no_more: bool;
-    static mut msg_silent: u8;
-    static mut NameBuff: u8;
-    pub(crate) static mut need_maketitle: u8;
-    static mut new_last_cmdline: *mut u8;
-    static mut no_abbr: bool;
-    static mut no_hlsearch: bool;
-    static mut no_mapping: i32;
-    static mut opt_bh_values: *const u8;
-    pub(crate) static mut opt_bkc_values: *const u8;
-    pub(crate) static mut opt_bt_values: *const u8;
-    pub(crate) static mut opt_cot_values: *const u8;
-    pub(crate) static mut opt_dip_algorithm_values: *const u8;
-    pub(crate) static mut opt_dip_inline_values: *const u8;
-    static mut opt_ff_values: *const u8;
-    pub(crate) static mut opt_scl_values: *const u8;
-    pub(crate) static mut opt_spo_values: *const u8;
-    pub(crate) static mut opt_ssop_values: *const u8;
-    pub(crate) static mut opt_tc_values: *const u8;
-    pub(crate) static mut opt_ve_values: *const u8;
-    static mut p_ari: i32;
-    static p_arshape: i32;
-    static mut p_bdir: u8;
-    pub(crate) static mut p_bex: *mut u8;
-    pub(crate) static mut p_bg: *mut u8;
-    pub(crate) static mut p_bin: i32;
-    pub(crate) static mut p_bkc: *mut u8;
-    pub(crate) static mut p_breakat: *mut u8;
-    pub(crate) static mut p_bs: *mut u8;
-    static p_cdpath: *mut u8;
-    pub(crate) static mut p_cedit: *mut u8;
-    pub(crate) static p_chi: i64;
-    pub(crate) static mut p_cia: *mut u8;
-    pub(crate) static mut p_columns: i64;
-    pub(crate) static mut p_cot: *mut u8;
-    static p_cwh: i64;
-    pub(crate) static mut p_deco: u8;
-    static mut p_dir: *mut u8;
-    pub(crate) static mut p_ea: i32;
-    static mut p_ei: u8;
-    pub(crate) static mut p_enc: *mut u8;
-    pub(crate) static mut p_ep: *mut u8;
-    pub(crate) static mut p_fcs: *mut u8;
-    pub(crate) static mut p_fenc: *mut u8;
-    pub(crate) static mut p_ff: *mut u8;
-    static mut p_ffs: *const u8;
-    pub(crate) static mut p_ffu: *mut u8;
-    static p_fic: i32;
-    pub(crate) static mut p_flp: *mut u8;
-    static mut p_ft: u8;
-    pub(crate) static p_hh: i64;
-    pub(crate) static p_hlg: *mut u8;
-    pub(crate) static p_hls: i32;
-    static mut p_ic: i32;
-    static p_icm: *mut u8;
-    static mut p_iminsert: i64;
-    static mut p_imsearch: i64;
-    static mut p_is: i32;
-    pub(crate) static mut p_isk: *mut u8;
-    static mut p_keymap: u8;
-    pub(crate) static mut p_km: *mut u8;
-    pub(crate) static mut p_kp: *mut u8;
-    pub(crate) static mut p_lcs: *mut u8;
-    pub(crate) static mut p_lines: i64;
-    pub(crate) static mut p_ma: i32;
-    pub(crate) static mut p_magic: i32;
-    pub(crate) static mut p_mle: i32;
-    pub(crate) static p_mouse: *mut u8;
-    pub(crate) static mut p_mousescroll: *mut u8;
-    pub(crate) static p_mousescroll_hor: i64;
-    pub(crate) static p_mousescroll_vert: i64;
-    static mut p_paste: u8;
-    pub(crate) static p_path: *mut u8;
-    pub(crate) static mut p_pm: *mut u8;
-    static p_pp: *mut u8;
-    static mut p_pumborder: *mut u8;
-    static mut p_ri: u8;
-    static p_rtp: *mut u8;
-    static mut p_ru: i32;
-    pub(crate) static p_ruf: u8;
-    pub(crate) static mut p_sbr: *mut u8;
-    static mut p_scs: i32;
-    pub(crate) static mut p_shada: *mut u8;
-    pub(crate) static mut p_shm: *mut u8;
-    pub(crate) static p_sj: i64;
-    static mut p_sm: u8;
-    static mut p_so: i64;
-    pub(crate) static p_sps: *mut u8;
-    static mut p_sta: i32;
-    static mut p_syn: u8;
-    pub(crate) static p_tags: *mut u8;
-    static p_tal: u8;
-    static p_tbidi: i32;
-    pub(crate) static mut p_tc: *mut u8;
-    pub(crate) static mut p_titlelen: i64;
-    pub(crate) static mut p_ts: i64;
-    pub(crate) static mut p_uc: i64;
-    pub(crate) static mut p_udf: i32;
-    pub(crate) static p_ul: i64;
-    static p_vdir: *const u8;
-    pub(crate) static mut p_ve: *mut u8;
-    pub(crate) static mut p_verbose: i64;
-    pub(crate) static p_vfile: *const u8;
-    pub(crate) static mut p_vts: *mut u8;
-    static mut p_wbr: *mut u8;
-    static mut p_wc: i64;
-    static mut p_wcm: i64;
-    pub(crate) static p_wh: i64;
-    static p_wic: i32;
-    static mut p_wim: *mut u8;
-    static mut p_winborder: *mut u8;
-    pub(crate) static mut p_window: i64;
-    pub(crate) static p_wiw: i64;
-    pub(crate) static mut p_wmh: i64;
-    static mut p_wmnu: i32;
-    pub(crate) static mut p_wmw: i64;
-    static mut pum_want: u8;
-    static mut quit_more: bool;
-    pub(crate) static mut readonlymode: bool;
-    static mut redir_off: bool;
-    static mut redraw_tabline: u8;
-    static mut redrawing_cmdline: bool;
-    pub(crate) static reovim_decor_provider_host: u8;
-    static reovim_evaluator_host: u8;
-    static reovim_expression_host: u8;
-    static reovim_highlight_group_host: crate::highlight_group::GroupHost;
-    static reovim_key_host: crate::keycodes::KeyHost;
-    static mut reovim_mbyte_host: u8;
-    static reovim_option_lifecycle_host: u8;
-    static reovim_regex_host: u8;
-    static reovim_screen_host: u8;
-    static reovim_search_host: crate::search::patterns::SearchHost;
-    static reovim_syntax_host: u8;
-    static mut reovim_window_host: u8;
-    pub(crate) static mut Rows: u8;
-    pub(crate) static mut ru_wid: i32;
-    pub(crate) static mut sandbox: i32;
-    static mut save_p_ls: i32;
-    static mut save_p_wmh: i32;
-    static mut script_items: crate::garray::GArray;
-    static search_last_line: i32;
-    static mut search_match_endcol: i32;
-    static mut search_match_lines: i32;
-    pub(crate) static mut secure: i32;
-    pub(crate) static mut silent_mode: u8;
-    static skip_redraw: bool;
-    pub(crate) static mut spo_flags: u32;
-    pub(crate) static ssop_flags: u32;
-    pub(crate) static mut starting: i32;
-    static mut State: u8;
-    pub(crate) static mut stl_syntax: i32;
-    pub(crate) static mut t_colors: i32;
-    pub(crate) static tc_flags: u32;
-    static mut textlock: u8;
-    static typebuf: u8;
-    pub(crate) static updating_screen: bool;
-    pub(crate) static mut ve_flags: u32;
-    pub(crate) static mut VIsual_active: bool;
-    static wild_menu_showing: u8;
-    static mut wim_flags: u8;
-    static mut wop_flags: u32;
-    static mut exestack: crate::garray::GArray;
-    pub(crate) fn aborting() -> bool;
-    pub(crate) fn backslash_halve_save(a0: *const u8) -> *mut u8;
-    pub(crate) fn call_func_retlist(
-        a0: *const u8,
-        a1: i32,
-        a2: *mut crate::value::Value,
-    ) -> *mut c_void;
-    pub(crate) fn call_func_retstr(
-        a0: *const u8,
-        a1: i32,
-        a2: *mut crate::value::Value,
-    ) -> *mut c_void;
-    pub(crate) fn check_ei(a0: *mut u8) -> i32;
-    pub(crate) fn cleanup_help_tags(a0: i32, a1: *mut *mut u8);
-    pub(crate) fn csh_like_shell() -> i32;
-    pub(crate) fn diff_buf_adjust(a0: *mut c_void);
-    pub(crate) fn diffanchors_changed(a0: bool) -> i32;
-    fn diffopt_changed() -> i32;
-    pub(crate) fn do_filetype_autocmd(a0: *mut c_void, a1: bool) -> bool;
-    fn eval_expr(arg: *mut u8, eap: *mut c_void) -> *mut crate::value::Value;
-    fn eval_has_provider(name: *const u8, fast: bool) -> bool;
-    pub(crate) fn excmd_get_argt(a0: i32) -> u32;
-    pub(crate) fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32;
-    pub(crate) fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32;
-    pub(crate) fn expand_argopt(
-        a0: *mut u8,
-        a1: *mut c_void,
-        a2: *mut crate::regex::Match,
-        a3: *mut *mut *mut u8,
-        a4: *mut i32,
-    ) -> i32;
-    pub(crate) fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8;
-    pub(crate) fn expand_findfunc(a0: *mut u8, a1: *mut *mut *mut u8, a2: *mut i32) -> i32;
-    pub(crate) fn expand_runtime_cmd(a0: *mut u8, a1: *mut i32, a2: *mut *mut *mut u8) -> i32;
-    pub(crate) fn expand_tags(a0: bool, a1: *mut u8, a2: *mut i32, a3: *mut *mut *mut u8) -> i32;
-    pub(crate) fn expand_wildcards_eval(
-        a0: *mut *mut u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: i32,
-    ) -> i32;
-    pub(crate) fn ExpandPackAddDir(a0: *mut u8, a1: *mut i32, a2: *mut *mut *mut u8) -> i32;
-    pub(crate) fn ExpandRTDir(
-        a0: *mut u8,
-        a1: i32,
-        a2: *mut i32,
-        a3: *mut *mut *mut u8,
-        a4: *mut *mut u8,
-    ) -> i32;
-    pub(crate) fn find_help_tags(
-        a0: *const u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: bool,
-    ) -> i32;
-    pub(crate) fn find_option_len(a0: *const u8, a1: usize) -> i32;
-    pub(crate) fn get_echo_hl_id() -> i32;
-    pub(crate) fn get_option(a0: i32) -> *mut c_void;
-    pub(crate) fn get_shada_parameter(a0: i32) -> i32;
-    pub(crate) fn last_search_pattern() -> *mut u8;
-    pub(crate) fn last_search_pattern_len() -> usize;
     pub(crate) fn last_set_msg(a0: OptionContext);
-    pub(crate) fn match_user(a0: *mut u8) -> i32;
     fn nlua_exec(
         text: ApiString,
         chunkname: *const u8,
@@ -295,60 +232,202 @@ unsafe extern "C" {
         arena: *mut c_void,
         error: *mut ApiError,
     ) -> ApiObject;
-    pub(crate) fn on_scrollback_option_changed(a0: *mut c_void);
-    pub(crate) fn ptr2cells(a0: *const u8) -> i32;
     pub(crate) fn pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32);
     pub(crate) fn pum_redraw();
-    pub(crate) fn rem_backslash(a0: *const u8) -> bool;
-    pub(crate) fn reovim_buffer_option_callback(a0: i32, a1: *mut c_void);
-    pub(crate) fn reovim_buffer_option_operations(a0: *mut usize) -> *const BufferOptionOperation;
-    pub(crate) fn reovim_dependent_option_fields(a0: i32) -> *const DependentOptionField;
-    pub(crate) fn reovim_dependent_option_indices(a0: i32) -> *mut i32;
-    pub(crate) fn reovim_option_completion_state() -> *const OptionCompletionState;
-    pub(crate) fn reovim_option_terminal_name(a0: i32) -> *mut *mut u8;
-    pub(crate) fn reovim_paste_strings(a0: i32) -> *mut *mut u8;
-    fn reovim_spell_compile_cap_direct(a0: *mut c_void) -> *const u8;
+    pub(super) fn reovim_spell_compile_cap_direct(a0: *mut c_void) -> *const u8;
     pub(crate) fn sb_text_start_cmdline();
-    pub(crate) fn set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32);
-    pub(crate) fn set_context_in_autocmd(a0: *mut c_void, a1: *mut u8, a2: bool) -> *mut u8;
-    pub(crate) fn set_context_in_runtime_cmd(a0: *mut c_void, a1: *const u8);
-    pub(crate) fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8;
-    fn source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
-    pub(crate) fn terminal_notify_theme(a0: *mut c_void, a1: bool);
-    pub(crate) fn transchar(a0: i32) -> *mut u8;
-    pub(crate) fn u_undo_and_forget(a0: i32, a1: bool) -> bool;
-    pub(crate) fn ui_call_cmdline_block_append(a0: crate::decoration::ApiArray);
-    pub(crate) fn ui_call_cmdline_block_show(a0: crate::decoration::ApiArray);
-    pub(crate) fn ui_call_cmdline_show(
-        a0: crate::decoration::ApiArray,
-        a1: i64,
-        a2: crate::decoration::ApiString,
-        a3: crate::decoration::ApiString,
-        a4: i64,
-        a5: i64,
-        a6: i64,
-    );
-    pub(crate) fn undo_cmdmod(a0: *mut c_void);
-    pub(crate) fn vim_getenv(a0: *const u8) -> *mut u8;
-    pub(crate) fn vim_isprintc(a0: i32) -> bool;
-    pub(crate) fn vim_iswordc(a0: i32) -> bool;
-    pub(crate) fn vim_strsize(a0: *const u8) -> i32;
-    pub(crate) fn vim_unsetenv_ext(a0: *const u8);
-    pub(crate) fn viml_parser_destroy(a0: *mut c_void);
     pub(crate) fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst);
     pub(crate) fn viml_pexpr_parse(a0: *mut c_void, a1: i32) -> crate::completion::CommandExprAst;
-    pub(crate) fn xmalloc(a0: usize) -> *mut u8;
+}
+pub(crate) unsafe extern "C" fn set_context_in_autocmd(
+    a0: *mut c_void,
+    a1: *mut u8,
+    a2: bool,
+) -> *mut u8 {
+    unsafe { crate::autocmd::retired::set_context_in_autocmd(a0, a1, a2) }
+}
+pub(crate) unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
+    unsafe { crate::allocation::xmalloc(a0).cast() }
+}
+pub(crate) unsafe extern "C" fn last_search_pattern() -> *mut u8 {
+    unsafe { crate::search::patterns::retired::entry_last_search_pattern() }
+}
+pub(crate) unsafe extern "C" fn last_search_pattern_len() -> usize {
+    unsafe { crate::search::patterns::retired::entry_last_search_pattern_len() }
+}
+pub(crate) unsafe extern "C" fn backslash_halve_save(a0: *const u8) -> *mut u8 {
+    unsafe { crate::value::expression::text::retired::entry_backslash_halve_save(a0) }
+}
+pub(crate) unsafe extern "C" fn call_func_retlist(
+    a0: *const u8,
+    a1: i32,
+    a2: *mut crate::value::Value,
+) -> *mut c_void {
+    unsafe {
+        crate::value::expression::evaluator::retired::call_func_retlist(a0.cast(), a1, a2.cast())
+    }
+}
+pub(crate) unsafe extern "C" fn call_func_retstr(
+    a0: *const u8,
+    a1: i32,
+    a2: *mut crate::value::Value,
+) -> *mut c_void {
+    unsafe {
+        crate::value::expression::evaluator::retired::call_func_retstr(a0.cast(), a1, a2.cast())
+    }
+}
+pub(crate) unsafe extern "C" fn check_ei(a0: *mut u8) -> i32 {
+    unsafe { crate::autocmd::retired::check_ei(a0) }
+}
+pub(crate) unsafe extern "C" fn do_filetype_autocmd(a0: *mut c_void, a1: bool) -> bool {
+    unsafe { crate::autocmd::retired::do_filetype_autocmd(a0, a1) }
+}
+unsafe extern "C" fn eval_expr(a0: *mut u8, a1: *mut c_void) -> *mut crate::value::Value {
+    unsafe { crate::value::expression::evaluator::retired::eval_expr(a0.cast(), a1).cast() }
+}
+unsafe extern "C" fn eval_has_provider(a0: *const u8, a1: bool) -> bool {
+    unsafe { crate::value::expression::evaluator::retired::eval_has_provider(a0.cast(), a1) }
+}
+pub(crate) unsafe extern "C" fn expand_wildcards_eval(
+    a0: *mut *mut u8,
+    a1: *mut i32,
+    a2: *mut *mut *mut u8,
+    a3: i32,
+) -> i32 {
+    unsafe { crate::paths::retired::entry_expand_wildcards_eval(a0, a1, a2, a3) }
+}
+pub(crate) unsafe extern "C" fn get_echo_hl_id() -> i32 {
+    unsafe { crate::value::expression::evaluator::retired::get_echo_hl_id() }
+}
+pub(crate) use crate::terminal::retired::c_on_scrollback_option_changed as on_scrollback_option_changed;
+pub(crate) unsafe extern "C" fn ptr2cells(a0: *const u8) -> i32 {
+    unsafe { crate::value::expression::text::retired::entry_ptr2cells(a0) }
+}
+pub(crate) unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
+    unsafe { crate::value::expression::text::retired::entry_rem_backslash(a0) }
+}
+pub(crate) unsafe extern "C" fn set_context_for_expression(
+    a0: *mut c_void,
+    a1: *const u8,
+    a2: i32,
+) {
+    unsafe {
+        crate::value::expression::evaluator::retired::set_context_for_expression(
+            a0,
+            a1.cast_mut().cast(),
+            a2,
+        )
+    }
+}
+pub(crate) use crate::terminal::retired::c_terminal_notify_theme as terminal_notify_theme;
+pub(crate) unsafe extern "C" fn transchar(a0: i32) -> *mut u8 {
+    unsafe { crate::value::expression::text::retired::entry_transchar(a0) }
+}
+pub(crate) unsafe extern "C" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
+    unsafe { crate::storage::undo::retired::entry_u_undo_and_forget(a0, a1) }
+}
+pub(crate) unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
+    unsafe { crate::value::expression::text::retired::entry_vim_isprintc(a0) }
+}
+pub(crate) unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
+    unsafe { crate::value::expression::text::retired::entry_vim_iswordc(a0) }
+}
+pub(crate) unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
+    unsafe { crate::value::expression::text::retired::entry_vim_strsize(a0) }
+}
+pub(crate) unsafe extern "C" fn aborting() -> bool {
+    unsafe { crate::ex_eval::retired::c_aborting() }
+}
+pub(crate) use crate::command::help::retired::cleanup_help_tags;
+pub(crate) use crate::diff::retired::diff_buf_adjust;
+pub(crate) use crate::diff::retired::diffanchors_changed;
+pub(crate) use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
+pub(crate) unsafe extern "C" fn excmd_get_argt(a0: i32) -> u32 {
+    unsafe { crate::command::ex_docmd_retired::excmd_get_argt(a0) }
+}
+pub(crate) unsafe extern "C" fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32 {
+    unsafe { crate::command::ex_docmd_retired::excmd_get_cmdidx(a0, a1) }
+}
+pub(crate) unsafe extern "C" fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32 {
+    unsafe { crate::command::ex_docmd_retired::execute_cmd(a0.cast(), a1, a2) }
+}
+pub(crate) unsafe extern "C" fn expand_argopt(
+    a0: *mut u8,
+    a1: *mut c_void,
+    a2: *mut crate::regex::Match,
+    a3: *mut *mut *mut u8,
+    a4: *mut i32,
+) -> i32 {
+    unsafe { crate::command::ex_docmd_retired::expand_argopt(a0, a1, a2.cast(), a3, a4) }
+}
+pub(crate) unsafe extern "C" fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 {
+    unsafe { crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1) }
+}
+pub(crate) unsafe extern "C" fn expand_findfunc(
+    a0: *mut u8,
+    a1: *mut *mut *mut u8,
+    a2: *mut i32,
+) -> i32 {
+    unsafe { crate::command::ex_docmd_retired::expand_findfunc(a0, a1, a2) }
+}
+pub(crate) use crate::runtime::retired::c_expand_runtime_cmd as expand_runtime_cmd;
+pub(crate) unsafe extern "C" fn expand_tags(
+    a0: bool,
+    a1: *mut u8,
+    a2: *mut i32,
+    a3: *mut *mut *mut u8,
+) -> i32 {
+    unsafe { crate::tag::retired::expand_tags(a0, a1, a2, a3) }
+}
+pub(crate) use crate::runtime::retired::c_expand_packadd_dir as ExpandPackAddDir;
+pub(crate) use crate::runtime::retired::c_expand_rt_dir as ExpandRTDir;
+pub(crate) unsafe extern "C" fn find_help_tags(
+    a0: *const u8,
+    a1: *mut i32,
+    a2: *mut *mut *mut u8,
+    a3: bool,
+) -> i32 {
+    unsafe { crate::command::help::retired::find_help_tags(a0, a1, a2, a3) }
+}
+pub(crate) use crate::options::option_retired::c_find_option_len as find_option_len;
+pub(crate) use crate::options::option_retired::c_get_option as get_option;
+pub(crate) use crate::shada::retired::c_get_shada_parameter as get_shada_parameter;
+pub(crate) unsafe extern "C" fn match_user(a0: *mut u8) -> i32 {
+    unsafe { crate::environment::users::entry_match_user(a0.cast_const().cast()) }
+}
+pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
+pub(crate) use crate::options::option_retired::c_reovim_buffer_option_operations as reovim_buffer_option_operations;
+pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
+pub(crate) use crate::options::option_retired::c_reovim_dependent_option_indices as reovim_dependent_option_indices;
+pub(crate) use crate::options::option_retired::c_reovim_option_completion_state as reovim_option_completion_state;
+pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
+pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
+pub(crate) use crate::runtime::retired::c_set_context_in_runtime_cmd as set_context_in_runtime_cmd;
+pub(crate) unsafe extern "C" fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8 {
+    unsafe { crate::command::ex_docmd_retired::skip_cmd_arg(a0, a1) }
+}
+use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
+pub(crate) use crate::ui::retired::ui_call_cmdline_block_append;
+pub(crate) use crate::ui::retired::ui_call_cmdline_block_show;
+pub(crate) use crate::ui::retired::ui_call_cmdline_show;
+pub(crate) unsafe extern "C" fn undo_cmdmod(a0: *mut c_void) {
+    unsafe { crate::command::ex_docmd_retired::undo_cmdmod(a0.cast()) }
+}
+pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
+pub(crate) use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
+pub(crate) unsafe extern "C" fn viml_parser_destroy(a0: *mut c_void) {
+    unsafe { crate::viml::retired::viml_parser_destroy(a0.cast()) }
 }
 
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
-unsafe extern "C-unwind" {
-    pub(crate) fn expand_wildcards(
-        num_pat: i32,
-        pat: *mut *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32;
+pub(crate) unsafe extern "C-unwind" fn expand_wildcards(
+    a0: i32,
+    a1: *mut *mut u8,
+    a2: *mut i32,
+    a3: *mut *mut *mut u8,
+    a4: i32,
+) -> i32 {
+    unsafe { crate::paths::retired::entry_expand_wildcards(a0, a1, a2, a3, a4) }
 }
 fn option_host() -> *const OptionHost {
     &raw const REOVIM_OPTION_HOST.0
@@ -689,8 +768,8 @@ pub(crate) static mut fcs_chars: [u32; 21] = [0; 21];
 /// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
 pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
     (&raw mut p_sm).cast(),
-    &raw mut p_sta,
-    &raw mut p_ru,
+    (&raw mut p_sta).cast(),
+    (&raw mut p_ru).cast(),
     (&raw mut p_ri).cast(),
     (&raw mut p_paste).cast(),
 ]);
@@ -2293,36 +2372,36 @@ unsafe extern "C" fn check_chars_options() -> *const u8 {
 
 #[unsafe(export_name = "reovim_option_host")]
 pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
-    windows: (&raw mut reovim_window_host).cast_const().cast(),
-    empty: &raw mut empty_string_option,
+    windows: (&raw const REOVIM_WINDOW_HOST.0).cast(),
+    empty: (&raw mut empty_string_option).cast(),
     invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
     status_keys: c"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@".as_ptr().cast(),
     option_var: 32, // offsetof(vimoption_T,var)
-    breakat_flags: &raw mut breakat_flags,
-    keymodel_start: &raw mut km_startsel,
-    preview_active: &raw const cmdpreview,
+    breakat_flags: (&raw mut breakat_flags).cast(),
+    keymodel_start: (&raw mut km_startsel).cast(),
+    preview_active: (&raw const cmdpreview).cast(),
     highlight_initial: c"8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert".as_ptr().cast(),
     unsupported_option: c"E519: Option not supported".as_ptr().cast(),
     percent_error: c"E1577: Invalid format string, only one \"%s\" is allowed".as_ptr().cast(),
     fileformats: (&raw mut p_ffs).cast(),
-    magic_override: (&raw mut magic_overruled).cast_const(),
+    magic_override: ((&raw mut magic_overruled).cast_const()).cast(),
     state: (&raw mut State).cast_const().cast(),
     window_cursorline_flags: 4096, // offsetof(win_T,w_p_culopt_flags)
     buffer_format: 10408, // offsetof(buf_T,b_p_ff)
     buffer_binary: 10136, // offsetof(buf_T,b_p_bin)
-    global_scrolloff: (&raw mut p_so).cast_const(),
+    global_scrolloff: ((&raw mut p_so).cast_const()).cast(),
     tabline_redraw: (&raw mut redraw_tabline).cast(),
     window_scrollbind_pos: 4120, // offsetof(win_T,w_scbind_pos)
     modifiable_error: c"E21: Cannot make changes, 'modifiable' is off".as_ptr().cast(),
     leadtab_error: c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified".as_ptr().cast(),
-    name_buffer: &raw mut NameBuff,
-    insert_mode_global: &raw mut p_iminsert,
-    search_mode_global: &raw mut p_imsearch,
+    name_buffer: (&raw mut NameBuff).cast(),
+    insert_mode_global: (&raw mut p_iminsert).cast(),
+    search_mode_global: (&raw mut p_imsearch).cast(),
     no_script_id: -6, // SID_NONE
     expand_pattern: 0, // offsetof(expand_T,xp_pattern)
-    io_buffer: &raw mut IObuff,
-    window_border: &raw mut p_winborder,
-    popup_border: &raw mut p_pumborder,
+    io_buffer: (&raw mut IObuff).cast(),
+    window_border: (&raw mut p_winborder).cast(),
+    popup_border: (&raw mut p_pumborder).cast(),
     sandbox_error: c"E48: Not allowed in sandbox".as_ptr().cast(),
     foldmethod_index: 109, // kOptFoldmethod
     highlight_groups: &raw const reovim_highlight_group_host,
@@ -2331,99 +2410,99 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     width_error: c"E592: 'winwidth' cannot be smaller than 'winminwidth'".as_ptr().cast(),
     scroll_error: c"E49: Invalid scroll size".as_ptr().cast(),
     keys: &raw const reovim_key_host,
-    wild_character: &raw mut p_wc,
-    wild_character_mapping: &raw mut p_wcm,
+    wild_character: (&raw mut p_wc).cast(),
+    wild_character_mapping: (&raw mut p_wcm).cast(),
     buffer_script_contexts: 7896, // offsetof(buf_T,b_p_script_ctx)
-    winbar_global: &raw mut p_wbr,
+    winbar_global: (&raw mut p_wbr).cast(),
     secure_error: c"E523: Not allowed here".as_ptr().cast(),
     unknown_option_error: c"E518: Unknown option".as_ptr().cast(),
     current_context: (&raw mut current_sctx).cast_const().cast(),
-    arabic_shape: &raw const p_arshape,
-    terminal_bidi: &raw const p_tbidi,
+    arabic_shape: (&raw const p_arshape).cast(),
+    terminal_bidi: (&raw const p_tbidi).cast(),
     short_message_abbreviations: c"rmlw".as_ptr().cast(),
     expand_context: 8, // offsetof(expand_T,xp_context)
-    wildoption_flags: (&raw mut wop_flags).cast_const(),
+    wildoption_flags: ((&raw mut wop_flags).cast_const()).cast(),
     fuzzy_blocked_contexts: FUZZY_BLOCKED_CONTEXTS.as_ptr(),
     completion_contexts: COMPLETION_CONTEXTS.as_ptr(),
     completion_commands: COMPLETION_COMMANDS.as_ptr(),
     regex: (&raw const reovim_regex_host).cast(),
-    file_ignore_case: &raw const p_fic,
-    mbyte: (&raw mut reovim_mbyte_host).cast_const().cast(),
+    file_ignore_case: (&raw const p_fic).cast(),
+    mbyte: (&raw const reovim_mbyte_host).cast(),
     rightleft_window: 1008, // offsetof(win_T,w_p_rl)
     cmdline_offsets: CMDLINE_OFFSETS.as_ptr(),
-    cmdline_stars: &raw const cmdline_star,
-    cmdline_silent: (&raw mut cmd_silent).cast_const(),
-    cmdline_window_type: (&raw mut cmdwin_type).cast_const(),
-    cmdline_window_level: (&raw mut cmdwin_level).cast_const(),
+    cmdline_stars: (&raw const cmdline_star).cast(),
+    cmdline_silent: ((&raw mut cmd_silent).cast_const()).cast(),
+    cmdline_window_type: ((&raw mut cmdwin_type).cast_const()).cast(),
+    cmdline_window_level: ((&raw mut cmdwin_level).cast_const()).cast(),
     text_lock: (&raw mut textlock).cast_const().cast(),
-    all_buffer_lock: (&raw mut allbuf_lock).cast_const(),
+    all_buffer_lock: ((&raw mut allbuf_lock).cast_const()).cast(),
     buffer_read_lock: 152, // offsetof(buf_T,b_ro_locked)
     locked_buffer_error: c"E788: Not allowed to edit another buffer now".as_ptr().cast(),
     locked_all_buffer_error: c"E811: Not allowed to change buffer information now".as_ptr().cast(),
     key_typed: (&raw mut KeyTyped).cast_const().cast(),
-    exmode_active: (&raw mut exmode_active).cast_const(),
-    message_lines_left: &raw mut lines_left,
-    message_no_more: &raw mut msg_no_more,
-    skip_redraw: (&raw const skip_redraw).cast_mut(),
-    cmdline_redrawing: &raw mut redrawing_cmdline,
-    cmdline_was_drawn: &raw mut cmdline_was_last_drawn,
+    exmode_active: ((&raw mut exmode_active).cast_const()).cast(),
+    message_lines_left: (&raw mut lines_left).cast(),
+    message_no_more: (&raw mut msg_no_more).cast(),
+    skip_redraw: ((&raw const skip_redraw).cast_mut()).cast(),
+    cmdline_redrawing: (&raw mut redrawing_cmdline).cast(),
+    cmdline_was_drawn: (&raw mut cmdline_was_last_drawn).cast(),
     unicode_width_options: crate::value::mbyte::retired::reovim_width_options,
     unicode_property: crate::value::mbyte::retired::reovim_unicode_property,
     option_completion_variables: COMPLETION_VARIABLES.0.as_ptr(),
     option_trailing_error: c"E488: Trailing characters".as_ptr().cast(),
     ex_force: 76, // offsetof(exarg_T,forceit)
-    wildmenu_enabled: (&raw mut p_wmnu).cast_const(),
-    wild_ignore_case: &raw const p_wic,
+    wildmenu_enabled: ((&raw mut p_wmnu).cast_const()).cast(),
+    wild_ignore_case: (&raw const p_wic).cast(),
     completion_too_many: c"E77: Too many file names".as_ptr().cast(),
     wildmenu_showing: (&raw const wild_menu_showing).cast_mut().cast(),
-    wildmenu_saved_status: &raw mut save_p_ls,
-    wildmenu_saved_height: (&raw mut save_p_wmh).cast_const(),
+    wildmenu_saved_status: (&raw mut save_p_ls).cast(),
+    wildmenu_saved_height: ((&raw mut save_p_wmh).cast_const()).cast(),
     star_literal_contexts: STAR_LITERAL_CONTEXTS.as_ptr(),
     screen: (&raw const reovim_screen_host).cast(),
     completion_syntax: (&raw const reovim_syntax_host).cast(),
-    completion_error_off: &raw mut emsg_off,
+    completion_error_off: (&raw mut emsg_off).cast(),
     completion_message_silent: (&raw mut msg_silent).cast(),
-    completion_ignore_case: (&raw mut p_ic).cast_const(),
-    completion_smart_case: (&raw mut p_scs).cast_const(),
+    completion_ignore_case: ((&raw mut p_ic).cast_const()).cast(),
+    completion_smart_case: ((&raw mut p_scs).cast_const()).cast(),
     completion_search: &raw const reovim_search_host,
     completion_special_contexts: COMPLETION_SPECIAL_CONTEXTS.as_ptr(),
-    completion_search_last: &raw const search_last_line,
-    completion_interrupt: &raw mut got_int,
+    completion_search_last: (&raw const search_last_line).cast(),
+    completion_interrupt: (&raw mut got_int).cast(),
     cmdline_paste_mode: (&raw mut p_paste).cast_const().cast(),
-    cmdline_no_abbreviation: (&raw mut no_abbr).cast_const(),
-    cmdline_wildmode: (&raw mut p_wim).cast_const(),
-    cmdline_wildmode_flags: &raw mut wim_flags,
+    cmdline_no_abbreviation: ((&raw mut no_abbr).cast_const()).cast(),
+    cmdline_wildmode: ((&raw mut p_wim).cast_const()).cast(),
+    cmdline_wildmode_flags: (&raw mut wim_flags).cast(),
     cmdline_wildmode_values: CMDLINE_WILDMODE_VALUES.as_ptr(),
     completion_command_ids: COMPLETION_COMMAND_IDS.as_ptr(),
     completion_ex_command: 40, // offsetof(exarg_T,cmd)
-    completion_message_didany: &raw mut msg_didany,
+    completion_message_didany: (&raw mut msg_didany).cast(),
     search_address_offsets: SEARCH_ADDRESS_OFFSETS.as_ptr(),
-    search_incremental: (&raw mut p_is).cast_const(),
-    search_match_lines: (&raw mut search_match_lines).cast_const(),
-    search_match_end: (&raw mut search_match_endcol).cast_const(),
+    search_incremental: ((&raw mut p_is).cast_const()).cast(),
+    search_match_lines: ((&raw mut search_match_lines).cast_const()).cast(),
+    search_match_end: ((&raw mut search_match_endcol).cast_const()).cast(),
     search_highlight_match: (&raw mut highlight_match).cast(),
-    search_highlight_option: &raw const p_hls,
-    search_highlight_disabled: (&raw mut no_hlsearch).cast_const(),
+    search_highlight_option: (&raw const p_hls).cast(),
+    search_highlight_disabled: ((&raw mut no_hlsearch).cast_const()).cast(),
     completion_expression: (&raw const reovim_expression_host).cast(),
     cmdline_trigger_key: CMDLINE_TRIGGER_KEY.as_ptr(),
     buffer_encoding: 10400, // offsetof(buf_T,b_p_fenc)
-    command_normal_busy: (&raw mut ex_normal_busy).cast_const(),
+    command_normal_busy: ((&raw mut ex_normal_busy).cast_const()).cast(),
     command_typeahead_length: ((&raw const typebuf).cast_mut()).wrapping_add(24).cast(), // &typebuf.tb_len
-    command_redirect_off: &raw mut redir_off,
-    command_quit_more: &raw mut quit_more,
-    command_did_error: &raw mut did_emsg,
+    command_redirect_off: (&raw mut redir_off).cast(),
+    command_quit_more: (&raw mut quit_more).cast(),
+    command_did_error: (&raw mut did_emsg).cast(),
     command_mouse_release_keys: COMMAND_MOUSE_RELEASE_KEYS.as_ptr(),
-    command_preview_option: &raw const p_icm,
+    command_preview_option: (&raw const p_icm).cast(),
     command_evaluator: (&raw const reovim_evaluator_host).cast(),
     cmdline_history_layout: CMDLINE_HISTORY_LAYOUT.as_ptr(),
     cmdline_history_keys: CMDLINE_HISTORY_KEYS.as_ptr(),
-    cmdline_no_mapping: &raw mut no_mapping,
-    cmdline_allow_keys: &raw mut allow_keys,
-    cmdline_error_displayed: &raw mut emsg_on_display,
+    cmdline_no_mapping: (&raw mut no_mapping).cast(),
+    cmdline_allow_keys: (&raw mut allow_keys).cast(),
+    cmdline_error_displayed: (&raw mut emsg_on_display).cast(),
     cmdline_delete_keys: CMDLINE_DELETE_KEYS.as_ptr(),
-    cmdpreview_height: &raw const p_cwh,
+    cmdpreview_height: (&raw const p_cwh).cast(),
     cmdpreview_modifiers: (&raw mut cmdmod).cast(),
-    cmdpreview_errors_off: &raw mut emsg_off,
+    cmdpreview_errors_off: (&raw mut emsg_off).cast(),
     cmdpreview_errors_silent: (&raw mut emsg_silent).cast(),
     cmdline_color_utf8_lengths: (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast(),
     completion_argument_flags: COMPLETION_ARGUMENT_FLAGS.as_ptr(),
@@ -2431,27 +2510,27 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     completion_status: (&raw const crate::statusline::retired::reovim_status_host).cast(),
     completion_message_grid_view: (&raw mut msg_grid_adj).cast(),
     completion_default_grid_view: (&raw mut default_gridview).cast(),
-    cmdline_register_executing: (&raw mut exec_from_reg).cast_const(),
-    cmdline_message_didout: &raw mut msg_didout,
+    cmdline_register_executing: ((&raw mut exec_from_reg).cast_const()).cast(),
+    cmdline_message_didout: (&raw mut msg_didout).cast(),
     cmdline_input_options_error: c"E5050: {opts} must be the only argument".as_ptr().cast(),
     completion_scripts: (&raw mut script_items).cast_const(),
     completion_context_rules: COMPLETION_CONTEXT_RULES.as_ptr(),
     completion_context_user_commands: COMPLETION_CONTEXT_USER_COMMANDS.as_ptr(),
     cmdline_execute_keys: CMDLINE_EXECUTE_KEYS.as_ptr(),
-    cmdline_key_stuffed: &raw const KeyStuffed,
-    cmdline_global_busy: (&raw mut global_busy).cast_const(),
-    cmdline_popup_finish: (&raw mut pum_want).wrapping_add(9).cast(), // &pum_want.finish
+    cmdline_key_stuffed: (&raw const KeyStuffed).cast(),
+    cmdline_global_busy: ((&raw mut global_busy).cast_const()).cast(),
+    cmdline_popup_finish: (&raw mut pum_want).wrapping_byte_add(9).cast(), // &pum_want.finish
     cmdline_escape_option: 120, // CPO_ESC
-    cmdline_rtl: &raw const cmdmsg_rl,
+    cmdline_rtl: (&raw const cmdmsg_rl).cast(),
     cmdline_key_rules: CMDLINE_KEY_RULES.as_ptr(),
-    cmdline_modifier_mask: &raw mut mod_mask,
-    cmdline_allow_reverse: (&raw mut p_ari).cast_const(),
+    cmdline_modifier_mask: (&raw mut mod_mask).cast(),
+    cmdline_allow_reverse: ((&raw mut p_ari).cast_const()).cast(),
     cmdline_recursion_error: c"E169: Command too recursive".as_ptr().cast(),
     cmdline_enter_constants: CMDLINE_ENTER_CONSTANTS.as_ptr(),
-    cmdline_last_command: &raw mut new_last_cmdline,
+    cmdline_last_command: (&raw mut new_last_cmdline).cast(),
     cmdline_tabline: (&raw const p_tal).cast(),
     cmdline_shell_backslashes: false, // reovim_cmdline_shell_backslashes
-    cmdwin_height: &raw const p_cwh,
+    cmdwin_height: (&raw const p_cwh).cast(),
     cmdwin_constants: CMDWIN_CONSTANTS.as_ptr(),
     table: (&raw const reovim_option_lifecycle_host).cast(),
 });
@@ -2459,19 +2538,11 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
 #[unsafe(export_name = "reovim_option_string_host")]
 pub static REOVIM_OPTION_STRING_HOST: SyncWrap<StringHost> = SyncWrap(StringHost {
     base: &raw const REOVIM_OPTION_HOST.0,
-    fileformats: (&raw mut opt_ff_values).cast_const(),
-    fileformat_count: 4, // ARRAY_SIZE(opt_ff_values)
-    hidden_values: (&raw mut opt_bh_values).cast_const(),
-    hidden_offset: 10144,     // offsetof(buf_T,b_p_bh)
-    colorcolumn_offset: 1056, // offsetof(win_T,w_p_cc)
+    fileformats: ((&raw mut opt_ff_values).cast_const()).cast(),
+    hidden_values: ((&raw mut opt_bh_values).cast_const()).cast(),
     slash_values: ptr::null(),
     slash_global: ptr::null_mut(),
-    slash_offset: 0,
     short_flags: (&raw mut SHM_ALL).cast(),
-    icon_flag: 1,  // STL_IN_ICON
-    title_flag: 2, // STL_IN_TITLE
-    diff_changed: diffopt_changed,
-    compile_cap: reovim_spell_compile_cap_direct,
     encoding_getter: crate::value::mbyte::retired::get_encoding_name,
     highlight_getter: crate::highlight_group::retired::get_highlight_name,
     event_getter: get_eventignore_name,

@@ -630,20 +630,19 @@ pub(crate) mod native {
     ) {
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
+    pub(crate) use crate::startup::globals_retired::State;
+    pub(crate) use crate::startup::globals_retired::autocmd_busy;
+    pub(crate) use crate::startup::globals_retired::curbuf;
+    pub(crate) use crate::startup::globals_retired::curwin;
+    pub(crate) use crate::startup::globals_retired::e_invarg;
+    pub(crate) use crate::startup::globals_retired::emsg_off;
+    pub(crate) use crate::startup::globals_retired::msg_scrolled;
+    pub(crate) use crate::startup::globals_retired::typebuf;
+    pub(crate) use crate::startup::globals_retired::vgetc_busy;
+    pub(crate) use crate::startup::globals_retired::vim_ignored;
+    pub(crate) use crate::startup::globals_retired::wild_menu_showing;
     #[allow(clashing_extern_declarations)]
     unsafe extern "C" {
-        pub(crate) static State: i32;
-        pub(crate) static autocmd_busy: bool;
-        pub(crate) static mut curbuf: *mut c_void;
-        pub(crate) static mut curwin: *mut c_void;
-        pub(crate) static e_invarg: u8;
-        pub(crate) static mut emsg_off: i32;
-        pub(crate) static msg_scrolled: i32;
-        pub(crate) static typebuf: u8;
-        pub(crate) static vgetc_busy: i32;
-        pub(crate) static mut vim_ignored: i32;
-        pub(crate) static wild_menu_showing: i32;
-        pub(crate) fn find_buffer(avar: *mut Value) -> *mut c_void;
         pub(crate) static reovim_option_host: crate::options::OptionHost;
         pub(crate) fn do_dialog(
             kind: i32,
@@ -654,56 +653,13 @@ pub(crate) mod native {
             textfield: *const u8,
             ex_cmd: i32,
         ) -> i32;
-        pub(crate) fn find_decl(
-            ptr: *mut u8,
-            len: usize,
-            locally: bool,
-            thisblock: bool,
-            flags_arg: i32,
-        ) -> bool;
-        pub(crate) fn find_win_by_nr_or_id(vp: *mut Value) -> *mut u8;
-        pub(crate) fn get_appname(namelike: bool) -> *const u8;
-        pub(crate) fn get_syntax_info(seqnrp: *mut i32) -> i32;
-        pub(crate) fn get_xdg_home(idx: i32) -> *mut u8;
-        pub(crate) fn has_nvim_version(version_str: *const u8) -> bool;
-        pub(crate) fn has_vim_patch(n: i32, minor: i32) -> bool;
-        pub(crate) fn home_replace(
-            buf: *const u8,
-            src: *const u8,
-            dst: *mut u8,
-            dstlen: usize,
-            one: bool,
-        ) -> usize;
-        pub(crate) fn loop_on_put(queue: *mut c_void, data: *mut c_void);
-        pub(crate) fn loop_poll_events(lp: *mut c_void, ms: i64) -> bool;
         pub(crate) fn msg_clr_eos();
         pub(crate) fn msg_ext_set_kind(kind: *const u8);
         pub(crate) fn msg_puts(s: *const u8);
         pub(crate) fn msg_scroll_flush();
         pub(crate) fn msg_start();
-        pub(crate) fn os_copy_fullenv(env: *mut *mut u8, env_size: usize);
-        pub(crate) fn os_free_fullenv(env: *mut *mut u8);
-        pub(crate) fn os_get_fullenv_size() -> usize;
-        pub(crate) fn os_get_hostname(hostname: *mut u8, size: usize);
-        pub(crate) fn os_get_pid() -> i64;
-        pub(crate) fn os_getenv(name: *const u8) -> *mut u8;
-        pub(crate) fn os_isdir(name: *const u8) -> bool;
-        pub(crate) fn os_libcall(
-            libname: *const u8,
-            funcname: *const u8,
-            argv: *const u8,
-            argi: i32,
-            str_out: *mut *mut u8,
-            int_out: *mut i32,
-        ) -> bool;
-        pub(crate) fn os_localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
-        pub(crate) fn os_setperm(name: *const u8, perm: i32) -> i32;
-        pub(crate) fn os_strptime(str: *const u8, format: *const u8, tm: *mut c_void) -> *mut u8;
         #[cfg(windows)]
         pub(crate) static mut p_csl: *mut u8;
-        pub(crate) fn proc_stop(proc: *mut c_void);
-        pub(crate) fn proc_wait(proc: *mut c_void, ms: i32, events: *mut c_void) -> i32;
-        pub(crate) fn profile_msg(tm: u64) -> *const u8;
         pub(crate) fn prompt_for_input(
             prompt: *mut u8,
             hl_id: i32,
@@ -712,50 +668,132 @@ pub(crate) mod native {
         ) -> i32;
         pub(crate) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
         pub(crate) static reovim_message_core_host: crate::message::Host;
-        pub(crate) fn server_address_list(size: *mut usize) -> *mut *mut u8;
-        pub(crate) fn set_option_value_give_err(
-            opt_idx: i32,
-            value: crate::options::OptionValue,
-            opt_flags: i32,
-        );
-        pub(crate) fn shell_free_argv(argv: *mut *mut u8);
-        pub(crate) fn stdpaths_get_xdg_var(idx: i32) -> *mut u8;
         pub(crate) fn str2special_save(
             str: *const u8,
             replace_spaces: bool,
             replace_lt: bool,
         ) -> *mut u8;
-        pub(crate) fn syn_get_id(
-            wp: *mut u8,
-            lnum: i32,
-            col: i32,
-            trans: i32,
-            spellp: *mut bool,
-            keep_state: i32,
-        ) -> i32;
-        pub(crate) fn syn_get_stack_item(i: i32) -> i32;
-        pub(crate) fn syn_get_sub_char() -> i32;
-        pub(crate) fn syntax_present(win: *mut c_void) -> bool;
-        pub(crate) fn terminal_buf(term: *const u8) -> i32;
-        pub(crate) fn terminal_open(termpp: *mut *mut u8, buf: *mut u8);
-        pub(crate) fn terminal_running(term: *const u8) -> bool;
-        pub(crate) fn unadjust_for_sel_inner(pp: *mut crate::value::mbyte::Position) -> bool;
         pub(crate) fn verb_msg(s: *const u8) -> i32;
-        pub(crate) fn vim_env_iter(
-            delim: i8,
-            val: *const u8,
-            iter: *const c_void,
-            dir: *mut *const u8,
-            len: *mut usize,
-        ) -> *const c_void;
-        pub(crate) fn vim_setenv_ext(name: *const u8, val: *const u8);
         #[cfg(windows)]
         pub(crate) fn vim_stricmp(a: *const u8, b: *const u8) -> i32;
         #[cfg(windows)]
         pub(crate) fn vim_strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
-        pub(crate) fn vim_unsetenv_ext(var: *const u8);
-        pub(crate) fn win_id2wp_tp(id: i32, tpp: *mut *mut c_void) -> *mut u8;
     }
+    pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {
+        unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
+    }
+    pub(crate) unsafe extern "C" fn win_id2wp_tp(a0: i32, a1: *mut *mut c_void) -> *mut u8 {
+        unsafe { crate::value::window::eval_retired::win_id2wp_tp(a0, a1).cast() }
+    }
+    pub(crate) unsafe extern "C" fn get_syntax_info(a0: *mut i32) -> i32 {
+        unsafe { crate::syntax::entry_get_syntax_info(a0) }
+    }
+    pub(crate) unsafe extern "C" fn loop_on_put(a0: *mut c_void, a1: *mut c_void) {
+        unsafe { crate::event::loop_state::entry_loop_on_put(a0.cast(), a1) }
+    }
+    pub(crate) unsafe extern "C" fn loop_poll_events(a0: *mut c_void, a1: i64) -> bool {
+        unsafe { crate::event::loop_state::entry_loop_poll_events(a0, a1) }
+    }
+    pub(crate) unsafe extern "C" fn proc_stop(a0: *mut c_void) {
+        unsafe { crate::event::proc::entry_proc_stop(a0) }
+    }
+    pub(crate) unsafe extern "C" fn proc_wait(a0: *mut c_void, a1: i32, a2: *mut c_void) -> i32 {
+        unsafe { crate::event::proc::entry_proc_wait(a0, a1, a2.cast()) }
+    }
+    pub(crate) unsafe extern "C" fn server_address_list(a0: *mut usize) -> *mut *mut u8 {
+        unsafe { crate::event::server::entry_server_address_list(a0) }
+    }
+    pub(crate) unsafe extern "C" fn syn_get_id(
+        a0: *mut u8,
+        a1: i32,
+        a2: i32,
+        a3: i32,
+        a4: *mut bool,
+        a5: i32,
+    ) -> i32 {
+        unsafe { crate::syntax::entry_syn_get_id(a0.cast(), a1, a2, a3, a4, a5) }
+    }
+    pub(crate) unsafe extern "C" fn syn_get_stack_item(a0: i32) -> i32 {
+        unsafe { crate::syntax::entry_syn_get_stack_item(a0) }
+    }
+    pub(crate) unsafe extern "C" fn syn_get_sub_char() -> i32 {
+        unsafe { crate::syntax::entry_syn_get_sub_char() }
+    }
+    pub(crate) unsafe extern "C" fn syntax_present(a0: *mut c_void) -> bool {
+        unsafe { crate::syntax::entry_syntax_present(a0) }
+    }
+    pub(crate) unsafe extern "C" fn find_decl(
+        a0: *mut u8,
+        a1: usize,
+        a2: bool,
+        a3: bool,
+        a4: i32,
+    ) -> bool {
+        unsafe { crate::value::normal_mode::retired::entry_find_decl(a0.cast(), a1, a2, a3, a4) }
+    }
+    pub(crate) unsafe extern "C" fn profile_msg(a0: u64) -> *const u8 {
+        unsafe { crate::profile_retired::profile_msg(a0) }
+    }
+    pub(crate) unsafe extern "C" fn terminal_buf(a0: *const u8) -> i32 {
+        unsafe { crate::terminal::retired::c_terminal_buf(a0.cast_mut().cast()) }
+    }
+    pub(crate) unsafe extern "C" fn terminal_open(a0: *mut *mut u8, a1: *mut u8) {
+        unsafe { crate::terminal::retired::c_terminal_open(a0.cast(), a1.cast()) }
+    }
+    pub(crate) unsafe extern "C" fn terminal_running(a0: *const u8) -> bool {
+        unsafe { crate::terminal::retired::c_terminal_running(a0.cast_mut().cast()) }
+    }
+    pub(crate) unsafe extern "C" fn unadjust_for_sel_inner(
+        a0: *mut crate::value::mbyte::Position,
+    ) -> bool {
+        unsafe { crate::value::normal_mode::retired::entry_unadjust_for_sel_inner(a0.cast()) }
+    }
+    pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
+    pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
+    pub(crate) use crate::value::buffer::retired::entry_find_buffer as find_buffer;
+    pub(crate) unsafe extern "C" fn has_nvim_version(a0: *const u8) -> bool {
+        unsafe { crate::version::retired::has_nvim_version(a0.cast()) }
+    }
+    pub(crate) use crate::version::retired::has_vim_patch;
+    pub(crate) unsafe extern "C" fn home_replace(
+        a0: *const u8,
+        a1: *const u8,
+        a2: *mut u8,
+        a3: usize,
+        a4: bool,
+    ) -> usize {
+        unsafe { crate::environment::home::home_replace_c(a0.cast(), a1, a2, a3, a4) }
+    }
+    pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
+    pub(crate) use crate::environment::identity::os_get_hostname;
+    pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
+    pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
+    pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;
+    pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
+    pub(crate) use crate::filesystem::reovim_os_isdir as os_isdir;
+    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
+    pub(crate) unsafe extern "C" fn os_localtime_r(a0: *const i64, a1: *mut c_void) -> *mut c_void {
+        unsafe { crate::os_time::entry_os_localtime_r(a0.cast(), a1) }
+    }
+    pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
+    pub(crate) use crate::filesystem::operations::reovim_os_setperm as os_setperm;
+    pub(crate) use crate::options::option_retired::c_set_option_value_give_err as set_option_value_give_err;
+    pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
+    pub(crate) use crate::os_time::entry_os_strptime as os_strptime;
+    pub(crate) unsafe extern "C" fn vim_env_iter(
+        a0: i8,
+        a1: *const u8,
+        a2: *const c_void,
+        a3: *mut *const u8,
+        a4: *mut usize,
+    ) -> *const c_void {
+        unsafe {
+            crate::environment::reovim_vim_env_iter(a0 as core::ffi::c_char, a1, a2.cast(), a3, a4)
+                .cast()
+        }
+    }
+    pub(crate) use crate::environment::access::reovim_vim_setenv_ext as vim_setenv_ext;
+    pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 }
 use native::*;
 

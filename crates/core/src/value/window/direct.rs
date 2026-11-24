@@ -107,7 +107,7 @@ impl WindowHost {
             crate::storage::buffer::reovim_buffer_type(
                 b,
                 if terminal { 3 } else { 2 },
-                &raw const super::reovim_storage_buffer_host,
+                (&raw const super::reovim_storage_buffer_host).cast(),
             )
         }
     }
@@ -117,7 +117,7 @@ impl WindowHost {
             crate::storage::buffer::reovim_buffer_type(
                 b,
                 4,
-                &raw const super::reovim_storage_buffer_host,
+                (&raw const super::reovim_storage_buffer_host).cast(),
             )
         }
     }
@@ -177,7 +177,7 @@ impl WindowHost {
         unsafe {
             crate::storage::buffer::reovim_storage_buffer_init_tick(
                 b,
-                &raw const super::reovim_storage_buffer_host,
+                (&raw const super::reovim_storage_buffer_host).cast(),
             )
         }
     }
@@ -185,7 +185,7 @@ impl WindowHost {
     pub(crate) unsafe fn reset_title(&self) {
         unsafe {
             crate::storage::buffer::reovim_buffer_reset_title(
-                &raw const super::reovim_storage_buffer_host,
+                (&raw const super::reovim_storage_buffer_host).cast(),
             )
         }
     }
@@ -1833,7 +1833,7 @@ impl WindowHost {
             crate::diff::reovim_diff_buf_delete(
                 buffer,
                 crate::diff::diff_tabs(),
-                &raw mut super::need_diff_redraw,
+                (&raw mut super::need_diff_redraw).cast(),
                 super::UPDATE_VALID,
             )
         }

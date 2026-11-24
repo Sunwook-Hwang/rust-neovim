@@ -26,7 +26,7 @@ pub unsafe extern "C" fn reovim_jobwait_queue() -> *mut c_void {
 /// `emsg(_(e_invarg))`.
 pub unsafe extern "C" fn reovim_jobwait_invalid() {
     unsafe {
-        crate::message::emsg(&raw const e_invarg);
+        crate::message::emsg((&raw const e_invarg).cast());
     }
 }
 

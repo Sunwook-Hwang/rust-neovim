@@ -6,7 +6,7 @@ pub(crate) mod home;
 pub(crate) use home::{reovim_home_replace, reovim_home_replace_save};
 pub(crate) mod identity;
 pub(crate) mod locale;
-mod runtime;
+pub(crate) mod runtime;
 pub(crate) mod stdpaths;
 pub(crate) mod users;
 #[cfg(windows)]
@@ -148,12 +148,12 @@ unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
 }
 
 #[unsafe(export_name = "os_get_fullenv_size")]
-unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
+pub(crate) unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
     unsafe { native::entries().count() }
 }
 
 #[unsafe(export_name = "os_copy_fullenv")]
-unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
+pub(crate) unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
     unsafe {
         for (i, entry) in native::entries().take(size).enumerate() {
             let copy = native::copy(entry);
@@ -214,7 +214,7 @@ pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
 }
 
 #[unsafe(export_name = "vim_env_iter")]
-unsafe extern "C" fn reovim_vim_env_iter(
+pub(crate) unsafe extern "C" fn reovim_vim_env_iter(
     delim: c_char,
     value: *const u8,
     iter: *const u8,

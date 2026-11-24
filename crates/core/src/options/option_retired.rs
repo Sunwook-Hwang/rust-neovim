@@ -41,82 +41,80 @@ unsafe impl Sync for BufferOptionOperation {}
 unsafe impl Sync for DependentOptionField {}
 unsafe impl Sync for OptionCompletionState {}
 
+use crate::options::retired::REOVIM_OPTION_HOST;
+use crate::startup::globals_retired::bkc_flags;
+use crate::startup::globals_retired::empty_string_option;
+use crate::startup::globals_retired::fenc_default;
+use crate::startup::globals_retired::p_ai;
+use crate::startup::globals_retired::p_bin;
+use crate::startup::globals_retired::p_bomb;
+use crate::startup::globals_retired::p_cfu;
+use crate::startup::globals_retired::p_ch;
+use crate::startup::globals_retired::p_ci;
+use crate::startup::globals_retired::p_cin;
+use crate::startup::globals_retired::p_cink;
+use crate::startup::globals_retired::p_cino;
+use crate::startup::globals_retired::p_cinsd;
+use crate::startup::globals_retired::p_cinw;
+use crate::startup::globals_retired::p_cms;
+use crate::startup::globals_retired::p_com;
+use crate::startup::globals_retired::p_cpt;
+use crate::startup::globals_retired::p_et;
+use crate::startup::globals_retired::p_fex;
+use crate::startup::globals_retired::p_fixeol;
+use crate::startup::globals_retired::p_flp;
+use crate::startup::globals_retired::p_fo;
+use crate::startup::globals_retired::p_hlg;
+use crate::startup::globals_retired::p_icon;
+use crate::startup::globals_retired::p_iminsert;
+use crate::startup::globals_retired::p_imsearch;
+use crate::startup::globals_retired::p_inde;
+use crate::startup::globals_retired::p_indk;
+use crate::startup::globals_retired::p_inex;
+use crate::startup::globals_retired::p_inf;
+use crate::startup::globals_retired::p_keymap;
+use crate::startup::globals_retired::p_lisp;
+use crate::startup::globals_retired::p_lnr;
+use crate::startup::globals_retired::p_lop;
+use crate::startup::globals_retired::p_lrm;
+use crate::startup::globals_retired::p_ml;
+use crate::startup::globals_retired::p_mps;
+use crate::startup::globals_retired::p_nf;
+use crate::startup::globals_retired::p_ofu;
+use crate::startup::globals_retired::p_pi;
+use crate::startup::globals_retired::p_qe;
+use crate::startup::globals_retired::p_scbk;
+use crate::startup::globals_retired::p_sh;
+use crate::startup::globals_retired::p_si;
+use crate::startup::globals_retired::p_siso;
+use crate::startup::globals_retired::p_smc;
+use crate::startup::globals_retired::p_spc;
+use crate::startup::globals_retired::p_spf;
+use crate::startup::globals_retired::p_spl;
+use crate::startup::globals_retired::p_spo;
+use crate::startup::globals_retired::p_sts;
+use crate::startup::globals_retired::p_sua;
+use crate::startup::globals_retired::p_sw;
+use crate::startup::globals_retired::p_swf;
+use crate::startup::globals_retired::p_tfu;
+use crate::startup::globals_retired::p_title;
+use crate::startup::globals_retired::p_tw;
+use crate::startup::globals_retired::p_udf;
+use crate::startup::globals_retired::p_vsts;
+use crate::startup::globals_retired::p_window;
+use crate::startup::globals_retired::p_wm;
+use crate::startup::globals_retired::spo_flags;
+use crate::startup::globals_retired::ve_flags;
 unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-    static mut bkc_flags: u8;
-    static mut empty_string_option: u8;
-    static mut fenc_default: u8;
-    static mut p_ai: u8;
-    static mut p_bin: u8;
-    static mut p_bomb: u8;
-    static mut p_cfu: u8;
-    static mut p_ch: u8;
-    static mut p_ci: u8;
-    static mut p_cin: u8;
-    static mut p_cink: u8;
-    static mut p_cino: u8;
-    static mut p_cinsd: u8;
-    static mut p_cinw: u8;
-    static mut p_cms: u8;
-    static mut p_com: u8;
-    static mut p_cpt: u8;
-    static mut p_et: u8;
-    static mut p_fex: u8;
-    static mut p_fixeol: u8;
-    static mut p_flp: u8;
-    static mut p_fo: u8;
-    static mut p_hlg: u8;
-    static mut p_icon: u8;
-    static mut p_iminsert: u8;
-    static mut p_imsearch: u8;
-    static mut p_inde: u8;
-    static mut p_indk: u8;
-    static mut p_inex: u8;
-    static mut p_inf: u8;
-    static mut p_keymap: u8;
-    static mut p_lisp: u8;
-    static mut p_lnr: u8;
-    static mut p_lop: u8;
-    static mut p_lrm: u8;
-    static mut p_ml: u8;
-    static mut p_mps: u8;
-    static mut p_nf: u8;
-    static mut p_ofu: u8;
-    static mut p_pi: u8;
-    static mut p_qe: u8;
-    static mut p_scbk: u8;
-    static mut p_sh: u8;
-    static mut p_si: u8;
-    static mut p_siso: u8;
-    static mut p_smc: u8;
-    static mut p_spc: u8;
-    static mut p_spf: u8;
-    static mut p_spl: u8;
-    static mut p_spo: u8;
-    static mut p_sts: u8;
-    static mut p_sua: u8;
-    static mut p_sw: u8;
-    static mut p_swf: u8;
-    static mut p_tfu: u8;
-    static mut p_title: u8;
-    static mut p_tw: u8;
-    static mut p_udf: u8;
-    static mut p_vsts: u8;
-    static mut p_window: u8;
-    static mut p_wm: u8;
-    static mut spo_flags: u8;
-    static mut ve_flags: u8;
-    fn do_autochdir();
-    fn set_no_hlsearch(flag: bool);
-    fn langmap_init();
-    fn runtimepath_default(clean: bool) -> *mut u8;
-    fn xrealloc(pointer: *mut c_void, size: usize) -> *mut c_void;
+    pub(super) fn langmap_init();
     #[cfg(feature = "exitfree")]
-    fn free_operatorfunc_option();
+    pub(super) fn free_operatorfunc_option();
     #[cfg(feature = "exitfree")]
-    fn free_tagfunc_option();
-    #[cfg(feature = "exitfree")]
-    fn free_findfunc_option();
+    pub(super) fn free_tagfunc_option();
+}
+#[cfg(feature = "exitfree")]
+pub(super) unsafe extern "C" fn free_findfunc_option() {
+    unsafe { crate::command::ex_docmd_retired::free_findfunc_option() }
 }
 
 #[inline]
@@ -158,52 +156,24 @@ pub static mut p_vfile: *mut u8 = (&raw mut empty_string_option).cast();
 #[unsafe(no_mangle)]
 pub static reovim_option_lifecycle_host: lifecycle::LifecycleHost = lifecycle::LifecycleHost {
     table: (&raw mut table::OPTIONS).cast(),
-    stride: size_of::<VimOption>(),
-    base: &raw const reovim_option_host,
+    base: &raw const REOVIM_OPTION_HOST.0,
     backup_flags: (&raw const bkc_flags).cast(),
     virtual_flags: (&raw const ve_flags).cast(),
-    virtual_mask: 48, // kOptVeFlagNone|kOptVeFlagNoneU
     side_scroll: (&raw const p_siso).cast(),
-    window_side_scroll: 1152, // offsetof(win_T,w_p_siso)
-    window_options: 808,      // offsetof(win_T,w_onebuf_opt)
-    window_all_options: 2448, // offsetof(win_T,w_allbuf_opt)
-    window_blend: 1192,       // offsetof(win_T,w_p_winbl)
-    window_floating: 10417,   // offsetof(win_T,w_floating)
-    window_shadow: 10489,     // offsetof(win_T,w_config.shadow)
-    window_blending: 10378,   // offsetof(win_T,w_grid_alloc.blending)
     language_remap: (&raw mut p_lrm).cast(),
     language_no_remap: (&raw mut p_lnr).cast(),
-    autochdir: do_autochdir,
-    clear_search: set_no_hlsearch,
-    make_title: crate::storage::buffer_retired::maketitle,
-    no_screen: 2,             // NO_SCREEN
-    title_index: 324,         // kOptTitle
-    icon_index: 137,          // kOptIcon
     command_height_index: 44, // kOptCmdheight
     title: (&raw mut p_title).cast(),
     icon: (&raw mut p_icon).cast(),
     command_height: (&raw mut p_ch).cast(),
 };
 
-/// `STRNICMP`: `strncasecmp` on Unix, `_strnicmp` on Windows.
-#[cfg(windows)]
-use crate::ffi::libc_ext::_strnicmp as prefix_compare;
-#[cfg(unix)]
-use crate::ffi::libc_ext::strncasecmp as prefix_compare;
-
 #[unsafe(no_mangle)]
 pub static reovim_option_initial_host: initial::InitialHost = initial::InitialHost {
-    base: &raw const reovim_option_host,
+    base: &raw const REOVIM_OPTION_HOST.0,
     shell: (&raw mut p_sh).cast(),
     help_language: (&raw mut p_hlg).cast(),
     file_encoding: (&raw mut fenc_default).cast(),
-    help_index: 130,  // kOptHelplang
-    shell_index: 256, // kOptShell
-    backup_index: 19, // kOptBackupskip
-    cdpath_index: 33, // kOptCdpath
-    os_environment: crate::environment::access::reovim_os_getenv,
-    locale_encoding: crate::value::mbyte::retired::enc_locale,
-    prefix_compare,
     separator: if cfg!(windows) {
         c"\\".as_ptr().cast()
     } else {
@@ -216,16 +186,11 @@ pub static reovim_option_initial_host: initial::InitialHost = initial::InitialHo
     } else {
         ptr::null()
     },
-    // 1: UNIX, 2: BACKSLASH_IN_FILENAME, 4: MSWIN.
-    path_flags: if cfg!(windows) { 2 | 4 } else { 1 },
     // The BACKSLASH_IN_FILENAME ('shellslash') fields are not ported: Windows is not built.
     slash: ptr::null(),
     separator_normal: ptr::null_mut(),
     separator_other: ptr::null_mut(),
     separator_string: ptr::null_mut(),
-    buffer_adjust: None,
-    argument_adjust: None,
-    scripts_adjust: None,
 };
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
@@ -239,53 +204,12 @@ static mut STARTUP_CLEAR_STRINGS: [*mut *mut u8; 3] = [
     &raw mut P_TTYTYPE,
 ];
 
-/// `reovim_startup_save_file_format`: `save_file_ff(buffer)` (a `C-unwind` Rust entry point).
-unsafe extern "C" fn startup_save_file_format(buffer: *mut c_void) {
-    unsafe { crate::storage::change::retired::save_file_ff(buffer) }
-}
-
-/// `reovim_spell_table_init_direct` is `C-unwind`; the host field is a `C` callback.
-unsafe extern "C" fn spell_chartab() {
-    unsafe { crate::spell::incoming::reovim_spell_table_init_direct() }
-}
-
-/// `ILOG("startup runtimepath/packpath value: %s", p_rtp)`: `ILOG` is empty without
-/// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
-unsafe extern "C" fn startup_runtime_log() {}
-
 #[unsafe(no_mangle)]
 pub static reovim_option_startup_host: startup::StartupHost = startup::StartupHost {
     initial: &raw const reovim_option_initial_host,
-    indices: STARTUP_INDICES.as_ptr(),
-    buffer_initialized: 7888, /* offsetof(buf_T,b_p_initialized) */
+    indices: STARTUP_INDICES.as_ptr(), /* offsetof(buf_T,b_p_initialized) */
     buffer_sentinels: STARTUP_SENTINELS.as_ptr(),
     window_value: (&raw mut p_window).cast(),
-    language_map: langmap_init,
-    state_path: crate::environment::stdpaths::entry_stdpaths_user_state_subpath,
-    runtime_path: runtimepath_default,
-    reallocate: xrealloc,
-    spell_chartab,
-    environment_exists: crate::environment::access::reovim_os_env_exists,
-    save_file_format: startup_save_file_format,
-    language_init: crate::environment::locale::lang_init,
-    message_language: crate::environment::locale::get_mess_lang,
-    // HAVE_WORKING_LIBINTL is unset in the REOVIM_RUST_CORE build.
-    gettext_codeset: None,
-    runtime_log: startup_runtime_log,
-    invocation_tail: crate::paths::retired::entry_invocation_path_tail,
-    filename_compare: crate::paths::retired::entry_path_fnamecmp,
-    #[cfg(feature = "exitfree")]
-    free_operator: Some(free_operatorfunc_option),
-    #[cfg(not(feature = "exitfree"))]
-    free_operator: None,
-    #[cfg(feature = "exitfree")]
-    free_tag: Some(free_tagfunc_option),
-    #[cfg(not(feature = "exitfree"))]
-    free_tag: None,
-    #[cfg(feature = "exitfree")]
-    free_find: Some(free_findfunc_option),
-    #[cfg(not(feature = "exitfree"))]
-    free_find: None,
     clear_strings: (&raw const STARTUP_CLEAR_STRINGS).cast(),
 };
 

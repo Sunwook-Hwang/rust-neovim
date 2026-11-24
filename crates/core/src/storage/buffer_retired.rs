@@ -259,7 +259,6 @@ pub unsafe extern "C" fn buf_valid(buffer: *mut c_void) -> bool {
 }
 /// # Safety
 /// Pinned C contract of `buf_close_terminal`.
-#[unsafe(export_name = "buf_close_terminal")]
 pub unsafe extern "C" fn buf_close_terminal(buffer: *mut c_void) {
     unsafe { frame::reovim_buf_close_terminal(buffer, window_host()) }
 }
@@ -326,13 +325,11 @@ pub unsafe extern "C" fn do_bufdel(
 }
 /// # Safety
 /// Pinned C contract of `do_autochdir`.
-#[unsafe(export_name = "do_autochdir")]
 pub unsafe extern "C" fn do_autochdir() {
     unsafe { frame::reovim_do_autochdir(window_host()) }
 }
 /// # Safety
 /// Pinned C contract of `no_write_message_buf`.
-#[unsafe(export_name = "no_write_message_buf")]
 pub unsafe extern "C" fn no_write_message_buf(buffer: *mut c_void) {
     unsafe { frame::reovim_no_write_message_buf(buffer, window_host()) }
 }
@@ -420,13 +417,11 @@ pub unsafe extern "C" fn setfname(
 }
 /// # Safety
 /// Pinned C contract of `buf_name_changed`.
-#[unsafe(export_name = "buf_name_changed")]
 pub unsafe extern "C" fn buf_name_changed(buffer: *mut c_void) {
     unsafe { frame::reovim_buf_name_changed(buffer, window_host()) }
 }
 /// # Safety
 /// Pinned C contract of `setaltfname`.
-#[unsafe(export_name = "setaltfname")]
 pub unsafe extern "C" fn setaltfname(full: *mut u8, short: *mut u8, line: i32) -> *mut c_void {
     unsafe { frame::reovim_setaltfname(full, short, line, window_host()) }
 }
