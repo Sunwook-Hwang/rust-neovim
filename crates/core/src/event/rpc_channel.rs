@@ -69,10 +69,7 @@ pub struct Request {
     pub arena: Arena,
 }
 #[repr(C)]
-pub struct Host {
-    pub wstream: *const wstream::Host,
-    pub main_loop: *mut c_void,
-}
+pub struct Host(pub u8);
 #[path = "rpc_channel_retired.rs"]
 pub mod retired;
 
@@ -294,7 +291,11 @@ unsafe fn send_call(
             if !events.is_null() && !q::reovim_multiqueue_empty(events, h.allocation()) {
                 q::reovim_multiqueue_process_events(events, h.allocation());
             } else {
-                super::loop_state::reovim_event_loop_loop_poll_events(h.main_loop, -1, h.runtime());
+                super::loop_state::reovim_event_loop_loop_poll_events(
+                    h.main_loop(),
+                    -1,
+                    h.runtime(),
+                );
             }
         }
         (*stack).size -= 1;
@@ -573,7 +574,7 @@ unsafe fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer, h: &Host) -> 
     unsafe {
         let ch = find(channel_id, h);
         if ch.is_null() {
-            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream);
+            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream());
             false
         } else {
             channel_write(ch, buffer, h)
@@ -583,7 +584,7 @@ unsafe fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer, h: &Host) -> 
 unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer, h: &Host) -> bool {
     unsafe {
         if (*state(ch, h)).closed {
-            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream);
+            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream());
             return false;
         }
         let err = if read::<i32>(ch, h.streamtype()) == 4 {
@@ -597,7 +598,7 @@ unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer, h: &Host) -> 
             }
             0
         } else {
-            wstream::reovim_event_wstream_wstream_write(instream(ch, h), buffer, h.wstream)
+            wstream::reovim_event_wstream_wstream_write(instream(ch, h), buffer, h.wstream())
         };
         if err != 0 {
             let mut msg = Message::new();
@@ -631,7 +632,7 @@ unsafe fn internal_read(argv: *mut *mut c_void, h: &Host) {
             );
         }
         channel::reovim_channel_decref_native(ch);
-        wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream);
+        wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream());
     }
 }
 unsafe fn send_error(
@@ -806,7 +807,7 @@ unsafe fn buffer_finish(buffer: *mut packer::Buffer, h: &Host) {
                 len,
                 (*buffer).integer as usize,
                 Some(free_block),
-                h.wstream,
+                h.wstream(),
             );
             let chans = (*buffer).data.cast::<Channel>();
             let mut i = 0;

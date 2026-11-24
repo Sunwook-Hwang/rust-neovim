@@ -675,8 +675,8 @@ pub(crate) unsafe extern "C" fn reovim_system_shell_error(status: i64) {
 /// `proc->status >= 0 || proc->stopped_time != 0`.
 pub(crate) unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
     unsafe {
-        let h = crate::event::proc_host::native_host();
-        read::<i32>(process, h.status) >= 0 || read::<u64>(process, h.stopped_time) != 0
+        read::<i32>(process, crate::event::proc_host::STATUS) >= 0
+            || read::<u64>(process, crate::event::proc_host::STOPPED_TIME) != 0
     }
 }
 

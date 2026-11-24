@@ -1,6 +1,5 @@
 //! Libuv process options/stdio metadata, with external OS primitives.
 use super::proc_host;
-use core::ffi::c_void;
 pub(super) const OVERLAPPED: usize = 1442;
 pub(super) const NOINHERIT: usize = 1444;
 pub(super) const OPTIONS: usize = 1592;
@@ -27,17 +26,23 @@ pub(super) const OVERLAPPED_PIPE: u32 = 64;
 pub(super) const NONBLOCK: u32 = 64;
 pub(super) const INHERIT_FD: u32 = 2;
 pub(super) const IGNORE: u32 = 0;
-#[repr(C)]
-pub struct Host {
-    pub proc: *const proc_host::Host,
-    pub forward_stdin: *const bool,
-    pub object_size: usize,
-    pub proc_cwd: usize,
-    pub proc_exepath: usize,
-    pub proc_env: usize,
-    pub to_env: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pub is_cmd: unsafe extern "C" fn(*const c_void) -> bool,
+pub(crate) const OBJECT_SIZE: usize = 1720;
+pub(crate) const PROC_CWD: usize = 48;
+pub(crate) const PROC_EXEPATH: usize = 64;
+pub(crate) const PROC_ENV: usize = 72;
+pub type Host = u8;
+pub(crate) mod libuv_proc_hf {
+    use super::proc_host;
+    #[inline(always)]
+    pub(crate) fn proc() -> *const proc_host::Host {
+        &raw const crate::event::libuv_proc::retired::reovim_proc_host
+    }
+    #[inline(always)]
+    pub(crate) fn forward_stdin() -> *const bool {
+        (&raw const crate::startup::globals_retired::ui_client_forward_stdin).cast()
+    }
 }
+pub(crate) use super::libuv_proc::retired::{reovim_libuv_is_cmd, reovim_libuv_to_env};
 pub(super) use crate::ffi::libuv::uv_spawn;
 pub(crate) unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_libuv_proc_host

@@ -233,7 +233,7 @@ unsafe fn flush_buffer(h: &Host, ui: *mut RemoteUi, incomplete: bool) {
             size,
             1,
             Some(reovim_api_ui_release_block),
-            crate::event::rpc_channel::retired::reovim_rpc_channel_host.wstream,
+            crate::event::rpc_channel::retired::reovim_rpc_channel_host.wstream(),
         );
         rpc_channel::reovim_rpc_channel_rpc_write_raw(
             (*ui).channel,
@@ -981,7 +981,7 @@ unsafe fn disconnect(h: &Host, mut id: u64, e: *mut crate::decoration::ApiError,
             crate::event::channel::find(id, &crate::event::channel::retired::reovim_channel_host);
         if !channel.is_null() {
             let rpc = channel
-                .byte_add(crate::event::channel::retired::reovim_channel_host.rpc_offset)
+                .byte_add(crate::event::channel::RPC_OFFSET)
                 .cast::<rpc_channel::State>();
             if (*rpc).ui == ui.cast() {
                 (*rpc).ui = ptr::null_mut();
@@ -1289,7 +1289,7 @@ unsafe fn attach(
         let ch =
             crate::event::channel::find(id, &crate::event::channel::retired::reovim_channel_host);
         if !ch.is_null() {
-            (*ch.byte_add(crate::event::channel::retired::reovim_channel_host.rpc_offset)
+            (*ch.byte_add(crate::event::channel::RPC_OFFSET)
                 .cast::<rpc_channel::State>())
             .ui = ui.cast();
         }

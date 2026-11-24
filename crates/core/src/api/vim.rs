@@ -797,7 +797,7 @@ unsafe fn client_info(
         rpc_channel::reovim_rpc_channel_rpc_set_client_info(
             id,
             helpers::reovim_api_copy_dict(vim_hf::helpers(), info, ptr::null_mut()),
-            (*vim_hf::channels()).rpc,
+            channel::channel_hf::rpc(),
         );
     }
 }
@@ -808,9 +808,7 @@ unsafe fn channel_detach(h: &Host, id: u64, detach: bool, err: *mut Error) {
             validation(h, err, helpers::bytes(vim_hf::invalid_channel()));
             return;
         }
-        ch.byte_add((*vim_hf::channels()).detach)
-            .cast::<bool>()
-            .write(detach);
+        ch.byte_add(channel::DETACH).cast::<bool>().write(detach);
     }
 }
 unsafe fn channel_info(
@@ -2081,17 +2079,16 @@ unsafe fn term_resize(_h: &Host, _width: u16, _height: u16, _data: *mut c_void) 
 unsafe fn term_resume(_h: &Host, _data: *mut c_void) {}
 unsafe fn term_write(h: &Host, bytes: *const u8, size: usize, ch: *mut c_void) {
     unsafe {
-        let c = &*vim_hf::channels();
-        let callback = read::<i32>(ch, c.internal_cb);
-        if callback == c.no_ref {
+        let callback = read::<i32>(ch, channel::INTERNAL_CB);
+        if callback == channel::NO_REF {
             return;
         }
         let mut items = [
-            integer(read::<u64>(ch, c.id) as i64),
+            integer(read::<u64>(ch, channel::ID) as i64),
             Object {
                 kind: 8,
                 data: ApiData {
-                    integer: channel::retired::terminal_buf(read(ch, c.term)) as i64,
+                    integer: channel::retired::terminal_buf(read(ch, channel::TERM)) as i64,
                 },
             },
             string(String {
@@ -2119,10 +2116,11 @@ unsafe fn term_write(h: &Host, bytes: *const u8, size: usize, ch: *mut c_void) {
 }
 unsafe fn term_close(h: &Host, ch: *mut c_void) {
     unsafe {
-        let c = &*vim_hf::channels();
-        channel::retired::terminal_destroy(ch.byte_add(c.term).cast());
-        executor::reovim_lua_free_ref(read(ch, c.internal_cb), vim_hf::lua());
-        ch.byte_add(c.internal_cb).cast::<i32>().write(c.no_ref);
+        channel::retired::terminal_destroy(ch.byte_add(channel::TERM).cast());
+        executor::reovim_lua_free_ref(read(ch, channel::INTERNAL_CB), vim_hf::lua());
+        ch.byte_add(channel::INTERNAL_CB)
+            .cast::<i32>()
+            .write(channel::NO_REF);
         channel::reovim_channel_channel_decref(ch, vim_hf::channels());
     }
 }
@@ -2634,7 +2632,6 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
             return 0;
         }
         let w = &*vim_hf::windows();
-        let c = &*vim_hf::channels();
         if b == *vim_hf::command_buffer() {
             helpers::set_error(
                 &*vim_hf::helpers(),
@@ -2665,14 +2662,18 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         }
         let callback = if (*opts).present & vim_hf::terminal_bits()[0] != 0 {
             let cb = (*opts).on_input;
-            (*opts).on_input = c.no_ref;
+            (*opts).on_input = channel::NO_REF;
             cb
         } else {
-            c.no_ref
+            channel::NO_REF
         };
         let ch = channel::reovim_channel_channel_alloc(INTERNAL_STREAM_KIND, vim_hf::channels());
-        ch.byte_add(c.internal_cb).cast::<i32>().write(callback);
-        ch.byte_add(c.internal_closed).cast::<bool>().write(false);
+        ch.byte_add(channel::INTERNAL_CB)
+            .cast::<i32>()
+            .write(callback);
+        ch.byte_add(channel::INTERNAL_CLOSED)
+            .cast::<bool>()
+            .write(false);
         let win = *w.current_win;
         let mut options = ptr::read(vim_hf::terminal_callbacks());
         options.data = ch;
@@ -2696,7 +2697,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
             );
         }
         channel::reovim_channel_channel_incref(ch, vim_hf::channels());
-        let terminal_slot = ch.byte_add(c.term).cast::<*mut c_void>();
+        let terminal_slot = ch.byte_add(channel::TERM).cast::<*mut c_void>();
         *terminal_slot = channel::retired::terminal_alloc(b, options);
         crate::terminal::retired::c_terminal_open(terminal_slot, b);
         if !(*terminal_slot).is_null() {
@@ -2706,7 +2707,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         if contents.size > 0 {
             let mut error = ptr::null();
             channel::reovim_channel_channel_send(
-                read(ch, c.id),
+                read(ch, channel::ID),
                 contents.items,
                 contents.size,
                 true,
@@ -2717,7 +2718,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
                 validation(h, err, helpers::bytes(error));
             }
         }
-        read::<u64>(ch, c.id) as i64
+        read::<u64>(ch, channel::ID) as i64
     }
 }
 export!(reovim_api_vim_create_buf,create_buffer,(listed:bool,scratch:bool,err:*mut Error)->i32);

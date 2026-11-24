@@ -78,8 +78,13 @@ unsafe fn start_streams(
         };
         for offset in [crate::event::proc_host::OUT, crate::event::proc_host::ERR] {
             let stream = proc.byte_add(offset);
-            rstream::reovim_event_rstream_rstream_init(stream, h.read);
-            rstream::reovim_event_rstream_rstream_start(stream, cb, buf.cast(), h.read);
+            rstream::reovim_event_rstream_rstream_init(stream, proc_host::proc_hf::read());
+            rstream::reovim_event_rstream_rstream_start(
+                stream,
+                cb,
+                buf.cast(),
+                proc_host::proc_hf::read(),
+            );
         }
         if has_input {
             let data = wstream::reovim_event_wstream_wstream_new_buffer(
@@ -157,12 +162,11 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
         reovim_text_strlcpy(program.as_mut_ptr(), *r.argv, MAXPATHL);
         libuv_proc::reovim_event_libuv_proc_init(
             proc,
-            h.main_loop,
+            proc_host::proc_hf::main_loop(),
             (&raw mut buf).cast(),
             libuv_proc_host::native_host(),
         );
-        let queue = *h
-            .main_loop
+        let queue = *proc_host::proc_hf::main_loop()
             .byte_add(runtime::LOOP_EVENTS)
             .cast::<*mut q::Queue>();
         let events = q::reovim_multiqueue_new_child(queue, runtime::runtime_hf::allocation());
@@ -174,7 +178,11 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
             .write(r.argv);
         let status = child::reovim_event_proc_proc_spawn(proc, has_input, true, true, h);
         let code = if status != 0 {
-            loop_state::reovim_event_loop_loop_poll_events(h.main_loop, 0, runtime);
+            loop_state::reovim_event_loop_loop_poll_events(
+                proc_host::proc_hf::main_loop(),
+                0,
+                runtime,
+            );
             if !r.silent {
                 let m = &reovim_message_core_host;
                 msg::reovim_msg_puts(
@@ -258,7 +266,7 @@ pub(super) unsafe extern "C" fn reovim_do_os_system(
             silent,
             forward,
         };
-        let mut storage = vec![0u128; libuv_proc_host::native_host().object_size.div_ceil(16)];
+        let mut storage = vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)];
         let code = run((&raw mut r).cast(), storage.as_mut_ptr().cast());
         #[cfg(windows)]
         windows::restore(windows);

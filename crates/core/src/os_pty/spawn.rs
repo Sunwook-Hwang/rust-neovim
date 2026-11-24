@@ -100,13 +100,12 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
     unsafe {
         let h = &reovim_unix_pty_spawn;
         let _ph = proc_host::native_host();
-        let uv = libuv_proc_host::native_host();
         // Only touch process-local state in the child of forkpty.
         setsid();
         for signal in h.reset_signals {
             (h.reset_signal)(signal);
         }
-        let cwd = read::<*const u8>(p, uv.proc_cwd);
+        let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
         if !cwd.is_null() {
             let err = uv_chdir(cwd);
             if err != 0 {
@@ -120,9 +119,10 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
             }
         }
         let argv = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
-        let program = read::<*const u8>(p, uv.proc_exepath);
+        let program = read::<*const u8>(p, libuv_proc_host::PROC_EXEPATH);
         let program = if program.is_null() { *argv } else { program };
-        *(h.environment)() = (uv.to_env)(read(p, uv.proc_env));
+        *(h.environment)() =
+            libuv_proc_host::reovim_libuv_to_env(read(p, libuv_proc_host::PROC_ENV));
         execvp(program, argv);
         error!(
             c"init_child",
@@ -266,7 +266,6 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
 unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
-        let ph = proc_host::native_host();
         let uv_loop = read::<*mut c_void>(handle, runtime::HANDLE_LOOP);
         let loop_ = read::<*mut c_void>(uv_loop, runtime::UV_DATA);
         let mut i = 0;
@@ -291,9 +290,9 @@ unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
                 cb(p, stopped, read(p, crate::event::proc_host::DATA));
             } else {
                 if (h.wexited)(status) != 0 {
-                    write(p, ph.status, (h.wexitstatus)(status));
+                    write(p, proc_host::STATUS, (h.wexitstatus)(status));
                 } else if (h.wsignaled)(status) != 0 {
-                    write(p, ph.status, 128 + (h.wtermsig)(status));
+                    write(p, proc_host::STATUS, 128 + (h.wtermsig)(status));
                 }
                 let cb: unsafe extern "C" fn(*mut c_void) =
                     read(p, crate::event::proc_host::INTERNAL_EXIT_CB);

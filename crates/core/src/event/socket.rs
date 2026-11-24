@@ -39,13 +39,17 @@ unsafe fn host_end(address: *mut u8, _h: &Host) -> *mut u8 {
         }
     }
 }
-unsafe fn until(ms: i64, h: &Host, mut done: impl FnMut() -> bool) {
+unsafe fn until(ms: i64, _h: &Host, mut done: impl FnMut() -> bool) {
     unsafe {
         let r = stream_host::stream_hf::runtime();
         let mut remaining = ms;
         let mut before = if ms > 0 { reovim_os_hrtime() } else { 0 };
         while !done() {
-            loop_state::reovim_event_loop_loop_poll_events(h.main_loop, remaining, r);
+            loop_state::reovim_event_loop_loop_poll_events(
+                socket_host::socket_hf::main_loop(),
+                remaining,
+                r,
+            );
             if remaining == 0 {
                 break;
             }
@@ -215,9 +219,9 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection, h: &Host) -> i32 {
         result
     }
 }
-unsafe fn accept(w: *mut c_void, s: *mut c_void, h: &Host) -> i32 {
+unsafe fn accept(w: *mut c_void, s: *mut c_void, _h: &Host) -> i32 {
     unsafe {
-        let sh = &*h.base;
+        let sh = &*socket_host::socket_hf::base();
         let parent = read::<*mut c_void>(w, socket_host::STREAM);
         let client = s.byte_add(stream_host::UV);
         let loop_ = read::<*mut c_void>(w.byte_add(socket_host::UV), runtime::HANDLE_LOOP);
@@ -278,13 +282,16 @@ unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
         }
     }
 }
-unsafe fn connect_callback(req: *mut c_void, status: i32, h: &Host) {
+unsafe fn connect_callback(req: *mut c_void, status: i32, _h: &Host) {
     unsafe {
         let ret = read::<*mut i32>(req, socket_host::REQUEST_DATA);
         *ret = status;
         if status != 0 {
             let handle = read::<*mut c_void>(req, socket_host::REQUEST_HANDLE);
-            stream::may_close(read(handle, runtime::HANDLE_DATA), &*h.base);
+            stream::may_close(
+                read(handle, runtime::HANDLE_DATA),
+                &*socket_host::socket_hf::base(),
+            );
         }
     }
 }
@@ -310,7 +317,7 @@ unsafe fn connect(
     h: &Host,
 ) -> bool {
     unsafe {
-        let sh = &*h.base;
+        let sh = &*socket_host::socket_hf::base();
         let mut status = 1i32;
         let status_ptr = ptr::addr_of_mut!(status);
         write(req, socket_host::REQUEST_DATA, status_ptr);
@@ -402,7 +409,7 @@ unsafe fn alive(
         if !connect(loop_, s, false, addr, 500, &mut error, req, h) {
             return false;
         }
-        let sh = &*h.base;
+        let sh = &*socket_host::socket_hf::base();
         let mut is_closed = false;
         let closed_ptr = ptr::addr_of_mut!(is_closed);
         write(

@@ -84,7 +84,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         let h = super::retired::life_host();
         let uv = runtime::native_host();
         let tui = xcalloc(1, h.size);
-        let loop_ = reovim_rpc_channel_host.main_loop;
+        let loop_ = reovim_rpc_channel_host.main_loop();
         write(tui, h.is_starting, true);
         write(tui, h.loop_, loop_);
         write(tui, h.url, -1i32);
@@ -138,7 +138,11 @@ unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
         (h.start)(tui);
         let input = tui.byte_add(h.input);
         if read::<Tui>(tui, h.input_loop).is_null() {
-            tinput_init(input, reovim_rpc_channel_host.main_loop, tui.byte_add(h.ti));
+            tinput_init(
+                input,
+                reovim_rpc_channel_host.main_loop(),
+                tui.byte_add(h.ti),
+            );
         }
         device::reovim_tui_guess_size(tui);
         tinput_start(input);

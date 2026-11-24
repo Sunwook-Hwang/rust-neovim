@@ -1,6 +1,5 @@
 //! Socket layout and Native platform primitives/scratch owners.
 use super::stream_host;
-use core::ffi::c_void;
 pub(super) const ADDRESS: usize = 0;
 pub(super) const ADDRESS_SIZE: usize = 256;
 pub(super) const UV: usize = 256;
@@ -22,10 +21,18 @@ pub(super) const ACCESS: i32 = -13;
 pub(super) const IN_USE: i32 = -48;
 pub(super) const NO_ENTRY: i32 = -2;
 pub(super) const NO_TRUNCATE: i32 = 1;
-#[repr(C)]
-pub struct Host {
-    pub base: *const stream_host::Host,
-    pub main_loop: *mut c_void,
+pub type Host = u8;
+pub(crate) mod socket_hf {
+    use super::stream_host;
+    use core::ffi::c_void;
+    #[inline(always)]
+    pub(crate) fn base() -> *const stream_host::Host {
+        &raw const crate::event::libuv_proc::retired::reovim_stream_host
+    }
+    #[inline(always)]
+    pub(crate) fn main_loop() -> *mut c_void {
+        (&raw mut crate::startup::globals_retired::main_loop).cast()
+    }
 }
 pub(super) use crate::ffi::libuv::{
     uv_accept, uv_freeaddrinfo, uv_listen, uv_pipe_bind2, uv_pipe_connect, uv_req_size,

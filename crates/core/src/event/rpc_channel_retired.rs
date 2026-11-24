@@ -102,16 +102,18 @@ unsafe extern "C" fn reovim_rpc_paste_error(message: *const u8) {
     }
 }
 
-// SAFETY: the host table is immutable and its pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
-
 #[unsafe(export_name = "reovim_rpc_channel_host")]
-pub static reovim_rpc_channel_host: Host = Host {
-    wstream: &raw const reovim_wstream_host,
-    main_loop: (&raw mut main_loop).cast(),
-};
+pub static reovim_rpc_channel_host: Host = Host(0);
 
 impl Host {
+    #[inline(always)]
+    pub(crate) fn wstream(&self) -> *const wstream::Host {
+        &raw const reovim_wstream_host
+    }
+    #[inline(always)]
+    pub(crate) fn main_loop(&self) -> *mut c_void {
+        (&raw mut main_loop).cast()
+    }
     #[inline(always)]
     pub(crate) fn allocation(&self) -> *const AllocationHost {
         &raw const reovim_allocation_host

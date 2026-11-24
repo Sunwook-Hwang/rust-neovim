@@ -23,7 +23,6 @@ use crate::{
             uv_tcp_getsockname, uv_write as libuv_uv_write,
         },
     },
-    foundations::{garray_retired::reovim_array_host, memory_retired::reovim_allocation_host},
     garray::GArray,
     startup::{
         globals_retired as globals,
@@ -80,24 +79,24 @@ const K_XDG_RUNTIME_DIR: i32 = 4;
 const VV_SEND_SERVER: i32 = 28;
 
 // File-scope statics previously defined in `event/libuv_proc.c`.
-static mut REOVIM_PROC_IS_TEARING_DOWN: bool = false;
-static mut REOVIM_EXIT_NEED_DELAY: i32 = 0;
-static mut REOVIM_SERVER_WATCHERS: GArray = GArray {
+pub(crate) static mut REOVIM_PROC_IS_TEARING_DOWN: bool = false;
+pub(crate) static mut REOVIM_EXIT_NEED_DELAY: i32 = 0;
+pub(crate) static mut REOVIM_SERVER_WATCHERS: GArray = GArray {
     len: 0,
     maxlen: 0,
     itemsize: 0,
     growsize: 0,
     data: ptr::null_mut(),
 };
-static mut REOVIM_SERVER_COUNT: u32 = 0;
+pub(crate) static mut REOVIM_SERVER_COUNT: u32 = 0;
 
 // Static callbacks previously defined in `event/libuv_proc.c`.
 
-unsafe extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
     false
 }
 
-unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
     unsafe { crate::value::typval_retired::entry_tv_dict_to_env(dict.cast()).cast() }
 }
 
@@ -497,23 +496,8 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
     }
 }
 
-// SAFETY: host descriptor tables are immutable and point to process-lifetime statics/functions.
-unsafe impl Sync for libuv_proc_host::Host {}
-unsafe impl Sync for proc_host::Host {}
-unsafe impl Sync for socket_host::Host {}
-unsafe impl Sync for server::Host {}
-
 #[unsafe(export_name = "reovim_libuv_proc_host")]
-pub static reovim_libuv_proc_host: libuv_proc_host::Host = libuv_proc_host::Host {
-    proc: &raw const reovim_proc_host,
-    forward_stdin: (&raw const globals::ui_client_forward_stdin).cast(),
-    object_size: 1720,
-    proc_cwd: 48,
-    proc_exepath: 64,
-    proc_env: 72,
-    to_env: reovim_libuv_to_env,
-    is_cmd: reovim_libuv_is_cmd,
-};
+pub static reovim_libuv_proc_host: libuv_proc_host::Host = 0;
 
 #[unsafe(export_name = "reovim_event_runtime_host")]
 pub static reovim_event_runtime_host: runtime::Host = 0;
@@ -528,36 +512,12 @@ pub static reovim_rstream_host: rstream_host::Host = 0;
 pub static reovim_wstream_host: wstream::Host = 0;
 
 #[unsafe(export_name = "reovim_proc_host")]
-pub static reovim_proc_host: proc_host::Host = proc_host::Host {
-    status: 28,
-    stopped_time: 40,
-    read: &raw const reovim_rstream_host,
-    tearing_down: &raw mut REOVIM_PROC_IS_TEARING_DOWN,
-    exit_delay: &raw mut REOVIM_EXIT_NEED_DELAY,
-    got_int: (&raw mut globals::got_int).cast(),
-    exiting: (&raw mut globals::exiting).cast(),
-    main_loop: (&raw mut globals::main_loop).cast(),
-    ui_channel: (&raw mut globals::ui_client_channel_id).cast(),
-    ui_status: (&raw mut globals::ui_client_exit_status).cast(),
-    windows: cfg!(windows),
-};
+pub static reovim_proc_host: proc_host::Host = 0;
 
 #[unsafe(export_name = "reovim_socket_host")]
-pub static reovim_socket_host: socket_host::Host = socket_host::Host {
-    base: &raw const reovim_stream_host,
-    main_loop: (&raw mut globals::main_loop).cast(),
-};
+pub static reovim_socket_host: socket_host::Host = 0;
 
-pub static reovim_server_host: server::Host = server::Host {
-    allocation: &raw const reovim_allocation_host,
-    array: &raw const reovim_array_host,
-    socket: &raw const reovim_socket_host,
-    watchers: &raw mut REOVIM_SERVER_WATCHERS,
-    count: &raw mut REOVIM_SERVER_COUNT,
-    name: (&raw const globals::NameBuff).cast(),
-    test_log: c"__NVIM_TEST_LOG".as_ptr().cast(),
-    windows: cfg!(windows),
-};
+pub static reovim_server_host: server::Host = 0;
 
 pub unsafe extern "C" fn libuv_proc_spawn(uvproc: *mut c_void) -> i32 {
     unsafe { reovim_event_libuv_proc_libuv_proc_spawn(uvproc, &raw const reovim_libuv_proc_host) }

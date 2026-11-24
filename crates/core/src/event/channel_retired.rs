@@ -24,18 +24,15 @@ use super::{
 use crate::{
     allocation::Arena,
     decoration::{ApiArray as Array, ApiDict},
-    event::{libuv_proc, rpc_channel as rpc},
     ffi::{
         libc_ext::{dup2, fcntl, freopen, stderr},
         libuv::uv_strerror,
     },
-    foundations::{garray_retired::reovim_array_host, memory_retired::reovim_allocation_host},
     startup::globals_retired,
     value::{
         Callback, Dict, Value,
         expression::evaluator::{
             CallbackReader as Reader, parser::encoding::retired::retired_encode_tv2json,
-            retired::hosts::reovim_expression_host,
         },
     },
 };
@@ -61,16 +58,16 @@ pub(crate) unsafe fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> 
 }
 
 const LOGLVL_ERR: i32 = 4;
-const LOOP_EVENTS_OFFSET: usize = 1072;
+pub(super) const LOOP_EVENTS_OFFSET: usize = 1072;
 #[cfg(target_os = "macos")]
 const F_DUPFD_CLOEXEC: i32 = 67;
 #[cfg(target_os = "linux")]
 const F_DUPFD_CLOEXEC: i32 = 1030;
 
 // File-scope statics previously defined in `channel.c`.
-static mut DID_STDIO: bool = false;
+pub(super) static mut DID_STDIO: bool = false;
 /// Next free id for a job or rpc channel (`CHAN_STDERR + 1` == 3).
-static mut NEXT_CHAN_ID: u64 = 3;
+pub(super) static mut NEXT_CHAN_ID: u64 = 3;
 
 // Static callbacks previously defined in `channel.c`.
 
@@ -209,53 +206,8 @@ pub(super) unsafe extern "C" fn api_free_luaref(luaref: i32) {
     }
 }
 
-// SAFETY: the host table is immutable and its pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
-
 #[unsafe(export_name = "reovim_channel_host")]
-pub static reovim_channel_host: Host = Host {
-    allocation: &raw const reovim_allocation_host,
-    array: &raw const reovim_array_host,
-    values: &raw const crate::value::typval_retired::reovim_value_host,
-    expression: (&raw const reovim_expression_host).cast(),
-    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
-    rpc: &raw const rpc::retired::reovim_rpc_channel_host,
-    rstream: &raw const libuv_proc::retired::reovim_rstream_host,
-    wstream: &raw const libuv_proc::retired::reovim_wstream_host,
-    proc: &raw const libuv_proc::retired::reovim_proc_host,
-    libuv: &raw const libuv_proc::retired::reovim_libuv_proc_host,
-    socket: &raw const libuv_proc::retired::reovim_socket_host,
-    server: &raw const libuv_proc::retired::reovim_server_host,
-    channels: (&raw mut globals_retired::channels).cast(),
-    next_id: &raw mut NEXT_CHAN_ID,
-    did_stdio: &raw mut DID_STDIO,
-    print_callback: (&raw mut globals_retired::on_print).cast(),
-    loop_: (&raw mut globals_retired::main_loop).cast(),
-    events: (&raw mut globals_retired::main_loop)
-        .wrapping_byte_add(LOOP_EVENTS_OFFSET)
-        .cast(),
-    exiting: (&raw const globals_retired::exiting).cast(),
-    headless: (&raw const globals_retired::headless_mode).cast(),
-    embedded: (&raw const globals_retired::embedded_mode).cast(),
-    ui_channel: (&raw const globals_retired::ui_client_channel_id).cast(),
-    curbuf: (&raw mut globals_retired::curbuf).cast(),
-    id: 0,
-    internal_cb: 32,
-    internal_closed: 36,
-    detach: 1753,
-    rpc_offset: 1760,
-    term: 1848,
-    errors: [
-        (&raw const globals_retired::e_invchan).cast(),
-        (&raw const globals_retired::e_invstream).cast(),
-        (&raw const globals_retired::e_invstreamrpc).cast(),
-        c"Can't send data to closed stream".as_ptr().cast(),
-        c"Can't send raw data to rpc channel".as_ptr().cast(),
-    ],
-    no_ref: -2,
-    windows: cfg!(windows),
-    debug: false,
-};
+pub static reovim_channel_host: Host = 0;
 
 fn host() -> *const Host {
     &raw const reovim_channel_host
