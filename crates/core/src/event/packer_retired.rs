@@ -11,9 +11,24 @@ use super::packer::{
     reovim_rpc_packer_string_buffer, reovim_rpc_packer_take_string,
 };
 use crate::decoration::{ApiArray as Array, ApiObject as Object, ApiString as String};
-use crate::foundations::memory_retired::reovim_allocation_host;
+use core::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicPtr, Ordering},
+};
 
-unsafe extern "C-unwind" fn api_free_luaref(reference: i32) {
+/// Test-only `api_free_luaref` callback override used by the standalone C/Rust MessagePack
+/// packer comparison tests (`tests/rpc_*`, `tests/event_packer_compare.py`).
+#[unsafe(no_mangle)]
+pub static REOVIM_RPC_PACKER_FREE_LUAREF_HOOK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+pub(super) unsafe fn api_free_luaref(reference: i32) {
+    let hook = REOVIM_RPC_PACKER_FREE_LUAREF_HOOK.load(Ordering::Acquire);
+    if !hook.is_null() {
+        let cb: unsafe extern "C" fn(i32) = unsafe { core::mem::transmute(hook) };
+        unsafe { cb(reference) };
+        return;
+    }
     unsafe {
         crate::lua::converter::executor::reovim_lua_free_ref(
             reference,
@@ -27,21 +42,10 @@ pub(super) const LUA_NOREF: i32 = -2;
 /// `EXT_OBJECT_TYPE_SHIFT` = `kObjectTypeBuffer`.
 pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 
-// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-unsafe impl Sync for Host {}
-
-/// `reovim_packer_host` of the retired `packer.c`.
+/// `reovim_packer_host` of the retired `packer.c` (retired zero-state token).
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_packer_host: Host = Host {
-    allocation: &raw const reovim_allocation_host,
-    // SAFETY: `api_free_luaref` is the C/Rust symbol the original table named.
-    free_luaref: unsafe {
-        core::mem::transmute::<unsafe extern "C-unwind" fn(i32), unsafe extern "C" fn(i32)>(
-            api_free_luaref,
-        )
-    },
-};
+pub static reovim_packer_host: Host = 0;
 
 fn host() -> *const Host {
     &raw const reovim_packer_host

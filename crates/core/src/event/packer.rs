@@ -1,6 +1,6 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
+    allocation::{host as allocation_host, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     decoration::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
 };
 use core::{ffi::c_void, mem, ptr};
@@ -13,14 +13,7 @@ pub struct Buffer {
     pub integer: i64,
     pub flush: unsafe extern "C" fn(*mut Buffer),
 }
-#[repr(C)]
-pub struct Host {
-    pub allocation: *const AllocationHost,
-    pub free_luaref: unsafe extern "C" fn(i32),
-}
-unsafe fn native_host() -> &'static Host {
-    &super::packer_retired::reovim_packer_host
-}
+pub type Host = u8;
 #[inline]
 unsafe fn byte(out: *mut *mut u8, value: u8) {
     unsafe {
@@ -237,13 +230,14 @@ struct Stack {
     capacity: usize,
 }
 impl Stack {
-    unsafe fn push(&mut self, frame: Frame, h: &Host) {
+    unsafe fn push(&mut self, frame: Frame, _h: &Host) {
         unsafe {
             if self.len == self.capacity {
                 let capacity = self.capacity * 2;
                 if self.heap.is_null() {
                     self.heap =
-                        reovim_xmalloc(capacity * mem::size_of::<Frame>(), h.allocation).cast();
+                        reovim_xmalloc(capacity * mem::size_of::<Frame>(), allocation_host())
+                            .cast();
                     ptr::copy_nonoverlapping(
                         self.inline.as_ptr().cast::<Frame>(),
                         self.heap,
@@ -253,7 +247,7 @@ impl Stack {
                     self.heap = reovim_xrealloc(
                         self.heap.cast(),
                         capacity * mem::size_of::<Frame>(),
-                        h.allocation,
+                        allocation_host(),
                     )
                     .cast();
                 }
@@ -301,7 +295,7 @@ unsafe fn inner(
             let out = ptr::addr_of_mut!((*buffer).cursor);
             match (*current).kind {
                 7 => {
-                    (h.free_luaref)((*current).data.lua_ref);
+                    super::packer_retired::api_free_luaref((*current).data.lua_ref);
                     (*current).data.lua_ref = super::packer_retired::LUA_NOREF;
                     byte(out, 0xc0);
                 }
@@ -361,7 +355,7 @@ unsafe fn inner(
             }
         }
         if !stack.heap.is_null() {
-            reovim_xfree(stack.heap.cast(), h.allocation);
+            reovim_xfree(stack.heap.cast(), allocation_host());
         }
     }
 }
@@ -672,9 +666,9 @@ unsafe fn array(value: Array, buffer: *mut Buffer, h: &Host) {
         }
     }
 }
-unsafe fn string_buffer(h: &Host) -> Buffer {
+unsafe fn string_buffer(_h: &Host) -> Buffer {
     unsafe {
-        let start = reovim_xmalloc(64, h.allocation).cast();
+        let start = reovim_xmalloc(64, allocation_host()).cast();
         Buffer {
             start,
             cursor: start,
@@ -685,12 +679,12 @@ unsafe fn string_buffer(h: &Host) -> Buffer {
         }
     }
 }
-unsafe fn flush(buffer: *mut Buffer, h: &Host) {
+unsafe fn flush(buffer: *mut Buffer, _h: &Host) {
     unsafe {
         let capacity = (*buffer).end.offset_from((*buffer).start) as usize;
         let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
         let start =
-            reovim_xrealloc((*buffer).start.cast(), capacity * 2, h.allocation).cast::<u8>();
+            reovim_xrealloc((*buffer).start.cast(), capacity * 2, allocation_host()).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity * 2);
@@ -712,8 +706,8 @@ pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bo
         while capacity < required {
             capacity *= 2;
         }
-        let start = reovim_xrealloc((*buffer).start.cast(), capacity, native_host().allocation)
-            .cast::<u8>();
+        let start =
+            reovim_xrealloc((*buffer).start.cast(), capacity, allocation_host()).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity);
@@ -730,7 +724,7 @@ unsafe fn take(buffer: *mut Buffer, _h: &Host) -> String {
 }
 unsafe extern "C" fn flush_native(buffer: *mut Buffer) {
     unsafe {
-        flush(buffer, native_host());
+        flush(buffer, &super::packer_retired::reovim_packer_host);
     }
 }
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
@@ -831,9 +825,5 @@ crate::foundations::layout!(
         data,
         integer,
         flush
-    },
-    Host {
-        allocation,
-        free_luaref
     }
 );
