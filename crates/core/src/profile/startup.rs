@@ -8,11 +8,8 @@ use crate::profile_retired::{
 
 #[repr(transparent)]
 pub struct StartupHost(u8);
-use crate::ffi::libc_ext::{fclose, fopen, fprintf};
+use crate::ffi::libc_ext::{fclose, fopen, fprintf, setvbuf};
 use crate::ffi::libuv::uv_err_name;
-unsafe extern "C" {
-    fn setvbuf(file: *mut c_void, buffer: *mut u8, mode: i32, size: usize) -> i32;
-}
 /// # Safety
 /// Relative/start outputs and Native global previous timer are live and writable.
 pub unsafe extern "C" fn reovim_startup_push(

@@ -5,25 +5,11 @@ use crate::event::{loop_state, multiqueue::Event, rstream as rs, rstream_host, r
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-type Hook = unsafe extern "C" fn(*const u8, *const u8, Input) -> *const u8;
-unsafe extern "C" {
-    fn termkey_new_abstract(ti: Input, flags: i32) -> Input;
-    fn termkey_hook_terminfo_getstr(tk: Input, hook: Option<Hook>, data: Input);
-    fn termkey_start(tk: Input) -> i32;
-    fn termkey_get_canonflags(tk: Input) -> i32;
-    fn termkey_set_canonflags(tk: Input, flags: i32);
-    fn termkey_destroy(tk: Input);
-    fn termkey_getkey(tk: Input, key: *mut Key) -> i32;
-    fn termkey_getkey_force(tk: Input, key: *mut Key) -> i32;
-    fn termkey_interpret_mouse(
-        tk: Input,
-        key: *const Key,
-        event: *mut i32,
-        button: *mut i32,
-        row: *mut i32,
-        col: *mut i32,
-    ) -> i32;
-}
+use crate::ffi::termkey::{
+    termkey_destroy, termkey_get_canonflags, termkey_getkey, termkey_getkey_force,
+    termkey_hook_terminfo_getstr, termkey_interpret_mouse, termkey_new_abstract,
+    termkey_set_canonflags, termkey_start,
+};
 
 /// # Safety
 /// `input`, `loop_`, and `ti` point to valid Neovim TUI structures per `tinput_init`.

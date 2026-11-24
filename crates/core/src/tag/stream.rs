@@ -56,18 +56,11 @@ pub struct State {
 pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
 const LINE_SIZE: i32 = 512;
-use crate::ffi::libc_ext::strncmp;
-unsafe extern "C" {
-    #[cfg(unix)]
-    fn fseeko(stream: *mut c_void, offset: i64, origin: i32) -> i32;
-    #[cfg(unix)]
-    fn ftello(stream: *mut c_void) -> i64;
-    #[cfg(windows)]
-    fn _fseeki64(stream: *mut c_void, offset: i64, origin: i32) -> i32;
-    #[cfg(windows)]
-    fn _ftelli64(stream: *mut c_void) -> i64;
-    fn fseek(stream: *mut c_void, offset: core::ffi::c_long, origin: i32) -> i32;
-}
+#[cfg(windows)]
+use crate::ffi::libc_ext::{_fseeki64, _ftelli64};
+use crate::ffi::libc_ext::{fseek, strncmp};
+#[cfg(unix)]
+use crate::ffi::libc_ext::{fseeko, ftello};
 #[inline]
 pub(super) unsafe fn seek_file(fp: *mut c_void, offset: i64, origin: i32) -> i32 {
     #[cfg(unix)]

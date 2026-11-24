@@ -1792,9 +1792,7 @@ static mut API_METADATA: Object = Object {
     data: ApiData { integer: 0 },
 };
 static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
-unsafe extern "C" {
-    fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
-}
+use crate::ffi::libc_ext::vsnprintf;
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_api_helpers_host: Host = Host(0);

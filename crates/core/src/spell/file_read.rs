@@ -11,20 +11,13 @@ use super::{
 };
 use crate::ffi::libc_ext::fclose;
 use crate::ffi::libc_ext::strstr;
+use crate::ffi::libc_ext::{feof, ferror, fread, getc, strerror, ungetc};
 use crate::{
     allocation,
     garray::{self, GArray},
     hashtab, regex, text, text_unicode, unicode,
 };
 use core::{ffi::c_void, mem, ptr};
-unsafe extern "C" {
-    fn getc(fd: *mut c_void) -> i32;
-    fn ungetc(c: i32, fd: *mut c_void) -> i32;
-    fn fread(p: *mut c_void, size: usize, n: usize, fd: *mut c_void) -> usize;
-    fn feof(fd: *mut c_void) -> i32;
-    fn ferror(fd: *mut c_void) -> i32;
-    fn strerror(code: i32) -> *mut u8;
-}
 const TRUNC: i32 = -1;
 const FORM: i32 = -2;
 const OTHER: i32 = -3;

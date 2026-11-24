@@ -61,6 +61,7 @@ unsafe extern "C" {
     pub(crate) static stderr: *mut c_void;
     pub(crate) fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
     pub(crate) fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
+    #[cfg_attr(windows, link_name = "_stricmp")]
     pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn strchr(s: *const u8, c: i32) -> *mut u8;
     pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
@@ -71,6 +72,7 @@ unsafe extern "C" {
         format: *const u8,
         tm: *const c_void,
     ) -> usize;
+    #[cfg_attr(windows, link_name = "_strnicmp")]
     pub(crate) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub(crate) fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     pub(crate) fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
@@ -303,4 +305,17 @@ unsafe extern "C" {
     pub(crate) fn _time64(t: *mut i64) -> i64;
     #[cfg(windows)]
     pub(crate) fn _localtime64(clock: *const i64) -> *mut c_void;
+    pub(crate) fn vsnprintf(
+        out: *mut u8,
+        size: usize,
+        format: *const u8,
+        args: core::ffi::VaList<'_>,
+    ) -> i32;
+    pub(crate) fn setvbuf(file: *mut c_void, buffer: *mut u8, mode: i32, size: usize) -> i32;
+    pub(crate) fn isdigit(c: i32) -> i32;
+    pub(crate) fn ungetc(c: i32, fd: *mut c_void) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn ftello(stream: *mut c_void) -> i64;
+    #[cfg(windows)]
+    pub(crate) fn _ftelli64(stream: *mut c_void) -> i64;
 }

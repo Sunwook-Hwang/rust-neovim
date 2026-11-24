@@ -1,6 +1,6 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
 pub(crate) mod controller;
-mod replies;
+pub(crate) mod replies;
 pub(crate) use controller::{tinput_destroy, tinput_start, tinput_stop};
 
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
@@ -38,12 +38,10 @@ struct Layout {
     ttm_opt: *const i64,
 }
 
-unsafe extern "C" {
-    fn termkey_get_buffer_size(tk: *mut c_void) -> usize;
-    fn termkey_get_buffer_remaining(tk: *mut c_void) -> usize;
-    fn termkey_set_buffer_size(tk: *mut c_void, size: usize) -> i32;
-    fn termkey_push_bytes(tk: *mut c_void, data: *const u8, size: usize) -> usize;
-}
+use crate::ffi::termkey::{
+    termkey_get_buffer_remaining, termkey_get_buffer_size, termkey_push_bytes,
+    termkey_set_buffer_size,
+};
 
 #[inline]
 unsafe fn tinput_layout() -> &'static Layout {

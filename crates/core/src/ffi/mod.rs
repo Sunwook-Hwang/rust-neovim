@@ -10,6 +10,7 @@ pub(crate) mod libuv;
 pub(crate) mod luajit;
 pub(crate) mod luv;
 pub(crate) mod mpack;
+pub(crate) mod termkey;
 pub(crate) mod treesitter;
 pub(crate) mod unibilium;
 pub(crate) mod utf8proc;

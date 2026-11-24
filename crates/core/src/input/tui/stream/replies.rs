@@ -10,38 +10,16 @@ use std::io::Write;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Param {
+pub(crate) struct Param {
     text: *const u8,
     len: usize,
 }
 type Callback = unsafe extern "C" fn(Input);
-
-unsafe extern "C" {
-    fn termkey_interpret_string(tk: Input, key: *const Key, value: *mut *const u8) -> i32;
-    fn termkey_interpret_modereport(
-        tk: Input,
-        key: *const Key,
-        initial: *mut i32,
-        mode: *mut i32,
-        value: *mut i32,
-    ) -> i32;
-    fn termkey_interpret_csi(
-        tk: Input,
-        key: *const Key,
-        params: *mut Param,
-        count: *mut usize,
-        cmd: *mut u32,
-    ) -> i32;
-    fn termkey_interpret_csi_param(
-        param: Param,
-        out: *mut i32,
-        subparams: *mut i32,
-        subcount: *mut usize,
-    ) -> i32;
-    fn uv_timer_get_due_in(timer: Input) -> u64;
-    fn uv_timer_start(timer: Input, callback: Callback, timeout: u64, repeat: u64) -> i32;
-    fn uv_handle_get_data(handle: Input) -> Input;
-}
+use crate::ffi::libuv::{uv_handle_get_data, uv_timer_get_due_in, uv_timer_start};
+use crate::ffi::termkey::{
+    termkey_interpret_csi, termkey_interpret_csi_param, termkey_interpret_modereport,
+    termkey_interpret_string,
+};
 
 unsafe fn response(data: &[u8]) {
     unsafe {

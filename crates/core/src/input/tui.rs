@@ -8,22 +8,14 @@ use core::{
 use std::io::Write;
 
 #[repr(C)]
-struct Key {
+pub(crate) struct Key {
     kind: i32,
     code: i32,
     modifiers: i32,
     event: i32,
     utf8: [u8; 7],
 }
-unsafe extern "C" {
-    fn termkey_strfkey(
-        tk: *mut c_void,
-        buf: *mut u8,
-        size: usize,
-        key: *mut Key,
-        format: i32,
-    ) -> usize;
-}
+use crate::ffi::termkey::termkey_strfkey;
 
 // Ascending Kitty keyboard protocol PUA codepoints (see tui/input_defs.h).
 const KITTY_KEYS: &[(i32, &[u8])] = &[

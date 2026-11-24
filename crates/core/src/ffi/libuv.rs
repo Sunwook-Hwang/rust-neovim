@@ -305,4 +305,6 @@ unsafe extern "C" {
     pub(crate) fn uv_now(loop_state: *const c_void) -> u64;
     pub(crate) fn uv_clock_gettime(id: i32, time: *mut c_void) -> i32;
     pub(crate) fn uv_get_total_memory() -> u64;
+    pub(crate) fn uv_timer_get_due_in(timer: *mut c_void) -> u64;
+    pub(crate) fn uv_handle_get_data(handle: *mut c_void) -> *mut c_void;
 }
