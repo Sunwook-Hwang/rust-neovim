@@ -130,35 +130,30 @@ pub unsafe extern "C" fn entry_skipdigits(p: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skipbin")]
 pub unsafe extern "C" fn entry_skipbin(p: *const u8) -> *mut u8 {
     // SAFETY: this direct C symbol borrows the original input region.
     unsafe { reovim_text_skipbin(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skiphex")]
 pub unsafe extern "C" fn entry_skiphex(p: *const u8) -> *mut u8 {
     // SAFETY: this direct C symbol borrows the original input region.
     unsafe { reovim_text_skiphex(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skiptodigit")]
 pub unsafe extern "C" fn entry_skiptodigit(p: *const u8) -> *mut u8 {
     // SAFETY: this direct C symbol borrows the original input region.
     unsafe { reovim_text_skiptodigit(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skiptobin")]
 pub unsafe extern "C" fn entry_skiptobin(p: *const u8) -> *mut u8 {
     // SAFETY: this direct C symbol borrows the original input region.
     unsafe { reovim_text_skiptobin(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skiptohex")]
 pub unsafe extern "C" fn entry_skiptohex(p: *const u8) -> *mut u8 {
     // SAFETY: this direct C symbol borrows the original input region.
     unsafe { reovim_text_skiptohex(p) }
@@ -173,7 +168,6 @@ pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -202,7 +196,6 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_blank(p: *const u8) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe { matches!(*scan::<0, false, false>(p, usize::MAX), 0 | b'\r' | b'\n') }
@@ -217,14 +210,12 @@ fn hex(c: i32) -> i32 {
         c.wrapping_sub(48)
     }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_text_hex(c: i32) -> i32 {
     hex(c)
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -239,14 +230,12 @@ pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
 fn nibble(n: u32) -> u8 {
     b"0123456789abcdef"[(n & 15) as usize]
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_text_nibble(n: u32) -> u32 {
     u32::from(nibble(n))
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -263,7 +252,6 @@ pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
     unsafe { halve_with(p, |text| remove(text)) }
 }
@@ -290,7 +278,6 @@ pub(crate) unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) ->
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_halve_save(
     p: *const u8,
     remove: RemoveSlash,
@@ -327,7 +314,6 @@ pub unsafe extern "C" fn reovim_text_halve_save(
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_chartab(
     c: i32,
     table: *const u8,
@@ -346,7 +332,6 @@ pub unsafe extern "C" fn reovim_text_chartab(
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_fname(c: i32, table: *const u8) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -357,7 +342,6 @@ pub unsafe extern "C" fn reovim_text_fname(c: i32, table: *const u8) -> bool {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -496,7 +480,6 @@ pub unsafe fn reovim_text_trim_end(p: *mut u8) {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_number_class(d: f64, kinds: *const i32) -> i32 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -880,7 +863,6 @@ unsafe fn parse_number<const BASE: u64>(
 /// # Safety
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_str2nr(
     p: *const u8,
     prep: *mut i32,
@@ -1029,7 +1011,6 @@ pub unsafe extern "C" fn entry_xfpclassify(d: f64) -> i32 {
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xisinf")]
 pub unsafe extern "C" fn entry_xisinf(d: f64) -> i32 {
     // SAFETY: the host supplies the original C inputs.
     reovim_number_inf(d)
@@ -1037,7 +1018,6 @@ pub unsafe extern "C" fn entry_xisinf(d: f64) -> i32 {
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xisnan")]
 pub unsafe extern "C" fn entry_xisnan(d: f64) -> i32 {
     // SAFETY: the host supplies the original C inputs.
     reovim_number_nan(d)
@@ -1053,7 +1033,6 @@ pub unsafe extern "C" fn entry_xctz(x: u64) -> i32 {
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xpopcount")]
 pub unsafe extern "C" fn entry_xpopcount(x: u64) -> u32 {
     // SAFETY: the host supplies the original C inputs.
     reovim_number_popcount(x)
@@ -1061,7 +1040,6 @@ pub unsafe extern "C" fn entry_xpopcount(x: u64) -> u32 {
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "vim_append_digit_int")]
 pub unsafe extern "C" fn entry_vim_append_digit_int(value: *mut i32, digit: i32) -> i32 {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_number_append(value, digit) }
@@ -1069,7 +1047,6 @@ pub unsafe extern "C" fn entry_vim_append_digit_int(value: *mut i32, digit: i32)
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "trim_to_int")]
 pub unsafe extern "C" fn entry_trim_to_int(x: i64) -> i32 {
     // SAFETY: the host supplies the original C inputs.
     reovim_number_trim(x)
@@ -1085,7 +1062,6 @@ pub unsafe extern "C" fn entry_xstrchrnul(p: *const u8, c: std::ffi::c_char) -> 
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xmemscan")]
 pub unsafe extern "C" fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: usize) -> *mut u8 {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_text_memscan(p, c, n) }
@@ -1114,7 +1090,6 @@ pub unsafe extern "C" fn entry_strchrsub(p: *mut u8, c: std::ffi::c_char, x: std
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "memcnt")]
 pub unsafe extern "C" fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usize) -> usize {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_text_memcount(p, c, n) }
@@ -1122,7 +1097,6 @@ pub unsafe extern "C" fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usiz
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "strcnt")]
 pub unsafe extern "C" fn entry_strcnt(p: *const u8, c: std::ffi::c_char) -> usize {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_text_strcount(p, c) }
