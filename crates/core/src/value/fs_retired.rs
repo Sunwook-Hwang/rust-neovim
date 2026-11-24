@@ -3,77 +3,82 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
+pub(super) use crate::command::ex_docmd_retired::{changedir_func, vim_mkdir_emsg};
+pub(super) use crate::completion::retired::ExpandInit;
+use crate::ffi::libuv::uv_strerror;
+pub(super) use crate::fileio::retired::{
+    c_delete_recursive as delete_recursive, c_file_pat_to_reg_pat as file_pat_to_reg_pat,
+    c_vim_copyfile as vim_copyfile, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
+};
+pub(super) use crate::filesystem::operations::{
+    os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_rmdir as os_rmdir,
+};
+#[cfg(windows)]
+pub(super) use crate::filesystem::windows_links::{
+    reovim_os_is_reparse_point_include as os_is_reparse_point_include,
+    reovim_os_resolve_shortcut as os_resolve_shortcut,
+};
+use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+pub(super) use crate::paths::file_search::{find_file_in_path_option, vim_findfile_cleanup};
+pub(super) use crate::paths::retired::entry_simplify_filename as simplify_filename;
+use crate::runtime::retired::c_script_is_lua as script_is_lua;
+pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
+pub(super) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
+pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+pub(super) use crate::value::typval_retired::{reovim_value_control_host, reovim_value_host};
+pub(super) use crate::value::window::reovim_window_host;
+
+#[inline]
+pub(super) unsafe fn file_open(fp: *mut c_void, name: *const u8, flags: i32, mode: i32) -> i32 {
+    unsafe { crate::filesystem::buffered::entry_file_open(fp.cast(), name, flags, mode) }
+}
+#[inline]
+pub(super) unsafe fn file_write(fp: *mut c_void, buf: *const u8, size: usize) -> isize {
+    unsafe { crate::filesystem::buffered::entry_file_write(fp.cast(), buf, size) }
+}
+#[inline]
+pub(super) unsafe fn file_flush(fp: *mut c_void) -> i32 {
+    unsafe { crate::filesystem::buffered::entry_file_flush(fp.cast()) }
+}
+#[inline]
+pub(super) unsafe fn file_close(fp: *mut c_void, fsync: bool) -> i32 {
+    unsafe { crate::filesystem::buffered::entry_file_close(fp.cast(), fsync) }
+}
+#[inline]
+pub(super) unsafe fn readdir_core(
+    gap: *mut GArray,
+    path: *const u8,
+    context: *mut c_void,
+    checkitem: unsafe extern "C" fn(*mut c_void, *const u8) -> i64,
+) -> i32 {
+    struct CheckCtx {
+        context: *mut c_void,
+        checkitem: unsafe extern "C" fn(*mut c_void, *const u8) -> i64,
+    }
+    unsafe extern "C-unwind" fn adapter(ctx: *mut c_void, name: *const u8) -> i32 {
+        unsafe {
+            let ctx = &*ctx.cast::<CheckCtx>();
+            (ctx.checkitem)(ctx.context, name) as i32
+        }
+    }
+    let mut ctx = CheckCtx { context, checkitem };
+    unsafe {
+        crate::fileio::retired::c_readdir_core(gap, path, (&raw mut ctx).cast(), Some(adapter))
+    }
+}
+#[inline]
+pub(super) unsafe fn expand_env_save(src: *mut u8) -> *mut u8 {
+    unsafe { crate::environment::expand::expand_env_save(src.cast_const()) }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_window_host: crate::value::window::WindowHost;
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_value_control_host: control::ControlHost;
-    pub(super) static reovim_expression_host: expression::ExpressionHost;
-    pub(super) static reovim_evaluator_host: expression::evaluator::EvaluatorHost;
-    pub(super) static reovim_user_function_host: expression::evaluator::userfunc::UserFunctionHost;
-    pub(super) static reovim_option_host: crate::options::OptionHost;
-    pub(super) static globaldir: *const u8;
-    pub(super) static curbuf: *mut u8;
-    pub(super) static current_sctx: i32;
-    pub(super) static e_invargNval: u8;
-
-    pub(super) fn changedir_func(new_dir: *mut u8, scope: i32) -> bool;
-    pub(super) fn os_rmdir(path: *const u8) -> i32;
-    pub(super) fn delete_recursive(name: *const u8) -> i32;
     pub(super) fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
     pub(super) fn fileno(stream: *mut c_void) -> i32;
     #[cfg(unix)]
     pub(super) fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     #[cfg(windows)]
     pub(super) fn _fseeki64(stream: *mut c_void, offset: i64, whence: i32) -> i32;
-    pub(super) fn vim_copyfile(from: *const u8, to: *const u8) -> i32;
-    pub(super) fn vim_rename(from: *const u8, to: *const u8) -> i32;
-    pub(super) fn find_file_in_path_option(
-        ptr: *mut u8,
-        len: usize,
-        options: i32,
-        first: i32,
-        path_option: *mut u8,
-        find_what: i32,
-        rel_fname: *mut u8,
-        suffixes: *mut u8,
-        search_ctx: *mut *mut u8,
-        dir: *mut *mut u8,
-    ) -> *mut u8;
-    pub(super) fn vim_findfile_cleanup(ctx: *mut c_void);
-    pub(super) fn script_is_lua(sid: i32) -> bool;
-    pub(super) fn file_open(fp: *mut c_void, name: *const u8, flags: i32, mode: i32) -> i32;
-    pub(super) fn file_write(fp: *mut c_void, buf: *const u8, size: usize) -> isize;
-    pub(super) fn file_flush(fp: *mut c_void) -> i32;
-    pub(super) fn file_close(fp: *mut c_void, fsync: bool) -> i32;
-    pub(super) fn uv_strerror(err: i32) -> *const u8;
-    pub(super) fn os_mkdir_recurse(
-        dir: *const u8,
-        mode: i32,
-        failed_dir: *mut *mut u8,
-        err: *mut *mut u8,
-    ) -> i32;
-    pub(super) fn vim_mkdir_emsg(name: *const u8, prot: i32) -> i32;
-    pub(super) fn readdir_core(
-        gap: *mut GArray,
-        path: *const u8,
-        context: *mut c_void,
-        checkitem: unsafe extern "C" fn(*mut c_void, *const u8) -> i64,
-    ) -> i32;
-    pub(super) fn ExpandInit(xp: *mut c_void);
-    pub(super) fn file_pat_to_reg_pat(
-        pat: *const u8,
-        pat_end: *const u8,
-        allow_dirs: *mut u8,
-        no_bslash: i32,
-    ) -> *mut u8;
-    pub(super) fn expand_env_save(src: *mut u8) -> *mut u8;
-    pub(super) fn simplify_filename(filename: *mut u8) -> usize;
-    pub(super) fn vim_tempname() -> *mut u8;
-    #[cfg(windows)]
-    pub(super) fn os_resolve_shortcut(fname: *const u8) -> *mut u8;
-    #[cfg(windows)]
-    pub(super) fn os_is_reparse_point_include(fname: *const u8) -> bool;
 }
 
 const BUF_B_P_PATH: usize = 10840;
@@ -88,10 +93,8 @@ const K_OPT_WILDIGNORECASE: i32 = 350;
 unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
     unsafe {
         let opt = crate::options::retired::get_option(opt_idx);
-        *(opt
-            .cast::<u8>()
-            .add(reovim_option_host.option_var)
-            .cast::<*mut c_void>())
+        let host = &*(&raw const reovim_option_host).cast::<crate::options::OptionHost>();
+        *(opt.cast::<u8>().add(host.option_var).cast::<*mut c_void>())
     }
 }
 
@@ -143,7 +146,9 @@ pub(super) unsafe extern "C" fn fs_stream_seek(
 pub(super) unsafe extern "C" fn fs_scope_error(scope: *const u8) {
     unsafe {
         crate::message::semsg_fmt(
-            crate::os_shell::reovim_text_gettext(&raw const e_invargNval),
+            crate::os_shell::reovim_text_gettext(
+                (&raw const crate::startup::globals_retired::e_invargNval).cast(),
+            ),
             &[
                 crate::message::FormatArg::Str(c"scope".as_ptr().cast::<u8>()),
                 crate::message::FormatArg::Str(scope),
@@ -171,11 +176,12 @@ pub(super) unsafe extern "C" fn fs_io_error(format: *const u8, error: i32, name:
 }
 
 pub(super) unsafe extern "C" fn fs_global_directory() -> *const u8 {
-    unsafe { globaldir }
+    unsafe { *(&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>() }
 }
 
 pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
     unsafe {
+        let curbuf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
         let bp = *(curbuf.add(BUF_B_P_PATH).cast::<*const u8>());
         if !bp.is_null() && *bp != 0 {
             bp
@@ -186,11 +192,16 @@ pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
 }
 
 pub(super) unsafe extern "C" fn fs_buffer_name() -> *const u8 {
-    unsafe { *(curbuf.add(BUF_B_FFNAME).cast::<*const u8>()) }
+    unsafe {
+        let curbuf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
+        *(curbuf.add(BUF_B_FFNAME).cast::<*const u8>())
+    }
 }
 
 pub(super) unsafe extern "C" fn fs_lua_script() -> bool {
-    unsafe { script_is_lua(current_sctx) }
+    unsafe {
+        script_is_lua(*(&raw const crate::startup::globals_retired::current_sctx).cast::<i32>())
+    }
 }
 
 pub(super) unsafe extern "C" fn fs_expand_init(context: *mut c_void) {

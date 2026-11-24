@@ -114,13 +114,13 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     }
 });
 filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
-    if expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host), args, 0) == 0 {
+    if expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host).cast(), args, 0) == 0 {
         return;
     }
     (*result).data.number = i64::from(h.can_exe(string(h, args), ptr::null_mut(), true));
 });
 filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
-    if expression::reovim_tv_check_for_nonempty_string_arg((&raw const retired::reovim_expression_host), args, 0) == 0 {
+    if expression::reovim_tv_check_for_nonempty_string_arg((&raw const retired::reovim_expression_host).cast(), args, 0) == 0 {
         return;
     }
     let mut path = ptr::null_mut();
@@ -134,8 +134,8 @@ filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = 0;
     if h.secure()
-        || expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host), args, 0) == 0
-        || expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host), args, 1) == 0
+        || expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host).cast(), args, 0) == 0
+        || expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host).cast(), args, 1) == 0
     {
         return;
     }
@@ -518,7 +518,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
             (*list).first
         };
         while !item.is_null() {
-            if !expression::reovim_tv_check_str_or_nr((&raw const retired::reovim_expression_host), ptr::addr_of!((*item).value)) {
+            if !expression::reovim_tv_check_str_or_nr((&raw const retired::reovim_expression_host).cast(), ptr::addr_of!((*item).value)) {
                 return;
             }
             item = (*item).next;
@@ -1752,7 +1752,7 @@ impl Fs {
     }
     #[inline]
     unsafe fn fsync_option(&self) -> bool {
-        unsafe { control::p_fs != 0 }
+        unsafe { *(&raw const crate::startup::globals_retired::p_fs).cast::<i32>() != 0 }
     }
     #[inline]
     unsafe fn full_name(&self, name: *const u8, force: bool) -> *mut u8 {
@@ -1800,14 +1800,17 @@ impl Fs {
                 orig,
                 options,
                 mode,
-                &raw const control::reovim_option_host,
+                (&raw const control::reovim_option_host).cast(),
             )
         }
     }
     #[inline]
     unsafe fn expand_cleanup(&self, xp: *mut c_void) {
         unsafe {
-            crate::completion::reovim_ExpandCleanup(xp, &raw const control::reovim_option_host)
+            crate::completion::reovim_ExpandCleanup(
+                xp,
+                (&raw const control::reovim_option_host).cast(),
+            )
         }
     }
     #[inline]
@@ -1826,7 +1829,7 @@ impl Fs {
                 array,
                 options,
                 dirs,
-                &raw const control::reovim_option_host,
+                (&raw const control::reovim_option_host).cast(),
             )
         }
     }

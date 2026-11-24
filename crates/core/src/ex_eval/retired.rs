@@ -57,25 +57,41 @@ unsafe fn vim_regfree(prog: *mut c_void) {
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
 
+use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+use crate::value::expression::evaluator::retired::free_for_info;
+use crate::value::expression::evaluator::retired::hosts::reovim_iteration_host;
+use crate::value::expression::evaluator::userfunc::retired::{
+    entry_do_return as do_return, entry_get_return_cmd as get_return_cmd,
+};
+use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
+
+#[inline]
+unsafe fn stacktrace_create() -> *mut c_void {
+    unsafe { crate::runtime::retired::c_stacktrace_create().cast() }
+}
+#[inline]
+unsafe fn do_finish(eap: *mut c_void, reanimate: bool) {
+    unsafe { crate::runtime::retired::c_do_finish(eap.cast(), reanimate) }
+}
+#[inline]
+unsafe fn tv_list_unref(l: *mut c_void) {
+    unsafe { crate::value::typval_retired::entry_tv_list_unref(l.cast()) }
+}
+#[inline]
+unsafe fn set_vim_var_list(idx: i32, val: *mut c_void) {
+    unsafe {
+        crate::value::expression::evaluator::vars::retired::entry_set_vim_var_list(idx, val.cast())
+    }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_iteration_host: IterationHost;
     static p_vfile: *const u8;
-    static exestack: GArray;
-    fn free_for_info(fi: *mut c_void);
-    fn estack_sfile(which: i32) -> *mut u8;
-    fn stacktrace_create() -> *mut c_void;
-    fn tv_list_unref(l: *mut c_void);
-    fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
-    fn set_vim_var_list(idx: i32, val: *mut c_void);
     fn msg_puts(s: *const u8);
     fn verbose_enter();
     fn verbose_leave();
     fn internal_error(where_: *const u8);
-    fn get_return_cmd(rettv: *mut c_void) -> *mut u8;
     fn dbg_check_skipped(eap: *mut c_void) -> bool;
-    fn do_return(eap: *mut c_void, reanimate: bool, is_cmd: bool, rettv: *mut c_void);
-    fn do_finish(eap: *mut c_void, reanimate: bool);
 }
 
 /// `IOSIZE`
@@ -394,7 +410,9 @@ unsafe extern "C-unwind" fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
 }
 
 unsafe extern "C-unwind" fn reovim_ex_try_return(eap: *mut c_void, value: *mut c_void) {
-    unsafe { do_return(eap, false, false, value) }
+    unsafe {
+        do_return(eap, false, false, value);
+    }
 }
 
 unsafe extern "C-unwind" fn reovim_ex_try_finish(eap: *mut c_void) {

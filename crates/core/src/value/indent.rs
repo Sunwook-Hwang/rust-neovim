@@ -31,31 +31,32 @@ pub struct IndentEditHost {
 impl IndentEditHost {
     #[inline(always)]
     pub(crate) fn values(&self) -> *const ValueHost {
-        (&raw const retired::reovim_value_host).cast::<ValueHost>()
+        (&raw const crate::value::typval_retired::reovim_value_host).cast::<ValueHost>()
     }
     #[inline(always)]
     pub(crate) fn text(&self) -> *const super::expression::text::TextHost {
-        (&raw const retired::reovim_text_host).cast::<super::expression::text::TextHost>()
+        (&raw const crate::value::expression::text::retired::reovim_text_host)
+            .cast::<super::expression::text::TextHost>()
     }
     #[inline(always)]
     pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
-        (&raw const retired::reovim_cursor_host).cast()
+        (&raw const crate::cursor::retired::reovim_cursor_host).cast()
     }
     #[inline(always)]
     pub(crate) fn current_buf(&self) -> *mut *mut c_void {
-        &raw mut retired::curbuf
+        (&raw mut crate::startup::globals_retired::curbuf).cast()
     }
     #[inline(always)]
     pub(crate) fn current_win(&self) -> *mut *mut c_void {
-        &raw mut retired::curwin
+        (&raw mut crate::startup::globals_retired::curwin).cast()
     }
     #[inline(always)]
     pub(crate) fn state(&self) -> *mut i32 {
-        &raw mut retired::State
+        (&raw mut crate::startup::globals_retired::State).cast()
     }
     #[inline(always)]
     pub(crate) fn display(&self) -> *const u32 {
-        &raw const retired::dy_flags
+        (&raw const crate::startup::globals_retired::dy_flags).cast()
     }
     #[inline(always)]
     pub(crate) fn cache(&self) -> *mut BreakCache {
@@ -63,85 +64,85 @@ impl IndentEditHost {
     }
     #[inline(always)]
     pub(crate) fn paste(&self) -> *const i32 {
-        &raw const retired::p_paste
+        (&raw const crate::startup::globals_retired::p_paste).cast()
     }
     #[inline(always)]
     pub(crate) fn did_ai(&self) -> *mut bool {
-        &raw mut retired::did_ai
+        (&raw mut crate::startup::globals_retired::did_ai).cast()
     }
     #[inline(always)]
     pub(crate) fn lispwords(&self) -> *const *mut u8 {
-        &raw const retired::p_lispwords
+        (&raw const crate::startup::globals_retired::p_lispwords).cast()
     }
     #[inline(always)]
     pub(crate) fn script_context(
         &self,
     ) -> *mut super::expression::evaluator::parser::ScriptContext {
-        &raw mut retired::current_sctx
+        (&raw mut crate::startup::globals_retired::current_sctx).cast()
     }
     #[inline(always)]
     pub(crate) fn sandbox(&self) -> *mut i32 {
-        &raw mut retired::sandbox
+        (&raw mut crate::startup::globals_retired::sandbox).cast()
     }
     #[inline(always)]
     pub(crate) fn textlock(&self) -> *mut i32 {
-        &raw mut retired::textlock
+        (&raw mut crate::startup::globals_retired::textlock).cast()
     }
     #[inline(always)]
     pub(crate) fn trylevel(&self) -> *mut i32 {
-        &raw mut retired::trylevel
+        (&raw mut crate::startup::globals_retired::trylevel).cast()
     }
     #[inline(always)]
     pub(crate) fn old_indent(&self) -> *mut i32 {
-        &raw mut retired::old_indent
+        (&raw mut crate::startup::globals_retired::old_indent).cast()
     }
     #[inline(always)]
     pub(crate) fn ai_col(&self) -> *mut i32 {
-        &raw mut retired::ai_col
+        (&raw mut crate::startup::globals_retired::ai_col).cast()
     }
     #[inline(always)]
     pub(crate) fn did_throw(&self) -> *mut bool {
-        &raw mut retired::did_throw
+        (&raw mut crate::startup::globals_retired::did_throw).cast()
     }
     #[inline(always)]
     pub(crate) fn did_si(&self) -> *mut bool {
-        &raw mut retired::did_si
+        (&raw mut crate::startup::globals_retired::did_si).cast()
     }
     #[inline(always)]
     pub(crate) fn can_si(&self) -> *mut bool {
-        &raw mut retired::can_si
+        (&raw mut crate::startup::globals_retired::can_si).cast()
     }
     #[inline(always)]
     pub(crate) fn can_si_back(&self) -> *mut bool {
-        &raw mut retired::can_si_back
+        (&raw mut crate::startup::globals_retired::can_si_back).cast()
     }
     #[inline(always)]
     pub(crate) fn debug(&self) -> *const *mut u8 {
-        &raw const retired::p_debug
+        (&raw const crate::startup::globals_retired::p_debug).cast()
     }
     #[inline(always)]
     pub(crate) fn saved_cursor(&self) -> *mut Position {
-        &raw mut retired::saved_cursor
+        (&raw mut crate::startup::globals_retired::saved_cursor).cast()
     }
     #[inline(always)]
     pub(crate) fn got_int(&self) -> *const bool {
-        &raw const retired::got_int
+        (&raw const crate::startup::globals_retired::got_int).cast()
     }
     #[inline(always)]
     pub(crate) fn report(&self) -> *const i64 {
-        &raw const retired::p_report
+        (&raw const crate::startup::globals_retired::p_report).cast()
     }
     #[inline(always)]
     pub(crate) fn cmd_flags(&self) -> *const i32 {
-        &raw const retired::cmdmod
+        (&raw const crate::startup::globals_retired::cmdmod).cast()
     }
     #[inline(always)]
     pub(crate) fn insstart(&self) -> *mut Position {
-        &raw mut retired::Insstart
+        (&raw mut crate::startup::globals_retired::Insstart).cast()
     }
     #[inline(always)]
     pub(crate) fn splice_pending(&self) -> *mut i32 {
-        &raw mut retired::curbuf_splice_pending
+        (&raw mut crate::startup::globals_retired::curbuf_splice_pending).cast()
     }
     #[inline(always)]
     pub(crate) fn tabstops(&self) -> *const crate::regex::IndentHost {
@@ -152,7 +153,6 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const IndentEditHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }
@@ -167,9 +167,7 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 unsafe fn cursor(h: &IndentEditHost) -> *mut Position {
     unsafe { field(*h.current_win(), retired::W_CURSOR) }
 }
-unsafe extern "C" {
-    fn strcmp(left: *const u8, right: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
 // The breakindent cache compares the whole line on every wrapped row, as the C strcmp() did.
 unsafe fn equal(a: *const u8, b: *const u8) -> bool {
     unsafe { strcmp(a, b) == 0 }
@@ -533,7 +531,6 @@ export!(reovim_f_lispindent,f_lispindent,(args:*mut Value,ret:*mut Value,data:*m
 
 /// # Safety
 /// Output is writable for capacity usize values, or null for a size query.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_indent_edit_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<BreakCache>(),

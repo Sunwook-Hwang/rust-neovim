@@ -76,6 +76,15 @@ pub(super) static reovim_fs_io: IoConstants = IoConstants {
 
 const STDIN_FILENO: i32 = 0;
 
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+#[cfg(not(windows))]
+use crate::ffi::libc_ext::dup;
+
 unsafe extern "C" {
     fn uv_fs_open(
         l: *mut c_void,
@@ -87,7 +96,8 @@ unsafe extern "C" {
     ) -> i32;
     fn uv_fs_close(l: *mut c_void, req: *mut c_void, fd: i32, cb: Callback) -> i32;
     fn uv_translate_sys_error(error: i32) -> i32;
-    #[cfg_attr(windows, link_name = "_dup")]
+    #[cfg(windows)]
+    #[link_name = "_dup"]
     fn dup(fd: i32) -> i32;
     #[cfg_attr(windows, link_name = "_fdopen")]
     fn fdopen(fd: i32, flags: *const u8) -> *mut c_void;
@@ -107,19 +117,10 @@ unsafe extern "C" {
     fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
     #[cfg(windows)]
     fn _get_osfhandle(fd: i32) -> isize;
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-    ))]
+    #[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
     fn __error() -> *mut i32;
     #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
     fn __errno() -> *mut i32;
-    #[cfg(target_os = "linux")]
-    fn __errno_location() -> *mut i32;
-    #[cfg(windows)]
-    fn _errno() -> *mut i32;
 }
 
 #[cfg(windows)]

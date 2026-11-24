@@ -6,72 +6,75 @@
 use super::{BreakCache, IndentEditHost};
 use crate::{
     input::edit::text::CharacterSizeContext,
-    regex::{IndentHost, Match, Prog},
-    value::{
-        Value,
-        expression::{evaluator::parser::ScriptContext, text::TextHost},
-        indent_options as options,
-        mbyte::Position,
-    },
+    regex::IndentHost,
+    value::{Value, expression::text::TextHost, indent_options as options, mbyte::Position},
 };
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     mem::MaybeUninit,
     ptr,
 };
 
-// C globals, and C functions the host fields name or the ported callbacks call. Other
-// modules declare some of the same symbols with other pointee types or unwind markers.
+pub(super) use crate::command::ex_docmd_retired::handle_did_throw;
+use crate::cursor::retired::{
+    entry_get_cursor_line_ptr as get_cursor_line_ptr, reovim_cursor_host,
+};
+use crate::extmark::native::extmark_splice_cols;
+use crate::ffi::libc_ext::{atoi, strtol};
+use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
+pub(super) use crate::input::edit::retired::{
+    entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
+    entry_replace_join as replace_join, entry_replace_push_nul as replace_push_nul,
+};
+pub(super) use crate::input::os::retired::line_breakcheck;
+use crate::message::emsg;
+use crate::options::copy_option_part;
+pub(super) use crate::regex::{
+    entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
+    entry_vim_regfree as vim_regfree,
+};
+use crate::screen::retired::redraw_curbuf_later;
+use crate::startup::globals_retired::{IObuff, e_interr, e_modifiable, e_resulting_text_too_long};
+pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
+use crate::storage::change::retired::{changed_lines, get_leader_len};
+use crate::storage::memline::native::{
+    ml_get as ml_get_unwind, ml_get_buf, ml_get_buf as ml_get_buf_unwind, ml_get_buf_len,
+};
+use crate::storage::undo::retired::{
+    entry_u_clearline as u_clearline, entry_u_savecommon as u_savecommon,
+};
+pub(super) use crate::storage::undo::retired::{
+    entry_u_save as u_save, entry_u_savesub as u_savesub,
+};
+pub(super) use crate::text::vim_strsize;
+use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
+pub(super) use crate::value::cindent::retired::{
+    native_cindent_on as cindent_on, native_do_c_expr_indent as do_c_expr_indent,
+};
+use crate::value::expression::evaluator::vars::set_vim_var_nr;
+pub(super) use crate::value::expression::text::retired::entry_byte2cells as byte2cells;
+use crate::value::expression::text::retired::{
+    entry_getwhitecols_curline as getwhitecols_curline, reovim_text_host,
+};
+use crate::value::operators::retired::shift_line;
+use crate::value::textformat::retired::entry_has_format_option as has_format_option;
+use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
+
+unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xmalloc(size) }
+}
+unsafe extern "C" fn xfree(p: *mut c_void) {
+    unsafe { crate::allocation::xfree(p) }
+}
+#[inline]
+pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {
+    unsafe { crate::value::expression::evaluator::retired::eval_to_number(expr.cast(), simple) }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_value_host: u8;
-    pub(super) static reovim_text_host: u8;
-    pub(super) static reovim_cursor_host: u8;
-    pub(super) static mut current_sctx: ScriptContext;
-    pub(super) static mut sandbox: i32;
-    pub(super) static mut textlock: i32;
-    pub(super) static mut trylevel: i32;
-    pub(super) static mut old_indent: i32;
-    pub(super) static mut ai_col: i32;
-    pub(super) static mut did_throw: bool;
-    pub(super) static mut did_si: bool;
-    pub(super) static mut can_si: bool;
-    pub(super) static mut can_si_back: bool;
-    pub(super) static p_debug: *mut u8;
-    pub(super) static mut saved_cursor: Position;
-    pub(super) static mut got_int: bool;
-    pub(super) static p_report: i64;
-    /// `cmdmod.cmod_flags` is the first field of `cmdmod_T`.
-    pub(super) static cmdmod: i32;
-    pub(super) static mut Insstart: Position;
-    pub(super) static mut curbuf_splice_pending: i32;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static mut State: i32;
-    pub(super) static dy_flags: u32;
-    pub(super) static p_paste: i32;
-    pub(super) static mut did_ai: bool;
-    pub(super) static p_lispwords: *mut u8;
-    static mut IObuff: [u8; IOSIZE];
-    static e_modifiable: c_char;
-    static e_interr: c_char;
-    static e_resulting_text_too_long: c_char;
-
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xfree(p: *mut c_void);
-    fn atoi(s: *const u8) -> i32;
-    fn strtol(s: *const u8, end: *mut *mut u8, base: i32) -> i64;
-    fn emsg(text: *const u8) -> bool;
     fn was_set_insecurely(window: *mut c_void, option: i32, flags: i32) -> i32;
-    fn set_vim_var_nr(index: i32, value: i64);
-    pub(super) fn eval_to_number(expr: *mut u8, simple: bool) -> i64;
-    pub(super) fn handle_did_throw();
     fn findmatch(op: *mut c_void, c: i32) -> *mut Position;
-    fn shift_line(left: bool, round: bool, amount: i32, call: i32);
-    pub(super) fn u_savesub(line: i32) -> i32;
-    fn extmark_splice_cols(buf: *mut c_void, row: i32, col: i32, old: i32, new: i32, undo: i32);
-    pub(super) fn changed_bytes(line: i32, col: i32);
-    fn u_savecommon(buf: *mut c_void, top: i32, bot: i32, newbot: i32, reload: bool) -> i32;
     fn msg_progress(
         s: *mut u8,
         id: *const u8,
@@ -80,49 +83,12 @@ unsafe extern "C" {
         hist: bool,
         trunc: bool,
     ) -> *mut u8;
-    pub(super) fn beginline(flags: i32);
-    fn changed_lines(buf: *mut c_void, line: i32, col: i32, last: i32, extra: i32, event: bool);
-    fn redraw_curbuf_later(kind: i32);
-    pub(super) fn ins_str(s: *mut u8, len: usize);
-    pub(super) fn replace_join(off: i32);
-    pub(super) fn replace_push_nul();
-    pub(super) fn backspace_until_column(col: i32);
-    pub(super) fn ins_bytes(p: *mut u8);
-    pub(super) fn u_save(top: i32, bot: i32) -> i32;
-    pub(super) fn line_breakcheck();
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
-    fn u_clearline(buf: *mut c_void);
-    pub(super) fn byte2cells(b: i32) -> i32;
-    fn ml_get_buf(buf: *mut c_void, line: i32) -> *mut u8;
-    fn ml_get_buf_len(buf: *mut c_void, line: i32) -> i32;
     fn get_flp_value(buf: *mut c_void) -> *mut u8;
     fn get_showbreak_value(window: *mut c_void) -> *mut u8;
-    pub(super) fn vim_strsize(s: *const u8) -> i32;
-    pub(super) fn vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog;
-    pub(super) fn vim_regexec(m: *mut Match, line: *const u8, col: i32) -> bool;
-    pub(super) fn vim_regfree(prog: *mut Prog);
-    fn has_format_option(x: i32) -> bool;
-    fn get_leader_len(line: *mut u8, flags: *mut *mut u8, backward: bool, space: bool) -> i32;
-    fn tv_get_lnum(tv: *const Value) -> i32;
     pub(super) fn linewhite(line: i32) -> bool;
-    pub(super) fn cindent_on() -> bool;
-    fn copy_option_part(s: *mut *mut u8, buf: *mut u8, n: usize, sep: *const u8) -> usize;
-    fn get_nolist_virtcol() -> i32;
-    fn getwhitecols_curline() -> isize;
-    fn in_cinkeys(key: i32, when: i32, empty: bool) -> bool;
-}
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn get_cursor_line_ptr() -> *mut u8;
-    pub(super) fn do_c_expr_indent();
-    #[link_name = "ml_get"]
-    fn ml_get_unwind(line: i32) -> *mut u8;
-    #[link_name = "ml_get_buf"]
-    fn ml_get_buf_unwind(buf: *mut c_void, line: i32) -> *mut u8;
 }
 
-/// `IOSIZE` (globals.h).
-const IOSIZE: usize = 1025;
 /// `kOptIndentexpr` and `kOptVartabstop` (options_enum.generated.h), `OPT_LOCAL`.
 const OPT_INDENTEXPR: i32 = 148;
 const OPT_VARTABSTOP: i32 = 338;
@@ -207,8 +173,15 @@ struct OptVal {
 // File-scope state of the retired C file.
 pub(super) static mut reovim_break_cache: BreakCache = unsafe { core::mem::zeroed() };
 
+unsafe fn curbuf() -> *mut c_void {
+    unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
+}
+unsafe fn curwin() -> *mut c_void {
+    unsafe { *(&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>() }
+}
+
 unsafe fn buffer_field<T>(offset: usize) -> *mut T {
-    unsafe { curbuf.cast::<u8>().add(offset).cast() }
+    unsafe { curbuf().cast::<u8>().add(offset).cast() }
 }
 
 // Static C callbacks of the retired file, ported. `reovim_indent_native_callbacks` lists
@@ -264,10 +237,10 @@ pub(super) unsafe extern "C" fn native_edit_option_part(
     n: usize,
     sep: *const u8,
 ) -> usize {
-    unsafe { copy_option_part(s, buf, n, sep) }
+    unsafe { copy_option_part(s, buf, n, sep.cast_mut()) }
 }
 pub(super) unsafe extern "C" fn native_edit_insecure() -> bool {
-    unsafe { was_set_insecurely(curwin, OPT_INDENTEXPR, OPT_LOCAL) != 0 }
+    unsafe { was_set_insecurely(curwin(), OPT_INDENTEXPR, OPT_LOCAL) != 0 }
 }
 pub(super) unsafe extern "C" fn native_edit_set_lnum(n: i64) {
     unsafe { set_vim_var_nr(VV_LNUM, n) }
@@ -284,7 +257,7 @@ pub(super) unsafe extern "C" fn native_edit_shift(
     unsafe { shift_line(left, round, amount, i32::from(call)) }
 }
 pub(super) unsafe extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
-    unsafe { extmark_splice_cols(curbuf, line, col, old, new, EXTMARK_UNDO) }
+    unsafe { extmark_splice_cols(curbuf(), line, col, old, new, EXTMARK_UNDO) }
 }
 pub(super) unsafe extern "C" fn native_edit_modifiable() -> bool {
     unsafe {
@@ -296,7 +269,7 @@ pub(super) unsafe extern "C" fn native_edit_modifiable() -> bool {
     }
 }
 pub(super) unsafe extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
-    unsafe { u_savecommon(curbuf, top, bottom, bottom, false) }
+    unsafe { u_savecommon(curbuf(), top, bottom, bottom, false) }
 }
 pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
     let text = if !done {
@@ -323,7 +296,7 @@ pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
     }
 }
 pub(super) unsafe extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
-    unsafe { changed_lines(curbuf, first, 0, last, 0, true) }
+    unsafe { changed_lines(curbuf(), first, 0, last, 0, true) }
 }
 pub(super) unsafe extern "C" fn native_edit_redraw_inverted() {
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
@@ -360,18 +333,18 @@ pub(super) unsafe extern "C" fn native_text_too_long() {
 
 // Direct helpers for indent_options (previously IndentOptionHost).
 pub(crate) unsafe fn current_buf() -> *mut c_void {
-    unsafe { curbuf }
+    unsafe { curbuf() }
 }
 pub(crate) unsafe fn current_win() -> *mut c_void {
-    unsafe { curwin }
+    unsafe { curwin() }
 }
 pub(crate) unsafe fn paste_flag() -> i32 {
-    unsafe { p_paste }
+    unsafe { *(&raw const crate::startup::globals_retired::p_paste).cast::<i32>() }
 }
 pub(crate) unsafe fn set_got_int_if_not_try() {
     unsafe {
-        if trylevel == 0 {
-            got_int = true;
+        if *(&raw const crate::startup::globals_retired::trylevel).cast::<i32>() == 0 {
+            *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() = true;
         }
     }
 }

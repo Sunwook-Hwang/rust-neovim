@@ -7,76 +7,69 @@ use super::{BufferHost, ChangeContext};
 use crate::value::{List, Value};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
-// C globals, and C functions the host fields name or the ported callbacks call. Other
-// modules declare some of the same symbols with other pointee types or unwind markers.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) static reovim_value_host: u8;
-    pub(super) static reovim_cursor_host: u8;
-    pub(super) static reovim_evaluator_host: u8;
-    pub(super) static reovim_expression_host: u8;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut firstbuf: *mut c_void;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static mut curtab: *mut c_void;
-    pub(super) static mut first_tabpage: *mut c_void;
-    pub(super) static mut cmdwin_buf: *mut c_void;
-    pub(super) static mut firstwin: *mut c_void;
-    pub(super) static mut VIsual_active: bool;
-    pub(super) static mut swap_exists_action: i32;
-    pub(super) static mut emsg_off: i32;
-    pub(super) static mut did_emsg: i32;
-    pub(super) static mut u_sync_once: i32;
+pub(super) use crate::autocmd::block_autocmds;
+use crate::autocmd::unblock_autocmds;
+pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
+use crate::extmark::native::extmark_splice_cols;
+use crate::paths::retired::entry_path_with_url as path_with_url;
+use crate::signs::retired::{buf_has_signs, get_buffer_signs};
+use crate::storage::buffer_retired::{
+    bt_nofilename, bt_prompt, buf_ensure_loaded, buflist_add, buflist_findlnum,
+    buflist_findname_exp, buflist_findnr, buflist_new, bufref_valid, set_bufref,
+};
+use crate::storage::change::retired::changed_lines;
+pub(super) use crate::storage::change::retired::{
+    appended_lines_mark, deleted_lines_mark, inserted_bytes,
+};
+use crate::storage::memline::native::{ml_delete_flags, ml_get_buf_len};
+use crate::storage::undo::retired::{
+    entry_bufIsChanged as bufIsChanged, entry_u_clearallandblockfree as u_clearallandblockfree,
+};
+pub(super) use crate::storage::undo::retired::{
+    entry_u_save as u_save, entry_u_savesub as u_savesub, entry_u_sync as u_sync,
+};
+use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::{
+    get_buf_arg, tv_get_buf, tv_get_buf_from_arg,
+};
+use crate::value::typval_retired::{
+    entry_tv_check_str_or_nr as tv_check_str_or_nr, entry_tv_get_lnum as tv_get_lnum,
+    entry_tv_get_lnum_buf as tv_get_lnum_buf,
+};
+use crate::value::window::eval_retired::win_has_winnr;
 
-    pub(super) fn check_secure() -> bool;
-    pub(super) fn u_savesub(line: i32) -> i32;
-    pub(super) fn inserted_bytes(line: i32, col: i32, old: i32, new: i32);
-    pub(super) fn appended_lines_mark(line: i32, count: i32);
-    pub(super) fn block_autocmds();
-    pub(super) fn u_sync(force: bool);
-    pub(super) fn u_save(top: i32, bot: i32) -> i32;
-    pub(super) fn deleted_lines_mark(line: i32, count: i32);
-
-    fn buflist_findnr(nr: i32) -> *mut c_void;
-    fn buflist_findname_exp(name: *const u8) -> *mut c_void;
-    fn path_with_url(name: *const u8) -> i32;
-    fn bt_nofilename(buf: *mut c_void) -> bool;
-    fn aucmd_prepbuf(aco: *mut c_void, buf: *mut c_void);
-    fn aucmd_restbuf(aco: *mut c_void);
-    fn tv_get_buf_from_arg(tv: *mut Value) -> *mut c_void;
-    fn tv_get_buf(tv: *mut Value, curtab_only: i32) -> *mut c_void;
-    fn get_buf_arg(tv: *mut Value) -> *mut c_void;
-    fn tv_check_str_or_nr(tv: *const Value) -> bool;
-    fn buflist_new(ffname: *const u8, sfname: *const u8, line: i32, flags: i32) -> *mut c_void;
-    fn buf_ensure_loaded(buf: *mut c_void) -> bool;
-    fn win_has_winnr(win: *mut c_void, tab: *mut c_void) -> bool;
-    fn buflist_findlnum(buf: *mut c_void) -> i32;
-    fn bufIsChanged(buf: *mut c_void) -> bool;
-    fn buf_has_signs(buf: *mut c_void) -> bool;
-    fn get_buffer_signs(buf: *mut c_void) -> *mut List;
-    fn ml_get_buf(buf: *mut c_void, line: i32) -> *const u8;
-    fn ml_get_buf_len(buf: *mut c_void, line: i32) -> i32;
-    fn tv_get_lnum_buf(tv: *mut Value, buf: *mut c_void) -> i32;
-    fn tv_get_lnum(tv: *mut Value) -> i32;
-    fn unblock_autocmds();
-    fn bufref_valid(bufref: *mut c_void) -> bool;
-    fn ml_delete_flags(line: i32, flags: i32) -> i32;
-    fn ml_replace(line: i32, text: *const u8, copy: bool) -> i32;
-    fn ml_append(line: i32, text: *const u8, length: i32, newfile: bool) -> i32;
-    fn buflist_add(name: *const u8, flags: i32) -> i32;
-    fn bt_prompt(buf: *mut c_void) -> bool;
-    fn set_bufref(bufref: *mut c_void, buf: *mut c_void);
-    fn buf_prompt_text(buf: *mut c_void) -> *const u8;
-    fn ml_replace_buf(
-        buf: *mut c_void,
-        line: i32,
-        text: *const u8,
-        copy: bool,
-        noalloc: bool,
-    ) -> i32;
-    fn extmark_splice_cols(buf: *mut c_void, row: i32, col: i32, old: i32, new: i32, undo: i32);
-    fn changed_lines(buf: *mut c_void, line: i32, col: i32, last: i32, extra: i32, event: bool);
-    fn u_clearallandblockfree(buf: *mut c_void);
+#[inline]
+unsafe fn aucmd_prepbuf(aco: *mut c_void, buf: *mut c_void) {
+    unsafe { crate::autocmd::context::aucmd_prepbuf(aco.cast(), buf) }
+}
+#[inline]
+unsafe fn aucmd_restbuf(aco: *mut c_void) {
+    unsafe { crate::autocmd::context::aucmd_restbuf(aco.cast()) }
+}
+#[inline]
+unsafe fn ml_get_buf(buf: *mut c_void, line: i32) -> *const u8 {
+    unsafe { crate::storage::memline::native::ml_get_buf(buf, line).cast_const() }
+}
+#[inline]
+unsafe fn ml_replace(line: i32, text: *const u8, copy: bool) -> i32 {
+    unsafe { crate::storage::memline::native::ml_replace(line, text.cast_mut(), copy) }
+}
+#[inline]
+unsafe fn ml_append(line: i32, text: *const u8, length: i32, newfile: bool) -> i32 {
+    unsafe { crate::storage::memline::native::ml_append(line, text.cast_mut(), length, newfile) }
+}
+#[inline]
+unsafe fn buf_prompt_text(buf: *mut c_void) -> *const u8 {
+    unsafe { crate::input::edit::retired::entry_buf_prompt_text(buf.cast_const()).cast_const() }
+}
+#[inline]
+unsafe fn ml_replace_buf(
+    buf: *mut c_void,
+    line: i32,
+    text: *const u8,
+    copy: bool,
+    noalloc: bool,
+) -> i32 {
+    unsafe { crate::storage::memline::ml_replace_buf(buf, line, text.cast_mut(), copy, noalloc) }
 }
 
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).
@@ -93,7 +86,7 @@ pub(super) unsafe extern "C" fn native_find_nr(n: i32) -> *mut c_void {
     unsafe { buflist_findnr(n) }
 }
 pub(super) unsafe extern "C" fn native_find_name(s: *const u8) -> *mut c_void {
-    unsafe { buflist_findname_exp(s) }
+    unsafe { buflist_findname_exp(s.cast_mut()) }
 }
 pub(super) unsafe extern "C" fn native_url(s: *const u8) -> bool {
     unsafe { path_with_url(s) != 0 }
@@ -120,7 +113,7 @@ pub(super) unsafe extern "C" fn native_check_arg(a: *const Value) -> bool {
     unsafe { tv_check_str_or_nr(a) }
 }
 pub(super) unsafe extern "C" fn native_new_buf(s: *const u8) -> *mut c_void {
-    unsafe { buflist_new(s, ptr::null(), 1, 0) }
+    unsafe { buflist_new(s.cast_mut(), ptr::null_mut(), 1, 0) }
 }
 pub(super) unsafe extern "C" fn native_ensure_loaded(b: *mut c_void) {
     unsafe {
@@ -161,7 +154,7 @@ pub(super) unsafe extern "C" fn native_unblock() {
     unsafe { unblock_autocmds() }
 }
 pub(super) unsafe extern "C" fn native_ref_valid(r: *mut c_void) -> bool {
-    unsafe { bufref_valid(r) }
+    unsafe { bufref_valid(r.cast()) }
 }
 pub(super) unsafe extern "C" fn native_delete_line(n: i32) {
     unsafe {
@@ -180,13 +173,13 @@ pub(super) unsafe extern "C" fn native_append(
     unsafe { ml_append(line, text, length, file) }
 }
 pub(super) unsafe extern "C" fn native_add(name: *const u8, flags: i32) -> i32 {
-    unsafe { buflist_add(name, flags) }
+    unsafe { buflist_add(name.cast_mut(), flags) }
 }
 pub(super) unsafe extern "C" fn native_prompt(buffer: *mut c_void) -> bool {
     unsafe { bt_prompt(buffer) }
 }
 pub(super) unsafe extern "C" fn native_set_ref(r: *mut c_void, buffer: *mut c_void) {
-    unsafe { set_bufref(r, buffer) }
+    unsafe { set_bufref(r.cast(), buffer) }
 }
 pub(super) unsafe extern "C" fn native_prompt_string(buffer: *mut c_void) -> *const u8 {
     unsafe { buf_prompt_text(buffer) }
@@ -339,12 +332,6 @@ pub unsafe extern "C" fn entry_f_deletebufline(
 #[unsafe(export_name = "find_buffer")]
 pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
     unsafe { super::find_buffer(&*HOST, avar) }
-}
-/// # Safety
-/// Retains `switch_buffer()`; same contract as the C function.
-#[unsafe(export_name = "switch_buffer")]
-pub unsafe extern "C" fn entry_switch_buffer(save: *mut c_void, buffer: *mut c_void) {
-    unsafe { super::switch_buffer(&*HOST, save, buffer) }
 }
 /// # Safety
 /// Retains `restore_buffer()`; same contract as the C function.

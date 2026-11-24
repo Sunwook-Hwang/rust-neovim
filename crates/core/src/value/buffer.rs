@@ -8,47 +8,47 @@ pub struct BufferHost {
 impl BufferHost {
     #[inline(always)]
     pub(crate) fn values(&self) -> *const ValueHost {
-        (&raw const retired::reovim_value_host).cast::<ValueHost>()
+        (&raw const crate::value::typval_retired::reovim_value_host).cast::<ValueHost>()
     }
     #[inline(always)]
     pub(crate) fn current_buf(&self) -> *mut *mut c_void {
-        &raw mut retired::curbuf
+        (&raw mut crate::startup::globals_retired::curbuf).cast()
     }
     #[inline(always)]
     pub(crate) fn first_buf(&self) -> *mut *mut c_void {
-        &raw mut retired::firstbuf
+        (&raw mut crate::startup::globals_retired::firstbuf).cast()
     }
     #[inline(always)]
     pub(crate) fn current_win(&self) -> *mut *mut c_void {
-        &raw mut retired::curwin
+        (&raw mut crate::startup::globals_retired::curwin).cast()
     }
     #[inline(always)]
     pub(crate) fn current_tab(&self) -> *mut *mut c_void {
-        &raw mut retired::curtab
+        (&raw mut crate::startup::globals_retired::curtab).cast()
     }
     #[inline(always)]
     pub(crate) fn first_tab(&self) -> *mut *mut c_void {
-        &raw mut retired::first_tabpage
+        (&raw mut crate::startup::globals_retired::first_tabpage).cast()
     }
     #[inline(always)]
     pub(crate) fn command_buf(&self) -> *mut *mut c_void {
-        &raw mut retired::cmdwin_buf
+        (&raw mut crate::startup::globals_retired::cmdwin_buf).cast()
     }
     #[inline(always)]
     pub(crate) fn visual_active(&self) -> *mut bool {
-        &raw mut retired::VIsual_active
+        (&raw mut crate::startup::globals_retired::VIsual_active).cast()
     }
     #[inline(always)]
     pub(crate) fn swap_action(&self) -> *mut i32 {
-        &raw mut retired::swap_exists_action
+        (&raw mut crate::startup::globals_retired::swap_exists_action).cast()
     }
     #[inline(always)]
     pub(crate) fn emsg_off(&self) -> *mut i32 {
-        &raw mut retired::emsg_off
+        (&raw mut crate::startup::globals_retired::emsg_off).cast()
     }
     #[inline(always)]
     pub(crate) fn did_emsg(&self) -> *mut i32 {
-        &raw mut retired::did_emsg
+        (&raw mut crate::startup::globals_retired::did_emsg).cast()
     }
     #[inline(always)]
     pub(crate) const fn buf_next(&self) -> usize {
@@ -132,7 +132,7 @@ impl BufferHost {
     }
     #[inline(always)]
     pub(crate) fn first_win(&self) -> *mut *mut c_void {
-        &raw mut retired::firstwin
+        (&raw mut crate::startup::globals_retired::firstwin).cast()
     }
     #[inline(always)]
     pub(crate) const fn cob_window(&self) -> usize {
@@ -160,19 +160,21 @@ impl BufferHost {
     }
     #[inline(always)]
     pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
-        (&raw const retired::reovim_cursor_host).cast()
+        (&raw const crate::cursor::retired::reovim_cursor_host).cast()
     }
     #[inline(always)]
     pub(crate) fn sync_once(&self) -> *mut i32 {
-        &raw mut retired::u_sync_once
+        (&raw mut crate::startup::globals_retired::u_sync_once).cast()
     }
     #[inline(always)]
     pub(crate) fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
-        (&raw const retired::reovim_evaluator_host).cast()
+        (&raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host)
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn expression(&self) -> *const expression::ExpressionHost {
-        (&raw const retired::reovim_expression_host).cast()
+        (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
+            .cast()
     }
     #[inline(always)]
     pub(crate) const fn prompt_new_line(&self) -> usize {
@@ -207,7 +209,6 @@ macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Arguments and borrowed editor objects satisfy the pinned C operation's contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol($($arg: $ty,)* host: *const BufferHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }

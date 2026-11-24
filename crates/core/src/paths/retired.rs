@@ -3,8 +3,7 @@
 #![allow(non_upper_case_globals)]
 use super::identity::FileId;
 use super::*;
-use crate::fileio::patterns::PatternHost;
-use crate::garray::{ArrayHost, GArray};
+use crate::garray::GArray;
 use core::ffi::c_void;
 
 pub(super) use crate::command::ex_docmd_retired::reovim_filename_host;
@@ -33,13 +32,28 @@ use crate::ffi::libc_ext::qsort;
 pub(super) use crate::ffi::utf8proc::utf8proc_decompose_char;
 pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 
+pub(super) use crate::fileio::retired::reovim_file_pattern_host;
+pub(super) use crate::filesystem::operations::{
+    reovim_os_closedir as os_closedir, reovim_os_scandir as os_scandir,
+};
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
+pub(super) use crate::profile_retired::expand_env_save_opt;
+
+#[inline]
+pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
+    unsafe {
+        crate::value::expression::evaluator::retired::eval_to_string(
+            arg.cast(),
+            convert,
+            use_sandbox,
+        )
+        .cast()
+    }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_array_host: ArrayHost;
-    pub(super) static reovim_file_pattern_host: PatternHost;
     fn os_fileinfo_id(info: *const crate::filesystem::Stat, id: *mut FileId);
-    pub(super) fn os_scandir(dir: *mut c_void, path: *const u8) -> bool;
-    pub(super) fn os_closedir(dir: *mut c_void);
     #[cfg(windows)]
     pub(super) fn _getdrive() -> i32;
 }
@@ -55,14 +69,12 @@ unsafe extern "C-unwind" {
         file: *mut *mut *mut u8,
         flags: i32,
     ) -> i32;
-    pub(super) fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8;
     pub(super) fn get_cmd_output(
         cmd: *mut u8,
         infile: *mut u8,
         flags: i32,
         ret_len: *mut usize,
     ) -> *mut u8;
-    pub(super) fn expand_env_save_opt(src: *mut u8, one: bool) -> *mut u8;
 }
 
 #[repr(C, align(8))]

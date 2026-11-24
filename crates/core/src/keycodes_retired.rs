@@ -13,11 +13,12 @@ unsafe extern "C" fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
     unsafe { crate::allocation::xrealloc(ptr, size) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn get_var_value(name: *const u8) -> *mut u8;
-    fn transchar(c: i32) -> *const u8;
-    fn vim_isprintc(c: i32) -> bool;
+use crate::value::expression::evaluator::vars::retired::entry_get_var_value as get_var_value;
+use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+
+#[inline]
+unsafe extern "C" fn transchar(c: i32) -> *const u8 {
+    unsafe { crate::value::expression::text::retired::entry_transchar(c).cast_const() }
 }
 
 // SAFETY: `Name` and `KeyHost` hold immutable static table pointers and function pointers.

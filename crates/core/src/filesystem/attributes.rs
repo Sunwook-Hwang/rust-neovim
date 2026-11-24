@@ -13,12 +13,14 @@ pub(crate) extern "C" fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) 
 pub(crate) extern "C" fn reovim_os_free_acl(_acl: *mut c_void) {}
 
 #[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+
+#[cfg(target_os = "linux")]
 unsafe extern "C" {
     fn listxattr(path: *const u8, list: *mut u8, size: usize) -> isize;
     fn getxattr(path: *const u8, name: *const u8, value: *mut u8, size: usize) -> isize;
     fn setxattr(path: *const u8, name: *const u8, value: *const u8, size: usize, flags: i32)
     -> i32;
-    fn __errno_location() -> *mut i32;
 }
 
 #[cfg(target_os = "linux")]

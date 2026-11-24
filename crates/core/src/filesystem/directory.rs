@@ -29,7 +29,6 @@ pub(crate) struct DirectoryHost {
 type Check = unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> i64;
 
 impl DirectoryHost {
-    #[unsafe(export_name = "reovim_fileio_readdir")]
     unsafe extern "C-unwind" fn read_dir(
         &self,
         gap: *mut GArray,
@@ -79,7 +78,6 @@ impl DirectoryHost {
         }
     }
 
-    #[unsafe(export_name = "reovim_fileio_delete_recursive")]
     pub(crate) unsafe extern "C-unwind" fn remove(&self, name: *const u8) -> i32 {
         unsafe {
             if !reovim_os_isrealdir(name) {

@@ -205,7 +205,6 @@ impl NativePathHost {
     }
 
     // Output storage and names follow gen_expand_wildcards/FreeWild ownership.
-    #[unsafe(export_name = "reovim_native_gen_expand_wildcards")]
     pub(crate) unsafe extern "C-unwind" fn gen_expand_wildcards(
         &self,
         count: i32,
@@ -217,12 +216,10 @@ impl NativePathHost {
         unsafe { reovim_path_generate(count, patterns, num, files, flags, self.platform()) }
     }
 
-    #[unsafe(export_name = "reovim_native_free_wild")]
     pub(crate) unsafe extern "C" fn free_wild(&self, count: i32, files: *mut *mut u8) {
         unsafe { reovim_path_free_wild(count, files, &raw const reovim_allocation_host) }
     }
 
-    #[unsafe(export_name = "reovim_native_path_with_extension")]
     pub(crate) unsafe extern "C" fn path_with_extension(
         &self,
         path: *const u8,
@@ -231,7 +228,6 @@ impl NativePathHost {
         unsafe { reovim_path_with_extension(path, extension) }
     }
 
-    #[unsafe(export_name = "reovim_native_add_pathsep")]
     pub(crate) unsafe extern "C" fn add_pathsep(&self, path: *mut u8) -> bool {
         unsafe { reovim_path_add_separator(path, MAXPATHL, self.platform(), *PATHSEP_STR as _) }
     }

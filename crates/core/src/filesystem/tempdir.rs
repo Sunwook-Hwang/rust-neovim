@@ -39,7 +39,6 @@ static mut DISAPPEARED: i32 = 0;
 static mut COUNT: u64 = 0;
 
 impl TempHost {
-    #[unsafe(export_name = "reovim_fileio_open_tempdir")]
     unsafe extern "C" fn open_dir(&self) {
         unsafe {
             if let (Some(open), Some(lock)) = (self.open, self.lock)
@@ -53,7 +52,6 @@ impl TempHost {
             }
         }
     }
-    #[unsafe(export_name = "reovim_fileio_close_tempdir")]
     unsafe extern "C" fn close_dir(&self) {
         unsafe {
             if let Some(close) = self.close
@@ -64,7 +62,6 @@ impl TempHost {
             }
         }
     }
-    #[unsafe(export_name = "reovim_fileio_set_tempdir")]
     unsafe extern "C-unwind" fn set(&self, name: *const u8) -> bool {
         unsafe {
             let tmp = reovim_verbose_try_malloc(self.maxpath + 2, self.allocation).cast::<u8>();
@@ -85,7 +82,6 @@ impl TempHost {
             true
         }
     }
-    #[unsafe(export_name = "reovim_fileio_make_tempdir")]
     unsafe extern "C-unwind" fn make(&self) {
         unsafe {
             let mut username = [0u8; 40];
@@ -164,7 +160,6 @@ impl TempHost {
             (self.mask)(mask);
         }
     }
-    #[unsafe(export_name = "reovim_fileio_get_tempdir")]
     pub(crate) unsafe extern "C-unwind" fn get(&self) -> *mut u8 {
         unsafe {
             if (*self.value).is_null() || !reovim_os_isdir(*self.value) {
@@ -184,7 +179,7 @@ impl TempHost {
             *self.value
         }
     }
-    #[unsafe(export_name = "reovim_fileio_delete_tempdir")]
+    #[allow(dead_code)]
     unsafe extern "C-unwind" fn delete(&self) {
         unsafe {
             let dir = *self.value;
@@ -198,7 +193,6 @@ impl TempHost {
             *self.value = ptr::null_mut();
         }
     }
-    #[unsafe(export_name = "reovim_fileio_tempname")]
     pub(crate) unsafe extern "C-unwind" fn tempname(&self) -> *mut u8 {
         unsafe {
             let dir = self.get();
