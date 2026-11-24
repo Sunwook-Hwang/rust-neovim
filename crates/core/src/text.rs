@@ -116,7 +116,6 @@ pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skipwhite_len")]
 pub unsafe extern "C" fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
     // SAFETY: this direct C symbol borrows the original input region.
     unsafe { reovim_text_skipwhite_len(p, n) }
@@ -719,7 +718,6 @@ unsafe fn nonprint(out: *mut u8, mut c: i32, mac: bool, uhex: bool) {
 }
 /// # Safety
 /// out has at least five writable bytes; c is a C byte/nonprintable code.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, uhex: bool) {
     // SAFETY: caller supplies translation capacity and original fileformat/display flags.
     unsafe { nonprint(out, c, mac, uhex) }
@@ -727,7 +725,6 @@ pub unsafe extern "C" fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, u
 /// # Safety
 /// out has eleven writable bytes; table has 256 readable bytes. Output retains
 /// the C static-buffer lifetime. Flags are the original option snapshots.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_translate(
     c: i32,
     out: *mut u8,
@@ -762,7 +759,6 @@ pub unsafe extern "C" fn reovim_text_translate(
 /// # Safety
 /// p is terminated through any cluster starting before limit. Options' tables
 /// and Unicode callbacks obey the original width/cluster contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_screen_size(
     p: *const u8,
     limit: i32,
@@ -1069,7 +1065,6 @@ pub unsafe extern "C" fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: us
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "memchrsub")]
 pub unsafe extern "C" fn entry_memchrsub(
     p: *mut u8,
     c: std::ffi::c_char,
@@ -1082,7 +1077,6 @@ pub unsafe extern "C" fn entry_memchrsub(
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "strchrsub")]
 pub unsafe extern "C" fn entry_strchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char) {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_text_strsub(p, c, x) }
@@ -1104,7 +1098,6 @@ pub unsafe extern "C" fn entry_strcnt(p: *const u8, c: std::ffi::c_char) -> usiz
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xstpncpy")]
 pub unsafe extern "C" fn entry_xstpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_text_stpncpy(dst, src, n) }

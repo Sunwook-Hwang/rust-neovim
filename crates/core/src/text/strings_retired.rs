@@ -10,7 +10,6 @@ use core::ffi::{c_char, c_void};
 
 /// # Safety
 /// `message` points to a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
     message.cast_mut()
 }
@@ -85,7 +84,6 @@ pub static reovim_format_host: FormatHost = FormatHost(0);
 
 /// # Safety
 /// `string` has at least `len` readable bytes or is NUL-terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn xstrnsave(string: *const u8, len: usize) -> *mut u8 {
     unsafe { crate::allocation::reovim_xstrnsave(string, len, &raw const reovim_allocation_host) }
 }
@@ -98,7 +96,6 @@ pub unsafe extern "C" fn vim_strsave_escaped(string: *const u8, esc_chars: *cons
 
 /// # Safety
 /// `string` and `esc_chars` are NUL-terminated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vim_strsave_escaped_ext(
     string: *const u8,
     esc_chars: *const u8,
@@ -122,7 +119,7 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
 
 /// # Safety
 /// `string` has `length` readable bytes.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn vim_strnsave_unquoted(string: *const u8, length: usize) -> *mut u8 {
     unsafe { crate::text_unicode::reovim_text_unquote(string, length, alloc_u8) }
 }
@@ -159,7 +156,7 @@ pub unsafe extern "C" fn concat_str(str1: *const u8, str2: *const u8) -> *mut u8
 
 /// # Safety
 /// `s` is a NUL-terminated string.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn reverse_text(s: *const u8) -> *mut u8 {
     unsafe {
         crate::text_unicode::reovim_text_reverse_clusters(
@@ -174,7 +171,7 @@ pub unsafe extern "C" fn reverse_text(s: *const u8) -> *mut u8 {
 
 /// # Safety
 /// `strings` points to `count` NUL-terminated string pointers.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn sort_strings(strings: *mut *mut u8, count: i32) {
     unsafe { super::reovim_sort_strings(strings, count) }
 }
