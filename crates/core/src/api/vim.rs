@@ -703,8 +703,8 @@ unsafe fn color(h: &Host, name: String) -> i64 {
 unsafe fn color_map(h: &Host, arena: *mut Arena) -> Dict {
     unsafe {
         let mut out =
-            helpers::reovim_api_arena_dict(h.helpers, arena, (*h.highlights).colors_count);
-        for i in 0..(*h.highlights).colors_count {
+            helpers::reovim_api_arena_dict(h.helpers, arena, highlight_group::COLORS_COUNT);
+        for i in 0..highlight_group::COLORS_COUNT {
             let c = &*(*h.highlights).colors.add(i);
             if c.name.is_null() {
                 break;
@@ -2034,7 +2034,7 @@ unsafe fn redraw_status(h: &Host, win: *mut c_void, opts: *mut RedrawOptions, fl
         if (*opts).statuscolumn
             && *read::<*const u8>(win, crate::value::window::WIN_STATUSCOLUMN) != 0
         {
-            win.byte_add((*h.screen).win_nrwidth_line_count)
+            win.byte_add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
                 .cast::<i32>()
                 .write(0);
             (*h.screen).changed_window(win);

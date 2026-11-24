@@ -13,18 +13,6 @@ pub(super) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
-#[inline]
-unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xmalloc(size) }
-}
-#[inline]
-unsafe extern "C" fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xrealloc(ptr, size) }
-}
-#[inline]
-unsafe extern "C" fn xfree(ptr: *mut c_void) {
-    unsafe { crate::allocation::xfree(ptr) }
-}
 pub(super) use crate::keycodes::retired::reovim_key_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 
@@ -32,7 +20,7 @@ pub(super) use crate::ffi::libc_ext::stderr;
 
 /// `static void reovim_viml_check(bool condition) { assert(condition); }`: the Release
 /// build defines NDEBUG, so the assertion is compiled out.
-unsafe extern "C" fn reovim_viml_check(_condition: bool) {}
+pub(crate) unsafe extern "C" fn reovim_viml_check(_condition: bool) {}
 
 #[repr(transparent)]
 pub struct ReaderWrap(pub(crate) Host);
@@ -40,10 +28,6 @@ unsafe impl Sync for ReaderWrap {}
 
 pub static reovim_viml_reader_host: ReaderWrap = ReaderWrap(Host {
     mbyte: &raw const reovim_mbyte_host,
-    malloc: xmalloc,
-    realloc: xrealloc,
-    free: xfree,
-    check: reovim_viml_check,
 });
 
 fn host() -> *const Host {

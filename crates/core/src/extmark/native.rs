@@ -11,8 +11,6 @@ use crate::decoration_provider::{SyncWrap, reovim_decoration_host, reovim_marktr
 pub static REOVIM_EXTMARK_HOST: SyncWrap<Host> = SyncWrap(Host {
     tree: (&raw const reovim_marktree_host).cast(),
     decoration: (&raw const reovim_decoration_host).cast(),
-    // offsetof(buf_T, b_extmark_ns)
-    namespace: 12600,
 });
 const H: *const Host = &raw const REOVIM_EXTMARK_HOST.0;
 

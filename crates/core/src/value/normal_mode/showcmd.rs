@@ -54,7 +54,7 @@ unsafe fn display_showcmd(h: &NormalHost) {
                         *m.ruler_column,
                         h.showcmd,
                         -1,
-                        (screen.message_highlight)(),
+                        crate::screen::retired::reovim_screen_message_highlight(),
                         m.grids,
                     )
                 };
@@ -63,7 +63,7 @@ unsafe fn display_showcmd(h: &NormalHost) {
                     *m.ruler_column + width,
                     spaces.add((width as usize).min(COLS)),
                     -1,
-                    (screen.message_highlight)(),
+                    crate::screen::retired::reovim_screen_message_highlight(),
                     m.grids,
                 );
                 grid::reovim_grid_grid_line_flush(m.grids);

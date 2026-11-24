@@ -57,10 +57,6 @@ pub struct State {
 #[repr(C)]
 pub struct Host {
     pub(crate) mbyte: *const MbyteHost,
-    pub(crate) malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub(crate) realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    pub(crate) free: unsafe extern "C" fn(*mut c_void),
-    pub(crate) check: unsafe extern "C" fn(bool),
 }
 pub(crate) unsafe fn initialize<T, const N: usize>(vector: *mut Vector<T, N>) {
     unsafe {
@@ -69,18 +65,18 @@ pub(crate) unsafe fn initialize<T, const N: usize>(vector: *mut Vector<T, N>) {
         (*vector).items = ptr::addr_of_mut!((*vector).inline).cast();
     }
 }
-pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T, h: &Host) {
+pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T, _h: &Host) {
     unsafe {
         if (*vector).size == (*vector).capacity {
             let capacity = (*vector).capacity.wrapping_mul(2);
             let bytes = capacity.wrapping_mul(size_of::<T>());
             let inline = ptr::addr_of_mut!((*vector).inline).cast::<T>();
             let items = if (*vector).items == inline {
-                let items = (h.malloc)(bytes).cast::<T>();
+                let items = crate::allocation::xmalloc(bytes).cast::<T>();
                 ptr::copy_nonoverlapping(inline, items, (*vector).size);
                 items
             } else {
-                (h.realloc)((*vector).items.cast(), bytes).cast::<T>()
+                crate::allocation::xrealloc((*vector).items.cast(), bytes).cast::<T>()
             };
             (*vector).items = items;
             (*vector).capacity = capacity;
@@ -89,10 +85,10 @@ pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, it
         (*vector).size = (*vector).size.wrapping_add(1);
     }
 }
-pub(crate) unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>, h: &Host) {
+pub(crate) unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>, _h: &Host) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
-            (h.free)((*vector).items.cast());
+            crate::allocation::xfree((*vector).items.cast());
             (*vector).items = ptr::null_mut();
         }
     }
@@ -132,7 +128,7 @@ pub unsafe extern "C" fn reovim_viml_reader_line(
                 h.mbyte,
             );
             if line.allocated {
-                (h.free)(line.data.cast_mut().cast());
+                crate::allocation::xfree(line.data.cast_mut().cast());
             }
             line = converted;
         }
@@ -157,7 +153,9 @@ pub unsafe extern "C" fn reovim_viml_remaining_line(
                 .items
                 .add((*state).reader.lines.size.wrapping_sub(1));
         }
-        ((*host).check)((*state).position.line == (*state).reader.lines.size.wrapping_sub(1));
+        retired::reovim_viml_check(
+            (*state).position.line == (*state).reader.lines.size.wrapping_sub(1),
+        );
         if !(*output).data.is_null() {
             (*output).data = (*output).data.add((*state).position.column);
             (*output).size = (*output).size.wrapping_sub((*state).position.column);
@@ -174,7 +172,7 @@ pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State, host: *const Hos
         while i < (*state).reader.lines.size {
             let line = *(*state).reader.lines.items.add(i);
             if line.allocated {
-                (h.free)(line.data.cast_mut().cast());
+                crate::allocation::xfree(line.data.cast_mut().cast());
             }
             i += 1;
         }
@@ -202,9 +200,11 @@ pub unsafe extern "C" fn reovim_viml_init(
 }
 /// # Safety
 /// State position and byte increment follow the Native parser advance contract.
-pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize, host: *const Host) {
+pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize, _host: *const Host) {
     unsafe {
-        ((*host).check)((*state).position.line == (*state).reader.lines.size.wrapping_sub(1));
+        retired::reovim_viml_check(
+            (*state).position.line == (*state).reader.lines.size.wrapping_sub(1),
+        );
         let line = *(*state)
             .reader
             .lines
@@ -237,7 +237,7 @@ pub unsafe extern "C" fn reovim_viml_highlight(
             let last = &*(*colors).items.add((*colors).size - 1);
             last.start.line < start.line || last.end <= start.column
         };
-        ((*host).check)(ordered);
+        retired::reovim_viml_check(ordered);
         push(
             colors,
             Highlight {
@@ -250,16 +250,7 @@ pub unsafe extern "C" fn reovim_viml_highlight(
     }
 }
 
-crate::foundations::layout!(
-    reovim_final_layout_13,
-    Host {
-        mbyte,
-        malloc,
-        realloc,
-        free,
-        check
-    }
-);
+crate::foundations::layout!(reovim_final_layout_13, Host { mbyte });
 
 crate::foundations::layout!(
     reovim_final_layout_47,

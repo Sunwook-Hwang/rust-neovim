@@ -42,7 +42,6 @@ impl Event {
         }
     }
 }
-unsafe extern "C" fn unused_check(_: bool) {}
 impl<const FORMAT: i32> Walker<'_, FORMAT> {
     unsafe fn event(&self, event: Event) -> bool {
         unsafe { self.output_event(&event) }
@@ -680,14 +679,8 @@ unsafe fn walk<const FORMAT: i32>(
 ) -> i32 {
     unsafe {
         let values = &*(*(*evaluator).expression).value;
-        let array = &*values.array;
-        let allocation = Host {
-            mbyte: ptr::null(),
-            malloc: array.alloc,
-            realloc: array.realloc,
-            free: array.free,
-            check: unused_check,
-        };
+        let _array = &*values.array;
+        let allocation = Host { mbyte: ptr::null() };
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);

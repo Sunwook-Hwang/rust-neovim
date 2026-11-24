@@ -71,7 +71,7 @@ pub(crate) static mut SUSPENDED_TEXT: VirtText = VirtText {
 // `static` C callbacks of the retired file, ported one to one.
 /// `win_hl_attr(wp, hl)`: `((wp->w_ns_hl_attr && ns_hl_fast < 0) ? wp->w_ns_hl_attr
 ///   : hl_attr_active)[hl]`, with `w_ns_hl_attr` and `ns_hl_fast` read through the host.
-unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) -> i32 {
     unsafe {
         let own = wp
             .cast::<u8>()
@@ -87,7 +87,7 @@ unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) ->
     }
 }
 /// `HL_ATTR(HLF_MSG)`
-unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
+pub(crate) unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
     // HLF_MSG
     unsafe { *(*(&raw const globals::hl_attr_active).cast::<*mut i32>()).add(63) }
 }
@@ -150,25 +150,14 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     ruler: (&raw const globals::p_ru).cast(),
     redraw_cmdline: (&raw mut globals::redraw_cmdline).cast(),
     redraw_tabline: (&raw const globals::redraw_tabline).cast(),
-    // FR_COL
-    frame_col: 2,
     decorations: &raw const crate::decoration_retired::reovim_decoration_host,
     state: (&raw const globals::State).cast(),
-    // offsetof(win_T, w_nrwidth_line_count)
-    win_nrwidth_line_count: 10912,
-    // offsetof(win_T, w_maxscwidth)
-    win_max_sign_width: 680,
-    // offsetof(win_T, w_scwidth)
-    win_sign_width: 672,
     ruler_column: (&raw mut globals::ru_col).cast(),
     showcmd: (&raw const globals::p_sc).cast(),
     showcmd_location: (&raw const globals::p_sloc).cast(),
     columns: (&raw const globals::Columns).cast(),
-    // offsetof(win_T, w_p_rl)
-    win_rightleft: 1008,
     default_view: (&raw const globals::default_gridview).cast(),
     compatibility: (&raw const globals::p_cpo).cast(),
-    window_highlight: reovim_screen_window_highlight,
     message_row: (&raw mut globals::msg_row).cast(),
     message_col: (&raw mut globals::msg_col).cast(),
     default_grid: (&raw mut globals::default_grid).cast(),
@@ -176,7 +165,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     rows: (&raw const globals::Rows).cast(),
     tab_click_definitions: (&raw mut globals::tab_page_click_defs).cast(),
     tab_click_count: (&raw mut globals::tab_page_click_defs_size).cast(),
-    message_highlight: reovim_screen_message_highlight,
     updating_screen: (&raw const globals::updating_screen).cast(),
     redrawing_disabled: (&raw mut globals::RedrawingDisabled).cast(),
     highlights: (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),

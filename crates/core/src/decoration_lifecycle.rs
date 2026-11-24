@@ -10,7 +10,6 @@ pub struct Host {
     pub decoration: *const DecorationHost,
     pub state: *mut DecorState,
     pub groups: *const crate::highlight_group::boundary::BoundaryHost,
-    pub any_folding: unsafe extern "C" fn(*mut c_void) -> bool,
 }
 /// # Safety
 /// Text payload is transferred into Native-owned allocated decoration storage.
@@ -115,7 +114,7 @@ pub unsafe extern "C" fn reovim_win_lines_concealed(
 ) -> bool {
     unsafe {
         let h = &*host;
-        (h.any_folding)(window)
+        crate::decoration_retired::any_folding(window)
             || *window
                 .cast::<u8>()
                 .add((*h.decoration).win_conceallevel)

@@ -19,7 +19,6 @@ use core::{
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
-use crate::ffi::utf8proc::utf8proc_grapheme_break;
 use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::ui::retired::{ui_call_grid_resize, ui_call_grid_scroll};
 
@@ -128,7 +127,6 @@ pub static reovim_grid_host: Host = Host {
             .cast(),
     regex: &raw const crate::regex::reovim_regex_host,
     arabic_host: &raw const crate::regex::REOVIM_ARABIC_HOST.0,
-    first_break: utf8proc_grapheme_break,
     last_handle: &raw mut reovim_grid_last_handle,
     highlight: &raw const reovim_highlight_core_host,
     windows: &raw const crate::value::window::reovim_window_host,

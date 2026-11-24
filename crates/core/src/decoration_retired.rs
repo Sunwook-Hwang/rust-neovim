@@ -65,7 +65,7 @@ unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
 }
 
 // `static` callbacks of the retired file, ported one to one.
-unsafe extern "C" fn any_folding(window: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn any_folding(window: *mut c_void) -> bool {
     unsafe { hasAnyFolding(window) != 0 }
 }
 pub(crate) unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
@@ -183,7 +183,6 @@ pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
     state: (&raw mut globals_retired::decor_state).cast(),
     groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
         .cast(),
-    any_folding,
 };
 
 /// `reovim_decoration_host` of the retired `decoration.c`.

@@ -65,8 +65,6 @@ pub struct Host {
     pub border_names: *const *const u8,
     pub alignment: *const u32,
     pub redraw: *mut bool,
-    pub close_grid: unsafe extern "C" fn(i64),
-    pub destroy_grid: unsafe extern "C" fn(i64),
 
     pub screen: *const crate::screen::ScreenHost,
     pub command_window: *const *mut c_void,
@@ -867,7 +865,7 @@ unsafe fn display(
                 || (*h.mode & COMMAND_MODE != 0 && *(*h.ui).extensions.add(3));
         }
         (*state).rightleft = *h.mode & COMMAND_MODE == 0
-            && load::<i32>(*w.current_win, (*h.screen).win_rightleft) != 0;
+            && load::<i32>(*w.current_win, crate::screen::WIN_RIGHTLEFT) != 0;
         let border = border_width(h);
         let mut repeat = 0;
         loop {
@@ -1250,7 +1248,7 @@ unsafe fn show_menu(
         (*state).scrollbar = 0;
         (*state).height = (*state).size;
         let w = &*(*h.grids).windows;
-        (*state).rightleft = load::<i32>(*w.current_win, (*h.screen).win_rightleft) != 0;
+        (*state).rightleft = load::<i32>(*w.current_win, crate::screen::WIN_RIGHTLEFT) != 0;
         position_at_mouse(h, 20);
         (*state).selected = -1;
         (*state).first = 0;
@@ -1330,7 +1328,7 @@ unsafe fn make_popup(
             *h.mouse_row.cast_mut() =
                 (*view).row + load::<i32>(window, crate::value::window::WIN_WROW);
             *h.mouse_col.cast_mut() = (*view).col
-                + if load::<i32>(window, (*h.screen).win_rightleft) != 0 {
+                + if load::<i32>(window, crate::screen::WIN_RIGHTLEFT) != 0 {
                     load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH)
                         - load::<i32>(window, crate::value::window::WIN_WCOL)
                         - 1

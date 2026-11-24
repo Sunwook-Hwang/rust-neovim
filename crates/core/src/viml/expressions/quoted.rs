@@ -66,13 +66,13 @@ unsafe fn append(
     size: &mut usize,
     bytes: *const u8,
     length: usize,
-    reader: &super::super::Host,
+    _reader: &super::super::Host,
 ) {
     unsafe {
         let needed = size.wrapping_add(length);
         if needed > *capacity {
             *capacity = needed.max(capacity.saturating_mul(2));
-            *output = (reader.realloc)((*output).cast(), *capacity).cast();
+            *output = crate::allocation::xrealloc((*output).cast(), *capacity).cast();
         }
         ptr::copy_nonoverlapping(bytes, (*output).add(*size), length);
         *size = needed;
@@ -154,7 +154,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
         let mut output = if capacity == 0 {
             ptr::null_mut()
         } else {
-            (reader.malloc)(capacity + usize::from(!double)).cast::<u8>()
+            crate::allocation::xmalloc(capacity + usize::from(!double)).cast::<u8>()
         };
         let mut size = 0;
         let mut position = 1;

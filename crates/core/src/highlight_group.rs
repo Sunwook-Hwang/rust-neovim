@@ -36,17 +36,16 @@ pub struct ColorName {
     pub name: *const u8,
     pub color: i32,
 }
+pub(crate) const COLORS_COUNT: usize = 708;
 #[repr(C)]
 pub struct GroupHost {
     pub groups: *mut GArray,
     pub normal_fg: *const i32,
     pub normal_bg: *const i32,
     pub colors: *const ColorName,
-    pub colors_count: usize,
     pub include_none: *const i32,
     pub include_default: *const i32,
     pub include_link: *const i32,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub normal_sp: *mut i32,
     pub normal_cterm_bg: *mut i32,
     pub need_changed: *mut bool,
@@ -348,7 +347,7 @@ pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8, host: *const
         let first = (*name).to_ascii_uppercase();
         for i in (0..h.color_names_count()).rev() {
             let color = *h.color_names().add(i);
-            if first == *color && (h.compare)(name.add(1), color.add(1)) == 0 {
+            if first == *color && retired::strcasecmp(name.add(1), color.add(1)) == 0 {
                 let mut bold = -1;
                 return reovim_lookup_color(i as i32, false, &mut bold, h);
             }
@@ -387,24 +386,24 @@ pub unsafe extern "C" fn reovim_name_to_color(
                 return value;
             }
         }
-        if (h.compare)(name, c"bg".as_ptr().cast()) == 0
-            || (h.compare)(name, c"background".as_ptr().cast()) == 0
+        if retired::strcasecmp(name, c"bg".as_ptr().cast()) == 0
+            || retired::strcasecmp(name, c"background".as_ptr().cast()) == 0
         {
             *index = -4;
             return *h.normal_bg;
         }
-        if (h.compare)(name, c"fg".as_ptr().cast()) == 0
-            || (h.compare)(name, c"foreground".as_ptr().cast()) == 0
+        if retired::strcasecmp(name, c"fg".as_ptr().cast()) == 0
+            || retired::strcasecmp(name, c"foreground".as_ptr().cast()) == 0
         {
             *index = -3;
             return *h.normal_fg;
         }
         let mut low = 0;
-        let mut high = h.colors_count - 1;
+        let mut high = COLORS_COUNT - 1;
         while low < high {
             let mid = (low + high) / 2;
             let color = h.colors.add(mid);
-            let cmp = (h.compare)(name, (*color).name);
+            let cmp = retired::strcasecmp(name, (*color).name);
             if cmp < 0 {
                 high = mid;
             } else if cmp > 0 {
@@ -1855,7 +1854,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                             let color;
                             if argument[0].is_ascii_digit() {
                                 color = h.parse_integer(arg);
-                            } else if (h.compare)(arg, c"fg".as_ptr().cast()) == 0 {
+                            } else if retired::strcasecmp(arg, c"fg".as_ptr().cast()) == 0 {
                                 if *h.normal_cterm_fg() != 0 {
                                     color = *h.normal_cterm_fg() - 1;
                                 } else {
@@ -1863,7 +1862,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                     error = true;
                                     break;
                                 }
-                            } else if (h.compare)(arg, c"bg".as_ptr().cast()) == 0 {
+                            } else if retired::strcasecmp(arg, c"bg".as_ptr().cast()) == 0 {
                                 if *h.normal_cterm_bg > 0 {
                                     color = *h.normal_cterm_bg - 1;
                                 } else {
@@ -1876,7 +1875,9 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                 let mut found = None;
                                 for i in (0..h.color_names_count()).rev() {
                                     let name = *h.color_names().add(i);
-                                    if first == *name && (h.compare)(arg.add(1), name.add(1)) == 0 {
+                                    if first == *name
+                                        && retired::strcasecmp(arg.add(1), name.add(1)) == 0
+                                    {
                                         found = Some(i);
                                         break;
                                     }
@@ -2037,11 +2038,9 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, normal_fg),
         core::mem::offset_of!(GroupHost, normal_bg),
         core::mem::offset_of!(GroupHost, colors),
-        core::mem::offset_of!(GroupHost, colors_count),
         core::mem::offset_of!(GroupHost, include_none),
         core::mem::offset_of!(GroupHost, include_default),
         core::mem::offset_of!(GroupHost, include_link),
-        core::mem::offset_of!(GroupHost, compare),
         core::mem::offset_of!(GroupHost, normal_sp),
         core::mem::offset_of!(GroupHost, normal_cterm_bg),
         core::mem::offset_of!(GroupHost, need_changed),

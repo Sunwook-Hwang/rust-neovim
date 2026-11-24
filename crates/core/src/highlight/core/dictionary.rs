@@ -60,12 +60,6 @@ pub struct KeyTerm {
     pub overline: bool,
     pub nocombine: bool,
 }
-#[repr(C)]
-pub struct Host {
-    pub masks: [u64; 32],
-    pub convert_cterm: unsafe extern "C" fn(*mut KeyTerm, ApiDict, *mut ApiError) -> bool,
-    pub error: unsafe extern "C" fn(*mut ApiError, i32, *const u8, *const u8),
-}
 const FLAG_NAMES: [&::core::ffi::CStr; 19] = [
     c"reverse",
     c"bold",
@@ -91,8 +85,8 @@ const FLAGS: [i32; 19] = [
     1, 2, 4, 8, 16, 24, 32, 40, 64, 128, 256, 512, 0x8000, 0x10000, 0x20000, 0x1000, 0x800, 0x400,
     0x2000,
 ];
-unsafe fn has(d: *const KeyHighlight, index: usize, h: &super::Host) -> bool {
-    unsafe { (*d).present & (*h.dictionary).masks[index] != 0 }
+unsafe fn has(d: *const KeyHighlight, index: usize, _h: &super::Host) -> bool {
+    unsafe { (*d).present & super::retired::MASKS[index] != 0 }
 }
 /// # Safety
 /// Object strings are NUL-terminated; error and group services follow Native contracts.
@@ -109,7 +103,10 @@ pub unsafe fn object_to_color(
             4 => {
                 let text = value.data.string;
                 if text.size == 0
-                    || ((*(*h.groups).groups).compare)(text.data, c"NONE".as_ptr().cast()) == 0
+                    || crate::highlight_group::retired::strcasecmp(
+                        text.data,
+                        c"NONE".as_ptr().cast(),
+                    ) == 0
                 {
                     return -1;
                 }
@@ -271,7 +268,7 @@ pub unsafe fn dict2hlattrs(
         let provided = has(d, 28, h);
         if provided {
             let mut t: KeyTerm = mem::zeroed();
-            if !((*h.dictionary).convert_cterm)(&mut t, (*d).cterm, error) {
+            if !super::retired::reovim_hl_cterm_definition(&mut t, (*d).cterm, error) {
                 return empty;
             }
             termmask = 0;

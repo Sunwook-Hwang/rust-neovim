@@ -50,8 +50,6 @@ pub static reovim_pum_host: Host = Host {
     border_names: (&raw const globals_retired::opt_winborder_values).cast(),
     alignment: (&raw const globals_retired::cia_flags).cast(),
     redraw: (&raw mut globals_retired::must_redraw_pum).cast(),
-    close_grid: crate::ui::retired::ui_call_win_close,
-    destroy_grid: crate::ui::retired::ui_call_grid_destroy,
     screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
     command_window: (&raw const globals_retired::cmdline_win).cast(),
     // kZIndexPopupMenu, kZIndexCmdlinePopupMenu

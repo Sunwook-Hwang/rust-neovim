@@ -916,7 +916,7 @@ pub(super) unsafe fn reovim_winline_margins(
         } else {
             super::reovim_draw_foldcolumn(w, line);
             let mut index = 0;
-            while index < *field::<i32>(w, screen.win_sign_width) {
+            while index < *field::<i32>(w, crate::screen::WIN_SIGN_WIDTH) {
                 super::reovim_draw_sign(false, w, line, index);
                 index += 1;
             }

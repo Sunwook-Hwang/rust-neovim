@@ -45,7 +45,6 @@ pub struct Host {
     pub options: *const crate::options::OptionHost,
     pub regex: *const crate::regex::RegexHost,
     pub arabic_host: *const crate::regex::ArabicHost,
-    pub first_break: unsafe extern "C" fn(i32, i32) -> bool,
     pub last_handle: *mut i32,
     pub highlight: *const crate::highlight::core::Host,
     pub windows: *const crate::value::window::WindowHost,
@@ -820,7 +819,7 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
                 p,
                 blen,
                 &mut first,
-                |c| !(h.first_break)(32, c),
+                |c| !crate::ffi::utf8proc::utf8proc_grapheme_break(32, c),
                 |a, b, state| {
                     crate::grapheme::composes(
                         a,

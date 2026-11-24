@@ -238,7 +238,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
             p,
             length,
             &mut first,
-            |c| !(grid.first_break)(32, c),
+            |c| !crate::ffi::utf8proc::utf8proc_grapheme_break(32, c),
             |a, b, state| {
                 crate::grapheme::composes(
                     a,
@@ -1473,7 +1473,6 @@ pub(crate) unsafe fn reovim_draw_statuscol(
     column: *mut crate::statusline::StatusColumn,
 ) {
     unsafe {
-        let s = &*screen_host();
         let status = &*status_host();
         let line_number = (*line).line
             - i32::from((*line).virtual_line_count - (*line).filler_todo < (*line).virtual_below);
@@ -1487,17 +1486,17 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         };
         let mut buffer = vec![0u8; status.name_capacity];
         if load::<i32>(win, crate::screen::WIN_STATUSCOL_LINE_COUNT)
-            != load::<i32>(win, s.win_nrwidth_line_count)
+            != load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT)
         {
             *win.cast::<u8>()
                 .add(crate::screen::WIN_STATUSCOL_LINE_COUNT)
-                .cast::<i32>() = load(win, s.win_nrwidth_line_count);
+                .cast::<i32>() = load(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 status.virtual_line_variable,
                 0,
                 (*status.messages).vars,
             );
-            let count = load::<i32>(win, s.win_nrwidth_line_count);
+            let count = load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
             let width = crate::statusline::reovim_build_statuscol_str(
                 win,
                 count,
@@ -1540,7 +1539,9 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         if empty || (width > (*column).width && (*column).width < MAXIMUM_STATUS_WIDTH) {
             let number_width = win.cast::<u8>().add(NUMBER_WIDTH).cast::<i32>();
             if empty {
-                *win.cast::<u8>().add(s.win_nrwidth_line_count).cast::<i32>() = 0;
+                *win.cast::<u8>()
+                    .add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
+                    .cast::<i32>() = 0;
                 *number_width = i32::from(
                     load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
                         || load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0,

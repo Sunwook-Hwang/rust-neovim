@@ -4,7 +4,6 @@ use crate::value::expression::evaluator::{self, parser::*};
 use crate::viml::{self, Host, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
-unsafe extern "C" fn unused_check(_: bool) {}
 
 unsafe fn push(
     stack: *mut Stack,
@@ -227,14 +226,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             }
             return 1;
         }
-        let array = &*(*h.values()).array;
-        let allocation = Host {
-            mbyte: ptr::null(),
-            malloc: array.alloc,
-            realloc: array.realloc,
-            free: array.free,
-            check: unused_check,
-        };
+        let allocation = Host { mbyte: ptr::null() };
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);

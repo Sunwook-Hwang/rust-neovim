@@ -4146,7 +4146,7 @@ export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut u8,s
     }
     let mut group=0;
     let fill=crate::statusline::reovim_fillchar_status(&mut group,*w.current_win,h.completion_status);
-    let attribute=(screen.window_highlight)(*w.current_win,group);
+    let attribute=crate::screen::retired::reovim_screen_window_highlight(*w.current_win,group);
     let mut length=if *first==0 { *buffer=0;0 } else { *buffer=b'<';*buffer.add(1)=b' ';*buffer.add(2)=0;2 };
     cells=length as i32;
     let mut index = *first;

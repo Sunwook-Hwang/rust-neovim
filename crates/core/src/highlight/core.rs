@@ -48,7 +48,6 @@ pub struct Host {
     pub arrays: *const ArrayHost,
     pub groups: *const BoundaryHost,
     pub providers: *const ProviderHost,
-    pub dictionary: *const dictionary::Host,
     pub entries: *mut Set,
     pub combine: *mut Map,
     pub blend: *mut Map,
@@ -63,8 +62,6 @@ pub struct Host {
     pub last_attributes: *mut i32,
     pub active_attributes: *mut *mut i32,
     pub names: *const *const u8,
-    pub count: i32,
-    pub max_entries: i32,
     pub constants: [i32; 6],
     pub ns_fast: *const i32,
     pub ns_win: *mut i32,
@@ -308,7 +305,7 @@ pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
             clear_map(h.blend, h);
             clear_map(h.through, h);
             maps::reovim_mh_clear(ptr::addr_of_mut!((*h.urls).hash), h.arrays);
-            ptr::write_bytes(h.last_attributes, 0xff, h.count as usize);
+            ptr::write_bytes(h.last_attributes, 0xff, retired::HLF_COUNT as usize);
             highlight_group::reovim_highlight_attr_set_all((*h.groups).groups);
             highlight_group::reovim_highlight_changed((*h.groups).groups);
             crate::screen::reovim_screen_invalidate_highlights(
@@ -347,7 +344,7 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
             if status == 0 {
                 return index as i32;
             }
-            if (*h.entries).hash.keys > h.max_entries as u32 {
+            if (*h.entries).hash.keys > retired::MAX_TYPENR as u32 {
                 if *h.recursive || retried {
                     {
                         let messages = &*(*(*h.groups).groups).messages;
@@ -409,7 +406,7 @@ pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
             allocation::reovim_arena_mem_free(memory, h.allocation);
             index += 1;
         }
-        for i in 0..h.count as usize {
+        for i in 0..retired::HLF_COUNT as usize {
             let object = string(*h.names.add(i));
             crate::highlight::core::retired::reovim_hl_remote_group(
                 ui,

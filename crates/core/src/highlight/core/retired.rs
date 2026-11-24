@@ -27,8 +27,8 @@ unsafe extern "C" {
 use crate::ui::retired::ui_call_hl_attr_define;
 
 /// `HLF_COUNT` and `MAX_TYPENR` (highlight_defs.h, vim_defs.h).
-const HLF_COUNT: i32 = 76;
-const MAX_TYPENR: i32 = 65535;
+pub(super) const HLF_COUNT: i32 = 76;
+pub(super) const MAX_TYPENR: i32 = 65535;
 /// `HLF_INACTIVE`, `HLF_NFLOAT`, `HLF_PNI`, `HLF_PST`, `HLF_BORDER` (highlight_defs.h).
 const HLF_INACTIVE: i32 = 60;
 const HLF_NFLOAT: i32 = 62;
@@ -60,6 +60,7 @@ const fn masks() -> [u64; 32] {
     }
     out
 }
+pub(super) const MASKS: [u64; 32] = masks();
 
 // File-scope state of the retired C file (`SET_INIT`/`MAP_INIT` are all zero).
 static mut hlstate_active: bool = false;
@@ -77,7 +78,7 @@ static mut reovim_namespace_recursive: i32 = 0;
 /// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three
 /// `reovim_api_indirect_*` fields named Rust `C-unwind` functions; the `C` ABI entries below
 /// call them directly.
-unsafe extern "C" fn reovim_hl_cterm_definition(
+pub(super) unsafe extern "C" fn reovim_hl_cterm_definition(
     dict: *mut KeyTerm,
     values: ApiDict,
     err: *mut ApiError,
@@ -109,14 +110,6 @@ pub(super) unsafe extern "C" fn reovim_hl_convert_definition(
 ) -> bool {
     unsafe { helpers::entry_api_dict_to_keydict(dict, KeyDict_highlight_get_field, values, err) }
 }
-unsafe extern "C" fn hl_dictionary_error(
-    err: *mut ApiError,
-    code: i32,
-    key: *const u8,
-    text: *const u8,
-) {
-    unsafe { incoming::reovim_api_indirect_reovim_hl_dictionary_error(err, code, key, text) }
-}
 pub(super) unsafe extern "C" fn hl_invalid_attribute(err: *mut ApiError, id: i64) {
     unsafe { incoming::reovim_api_indirect_reovim_hl_invalid_attribute(err, id) }
 }
@@ -130,15 +123,7 @@ pub(super) unsafe extern "C" fn hl_remote_define(
     unsafe { incoming::reovim_api_indirect_reovim_hl_remote_define(ui, id, rgb, cterm, info) }
 }
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
-unsafe impl Sync for dictionary::Host {}
 unsafe impl Sync for Host {}
-/// The file-static `reovim_highlight_dictionary_host`; exported (under its C name) only so
-/// the verify test can read it.
-pub static reovim_highlight_dictionary_host: dictionary::Host = dictionary::Host {
-    masks: masks(),
-    convert_cterm: reovim_hl_cterm_definition,
-    error: hl_dictionary_error,
-};
 #[unsafe(no_mangle)]
 pub static reovim_highlight_core_host: Host = Host {
     allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
@@ -146,7 +131,6 @@ pub static reovim_highlight_core_host: Host = Host {
     groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
         .cast(),
     providers: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast(),
-    dictionary: &raw const reovim_highlight_dictionary_host,
     entries: &raw mut attr_entries,
     combine: &raw mut combine_attr_entries,
     blend: &raw mut blend_attr_entries,
@@ -161,8 +145,6 @@ pub static reovim_highlight_core_host: Host = Host {
     last_attributes: (&raw mut globals_retired::highlight_attr_last).cast(),
     active_attributes: (&raw mut globals_retired::hl_attr_active).cast(),
     names: (&raw const globals_retired::hlf_names).cast(),
-    count: HLF_COUNT,
-    max_entries: MAX_TYPENR,
     constants: [HLF_INACTIVE, HLF_NFLOAT, HLF_PNI, HLF_PST, HLF_BORDER, 0],
     ns_fast: (&raw const globals_retired::ns_hl_fast).cast(),
     ns_win: (&raw mut globals_retired::ns_hl_win).cast(),

@@ -1977,8 +1977,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn destroy_grid(&self, handle: i32) {
         unsafe {
-            let popup = (*crate::host_tables::api_vim()).popup;
-            ((*popup).destroy_grid)(handle.into());
+            crate::ui::retired::ui_call_grid_destroy(handle.into());
         }
     }
     #[inline]
@@ -2103,8 +2102,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn close_grid(&self, grid: i32) {
         unsafe {
-            let popup = (*crate::host_tables::api_vim()).popup;
-            ((*popup).close_grid)(grid.into());
+            crate::ui::retired::ui_call_win_close(grid.into());
         }
     }
     #[inline]

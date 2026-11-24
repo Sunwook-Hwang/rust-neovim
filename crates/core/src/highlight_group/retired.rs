@@ -52,7 +52,7 @@ use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn strcasecmp(left: *const u8, right: *const u8) -> i32;
+    pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     fn strncasecmp(left: *const u8, right: *const u8, count: usize) -> i32;
 }
 
@@ -3826,11 +3826,9 @@ pub static reovim_highlight_group_host: GroupHost = GroupHost {
     normal_fg: (&raw mut globals_retired::normal_fg).cast_const().cast(),
     normal_bg: (&raw mut globals_retired::normal_bg).cast_const().cast(),
     colors: (&raw mut color_name_table).cast::<ColorName>().cast_const(),
-    colors_count: 708,
     include_none: (&raw const globals_retired::include_none).cast(),
     include_default: (&raw const globals_retired::include_default).cast(),
     include_link: (&raw const globals_retired::include_link).cast(),
-    compare: strcasecmp,
     normal_sp: (&raw mut globals_retired::normal_sp).cast(),
     normal_cterm_bg: (&raw mut globals_retired::cterm_normal_bg_color).cast(),
     need_changed: (&raw mut globals_retired::need_highlight_changed).cast(),

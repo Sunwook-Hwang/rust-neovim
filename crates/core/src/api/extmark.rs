@@ -962,7 +962,7 @@ unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
 unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
     unsafe {
         let buf = *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
-        let map = field::<Map>(buf, crate::extmark::native::REOVIM_EXTMARK_HOST.0.namespace);
+        let map = field::<Map>(buf, crate::extmark::Host::NAMESPACE);
         !maps::reovim_map_ref(
             map,
             ptr::addr_of!(ns).cast(),

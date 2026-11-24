@@ -132,7 +132,7 @@ pub unsafe fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool, h: &
                         &mut error,
                         h,
                     );
-                    fallback = if dict.present & (*h.dictionary).masks[31] != 0 {
+                    fallback = if dict.present & super::retired::MASKS[31] != 0 {
                         dict.fallback
                     } else {
                         true
@@ -265,12 +265,14 @@ pub unsafe fn update_ns_hl(ns: i32, h: &Host) {
         )
         .cast::<*mut i32>();
         if (*slot).is_null() {
-            *slot =
-                allocation::reovim_xmalloc(h.count as usize * mem::size_of::<i32>(), h.allocation)
-                    .cast();
+            *slot = allocation::reovim_xmalloc(
+                super::retired::HLF_COUNT as usize * mem::size_of::<i32>(),
+                h.allocation,
+            )
+            .cast();
         }
         let attrs = *slot;
-        for index in 1..h.count {
+        for index in 1..super::retired::HLF_COUNT {
             let name = *h.names.add(index as usize);
             let id = highlight_group::reovim_syn_check_group(
                 name,

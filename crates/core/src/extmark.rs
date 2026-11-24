@@ -65,7 +65,6 @@ pub struct UndoObject {
 pub struct Host {
     pub tree: *const TreeHost,
     pub decoration: *const DecorationHost,
-    pub namespace: usize,
 }
 
 impl Host {
@@ -94,7 +93,7 @@ impl Host {
         (&raw const crate::decoration_provider::curbuf_splice_pending).cast()
     }
     /// `offsetof(buf_T, b_extmark_ns)`
-    const NAMESPACE: usize = 12600;
+    pub(crate) const NAMESPACE: usize = 12600;
     /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
     const SIGN_COUNT_LEN: usize = 9;
     #[inline(always)]
