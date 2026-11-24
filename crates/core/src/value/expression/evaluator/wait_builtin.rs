@@ -16,7 +16,6 @@ unsafe fn values(h: &Host) -> *const ValueHost {
 }
 /// # Safety
 /// Watcher uses Native allocation and may outlive this call until its close callback runs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -25,7 +24,6 @@ pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void, host: *const H
 }
 /// # Safety
 /// Native loop close state and watcher lifetime are read on the event loop thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -40,7 +38,6 @@ pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void, host: *const Host
 }
 /// # Safety
 /// Arguments have the Native wait contract; callbacks may reenter the evaluator and mutate error state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_builtin(
     args: *mut Value,
     result: *mut Value,

@@ -5,15 +5,12 @@
 //! Every scalar host field is the value of the original C initializer and every pointer
 //! names the same object or function (checked by
 //! `tests/evalrpc_retired_decode_encode_verify.py`).
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::*;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_evaluator_host: EvaluatorHost;
-    pub(crate) static eval_msgpack_type_lists: [*const List; 8];
-    static mut IObuff: [u8; IOSIZE];
-}
+use crate::startup::globals_retired::IObuff;
+pub(crate) use crate::value::expression::evaluator::vars::retired::eval_msgpack_type_lists;
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 
 /// `IOSIZE` (`1024 + 1`).
 const IOSIZE: usize = 1025;
@@ -161,7 +158,6 @@ fn evaluator() -> *const EvaluatorHost {
 
 /// # Safety
 /// `encode_blob_write()` contract: `data` is a live blob, `buffer` readable for `length`.
-#[unsafe(export_name = "encode_blob_write")]
 pub unsafe extern "C" fn retired_encode_blob_write(
     data: *mut c_void,
     buffer: *const u8,
@@ -181,7 +177,6 @@ pub unsafe extern "C" fn retired_encode_list_write(
 }
 /// # Safety
 /// `encode_vim_list_to_buf()` contract.
-#[unsafe(export_name = "encode_vim_list_to_buf")]
 pub unsafe extern "C" fn retired_encode_vim_list_to_buf(
     list: *const List,
     length: *mut usize,
@@ -191,7 +186,6 @@ pub unsafe extern "C" fn retired_encode_vim_list_to_buf(
 }
 /// # Safety
 /// `encode_read_from_list()` contract.
-#[unsafe(export_name = "encode_read_from_list")]
 pub unsafe extern "C" fn retired_encode_read_from_list(
     state: *mut ListReader,
     buffer: *mut u8,
@@ -202,13 +196,11 @@ pub unsafe extern "C" fn retired_encode_read_from_list(
 }
 /// # Safety
 /// `encode_check_json_key()` contract: `tv` is a live value.
-#[unsafe(export_name = "encode_check_json_key")]
 pub unsafe extern "C" fn retired_encode_check_json_key(tv: *const Value) -> bool {
     unsafe { reovim_encode_check_json_key(evaluator(), tv) }
 }
 /// # Safety
 /// `encode_tv2string()` contract.
-#[unsafe(export_name = "encode_tv2string")]
 pub unsafe extern "C" fn retired_encode_tv2string(tv: *mut Value, length: *mut usize) -> *mut u8 {
     unsafe { reovim_encode_tv2string(evaluator(), tv, length) }
 }
@@ -226,7 +218,6 @@ pub unsafe extern "C" fn retired_encode_tv2json(tv: *mut Value, length: *mut usi
 }
 /// # Safety
 /// `encode_init_lrstate()` contract: `list` is a live list.
-#[unsafe(export_name = "encode_init_lrstate")]
 pub unsafe extern "C" fn retired_encode_init_lrstate(list: *const List) -> ListReader {
     unsafe { reovim_encode_init_lrstate(evaluator(), list) }
 }

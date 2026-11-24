@@ -13,9 +13,7 @@ macro_rules! export {
         }
     };
 }
-unsafe extern "C" {
-    static reovim_cursor_host: crate::cursor::CursorHost;
-}
+use crate::cursor::retired::reovim_cursor_host;
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
 // these Rust owners. Word motions run them per character, so they call them directly.
 unsafe fn gchar_cursor() -> i32 {
@@ -331,7 +329,6 @@ unsafe fn inmacro(opt: *const u8, s: *const u8) -> bool {
 }
 /// # Safety
 /// Both arguments are NUL-terminated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_inmacro(
     opt: *const u8,
     s: *const u8,

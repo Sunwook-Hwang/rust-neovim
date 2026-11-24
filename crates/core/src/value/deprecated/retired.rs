@@ -6,42 +6,15 @@
 use crate::garray::GArray;
 use crate::value::expression::evaluator::CallbackReader;
 use crate::value::{Callback, Value, ValueHost};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
-// C globals, and C functions the ported callbacks call. Other
-// modules declare some of the same symbols with other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_value_host: u8;
-    static e_invarg: c_char;
-    static e_invarg2: c_char;
-    static e_api_spawn_failed: c_char;
-    static mut firstbuf: *mut c_void;
-
-    pub(super) fn check_secure() -> bool;
-    fn channel_job_start(
-        argv: *mut *mut u8,
-        exepath: *const u8,
-        on_stdout: CallbackReader,
-        on_stderr: CallbackReader,
-        on_exit: Callback,
-        pty: bool,
-        rpc: bool,
-        overlapped: bool,
-        detach: bool,
-        stdin_mode: i32,
-        cwd: *const u8,
-        pty_width: u16,
-        pty_height: u16,
-        env: *mut c_void,
-        status_out: *mut i64,
-    ) -> *mut c_void;
-    fn channel_create_event(channel: *mut c_void, source: *const u8);
-    fn find_job(id: u64, show_error: bool) -> *mut c_void;
-    fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool;
-    fn f_jobstop(args: *mut Value, ret: *mut Value, data: *mut c_void);
-    fn f_jobstart(args: *mut Value, ret: *mut Value, data: *mut c_void);
-}
+pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
+use crate::event::channel::retired::{channel_close, channel_create_event, channel_job_start};
+use crate::startup::globals_retired::{e_api_spawn_failed, e_invarg, e_invarg2, firstbuf};
+use crate::value::expression::evaluator::channel_builtins::channel_builtins_funcs_retired::f_jobstop;
+use crate::value::expression::evaluator::job_start::job_start_funcs_retired::f_jobstart;
+use crate::value::expression::evaluator::retired::find_job;
+use crate::value::typval_retired::reovim_value_host;
 
 /// `kChannelStdinPipe` (channel_defs.h) and `kChannelPartRpc` (channel.h).
 const CHANNEL_STDIN_PIPE: i32 = 0;
@@ -60,7 +33,7 @@ pub(super) const fn spawn_failed() -> *const u8 {
     (&raw const e_api_spawn_failed).cast()
 }
 pub(super) const fn first_buffer() -> *mut *mut c_void {
-    &raw mut firstbuf
+    (&raw mut firstbuf).cast()
 }
 
 /// `CALLBACK_NONE` (typval_defs.h): only `type = kCallbackNone` (0) is set.
@@ -136,10 +109,22 @@ pub(super) unsafe fn native_close_rpc(id: u64, error: *mut *const u8) -> bool {
     unsafe { channel_close(id, CHANNEL_PART_RPC, error) }
 }
 pub(super) unsafe fn native_jobstop(args: *mut Value, ret: *mut Value, data: *mut c_void) {
-    unsafe { f_jobstop(args, ret, data) }
+    unsafe {
+        f_jobstop(
+            args,
+            ret,
+            crate::value::expression::evaluator::funcs_retired::Data { null: data },
+        )
+    }
 }
 pub(super) unsafe fn native_jobstart(args: *mut Value, ret: *mut Value, data: *mut c_void) {
-    unsafe { f_jobstart(args, ret, data) }
+    unsafe {
+        f_jobstart(
+            args,
+            ret,
+            crate::value::expression::evaluator::funcs_retired::Data { null: data },
+        )
+    }
 }
 
 // C entry points of the retired file.

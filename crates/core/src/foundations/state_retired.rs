@@ -10,16 +10,14 @@ use crate::input::state::{
 };
 use core::ffi::c_void;
 
-unsafe extern "C" {
-    static reovim_input_buffer_host: u8;
-    static reovim_value_host: u8;
-    static reovim_evaluator_host: u8;
-    static motion_force: i32;
-    static restart_edit: i32;
-    static mut last_mode: [u8; 4];
-    static global_busy: i32;
-    static debug_mode: bool;
-}
+use crate::input::buffer::retired::reovim_input_buffer_host;
+use crate::startup::globals_retired::{
+    State, VIsual_active, VIsual_mode, VIsual_select, curbuf, debug_mode, exmode_active, finish_op,
+    global_busy, got_int, last_mode, main_loop, motion_force, must_redraw, need_wait_return,
+    restart_VIsual_select, restart_edit, typebuf, virtual_op,
+};
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::typval_retired::reovim_value_host;
 
 // offsetof(Loop, events)
 const LOOP_EVENTS: usize = 1072;
@@ -45,35 +43,30 @@ pub static reovim_state_host: StateHost = StateHost {
     buffers: (&raw const reovim_input_buffer_host).cast(),
     values: (&raw const reovim_value_host).cast(),
     evaluator: (&raw const reovim_evaluator_host).cast(),
-    events: ((&raw const crate::startup::globals_retired::main_loop).cast::<u8>())
-        .wrapping_byte_add(LOOP_EVENTS)
-        .cast(),
-    typeahead_length: ((&raw const crate::startup::globals_retired::typebuf).cast::<u8>())
-        .wrapping_byte_add(TYPEBUF_LEN)
-        .cast(),
-    typeahead_change: ((&raw const crate::startup::globals_retired::typebuf).cast::<u8>())
+    events: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
+    typeahead_length: (&raw const typebuf).wrapping_byte_add(TYPEBUF_LEN).cast(),
+    typeahead_change: (&raw const typebuf)
         .wrapping_byte_add(TYPEBUF_CHANGE)
         .cast(),
-    redraw: (&raw const crate::startup::globals_retired::must_redraw).cast::<i32>(),
-    wait_return: (&raw const crate::startup::globals_retired::need_wait_return).cast::<bool>(),
-    mode: (&raw const crate::startup::globals_retired::State).cast::<i32>(),
-    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
-    virtual_operation: (&raw const crate::startup::globals_retired::virtual_op).cast::<i32>(),
-    visual_active: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
-    visual_select: (&raw const crate::startup::globals_retired::VIsual_select).cast::<bool>(),
-    visual_mode: (&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>(),
-    finish_operation: (&raw const crate::startup::globals_retired::finish_op).cast::<bool>(),
-    restart_visual_select: (&raw const crate::startup::globals_retired::restart_VIsual_select)
-        .cast::<i32>(),
-    ex_mode: (&raw const crate::startup::globals_retired::exmode_active).cast::<bool>(),
-    motion_force: &raw const motion_force,
-    restart_edit: &raw const restart_edit,
-    buffer: (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+    redraw: (&raw const must_redraw).cast(),
+    wait_return: (&raw const need_wait_return).cast(),
+    mode: (&raw const State).cast(),
+    interrupted: (&raw const got_int).cast(),
+    virtual_operation: (&raw const virtual_op).cast(),
+    visual_active: (&raw const VIsual_active).cast(),
+    visual_select: (&raw const VIsual_select).cast(),
+    visual_mode: (&raw const VIsual_mode).cast(),
+    finish_operation: (&raw const finish_op).cast(),
+    restart_visual_select: (&raw const restart_VIsual_select).cast(),
+    ex_mode: (&raw const exmode_active).cast(),
+    motion_force: (&raw const motion_force).cast(),
+    restart_edit: (&raw const restart_edit).cast(),
+    buffer: (&raw const curbuf).cast(),
     // offsetof(buf_T, terminal)
     terminal_offset: 12480,
     previous_mode: (&raw mut last_mode).cast(),
-    global_busy: &raw const global_busy,
-    debug_mode: &raw const debug_mode,
+    global_busy: (&raw const global_busy).cast(),
+    debug_mode: (&raw const debug_mode).cast(),
     was_safe: &raw mut was_safe,
     // K_EVENT, EVENT_MODECHANGED, EVENT_SAFESTATE
     event_key: -26365,

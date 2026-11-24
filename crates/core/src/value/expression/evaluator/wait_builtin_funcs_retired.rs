@@ -24,7 +24,7 @@ pub unsafe extern "C" fn reovim_wait_timer_closed(watcher: *mut c_void, _data: *
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_invalid(argument: *const u8) {
     unsafe {
-        crate::message::semsg_fmt(&raw const e_invargval, &[FormatArg::Str(argument)]);
+        crate::message::semsg_fmt((&raw const e_invargval).cast(), &[FormatArg::Str(argument)]);
     }
 }
 
@@ -35,13 +35,15 @@ unsafe impl Sync for Host {}
 pub static reovim_wait_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     loop_pointer: (&raw mut main_loop).cast(),
-    events: (&raw const main_loop).wrapping_add(LOOP_EVENTS).cast(),
-    closing: (&raw const main_loop).wrapping_add(LOOP_CLOSING).cast(),
+    events: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
+    closing: (&raw const main_loop)
+        .wrapping_byte_add(LOOP_CLOSING)
+        .cast(),
     // sizeof(TimeWatcher), offsetof(TimeWatcher, events)
     watcher_size: 192,
     watcher_events: 176,
-    called_emsg: &raw const called_emsg,
-    got_int: &raw mut got_int,
+    called_emsg: (&raw const called_emsg).cast(),
+    got_int: (&raw mut got_int).cast(),
 };
 
 funcs_retired::builtin_wrappers!(@last &raw const reovim_wait_builtin_host;

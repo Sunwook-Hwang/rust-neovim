@@ -130,7 +130,6 @@ unsafe fn list_length(list: *const List) -> i32 {
 /// # Safety
 /// Arguments hold the Native list while process callbacks may mutate it. Prepared
 /// channels acquire explicit references until their event queue and status are collected.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_jobwait(
     args: *mut Value,
     result: *mut Value,

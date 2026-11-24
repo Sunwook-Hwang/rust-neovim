@@ -19,7 +19,6 @@ pub(crate) unsafe fn msgpack_type_list(kind: usize) -> *const List {
 
 /// # Safety
 /// Output, input value and msgpack type data follow Native decoder ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decode_special(
     _host: *const DecodeHost,
     output: *mut Value,
@@ -53,7 +52,6 @@ pub unsafe extern "C" fn reovim_decode_special(
 }
 /// # Safety
 /// Native decoder output is uninitialized and length obeys list allocation limits.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decode_map(
     host: *const DecodeHost,
     output: *mut Value,
@@ -77,7 +75,6 @@ pub unsafe extern "C" fn reovim_decode_map(
 }
 /// # Safety
 /// Source is readable for length bytes; ownership is transferred when allocated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decode_string(
     _host: *const DecodeHost,
     text: *const u8,

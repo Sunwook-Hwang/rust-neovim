@@ -39,14 +39,14 @@ pub static reovim_evaluator_input_host: InputBuiltinHost = InputBuiltinHost {
     buffer: &raw const reovim_input_buffer_host,
     saved: &raw mut ga_userinput,
     secret: &raw mut inputsecret_flag,
-    stars: &raw mut cmdline_star,
-    verbose: &raw const p_verbose,
-    row: &raw mut msg_row,
-    rows: &raw const Rows,
-    lines_left: &raw mut lines_left,
-    scroll: &raw mut msg_scroll,
-    command_row: &raw const cmdline_row,
-    mouse_row: &raw const mouse_row,
+    stars: (&raw mut cmdline_star).cast(),
+    verbose: (&raw const p_verbose).cast(),
+    row: (&raw mut msg_row).cast(),
+    rows: (&raw const Rows).cast(),
+    lines_left: (&raw mut lines_left).cast(),
+    scroll: (&raw mut msg_scroll).cast(),
+    command_row: (&raw const cmdline_row).cast(),
+    mouse_row: (&raw const mouse_row).cast(),
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_evaluator_input_host;

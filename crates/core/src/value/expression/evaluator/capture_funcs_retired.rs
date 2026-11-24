@@ -34,12 +34,12 @@ unsafe impl Sync for CaptureHost {}
 #[unsafe(no_mangle)]
 pub static reovim_capture_host: CaptureHost = CaptureHost {
     evaluator: &raw const reovim_evaluator_host,
-    message_silent: &raw mut msg_silent,
-    error_silent: &raw mut emsg_silent,
-    error_no_redirect: &raw mut emsg_noredir,
-    redirect_off: &raw mut redir_off,
-    capture: &raw mut capture_ga,
-    column: &raw mut msg_col,
+    message_silent: (&raw mut msg_silent).cast(),
+    error_silent: (&raw mut emsg_silent).cast(),
+    error_no_redirect: (&raw mut emsg_noredir).cast(),
+    redirect_off: (&raw mut redir_off).cast(),
+    capture: (&raw mut capture_ga).cast(),
+    column: (&raw mut msg_col).cast(),
 };
 
 /// # Safety

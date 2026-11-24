@@ -12,22 +12,22 @@ pub unsafe extern "C" fn reovim_region_diagnostic(kind: i32, number: i32, text: 
     unsafe {
         match kind {
             0 => {
-                crate::message::emsg(&raw const e_buffer_is_not_loaded);
+                crate::message::emsg((&raw const e_buffer_is_not_loaded).cast());
             }
             1 => {
                 let n = FormatArg::Signed(i64::from(number));
-                crate::message::semsg_fmt(&raw const e_invalid_line_number_nr, &[n]);
+                crate::message::semsg_fmt((&raw const e_invalid_line_number_nr).cast(), &[n]);
             }
             2 => {
                 let n = FormatArg::Signed(i64::from(number));
-                crate::message::semsg_fmt(&raw const e_invalid_column_number_nr, &[n]);
+                crate::message::semsg_fmt((&raw const e_invalid_column_number_nr).cast(), &[n]);
             }
             _ => {
                 let args = [
                     FormatArg::Str(c"type".as_ptr().cast()),
                     FormatArg::Str(text),
                 ];
-                crate::message::semsg_fmt(&raw const e_invargNval, &args);
+                crate::message::semsg_fmt((&raw const e_invargNval).cast(), &args);
             }
         }
     }
@@ -49,8 +49,8 @@ pub static reovim_region_builtin_host: Host = Host {
     mbyte: &raw const reovim_mbyte_host,
     buffer: (&raw mut curbuf).cast(),
     window: (&raw const curwin).cast(),
-    virtual_mode: &raw mut virtual_op,
-    selection: &raw const p_sel,
+    virtual_mode: (&raw mut virtual_op).cast(),
+    selection: (&raw const p_sel).cast(),
     // offsetof(buf_T, b_ml.ml_mfp / b_ml.ml_line_count), offsetof(win_T, w_buffer)
     offsets: [16, 8, 8],
 };

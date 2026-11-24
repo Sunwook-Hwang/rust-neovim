@@ -9,16 +9,7 @@ use crate::profile_retired::{
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::{ffi::CStr, mem::offset_of, ptr};
 
-unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
-    fn fclose(file: *mut c_void) -> i32;
-    fn qsort(
-        base: *mut c_void,
-        length: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
-}
+use crate::ffi::libc_ext::{fclose, fprintf, qsort};
 unsafe fn message(time: u64) -> *const u8 {
     unsafe { reovim_profile_msg(time, (&raw mut message_buffer).cast(), 50) }
 }

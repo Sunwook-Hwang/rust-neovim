@@ -26,7 +26,6 @@ unsafe fn replace(
 }
 /// # Safety
 /// Native environment strings and transferred OS allocations obey dictionary ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_job_environment(
     host: *const Host,
     custom: *const DictItem,

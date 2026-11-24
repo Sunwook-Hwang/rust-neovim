@@ -16,9 +16,7 @@ pub struct Host {
     io: *mut u8,
     io_size: usize,
 }
-unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 unsafe fn values(h: &Host) -> *const ValueHost {
     unsafe { (*(*h.evaluator).expression).value }
 }
@@ -33,7 +31,6 @@ unsafe fn live_terminal(h: &Host, channel: *mut u8) -> bool {
 }
 /// # Safety
 /// Native channel services take argv/environment/callback ownership and can reenter buffer state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, result: *mut Value) {
     unsafe {
         let h = &*host;

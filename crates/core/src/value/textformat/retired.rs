@@ -12,88 +12,66 @@ use super::{
 use crate::value::mbyte::Position;
 use core::ffi::{c_long, c_void};
 
-// Declarations mirror the C prototypes, typed as the host fields take them; other modules
-// spell some of the same symbols with other pointee types or a different unwind marker.
+pub(super) use crate::allocation::{xfree, xstrdup};
+pub(super) use crate::cursor::retired::{
+    entry_check_cursor as check_cursor, entry_check_cursor_col as check_cursor_col,
+    entry_coladvance as coladvance, entry_dec_cursor as dec_cursor,
+    entry_gchar_cursor as gchar_cursor, entry_get_cursor_line_len as get_cursor_line_len,
+    entry_get_cursor_line_ptr as get_cursor_line_ptr,
+    entry_get_cursor_pos_len as get_cursor_pos_len, entry_get_cursor_pos_ptr as get_cursor_pos_ptr,
+    entry_inc_cursor as inc_cursor, entry_pchar_cursor as pchar_cursor,
+};
+pub(super) use crate::cursor::viewport::retired::entry_update_topline as update_topline;
+pub(super) use crate::input::buffer::retired::beep_flush;
+pub(super) use crate::input::edit::retired::{
+    entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
+    entry_get_nolist_virtcol as get_nolist_virtcol, entry_insertchar as insertchar,
+    entry_set_can_cindent as set_can_cindent, entry_undisplay_dollar as undisplay_dollar,
+};
+pub(super) use crate::input::os::line_breakcheck;
+pub(super) use crate::screen::retired::redraw_curbuf_later;
+pub(super) use crate::search::patterns::retired::entry_check_linecomment as check_linecomment;
+pub(super) use crate::storage::change::retired::{
+    del_bytes, del_char, get_leader_len, ins_bytes, ins_str, open_line,
+};
+pub(super) use crate::storage::memline::native::{ml_get, ml_get_len, ml_replace};
+pub(super) use crate::storage::undo::retired::{
+    entry_u_save as u_save, entry_u_save_cursor as u_save_cursor,
+};
+pub(super) use crate::text::strings_retired::xstrnsave;
+pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
+pub(super) use crate::ui::ui_cursor_shape;
+pub(super) use crate::value::cindent::retired::{
+    native_cindent_on as cindent_on, native_get_c_indent as get_c_indent,
+};
+pub(super) use crate::value::expression::evaluator::retired::eval_to_number;
+pub(super) use crate::value::expression::evaluator::vars::retired::{
+    entry_set_vim_var_char as set_vim_var_char, entry_set_vim_var_nr as set_vim_var_nr,
+    entry_set_vim_var_string as set_vim_var_string,
+};
+pub(super) use crate::value::expression::text::retired::{
+    entry_char2cells as char2cells, entry_getwhitecols_curline as getwhitecols_curline,
+};
+pub(super) use crate::value::indent::retired::{
+    entry_change_indent as change_indent, entry_get_expr_indent as get_expr_indent,
+    entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,
+    entry_get_lisp_indent as get_lisp_indent, entry_get_number_indent as get_number_indent,
+    entry_set_indent as set_indent,
+};
+pub(super) use crate::value::marks::retired::entry_mark_col_adjust as mark_col_adjust;
+pub(super) use crate::value::mbyte::retired::{
+    utf_allow_break, utf_allow_break_before, utf_iscomposing_first, utf_ptr2char,
+};
+pub(super) use crate::value::operators::retired::do_join;
+pub(super) use crate::value::window::retired::win_fdccol_count;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(super) fn gchar_cursor() -> i32;
-    pub(super) fn pchar_cursor(c: i8);
-    pub(super) fn get_nolist_virtcol() -> i32;
-    pub(super) fn char2cells(c: i32) -> i32;
-    pub(super) fn get_cursor_line_ptr() -> *mut u8;
-    pub(super) fn get_cursor_pos_ptr() -> *mut u8;
-    pub(super) fn get_cursor_pos_len() -> i32;
-    pub(super) fn get_cursor_line_len() -> i32;
-    pub(super) fn get_leader_len(
-        line: *mut u8,
-        flags: *mut *mut u8,
-        backward: bool,
-        include_space: bool,
-    ) -> i32;
-    pub(super) fn utf_allow_break_before(c: i32) -> bool;
-    pub(super) fn utf_allow_break(cc: i32, ncc: i32) -> bool;
-    pub(super) fn undisplay_dollar();
-    pub(super) fn xstrnsave(string: *const u8, len: usize) -> *mut u8;
-    pub(super) fn xfree(p: *mut c_void);
-    pub(super) fn backspace_until_column(col: i32);
-    pub(super) fn get_number_indent(lnum: i32) -> i32;
-    pub(super) fn ins_bytes(p: *mut u8);
-    pub(super) fn set_can_cindent(val: bool);
-    pub(super) fn line_breakcheck();
-    pub(super) fn u_save_cursor() -> i32;
     pub(super) fn msgmore(n: i32);
-    pub(super) fn xstrdup(string: *const u8) -> *mut u8;
-    pub(super) fn cindent_on() -> bool;
-    pub(super) fn get_expr_indent() -> i32;
-    pub(super) fn get_c_indent() -> i32;
-    pub(super) fn get_indent() -> i32;
-    pub(super) fn get_indent_lnum(lnum: i32) -> i32;
-    pub(super) fn beep_flush();
-    pub(super) fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
-
-    // Called by the ported static callbacks.
-    pub(super) fn dec_cursor() -> i32;
-    pub(super) fn inc_cursor() -> i32;
-    pub(super) fn utf_ptr2char(p: *const u8) -> i32;
-    pub(super) fn open_line(
-        dir: i32,
-        flags: i32,
-        second_line_indent: i32,
-        did_do_comment: *mut bool,
-    ) -> bool;
-    pub(super) fn change_indent(kind: i32, amount: i32, round: i32, call_changed_bytes: bool);
-    pub(super) fn ins_str(s: *mut u8, slen: usize);
-    pub(super) fn set_indent(size: i32, flags: i32) -> bool;
-    pub(super) fn update_topline(wp: *mut c_void);
-    pub(super) fn redraw_curbuf_later(kind: i32);
-    pub(super) fn ml_get(lnum: i32) -> *mut u8;
-    pub(super) fn ml_get_len(lnum: i32) -> i32;
     pub(super) fn startPS(lnum: i32, para: i32, both: bool) -> bool;
-    pub(super) fn u_save(top: i32, bot: i32) -> i32;
-    pub(super) fn insertchar(c: i32, flags: i32, second_indent: i32);
-    pub(super) fn check_cursor_col(win: *mut c_void);
-    pub(super) fn check_cursor(wp: *mut c_void);
-    pub(super) fn ml_replace(lnum: i32, line: *mut u8, copy: bool) -> i32;
-    pub(super) fn del_char(fixpos: bool) -> i32;
-    pub(super) fn win_fdccol_count(wp: *mut c_void) -> i32;
-    pub(super) fn beginline(flags: i32);
     pub(super) fn was_set_insecurely(wp: *mut c_void, opt_idx: i32, opt_flags: i32) -> i32;
-    pub(super) fn set_vim_var_nr(idx: i32, val: i64);
-    pub(super) fn set_vim_var_char(c: i32);
-    pub(super) fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
-    pub(super) fn eval_to_number(expr: *mut u8, use_simple_function: bool) -> i64;
-    pub(super) fn del_bytes(count: i32, fixpos_arg: bool, use_delcombine: bool) -> i32;
-    pub(super) fn do_join(
-        count: usize,
-        insert_space: bool,
-        save_undo: bool,
-        use_formatoptions: bool,
-        setmark: bool,
-    ) -> i32;
 }
 
-// C globals, and functions other modules declare with the plain C ABI; the host fields
-// take those function addresses as `C-unwind` pointers (see `unwind`).
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) static mut curbuf: *mut c_void;
@@ -116,19 +94,6 @@ unsafe extern "C" {
     pub(super) static mut p_smd: i32;
     pub(super) static mut sandbox: i32;
     pub(super) static mut current_sctx: u8;
-    pub(super) fn check_linecomment(line: *mut u8) -> i32;
-    pub(super) fn get_lisp_indent() -> i32;
-    pub(super) fn ui_cursor_shape();
-    pub(super) fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    pub(super) fn utf_iscomposing_first(c: i32) -> bool;
-    pub(super) fn mark_col_adjust(
-        lnum: i32,
-        mincol: i32,
-        lnum_amount: i32,
-        col_amount: i32,
-        spaces: i32,
-    );
-    pub(super) fn getwhitecols_curline() -> isize;
 }
 // File-scope state of the retired C file.
 /// auto_format() added an extra space under the cursor.
@@ -304,7 +269,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_fex_vars(
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_eval_number(expr: *mut u8) -> i64 {
-    unsafe { eval_to_number(expr, true) }
+    unsafe { eval_to_number(expr.cast(), true) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_clear_char() {
     unsafe { set_vim_var_string(VV_CHAR, core::ptr::null(), -1) }

@@ -98,9 +98,7 @@ pub extern "C" fn reovim_profile_cmp(left: u64, right: u64) -> i32 {
         1
     }
 }
-unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 #[unsafe(no_mangle)]
@@ -624,7 +622,7 @@ pub unsafe extern "C" fn reovim_profile_completion_context(
     }
 }
 
-mod report;
+pub(crate) mod report;
 
 crate::foundations::layout!(
     reovim_final_layout_57,

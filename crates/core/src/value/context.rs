@@ -1,12 +1,9 @@
 //! Editor context stack and function snapshots share Native value ownership.
 use super::*;
-use crate::allocation::{self, AllocationHost, Arena};
+use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::options::{OptionData, OptionString, OptionValue};
-use crate::value::expression::evaluator::{
-    EvaluatorHost, parser,
-    userfunc::{self, UserFunctionHost},
-};
+use crate::value::expression::evaluator::{parser, userfunc};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Context {
@@ -37,11 +34,13 @@ const SHADA_READ_FLAGS: i32 = 5;
 const NO_ERROR: i32 = -1;
 const EXCEPTION_ERROR: i32 = 0;
 
+use crate::command::ex_docmd_retired::do_cmdline_cmd;
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::typval_retired::reovim_value_host;
+
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_value_host: ValueHost;
-    static reovim_evaluator_host: EvaluatorHost;
-    static reovim_user_function_host: UserFunctionHost;
     fn shada_encode_regs() -> ApiString;
     fn shada_encode_jumps() -> ApiString;
     fn shada_encode_buflist() -> ApiString;
@@ -50,7 +49,6 @@ unsafe extern "C" {
     fn get_option_value(opt_idx: i32, opt_flags: i32) -> OptionValue;
     fn set_option_value(opt_idx: i32, value: OptionValue, opt_flags: i32) -> *const u8;
     fn optval_free(value: OptionValue);
-    fn do_cmdline_cmd(cmd: *const core::ffi::c_char) -> i32;
 }
 
 unsafe fn ctx_command(cmd: *const u8) -> i32 {

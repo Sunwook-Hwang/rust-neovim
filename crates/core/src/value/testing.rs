@@ -583,9 +583,10 @@ pub(super) unsafe fn reovim_testing_fill(
     }
 }
 
+use crate::ffi::libc_ext::fclose;
+
 unsafe extern "C" {
     fn fgetc(file: *mut c_void) -> i32;
-    fn fclose(file: *mut c_void) -> i32;
 }
 /// # Safety
 /// File APIs and shared I/O buffer follow the Native binary-read contract.

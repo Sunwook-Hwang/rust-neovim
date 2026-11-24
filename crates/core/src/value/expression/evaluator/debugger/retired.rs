@@ -11,15 +11,42 @@ use super::{
     reovim_debug_list, reovim_debug_loop,
 };
 use crate::garray::GArray;
-use crate::value::Callback;
 use core::ffi::c_void;
 use core::ptr;
 
+use crate::command::ex_docmd_retired::do_cmdline;
+pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
+use crate::completion::ex_getln_retired::{
+    c_getcmdline_prompt as getcmdline_prompt, c_getexline as getexline,
+};
+pub(super) use crate::input::buffer::retired::reovim_input_buffer_host;
+use crate::message::emsg;
+pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
+use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+use crate::screen::retired::redraw_all_later;
+pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
+
+#[inline]
+pub(super) unsafe fn vim_regcomp(expr: *const u8, flags: i32) -> *mut u8 {
+    unsafe { crate::regex::entry_vim_regcomp(expr, flags).cast() }
+}
+#[inline]
+pub(super) unsafe fn vim_regexec_prog(
+    prog: *mut *mut u8,
+    ignore_case: bool,
+    line: *const u8,
+    col: i32,
+) -> bool {
+    unsafe { crate::regex::entry_vim_regexec_prog(prog.cast(), ignore_case, line, col) }
+}
+#[inline]
+pub(super) unsafe fn vim_regfree(prog: *mut u8) {
+    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_evaluator_host: u8;
-    pub(super) static reovim_text_host: u8;
-    pub(super) static reovim_input_buffer_host: u8;
     pub(super) static mut debug_backtrace_level: i32;
     pub(super) static mut debug_break_level: i32;
     pub(super) static ex_nesting_level: i32;
@@ -27,7 +54,6 @@ unsafe extern "C" {
     pub(super) static mut emsg_off: i32;
     pub(super) static mut debug_tick: i32;
     pub(super) static mut NameBuff: [u8; MAXPATHL];
-    static mut exestack: GArray;
     static mut curbuf: *mut u8;
     static mut curwin: *mut u8;
     pub(super) static mut msg_scroll: i32;
@@ -51,46 +77,16 @@ unsafe extern "C" {
     static e_invarg2: u8;
     static e_noname: u8;
 
-    fn estack_sfile(which: i32) -> *mut u8;
     fn msg(text: *const u8, hl_id: i32) -> bool;
-    fn emsg(text: *const u8) -> bool;
-    pub(super) fn do_cmdline_cmd(cmd: *const core::ffi::c_char) -> i32;
-    pub(super) fn vim_regexec_prog(
-        prog: *mut *mut u8,
-        ignore_case: bool,
-        line: *const u8,
-        col: i32,
-    ) -> bool;
     pub(super) fn expand_env_save(src: *mut u8) -> *mut u8;
-    pub(super) fn fix_fname(name: *const u8) -> *mut u8;
     fn file_pat_to_reg_pat(
         pat: *const u8,
         pat_end: *const u8,
         allow_dirs: *mut u8,
         no_bslash: i32,
     ) -> *mut u8;
-    pub(super) fn vim_regcomp(expr: *const u8, flags: i32) -> *mut u8;
-    pub(super) fn vim_regfree(prog: *mut u8);
     fn home_replace(buf: *mut c_void, src: *const u8, dst: *mut u8, len: usize, one: bool)
     -> usize;
-    fn getcmdline_prompt(
-        firstc: i32,
-        prompt: *const u8,
-        hl_id: i32,
-        xp_context: i32,
-        xp_arg: *const u8,
-        highlight_callback: Callback,
-        one_key: bool,
-        mouse_used: *mut bool,
-    ) -> *mut u8;
-    fn do_cmdline(
-        cmdline: *mut u8,
-        fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32;
-    fn getexline(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
-    fn redraw_all_later(kind: i32);
     pub(super) fn msg_starthere();
 }
 
@@ -141,7 +137,6 @@ pub(super) static mut reovim_debug_last_command: i32 = 0;
 const _: () = assert!(size_of::<Entry>() == 48);
 
 /// `reovim_debug_stack_name`: `estack_sfile(ESTACK_NONE)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_stack_name() -> *mut u8 {
     unsafe { estack_sfile(0) }
 }
@@ -155,7 +150,6 @@ pub unsafe extern "C" fn reovim_debugger_native_source_line() -> i32 {
     }
 }
 /// `reovim_debug_message`: the debugger's msg/smsg/semsg/emsg calls by kind.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_message(
     kind: i32,
     number: i32,
@@ -266,12 +260,10 @@ pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
     unsafe { *(&raw const curwin).read().add(WINDOW_CURSOR).cast::<i32>() }
 }
 /// `reovim_debug_pattern`: `file_pat_to_reg_pat(name, NULL, NULL, false)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_pattern(name: *const u8) -> *mut u8 {
     unsafe { file_pat_to_reg_pat(name, ptr::null(), ptr::null_mut(), 0) }
 }
 /// `reovim_debug_home`: `home_replace(NULL, name, NameBuff, MAXPATHL, true)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_home(name: *const u8) {
     unsafe {
         home_replace(
@@ -284,7 +276,6 @@ pub unsafe extern "C" fn reovim_debugger_native_home(name: *const u8) {
     }
 }
 /// `reovim_debug_list_message`: one `:breaklist` line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_list_message(
     expression: bool,
     number: i32,
@@ -316,7 +307,6 @@ pub unsafe extern "C" fn reovim_debugger_native_list_message(
 }
 /// `reovim_debug_prompt`: `getcmdline_prompt('>', NULL, 0, EXPAND_NOTHING, NULL,
 /// CALLBACK_NONE, false, NULL)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_prompt() -> *mut u8 {
     unsafe {
         getcmdline_prompt(
@@ -331,13 +321,26 @@ pub unsafe extern "C" fn reovim_debugger_native_prompt() -> *mut u8 {
         )
     }
 }
+unsafe extern "C-unwind" fn debug_getexline(
+    c: i32,
+    cookie: *mut c_void,
+    indent: i32,
+    do_concat: bool,
+) -> *mut u8 {
+    unsafe { getexline(c, cookie, indent, do_concat) }
+}
 /// `reovim_debug_execute_line`: `do_cmdline((char *)line, getexline, NULL, flags)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_execute_line(line: *const u8, flags: i32) -> i32 {
-    unsafe { do_cmdline(line.cast_mut(), getexline, ptr::null_mut(), flags) }
+    unsafe {
+        do_cmdline(
+            line.cast_mut(),
+            Some(debug_getexline),
+            ptr::null_mut(),
+            flags,
+        )
+    }
 }
 /// `reovim_debug_redraw`: `redraw_all_later(kind)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_redraw(kind: i32) {
     unsafe { redraw_all_later(kind) }
 }

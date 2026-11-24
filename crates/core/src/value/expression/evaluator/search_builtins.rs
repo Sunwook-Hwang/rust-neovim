@@ -19,9 +19,7 @@ pub struct Host {
     cursor: usize,
     wanted: usize,
 }
-unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 const NOMOVE: i32 = 1;
 const REPEAT: i32 = 2;
 const COUNT: i32 = 4;
@@ -52,7 +50,6 @@ fn zero() -> Position {
 }
 /// # Safety
 /// Arguments, positions and live Native window/buffer pointers satisfy search's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_common(
     args: *mut Value,
     matched: *mut Position,
@@ -352,7 +349,6 @@ pub unsafe extern "C" fn reovim_search_pair(
 }
 /// # Safety
 /// Pair arguments follow Vimscript's optional flags/skip/line/timeout order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_pair_common(
     args: *mut Value,
     matched: *mut Position,
@@ -430,7 +426,6 @@ pub unsafe extern "C" fn reovim_search_pair_common(
 }
 /// # Safety
 /// Builtin arguments and return value follow the Native search contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_search(args: *mut Value, result: *mut Value, host: *const Host) {
     unsafe {
         let mut flags = 0;
@@ -444,7 +439,6 @@ pub unsafe extern "C" fn reovim_f_search(args: *mut Value, result: *mut Value, h
 }
 /// # Safety
 /// Builtin arguments and return list follow the Native searchpos contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_searchpos(
     args: *mut Value,
     result: *mut Value,
@@ -468,7 +462,6 @@ pub unsafe extern "C" fn reovim_f_searchpos(
 }
 /// # Safety
 /// Builtin arguments follow the Native searchpair contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_searchpair(
     args: *mut Value,
     result: *mut Value,
@@ -480,7 +473,6 @@ pub unsafe extern "C" fn reovim_f_searchpair(
 }
 /// # Safety
 /// Return list is allocated before the paired search, preserving callback-visible order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_searchpairpos(
     args: *mut Value,
     result: *mut Value,

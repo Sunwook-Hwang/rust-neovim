@@ -11,7 +11,7 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 pub unsafe extern "C" fn reovim_context_invalid_index() {
     unsafe {
         crate::message::semsg_fmt(
-            &raw const e_invargNval,
+            (&raw const e_invargNval).cast(),
             &[
                 FormatArg::Str(c"index".as_ptr().cast()),
                 FormatArg::Str(c"out of bounds".as_ptr().cast()),
@@ -33,7 +33,7 @@ pub static reovim_context_builtin_host: ContextBuiltinHost = ContextBuiltinHost 
     // kObjectTypeDict, kErrorTypeNone
     dictionary_kind: 6,
     no_error: -1,
-    did_emsg: &raw mut did_emsg,
+    did_emsg: (&raw mut did_emsg).cast(),
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_context_builtin_host;

@@ -2,7 +2,7 @@
 use super::*;
 use crate::garray::GArray;
 use userfunc::ExCommand;
-mod retired;
+pub(crate) mod retired;
 
 #[repr(C)]
 pub struct Entry {
@@ -45,9 +45,7 @@ unsafe fn input_host() -> *const crate::input::buffer::BufferHost {
     (&raw const retired::reovim_input_buffer_host).cast()
 }
 
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::atoi;
 
 unsafe fn separator(mut text: *mut u8) -> *mut u8 {
     unsafe {
@@ -63,7 +61,6 @@ unsafe fn separator(mut text: *mut u8) -> *mut u8 {
 
 /// # Safety
 /// Text is NULL or NUL-terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
     unsafe {
         if text.is_null() {

@@ -99,57 +99,46 @@ static mut FF_EXPAND_BUFFER: ApiString = ApiString {
     size: 0,
 };
 
+use crate::autocmd::apply_autocmds;
+use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
+use crate::ffi::libc_ext::{isalpha, strtol};
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::os_breakcheck;
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+use crate::paths::retired::{
+    entry_expand_wildcards as expand_wildcards, entry_full_name_save as FullName_save,
+    entry_path_fnamecmp as path_fnamecmp, entry_path_fnamencmp as path_fnamencmp,
+    entry_pathcmp as pathcmp, entry_simplify_filename as simplify_filename,
+    entry_vim_full_name as vim_FullName,
+};
+use crate::value::expression::evaluator::retired::eval_to_string_safe;
+use crate::value::expression::evaluator::vars::retired::{
+    entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
+};
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_host;
 
-use crate::ffi::libc_ext::isalpha;
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+unsafe extern "C-unwind" fn fs_eval_to_string_safe(
+    arg: *mut u8,
+    use_sandbox: bool,
+    keep_script_version: bool,
+) -> *mut u8 {
+    unsafe { eval_to_string_safe(arg.cast(), use_sandbox, keep_script_version).cast() }
+}
 
 unsafe extern "C" {
-    static reovim_option_host: crate::options::OptionHost;
     #[cfg(windows)]
     static psepc: core::ffi::c_char;
     #[cfg(windows)]
     static psepcN: core::ffi::c_char;
-    fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    fn path_fnamencmp(a: *const u8, b: *const u8, n: usize) -> i32;
-    fn get_cursor_line_ptr() -> *mut u8;
-    fn was_set_insecurely(win: *mut core::ffi::c_void, opt_idx: i32, opt_flags: i32) -> i32;
-    fn set_vim_var_string(nr: i32, val: *const u8, len: isize);
     fn has_event(event: i32) -> bool;
-    fn pathcmp(p: *const u8, q: *const u8, maxlen: i32) -> i32;
-    fn FullName_save(fname: *const u8, force: bool) -> *mut u8;
-    fn vim_FullName(
-        fname: *const core::ffi::c_char,
-        buf: *mut core::ffi::c_char,
-        len: usize,
-        force: bool,
-    ) -> i32;
-    fn strtol(s: *const u8, end: *mut *mut u8, base: i32) -> core::ffi::c_long;
-    fn simplify_filename(filename: *mut u8) -> usize;
+    fn was_set_insecurely(win: *mut core::ffi::c_void, opt_idx: i32, opt_flags: i32) -> i32;
 }
 
 unsafe extern "C-unwind" {
-    fn apply_autocmds(
-        event: i32,
-        fname: *const core::ffi::c_char,
-        fname_io: *const core::ffi::c_char,
-        force: bool,
-        buf: *mut core::ffi::c_void,
-    ) -> bool;
     fn get_visual_text(cap: *mut core::ffi::c_void, pp: *mut *mut u8, lenp: *mut usize) -> bool;
-    fn eval_to_string_safe(arg: *mut u8, use_sandbox: bool, keep_script_version: bool) -> *mut u8;
-    fn expand_wildcards(
-        num_pat: i32,
-        pat: *mut *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32;
 }
 
 unsafe extern "C" fn fs_full_name(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32 {
@@ -328,7 +317,7 @@ static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
     expr_script: fs_expr_script,
     insecure: fs_insecure,
     fname: fs_set_fname,
-    eval: eval_to_string_safe,
+    eval: fs_eval_to_string_safe,
     find: find_file_in_path,
     error: fs_name_error,
     line_msg: fs_line_message,
@@ -362,7 +351,7 @@ static CD_HOST: cd::CdCfg = cd::CdCfg {
 
 static FIND_HOST: find::FindCfg = find::FindCfg {
     state: &raw const STATE_HOST,
-    options: &raw const reovim_option_host,
+    options: (&raw const reovim_option_host).cast(),
     namebuf: ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; MAXPATHL]>()).cast(),
     alpha: isalpha,
     path: (&raw const crate::startup::globals_retired::p_path).cast::<*mut u8>(),
@@ -388,7 +377,7 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
 };
 
 static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
-    options: &raw const reovim_option_host,
+    options: (&raw const reovim_option_host).cast(),
     interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
     breakcheck: fs_breakcheck,
     expand: expand_wildcards,

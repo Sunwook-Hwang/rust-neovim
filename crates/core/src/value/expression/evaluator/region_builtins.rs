@@ -214,7 +214,6 @@ pub unsafe extern "C" fn reovim_region_positions(
 }
 /// # Safety
 /// Region result receives allocated Native strings; scratch buffers retain their ABI layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_region_strings(
     args: *mut Value,
     result: *mut Value,
@@ -296,7 +295,6 @@ unsafe fn block_word(block: *mut BlockDefinition, index: usize) -> *mut i32 {
 /// # Safety
 /// Block-preparation callbacks initialize the exact fields read below; other scratch
 /// fields stay unobserved. Return positions are copied into owned Native lists.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_region_ranges(
     args: *mut Value,
     result: *mut Value,

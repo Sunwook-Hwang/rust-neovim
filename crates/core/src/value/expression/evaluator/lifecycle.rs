@@ -1,28 +1,29 @@
 //! Evaluator entrypoints and EXITFREE cleanup preserve native service order.
 use super::*;
+use crate::autocmd::retired::reovim_autocmd_context_host;
+use crate::command::ex_cmds_retired::reovim_write_host;
+use crate::event::libuv_proc::retired::reovim_server_host;
+use crate::ex_eval::retired::reovim_ex_cleanup_host;
+use crate::input::buffer::retired::reovim_input_buffer_host;
+use crate::input::os::retired::reovim_os_input_host;
+use crate::options::retired::{REOVIM_OPTION_HOST, REOVIM_OPTION_STRING_HOST};
+use crate::profile_retired::reovim_profile_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
+use crate::value::expression::evaluator::vars::retired::{
+    reovim_evaluator_host, reovim_var_runtime_host,
+};
+use crate::value::expression::text::retired::reovim_text_host;
+use crate::value::marks::retired::reovim_mark_host;
+use crate::value::mbyte::retired::reovim_mbyte_host;
+use crate::value::typval_retired::reovim_value_control_host;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
+
 unsafe extern "C" {
-    static reovim_var_runtime_host: vars::VarRuntimeHost;
-    static reovim_evaluator_host: EvaluatorHost;
     static reovim_message_core_host: crate::message::Host;
     static reovim_regex_host: crate::regex::RegexHost;
     static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_option_string_host: crate::options::strings::StringHost;
-    static reovim_value_control_host: crate::value::control::ControlHost;
-    static reovim_write_host: crate::command::write_commands::WriteHost;
-    static reovim_autocmd_context_host: crate::autocmd::context::ContextHost;
     static reovim_packer_host: crate::event::packer::Host;
-    static reovim_memline_host: crate::storage::memline::Host;
-    static reovim_profile_host: crate::profile::ProfileHost;
-    static reovim_ex_cleanup_host: crate::ex_eval::cleanup::CleanupHost;
-    static reovim_os_input_host: crate::input::os::OsHost;
-    static reovim_server_host: crate::event::server::Host;
     static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    static reovim_window_host: crate::value::window::WindowHost;
-    static reovim_mark_host: crate::value::marks::MarkHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static reovim_input_buffer_host: crate::input::buffer::BufferHost;
-    static reovim_text_host: crate::value::expression::text::TextHost;
 }
 #[inline]
 pub(crate) fn var_runtime_host() -> *const vars::VarRuntimeHost {
@@ -46,11 +47,11 @@ pub(crate) fn regex_boundary_host() -> *const crate::regex::boundaries::Boundary
 }
 #[inline]
 pub(crate) fn option_host() -> *const crate::options::OptionHost {
-    &raw const reovim_option_host
+    (&raw const REOVIM_OPTION_HOST).cast()
 }
 #[inline]
 pub(crate) fn option_string_host() -> *const crate::options::strings::StringHost {
-    &raw const reovim_option_string_host
+    (&raw const REOVIM_OPTION_STRING_HOST).cast()
 }
 #[inline]
 pub(crate) fn value_control_host() -> *const crate::value::control::ControlHost {
@@ -70,11 +71,11 @@ pub(crate) fn packer_host() -> *const crate::event::packer::Host {
 }
 #[inline]
 pub(crate) fn memline_host() -> *const crate::storage::memline::Host {
-    &raw const reovim_memline_host
+    (&raw const REOVIM_MEMLINE_HOST).cast()
 }
 #[inline]
 pub(crate) fn profile_host() -> *const crate::profile::ProfileHost {
-    &raw const reovim_profile_host
+    (&raw const reovim_profile_host).cast()
 }
 #[inline]
 pub(crate) fn ex_cleanup_host() -> *const crate::ex_eval::cleanup::CleanupHost {
@@ -94,7 +95,7 @@ pub(crate) fn normal_mode_host() -> *const crate::value::normal_mode::NormalHost
 }
 #[inline]
 pub(crate) fn window_host() -> *const crate::value::window::WindowHost {
-    &raw const reovim_window_host
+    (&raw const REOVIM_WINDOW_HOST).cast()
 }
 #[inline]
 pub(crate) fn mark_host() -> *const crate::value::marks::MarkHost {

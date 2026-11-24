@@ -3,13 +3,8 @@
 //! its globals (`reovim_profile_wait_time`, `reovim_profile_input_wait_time`), its
 //! file-scope state, and the `static` callbacks live here.
 #![allow(non_upper_case_globals)]
-use crate::garray::GArray;
-use crate::hashtab::HashTable;
 use crate::profile::{self as owner, startup};
-use crate::value::expression::evaluator::{
-    parser::ScriptContext,
-    userfunc::{Call, ExCommand},
-};
+use crate::value::expression::evaluator::parser::ScriptContext;
 use core::{ffi::c_void, ptr};
 
 // C functions and globals the profile owners and entry points call directly.
@@ -26,24 +21,20 @@ pub(crate) unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 
 use crate::message::emsg;
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 
-#[allow(clashing_extern_declarations)]
+pub(crate) use crate::foundations::garray_retired::reovim_array_host;
+use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
+use crate::runtime::retired::exestack;
+pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
+pub(crate) use crate::text::strings_retired::reovim_text_gettext;
+pub(crate) use crate::value::expression::evaluator::debugger::retired::entry_ex_breakadd as ex_breakadd;
+pub(crate) use crate::value::expression::evaluator::userfunc::retired::{
+    entry_func_tbl_get as func_tbl_get, entry_get_current_funccal as get_current_funccal,
+};
+
 unsafe extern "C" {
-    pub(crate) fn get_current_funccal() -> *mut Call;
-    pub(crate) fn func_tbl_get() -> *mut HashTable;
-    pub(crate) fn get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8;
-    pub(crate) fn ex_breakadd(eap: *mut ExCommand);
-    // `_()`: the removed static `reovim_profile_translate` was `return _(message);`,
-    // which is exactly this remaining C helper.
-    pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
-    static mut exestack: GArray;
-    pub(crate) static mut script_items: GArray;
-    pub(crate) static reovim_array_host: crate::garray::ArrayHost;
     pub(crate) static hash_removed: u8;
-    // Rust owners in the private `profile::report` module, reached by their C names.
-    fn reovim_profile_dump();
-    fn reovim_profile_command(eap: *mut c_void, pause: *mut u64);
 }
 
 /// `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)` (runtime_defs.h).
@@ -132,7 +123,7 @@ pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {
 }
 
 #[unsafe(no_mangle)]
-static reovim_profile_host: u8 = 0;
+pub(crate) static reovim_profile_host: u8 = 0;
 
 #[unsafe(no_mangle)]
 static reovim_startup_host: u8 = 0;
@@ -220,7 +211,7 @@ entry!("profile_signed", profile_signed, (tm: u64) -> i64, owner::reovim_profile
 entry!("profile_cmp", profile_cmp, (tm1: u64, tm2: u64) -> i32, owner::reovim_profile_cmp(tm1, tm2));
 entry!("profile_reset", profile_reset, () -> (), owner::reovim_profile_reset());
 entry!("ex_profile", ex_profile, (eap: *mut c_void) -> (),
-    reovim_profile_command(eap, &raw mut pause_time));
+    reovim_profile_command(eap.cast(), &raw mut pause_time));
 entry!("get_profile_name", get_profile_name, (_xp: *mut c_void, idx: i32) -> *mut u8,
     owner::reovim_profile_completion_name(idx, pexpand_what, (&raw const pexpand_cmds).cast()));
 entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (),

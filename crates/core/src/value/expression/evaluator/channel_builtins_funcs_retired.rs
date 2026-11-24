@@ -49,7 +49,7 @@ pub static reovim_channel_builtin_host: ChannelBuiltinHost = ChannelBuiltinHost 
     parts: [4, 0, 1, 2, 3],
     // kProcTypePty
     pty_type: 1,
-    print_callback: &raw mut on_print,
+    print_callback: (&raw mut on_print).cast(),
 };
 
 #[unsafe(no_mangle)]
@@ -59,7 +59,7 @@ pub static reovim_jobwait_host: JobWaitHost = JobWaitHost {
     offsets: [24, 32, 60, 16],
     // kChannelStreamProc
     process_type: 0,
-    main_events: (&raw const main_loop).wrapping_add(LOOP_EVENTS).cast(),
+    main_events: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_channel_builtin_host;

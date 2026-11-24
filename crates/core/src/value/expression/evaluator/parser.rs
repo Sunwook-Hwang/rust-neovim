@@ -2606,10 +2606,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
         userfunc::reovim_user_restore_funccal(gc::user_host());
     }
 });
-unsafe extern "C" {
-    fn atol(source: *const u8) -> std::ffi::c_long;
-    fn strchr(source: *const u8, c: i32) -> *mut u8;
-}
+use crate::ffi::libc_ext::{atol, strchr};
 parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
     unsafe {
         let saved = *e.cpoptions;
@@ -2920,7 +2917,6 @@ parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());
 
 /// # Safety
 /// Native blob and input slice remain live for this append operation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_encode_blob_write(
     host: *const EvaluatorHost,
     data: *mut c_void,

@@ -8,12 +8,10 @@ use crate::profile_retired::{
 
 #[repr(transparent)]
 pub struct StartupHost(u8);
+use crate::ffi::libc_ext::{fclose, fopen, fprintf};
+use crate::ffi::libuv::uv_err_name;
 unsafe extern "C" {
-    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
-    fn fclose(file: *mut c_void) -> i32;
     fn setvbuf(file: *mut c_void, buffer: *mut u8, mode: i32, size: usize) -> i32;
-    fn uv_err_name(error: i32) -> *const u8;
 }
 /// # Safety
 /// Relative/start outputs and Native global previous timer are live and writable.

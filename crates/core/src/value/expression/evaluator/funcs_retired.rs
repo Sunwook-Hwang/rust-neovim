@@ -126,109 +126,528 @@ pub static reovim_funcs_native_constants: [i64; 18] = [
 pub(crate) mod native {
     #![allow(non_upper_case_globals, non_snake_case)]
     use super::*;
-    use crate::allocation::{AllocationHost, Arena, Block};
-    use crate::compositor::Grid;
-    use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject};
-    use crate::input::{
-        buffer::{BufferHost, OperatorArguments},
-        register::BlockDefinition,
-    };
-    use crate::value::builtin::BuiltinHost;
-    use crate::value::expression::text::TextHost;
-    use crate::value::mbyte::MbyteHost;
+    use crate::allocation::Arena;
+    pub(crate) use crate::api::converter::reovim_api_object_to_vim_native;
+    pub(crate) use crate::api::converter::reovim_api_object_to_vim_take_luaref_native;
+    pub(crate) use crate::api::converter::reovim_api_vim_to_object_native;
+    pub(crate) use crate::api::helpers::reovim_api_api_clear_error_native;
+    pub(crate) use crate::api::helpers::reovim_api_api_free_object_native;
+    pub(crate) use crate::api::helpers::reovim_api_api_metadata_native;
+    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_evaluator_input_feed;
+    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_job_set_variable;
+    pub(crate) use crate::command::ex_docmd_retired::do_cmdline_cmd;
+    pub(crate) use crate::command::ex_docmd_retired::eval_vars;
+    pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
+    pub(crate) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
+    pub(crate) use crate::completion::retired::ExpandCleanup;
+    pub(crate) use crate::completion::retired::ExpandInit;
+    pub(crate) use crate::completion::retired::ExpandOne;
+    pub(crate) use crate::compositor::retired::entry_ui_comp_get_grid_at_coord as ui_comp_get_grid_at_coord;
+    pub(crate) use crate::cursor::retired::reovim_cursor_host;
+    pub(crate) use crate::cursor::viewport::retired::reovim_viewport_host;
+    use crate::decoration::{ApiDict, ApiError};
+    pub(crate) use crate::event::channel::reovim_channel_close_native;
+    pub(crate) use crate::event::channel::reovim_channel_find_native;
+    pub(crate) use crate::event::channel::reovim_channel_from_stdio_native;
+    pub(crate) use crate::event::channel::reovim_channel_send_native;
+    pub(crate) use crate::event::channel::retired::channel_connect;
+    pub(crate) use crate::event::rpc_channel::retired::get_client_info;
+    pub(crate) use crate::event::rpc_channel::retired::rpc_send_call;
+    pub(crate) use crate::event::rpc_channel::retired::rpc_send_event;
+    pub(crate) use crate::event::watchers::time_watcher_init;
+    pub(crate) use crate::event::watchers::time_watcher_start;
+    pub(crate) use crate::event::watchers::time_watcher_stop;
+    pub(crate) use crate::ffi::libc_ext::atoi;
+    pub(crate) use crate::ffi::libuv::uv_strerror;
+    pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;
+    pub(crate) use crate::foundations::state_retired::entry_get_mode as get_mode;
+    pub(crate) use crate::foundations::state_retired::entry_get_was_safe_state as get_was_safe_state;
+    pub(crate) use crate::foundations::state_retired::entry_virtual_active as virtual_active;
+    pub(crate) use crate::grid::retired::entry_grid_getchar as grid_getchar;
+    pub(crate) use crate::grid::retired::entry_schar_from_char as schar_from_char;
+    pub(crate) use crate::grid::retired::entry_schar_get as schar_get;
+    pub(crate) use crate::highlight_group::boundary::syn_name2id;
+    pub(crate) use crate::highlight_group::retired::get_highlight_name_ext;
+    pub(crate) use crate::highlight_group::retired::highlight_color;
+    pub(crate) use crate::highlight_group::retired::highlight_exists;
+    pub(crate) use crate::highlight_group::retired::highlight_has_attr;
+    pub(crate) use crate::highlight_group::retired::syn_get_final_id;
+    pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;
+    pub(crate) use crate::input::buffer::retired::using_script;
+    pub(crate) use crate::input::buffer::vgetc;
+    pub(crate) use crate::input::complete::retired::ins_compl_active;
+    pub(crate) use crate::input::register::retired::entry_format_reg_type as format_reg_type;
+    pub(crate) use crate::input::register::retired::entry_get_reg_contents as get_reg_contents;
+    pub(crate) use crate::input::register::retired::entry_get_reg_type as get_reg_type;
+    pub(crate) use crate::input::register::retired::entry_get_unname_register as get_unname_register;
+    pub(crate) use crate::input::register::retired::entry_get_yank_register as get_yank_register;
+    pub(crate) use crate::input::register::retired::entry_op_reg_set_previous as op_reg_set_previous;
+    pub(crate) use crate::input::register::retired::entry_write_reg_contents_ex as write_reg_contents_ex;
+    pub(crate) use crate::input::register::retired::entry_write_reg_contents_lst as write_reg_contents_lst;
+    use crate::input::{buffer::OperatorArguments, register::BlockDefinition};
+    pub(crate) use crate::keycodes::retired::entry_vim_strsave_escape_ks as vim_strsave_escape_ks;
+    pub(crate) use crate::menu::retired::get_menu_cmd_modes;
+    pub(crate) use crate::menu::retired::menu_get;
+    pub(crate) use crate::message::msg_putchar;
+    pub(crate) use crate::options::strings::free_string_option;
+    pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
+    pub(crate) use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
+    pub(crate) use crate::paths::retired::entry_vim_full_name as vim_FullName;
+    pub(crate) use crate::popupmenu::retired::pum_set_event_info;
+    pub(crate) use crate::popupmenu::retired::pum_visible;
+    pub(crate) use crate::profile_retired::{profile_end, profile_start};
+    pub(crate) use crate::search::patterns::retired::entry_last_csearch as last_csearch;
+    pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
+    pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
+    pub(crate) use crate::search::patterns::retired::reovim_search_host;
+    pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
+    pub(crate) use crate::spell::retired::entry_spell_suggest_list as spell_suggest_list;
+    pub(crate) use crate::startup::globals_retired::IObuff;
+    pub(crate) use crate::startup::globals_retired::NameBuff;
+    pub(crate) use crate::startup::globals_retired::Rows;
+    pub(crate) use crate::startup::globals_retired::called_emsg;
+    pub(crate) use crate::startup::globals_retired::capture_ga;
+    pub(crate) use crate::startup::globals_retired::cmdline_row;
+    pub(crate) use crate::startup::globals_retired::cmdline_star;
+    pub(crate) use crate::startup::globals_retired::curtab;
+    pub(crate) use crate::startup::globals_retired::did_emsg;
+    pub(crate) use crate::startup::globals_retired::e_api_error;
+    pub(crate) use crate::startup::globals_retired::e_buffer_is_not_loaded;
+    pub(crate) use crate::startup::globals_retired::e_invalid_column_number_nr;
+    pub(crate) use crate::startup::globals_retired::e_invalid_line_number_nr;
+    pub(crate) use crate::startup::globals_retired::e_invarg2;
+    pub(crate) use crate::startup::globals_retired::e_invargNval;
+    pub(crate) use crate::startup::globals_retired::e_invargval;
+    pub(crate) use crate::startup::globals_retired::empty_string_option;
+    pub(crate) use crate::startup::globals_retired::emsg_noredir;
+    pub(crate) use crate::startup::globals_retired::emsg_silent;
+    pub(crate) use crate::startup::globals_retired::firstwin;
+    pub(crate) use crate::startup::globals_retired::got_int;
+    pub(crate) use crate::startup::globals_retired::lastbuf;
+    pub(crate) use crate::startup::globals_retired::lines_left;
+    pub(crate) use crate::startup::globals_retired::main_loop;
+    pub(crate) use crate::startup::globals_retired::mouse_row;
+    pub(crate) use crate::startup::globals_retired::msg_col;
+    pub(crate) use crate::startup::globals_retired::msg_row;
+    pub(crate) use crate::startup::globals_retired::msg_scroll;
+    pub(crate) use crate::startup::globals_retired::msg_silent;
+    pub(crate) use crate::startup::globals_retired::on_print;
+    pub(crate) use crate::startup::globals_retired::p_cpo;
+    pub(crate) use crate::startup::globals_retired::p_magic;
+    pub(crate) use crate::startup::globals_retired::p_sel;
+    pub(crate) use crate::startup::globals_retired::p_spk;
+    pub(crate) use crate::startup::globals_retired::p_tgc;
+    pub(crate) use crate::startup::globals_retired::p_verbose;
+    pub(crate) use crate::startup::globals_retired::p_wic;
+    pub(crate) use crate::startup::globals_retired::p_ws;
+    pub(crate) use crate::startup::globals_retired::redir_off;
+    pub(crate) use crate::startup::globals_retired::reg_executing;
+    pub(crate) use crate::startup::globals_retired::reg_recorded;
+    pub(crate) use crate::startup::globals_retired::reg_recording;
+    pub(crate) use crate::startup::globals_retired::skip_update_topline;
+    pub(crate) use crate::startup::globals_retired::starting;
+    pub(crate) use crate::startup::globals_retired::stdin_isatty;
+    pub(crate) use crate::startup::globals_retired::stdout_isatty;
+    pub(crate) use crate::startup::globals_retired::virtual_op;
+    pub(crate) use crate::startup::globals_retired::windowsVersion;
+    pub(crate) use crate::storage::buffer_retired::buflist_findnr;
+    pub(crate) use crate::storage::buffer_retired::buflist_findpat;
+    pub(crate) use crate::storage::memline::native::ml_find_line_or_offset;
+    pub(crate) use crate::storage::memline::native::ml_get;
+    pub(crate) use crate::storage::memline::native::ml_get_len;
+    pub(crate) use crate::storage::memline::native::ml_get_pos;
+    pub(crate) use crate::storage::memline::native::recover_names;
+    pub(crate) use crate::storage::memline::native::swapfile_dict;
+    pub(crate) use crate::tag::retired::get_tags;
+    pub(crate) use crate::text::case_compare::strcasecmp;
+    pub(crate) use crate::text::case_compare::strncasecmp;
+    pub(crate) use crate::text::strings_retired::strcase_save;
+    pub(crate) use crate::text::strings_retired::vim_strsave_shellescape;
+    pub(crate) use crate::ui::retired::ui_current_col;
+    pub(crate) use crate::ui::retired::ui_current_row;
+    pub(crate) use crate::ui::retired::ui_gui_attached;
+    pub(crate) use crate::ui::retired::ui_has;
+    pub(crate) use crate::ui::retired::ui_rgb_attached;
+    pub(crate) use crate::ui::ui_busy_start;
+    pub(crate) use crate::ui::ui_busy_stop;
+    pub(crate) use crate::ui::ui_flush;
+    pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_builtin_host;
+    pub(crate) use crate::value::context::ctx_size;
+    pub(crate) use crate::value::context::kCtxAll;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_gc_host;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_position_host;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_prompt_host;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_provider_host;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_system_host;
+    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_timer_host;
+    pub(crate) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
+    pub(crate) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
+    pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+    pub(crate) use crate::value::expression::text::retired::reovim_text_host;
+    pub(crate) use crate::value::indent::retired::entry_get_sw_value as get_sw_value;
+    pub(crate) use crate::value::indent::retired::entry_get_sw_value_col as get_sw_value_col;
+    pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
+    pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
+    pub(crate) use crate::value::mbyte::retired::reovim_mbyte_host;
+    pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
+    pub(crate) use crate::value::operators::retired::reset_lbr;
+    pub(crate) use crate::value::operators::retired::restore_lbr;
+    pub(crate) use crate::value::typval_retired::entry_tv_dict_get_string as tv_dict_get_string;
+    pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
+    pub(crate) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
+    pub(crate) use crate::value::typval_retired::reovim_value_control_host;
+    pub(crate) use crate::value::typval_retired::reovim_value_host;
     use context_builtins::Context;
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;
+
+    #[inline]
+    pub(crate) unsafe fn apply_autocmds(
+        event: i32,
+        fname: *mut u8,
+        fname_io: *mut u8,
+        force: bool,
+        buf: *mut u8,
+    ) -> bool {
+        unsafe {
+            crate::autocmd::apply_autocmds(event, fname.cast(), fname_io.cast(), force, buf.cast())
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn block_prep(
+        oap: *mut OperatorArguments,
+        bdp: *mut BlockDefinition,
+        lnum: i32,
+        is_del: bool,
+    ) {
+        unsafe {
+            crate::value::operators::retired::block_prep(oap.cast(), bdp.cast(), lnum, is_del)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn charwise_block_prep(
+        start: crate::value::mbyte::Position,
+        end: crate::value::mbyte::Position,
+        bdp: *mut BlockDefinition,
+        lnum: i32,
+        inclusive: bool,
+    ) {
+        unsafe {
+            crate::value::operators::retired::charwise_block_prep(
+                start,
+                end,
+                bdp.cast(),
+                lnum,
+                inclusive,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn buf_close_terminal(buf: *mut u8) {
+        unsafe { crate::storage::buffer_retired::buf_close_terminal(buf.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_cursor(wp: *mut u8) {
+        unsafe { crate::cursor::retired::entry_check_cursor(wp.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn ctx_free(ctx: *mut Context) {
+        unsafe { crate::value::context::ctx_free(ctx.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn ctx_from_dict(
+        dict: ApiDict,
+        ctx: *mut Context,
+        err: *mut ApiError,
+    ) -> i32 {
+        unsafe { crate::value::context::ctx_from_dict(dict, ctx.cast(), err) }
+    }
+    #[inline]
+    pub(crate) unsafe fn ctx_get(index: usize) -> *mut Context {
+        unsafe { crate::value::context::ctx_get(index).cast() }
+    }
+    #[inline]
+    pub(crate) unsafe fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
+        unsafe { crate::value::context::ctx_restore(ctx.cast(), flags) }
+    }
+    #[inline]
+    pub(crate) unsafe fn ctx_save(ctx: *mut Context, flags: i32) {
+        unsafe { crate::value::context::ctx_save(ctx.cast(), flags) }
+    }
+    #[inline]
+    pub(crate) unsafe fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
+        unsafe { crate::value::context::ctx_to_dict(ctx.cast(), arena) }
+    }
+    #[inline]
+    pub(crate) unsafe fn decl(lp: *mut Position) -> i32 {
+        unsafe { crate::storage::memline::native::decl(lp.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn incl(lp: *mut Position) -> i32 {
+        unsafe { crate::storage::memline::native::incl(lp.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn do_cmdline(
+        cmdline: *mut u8,
+        fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
+        cookie: *mut c_void,
+        flags: i32,
+    ) -> i32 {
+        unsafe {
+            let f: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8 =
+                core::mem::transmute(fgetline);
+            crate::command::ex_docmd_retired::do_cmdline(cmdline, Some(f), cookie, flags)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn expand_filename(
+        eap: *mut userfunc::ExCommand,
+        cmdlinep: *mut *mut u8,
+        errormsgp: *mut *const u8,
+    ) -> i32 {
+        unsafe {
+            crate::command::ex_docmd_retired::expand_filename(eap.cast(), cmdlinep, errormsgp)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn get_tagfname(tnp: *mut TagCursor, first: i32, buf: *mut u8) -> i32 {
+        unsafe { crate::tag::retired::get_tagfname(tnp.cast(), first, buf) }
+    }
+    #[inline]
+    pub(crate) unsafe fn tagname_free(tnp: *mut TagCursor) {
+        unsafe { crate::tag::retired::tagname_free(tnp.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn get_tagstack(wp: *mut u8, retdict: *mut Dict) {
+        unsafe { crate::tag::retired::get_tagstack(wp.cast(), retdict) }
+    }
+    #[inline]
+    pub(crate) unsafe fn set_tagstack(wp: *mut u8, dict: *const Dict, action: i32) -> i32 {
+        unsafe { crate::tag::retired::set_tagstack(wp.cast(), dict, action) }
+    }
+    #[inline]
+    pub(crate) unsafe fn getvvcol(
+        wp: *mut u8,
+        pos: *mut crate::value::mbyte::Position,
+        start: *mut i32,
+        cursor: *mut i32,
+        end: *mut i32,
+    ) {
+        unsafe {
+            crate::cursor::plines::retired::entry_getvvcol(wp.cast(), pos, start, cursor, end)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn ml_get_buf_len(buf: *mut u8, lnum: i32) -> i32 {
+        unsafe { crate::storage::memline::native::ml_get_buf_len(buf.cast(), lnum) }
+    }
+    #[inline]
+    pub(crate) unsafe fn ml_open(buf: *mut u8) -> i32 {
+        unsafe { crate::storage::memline::native::ml_open(buf.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn multiqueue_free(queue: *mut c_void) {
+        unsafe { crate::event::multiqueue::entry_multiqueue_free(queue.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn multiqueue_new(
+        on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        data: *mut c_void,
+    ) -> *mut c_void {
+        unsafe {
+            let f: unsafe extern "C" fn(*mut crate::event::multiqueue::Queue, *mut c_void) =
+                core::mem::transmute(on_put);
+            crate::event::multiqueue::entry_multiqueue_new(Some(f), data).cast()
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn multiqueue_process_events(queue: *mut c_void) {
+        unsafe { crate::event::multiqueue::entry_multiqueue_process_events(queue.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn multiqueue_replace_parent(queue: *mut c_void, new_parent: *mut c_void) {
+        unsafe {
+            crate::event::multiqueue::entry_multiqueue_replace_parent(
+                queue.cast(),
+                new_parent.cast(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_channel_create_event_native(channel: *mut u8, source: *const u8) {
+        unsafe { crate::event::channel::reovim_channel_create_event_native(channel.cast(), source) }
+    }
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn reovim_channel_job_start_native(
+        argv: *mut *mut u8,
+        exepath: *const u8,
+        on_stdout: CallbackReader,
+        on_stderr: CallbackReader,
+        on_exit: Callback,
+        pty: bool,
+        rpc: bool,
+        overlapped: bool,
+        detach: bool,
+        stdin_mode: i32,
+        cwd: *const u8,
+        pty_width: u16,
+        pty_height: u16,
+        env: *mut Dict,
+        status_out: *mut i64,
+    ) -> *mut u8 {
+        unsafe {
+            crate::event::channel::reovim_channel_job_start_native(
+                argv, exepath, on_stdout, on_stderr, on_exit, pty, rpc, overlapped, detach,
+                stdin_mode, cwd, pty_width, pty_height, env, status_out,
+            )
+            .cast()
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_channel_incref_native(channel: *mut u8) {
+        unsafe { crate::event::channel::reovim_channel_incref_native(channel.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_channel_decref_native(channel: *mut u8) {
+        unsafe { crate::event::channel::reovim_channel_decref_native(channel.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_channel_terminal_alloc_native(buf: *mut u8, channel: *mut u8) {
+        unsafe {
+            crate::event::channel::reovim_channel_terminal_alloc_native(buf.cast(), channel.cast())
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_spell_language_parse_direct(wp: *mut u8) -> *mut u8 {
+        unsafe { crate::spell::language::reovim_spell_language_parse_direct(wp.cast()) }
+    }
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn searchit(
+        win: *mut u8,
+        buf: *mut c_void,
+        pos: *mut Position,
+        end_pos: *mut Position,
+        dir: i32,
+        pat: *mut u8,
+        patlen: usize,
+        count: i64,
+        options: i32,
+        pat_use: i32,
+        extra_arg: *mut Arguments,
+    ) -> i32 {
+        unsafe {
+            crate::search::patterns::retired::entry_searchit(
+                win.cast(),
+                buf,
+                pos.cast(),
+                end_pos.cast(),
+                dir,
+                pat,
+                patlen,
+                count as i32,
+                options,
+                pat_use,
+                extra_arg.cast(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn setfname(
+        buf: *mut u8,
+        ffname: *mut u8,
+        sfname: *mut u8,
+        message: bool,
+    ) -> i32 {
+        unsafe { crate::storage::buffer_retired::setfname(buf.cast(), ffname, sfname, message) }
+    }
+    #[inline]
+    pub(crate) unsafe fn setmark_pos(
+        c: i32,
+        pos: *mut Position,
+        fnum: i32,
+        fpos: *mut c_void,
+    ) -> i32 {
+        unsafe { crate::value::marks::retired::entry_setmark_pos(c, pos.cast(), fnum, fpos.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn win_col_off(wp: *mut u8) -> i32 {
+        unsafe { crate::cursor::viewport::retired::entry_win_col_off(wp.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn cursor_pos_info(dict: *mut Dict) {
+        unsafe { crate::value::operators::retired::cursor_pos_info(dict.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn multiqueue_empty(queue: *mut c_void) -> bool {
+        unsafe { crate::event::multiqueue::entry_multiqueue_empty(queue.cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_spell_navigation_move_direct(
+        wp: *mut u8,
+        dir: i32,
+        allwords: i32,
+        curline: bool,
+        attrp: *mut i32,
+    ) -> usize {
+        unsafe {
+            crate::spell::incoming::reovim_spell_navigation_move_direct(
+                wp.cast(),
+                dir,
+                allwords,
+                curline,
+                attrp,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn reovim_spell_lookup_check_direct(
+        wp: *mut u8,
+        ptr: *mut u8,
+        attrp: *mut i32,
+        capcol: *mut i32,
+        docount: bool,
+    ) -> usize {
+        unsafe {
+            crate::spell::incoming::reovim_spell_lookup_check_direct(
+                wp.cast(),
+                ptr,
+                attrp,
+                capcol,
+                docount,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn time_watcher_close(
+        watcher: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    ) {
+        unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
+    }
     #[allow(clashing_extern_declarations)]
     unsafe extern "C" {
+        pub(crate) static State: i32;
+        pub(crate) static autocmd_busy: bool;
+        pub(crate) static mut curbuf: *mut c_void;
+        pub(crate) static mut curwin: *mut c_void;
+        pub(crate) static e_invarg: u8;
+        pub(crate) static mut emsg_off: i32;
+        pub(crate) static msg_scrolled: i32;
+        pub(crate) static typebuf: u8;
+        pub(crate) static vgetc_busy: i32;
+        pub(crate) static mut vim_ignored: i32;
+        pub(crate) static wild_menu_showing: i32;
+        pub(crate) fn find_buffer(avar: *mut Value) -> *mut c_void;
+        pub(crate) static reovim_option_host: crate::options::OptionHost;
         #[cfg(windows)]
         pub(crate) fn CloseHandle(handle: *mut c_void) -> i32;
         #[cfg(windows)]
         pub(crate) fn DebugBreakProcess(process: *mut c_void) -> i32;
-        pub(crate) fn ExpandCleanup(xp: *mut c_void);
-        pub(crate) fn ExpandInit(xp: *mut c_void);
-        pub(crate) fn ExpandOne(
-            xp: *mut c_void,
-            str: *mut u8,
-            orig: *mut u8,
-            options: i32,
-            mode: i32,
-        ) -> *mut u8;
-        pub(crate) static mut IObuff: u8;
-        pub(crate) static mut NameBuff: u8;
         #[cfg(windows)]
         pub(crate) fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        pub(crate) static Rows: i32;
-        pub(crate) static State: i32;
-        pub(crate) fn apply_autocmds(
-            event: i32,
-            fname: *mut u8,
-            fname_io: *mut u8,
-            force: bool,
-            buf: *mut u8,
-        ) -> bool;
-        pub(crate) fn atoi(s: *const u8) -> i32;
-        pub(crate) static autocmd_busy: bool;
-        pub(crate) fn block_prep(
-            oap: *mut OperatorArguments,
-            bdp: *mut BlockDefinition,
-            lnum: i32,
-            is_del: bool,
-        );
-        pub(crate) fn buf_close_terminal(buf: *mut u8);
-        pub(crate) fn buflist_findnr(nr: i32) -> *mut c_void;
-        pub(crate) fn buflist_findpat(
-            pattern: *const u8,
-            pattern_end: *const u8,
-            unlisted: bool,
-            diffmode: bool,
-            curtab_only: bool,
-        ) -> i32;
-        pub(crate) static called_emsg: i32;
-        pub(crate) static mut capture_ga: *mut GArray;
-        pub(crate) fn channel_connect(
-            tcp: bool,
-            address: *const u8,
-            rpc: bool,
-            on_output: CallbackReader,
-            timeout: i32,
-            error: *mut *const u8,
-        ) -> u64;
-        pub(crate) fn charwise_block_prep(
-            start: crate::value::mbyte::Position,
-            end: crate::value::mbyte::Position,
-            bdp: *mut BlockDefinition,
-            lnum: i32,
-            inclusive: bool,
-        );
-        pub(crate) fn check_cursor(wp: *mut u8);
-        pub(crate) static cmdline_row: i32;
-        pub(crate) static mut cmdline_star: i32;
-        pub(crate) fn concat_fnames_realloc(
-            fname1: *mut u8,
-            fname2: *const u8,
-            sep: bool,
-        ) -> *mut u8;
-        pub(crate) fn ctx_free(ctx: *mut Context);
-        pub(crate) fn ctx_from_dict(dict: ApiDict, ctx: *mut Context, err: *mut ApiError) -> i32;
-        pub(crate) fn ctx_get(index: usize) -> *mut Context;
-        pub(crate) fn ctx_restore(ctx: *mut Context, flags: i32) -> bool;
-        pub(crate) fn ctx_save(ctx: *mut Context, flags: i32);
-        pub(crate) fn ctx_size() -> usize;
-        pub(crate) fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict;
-        pub(crate) static mut curbuf: *mut c_void;
-        pub(crate) fn cursor_pos_info(dict: *mut Dict);
-        pub(crate) static curtab: *mut c_void;
-        pub(crate) static mut curwin: *mut c_void;
-        pub(crate) fn decl(lp: *mut Position) -> i32;
-        pub(crate) static mut did_emsg: i32;
-        pub(crate) fn do_cmdline(
-            cmdline: *mut u8,
-            fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-            cookie: *mut c_void,
-            flags: i32,
-        ) -> i32;
-        pub(crate) fn do_cmdline_cmd(cmd: *const core::ffi::c_char) -> i32;
         pub(crate) fn do_dialog(
             kind: i32,
             title: *const u8,
@@ -238,33 +657,6 @@ pub(crate) mod native {
             textfield: *const u8,
             ex_cmd: i32,
         ) -> i32;
-        pub(crate) static e_api_error: u8;
-        pub(crate) static e_buffer_is_not_loaded: u8;
-        pub(crate) static e_invalid_column_number_nr: u8;
-        pub(crate) static e_invalid_line_number_nr: u8;
-        pub(crate) static e_invarg: u8;
-        pub(crate) static e_invarg2: u8;
-        pub(crate) static e_invargNval: u8;
-        pub(crate) static e_invargval: u8;
-        pub(crate) static mut empty_string_option: u8;
-        pub(crate) static mut emsg_noredir: bool;
-        pub(crate) static mut emsg_off: i32;
-        pub(crate) static mut emsg_silent: i32;
-        pub(crate) fn eval_vars(
-            src: *mut u8,
-            srcstart: *const u8,
-            usedlen: *mut usize,
-            lnump: *mut i32,
-            errormsg: *mut *const u8,
-            escaped: *mut i32,
-            empty_is_error: bool,
-        ) -> *mut u8;
-        pub(crate) fn expand_filename(
-            eap: *mut userfunc::ExCommand,
-            cmdlinep: *mut *mut u8,
-            errormsgp: *mut *const u8,
-        ) -> i32;
-        pub(crate) fn find_buffer(avar: *mut Value) -> *mut c_void;
         pub(crate) fn find_decl(
             ptr: *mut u8,
             len: usize,
@@ -273,50 +665,11 @@ pub(crate) mod native {
             flags_arg: i32,
         ) -> bool;
         pub(crate) fn find_win_by_nr_or_id(vp: *mut Value) -> *mut u8;
-        pub(crate) static firstwin: *mut u8;
-        pub(crate) fn format_reg_type(reg_type: i32, reg_width: i32, buf: *mut u8, buf_len: usize);
-        pub(crate) fn free_string_option(p: *mut u8);
         pub(crate) fn get_appname(namelike: bool) -> *const u8;
-        pub(crate) fn get_client_info(chan: *mut c_void, key: *const u8) -> *const u8;
-        pub(crate) fn get_highlight_name_ext(
-            xp: *mut c_void,
-            idx: i32,
-            skip_cleared: bool,
-        ) -> *const u8;
-        pub(crate) fn get_menu_cmd_modes(
-            cmd: *const u8,
-            forceit: bool,
-            noremap: *mut i32,
-            unmenu: *mut bool,
-        ) -> i32;
-        pub(crate) fn get_mode(buf: *mut u8);
-        pub(crate) fn get_reg_contents(regname: i32, flags: i32) -> *mut c_void;
-        pub(crate) fn get_reg_type(regname: i32, reg_width: *mut i32) -> i32;
-        pub(crate) fn get_sw_value(buf: *mut c_void) -> i32;
-        pub(crate) fn get_sw_value_col(buf: *mut c_void, col: i32, left: bool) -> i32;
         pub(crate) fn get_syntax_info(seqnrp: *mut i32) -> i32;
-        pub(crate) fn get_tagfname(tnp: *mut TagCursor, first: i32, buf: *mut u8) -> i32;
-        pub(crate) fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32;
-        pub(crate) fn get_tagstack(wp: *mut u8, retdict: *mut Dict);
-        pub(crate) fn get_unname_register() -> i32;
-        pub(crate) fn get_vim_var_str(idx: i32) -> *mut u8;
-        pub(crate) fn get_was_safe_state() -> bool;
         pub(crate) fn get_xdg_home(idx: i32) -> *mut u8;
-        pub(crate) fn get_yank_register(regname: i32, mode: i32) -> *mut c_void;
-        pub(crate) fn getvvcol(
-            wp: *mut u8,
-            pos: *mut crate::value::mbyte::Position,
-            start: *mut i32,
-            cursor: *mut i32,
-            end: *mut i32,
-        );
-        pub(crate) static mut got_int: bool;
-        pub(crate) fn grid_getchar(grid: *mut Grid, row: i32, col: i32, attrp: *mut i32) -> u32;
         pub(crate) fn has_nvim_version(version_str: *const u8) -> bool;
         pub(crate) fn has_vim_patch(n: i32, minor: i32) -> bool;
-        pub(crate) fn highlight_color(hl_id: i32, what: *const u8, modec: i32) -> *const u8;
-        pub(crate) fn highlight_exists(name: *const u8) -> i32;
-        pub(crate) fn highlight_has_attr(hl_id: i32, flag: i32, modec: i32) -> *const u8;
         pub(crate) fn home_replace(
             buf: *const u8,
             src: *const u8,
@@ -324,60 +677,20 @@ pub(crate) mod native {
             dstlen: usize,
             one: bool,
         ) -> usize;
-        pub(crate) fn incl(lp: *mut Position) -> i32;
-        pub(crate) fn ins_compl_active() -> bool;
-        pub(crate) static kCtxAll: i32;
-        pub(crate) fn last_csearch() -> *const u8;
-        pub(crate) fn last_csearch_forward() -> i32;
-        pub(crate) fn last_csearch_until() -> i32;
-        pub(crate) static lastbuf: *mut c_void;
-        pub(crate) static mut lines_left: i32;
         pub(crate) fn loop_on_put(queue: *mut c_void, data: *mut c_void);
         pub(crate) fn loop_poll_events(lp: *mut c_void, ms: i64) -> bool;
-        pub(crate) static mut main_loop: u8;
-        pub(crate) fn mb_adjust_cursor();
-        pub(crate) fn menu_get(path_name: *mut u8, modes: i32, list: *mut List) -> bool;
         pub(crate) fn mktime(tm: *mut c_void) -> i64;
-        pub(crate) fn ml_find_line_or_offset(
-            buf: *mut c_void,
-            lnum: i32,
-            offp: *mut i32,
-            no_ff: bool,
-        ) -> i32;
-        pub(crate) fn ml_get(lnum: i32) -> *mut u8;
-        pub(crate) fn ml_get_buf_len(buf: *mut u8, lnum: i32) -> i32;
-        pub(crate) fn ml_get_len(lnum: i32) -> i32;
-        pub(crate) fn ml_get_pos(pos: *const crate::value::mbyte::Position) -> *mut u8;
-        pub(crate) fn ml_open(buf: *mut u8) -> i32;
-        pub(crate) static mouse_row: i32;
         pub(crate) fn msg_clr_eos();
-        pub(crate) static mut msg_col: i32;
         pub(crate) fn msg_ext_set_kind(kind: *const u8);
-        pub(crate) fn msg_putchar(c: i32);
         pub(crate) fn msg_puts(s: *const u8);
-        pub(crate) static mut msg_row: i32;
-        pub(crate) static mut msg_scroll: i32;
         pub(crate) fn msg_scroll_flush();
-        pub(crate) static msg_scrolled: i32;
-        pub(crate) static mut msg_silent: i32;
         pub(crate) fn msg_start();
-        pub(crate) fn multiqueue_empty(this: *mut c_void) -> bool;
-        pub(crate) fn multiqueue_free(this: *mut c_void);
-        pub(crate) fn multiqueue_new(
-            on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
-            data: *mut c_void,
-        ) -> *mut c_void;
-        pub(crate) fn multiqueue_process_events(this: *mut c_void);
-        pub(crate) fn multiqueue_replace_parent(this: *mut c_void, new_parent: *mut c_void);
-        pub(crate) static mut on_print: Callback;
-        pub(crate) fn op_reg_set_previous(name: i8) -> bool;
         pub(crate) fn os_copy_fullenv(env: *mut *mut u8, env_size: usize);
         pub(crate) fn os_free_fullenv(env: *mut *mut u8);
         pub(crate) fn os_get_fullenv_size() -> usize;
         pub(crate) fn os_get_hostname(hostname: *mut u8, size: usize);
         pub(crate) fn os_get_pid() -> i64;
         pub(crate) fn os_getenv(name: *const u8) -> *mut u8;
-        pub(crate) fn os_hrtime() -> u64;
         pub(crate) fn os_isdir(name: *const u8) -> bool;
         pub(crate) fn os_libcall(
             libname: *const u8,
@@ -390,21 +703,11 @@ pub(crate) mod native {
         pub(crate) fn os_localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
         pub(crate) fn os_setperm(name: *const u8, perm: i32) -> i32;
         pub(crate) fn os_strptime(str: *const u8, format: *const u8, tm: *mut c_void) -> *mut u8;
-        pub(crate) static mut p_cpo: *mut u8;
         #[cfg(windows)]
         pub(crate) static mut p_csl: *mut u8;
-        pub(crate) static mut p_magic: i32;
-        pub(crate) static p_sel: *const u8;
-        pub(crate) static p_spk: *const u8;
-        pub(crate) static p_tgc: i32;
-        pub(crate) static p_verbose: i64;
-        pub(crate) static p_wic: i32;
-        pub(crate) static mut p_ws: i32;
         pub(crate) fn proc_stop(proc: *mut c_void);
         pub(crate) fn proc_wait(proc: *mut c_void, ms: i32, events: *mut c_void) -> i32;
-        pub(crate) fn profile_end(tm: u64) -> u64;
         pub(crate) fn profile_msg(tm: u64) -> *const u8;
-        pub(crate) fn profile_start() -> u64;
         pub(crate) fn prompt_for_input(
             prompt: *mut u8,
             hl_id: i32,
@@ -412,196 +715,27 @@ pub(crate) mod native {
             mouse_used: *mut bool,
         ) -> i32;
         pub(crate) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
-        pub(crate) fn pum_set_event_info(dict: *mut Dict);
-        pub(crate) fn pum_visible() -> bool;
-        pub(crate) fn recover_names(
-            fname: *mut u8,
-            do_list: bool,
-            ret_list: *mut List,
-            nr: i32,
-            fname_out: *mut *mut u8,
-        ) -> i32;
-        pub(crate) static mut redir_off: bool;
-        pub(crate) static reg_executing: i32;
-        pub(crate) static reg_recorded: i32;
-        pub(crate) static reg_recording: i32;
-        pub(crate) static reovim_allocation_host: AllocationHost;
-        pub(crate) fn reovim_api_api_clear_error_native(err: *mut ApiError);
-        pub(crate) fn reovim_api_api_free_object_native(obj: ApiObject);
-        pub(crate) fn reovim_api_api_metadata_native() -> ApiObject;
-        pub(crate) fn reovim_api_indirect_reovim_evaluator_input_feed(
-            keys: *const u8,
-            flags: *const u8,
-        );
-        pub(crate) fn reovim_api_indirect_reovim_job_set_variable(
-            dict: *mut Dict,
-            name: *const u8,
-            value: i64,
-            error: *mut ApiError,
-        );
-        pub(crate) fn reovim_api_object_to_vim_native(
-            obj: ApiObject,
-            tv: *mut Value,
-            err: *mut ApiError,
-        );
-        pub(crate) fn reovim_api_object_to_vim_take_luaref_native(
-            obj: *mut ApiObject,
-            tv: *mut Value,
-            take_luaref: bool,
-            err: *mut ApiError,
-        );
-        pub(crate) fn reovim_api_vim_to_object_native(
-            tv: *mut Value,
-            arena: *mut Arena,
-            reuse: bool,
-        ) -> ApiObject;
-        pub(crate) static reovim_builtin_host: BuiltinHost;
-        pub(crate) fn reovim_channel_close_native(
-            id: u64,
-            part: i32,
-            error: *mut *const u8,
-        ) -> bool;
-        pub(crate) fn reovim_channel_create_event_native(chan: *mut u8, ext_source: *const u8);
-        pub(crate) fn reovim_channel_decref_native(chan: *mut u8);
-        pub(crate) fn reovim_channel_find_native(id: u64) -> *mut c_void;
-        pub(crate) fn reovim_channel_from_stdio_native(
-            rpc: bool,
-            on_output: CallbackReader,
-            error: *mut *const u8,
-        ) -> u64;
-        pub(crate) fn reovim_channel_incref_native(chan: *mut u8);
-        pub(crate) fn reovim_channel_job_start_native(
-            argv: *mut *mut u8,
-            exepath: *const u8,
-            on_stdout: CallbackReader,
-            on_stderr: CallbackReader,
-            on_exit: Callback,
-            pty: bool,
-            rpc: bool,
-            overlapped: bool,
-            detach: bool,
-            stdin_mode: i32,
-            cwd: *const u8,
-            pty_width: u16,
-            pty_height: u16,
-            env: *mut Dict,
-            status_out: *mut i64,
-        ) -> *mut u8;
-        pub(crate) fn reovim_channel_send_native(
-            id: u64,
-            data: *mut u8,
-            len: usize,
-            data_owned: bool,
-            error: *mut *const u8,
-        ) -> usize;
-        pub(crate) fn reovim_channel_terminal_alloc_native(buf: *mut u8, chan: *mut u8);
-        pub(crate) static reovim_cursor_host: crate::cursor::CursorHost;
-        pub(crate) static reovim_evaluator_host: EvaluatorHost;
-        pub(crate) static reovim_gc_host: gc::GcHost;
-        pub(crate) static reovim_input_buffer_host: BufferHost;
-        pub(crate) static reovim_lvalue_host: lvalue::LValueHost;
-        pub(crate) static reovim_mbyte_host: MbyteHost;
         pub(crate) static reovim_message_core_host: crate::message::Host;
-        pub(crate) static reovim_option_host: crate::options::OptionHost;
-        pub(crate) static reovim_position_host: position::PositionHost;
-        pub(crate) static reovim_prompt_host: prompt::PromptHost;
-        pub(crate) static reovim_provider_host: provider::ProviderHost;
-        pub(crate) static reovim_search_host: crate::search::patterns::SearchHost;
-        pub(crate) fn reovim_spell_language_parse_direct(w: *mut u8) -> *mut u8;
-        pub(crate) fn reovim_spell_lookup_check_direct(
-            w: *mut u8,
-            ptr: *mut u8,
-            attrp: *mut i32,
-            capcol: *mut i32,
-            docount: bool,
-        ) -> usize;
-        pub(crate) fn reovim_spell_navigation_move_direct(
-            w: *mut u8,
-            maxcount: i32,
-            behaviour: i32,
-            allwords: bool,
-            attrp: *mut i32,
-        ) -> usize;
-        pub(crate) fn reovim_spell_soundfold_direct(word: *const u8) -> *mut u8;
-        pub(crate) static reovim_system_host: system::SystemHost;
-        pub(crate) static reovim_text_host: TextHost;
-        pub(crate) static reovim_timer_host: timer::TimerHost;
-        pub(crate) static reovim_user_function_host: userfunc::UserFunctionHost;
-        pub(crate) static reovim_value_control_host: control::ControlHost;
-        pub(crate) static reovim_value_host: ValueHost;
-        pub(crate) static reovim_viewport_host: crate::cursor::viewport::Host;
-        pub(crate) fn reset_lbr() -> bool;
-        pub(crate) fn restore_lbr(lbr_saved: bool);
-        pub(crate) fn rpc_send_call(
-            id: u64,
-            method_name: *const u8,
-            args: ApiArray,
-            result_mem: *mut *mut Block,
-            err: *mut ApiError,
-        ) -> ApiObject;
-        pub(crate) fn rpc_send_event(id: u64, name: *const u8, args: ApiArray) -> bool;
-        pub(crate) fn schar_from_char(c: i32) -> u32;
-        pub(crate) fn schar_get(buf_out: *mut u8, sc: u32) -> usize;
-        pub(crate) fn searchit(
-            win: *mut u8,
-            buf: *mut c_void,
-            pos: *mut Position,
-            end_pos: *mut Position,
-            dir: i32,
-            pat: *mut u8,
-            patlen: usize,
-            count: i32,
-            options: i32,
-            pat_use: i32,
-            extra_arg: *mut Arguments,
-        ) -> i32;
         pub(crate) fn server_address_list(size: *mut usize) -> *mut *mut u8;
         pub(crate) fn set_option_value_give_err(
             opt_idx: i32,
             value: crate::options::OptionValue,
             opt_flags: i32,
         );
-        pub(crate) fn set_tagstack(wp: *mut u8, d: *const Dict, action: i32) -> i32;
-        pub(crate) fn setfname(
-            buf: *mut u8,
-            ffname_arg: *mut u8,
-            sfname_arg: *mut u8,
-            message: bool,
-        ) -> i32;
-        pub(crate) fn setmark_pos(c: i32, pos: *mut Position, fnum: i32, view: *mut c_void) -> i32;
-        pub(crate) fn setpcmark();
         pub(crate) fn shell_free_argv(argv: *mut *mut u8);
-        pub(crate) static mut skip_update_topline: bool;
-        pub(crate) fn spell_suggest_list(
-            gap: *mut GArray,
-            word: *mut u8,
-            maxcount: i32,
-            need_cap: bool,
-            interactive: bool,
-        );
-        pub(crate) static starting: i32;
-        pub(crate) static stdin_isatty: bool;
-        pub(crate) static stdout_isatty: bool;
         pub(crate) fn stdpaths_get_xdg_var(idx: i32) -> *mut u8;
         pub(crate) fn str2special_save(
             str: *const u8,
             replace_spaces: bool,
             replace_lt: bool,
         ) -> *mut u8;
-        pub(crate) fn strcase_save(orig: *const u8, upper: bool) -> *mut u8;
-        #[cfg(not(windows))]
-        pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
         pub(crate) fn strftime(
             buf: *mut u8,
             size: usize,
             format: *const u8,
             tm: *const c_void,
         ) -> usize;
-        #[cfg(not(windows))]
-        pub(crate) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
         pub(crate) fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> core::ffi::c_ulong;
-        pub(crate) fn swapfile_dict(fname: *const u8, d: *mut Dict);
-        pub(crate) fn syn_get_final_id(hl_id: i32) -> i32;
         pub(crate) fn syn_get_id(
             wp: *mut u8,
             lnum: i32,
@@ -612,43 +746,12 @@ pub(crate) mod native {
         ) -> i32;
         pub(crate) fn syn_get_stack_item(i: i32) -> i32;
         pub(crate) fn syn_get_sub_char() -> i32;
-        pub(crate) fn syn_name2id(name: *const u8) -> i32;
         pub(crate) fn syntax_present(win: *mut c_void) -> bool;
-        pub(crate) fn tagname_free(tnp: *mut TagCursor);
         pub(crate) fn terminal_buf(term: *const u8) -> i32;
         pub(crate) fn terminal_open(termpp: *mut *mut u8, buf: *mut u8);
         pub(crate) fn terminal_running(term: *const u8) -> bool;
-        pub(crate) fn text_locked() -> bool;
-        pub(crate) fn text_locked_msg();
         pub(crate) fn time(tloc: *mut i64) -> i64;
-        pub(crate) fn time_watcher_close(
-            watcher: *mut c_void,
-            cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        );
-        pub(crate) fn time_watcher_init(lp: *mut c_void, watcher: *mut c_void, data: *mut c_void);
-        pub(crate) fn time_watcher_start(
-            watcher: *mut c_void,
-            cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
-            timeout: u64,
-            repeat: u64,
-        );
-        pub(crate) fn time_watcher_stop(watcher: *mut c_void);
-        pub(crate) fn tv_dict_get_string(d: *const Dict, key: *const u8, save: bool) -> *mut u8;
-        pub(crate) fn tv_get_string(tv: *const Value) -> *const u8;
-        pub(crate) fn tv_get_string_chk(tv: *const Value) -> *const u8;
-        pub(crate) static typebuf: u8;
-        pub(crate) fn ui_busy_start();
-        pub(crate) fn ui_busy_stop();
-        pub(crate) fn ui_comp_get_grid_at_coord(row: i32, col: i32) -> *mut Grid;
-        pub(crate) fn ui_current_col() -> i32;
-        pub(crate) fn ui_current_row() -> i32;
-        pub(crate) fn ui_flush();
-        pub(crate) fn ui_gui_attached() -> bool;
-        pub(crate) fn ui_has(ext: i32) -> bool;
-        pub(crate) fn ui_rgb_attached() -> bool;
         pub(crate) fn unadjust_for_sel_inner(pp: *mut crate::value::mbyte::Position) -> bool;
-        pub(crate) fn using_script() -> i32;
-        pub(crate) fn utfc_ptr2len(p: *const u8) -> i32;
         pub(crate) fn uv_kill(pid: i32, signum: i32) -> i32;
         pub(crate) fn uv_random(
             loop_: *mut c_void,
@@ -658,11 +761,7 @@ pub(crate) mod native {
             flags: u32,
             cb: *mut c_void,
         ) -> i32;
-        pub(crate) fn uv_strerror(err: i32) -> *const u8;
         pub(crate) fn verb_msg(s: *const u8) -> i32;
-        pub(crate) fn vgetc() -> i32;
-        pub(crate) static vgetc_busy: i32;
-        pub(crate) fn vim_FullName(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32;
         pub(crate) fn vim_env_iter(
             delim: i8,
             val: *const u8,
@@ -670,40 +769,13 @@ pub(crate) mod native {
             dir: *mut *const u8,
             len: *mut usize,
         ) -> *const c_void;
-        pub(crate) static mut vim_ignored: i32;
         pub(crate) fn vim_setenv_ext(name: *const u8, val: *const u8);
         #[cfg(windows)]
         pub(crate) fn vim_stricmp(a: *const u8, b: *const u8) -> i32;
         #[cfg(windows)]
         pub(crate) fn vim_strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
-        pub(crate) fn vim_strsave_escape_ks(p: *mut u8) -> *mut u8;
-        pub(crate) fn vim_strsave_shellescape(
-            string: *const u8,
-            do_special: bool,
-            do_newline: bool,
-        ) -> *mut u8;
         pub(crate) fn vim_unsetenv_ext(var: *const u8);
-        pub(crate) fn virtual_active(window: *mut c_void) -> bool;
-        pub(crate) static mut virtual_op: i32;
-        pub(crate) static wild_menu_showing: i32;
-        pub(crate) fn win_col_off(wp: *mut u8) -> i32;
         pub(crate) fn win_id2wp_tp(id: i32, tpp: *mut *mut c_void) -> *mut u8;
-        pub(crate) static windowsVersion: [u8; 20];
-        pub(crate) fn write_reg_contents_ex(
-            name: i32,
-            str: *const u8,
-            len: isize,
-            must_append: bool,
-            yank_type: i32,
-            block_len: i32,
-        );
-        pub(crate) fn write_reg_contents_lst(
-            name: i32,
-            strings: *mut *mut u8,
-            must_append: bool,
-            yank_type: i32,
-            block_len: i32,
-        );
     }
 }
 use native::*;

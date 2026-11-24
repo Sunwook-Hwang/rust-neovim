@@ -31,14 +31,14 @@ pub static reovim_remaining_builtin_host: Host = Host {
     user: &raw const reovim_user_function_host,
     definitions: funcs_retired::BUILTIN_FUNCTIONS,
     name_index: &raw mut reovim_remaining_name_index,
-    io: &raw mut IObuff,
+    io: (&raw mut IObuff).cast(),
     // MAXPATHL
     path_capacity: 4096,
     // MENU_ALL_MODES
     menu_all: 127,
-    emsg_off: &raw mut emsg_off,
-    verbose: &raw const p_verbose,
-    wild_ignore_case: &raw const p_wic,
+    emsg_off: (&raw mut emsg_off).cast(),
+    verbose: (&raw const p_verbose).cast(),
+    wild_ignore_case: (&raw const p_wic).cast(),
     // BACKSLASH_IN_FILENAME: &p_csl, empty_string_option
     #[cfg(windows)]
     completeslash: &raw mut p_csl,
@@ -58,7 +58,7 @@ pub static reovim_remaining_builtin_host: Host = Host {
 #[unsafe(no_mangle)]
 pub static reovim_search_flag_host: SearchFlagHost = SearchFlagHost {
     values: &raw const reovim_value_host,
-    wrapscan: &raw mut p_ws,
+    wrapscan: (&raw mut p_ws).cast(),
     // SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
     masks: [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80],
 };

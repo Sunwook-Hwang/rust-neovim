@@ -8,67 +8,37 @@ use super::textobject as kernel;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types or the plain `C` ABI.
+pub(crate) use crate::cursor::retired::{
+    entry_coladvance as coladvance, entry_dec_cursor as dec_cursor,
+    entry_gchar_cursor as gchar_cursor, entry_get_cursor_line_ptr as get_cursor_line_ptr,
+    entry_get_cursor_pos_ptr as get_cursor_pos_ptr, entry_inc_cursor as inc_cursor,
+};
+pub(crate) use crate::cursor::viewport::retired::entry_adjust_skipcol as adjust_skipcol;
+pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
+pub(crate) use crate::grapheme::utfc_ptr2len;
+pub(crate) use crate::input::edit::retired::entry_oneleft as oneleft;
+pub(crate) use crate::screen::retired::redraw_curbuf_later;
+pub(crate) use crate::screen::showmode;
+pub(crate) use crate::search::patterns::retired::{
+    entry_findmatch as findmatch, entry_findmatchlimit as findmatchlimit,
+    entry_linewhite as linewhite,
+};
+pub(crate) use crate::storage::memline::native::{
+    dec, decl, gchar_pos, inc, incl, ml_get, ml_get_len, ml_get_pos,
+};
+pub(crate) use crate::text_unicode::entry_vim_strchr as vim_strchr;
+pub(crate) use crate::value::expression::evaluator::search_builtins::search_builtins_funcs_retired::do_searchpair;
+pub(crate) use crate::value::indent::retired::entry_inindent as inindent;
+pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
+pub(crate) use crate::value::mbyte::retired::{utf_class, utf_head_off};
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(crate) fn incl(lp: *mut Position) -> i32;
-    pub(crate) fn decl(lp: *mut Position) -> i32;
-    pub(crate) fn inc(lp: *mut Position) -> i32;
-    pub(crate) fn dec(lp: *mut Position) -> i32;
-    pub(crate) fn gchar_pos(pos: *mut Position) -> i32;
-    pub(crate) fn ml_get(lnum: i32) -> *mut u8;
-    pub(crate) fn ml_get_len(lnum: i32) -> i32;
-    pub(crate) fn ml_get_pos(pos: *mut Position) -> *mut u8;
-    pub(crate) fn setpcmark();
-    pub(crate) fn gchar_cursor() -> i32;
-    pub(crate) fn utf_class(c: i32) -> i32;
-    pub(crate) fn inc_cursor() -> i32;
-    pub(crate) fn dec_cursor() -> i32;
-    pub(crate) fn get_cursor_line_ptr() -> *mut u8;
-    pub(crate) fn get_cursor_pos_ptr() -> *mut u8;
-    pub(crate) fn adjust_skipcol();
     pub(crate) fn unadjust_for_sel() -> bool;
-    pub(crate) fn oneleft() -> i32;
-    pub(crate) fn redraw_curbuf_later(kind: i32);
-    pub(crate) fn inindent(extra: i32) -> bool;
-    pub(crate) fn findmatch(oap: *mut c_void, initc: i32) -> *mut Position;
-    pub(crate) fn findmatchlimit(
-        oap: *mut c_void,
-        initc: i32,
-        flags: i32,
-        maxtravel: i64,
-    ) -> *mut Position;
-    pub(crate) fn utfc_ptr2len(p: *const u8) -> i32;
-    pub(crate) fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn do_searchpair(
-        spat: *const u8,
-        mpat: *const u8,
-        epat: *const u8,
-        dir: i32,
-        skip: *const c_void,
-        flags: i32,
-        match_pos: *mut Position,
-        lnum_stop: i32,
-        time_limit: i64,
-    ) -> i32;
 }
 
-// C globals the table names, and functions other modules declare with the plain C ABI;
-// the host fields take those function addresses as `C-unwind` pointers (see `unwind`).
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(crate) fn hasFolding(
-        win: *mut c_void,
-        lnum: i32,
-        firstp: *mut i32,
-        lastp: *mut i32,
-    ) -> bool;
-    pub(crate) fn utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub(crate) fn coladvance(win: *mut c_void, wcol: i32) -> i32;
-    pub(crate) fn showmode() -> i32;
-    pub(crate) fn linewhite(lnum: i32) -> bool;
     pub(crate) static mut curbuf: *mut c_void;
     pub(crate) static mut curwin: *mut c_void;
     pub(crate) static p_cpo: *const u8;

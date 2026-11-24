@@ -3,17 +3,14 @@
 //! here. Every scalar host field is the value of the original C initializer and every
 //! pointer names the same object or function (checked by
 //! `tests/evalrpc_retired_decode_encode_verify.py`).
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::super::msgpack::{
     Parser, reovim_mpack_error_free, reovim_mpack_parse, reovim_mpack_unpack,
 };
 use super::*;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(crate) static eval_msgpack_type_lists: [*const List; 8];
-    pub(crate) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-}
+pub(crate) use crate::allocation::xrealloc;
+pub(crate) use crate::value::expression::evaluator::vars::retired::eval_msgpack_type_lists;
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
@@ -78,7 +75,6 @@ pub static reovim_decode_host: DecodeHost = 0;
 
 /// # Safety
 /// `decode_create_map_special_dict()` contract: `output` is writable.
-#[unsafe(export_name = "decode_create_map_special_dict")]
 pub unsafe extern "C" fn retired_decode_create_map_special_dict(
     output: *mut Value,
     length: isize,
@@ -108,13 +104,11 @@ pub unsafe extern "C" fn retired_json_decode_string(
 }
 /// # Safety
 /// `typval_parser_error_free()` contract: `parser` is an active typval parser.
-#[unsafe(export_name = "typval_parser_error_free")]
 pub unsafe extern "C" fn retired_typval_parser_error_free(parser: *mut Parser) {
     unsafe { reovim_mpack_error_free(&reovim_decode_host, parser) }
 }
 /// # Safety
 /// `mpack_parse_typval()` contract: cursor and size describe readable input.
-#[unsafe(export_name = "mpack_parse_typval")]
 pub unsafe extern "C" fn retired_mpack_parse_typval(
     parser: *mut Parser,
     data: *mut *const u8,
@@ -124,7 +118,6 @@ pub unsafe extern "C" fn retired_mpack_parse_typval(
 }
 /// # Safety
 /// `unpack_typval()` contract: cursor and size describe readable input.
-#[unsafe(export_name = "unpack_typval")]
 pub unsafe extern "C" fn retired_unpack_typval(
     data: *mut *const u8,
     size: *mut usize,

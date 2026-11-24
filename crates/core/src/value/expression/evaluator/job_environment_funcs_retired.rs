@@ -73,7 +73,7 @@ pub static reovim_job_environment_host: Host = Host {
     environment: &raw const environment_funcs_retired::reovim_environment_host,
     ignored: (&raw const pty_ignored_env_vars).cast(),
     required: (&raw const required_env_vars).cast(),
-    truecolor: &raw const p_tgc,
+    truecolor: (&raw const p_tgc).cast(),
     microsoft: cfg!(windows),
 };
 

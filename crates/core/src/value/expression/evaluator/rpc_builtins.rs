@@ -62,7 +62,6 @@ unsafe fn finish(h: &Host, arena: *mut Arena) {
 }
 /// # Safety
 /// Handler is the current Native API descriptor; arguments contain at most MAX_FUNC_ARGS.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_api(
     args: *mut Value,
     result: *mut Value,
@@ -106,7 +105,6 @@ pub unsafe extern "C" fn reovim_rpc_api(
 }
 /// # Safety
 /// Return value follows Native object_to_vim's metadata ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_api_info(result: *mut Value, _host: *const Host) {
     unsafe {
         funcs_retired::native::reovim_api_object_to_vim_native(
@@ -118,7 +116,6 @@ pub unsafe extern "C" fn reovim_rpc_api_info(result: *mut Value, _host: *const H
 }
 /// # Safety
 /// Notification arguments contain live values through the Native send operation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_notify(
     args: *mut Value,
     result: *mut Value,
@@ -171,7 +168,6 @@ pub unsafe extern "C" fn reovim_rpc_notify(
 }
 /// # Safety
 /// Request may reenter Vimscript; only raw Native state pointers and saved POD values span it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_request(
     args: *mut Value,
     result: *mut Value,
@@ -285,7 +281,6 @@ pub struct ServerHost {
 }
 /// # Safety
 /// Native address strings transfer to the return list; peer results are arena-owned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_serverlist(
     args: *mut Value,
     result: *mut Value,
@@ -376,7 +371,6 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(
 }
 /// # Safety
 /// Version is a live Native NUL-terminated platform string and the return value owns its copy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_windowsversion(
     result: *mut Value,
     version: *const u8,

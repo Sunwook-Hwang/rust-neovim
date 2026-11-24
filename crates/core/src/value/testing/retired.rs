@@ -3,22 +3,34 @@
 //! scalar host field is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/misc2_retired_testing_verify.py`).
 #![allow(non_upper_case_globals)]
-use crate::{
-    garray::{ArrayHost, GArray},
-    value::{
-        Value, ValueHost,
-        expression::evaluator::{EvaluatorHost, provider::StackEntry},
-    },
-};
+use crate::value::{Value, expression::evaluator::provider::StackEntry};
 use core::ffi::{c_long, c_void};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
+pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
+pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
+pub(super) use crate::message::emsg;
+pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
+    retired_encode_tv2echo as encode_tv2echo, retired_encode_tv2string as encode_tv2string,
+};
+pub(super) use crate::value::expression::evaluator::retired::garbage_collect;
+pub(super) use crate::value::expression::evaluator::vars::retired::{
+    entry_assert_error as assert_error, entry_get_vim_var_nr as get_vim_var_nr,
+    entry_get_vim_var_str as get_vim_var_str, entry_get_vim_var_tv as get_vim_var_tv,
+    entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
+};
+pub(super) use crate::value::typval_retired::{
+    entry_tv_check_for_float_or_nr_arg as tv_check_for_float_or_nr_arg,
+    entry_tv_check_for_opt_number_arg as tv_check_for_opt_number_arg,
+    entry_tv_check_for_opt_string_arg as tv_check_for_opt_string_arg,
+    entry_tv_check_for_opt_string_or_list_arg as tv_check_for_opt_string_or_list_arg,
+    entry_tv_check_for_string_or_number_arg as tv_check_for_string_or_number_arg,
+    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
+};
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_array_host: ArrayHost;
-    pub(super) static reovim_evaluator_host: EvaluatorHost;
     pub(super) static mut called_vim_beep: bool;
     pub(super) static mut suppress_errthrow: bool;
     pub(super) static mut emsg_silent: i32;
@@ -37,27 +49,8 @@ unsafe extern "C" {
     pub(super) static mut emsg_assert_fails_msg: *mut u8;
     pub(super) static mut emsg_assert_fails_lnum: c_long;
     pub(super) static mut emsg_assert_fails_context: *mut u8;
-    pub(super) static mut exestack: GArray;
     pub(super) static e_cant_read_file_str: u8;
-    pub(super) fn assert_error(gap: *mut GArray);
-    pub(super) fn do_cmdline_cmd(cmd: *const u8) -> i32;
-    pub(super) fn tv_check_for_float_or_nr_arg(args: *const Value, idx: i32) -> i32;
-    pub(super) fn tv_check_for_opt_string_arg(args: *const Value, idx: i32) -> i32;
-    pub(super) fn tv_check_for_string_or_number_arg(args: *const Value, idx: i32) -> i32;
-    pub(super) fn tv_check_for_opt_string_or_list_arg(args: *const Value, idx: i32) -> i32;
-    pub(super) fn tv_check_for_opt_number_arg(args: *const Value, idx: i32) -> i32;
-    pub(super) fn tv_get_string_chk(tv: *const Value) -> *const u8;
-    pub(super) fn garbage_collect(testing: bool) -> bool;
-    pub(super) fn os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub(super) fn msg_reset_scroll();
-    pub(super) fn encode_tv2echo(tv: *mut Value, len: *mut usize) -> *mut u8;
-    pub(super) fn encode_tv2string(tv: *mut Value, len: *mut usize) -> *mut u8;
-    pub(super) fn get_vim_var_nr(idx: i32) -> i64;
-    pub(super) fn get_vim_var_str(idx: i32) -> *mut u8;
-    pub(super) fn get_vim_var_tv(idx: i32) -> *mut Value;
-    pub(super) fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
-    pub(super) fn estack_sfile(which: i32) -> *mut u8;
-    pub(super) fn emsg(text: *const u8) -> bool;
 }
 
 /// `IOSIZE` (`1024 + 1`).

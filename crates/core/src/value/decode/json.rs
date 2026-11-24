@@ -172,7 +172,6 @@ unsafe fn pop_value(
 }
 /// # Safety
 /// Native stacks and output cursor satisfy the decoder's container ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_json_pop(
     host: *const DecodeHost,
     object: JsonValue,
@@ -191,7 +190,6 @@ pub unsafe extern "C" fn reovim_json_pop(
 }
 /// # Safety
 /// Output is writable and the msgpack type table remains alive.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decode_positive(
     host: *const DecodeHost,
     output: *mut Value,
@@ -386,7 +384,6 @@ unsafe fn parse_number(
 }
 /// # Safety
 /// Buffer bounds and Native parser stacks follow the JSON number contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_json_number(
     host: *const DecodeHost,
     buffer: *const u8,
@@ -679,7 +676,6 @@ unsafe fn parse_string(
 }
 /// # Safety
 /// Bounds, terminated backing storage and parser stacks obey the Native JSON string contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_json_string(
     host: *const DecodeHost,
     buffer: *const u8,
@@ -1069,7 +1065,6 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
 }
 /// # Safety
 /// Backing bytes follow Native JSON decoder bounds and termination rules; output is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_json_decode(
     host: *const DecodeHost,
     buffer: *const u8,

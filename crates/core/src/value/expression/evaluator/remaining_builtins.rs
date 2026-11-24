@@ -39,7 +39,6 @@ unsafe fn string(h: &Host, value: *const Value, buffer: *mut u8) -> *const u8 {
 }
 /// # Safety
 /// Completion context is a Native expand_T and definition table ends with a null name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_function_name(
     context: *mut c_void,
     index: i32,
@@ -80,7 +79,6 @@ pub unsafe extern "C" fn reovim_remaining_function_name(
 }
 /// # Safety
 /// Return list owns copied tag paths; cursor storage follows Native tagname_T layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -99,7 +97,6 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *co
 }
 /// # Safety
 /// Values follow menu_get's optional string mode and Native menu tree contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_menu(
     args: *mut Value,
     result: *mut Value,
@@ -127,7 +124,6 @@ pub unsafe extern "C" fn reovim_remaining_menu(
 }
 /// # Safety
 /// Local Ex command owns its duplicated command string; expansion may replace that allocation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_expandcmd(
     args: *mut Value,
     result: *mut Value,
@@ -171,7 +167,6 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(
 }
 /// # Safety
 /// Native caller provides aligned expand_T scratch storage and platform field offsets.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_expand(
     args: *mut Value,
     result: *mut Value,
@@ -289,7 +284,6 @@ pub unsafe extern "C" fn reovim_remaining_expand(
 /// # Safety
 /// Generated bucket tables describe the current Native builtin definition table;
 /// every candidate has the requested length and the supplied name is NUL terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_find_internal(
     name: *const u8,
     definitions: *const Builtin,
@@ -328,7 +322,6 @@ pub struct SearchFlagHost {
 }
 /// # Safety
 /// Search flags are a Native value; optional output mask accumulates in caller storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_remaining_search_flags(
     value: *const Value,
     flags: *mut i32,

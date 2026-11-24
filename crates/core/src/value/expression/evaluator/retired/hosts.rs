@@ -20,6 +20,16 @@ pub struct Shared<T>(T);
 // SAFETY: the tables are never written; their pointers name process-global C/Rust objects.
 unsafe impl<T> Sync for Shared<T> {}
 
+pub(crate) use crate::allocation::xrealloc;
+pub(crate) use crate::ffi::libc_ext::{abort, snprintf};
+pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::message::emsg;
+pub(crate) use crate::text::case_compare::strncasecmp;
+
+pub(crate) unsafe extern "C" fn xmalloc(size: usize) -> *mut u8 {
+    unsafe { crate::allocation::xmalloc(size).cast() }
+}
+
 // Other modules declare some of these with their own pointee types or as `C-unwind`; the
 // symbols are the same C functions.
 #[allow(clashing_extern_declarations)]
@@ -27,14 +37,9 @@ unsafe extern "C" {
     // Functions the tables only name (C, libc, libutf8proc or Rust exports); only their
     // addresses are taken, so the signatures are not restated.
     pub(crate) fn internal_error(where_str: *const u8);
-    pub(crate) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    pub(crate) fn xmalloc(size: usize) -> *mut u8;
-    pub(crate) fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    pub(crate) fn strncasecmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
     pub(crate) fn api_new_luaref(original_ref: i32) -> i32;
     pub(crate) fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8;
     pub(crate) fn is_option_hidden(index: i32) -> bool;
-    pub(crate) fn abort() -> !;
     pub(crate) fn nlua_is_deferred_safe() -> bool;
     pub(crate) fn msg_ext_set_append(append: bool);
     pub(crate) fn msg_ext_set_kind(kind: *const u8);
@@ -48,8 +53,6 @@ unsafe extern "C" {
     pub(crate) fn msg_outnum(number: i32);
 
     // Functions the ported callbacks call.
-    fn emsg(text: *const u8) -> bool;
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn verb_msg(text: *const u8) -> i32;
     pub(crate) fn msg_puts(text: *const u8);
     fn verbose_enter_scroll();

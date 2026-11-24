@@ -232,7 +232,6 @@ unsafe fn skip_string(mut p: *const u8) -> *const u8 {
 }
 /// # Safety
 /// "p" is a NUL-terminated line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_skip_string(p: *const u8) -> *const u8 {
     unsafe { skip_string(p) }
 }
@@ -250,7 +249,6 @@ unsafe fn is_pos_in_string(line: *const u8, col: i32) -> i32 {
 }
 /// # Safety
 /// "line" is a NUL-terminated line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(line: *const u8, col: i32) -> i32 {
     unsafe { is_pos_in_string(line, col) }
 }
@@ -352,7 +350,6 @@ unsafe fn cin_iscomment(p: *const u8) -> i32 {
 }
 /// # Safety
 /// "p" is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cin_iscomment(p: *const u8) -> i32 {
     unsafe { cin_iscomment(p) }
 }
@@ -362,7 +359,6 @@ unsafe fn cin_islinecomment(p: *const u8) -> i32 {
 }
 /// # Safety
 /// "p" is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cin_islinecomment(p: *const u8) -> i32 {
     unsafe { cin_islinecomment(p) }
 }
@@ -940,7 +936,6 @@ unsafe fn cin_ispreproc(s: *const u8) -> i32 {
 }
 /// # Safety
 /// "s" is a NUL-terminated line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cin_ispreproc(s: *const u8) -> i32 {
     unsafe { cin_ispreproc(s) }
 }

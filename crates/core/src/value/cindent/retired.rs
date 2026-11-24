@@ -6,66 +6,42 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols
-// with other pointee types or a different unwind marker.
+pub(super) use crate::cursor::plines::retired::entry_getvcol as getvcol;
+pub(super) use crate::cursor::retired::{
+    entry_get_cursor_line_ptr as get_cursor_line_ptr,
+    entry_get_cursor_pos_ptr as get_cursor_pos_ptr,
+};
+pub(super) use crate::ffi::libc_ext::{atoi, tolower};
+pub(super) use crate::grapheme::utfc_ptr2len;
+pub(super) use crate::keycodes::retired::entry_get_special_key_code as get_special_key_code;
+pub(super) use crate::options::copy_option_part;
+pub(super) use crate::search::patterns::retired::{
+    entry_check_linecomment as check_linecomment, entry_findmatchlimit as findmatchlimit,
+    entry_linewhite as linewhite,
+};
+pub(super) use crate::storage::memline::native::{ml_get, ml_get_pos};
+pub(super) use crate::text::vim_strsize;
+pub(super) use crate::value::expression::text::retired::{
+    entry_getdigits_int as getdigits_int, entry_getwhitecols_curline as getwhitecols_curline,
+    entry_vim_is_idc as vim_isIDc, entry_vim_iswordc as vim_iswordc,
+    entry_vim_iswordp as vim_iswordp,
+};
+pub(super) use crate::value::indent::retired::{
+    entry_fixthisline as fixthisline, entry_get_expr_indent as get_expr_indent,
+    entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,
+    entry_get_sw_value as get_sw_value,
+};
+pub(super) use crate::value::mbyte::retired::{mb_prevptr, mb_strnicmp};
+pub(super) use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
+pub(super) use native_get_c_indent as get_c_indent;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     pub(super) static mut curbuf: *mut c_void;
     pub(super) static mut curwin: *mut c_void;
     pub(super) static p_paste: i32;
     pub(super) static State: i32;
-    pub(super) fn findmatchlimit(
-        oap: *mut c_void,
-        initc: i32,
-        flags: i32,
-        maxtravel: i64,
-    ) -> *mut Position;
-    pub(super) fn ml_get(lnum: i32) -> *mut u8;
-    pub(super) fn ml_get_pos(pos: *const Position) -> *mut u8;
-    pub(super) fn copy_option_part(
-        option: *mut *mut u8,
-        buf: *mut u8,
-        maxlen: usize,
-        sep: *const u8,
-    ) -> usize;
-    pub(super) fn utfc_ptr2len(p: *const u8) -> i32;
-    pub(super) fn get_sw_value(buf: *mut c_void) -> i32;
-    pub(super) fn getdigits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32;
-    pub(super) fn atoi(p: *const u8) -> i32;
-    pub(super) fn vim_strsize(s: *const u8) -> i32;
-    pub(super) fn get_special_key_code(name: *const u8) -> i32;
-    pub(super) fn mb_strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
-    pub(super) fn vim_iswordp(p: *const u8) -> bool;
-    pub(super) fn tolower(c: i32) -> i32;
     pub(super) fn skip_to_option_part(p: *const u8) -> *mut u8;
-    pub(super) fn fixthisline(getter: unsafe extern "C" fn() -> i32);
-    pub(super) fn tv_get_lnum(tv: *const c_void) -> i32;
-    pub(super) fn vim_iswordc(c: i32) -> bool;
-    pub(super) fn vim_isIDc(c: i32) -> bool;
-    pub(super) fn get_cursor_line_ptr() -> *mut u8;
-    pub(super) fn get_cursor_pos_ptr() -> *mut u8;
-    pub(super) fn get_indent() -> i32;
-    pub(super) fn get_indent_lnum(lnum: i32) -> i32;
-}
-
-// Functions storage/change/retired.rs declares with the plain C ABI (`fixthisline` takes such a function) and these pointee
-// types; `linewhite` is a `C-unwind` host field (identical call ABI, see `unwind`).
-// textformat/retired.rs declares get_c_indent/get_expr_indent with the plain C ABI.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn getvcol(
-        window: *mut c_void,
-        position: *mut Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
-    pub(super) fn linewhite(line: i32) -> bool;
-    pub(super) fn check_linecomment(line: *mut u8) -> i32;
-    pub(super) fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8;
-    pub(super) fn getwhitecols_curline() -> isize;
-    pub(super) fn get_expr_indent() -> i32;
-    pub(super) fn get_c_indent() -> i32;
 }
 
 /// `FM_BACKWARD` (search.h).
@@ -147,7 +123,7 @@ pub(super) unsafe fn option_part(
     maxlen: usize,
     sep: *const u8,
 ) -> usize {
-    unsafe { copy_option_part(option, buf, maxlen, sep) }
+    unsafe { copy_option_part(option, buf, maxlen, sep.cast_mut()) }
 }
 pub(super) unsafe fn ptr2len(p: *const u8) -> i32 {
     unsafe { utfc_ptr2len(p) }
@@ -193,11 +169,20 @@ pub(super) unsafe fn whitecols() -> i32 {
 pub(super) unsafe fn skip_option_part(p: *const u8) -> *mut u8 {
     unsafe { skip_to_option_part(p) }
 }
+unsafe extern "C" fn get_c_indent_c() -> i32 {
+    unsafe { get_c_indent() }
+}
 pub(super) unsafe fn fixthisline_(expr: bool) {
-    unsafe { fixthisline(if expr { get_expr_indent } else { get_c_indent }) }
+    unsafe {
+        fixthisline(if expr {
+            get_expr_indent
+        } else {
+            get_c_indent_c
+        })
+    }
 }
 pub(super) unsafe fn tv_lnum(argvars: *mut c_void) -> i32 {
-    unsafe { tv_get_lnum(argvars) }
+    unsafe { tv_get_lnum(argvars.cast()) }
 }
 pub(super) unsafe fn findmatchlimit_(what: i32, flags: i32, maxtravel: i64) -> *mut Position {
     unsafe { findmatchlimit(ptr::null_mut(), what, flags, maxtravel) }
@@ -213,19 +198,16 @@ pub(super) unsafe fn pos_ptr(pos: *mut Position) -> *mut u8 {
 
 /// # Safety
 /// The C contract of `find_start_comment()`.
-#[unsafe(export_name = "find_start_comment")]
 pub unsafe extern "C-unwind" fn native_find_start_comment(ind_maxcomment: i32) -> *mut Position {
     unsafe { reovim_find_start_comment(ind_maxcomment) }
 }
 /// # Safety
 /// "line" is a NUL-terminated line.
-#[unsafe(export_name = "is_pos_in_string")]
 pub unsafe extern "C-unwind" fn native_is_pos_in_string(line: *const u8, col: i32) -> i32 {
     unsafe { reovim_is_pos_in_string(line, col) }
 }
 /// # Safety
 /// "line" is a NUL-terminated line.
-#[unsafe(export_name = "cin_is_cinword")]
 pub unsafe extern "C-unwind" fn native_cin_is_cinword(line: *const u8) -> bool {
     unsafe { reovim_cin_is_cinword(line) }
 }
@@ -237,7 +219,6 @@ pub unsafe extern "C-unwind" fn native_cindent_on() -> bool {
 }
 /// # Safety
 /// "buf" is a valid buffer.
-#[unsafe(export_name = "parse_cino")]
 pub unsafe extern "C-unwind" fn native_parse_cino(buf: *mut c_void) {
     unsafe { reovim_parse_cino(buf) }
 }

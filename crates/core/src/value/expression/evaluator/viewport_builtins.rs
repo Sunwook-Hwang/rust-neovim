@@ -9,7 +9,6 @@ pub struct Host {
 }
 /// # Safety
 /// Host offsets, window lookup and persistent position storage match Native layouts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viewport_virtcol(
     host: *const Host,
     args: *const Value,
@@ -74,7 +73,6 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
 }
 /// # Safety
 /// Native string conversion retains its shared buffer until highlight lookup returns.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viewport_highlight_id(
     _host: *const Host,
     args: *const Value,
@@ -88,7 +86,6 @@ pub unsafe extern "C" fn reovim_viewport_highlight_id(
 }
 /// # Safety
 /// Native string conversion retains its shared buffer until highlight lookup returns.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viewport_highlight_exists(
     _host: *const Host,
     args: *const Value,

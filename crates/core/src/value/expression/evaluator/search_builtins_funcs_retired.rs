@@ -45,11 +45,11 @@ unsafe impl Sync for Host {}
 pub static reovim_search_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     flags: &raw const remaining_builtins::remaining_builtins_funcs_retired::reovim_search_flag_host,
-    wrapscan: &raw mut p_ws,
-    cpoptions: &raw mut p_cpo,
-    empty_option: &raw mut empty_string_option,
+    wrapscan: (&raw mut p_ws).cast(),
+    cpoptions: (&raw mut p_cpo).cast(),
+    empty_option: (&raw mut empty_string_option).cast(),
     window: (&raw const curwin).cast(),
-    buffer: &raw const curbuf,
+    buffer: (&raw const curbuf).cast(),
     // offsetof(win_T, w_cursor / w_set_curswant)
     cursor: 136,
     wanted: 152,
@@ -58,7 +58,6 @@ pub static reovim_search_builtin_host: Host = Host {
 /// # Safety
 /// As the C function.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn do_searchpair(
     spat: *const u8,
     mpat: *const u8,

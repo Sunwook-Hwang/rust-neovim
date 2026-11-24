@@ -34,14 +34,14 @@ pub unsafe extern "C" fn reovim_job_diagnostic(kind: i32, text: *const u8, numbe
     unsafe {
         match kind {
             0 => {
-                crate::message::semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(text)]);
+                crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
             }
             1 => {
                 let args = [
                     FormatArg::Str(c"stdin".as_ptr().cast()),
                     FormatArg::Str(text),
                 ];
-                crate::message::semsg_fmt(&raw const e_invargNval, &args);
+                crate::message::semsg_fmt((&raw const e_invargNval).cast(), &args);
             }
             2 => {
                 let text = c"jobstart(...,{term=true}) requires unmodified buffer";
@@ -76,9 +76,9 @@ pub static reovim_job_start_host: Host = Host {
     microsoft: cfg!(windows),
     // EVENT_BUFFILEPRE, EVENT_BUFFILEPOST
     events: [5, 4],
-    name_buffer: &raw mut NameBuff,
+    name_buffer: (&raw mut NameBuff).cast(),
     name_size: NAME_SIZE,
-    io: &raw mut IObuff,
+    io: (&raw mut IObuff).cast(),
     io_size: IO_SIZE,
 };
 

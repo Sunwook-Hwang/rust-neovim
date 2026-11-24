@@ -16,7 +16,7 @@ const VIML_INTERNAL_CALL: u64 = 1 << 63;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_invalid(text: *const u8) {
     unsafe {
-        crate::message::semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(text)]);
+        crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
     }
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.

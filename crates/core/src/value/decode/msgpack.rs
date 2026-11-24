@@ -342,7 +342,6 @@ unsafe fn parse(
 }
 /// # Safety
 /// Node has the Native sentinel parent and writable token data slots.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mpack_enter(
     host: *const DecodeHost,
     parser: *mut Parser,
@@ -352,7 +351,6 @@ pub unsafe extern "C" fn reovim_mpack_enter(
 }
 /// # Safety
 /// Completed node owns its temporary arrays and bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mpack_exit(
     host: *const DecodeHost,
     _parser: *mut Parser,
@@ -362,13 +360,11 @@ pub unsafe extern "C" fn reovim_mpack_exit(
 }
 /// # Safety
 /// Active Native parser nodes contain initialized temporary-storage pointers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mpack_error_free(host: *const DecodeHost, parser: *mut Parser) {
     unsafe { free_error(&*host, parser) }
 }
 /// # Safety
 /// Native parser retains input cursor and root typval storage across partial calls.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mpack_parse(
     host: *const DecodeHost,
     parser: *mut Parser,
@@ -379,7 +375,6 @@ pub unsafe extern "C" fn reovim_mpack_parse(
 }
 /// # Safety
 /// Cursor, remaining byte count and result follow unpack_typval's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mpack_unpack(
     host: *const DecodeHost,
     data: *mut *const u8,

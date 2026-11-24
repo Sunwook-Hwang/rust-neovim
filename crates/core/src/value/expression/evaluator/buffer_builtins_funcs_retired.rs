@@ -11,12 +11,12 @@ unsafe impl Sync for BufferBuiltinHost {}
 #[unsafe(no_mangle)]
 pub static reovim_buffer_builtin_host: BufferBuiltinHost = BufferBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
-    current: &raw const curbuf,
-    last: &raw const lastbuf,
-    magic: &raw mut p_magic,
-    compatibility: &raw mut p_cpo,
-    empty: &raw mut empty_string_option,
-    emsg_off: &raw mut emsg_off,
+    current: (&raw const curbuf).cast(),
+    last: (&raw const lastbuf).cast(),
+    magic: (&raw mut p_magic).cast(),
+    compatibility: (&raw mut p_cpo).cast(),
+    empty: (&raw mut empty_string_option).cast(),
+    emsg_off: (&raw mut emsg_off).cast(),
 };
 
 /// # Safety
