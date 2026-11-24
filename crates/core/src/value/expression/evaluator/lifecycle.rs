@@ -1,15 +1,5 @@
 //! Evaluator entrypoints and EXITFREE cleanup preserve native service order.
 use super::*;
-#[repr(C)]
-pub struct CleanupHost {
-    #[allow(dead_code)]
-    clear_variables: unsafe extern "C" fn(),
-    #[allow(dead_code)]
-    free_scripts: unsafe extern "C" fn(),
-    free_locales: Option<unsafe extern "C" fn()>,
-    #[allow(dead_code)]
-    free_autoload: unsafe extern "C" fn(),
-}
 unsafe extern "C" {
     static reovim_var_runtime_host: vars::VarRuntimeHost;
     static reovim_evaluator_host: EvaluatorHost;
@@ -126,9 +116,6 @@ pub(crate) fn text_host() -> *const crate::value::expression::text::TextHost {
 pub struct LifecycleHost {
     evaluator: *const EvaluatorHost,
     user: *const userfunc::UserFunctionHost,
-    #[allow(dead_code)]
-    initialize_variables: unsafe extern "C" fn(),
-    cleanup: *const CleanupHost,
     argv_index: i32,
     stack: *const GArray,
 }
@@ -149,11 +136,10 @@ lifecycle!(eval_init,reovim_lifecycle_init,(h)->(),{
 });
 lifecycle!(eval_clear,reovim_lifecycle_clear,(h)->(),{
  unsafe{
-  // Native eval_clear is compiled only for EXITFREE, which supplies this table.
-  let cleanup=&*h.cleanup;
+  // Native eval_clear (EXITFREE): free_locales() is a no-op without HAVE_WORKING_LIBINTL,
+  // which this build never defines (the removed cleanup table named it NULL).
   vars::reovim_vars_clear_all(&raw const reovim_var_runtime_host);
   crate::runtime::reovim_free_scriptnames();
-  if cleanup.free_locales.is_some(){crate::environment::reovim_free_locales();}
   crate::runtime::reovim_free_autoload_scriptnames();
   gc::reovim_gc_collect((*h.evaluator).gc,false);userfunc::reovim_user_free_all_functions(h.user);
  }
@@ -185,16 +171,8 @@ crate::foundations::layout!(
     LifecycleHost {
         evaluator,
         user,
-        initialize_variables,
-        cleanup,
         argv_index,
         stack
-    },
-    CleanupHost {
-        clear_variables,
-        free_scripts,
-        free_locales,
-        free_autoload
     }
 );
 
@@ -222,9 +200,8 @@ mod tests {
             unsafe { reovim_lifecycle_layout(buf.as_mut_ptr(), buf.len()) },
             count
         );
-        // LifecycleHost: size + align + 6 fields = 8; CleanupHost: size + align + 4 fields = 6.
-        assert_eq!(count, 14);
+        // LifecycleHost: size + align + 4 fields = 6.
+        assert_eq!(count, 6);
         assert_eq!(buf[0], core::mem::size_of::<LifecycleHost>());
-        assert_eq!(buf[8], core::mem::size_of::<CleanupHost>());
     }
 }

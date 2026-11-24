@@ -40,28 +40,7 @@ pub struct EngineHost {
     pub stack_type: i32,
     pub cmd_flags: i32,
     pub force_offset: usize,
-    pub stack_push: unsafe extern "C-unwind" fn(i32, *mut u8, i32) -> *mut c_void,
-    pub stack_pop: unsafe extern "C-unwind" fn(),
-    pub stack_check: unsafe extern "C-unwind" fn(i32),
-    pub profile_enter: unsafe extern "C-unwind" fn(*mut u64),
-    pub profile_exit: unsafe extern "C-unwind" fn(*mut u64),
-    pub save_call: unsafe extern "C-unwind" fn(*mut SavedCall),
-    pub restore_call: unsafe extern "C-unwind" fn(),
-    pub save_search: unsafe extern "C-unwind" fn(),
-    pub restore_search: unsafe extern "C-unwind" fn(),
-    pub save_redo: unsafe extern "C-unwind" fn(*mut SavedRedo),
-    pub restore_redo: unsafe extern "C-unwind" fn(*mut SavedRedo),
-    pub cmdarg: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) -> *mut u8,
-    pub get_bang: unsafe extern "C-unwind" fn() -> i64,
-    pub set_bang: unsafe extern "C-unwind" fn(i64),
-    pub check_lines: unsafe extern "C-unwind" fn(bool),
-    pub check_nested_lines: unsafe extern "C-unwind" fn(bool),
-    pub reset_lines: unsafe extern "C-unwind" fn(),
-    pub get_return: unsafe extern "C-unwind" fn() -> bool,
-    pub set_return: unsafe extern "C-unwind" fn(bool),
-    pub command: unsafe extern "C-unwind" fn(*mut u8, Getter, *mut c_void, i32) -> i32,
     pub getter: Getter,
-    pub deep_error: unsafe extern "C-unwind" fn(),
 }
 const AFILE_NULL: u16 = 1;
 const NO_EXPAND: u16 = 2;
@@ -158,7 +137,7 @@ pub(super) unsafe fn apply(
                 break 'run;
             }
             if *h.nesting == 10 {
-                (h.deep_error)();
+                super::retired::reovim_autocmd_deep_error();
                 break 'run;
             }
             if (*h.no_enter != 0 && flags & ENTER != 0) || (*h.no_leave != 0 && flags & LEAVE != 0)
@@ -219,36 +198,38 @@ pub(super) unsafe fn apply(
                     fname = execution::duplicate(e, fname);
                     *h.filename_full = true;
                 } else {
-                    fname = (e.full_name)(fname, false);
+                    fname = super::retired::FullName_save(fname, false);
                 }
             }
             if fname.is_null() {
                 ((*r.arrays).free)(short.cast());
                 break 'run;
             }
-            if let Some(forward) = e.forward {
+            // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
+            #[cfg(windows)]
+            {
                 if !short.is_null() {
-                    forward(short);
+                    super::retired::forward_slash(short);
                 }
-                forward(fname);
+                super::retired::forward_slash(fname);
             }
             *e.matched.cast_mut() = fname;
             *h.redraw_disabled += 1;
-            (h.stack_push)(h.stack_type, ptr::null_mut(), 0);
+            super::retired::estack_push(h.stack_type, ptr::null_mut(), 0);
             let stack_length = (*reg.stack).len;
             let saved_script = *e.script;
             let mut wait = MaybeUninit::<u64>::uninit();
             if *h.profiling == 1 {
-                (h.profile_enter)(wait.as_mut_ptr());
+                super::retired::prof_child_enter(wait.as_mut_ptr());
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
-            (h.save_call)(call.as_mut_ptr());
+            super::retired::save_funccal(call.as_mut_ptr());
             let mut redo = MaybeUninit::<SavedRedo>::uninit();
             let mut saved_redo = false;
             if !*h.busy {
-                (h.save_search)();
-                if !(d.completing)() {
-                    (h.save_redo)(redo.as_mut_ptr());
+                super::retired::save_search_patterns();
+                if !super::retired::ins_compl_active() {
+                    super::retired::saveRedobuff(redo.as_mut_ptr());
                     saved_redo = true;
                 }
                 *field::<bool>(*m.current_buffer, h.buffer[1]) =
@@ -267,7 +248,7 @@ pub(super) unsafe fn apply(
                 original_file: original,
                 filename: fname,
                 shortname: short,
-                tail: (e.tail)(fname),
+                tail: super::retired::path_tail(fname),
                 group,
                 event,
                 script: core::mem::zeroed(),
@@ -281,36 +262,38 @@ pub(super) unsafe fn apply(
                 apc.next = *active;
                 *active = &mut apc;
                 apc.data = data;
-                let saved_bang = (h.get_bang)();
+                let saved_bang = super::retired::reovim_autocmd_get_bang();
                 let saved_cmdarg = if !eap.is_null() {
-                    let s = (h.cmdarg)(eap, ptr::null_mut());
-                    (h.set_bang)(*field::<i32>(eap, h.force_offset) as i64);
+                    let s = super::retired::set_cmdarg(eap, ptr::null_mut());
+                    super::retired::reovim_autocmd_set_bang(
+                        *field::<i32>(eap, h.force_offset) as i64
+                    );
                     s
                 } else {
                     ptr::null_mut()
                 };
                 result = true;
                 if *h.nesting == 1 {
-                    (h.check_lines)(true);
+                    super::retired::check_lnums(true);
                 } else {
-                    (h.check_nested_lines)(true);
+                    super::retired::check_lnums_nested(true);
                 }
                 let errors = *h.did_emsg;
-                let pressed = (h.get_return)();
-                (h.command)(
+                let pressed = super::retired::get_pressedreturn();
+                super::retired::do_cmdline(
                     ptr::null_mut(),
                     h.getter,
                     ptr::addr_of_mut!(apc).cast(),
                     h.cmd_flags,
                 );
                 *h.did_emsg += errors;
-                (h.set_return)(pressed);
+                super::retired::set_pressedreturn(pressed);
                 if *h.nesting == 1 {
-                    (h.reset_lines)();
+                    super::retired::reset_lnums();
                 }
                 if !eap.is_null() {
-                    (h.cmdarg)(ptr::null_mut(), saved_cmdarg);
-                    (h.set_bang)(saved_bang);
+                    super::retired::set_cmdarg(ptr::null_mut(), saved_cmdarg);
+                    super::retired::reovim_autocmd_set_bang(saved_bang);
                 }
                 if *active == ptr::addr_of_mut!(apc) {
                     *active = apc.next;
@@ -322,8 +305,8 @@ pub(super) unsafe fn apply(
             *e.nested = saved_nested;
             let entry = execution::stack_entry(e);
             ((*r.arrays).free)((*field::<*mut u8>(entry.cast(), e.stack_name)).cast());
-            (h.stack_check)(stack_length);
-            (h.stack_pop)();
+            super::retired::reovim_autocmd_stack_check(stack_length);
+            super::retired::estack_pop();
             ((*r.arrays).free)(original.cast());
             ((*r.arrays).free)((*h.filename).cast());
             *h.filename = saved_fname;
@@ -331,18 +314,18 @@ pub(super) unsafe fn apply(
             *e.number.cast_mut() = saved_number;
             *e.matched.cast_mut() = saved_match;
             *e.script = saved_script;
-            (h.restore_call)();
+            super::retired::restore_funccal();
             if *h.profiling == 1 {
-                (h.profile_exit)(wait.as_mut_ptr());
+                super::retired::prof_child_exit(wait.as_mut_ptr());
             }
             *h.key_typed = key;
             ((*r.arrays).free)(fname.cast());
             ((*r.arrays).free)(short.cast());
             *h.nesting -= 1;
             if !*h.busy {
-                (h.restore_search)();
+                super::retired::restore_search_patterns();
                 if saved_redo {
-                    (h.restore_redo)(redo.as_mut_ptr());
+                    super::retired::restoreRedobuff(redo.as_mut_ptr());
                 }
                 *field::<bool>(*m.current_buffer, h.buffer[1]) = false;
                 while !(*h.pending_buffer).is_null() {
@@ -421,28 +404,7 @@ crate::foundations::layout!(
         stack_type,
         cmd_flags,
         force_offset,
-        stack_push,
-        stack_pop,
-        stack_check,
-        profile_enter,
-        profile_exit,
-        save_call,
-        restore_call,
-        save_search,
-        restore_search,
-        save_redo,
-        restore_redo,
-        cmdarg,
-        get_bang,
-        set_bang,
-        check_lines,
-        check_nested_lines,
-        reset_lines,
-        get_return,
-        set_return,
-        command,
-        getter,
-        deep_error
+        getter
     }
 );
 

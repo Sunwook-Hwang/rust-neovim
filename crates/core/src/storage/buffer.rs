@@ -34,10 +34,6 @@ pub struct Host {
     pub changedtick: usize,
     pub channel: usize,
     pub force: i32,
-    pub job_running: unsafe extern "C" fn(u64) -> bool,
-    pub error: unsafe extern "C-unwind" fn(i32),
-    pub icon: unsafe extern "C" fn(*const u8),
-    pub title: unsafe extern "C" fn(*const u8),
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
     unsafe { b.cast::<u8>().add(o).cast() }
@@ -212,8 +208,12 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
         let h = &*host;
         let w = &*h.window;
         let running = !(*field::<*mut c_void>(b, w.buf_terminal)).is_null()
-            && (h.job_running)(*field::<i64>(b, h.channel) as u64);
-        (h.error)(i32::from(!running) + if bang { 0 } else { 2 });
+            && crate::event::channel::reovim_channel_job_running_native(
+                *field::<i64>(b, h.channel) as u64,
+            );
+        super::buffer_retired::storage_no_write_error(
+            i32::from(!running) + if bang { 0 } else { 2 },
+        );
     }
 }
 /// # Safety
@@ -232,8 +232,8 @@ pub unsafe extern "C" fn reovim_buffer_reset_title(host: *const Host) {
     unsafe {
         let h = &*host;
         let w = &*h.window;
-        (h.icon)(*(w.last_title_value)(true));
-        (h.title)(*(w.last_title_value)(false));
+        super::buffer_retired::storage_icon(*(w.last_title_value)(true));
+        super::buffer_retired::storage_title(*(w.last_title_value)(false));
     }
 }
 /// # Safety
@@ -252,11 +252,7 @@ crate::foundations::layout!(
         free_count,
         changedtick,
         channel,
-        force,
-        job_running,
-        error,
-        icon,
-        title
+        force
     }
 );
 crate::foundations::layout!(

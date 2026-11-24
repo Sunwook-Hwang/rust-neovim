@@ -17,8 +17,6 @@ pub struct MetadataHost {
     pub buffer_number: usize,
     pub buffer_handle: usize,
     pub autocmd_buffer: *const i32,
-    pub compare_case: unsafe extern "C-unwind" fn(*const u8, *const u8, usize) -> i32,
-    pub duplicate_error: unsafe extern "C-unwind" fn(*const u8),
 }
 include!("autocmd/event_lookup.rs");
 pub mod commands;
@@ -140,7 +138,7 @@ unsafe fn ignored(h: &MetadataHost, event: i32, mut input: *mut u8) -> bool {
         while *input != 0 {
             let unignore = *input == b'-';
             input = input.add(unignore as usize);
-            if (h.compare_case)(input, c"all".as_ptr().cast(), 3) == 0
+            if retired::reovim_autocmd_compare_case(input, c"all".as_ptr().cast(), 3) == 0
                 && (*input.add(3) == 0 || *input.add(3) == b',')
             {
                 result = input == *h.ignored || (*h.names.add(event as usize)).event <= 0;
@@ -159,7 +157,7 @@ unsafe fn check(h: &MetadataHost, mut input: *mut u8) -> i32 {
     unsafe {
         let local = input != *h.ignored;
         while *input != 0 {
-            if (h.compare_case)(input, c"all".as_ptr().cast(), 3) == 0
+            if retired::reovim_autocmd_compare_case(input, c"all".as_ptr().cast(), 3) == 0
                 && (*input.add(3) == 0 || *input.add(3) == b',')
             {
                 input = input.add(3 + usize::from(*input.add(3) == b','));
@@ -207,7 +205,13 @@ unsafe fn local_number(h: &MetadataHost, pattern: *const u8, size: i32) -> i32 {
             return *field(*h.current_buffer, h.buffer_number);
         }
         if size > 9 && *pattern.add(7) == b'=' {
-            if size == 13 && (h.compare_case)(pattern, c"<buffer=abuf>".as_ptr().cast(), 13) == 0 {
+            if size == 13
+                && retired::reovim_autocmd_compare_case(
+                    pattern,
+                    c"<buffer=abuf>".as_ptr().cast(),
+                    13,
+                ) == 0
+            {
                 return *h.autocmd_buffer;
             }
             let mut digits = pattern.add(8);
@@ -232,17 +236,11 @@ unsafe fn normalize(h: &MetadataHost, dest: *mut u8, pattern: *const u8, size: i
         snprintf(dest, 25, c"<buffer=%d>".as_ptr().cast(), number);
     }
 }
-unsafe fn flag(
-    h: &MetadataHost,
-    value: *mut bool,
-    command: *mut *mut u8,
-    pattern: *const u8,
-    size: i32,
-) -> bool {
+unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: *const u8, size: i32) -> bool {
     unsafe {
         if strncmp(*command, pattern, size as usize) == 0 && white(*(*command).add(size as usize)) {
             if *value {
-                (h.duplicate_error)(pattern);
+                retired::reovim_autocmd_duplicate_error(pattern);
                 return true;
             }
             *value = true;
@@ -265,7 +263,7 @@ metadata!(reovim_autocmd_pattern_span,(pattern:*const u8,start:*mut *const u8)->
 metadata!(reovim_autocmd_local_pattern,(pattern:*const u8,size:i32)->bool,_h,{local_pattern(pattern,size)});
 metadata!(reovim_autocmd_local_number,(pattern:*const u8,size:i32)->i32,h,{local_number(h,pattern,size)});
 metadata!(reovim_autocmd_normalize,(dest:*mut u8,pattern:*const u8,size:i32,number:i32)->(),h,{normalize(h,dest,pattern,size,number)});
-metadata!(reovim_autocmd_flag,(value:*mut bool,command:*mut *mut u8,pattern:*const u8,size:i32)->bool,h,{flag(h,value,command,pattern,size)});
+metadata!(reovim_autocmd_flag,(value:*mut bool,command:*mut *mut u8,pattern:*const u8,size:i32)->bool,_h,{flag(value,command,pattern,size)});
 metadata!(reovim_autocmd_nomodeline,(argument:*mut *mut u8)->bool,_h,{if strncmp(*argument,c"<nomodeline>".as_ptr().cast(),12)==0{*argument=crate::text::reovim_text_skipwhite((*argument).add(12));false}else{true}});
 metadata!(reovim_autocmd_supported,(event:*const u8)->bool,h,{let mut end=ptr::null_mut();parse(h,event,&mut end)!=h.count});
 crate::foundations::layout!(
@@ -278,9 +276,7 @@ crate::foundations::layout!(
         current_buffer,
         buffer_number,
         buffer_handle,
-        autocmd_buffer,
-        compare_case,
-        duplicate_error
+        autocmd_buffer
     },
     EventName {
         length,

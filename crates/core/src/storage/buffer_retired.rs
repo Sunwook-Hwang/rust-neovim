@@ -95,18 +95,18 @@ pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
     }
 }
 
-// The `static` callbacks of `reovim_storage_buffer_host`, ported.
+// The `static` callbacks of `reovim_storage_buffer_host`, ported; `buffer.rs` calls them directly.
 
 /// `ui_call_set_icon(cstr_as_string(text))`
-unsafe extern "C" fn storage_icon(text: *const u8) {
+pub(super) unsafe extern "C" fn storage_icon(text: *const u8) {
     unsafe { ui_call_set_icon(cstr_as_string(text)) }
 }
 /// `ui_call_set_title(cstr_as_string(text))`
-unsafe extern "C" fn storage_title(text: *const u8) {
+pub(super) unsafe extern "C" fn storage_title(text: *const u8) {
     unsafe { ui_call_set_title(cstr_as_string(text)) }
 }
 /// `reovim_storage_no_write_error`: `emsg(_(e_...))` for the four `kind`s.
-unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
+pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
     let text: &core::ffi::CStr = match kind {
         0 => c"E948: Job still running (add ! to end the job)",
         1 => c"E37: No write since last change (add ! to override)",
@@ -137,10 +137,6 @@ pub static reovim_storage_buffer_host: StorageBufferHost = StorageBufferHost(Hos
     changedtick: 216,
     channel: 10176,
     force: 1, // DOBUF_FORCEIT
-    job_running: crate::event::channel::reovim_channel_job_running_native,
-    error: storage_no_write_error,
-    icon: storage_icon,
-    title: storage_title,
 });
 
 // Entry points on `reovim_storage_buffer_host`.

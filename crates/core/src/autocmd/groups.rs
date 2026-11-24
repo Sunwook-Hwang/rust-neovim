@@ -17,10 +17,6 @@ pub struct GroupHost {
     pub next: *mut i32,
     pub deleted: *mut *const u8,
     pub include: *const bool,
-    pub compare: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32,
-    pub path_compare: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32,
-    pub message: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub deleted_text: unsafe extern "C-unwind" fn() -> *const u8,
 }
 unsafe fn duplicate(h: &GroupHost, text: *const u8, length: usize) -> *mut u8 {
     unsafe {
@@ -110,7 +106,7 @@ unsafe fn map_delete(h: &GroupHost, id: i32, name: *const u8) {
 pub(super) unsafe fn deleted(h: &GroupHost) -> *mut u8 {
     unsafe {
         if (*h.deleted).is_null() {
-            *h.deleted = (h.deleted_text)();
+            *h.deleted = super::retired::reovim_autocmd_deleted_text();
         }
         (*h.deleted).cast_mut()
     }
@@ -173,7 +169,9 @@ unsafe fn put_name(h: &GroupHost, key: ApiString, value: i32) {
 }
 pub(super) unsafe fn add(h: &GroupHost, text: *const u8) -> i32 {
     unsafe {
-        debug_assert!((h.compare)(text, c"end".as_ptr().cast()) != 0);
+        debug_assert!(
+            super::retired::reovim_autocmd_group_compare(text, c"end".as_ptr().cast()) != 0
+        );
         let mut key = borrowed(text);
         let old = find_key(h, key);
         if old > 0 {
@@ -219,11 +217,11 @@ pub(super) unsafe fn delete(h: &GroupHost, text: *const u8, legacy: bool) {
     unsafe {
         let group = find(h, text);
         if group == ERROR {
-            (h.message)(0, text);
+            super::retired::reovim_autocmd_group_message(0, text);
             return;
         }
         if group == *h.current {
-            (h.message)(1, text);
+            super::retired::reovim_autocmd_group_message(1, text);
             return;
         }
         let r = &*h.registry;
@@ -235,7 +233,7 @@ pub(super) unsafe fn delete(h: &GroupHost, text: *const u8, legacy: bool) {
                 let pat = (*ac).pattern;
                 if !pat.is_null() && (*pat).group == group {
                     if legacy {
-                        (h.message)(2, text);
+                        super::retired::reovim_autocmd_group_message(2, text);
                         put_name(h, borrowed(text), DELETED);
                         map_delete(h, (*pat).group, ptr::null());
                         return;
@@ -275,7 +273,7 @@ pub(super) unsafe fn event_skip(h: &GroupHost, input: *mut u8, have_group: bool)
     unsafe {
         if *input == b'*' {
             if *input.add(1) != 0 && !white(*input.add(1)) {
-                (h.message)(3, input);
+                super::retired::reovim_autocmd_group_message(3, input);
                 return ptr::null_mut();
             }
             return input.add(1);
@@ -284,7 +282,7 @@ pub(super) unsafe fn event_skip(h: &GroupHost, input: *mut u8, have_group: bool)
         while *p != 0 && *p != b'|' && !white(*p) {
             let mut end = ptr::null_mut();
             if parse(&*h.metadata, p, &mut end) >= (*h.metadata).count {
-                (h.message)(if have_group { 4 } else { 5 }, p);
+                super::retired::reovim_autocmd_group_message(if have_group { 4 } else { 5 }, p);
                 return ptr::null_mut();
             }
             p = end;
@@ -328,19 +326,23 @@ unsafe fn exists(h: &GroupHost, input: *const u8) -> bool {
         let mut result = false;
         if event != m.count {
             let commands = (*h.registry).commands.add(event as usize);
-            let buffer =
-                if !pattern.is_null() && (h.compare)(pattern, c"<buffer>".as_ptr().cast()) == 0 {
-                    *m.current_buffer
-                } else {
-                    ptr::null_mut()
-                };
+            let buffer = if !pattern.is_null()
+                && super::retired::reovim_autocmd_group_compare(
+                    pattern,
+                    c"<buffer>".as_ptr().cast(),
+                ) == 0
+            {
+                *m.current_buffer
+            } else {
+                ptr::null_mut()
+            };
             for i in 0..(*commands).size {
                 let pat = (*(*commands).items.add(i)).pattern;
                 if !pat.is_null()
                     && (group == ALL || (*pat).group == group)
                     && (pattern.is_null()
                         || if buffer.is_null() {
-                            (h.path_compare)((*pat).pattern, pattern) == 0
+                            super::retired::path_fnamecmp((*pat).pattern, pattern) == 0
                         } else {
                             (*pat).buffer == *field::<i32>(buffer, m.buffer_number)
                         })
@@ -398,10 +400,6 @@ crate::foundations::layout!(
         current,
         next,
         deleted,
-        include,
-        compare,
-        path_compare,
-        message,
-        deleted_text
+        include
     }
 );

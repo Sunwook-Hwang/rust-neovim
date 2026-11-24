@@ -89,69 +89,74 @@ unsafe extern "C-unwind" {
     static reovim_array_host: ArrayHost;
     static reovim_allocation_host: AllocationHost;
 
-    // C functions the tables point at (signatures are the host field types).
-    fn vim_regfree(prog: *mut c_void);
-    fn buflist_findnr(number: i32) -> *mut c_void;
-    fn file_pat_to_reg_pat(
+    // C functions the kernels call directly (formerly named by host fields).
+    pub(super) fn vim_regfree(prog: *mut c_void);
+    pub(super) fn buflist_findnr(number: i32) -> *mut c_void;
+    pub(super) fn file_pat_to_reg_pat(
         pat: *const u8,
         end: *const u8,
         allow: *mut i8,
         no_bslash: i32,
     ) -> *mut u8;
-    fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void;
-    fn get_mode(buffer: *mut u8);
-    fn unuse_tabpage(tab: *mut c_void);
-    fn use_tabpage(tab: *mut c_void);
-    fn snapshot_windows_scroll_size();
-    fn nlua_set_sctx(context: *mut ScriptContext);
-    fn bt_prompt(buffer: *mut c_void) -> bool;
-    fn win_alloc_aucmd_win(index: i32);
-    fn win_init_empty(window: *mut c_void);
-    fn win_append(after: *mut c_void, window: *mut c_void, tab: *mut c_void);
-    fn win_enter(window: *mut c_void, undo_sync: bool);
-    fn goto_tabpage_tp(tab: *mut c_void, trigger_enter: bool, trigger_leave: bool);
-    fn win_goto(window: *mut c_void);
-    fn win_remove(window: *mut c_void, tab: *mut c_void);
-    fn ui_comp_remove_grid(grid: *mut c_void);
-    fn ui_call_win_hide(grid: i64);
-    fn grid_free(grid: *mut c_void);
-    fn valid_tabpage_win(tab: *mut c_void) -> i32;
-    fn close_tabpage(tab: *mut c_void);
-    fn win_find_by_handle(handle: i32) -> *mut c_void;
-    fn entering_window(window: *mut c_void);
-    fn vars_clear(table: *mut HashTable);
-    fn win_fix_current_dir();
-    fn check_cursor(window: *mut c_void);
-    fn check_pos(buffer: *mut c_void, position: *mut MbytePosition);
+    pub(super) fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void;
+    pub(super) fn get_mode(buffer: *mut u8);
+    pub(super) fn unuse_tabpage(tab: *mut c_void);
+    pub(super) fn use_tabpage(tab: *mut c_void);
+    pub(super) fn snapshot_windows_scroll_size();
+    pub(super) fn nlua_set_sctx(context: *mut ScriptContext);
+    pub(super) fn bt_prompt(buffer: *mut c_void) -> bool;
+    pub(super) fn win_alloc_aucmd_win(index: i32);
+    pub(super) fn win_init_empty(window: *mut c_void);
+    pub(super) fn win_append(after: *mut c_void, window: *mut c_void, tab: *mut c_void);
+    pub(super) fn win_enter(window: *mut c_void, undo_sync: bool);
+    pub(super) fn goto_tabpage_tp(tab: *mut c_void, trigger_enter: bool, trigger_leave: bool);
+    pub(super) fn win_goto(window: *mut c_void);
+    pub(super) fn win_remove(window: *mut c_void, tab: *mut c_void);
+    pub(super) fn ui_comp_remove_grid(grid: *mut c_void);
+    pub(super) fn ui_call_win_hide(grid: i64);
+    pub(super) fn grid_free(grid: *mut c_void);
+    pub(super) fn valid_tabpage_win(tab: *mut c_void) -> i32;
+    pub(super) fn close_tabpage(tab: *mut c_void);
+    pub(super) fn win_find_by_handle(handle: i32) -> *mut c_void;
+    pub(super) fn entering_window(window: *mut c_void);
+    pub(super) fn vars_clear(table: *mut HashTable);
+    pub(super) fn win_fix_current_dir();
+    pub(super) fn check_cursor(window: *mut c_void);
+    pub(super) fn check_pos(buffer: *mut c_void, position: *mut MbytePosition);
     fn set_bufref(reference: *mut BufferReference, buffer: *mut c_void);
-    fn bufref_valid(reference: *mut BufferReference) -> bool;
-    fn do_modelines(flags: i32);
-    fn find_buffer_by_handle(buffer: i64, err: *mut ApiError) -> *mut c_void;
-    fn copy_object(object: ApiObject, arena: *mut c_void) -> ApiObject;
-    fn api_free_object(object: ApiObject);
-    fn object_to_vim(object: ApiObject, value: *mut Value, err: *mut ApiError);
-    fn api_clear_error(err: *mut ApiError);
-    fn get_v_event(saved: *mut SavedEvent) -> *mut Dict;
-    fn restore_v_event(dict: *mut Dict, saved: *mut SavedEvent);
-    fn tv_clear(value: *mut Value);
-    fn estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
-    fn estack_pop();
-    fn prof_child_enter(time: *mut u64);
-    fn prof_child_exit(time: *mut u64);
-    fn save_funccal(saved: *mut SavedCall);
-    fn restore_funccal();
-    fn save_search_patterns();
-    fn restore_search_patterns();
-    fn saveRedobuff(saved: *mut SavedRedo);
-    fn restoreRedobuff(saved: *mut SavedRedo);
-    fn set_cmdarg(eap: *mut c_void, old: *mut u8) -> *mut u8;
-    fn check_lnums(do_curwin: bool);
-    fn check_lnums_nested(do_curwin: bool);
-    fn reset_lnums();
-    fn get_pressedreturn() -> bool;
-    fn set_pressedreturn(value: bool);
-    fn do_cmdline(command: *mut u8, getline: Getter, cookie: *mut c_void, flags: i32) -> i32;
-    fn match_file_pat(
+    pub(super) fn bufref_valid(reference: *mut BufferReference) -> bool;
+    pub(super) fn do_modelines(flags: i32);
+    pub(super) fn find_buffer_by_handle(buffer: i64, err: *mut ApiError) -> *mut c_void;
+    pub(super) fn copy_object(object: ApiObject, arena: *mut c_void) -> ApiObject;
+    pub(super) fn api_free_object(object: ApiObject);
+    pub(super) fn object_to_vim(object: ApiObject, value: *mut Value, err: *mut ApiError);
+    pub(super) fn api_clear_error(err: *mut ApiError);
+    pub(super) fn get_v_event(saved: *mut SavedEvent) -> *mut Dict;
+    pub(super) fn restore_v_event(dict: *mut Dict, saved: *mut SavedEvent);
+    pub(super) fn tv_clear(value: *mut Value);
+    pub(super) fn estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
+    pub(super) fn estack_pop();
+    pub(super) fn prof_child_enter(time: *mut u64);
+    pub(super) fn prof_child_exit(time: *mut u64);
+    pub(super) fn save_funccal(saved: *mut SavedCall);
+    pub(super) fn restore_funccal();
+    pub(super) fn save_search_patterns();
+    pub(super) fn restore_search_patterns();
+    pub(super) fn saveRedobuff(saved: *mut SavedRedo);
+    pub(super) fn restoreRedobuff(saved: *mut SavedRedo);
+    pub(super) fn set_cmdarg(eap: *mut c_void, old: *mut u8) -> *mut u8;
+    pub(super) fn check_lnums(do_curwin: bool);
+    pub(super) fn check_lnums_nested(do_curwin: bool);
+    pub(super) fn reset_lnums();
+    pub(super) fn get_pressedreturn() -> bool;
+    pub(super) fn set_pressedreturn(value: bool);
+    pub(super) fn do_cmdline(
+        command: *mut u8,
+        getline: Getter,
+        cookie: *mut c_void,
+        flags: i32,
+    ) -> i32;
+    pub(super) fn match_file_pat(
         pattern: *mut u8,
         program: *mut *mut c_void,
         fname: *mut u8,
@@ -159,11 +164,11 @@ unsafe extern "C-unwind" {
         tail: *mut u8,
         allow_dirs: i32,
     ) -> bool;
-    fn path_tail(fname: *const u8) -> *mut u8;
+    pub(super) fn path_tail(fname: *const u8) -> *mut u8;
     #[cfg(windows)]
-    fn forward_slash(fname: *mut u8);
-    fn line_breakcheck();
-    fn nlua_call_ref(
+    pub(super) fn forward_slash(fname: *mut u8);
+    pub(super) fn line_breakcheck();
+    pub(super) fn nlua_call_ref(
         reference: i32,
         name: *const u8,
         args: crate::decoration::ApiArray,
@@ -171,27 +176,27 @@ unsafe extern "C-unwind" {
         arena: *mut c_void,
         err: *mut ApiError,
     ) -> ApiObject;
-    fn should_abort(retcode: i32) -> bool;
+    pub(super) fn should_abort(retcode: i32) -> bool;
     fn aborting() -> bool;
-    fn get_real_state() -> i32;
-    fn ins_compl_active() -> bool;
-    fn last_set_msg(context: ScriptContext);
-    fn expand_env_save(source: *mut u8) -> *mut u8;
-    fn expand_sfile(source: *mut u8) -> *mut u8;
-    fn os_now() -> u64;
-    fn check_timestamps(focus: i32) -> i32;
+    pub(super) fn get_real_state() -> i32;
+    pub(super) fn ins_compl_active() -> bool;
+    pub(super) fn last_set_msg(context: ScriptContext);
+    pub(super) fn expand_env_save(source: *mut u8) -> *mut u8;
+    pub(super) fn expand_sfile(source: *mut u8) -> *mut u8;
+    pub(super) fn os_now() -> u64;
+    pub(super) fn check_timestamps(focus: i32) -> i32;
     fn msg_ext_set_kind(kind: *const u8);
     fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
 
 }
 
 unsafe extern "C" {
-    // C functions the ported `static` callbacks call, and the host functions that are declared
-    // `extern "C"` elsewhere in the crate (named through `same_abi!` below).
-    fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    fn FullName_save(fname: *const u8, force: bool) -> *mut u8;
-    fn verbose_enter();
-    fn verbose_leave();
+    // C functions the ported `static` callbacks and the kernels call, declared `extern "C"` as
+    // elsewhere in the crate.
+    pub(super) fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
+    pub(super) fn FullName_save(fname: *const u8, force: bool) -> *mut u8;
+    pub(super) fn verbose_enter();
+    pub(super) fn verbose_leave();
     fn verbose_enter_scroll();
     fn verbose_leave_scroll();
     fn strncasecmp(left: *const u8, right: *const u8, length: usize) -> i32;
@@ -213,19 +218,6 @@ unsafe extern "C" {
     fn get_vim_var_str(index: i32) -> *mut u8;
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
     fn win_config_float(window: *mut c_void, config: Config);
-}
-
-/// A C function declared `extern "C"` (as elsewhere in the crate) named by a host field typed
-/// `extern "C-unwind"`: the same C ABI, so the field keeps naming the very function the C
-/// initializer named.
-macro_rules! same_abi {
-    ($path:path, ($($arg:ty),*) $(-> $ret:ty)?) => {
-        // SAFETY: identical calling convention and argument/return layouts.
-        unsafe {
-            core::mem::transmute::<unsafe extern "C" fn($($arg),*) $(-> $ret)?,
-                                   unsafe extern "C-unwind" fn($($arg),*) $(-> $ret)?>($path)
-        }
-    };
 }
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
@@ -479,7 +471,7 @@ static ENGINE_FLAGS: [u16; NUM_EVENTS] = [
 // this build (no HAVE_WORKING_LIBINTL), so the texts are the C literals.
 
 /// `STRNICMP(a, b, n)`: `strncasecmp`.
-unsafe extern "C-unwind" fn reovim_autocmd_compare_case(
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_compare_case(
     a: *const u8,
     b: *const u8,
     n: usize,
@@ -487,20 +479,23 @@ unsafe extern "C-unwind" fn reovim_autocmd_compare_case(
     unsafe { strncasecmp(a, b, n) }
 }
 /// `semsg(_(e_duparg2), pattern)`.
-unsafe extern "C-unwind" fn reovim_autocmd_duplicate_error(pattern: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_duplicate_error(pattern: *const u8) {
     unsafe {
         semsg(c"E983: Duplicate argument: %s".as_ptr().cast(), pattern);
     }
 }
 /// `STRICMP(a, b)`: `strcasecmp`.
-unsafe extern "C-unwind" fn reovim_autocmd_group_compare(a: *const u8, b: *const u8) -> i32 {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_compare(
+    a: *const u8,
+    b: *const u8,
+) -> i32 {
     unsafe { strcasecmp(a, b) }
 }
 /// `_("--Deleted--")`.
-unsafe extern "C-unwind" fn reovim_autocmd_deleted_text() -> *const u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_deleted_text() -> *const u8 {
     c"--Deleted--".as_ptr().cast()
 }
-unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
     unsafe {
         match kind {
             0 => {
@@ -529,7 +524,7 @@ unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, name: *const
         }
     }
 }
-unsafe extern "C-unwind" fn reovim_autocmd_invalid_buffer(number: i32) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_invalid_buffer(number: i32) {
     unsafe {
         semsg(
             c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
@@ -537,7 +532,10 @@ unsafe extern "C-unwind" fn reovim_autocmd_invalid_buffer(number: i32) {
         );
     }
 }
-unsafe extern "C-unwind" fn reovim_autocmd_verbose_message(event: *const u8, number: i32) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_verbose_message(
+    event: *const u8,
+    number: i32,
+) {
     unsafe {
         smsg(
             0,
@@ -548,7 +546,7 @@ unsafe extern "C-unwind" fn reovim_autocmd_verbose_message(event: *const u8, num
     }
 }
 /// `win_config_float(win, win->w_config)`.
-unsafe extern "C-unwind" fn reovim_autocmd_configure_window(window: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_configure_window(window: *mut c_void) {
     unsafe {
         win_config_float(
             window,
@@ -557,26 +555,29 @@ unsafe extern "C-unwind" fn reovim_autocmd_configure_window(window: *mut c_void)
     }
 }
 /// `get_vim_var_nr(VV_CMDBANG)`.
-unsafe extern "C-unwind" fn reovim_autocmd_get_bang() -> i64 {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_get_bang() -> i64 {
     unsafe { get_vim_var_nr(VV_CMDBANG) }
 }
 /// `set_vim_var_nr(VV_CMDBANG, n)`.
-unsafe extern "C-unwind" fn reovim_autocmd_set_bang(number: i64) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_set_bang(number: i64) {
     unsafe { set_vim_var_nr(VV_CMDBANG, number) }
 }
 /// `emsg(_(e_autocommand_nesting_too_deep))`.
-unsafe extern "C-unwind" fn reovim_autocmd_deep_error() {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_deep_error() {
     unsafe {
         emsg(c"E218: Autocommand nesting too deep".as_ptr().cast());
     }
 }
 /// Without ABORT_ON_INTERNAL_ERROR (not defined by this build) the C body is `(void)before`.
-unsafe extern "C-unwind" fn reovim_autocmd_stack_check(_before: i32) {}
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_stack_check(_before: i32) {}
 /// `_(text)`.
-unsafe extern "C-unwind" fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
     text
 }
-unsafe extern "C-unwind" fn reovim_autocmd_execution_verbose(kind: i32, text: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_execution_verbose(
+    kind: i32,
+    text: *const u8,
+) {
     unsafe {
         match kind {
             0 => verbose_enter(),
@@ -595,11 +596,11 @@ unsafe extern "C-unwind" fn reovim_autocmd_execution_verbose(kind: i32, text: *c
     }
 }
 /// `get_vim_var_str(VV_TERMRESPONSE)`.
-unsafe extern "C-unwind" fn reovim_autocmd_response() -> *mut u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_response() -> *mut u8 {
     unsafe { get_vim_var_str(VV_TERMRESPONSE) }
 }
 /// `set_option_direct(kOptEventignore, CSTR_AS_OPTVAL(text), 0, SID_NONE)`.
-unsafe extern "C-unwind" fn reovim_autocmd_set_ignore(text: *mut u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_set_ignore(text: *mut u8) {
     unsafe {
         let size = if text.is_null() { 0 } else { string_len(text) };
         let value = OptVal {
@@ -609,7 +610,7 @@ unsafe extern "C-unwind" fn reovim_autocmd_set_ignore(text: *mut u8) {
         set_option_direct(OPT_EVENTIGNORE, value, 0, SID_NONE);
     }
 }
-unsafe extern "C-unwind" fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8) {
     unsafe {
         if kind == 0 {
             emsg(
@@ -622,7 +623,7 @@ unsafe extern "C-unwind" fn reovim_autocmd_dispatch_message(kind: i32, text: *co
         }
     }
 }
-unsafe extern "C-unwind" fn reovim_autocmd_command_message(
+pub(super) unsafe extern "C-unwind" fn reovim_autocmd_command_message(
     kind: i32,
     text: *const u8,
     number: i32,
@@ -659,11 +660,11 @@ unsafe extern "C-unwind" fn reovim_autocmd_command_message(
     }
 }
 /// `static void deferred_event(void **argv)`.
-unsafe extern "C" fn deferred_event(argv: *mut *mut c_void) {
+pub(super) unsafe extern "C" fn deferred_event(argv: *mut *mut c_void) {
     unsafe { context::reovim_autocmd_deferred(argv, &raw const reovim_autocmd_context_host) }
 }
 /// `static void vimresume_event(void **argv)`.
-unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
+pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
     unsafe { triggers::reovim_autocmd_resume(argv, &raw const reovim_autocmd_trigger_host) }
 }
 
@@ -681,8 +682,6 @@ pub static reovim_autocmd_metadata_host: MetadataHost = MetadataHost {
     buffer_number: 0,
     buffer_handle: 0,
     autocmd_buffer: &raw const autocmd_bufnr,
-    compare_case: reovim_autocmd_compare_case,
-    duplicate_error: reovim_autocmd_duplicate_error,
 };
 
 /// `reovim_autocmd_registry_host` of the retired `autocmd.c`.
@@ -694,7 +693,6 @@ pub static reovim_autocmd_registry_host: RegistryHost = RegistryHost {
     need_clean: &raw mut au_need_clean,
     arrays: &raw const reovim_array_host,
     expression: &raw const reovim_expression_host,
-    free_regex: vim_regfree,
     names: &raw mut map_augroup_name_to_id,
     ids: &raw mut map_augroup_id_to_name,
 };
@@ -708,10 +706,6 @@ pub static reovim_autocmd_group_host: GroupHost = GroupHost {
     next: &raw mut next_augroup_id,
     deleted: &raw mut deleted_augroup,
     include: &raw const autocmd_include_groups,
-    compare: reovim_autocmd_group_compare,
-    path_compare: same_abi!(path_fnamecmp, (*const u8, *const u8) -> i32),
-    message: reovim_autocmd_group_message,
-    deleted_text: reovim_autocmd_deleted_text,
 };
 
 /// `reovim_autocmd_registration_host` of the retired `autocmd.c`.
@@ -738,18 +732,6 @@ pub static reovim_autocmd_registration_host: RegistrationHost = RegistrationHost
     stack_line: 0,
     active: &raw const active_apc_list,
     verbose: &raw const p_verbose,
-    find_buffer: buflist_findnr,
-    invalid_buffer: reovim_autocmd_invalid_buffer,
-    pattern_regex: file_pat_to_reg_pat,
-    compile: vim_regcomp,
-    get_mode,
-    unuse_tab: unuse_tabpage,
-    use_tab: use_tabpage,
-    snapshot: snapshot_windows_scroll_size,
-    lua_context: nlua_set_sctx,
-    verbose_enter: same_abi!(verbose_enter, ()),
-    verbose_message: reovim_autocmd_verbose_message,
-    verbose_leave: same_abi!(verbose_leave, ()),
 };
 
 /// `reovim_autocmd_context_host` of the retired `autocmd.c`.
@@ -775,38 +757,7 @@ pub static reovim_autocmd_context_host: ContextHost = ContextHost {
     tab_dir: 224,
     argument: 0,
     modeline_no_window: 16,
-    prompt: bt_prompt,
-    allocate_window: win_alloc_aucmd_win,
-    init_window: win_init_empty,
-    append: win_append,
-    configure: reovim_autocmd_configure_window,
-    enter: win_enter,
-    goto_tab: goto_tabpage_tp,
-    goto_window: win_goto,
-    remove: win_remove,
-    comp_remove: ui_comp_remove_grid,
-    hide: ui_call_win_hide,
-    grid_free,
-    valid_tab: valid_tabpage_win,
-    close_tab: close_tabpage,
-    find_window: win_find_by_handle,
-    entering: entering_window,
-    clear_vars: vars_clear,
-    fix_directory: win_fix_current_dir,
-    cursor: check_cursor,
-    position: check_pos,
     set_reference: set_bufref,
-    valid_reference: bufref_valid,
-    modelines: do_modelines,
-    find_buffer: find_buffer_by_handle,
-    copy_object,
-    free_object: api_free_object,
-    object_to_value: object_to_vim,
-    clear_error: api_clear_error,
-    get_event: get_v_event,
-    restore_event: restore_v_event,
-    clear_value: tv_clear,
-    handler: deferred_event,
 };
 
 /// `reovim_autocmd_engine_host` of the retired `autocmd.c`.
@@ -843,28 +794,7 @@ pub static reovim_autocmd_engine_host: EngineHost = EngineHost {
     stack_type: 3,
     cmd_flags: 7,
     force_offset: 76,
-    stack_push: estack_push,
-    stack_pop: estack_pop,
-    stack_check: reovim_autocmd_stack_check,
-    profile_enter: prof_child_enter,
-    profile_exit: prof_child_exit,
-    save_call: save_funccal,
-    restore_call: restore_funccal,
-    save_search: save_search_patterns,
-    restore_search: restore_search_patterns,
-    save_redo: saveRedobuff,
-    restore_redo: restoreRedobuff,
-    cmdarg: set_cmdarg,
-    get_bang: reovim_autocmd_get_bang,
-    set_bang: reovim_autocmd_set_bang,
-    check_lines: check_lnums,
-    check_nested_lines: check_lnums_nested,
-    reset_lines: reset_lnums,
-    get_return: get_pressedreturn,
-    set_return: set_pressedreturn,
-    command: do_cmdline,
     getter: getnextac,
-    deep_error: reovim_autocmd_deep_error,
 };
 
 /// `reovim_autocmd_execution_host` of the retired `autocmd.c`.
@@ -882,43 +812,7 @@ pub static reovim_autocmd_execution_host: ExecutionHost = ExecutionHost {
     response_changed: &raw mut termresponse_changed,
     // EVENT_TERMRESPONSE
     response_event: 123,
-    match_file: match_file_pat,
-    full_name: same_abi!(FullName_save, (*const u8, bool) -> *mut u8),
-    tail: path_tail,
-    // `forward_slash` with BACKSLASH_IN_FILENAME (MSWIN), else NULL.
-    #[cfg(windows)]
-    forward: Some(forward_slash),
-    #[cfg(not(windows))]
-    forward: None,
-    translate: reovim_autocmd_translate,
-    verbose: reovim_autocmd_execution_verbose,
-    breakcheck: line_breakcheck,
-    lua: nlua_call_ref,
-    apply: apply_autocmds_group,
 };
-
-/// `apply_autocmds_group` as the `DispatchHost::apply` field type, which spells the `data`
-/// argument `void *`: the same function and ABI.
-type DispatchApply = unsafe extern "C-unwind" fn(
-    i32,
-    *mut u8,
-    *mut u8,
-    bool,
-    i32,
-    *mut c_void,
-    *mut c_void,
-    *mut c_void,
-) -> bool;
-type GroupApply = unsafe extern "C-unwind" fn(
-    i32,
-    *mut u8,
-    *mut u8,
-    bool,
-    i32,
-    *mut c_void,
-    *mut c_void,
-    *mut ApiObject,
-) -> bool;
 
 /// `reovim_autocmd_dispatch_host` of the retired `autocmd.c`.
 #[unsafe(no_mangle)]
@@ -933,18 +827,7 @@ pub static reovim_autocmd_dispatch_host: DispatchHost = DispatchHost {
     events: [37, 38, 123],
     normal: 4097,
     insert: 16,
-    // SAFETY: identical calling convention and argument layouts (see `DispatchApply`).
-    apply: unsafe {
-        core::mem::transmute::<GroupApply, DispatchApply>(apply_autocmds_group as GroupApply)
-    },
-    should_abort,
     aborting,
-    state: get_real_state,
-    completing: ins_compl_active,
-    response: reovim_autocmd_response,
-    termresponse: do_termresponse_autocmd,
-    set_ignore: reovim_autocmd_set_ignore,
-    message: reovim_autocmd_dispatch_message,
     engine: &raw const reovim_autocmd_engine_host,
 };
 
@@ -967,10 +850,6 @@ pub static reovim_autocmd_command_host: CommandHost = CommandHost {
     shellslash: &raw mut p_ssl,
     #[cfg(not(windows))]
     shellslash: ptr::null_mut(),
-    message: reovim_autocmd_command_message,
-    last_set: last_set_msg,
-    expand_env: expand_env_save,
-    expand_script: expand_sfile,
     allocation: &raw const reovim_allocation_host,
     // &main_loop.events
     parent: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
@@ -993,9 +872,6 @@ pub static reovim_autocmd_trigger_host: TriggerHost = TriggerHost {
     events: [136, 137, 129, 130, 66, 67, 58],
     no_screen: 2,
     filename: 176,
-    now: os_now,
-    check_timestamps,
-    resume_handler: vimresume_event,
 };
 
 const METADATA: *const MetadataHost = &raw const reovim_autocmd_metadata_host;
@@ -1101,7 +977,7 @@ entries! {
     do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[TRIGGERS];
 }
 
-/// `bool apply_autocmds_group(...)`: also the `apply` field of two hosts, hence `C-unwind`.
+/// `bool apply_autocmds_group(...)`: the kernels call it directly; `C-unwind` as before.
 ///
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
@@ -1137,8 +1013,8 @@ pub unsafe extern "C-unwind" fn getnextac(
     unsafe { execution::reovim_autocmd_getnext(c, cookie, indent, do_concat, EXECUTION) }
 }
 
-/// `void do_termresponse_autocmd(const String sequence)`: the `termresponse` field of the
-/// dispatch host, hence `C-unwind`.
+/// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it
+/// directly.
 ///
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.

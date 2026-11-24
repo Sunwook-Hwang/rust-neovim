@@ -50,18 +50,6 @@ pub struct RegistrationHost {
     pub stack_line: usize,
     pub active: *const *mut ActiveCommand,
     pub verbose: *const i64,
-    pub find_buffer: unsafe extern "C-unwind" fn(i32) -> *mut c_void,
-    pub invalid_buffer: unsafe extern "C-unwind" fn(i32),
-    pub pattern_regex: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut i8, i32) -> *mut u8,
-    pub compile: unsafe extern "C-unwind" fn(*const u8, i32) -> *mut c_void,
-    pub get_mode: unsafe extern "C-unwind" fn(*mut u8),
-    pub unuse_tab: unsafe extern "C-unwind" fn(*mut c_void),
-    pub use_tab: unsafe extern "C-unwind" fn(*mut c_void),
-    pub snapshot: unsafe extern "C-unwind" fn(),
-    pub lua_context: unsafe extern "C-unwind" fn(*mut ScriptContext),
-    pub verbose_enter: unsafe extern "C-unwind" fn(),
-    pub verbose_message: unsafe extern "C-unwind" fn(*const u8, i32),
-    pub verbose_leave: unsafe extern "C-unwind" fn(),
 }
 unsafe fn duplicate(h: &RegistrationHost, text: *const u8, length: usize) -> *mut u8 {
     unsafe {
@@ -122,8 +110,8 @@ unsafe fn register(
             break;
         }
         if pat.is_null() {
-            if local && (number == 0 || (h.find_buffer)(number).is_null()) {
-                (h.invalid_buffer)(number);
+            if local && (number == 0 || super::retired::buflist_findnr(number).is_null()) {
+                super::retired::reovim_autocmd_invalid_buffer(number);
                 return 0;
             }
             pat = ((*r.arrays).alloc)(size_of::<Pattern>()).cast();
@@ -132,14 +120,14 @@ unsafe fn register(
                 (*pat).regex = ptr::null_mut();
             } else {
                 (*pat).buffer = 0;
-                let regex = (h.pattern_regex)(
+                let regex = super::retired::file_pat_to_reg_pat(
                     text,
                     text.add(length as usize),
                     ptr::addr_of_mut!((*pat).allow_dirs),
                     1,
                 );
                 if !regex.is_null() {
-                    (*pat).regex = (h.compile)(regex, 1);
+                    (*pat).regex = super::retired::vim_regcomp(regex, 1);
                 }
                 ((*r.arrays).free)(regex.cast());
                 if regex.is_null() || (*pat).regex.is_null() {
@@ -151,7 +139,7 @@ unsafe fn register(
             (*pat).pattern = duplicate(h, text, length as usize);
             (*pat).len = length;
             if event == h.events[0] && (*r.commands.add(h.events[0] as usize)).size == 0 {
-                (h.get_mode)(h.mode);
+                super::retired::get_mode(h.mode);
             }
             if (event == h.events[1] && (*r.commands.add(h.events[1] as usize)).size == 0)
                 || (event == h.events[2] && (*r.commands.add(h.events[2] as usize)).size == 0)
@@ -166,13 +154,13 @@ unsafe fn register(
                 let saved = *h.tab;
                 let mut tab = *h.first_tab;
                 while !tab.is_null() {
-                    (h.unuse_tab)(*h.tab);
-                    (h.use_tab)(tab);
-                    (h.snapshot)();
+                    super::retired::unuse_tabpage(*h.tab);
+                    super::retired::use_tabpage(tab);
+                    super::retired::snapshot_windows_scroll_size();
                     tab = *field(tab, h.next_tab);
                 }
-                (h.unuse_tab)(*h.tab);
-                (h.use_tab)(saved);
+                super::retired::unuse_tabpage(*h.tab);
+                super::retired::use_tabpage(saved);
             }
             (*pat).group = if group == -3 { *groups.current } else { group };
         }
@@ -214,7 +202,7 @@ unsafe fn register(
         let stack = &*h.stack;
         let item = stack.data.add((stack.len - 1) as usize * h.stack_item);
         (*ac).script.line += *field::<i32>(item.cast(), h.stack_line);
-        (h.lua_context)(ptr::addr_of_mut!((*ac).script));
+        super::retired::nlua_set_sctx(ptr::addr_of_mut!((*ac).script));
         (*ac).once = once;
         (*ac).nested = nested;
         (*ac).desc = if desc.is_null() {
@@ -327,7 +315,7 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|h:&RegistrationHo
             let ac=(*commands).items.add(i);let pat=(*ac).pattern;
             if !pat.is_null() && (*pat).buffer==*field::<i32>(buffer,m.buffer_number) {
                 registry::release(r,ac);
-                if *h.verbose>=6 {(h.verbose_enter)();(h.verbose_message)((*m.names.add(e as usize)).name,*field::<i32>(buffer,m.buffer_number));(h.verbose_leave)();}
+                if *h.verbose>=6 {super::retired::verbose_enter();super::retired::reovim_autocmd_verbose_message((*m.names.add(e as usize)).name,*field::<i32>(buffer,m.buffer_number));super::retired::verbose_leave();}
             }
             i+=1;
         }
@@ -352,19 +340,7 @@ crate::foundations::layout!(
         stack_item,
         stack_line,
         active,
-        verbose,
-        find_buffer,
-        invalid_buffer,
-        pattern_regex,
-        compile,
-        get_mode,
-        unuse_tab,
-        use_tab,
-        snapshot,
-        lua_context,
-        verbose_enter,
-        verbose_message,
-        verbose_leave
+        verbose
     },
     ActiveCommand {
         last_pattern,

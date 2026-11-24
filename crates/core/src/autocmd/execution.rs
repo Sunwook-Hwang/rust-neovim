@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     api::autocmd::Command,
-    decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
+    decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     garray::string_len,
     value::{Callback, Payload, Value, expression::evaluator::parser::ScriptContext},
 };
@@ -23,38 +23,6 @@ pub struct ExecutionHost {
     pub number: *const i32,
     pub response_changed: *mut bool,
     pub response_event: i32,
-    pub match_file: unsafe extern "C-unwind" fn(
-        *mut u8,
-        *mut *mut c_void,
-        *mut u8,
-        *mut u8,
-        *mut u8,
-        i32,
-    ) -> bool,
-    pub full_name: unsafe extern "C-unwind" fn(*const u8, bool) -> *mut u8,
-    pub tail: unsafe extern "C-unwind" fn(*const u8) -> *mut u8,
-    pub forward: Option<unsafe extern "C-unwind" fn(*mut u8)>,
-    pub translate: unsafe extern "C-unwind" fn(*const u8) -> *const u8,
-    pub verbose: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub breakcheck: unsafe extern "C-unwind" fn(),
-    pub lua: unsafe extern "C-unwind" fn(
-        i32,
-        *const u8,
-        ApiArray,
-        i32,
-        *mut c_void,
-        *mut ApiError,
-    ) -> ApiObject,
-    pub apply: unsafe extern "C-unwind" fn(
-        i32,
-        *mut u8,
-        *mut u8,
-        bool,
-        i32,
-        *mut c_void,
-        *mut c_void,
-        *mut ApiObject,
-    ) -> bool,
 }
 unsafe fn registry(h: &ExecutionHost) -> &registry::RegistryHost {
     unsafe { &*(*(*h.registration).groups).registry }
@@ -155,7 +123,7 @@ pub(super) unsafe fn next(h: &ExecutionHost, apc: *mut ActiveCommand) {
                     continue;
                 }
                 let matches = if (*pat).buffer == 0 {
-                    (h.match_file)(
+                    super::retired::match_file_pat(
                         ptr::null_mut(),
                         ptr::addr_of_mut!((*pat).regex),
                         (*apc).filename,
@@ -171,14 +139,16 @@ pub(super) unsafe fn next(h: &ExecutionHost, apc: *mut ActiveCommand) {
                     continue;
                 }
                 let name = event_string(h, (*apc).event);
-                let format = (h.translate)(c"%s Autocommands for \"%s\"".as_ptr().cast());
+                let format = super::retired::reovim_autocmd_translate(
+                    c"%s Autocommands for \"%s\"".as_ptr().cast(),
+                );
                 let size = string_len(format) + name.size + (*pat).len as usize + 1;
                 let text = ((*registry(h).arrays).alloc)(size).cast::<u8>();
                 snprintf(text, size, format, name.data, (*pat).pattern);
                 if *(*h.registration).verbose >= 8 {
-                    (h.verbose)(0, ptr::null());
-                    (h.verbose)(1, text);
-                    (h.verbose)(2, ptr::null());
+                    super::retired::reovim_autocmd_execution_verbose(0, ptr::null());
+                    super::retired::reovim_autocmd_execution_verbose(1, text);
+                    super::retired::reovim_autocmd_execution_verbose(2, ptr::null());
                 }
                 let old = field::<*mut u8>(entry.cast(), h.stack_name);
                 ((*registry(h).arrays).free)((*old).cast());
@@ -187,7 +157,7 @@ pub(super) unsafe fn next(h: &ExecutionHost, apc: *mut ActiveCommand) {
             }
             (*apc).last_pattern = pat;
             (*apc).index = i;
-            (h.breakcheck)();
+            super::retired::line_breakcheck();
             return;
         }
         let name = field::<*mut u8>(entry.cast(), h.stack_name);
@@ -246,7 +216,7 @@ unsafe fn callback(h: &ExecutionHost, ac: &CallbackSnapshot, apc: *const ActiveC
                     },
                 },
             };
-            let result = (h.lua)(
+            let result = super::retired::nlua_call_ref(
                 cb.data.lua_ref,
                 ptr::null(),
                 ApiArray {
@@ -283,11 +253,11 @@ unsafe fn getnext(h: &ExecutionHost, apc: *mut ActiveCommand) -> *mut u8 {
         debug_assert!(!(*ac).pattern.is_null());
         let mut oneshot = (*ac).once;
         if *(*h.registration).verbose >= 9 {
-            (h.verbose)(3, ptr::null());
+            super::retired::reovim_autocmd_execution_verbose(3, ptr::null());
             let text = registry::reovim_autocmd_handler_string(ac, registry(h));
-            (h.verbose)(4, text);
+            super::retired::reovim_autocmd_execution_verbose(4, text);
             ((*registry(h).arrays).free)(text.cast());
-            (h.verbose)(5, ptr::null());
+            super::retired::reovim_autocmd_execution_verbose(5, ptr::null());
         }
         *h.nested = (*ac).nested;
         *h.script = (*ac).script;
@@ -320,18 +290,21 @@ unsafe fn getnext(h: &ExecutionHost, apc: *mut ActiveCommand) -> *mut u8 {
         result
     }
 }
-unsafe fn has(h: &ExecutionHost, event: i32, mut short: *mut u8, buf: *mut c_void) -> bool {
+unsafe fn has(h: &ExecutionHost, event: i32, short: *mut u8, buf: *mut c_void) -> bool {
     unsafe {
-        let tail = (h.tail)(short);
-        let fname = (h.full_name)(short, false);
+        let tail = super::retired::path_tail(short);
+        let fname = super::retired::FullName_save(short, false);
         if fname.is_null() {
             return false;
         }
-        if let Some(forward) = h.forward {
-            short = duplicate(h, short);
-            forward(short);
-            forward(fname);
-        }
+        // BACKSLASH_IN_FILENAME: forward_slash() on a copy of the short name and on fname.
+        #[cfg(windows)]
+        let short = {
+            let short = duplicate(h, short);
+            super::retired::forward_slash(short);
+            super::retired::forward_slash(fname);
+            short
+        };
         let commands = registry(h).commands.add(event as usize);
         let mut i = 0;
         let mut result = false;
@@ -339,7 +312,7 @@ unsafe fn has(h: &ExecutionHost, event: i32, mut short: *mut u8, buf: *mut c_voi
             let pat = (*(*commands).items.add(i)).pattern;
             if !pat.is_null()
                 && (if (*pat).buffer == 0 {
-                    (h.match_file)(
+                    super::retired::match_file_pat(
                         ptr::null_mut(),
                         ptr::addr_of_mut!((*pat).regex),
                         fname,
@@ -362,9 +335,8 @@ unsafe fn has(h: &ExecutionHost, event: i32, mut short: *mut u8, buf: *mut c_voi
             i += 1;
         }
         ((*registry(h).arrays).free)(fname.cast());
-        if h.forward.is_some() {
-            ((*registry(h).arrays).free)(short.cast());
-        }
+        #[cfg(windows)]
+        ((*registry(h).arrays).free)(short.cast());
         result
     }
 }
@@ -382,7 +354,7 @@ export!(reovim_autocmd_has_match,(event:i32,short:*mut u8,buf:*mut c_void)->bool
 export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),h,{
  let mut pair=ApiPair{key:ApiString{data:c"sequence".as_ptr().cast_mut().cast(),size:8},value:ApiObject{kind:4,data:ApiData{string:sequence}}};
  let mut data=ApiObject{kind:6,data:ApiData{dict:ApiDict{size:1,capacity:1,items:&mut pair}}};
- (h.apply)(h.response_event,ptr::null_mut(),ptr::null_mut(),true,-3,ptr::null_mut(),ptr::null_mut(),&mut data);*h.response_changed=true;
+ super::retired::apply_autocmds_group(h.response_event,ptr::null_mut(),ptr::null_mut(),true,-3,ptr::null_mut(),ptr::null_mut(),&mut data);*h.response_changed=true;
 });
 crate::foundations::layout!(
     reovim_autocmd_execution_layout,
@@ -396,15 +368,6 @@ crate::foundations::layout!(
         matched,
         number,
         response_changed,
-        response_event,
-        match_file,
-        full_name,
-        tail,
-        forward,
-        translate,
-        verbose,
-        breakcheck,
-        lua,
-        apply
+        response_event
     }
 );

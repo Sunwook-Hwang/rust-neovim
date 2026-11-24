@@ -108,15 +108,15 @@ unsafe extern "C" {
     static do_redraw: bool;
     static hl_attr_active: *mut i32;
 
-    fn terminal_suspended(terminal: *mut c_void) -> bool;
+    pub(super) fn terminal_suspended(terminal: *mut c_void) -> bool;
     fn ui_call_win_extmark(grid: i64, win: i32, ns_id: i64, mark_id: i64, row: i64, col: i64);
-    fn ui_call_grid_clear(grid: i64);
+    pub(super) fn ui_call_grid_clear(grid: i64);
     fn ui_call_grid_resize(grid: i64, width: i64, height: i64);
-    fn ui_call_msg_clear();
-    fn may_show_intro() -> bool;
-    // `version/display.rs` declares it `C-unwind`; the host field is a plain `C` pointer.
+    pub(super) fn ui_call_msg_clear();
+    pub(super) fn may_show_intro() -> bool;
+    // `version/display.rs` declares it `C-unwind`; `screen.rs` calls this plain `C` declaration.
     #[allow(clashing_extern_declarations)]
-    fn intro_message(colon: bool);
+    pub(super) fn intro_message(colon: bool);
 }
 
 // File-scope state of the retired file.
@@ -186,7 +186,7 @@ unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
     unsafe { *hl_attr_active.add(63) }
 }
 /// `ui_call_win_extmark(grid, win, ns, (Integer)mark, row, column);`
-unsafe extern "C" fn reovim_screen_send_window_extmark(
+pub(super) unsafe extern "C" fn reovim_screen_send_window_extmark(
     grid: i32,
     win: i32,
     ns: i32,
@@ -208,7 +208,7 @@ unsafe extern "C" fn reovim_screen_send_window_extmark(
 /// `spellvars_T zero_spell = { 0 }; return win_line(win, line, start, end, numbers, concealed,
 ///   display ? spell : &zero_spell, fold);`
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn reovim_screen_draw_line(
+pub(super) unsafe extern "C" fn reovim_screen_draw_line(
     win: *mut c_void,
     line: i32,
     start: i32,
@@ -240,8 +240,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     recursive_update: &raw mut RECURSIVE_UPDATE,
     window_extmarks: (&raw mut win_extmark_arr).cast::<NativeVec<WindowExtmark>>(),
     suspended_text: &raw mut SUSPENDED_TEXT,
-    terminal_suspended,
-    send_window_extmark: reovim_screen_send_window_extmark,
     // offsetof(win_T, w_display_tick / w_filler_rows / w_p_fcs_chars.lastline), HLF_AT, HLF_EOB
     window_display_tick: 704,
     window_filler_rows: 616,
@@ -260,7 +258,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     display_lastline: 1,
     display_truncate: 2,
     decoration_state: (&raw mut decor_state).cast(),
-    draw_line: reovim_screen_draw_line,
     dollar_column: &raw const dollar_vcol,
     // offsetof(win_T, w_old_visual_mode, w_old_cursor_lnum, w_old_visual_lnum,
     // w_old_visual_col, w_old_curswant, w_old_cursor_fcol, w_old_cursor_lcol)
@@ -367,7 +364,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     allocating_grid: &raw mut ALLOCATING_GRID,
     tab_click_definitions: &raw mut tab_page_click_defs,
     tab_click_count: &raw mut tab_page_click_defs_size,
-    grid_clear_event: ui_call_grid_clear,
     fast_namespace: &raw mut ns_hl_fast,
     clear_commandline: &raw mut clear_cmdline,
     mode_displayed: &raw mut mode_displayed,
@@ -390,7 +386,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     resize_event: ui_call_grid_resize,
     redrawing_disabled: &raw mut RedrawingDisabled,
     may_intro: &raw mut MAY_INTRO,
-    show_intro: may_show_intro,
     need_diff_redraw: &raw const need_diff_redraw,
     display_tick: &raw mut display_tick,
     message_did_scroll: &raw mut msg_did_scroll,
@@ -401,7 +396,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     highlights: (&raw const reovim_highlight_group_host).cast(),
     syntax: &raw const crate::syntax::reovim_syntax_host,
     providers: (&raw const reovim_decor_provider_host).cast(),
-    clear_message_event: ui_call_msg_clear,
     // offsetof(win_T, w_nrwidth), offsetof(buf_T, b_mod_set / b_mod_tick_syn / b_mod_tick_decor)
     win_current_nrwidth: 668,
     buffer_modified: 273,
@@ -411,7 +405,6 @@ pub static reovim_screen_host: ScreenHost = ScreenHost {
     win_blend: 1192,
     win_namespace_attrs: 40,
     must_redraw_popup: &raw const must_redraw_pum,
-    intro_message,
     // offsetof(win_T, w_stl_cursor / w_stl_virtcol / w_stl_topline / w_stl_line_count /
     // w_stl_topfill / w_stl_empty / w_stl_recording / w_stl_state / w_stl_visual_mode /
     // w_stl_visual_pos / w_p_wbr)

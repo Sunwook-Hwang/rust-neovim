@@ -8,7 +8,7 @@ use super::{
 use crate::{
     decoration::{ApiError, ApiObject},
     event::multiqueue::{self, Event},
-    hashtab::{self, HashTable},
+    hashtab,
     maps::{self, Map},
     value::{
         self, Dict, Value,
@@ -60,38 +60,7 @@ pub struct ContextHost {
     pub tab_dir: usize,
     pub argument: usize,
     pub modeline_no_window: i32,
-    pub prompt: unsafe extern "C-unwind" fn(*mut c_void) -> bool,
-    pub allocate_window: unsafe extern "C-unwind" fn(i32),
-    pub init_window: unsafe extern "C-unwind" fn(*mut c_void),
-    pub append: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void),
-    pub configure: unsafe extern "C-unwind" fn(*mut c_void),
-    pub enter: unsafe extern "C-unwind" fn(*mut c_void, bool),
-    pub goto_tab: unsafe extern "C-unwind" fn(*mut c_void, bool, bool),
-    pub goto_window: unsafe extern "C-unwind" fn(*mut c_void),
-    pub remove: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void),
-    pub comp_remove: unsafe extern "C-unwind" fn(*mut c_void),
-    pub hide: unsafe extern "C-unwind" fn(i64),
-    pub grid_free: unsafe extern "C-unwind" fn(*mut c_void),
-    pub valid_tab: unsafe extern "C-unwind" fn(*mut c_void) -> i32,
-    pub close_tab: unsafe extern "C-unwind" fn(*mut c_void),
-    pub find_window: unsafe extern "C-unwind" fn(i32) -> *mut c_void,
-    pub entering: unsafe extern "C-unwind" fn(*mut c_void),
-    pub clear_vars: unsafe extern "C-unwind" fn(*mut HashTable),
-    pub fix_directory: unsafe extern "C-unwind" fn(),
-    pub cursor: unsafe extern "C-unwind" fn(*mut c_void),
-    pub position: unsafe extern "C-unwind" fn(*mut c_void, *mut Position),
     pub set_reference: unsafe extern "C-unwind" fn(*mut BufferReference, *mut c_void),
-    pub valid_reference: unsafe extern "C-unwind" fn(*mut BufferReference) -> bool,
-    pub modelines: unsafe extern "C-unwind" fn(i32),
-    pub find_buffer: unsafe extern "C-unwind" fn(i64, *mut ApiError) -> *mut c_void,
-    pub copy_object: unsafe extern "C-unwind" fn(ApiObject, *mut c_void) -> ApiObject,
-    pub free_object: unsafe extern "C-unwind" fn(ApiObject),
-    pub object_to_value: unsafe extern "C-unwind" fn(ApiObject, *mut Value, *mut ApiError),
-    pub clear_error: unsafe extern "C-unwind" fn(*mut ApiError),
-    pub get_event: unsafe extern "C-unwind" fn(*mut SavedEvent) -> *mut Dict,
-    pub restore_event: unsafe extern "C-unwind" fn(*mut Dict, *mut SavedEvent),
-    pub clear_value: unsafe extern "C-unwind" fn(*mut Value),
-    pub handler: unsafe extern "C" fn(*mut *mut c_void),
 }
 unsafe fn is_window(h: &ContextHost, win: *mut c_void) -> bool {
     unsafe {
@@ -156,7 +125,7 @@ unsafe fn prepare(h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void)
                 (*h.windows).size += 1;
             }
             if (*(*h.windows).items.add(index)).window.is_null() {
-                (h.allocate_window)(index as i32);
+                super::retired::win_alloc_aucmd_win(index as i32);
                 append = false;
             }
             temporary = (*(*h.windows).items.add(index)).window;
@@ -168,7 +137,7 @@ unsafe fn prepare(h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void)
         } else {
             *field::<i32>(*h.previous, h.window[0])
         };
-        if (h.prompt)(*current_buffer) {
+        if super::retired::bt_prompt(*current_buffer) {
             (*save).prompt = *field::<i32>(*current_buffer, h.buffer[0]);
         }
         if !win.is_null() {
@@ -180,7 +149,7 @@ unsafe fn prepare(h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void)
             *field::<*mut c_void>(temporary, h.window[1]) =
                 buf.cast::<u8>().add(h.buffer[1]).cast();
             *field::<i32>(buf, engine.buffer[4]) += 1;
-            (h.init_window)(temporary);
+            super::retired::win_init_empty(temporary);
             let directory = field::<*mut u8>(temporary, h.window[2]);
             ((*arrays).free)((*directory).cast());
             *directory = ptr::null_mut();
@@ -190,7 +159,7 @@ unsafe fn prepare(h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void)
             *h.global_dir = ptr::null_mut();
             dispatch::reovim_autocmd_block(engine.dispatch);
             if append {
-                (h.append)(*h.last_window, temporary, ptr::null_mut());
+                super::retired::win_append(*h.last_window, temporary, ptr::null_mut());
                 let key = *field::<i32>(temporary, h.window[0]);
                 let initial = ptr::null_mut::<c_void>();
                 *maps::reovim_map_put_ref(
@@ -205,12 +174,12 @@ unsafe fn prepare(h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void)
                     arrays,
                 )
                 .cast::<*mut c_void>() = temporary;
-                (h.configure)(temporary);
+                super::retired::reovim_autocmd_configure_window(temporary);
             }
             let acd = *h.auto_dir;
             *h.auto_dir = 0;
             *engine.redraw_disabled += 1;
-            (h.enter)(temporary, false);
+            super::retired::win_enter(temporary, false);
             *engine.redraw_disabled -= 1;
             *h.auto_dir = acd;
             dispatch::reovim_autocmd_unblock(engine.dispatch);
@@ -248,9 +217,9 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
                     while !win.is_null() {
                         if win == temporary {
                             if tab != *reg.tab {
-                                (h.goto_tab)(tab, true, true);
+                                super::retired::goto_tabpage_tp(tab, true, true);
                             }
-                            (h.goto_window)(temporary);
+                            super::retired::win_goto(temporary);
                             break 'found;
                         }
                         win = *field::<*mut c_void>(win, engine.window[2]);
@@ -259,7 +228,7 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
                 }
             }
             *field::<i32>(*buffer, engine.buffer[4]) -= 1;
-            (h.remove)(*current, ptr::null_mut());
+            super::retired::win_remove(*current, ptr::null_mut());
             let mut key = *field::<i32>(*current, h.window[0]);
             let mut old = ptr::null_mut::<c_void>();
             maps::reovim_map_del(
@@ -274,36 +243,36 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
             );
             let grid = (*current).cast::<u8>().add(h.window[3]).cast::<c_void>();
             if !(*field::<*mut c_void>(grid, h.window[4])).is_null() {
-                (h.comp_remove)(grid);
-                (h.hide)(
-                    *field::<i32>((*current).cast::<u8>().add(h.window[3]).cast(), h.window[5])
-                        as i64,
-                );
-                (h.grid_free)((*current).cast::<u8>().add(h.window[3]).cast());
+                super::retired::ui_comp_remove_grid(grid);
+                super::retired::ui_call_win_hide(*field::<i32>(
+                    (*current).cast::<u8>().add(h.window[3]).cast(),
+                    h.window[5],
+                ) as i64);
+                super::retired::grid_free((*current).cast::<u8>().add(h.window[3]).cast());
             }
             (*(*h.windows).items.add((*save).window_index as usize)).used = false;
-            if (h.valid_tab)(*reg.tab) == 0 {
-                (h.close_tab)(*reg.tab);
+            if super::retired::valid_tabpage_win(*reg.tab) == 0 {
+                super::retired::close_tabpage(*reg.tab);
             }
             dispatch::reovim_autocmd_unblock(engine.dispatch);
-            let saved = (h.find_window)((*save).window_handle);
+            let saved = super::retired::win_find_by_handle((*save).window_handle);
             *current = if saved.is_null() {
                 *engine.first_window
             } else {
                 saved
             };
             *buffer = *field::<*mut c_void>(*current, engine.window[0]);
-            (h.entering)(*current);
-            if (h.prompt)(*buffer) {
+            super::retired::entering_window(*current);
+            if super::retired::bt_prompt(*buffer) {
                 *field::<i32>(*buffer, h.buffer[0]) = (*save).prompt;
             }
-            *h.previous = (h.find_window)((*save).previous_window);
+            *h.previous = super::retired::win_find_by_handle((*save).previous_window);
             let dict = *field::<*mut Dict>(temporary, h.window[6]);
-            (h.clear_vars)(ptr::addr_of_mut!((*dict).table));
+            super::retired::vars_clear(ptr::addr_of_mut!((*dict).table));
             let dict = *field::<*mut Dict>(temporary, h.window[6]);
             hashtab::reovim_hash_init(ptr::addr_of_mut!((*dict).table));
             if !(*field::<*mut u8>(temporary, h.window[2])).is_null() {
-                (h.fix_directory)();
+                super::retired::win_fix_current_dir();
             }
             let dir = field::<*mut u8>(*reg.tab, h.tab_dir);
             ((*arrays).free)((*dir).cast());
@@ -311,18 +280,18 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
             ((*arrays).free)((*h.global_dir).cast());
             *h.global_dir = (*save).global_dir;
             *h.visual = (*save).visual;
-            (h.cursor)(*current);
+            super::retired::check_cursor(*current);
             let lines = *field::<i32>(*buffer, h.buffer[3]);
             if *field::<i32>(*current, h.window[7]) > lines {
                 *field::<i32>(*current, h.window[7]) = lines;
                 *field::<i32>(*current, h.window[8]) = 0;
             }
         } else {
-            let saved = (h.find_window)((*save).window_handle);
+            let saved = super::retired::win_find_by_handle((*save).window_handle);
             if !saved.is_null() {
                 if *field::<i32>(*current, h.window[0]) == (*save).new_window
                     && *buffer != (*save).buffer.buffer
-                    && (h.valid_reference)(ptr::addr_of_mut!((*save).buffer))
+                    && super::retired::bufref_valid(ptr::addr_of_mut!((*save).buffer))
                     && !(*field::<*mut c_void>((*save).buffer.buffer, h.buffer[2])).is_null()
                 {
                     let syntax = field::<*mut c_void>(*current, h.window[1]);
@@ -336,15 +305,15 @@ unsafe fn restore(h: &ContextHost, save: *mut AutoCommandSave) {
                 }
                 *current = saved;
                 *buffer = *field::<*mut c_void>(*current, engine.window[0]);
-                *h.previous = (h.find_window)((*save).previous_window);
+                *h.previous = super::retired::win_find_by_handle((*save).previous_window);
                 *h.visual = (*save).visual;
-                (h.cursor)(*current);
+                super::retired::check_cursor(*current);
             }
         }
         *h.visual = (*save).visual;
-        (h.cursor)(*current);
+        super::retired::check_cursor(*current);
         if *h.visual {
-            (h.position)(*buffer, h.visual_position);
+            super::retired::check_pos(*buffer, h.visual_position);
         }
     }
 }
@@ -368,14 +337,14 @@ unsafe fn all(h: &ContextHost, eap: *mut c_void) {
                 (h.set_reference)(reference.as_mut_ptr(), buf);
                 result = dispatch::reovim_autocmd_do(arg, false, &mut did, engine.dispatch);
                 if modelines && did {
-                    (h.modelines)(if is_window(h, *reg.window) {
+                    super::retired::do_modelines(if is_window(h, *reg.window) {
                         h.modeline_no_window
                     } else {
                         0
                     });
                 }
                 restore(h, save.as_mut_ptr());
-                if result == 0 || !(h.valid_reference)(reference.as_mut_ptr()) {
+                if result == 0 || !super::retired::bufref_valid(reference.as_mut_ptr()) {
                     result = 0;
                     break;
                 }
@@ -385,7 +354,7 @@ unsafe fn all(h: &ContextHost, eap: *mut c_void) {
         if result != 0 {
             dispatch::reovim_autocmd_do(arg, false, &mut did, engine.dispatch);
             if modelines && did {
-                (h.modelines)(0);
+                super::retired::do_modelines(0);
             }
         }
     }
@@ -430,7 +399,7 @@ unsafe fn defer(
             copied.write(if matches!((*data).kind, 0..=3) {
                 *data
             } else {
-                (h.copy_object)(*data, ptr::null_mut())
+                super::retired::copy_object(*data, ptr::null_mut())
             });
             (*ev).data = copied;
         }
@@ -439,7 +408,7 @@ unsafe fn defer(
         multiqueue::reovim_multiqueue_put_event(
             *(*h.command_host).deferred,
             Event {
-                handler: Some(h.handler),
+                handler: Some(super::retired::deferred_event),
                 argv,
             },
             engine.allocation,
@@ -457,19 +426,19 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
             kind: 0,
             message: ptr::null_mut(),
         };
-        let buf = (h.find_buffer)((*ev).buffer, &mut error);
+        let buf = super::retired::find_buffer_by_handle((*ev).buffer, &mut error);
         if !buf.is_null() {
             let mut saved_event = MaybeUninit::<SavedEvent>::uninit();
-            let event = (h.get_event)(saved_event.as_mut_ptr());
+            let event = super::retired::get_v_event(saved_event.as_mut_ptr());
             let data = (*ev).data;
             if !data.is_null() && (*data).kind == 6 {
                 let mut i = 0;
                 while i < (*data).data.dict.size {
                     let item = *(*data).data.dict.items.add(i);
                     let mut tv = MaybeUninit::<Value>::uninit();
-                    (h.object_to_value)(item.value, tv.as_mut_ptr(), &mut error);
+                    super::retired::object_to_vim(item.value, tv.as_mut_ptr(), &mut error);
                     if error.kind != 0 {
-                        (h.clear_error)(&mut error);
+                        super::retired::api_clear_error(&mut error);
                         i += 1;
                         continue;
                     }
@@ -480,7 +449,7 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
                         item.key.size,
                         tv.as_ptr(),
                     );
-                    (h.clear_value)(tv.as_mut_ptr());
+                    super::retired::tv_clear(tv.as_mut_ptr());
                     i += 1;
                 }
             }
@@ -499,12 +468,12 @@ unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
                 (*ev).data,
             );
             restore(h, save.as_mut_ptr());
-            (h.restore_event)(event, saved_event.as_mut_ptr());
+            super::retired::restore_v_event(event, saved_event.as_mut_ptr());
         }
         ((*r.arrays).free)((*ev).filename.cast());
         ((*r.arrays).free)((*ev).io.cast());
         if !(*ev).data.is_null() {
-            (h.free_object)(*(*ev).data);
+            super::retired::api_free_object(*(*ev).data);
             ((*r.arrays).free)((*ev).data.cast());
         }
         ((*r.arrays).free)(ev.cast());
@@ -540,38 +509,7 @@ crate::foundations::layout!(
         tab_dir,
         argument,
         modeline_no_window,
-        prompt,
-        allocate_window,
-        init_window,
-        append,
-        configure,
-        enter,
-        goto_tab,
-        goto_window,
-        remove,
-        comp_remove,
-        hide,
-        grid_free,
-        valid_tab,
-        close_tab,
-        find_window,
-        entering,
-        clear_vars,
-        fix_directory,
-        cursor,
-        position,
-        set_reference,
-        valid_reference,
-        modelines,
-        find_buffer,
-        copy_object,
-        free_object,
-        object_to_value,
-        clear_error,
-        get_event,
-        restore_event,
-        clear_value,
-        handler
+        set_reference
     }
 );
 crate::foundations::layout!(

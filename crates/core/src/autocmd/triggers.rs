@@ -18,9 +18,6 @@ pub struct TriggerHost {
     pub events: [i32; 7],
     pub no_screen: i32,
     pub filename: usize,
-    pub now: unsafe extern "C-unwind" fn() -> u64,
-    pub check_timestamps: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub resume_handler: unsafe extern "C" fn(*mut *mut c_void),
 }
 unsafe fn apply(h: &TriggerHost, event: i32, buf: *mut c_void) {
     unsafe {
@@ -59,7 +56,7 @@ export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),h,{
     } else if !suspend && *h.pending==1 {
         *h.pending = -1;
         let context=&*h.context;
-        multiqueue::reovim_multiqueue_put_event(*(*context.command_host).parent,Event{handler:Some(h.resume_handler),argv:[ptr::null_mut();10]},(*context.engine).allocation);
+        multiqueue::reovim_multiqueue_put_event(*(*context.command_host).parent,Event{handler:Some(super::retired::vimresume_event),argv:[ptr::null_mut();10]},(*context.engine).allocation);
     }
 });
 export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),h,{
@@ -67,23 +64,23 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),h,{
     *h.ui_recursive=true;
     let context=&*h.context;
     let mut saved=MaybeUninit::<SavedEvent>::uninit();
-    let dict=(context.get_event)(saved.as_mut_ptr());
+    let dict=super::retired::get_v_event(saved.as_mut_ptr());
     debug_assert!(chanid<i64::MAX as u64);
     let registry=&*(*(*(*context.engine).execution).registration).groups;
     let values=(*(*registry.registry).expression).value;
     value::reovim_tv_dict_add_nr(values,dict,c"chan".as_ptr().cast(),4,chanid as i64);
     value::reovim_tv_dict_set_keys_readonly(values,dict);
     apply(h,h.events[if attached{2}else{3}],current(h));
-    (context.restore_event)(dict,saved.as_mut_ptr());
+    super::retired::restore_v_event(dict,saved.as_mut_ptr());
     *h.ui_recursive=false;
 });
 export!(reovim_autocmd_focus,(gained:bool)->(),h,{
     if *h.focus_recursive {return;}
     *h.focus_recursive=true;
     apply(h,h.events[if gained{4}else{5}],current(h));
-    if gained && (*h.last_time).wrapping_add(2000)<(h.now)() {
-        (h.check_timestamps)(1);
-        *h.last_time=(h.now)();
+    if gained && (*h.last_time).wrapping_add(2000)<super::retired::os_now() {
+        super::retired::check_timestamps(1);
+        *h.last_time=super::retired::os_now();
     }
     *h.focus_recursive=false;
 });
@@ -112,10 +109,7 @@ crate::foundations::layout!(
         filetype_recursive,
         events,
         no_screen,
-        filename,
-        now,
-        check_timestamps,
-        resume_handler
+        filename
     }
 );
 crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});

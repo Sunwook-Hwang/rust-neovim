@@ -101,8 +101,6 @@ unsafe extern "C" {
     fn is_option_hidden();
     fn get_vimvar_dict();
     fn set_var_const();
-    fn ex_let_vars();
-    fn utf_composinglike();
     fn abort();
     fn reovim_gc_script_count();
     fn reovim_gc_script_table();
@@ -120,25 +118,38 @@ unsafe extern "C" {
     fn shell_argv_to_str();
     fn os_system();
     fn nlua_is_deferred_safe();
-    fn evalvars_init();
-    fn msg_ext_set_append();
-    fn msg_ext_set_kind();
-    fn msg_start();
-    fn msg_sb_eol();
-    fn msg_puts_hl();
-    fn msg_clr_eos();
-    fn msg();
-    fn get_scriptname();
-    fn verbose_enter();
-    fn verbose_leave();
-    fn msg_outnum();
-    fn script_is_lua();
-    #[cfg(feature = "exitfree")]
-    fn evalvars_clear();
-    #[cfg(feature = "exitfree")]
-    fn free_scriptnames();
-    #[cfg(feature = "exitfree")]
-    fn free_autoload_scriptnames();
+
+    // Functions the `iteration.rs` / `message.rs` kernels call directly (they were the
+    // `reovim_iteration_host` / `reovim_message_host` callbacks).
+    pub(crate) fn ex_let_vars(
+        arg: *mut u8,
+        value: *mut crate::value::Value,
+        copy: i32,
+        semicolon: i32,
+        count: i32,
+        flags: i32,
+        operator: *mut u8,
+    ) -> i32;
+    pub(crate) fn utf_composinglike(
+        previous: *const u8,
+        current: *const u8,
+        state: *mut i32,
+    ) -> bool;
+    pub(crate) fn msg_ext_set_append(append: bool);
+    pub(crate) fn msg_ext_set_kind(kind: *const u8);
+    pub(crate) fn msg_start();
+    pub(crate) fn msg_sb_eol();
+    pub(crate) fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
+    pub(crate) fn msg_clr_eos();
+    pub(crate) fn msg(text: *const u8, highlight: i32) -> bool;
+    pub(crate) fn get_scriptname(
+        context: crate::value::expression::evaluator::parser::ScriptContext,
+        free: *mut bool,
+    ) -> *mut u8;
+    pub(crate) fn verbose_enter();
+    pub(crate) fn verbose_leave();
+    pub(crate) fn msg_outnum(number: i32);
+    pub(crate) fn script_is_lua(id: i32) -> bool;
 
     // Functions the ported callbacks call.
     fn semsg(format: *const u8, ...) -> bool;
@@ -166,7 +177,7 @@ unsafe extern "C" {
         name: i32,
     ) -> *mut c_void;
     fn do_cmdline(cmdline: *mut u8, getline: *mut c_void, cookie: *mut c_void, flags: i32) -> i32;
-    fn msg_puts(text: *const u8);
+    pub(crate) fn msg_puts(text: *const u8);
     fn verbose_enter_scroll();
     fn verbose_leave_scroll();
     fn msg_puts_len(text: *const u8, length: isize, highlight: i32, history: bool);
@@ -517,7 +528,7 @@ pub static reovim_lvalue_host: Shared<LValueTable> = Shared(LValueTable {
 });
 
 // --- reovim_iteration_host --------------------------------------------------------------
-unsafe extern "C" fn reovim_iteration_diagnostic(code: i32) {
+pub(crate) unsafe extern "C" fn reovim_iteration_diagnostic(code: i32) {
     unsafe {
         if code == 0 {
             emsg(c"E690: Missing \"in\" after :for".as_ptr().cast());
@@ -531,17 +542,11 @@ unsafe extern "C" fn reovim_iteration_diagnostic(code: i32) {
 pub struct IterationTable {
     evaluator: P,
     emsg_skip: P,
-    diagnostic: P,
-    assign: P,
-    compose: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_iteration_host: Shared<IterationTable> = Shared(IterationTable {
     evaluator: &raw const reovim_evaluator_host as P,
     emsg_skip: &raw const emsg_skip as P,
-    diagnostic: reovim_iteration_diagnostic as P,
-    assign: ex_let_vars as P,
-    compose: utf_composinglike as P,
 });
 
 // --- reovim_gc_host / reovim_gc_root_host -----------------------------------------------
@@ -965,23 +970,10 @@ pub static reovim_provider_host: Shared<ProviderTable> = Shared(ProviderTable {
 });
 
 // --- reovim_lifecycle_host --------------------------------------------------------------
-/// `static const ReovimCleanupHost reovim_cleanup_host` (`#ifdef EXITFREE`):
-/// clear_variables, free_scripts, free_locales (NULL without HAVE_WORKING_LIBINTL),
-/// free_autoload.
-#[cfg(feature = "exitfree")]
-static reovim_cleanup_host: Shared<[P; 4]> = Shared([
-    evalvars_clear as P,
-    free_scriptnames as P,
-    ptr::null(),
-    free_autoload_scriptnames as P,
-]);
-
 #[repr(C)]
 pub struct LifecycleTable {
     evaluator: P,
     user: P,
-    initialize_variables: P,
-    cleanup: P,
     argv_index: i32,
     stack: P,
 }
@@ -989,11 +981,6 @@ pub struct LifecycleTable {
 pub static reovim_lifecycle_host: Shared<LifecycleTable> = Shared(LifecycleTable {
     evaluator: &raw const reovim_evaluator_host as P,
     user: &raw const reovim_user_function_host as P,
-    initialize_variables: evalvars_init as P,
-    #[cfg(feature = "exitfree")]
-    cleanup: &raw const reovim_cleanup_host as P,
-    #[cfg(not(feature = "exitfree"))]
-    cleanup: ptr::null(),
     // VV_ARGV
     argv_index: 89,
     stack: &raw const exestack as P,
@@ -1066,21 +1053,21 @@ pub static reovim_expression_completion_host: Shared<ExpressionCompletionTable> 
     });
 
 // --- reovim_message_host ----------------------------------------------------------------
-unsafe extern "C" fn reovim_message_empty() {
+pub(crate) unsafe extern "C" fn reovim_message_empty() {
     unsafe { msg_puts_len(c"".as_ptr().cast(), 0, 0, false) }
 }
-unsafe extern "C" fn reovim_message_end() {
+pub(crate) unsafe extern "C" fn reovim_message_end() {
     unsafe {
         msg_end();
     }
 }
-unsafe extern "C" fn reovim_message_has_messages() -> bool {
+pub(crate) unsafe extern "C" fn reovim_message_has_messages() -> bool {
     unsafe { ui_has(K_UI_MESSAGES) }
 }
-unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
+pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     unsafe { emsg_multiline(text, c"echoerr".as_ptr().cast(), HLF_E, true) }
 }
-unsafe extern "C" fn reovim_message_execute_line(text: *const u8, command: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_message_execute_line(text: *const u8, command: *mut c_void) {
     // `ea_getline` may be NULL: it is passed on as a plain pointer.
     unsafe {
         do_cmdline(
@@ -1101,27 +1088,7 @@ pub struct MessageTable {
     did_output: P,
     highlight: P,
     commands: [i32; 5],
-    append: P,
-    kind: P,
-    start: P,
-    saved_eol: P,
-    puts_highlight: P,
-    multiline: P,
-    empty: P,
-    clear: P,
-    end: P,
-    has_messages: P,
-    normal: P,
-    error: P,
-    execute: P,
-    highlight_name: P,
     skip_verbose: P,
-    script_name: P,
-    verbose_enter: P,
-    verbose_leave: P,
-    puts: P,
-    number: P,
-    script_is_lua: P,
 }
 #[unsafe(no_mangle)]
 pub static reovim_message_host: Shared<MessageTable> = Shared(MessageTable {
@@ -1133,26 +1100,5 @@ pub static reovim_message_host: Shared<MessageTable> = Shared(MessageTable {
     highlight: &raw const echo_hl_id as P,
     // CMD_echo, CMD_echon, CMD_execute, CMD_echomsg, CMD_echoerr
     commands: [135, 139, 151, 138, 136],
-    append: msg_ext_set_append as P,
-    kind: msg_ext_set_kind as P,
-    // `msg_start()` behind a C one-liner.
-    start: msg_start as P,
-    saved_eol: msg_sb_eol as P,
-    puts_highlight: msg_puts_hl as P,
-    multiline: crate::api::incoming::reovim_api_indirect_reovim_message_multiline as P,
-    empty: reovim_message_empty as P,
-    clear: msg_clr_eos as P,
-    end: reovim_message_end as P,
-    has_messages: reovim_message_has_messages as P,
-    normal: msg as P,
-    error: reovim_message_error as P,
-    execute: reovim_message_execute_line as P,
-    highlight_name: crate::highlight_group::retired::syn_name2id as P,
     skip_verbose: &raw const msg_ext_skip_verbose as P,
-    script_name: get_scriptname as P,
-    verbose_enter: verbose_enter as P,
-    verbose_leave: verbose_leave as P,
-    puts: msg_puts as P,
-    number: msg_outnum as P,
-    script_is_lua: script_is_lua as P,
 });

@@ -6,7 +6,7 @@ use crate::{
     maps::{self, Map},
     value::expression::{self, ExpressionHost},
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
 #[repr(C)]
 pub struct RegistryHost {
     pub commands: *mut Commands,
@@ -15,7 +15,6 @@ pub struct RegistryHost {
     pub need_clean: *mut bool,
     pub arrays: *const ArrayHost,
     pub expression: *const ExpressionHost,
-    pub free_regex: unsafe extern "C-unwind" fn(*mut c_void),
     pub names: *mut Map,
     pub ids: *mut Map,
 }
@@ -27,7 +26,7 @@ pub(super) unsafe fn release(h: &RegistryHost, ac: *mut Command) {
             if (*pat).refs == 0 {
                 ((*h.arrays).free)((*pat).pattern.cast());
                 (*pat).pattern = ptr::null_mut();
-                (h.free_regex)((*pat).regex);
+                super::retired::vim_regfree((*pat).regex);
                 ((*h.arrays).free)(pat.cast());
             }
         }
@@ -159,7 +158,6 @@ pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacit
         offset_of!(RegistryHost, need_clean),
         offset_of!(RegistryHost, arrays),
         offset_of!(RegistryHost, expression),
-        offset_of!(RegistryHost, free_regex),
         offset_of!(RegistryHost, names),
         offset_of!(RegistryHost, ids),
         size_of::<Command>(),
