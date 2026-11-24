@@ -1553,7 +1553,7 @@ export!(reovim_paste_repeat,(count:i32)->(),h,{
     let text=crate::decoration::ApiString{data:line.data,size:line.len as usize};let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     for _ in 0..count {if aborted {break;}h.paste(text,&mut arena,&mut error);aborted=error.kind!= -1;}
-    h.clear_error(&mut error);let options=&*(*h.completion).options;let memory=options.cmdline_arena_finish(&mut arena);options.cmdline_arena_free(memory);crate::garray::reovim_ga_clear(arrays,&mut line);
+    h.clear_error(&mut error);let options=&*(*h.completion).options();let memory=options.cmdline_arena_finish(&mut arena);options.cmdline_arena_free(memory);crate::garray::reovim_ga_clear(arrays,&mut line);
 });
 export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     let mut length=0;let mut escape=false;let change=(*h.type_buffer).changed;
@@ -1630,7 +1630,7 @@ export!(reovim_vgetc,()->i32,h,{
     (h.on_key_append)(c"".as_ptr().cast(),1);
     if h.on_key(character,*h.on_key_bytes) {
         if character==h.command_keys[0] {let command=reovim_getcmdkeycmd(0,ptr::null_mut(),0,false,h);(*h.input).free(command.cast());}
-        else if character==(*h.completion).deferred_keys[2] {reovim_map_execute_lua(false,true,h);}
+        else if character==(*h.completion).deferred_keys()[2] {reovim_map_execute_lua(false,true,h);}
         else if character==h.paste_keys[0] {reovim_paste_repeat(0,h);}
         character=h.ignored_keys[0];
     }
@@ -1684,7 +1684,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
             if row>=0 && column>=0 {
                 let window=crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid,&mut row,&mut column, h.mouse);if window.is_null() {return;}
                 let mut line=0;crate::cursor::mouse::reovim_mouse_comp_pos(window,&mut row,&mut column,&mut line, h.mouse);
-                let mut index=1i64;let mut current= *(*h.completion).first_window;
+                let mut index=1i64;let mut current= *(*h.completion).first_window();
                 while current!=window {index+=1;current= *current.cast::<u8>().add(h.window_mouse_offsets[0]).cast::<*mut c_void>();}
                 let handle= *current.cast::<u8>().add(h.window_mouse_offsets[1]).cast::<i32>();
                 for (variable,value) in h.mouse_variables.into_iter().zip([index,handle as i64,line as i64,(column+1) as i64]) {h.set_variable(variable,value);}

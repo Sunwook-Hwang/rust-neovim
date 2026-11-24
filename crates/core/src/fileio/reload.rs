@@ -1,5 +1,5 @@
 //! Reload a buffer with undo, recover its old content on failure and restore window views.
-use super::read_support::ReadHost;
+use super::retired;
 use crate::{
     allocation::reovim_xfree,
     autocmd::context::{self, ContextHost},
@@ -40,183 +40,166 @@ unsafe extern "C" {
     static reovim_fold_host: fold::Host;
     static reovim_fold_mutation_host: MutationHost;
 }
-#[repr(C)]
-pub(crate) struct ReloadHost {
-    pub(crate) read: *const ReadHost,
-    pub(super) undo_limit: *const i64,
-    pub(super) bad_char: usize,
-    pub(super) keep_filetype: usize,
-    pub(super) modified_region: usize,
-    pub(crate) mode: usize,
-    pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
-}
-
-impl ReloadHost {
-    pub(crate) unsafe extern "C-unwind" fn reload(
-        &self,
-        buf: *mut c_void,
-        mode: i32,
-        options: bool,
-    ) {
-        unsafe {
-            let read = &*self.read;
-            let w = read.windows();
-            let m = &*read.messages;
-            let o = &*m.options;
-            let current = w.current_buf;
-            let win = w.current_win;
-            let old_ro = *field::<i32>(buf, w.buffer_readonly);
-            let mut context = MaybeUninit::<AutoCommandSave>::uninit();
-            context::reovim_autocmd_prepare(
-                context.as_mut_ptr(),
-                buf,
-                &raw const reovim_autocmd_context_host,
-            );
-            let mut ea: Exarg = core::mem::zeroed();
-            if !options {
-                super::encoding::reovim_fileio_prep_exarg(
-                    &mut ea,
-                    *field::<*mut u8>(buf, o.buffer_encoding),
-                    **field::<*mut u8>(buf, o.buffer_format),
-                    *field::<i32>(buf, self.bad_char),
-                    *field::<i32>(buf, o.buffer_binary) != 0,
-                    m.allocation,
-                );
-            }
-            let old_cursor = *field::<Position>(*win, w.win_cursor);
-            let old_top = *field::<i32>(*win, w.win_topline);
-            let mut saved = 1;
-            let mut flags = 1; // READ_NEW
-            let lines = |buffer| *field::<i32>(buffer, w.buf_lines);
-            if *self.undo_limit < 0 || i64::from(lines(*current)) <= *self.undo_limit {
-                undo::reovim_undo_sync(false, &raw const reovim_storage_undo_host);
-                saved = save::reovim_undo_save_common(
-                    *current,
-                    0,
-                    lines(*current) + 1,
-                    0,
-                    true,
-                    &raw const crate::storage::undo::retired::reovim_storage_undo_save_host,
-                );
-                flags |= 0x20; // READ_KEEP_UNDO
-            }
-            let empty = |b| buffer::reovim_buffer_empty(b, &raw const reovim_storage_buffer_host);
-            let mut saved_ref = MaybeUninit::<BufferRef>::uninit();
-            let mut backup = ptr::null_mut();
-            if !empty(*current) && saved != 0 {
-                backup = window::reovim_buflist_new(ptr::null_mut(), ptr::null_mut(), 1, 4, w); // BLN_DUMMY
-                buffer::reovim_buffer_reference(
-                    saved_ref.as_mut_ptr().cast(),
-                    backup,
-                    &raw const reovim_storage_buffer_host,
-                );
-                if !backup.is_null() && buf == *current {
-                    *current = backup;
-                    *field::<*mut c_void>(*win, w.win_buffer) = backup;
-                    saved = lifecycle::reovim_storage_open(
-                        *current,
-                        &raw const reovim_storage_lifecycle_host,
-                    );
-                    *current = buf;
-                    *field::<*mut c_void>(*win, w.win_buffer) = buf;
-                }
-                if backup.is_null()
-                    || saved == 0
-                    || buf != *current
-                    || read.move_lines(buf, backup) == 0
-                {
-                    (self.error)(0, *field::<*mut u8>(buf, w.buf_fname));
-                    saved = 0;
-                }
-            }
-            let mut backup_valid =
-                || !backup.is_null() && window::reovim_bufref_valid(saved_ref.as_mut_ptr(), w);
-            if saved != 0 {
-                *field::<i32>(*current, w.buffer_flags) |= 2; // BF_CHECK_RO
-                *field::<bool>(*current, self.keep_filetype) = true;
-                if super::read::reovim_fileio_read(
-                    *field::<*mut u8>(buf, w.buffer_full_name),
-                    *field::<*mut u8>(buf, w.buf_fname),
-                    0,
-                    0,
-                    i32::MAX,
-                    (&raw mut ea).cast(),
-                    flags,
-                    reovim_shortmess(b'F'.into(), o),
-                ) != 1
-                {
-                    if !crate::ex_eval::reovim_aborting(read.exceptions) {
-                        (self.error)(1, *field::<*mut u8>(buf, w.buf_fname));
-                    }
-                    if backup_valid() && buf == *current {
-                        while !empty(*current) {
-                            if memline::reovim_ml_delete_current(
-                                *field::<i32>(buf, w.buf_lines),
-                                0,
-                                read.lines,
-                            ) == 0
-                            {
-                                break;
-                            }
-                        }
-                        read.move_lines(backup, buf);
-                    }
-                } else if buf == *current {
-                    change::reovim_change_unchanged(
-                        buf,
-                        true,
-                        true,
-                        &raw const reovim_storage_change_host,
-                    );
-                    if flags & 0x20 == 0 {
-                        undo::reovim_undo_clear_and_free(buf, &raw const reovim_storage_undo_host);
-                    } else {
-                        undo::reovim_undo_unchanged(*current, &raw const reovim_storage_undo_host);
-                    }
-                    updates::reovim_update_unload(
-                        *current,
-                        true,
-                        &raw const updates::reovim_storage_update_host,
-                    );
-                    *field::<bool>(*current, self.modified_region) = true;
-                }
-            }
-            reovim_xfree(ea.cmd.cast(), m.allocation);
-            if backup_valid() {
-                window::reovim_wipe_buffer(backup, false, w);
-            }
-            diff::reovim_diff_invalidate(*current, diff::diff_tabs());
-            *field::<i32>(*win, w.win_topline) = old_top.min(lines(*current));
-            *field::<Position>(*win, w.win_cursor) = old_cursor;
-            cursor::reovim_check_cursor(*win, &raw const reovim_cursor_host);
-            scroll::reovim_update_topline(*win, &raw const reovim_scroll_host);
-            *field::<bool>(*current, self.keep_filetype) = false;
-            let mut tab = *w.first_tab;
-            while !tab.is_null() {
-                let mut window = if tab == *w.current_tab {
-                    *w.first_win
-                } else {
-                    *field::<*mut c_void>(tab, w.tab_first)
-                };
-                while !window.is_null() {
-                    if *field::<*mut c_void>(window, w.win_buffer)
-                        == *field::<*mut c_void>(*win, w.win_buffer)
-                        && !fold::reovim_fold_method_manual(window, &raw const reovim_fold_host)
-                    {
-                        fold::reovim_fold_update_all(window, &raw const reovim_fold_mutation_host);
-                    }
-                    window = *field::<*mut c_void>(window, w.win_next);
-                }
-                tab = *field::<*mut c_void>(tab, w.tab_next);
-            }
-            if mode == *field::<i32>(*current, self.mode) {
-                *field::<i32>(*current, w.buffer_readonly) |= old_ro;
-            }
-            window::reovim_do_modelines(0, w);
-            context::reovim_autocmd_restore(
-                context.as_mut_ptr(),
-                &raw const reovim_autocmd_context_host,
+pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
+    unsafe {
+        let read = retired::read_host();
+        let w = read.windows();
+        let m = &*read.messages;
+        let o = &*m.options;
+        let current = w.current_buf;
+        let win = w.current_win;
+        let old_ro = *field::<i32>(buf, w.buffer_readonly);
+        let mut context = MaybeUninit::<AutoCommandSave>::uninit();
+        context::reovim_autocmd_prepare(
+            context.as_mut_ptr(),
+            buf,
+            &raw const reovim_autocmd_context_host,
+        );
+        let mut ea: Exarg = core::mem::zeroed();
+        if !options {
+            super::encoding::reovim_fileio_prep_exarg(
+                &mut ea,
+                *field::<*mut u8>(buf, o.buffer_encoding),
+                **field::<*mut u8>(buf, o.buffer_format),
+                *field::<i32>(buf, retired::bad_char_offset()),
+                *field::<i32>(buf, o.buffer_binary) != 0,
+                m.allocation,
             );
         }
+        let old_cursor = *field::<Position>(*win, w.win_cursor);
+        let old_top = *field::<i32>(*win, w.win_topline);
+        let mut saved = 1;
+        let mut flags = 1; // READ_NEW
+        let lines = |buffer| *field::<i32>(buffer, w.buf_lines);
+        let undo_limit = retired::undo_limit();
+        if undo_limit < 0 || i64::from(lines(*current)) <= undo_limit {
+            undo::reovim_undo_sync(false, &raw const reovim_storage_undo_host);
+            saved = save::reovim_undo_save_common(
+                *current,
+                0,
+                lines(*current) + 1,
+                0,
+                true,
+                &raw const crate::storage::undo::retired::reovim_storage_undo_save_host,
+            );
+            flags |= 0x20; // READ_KEEP_UNDO
+        }
+        let empty = |b| buffer::reovim_buffer_empty(b, &raw const reovim_storage_buffer_host);
+        let mut saved_ref = MaybeUninit::<BufferRef>::uninit();
+        let mut backup = ptr::null_mut();
+        if !empty(*current) && saved != 0 {
+            backup = window::reovim_buflist_new(ptr::null_mut(), ptr::null_mut(), 1, 4, w); // BLN_DUMMY
+            buffer::reovim_buffer_reference(
+                saved_ref.as_mut_ptr().cast(),
+                backup,
+                &raw const reovim_storage_buffer_host,
+            );
+            if !backup.is_null() && buf == *current {
+                *current = backup;
+                *field::<*mut c_void>(*win, w.win_buffer) = backup;
+                saved = lifecycle::reovim_storage_open(
+                    *current,
+                    &raw const reovim_storage_lifecycle_host,
+                );
+                *current = buf;
+                *field::<*mut c_void>(*win, w.win_buffer) = buf;
+            }
+            if backup.is_null()
+                || saved == 0
+                || buf != *current
+                || read.move_lines(buf, backup) == 0
+            {
+                retired::reload_error(0, *field::<*mut u8>(buf, w.buf_fname));
+                saved = 0;
+            }
+        }
+        let mut backup_valid =
+            || !backup.is_null() && window::reovim_bufref_valid(saved_ref.as_mut_ptr(), w);
+        if saved != 0 {
+            *field::<i32>(*current, w.buffer_flags) |= 2; // BF_CHECK_RO
+            *field::<bool>(*current, retired::keep_filetype_offset()) = true;
+            if super::read::reovim_fileio_read(
+                *field::<*mut u8>(buf, w.buffer_full_name),
+                *field::<*mut u8>(buf, w.buf_fname),
+                0,
+                0,
+                i32::MAX,
+                (&raw mut ea).cast(),
+                flags,
+                reovim_shortmess(b'F'.into(), o),
+            ) != 1
+            {
+                if !crate::ex_eval::reovim_aborting(read.exceptions) {
+                    retired::reload_error(1, *field::<*mut u8>(buf, w.buf_fname));
+                }
+                if backup_valid() && buf == *current {
+                    while !empty(*current) {
+                        if memline::reovim_ml_delete_current(
+                            *field::<i32>(buf, w.buf_lines),
+                            0,
+                            read.lines,
+                        ) == 0
+                        {
+                            break;
+                        }
+                    }
+                    read.move_lines(backup, buf);
+                }
+            } else if buf == *current {
+                change::reovim_change_unchanged(
+                    buf,
+                    true,
+                    true,
+                    &raw const reovim_storage_change_host,
+                );
+                if flags & 0x20 == 0 {
+                    undo::reovim_undo_clear_and_free(buf, &raw const reovim_storage_undo_host);
+                } else {
+                    undo::reovim_undo_unchanged(*current, &raw const reovim_storage_undo_host);
+                }
+                updates::reovim_update_unload(
+                    *current,
+                    true,
+                    &raw const updates::reovim_storage_update_host,
+                );
+                *field::<bool>(*current, w.buffer_modified_set) = true;
+            }
+        }
+        reovim_xfree(ea.cmd.cast(), m.allocation);
+        if backup_valid() {
+            window::reovim_wipe_buffer(backup, false, w);
+        }
+        diff::reovim_diff_invalidate(*current, diff::diff_tabs());
+        *field::<i32>(*win, w.win_topline) = old_top.min(lines(*current));
+        *field::<Position>(*win, w.win_cursor) = old_cursor;
+        cursor::reovim_check_cursor(*win, &raw const reovim_cursor_host);
+        scroll::reovim_update_topline(*win, &raw const reovim_scroll_host);
+        *field::<bool>(*current, retired::keep_filetype_offset()) = false;
+        let mut tab = *w.first_tab;
+        while !tab.is_null() {
+            let mut window = if tab == *w.current_tab {
+                *w.first_win
+            } else {
+                *field::<*mut c_void>(tab, w.tab_first)
+            };
+            while !window.is_null() {
+                if *field::<*mut c_void>(window, w.win_buffer)
+                    == *field::<*mut c_void>(*win, w.win_buffer)
+                    && !fold::reovim_fold_method_manual(window, &raw const reovim_fold_host)
+                {
+                    fold::reovim_fold_update_all(window, &raw const reovim_fold_mutation_host);
+                }
+                window = *field::<*mut c_void>(window, w.win_next);
+            }
+            tab = *field::<*mut c_void>(tab, w.tab_next);
+        }
+        if mode == *field::<i32>(*current, retired::orig_mode_offset()) {
+            *field::<i32>(*current, w.buffer_readonly) |= old_ro;
+        }
+        window::reovim_do_modelines(0, w);
+        context::reovim_autocmd_restore(
+            context.as_mut_ptr(),
+            &raw const reovim_autocmd_context_host,
+        );
     }
 }

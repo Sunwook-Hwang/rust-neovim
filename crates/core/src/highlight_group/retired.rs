@@ -3868,99 +3868,339 @@ unsafe impl Sync for BoundaryHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_highlight_group_host: GroupHost = GroupHost {
-    array: &raw const reovim_array_host,
     groups: &raw mut highlight_ga,
     normal_fg: (&raw mut normal_fg).cast_const(),
     normal_bg: (&raw mut normal_bg).cast_const(),
-    color_names: color_names.as_ptr().cast(),
-    color_names_count: color_names.len(),
     colors: (&raw mut color_name_table).cast::<ColorName>().cast_const(),
     colors_count: 708,
     include_none: &raw const include_none,
     include_default: &raw const include_default,
     include_link: &raw const include_link,
-    lookup_name: reovim_highlight_lookup,
-    put_name: reovim_highlight_put,
     compare: strcasecmp,
-    format_hex: reovim_highlight_format_hex,
-    terminal_colors: &raw const t_colors,
-    numbers_8: color_numbers_8.as_ptr(),
-    numbers_16: color_numbers_16.as_ptr(),
-    numbers_88: color_numbers_88.as_ptr(),
-    numbers_256: color_numbers_256.as_ptr(),
-    color_scratch: (&raw mut reovim_highlight_color_scratch).cast(),
-    format_number: reovim_highlight_format_number,
-    highlight_attrs: &raw const highlight_attr,
-    dict_fields: [346, 347, 88, 152, 280, 56, 120, 248],
-    dict_masks: [1u64 << 13, 1u64 << 2, 1u64 << 1, 1u64 << 3],
-    dict_keys: 0,
-    script_context: &raw const current_sctx,
-    script_line: SCTX_LNUM,
-    source_line: reovim_highlight_source_line,
-    normal_fg_mut: &raw mut normal_fg,
-    normal_bg_mut: &raw mut normal_bg,
     normal_sp: &raw mut normal_sp,
-    normal_cterm_fg: &raw mut cterm_normal_fg_color,
     normal_cterm_bg: &raw mut cterm_normal_bg_color,
-    updating_screen: &raw const updating_screen,
     need_changed: &raw mut need_highlight_changed,
-    windows: &raw const reovim_window_host,
-    buffer_name: BUF_FNAME,
-    had_both: &raw mut reovim_highlight_had_both,
-    loading_colors: &raw mut reovim_highlight_loading_colors,
     background: &raw const p_bg,
-    initial_both: highlight_init_both.as_ptr().cast(),
-    initial_light: highlight_init_light.as_ptr().cast(),
-    initial_dark: highlight_init_dark.as_ptr().cast(),
-    colors_autocmd: reovim_highlight_colors_autocmd,
-    source_colors: reovim_highlight_source_colors,
-    builtin_names: &raw const hlf_names,
-    previous_attributes: &raw mut highlight_attr_last,
     user_attributes: &raw mut highlight_user,
     inactive_attributes: &raw mut highlight_stlnc,
-    builtin_count: HLF_COUNT,
-    status_group: HLF_S,
-    inactive_status_group: HLF_SNC,
-    inactive_group: HLF_INACTIVE,
-    message_group: HLF_MSG,
-    clear_commandline: &raw mut clear_cmdline,
-    message_blending: (&raw mut msg_grid).wrapping_add(MSG_GRID_BLENDING).cast(),
-    group_event: reovim_highlight_group_event,
-    providers: &raw const reovim_decor_provider_host,
-    completion_context: XP_CONTEXT,
-    completion_pattern: XP_PATTERN,
-    expand_highlight: EXPAND_HIGHLIGHT,
-    expand_nothing: EXPAND_NOTHING,
-    display_highlight: HLF_D,
-    interrupted: &raw const got_int,
-    verbose: &raw const p_verbose,
-    message_column: &raw mut msg_col,
-    message_silent: &raw const msg_silent,
-    columns: &raw const Columns,
-    attribute_flags: hl_attr_table.as_ptr(),
-    attribute_names: hl_name_table.as_ptr().cast(),
-    get_fields: [32, 33, 16, 8],
-    get_keys: 0,
-    get_masks: [1u64 << 2, 1u64 << 4, 1u64 << 3, 1u64 << 1],
-    active_namespace: WIN_NS_HL_ACTIVE,
-    attribute_dict_size: HLATTRS_DICT_SIZE,
-    make_dict: reovim_api_direct_arena_dict,
-    id_error: reovim_api_indirect_reovim_highlight_id_error,
-    sourcing_named: reovim_highlight_sourcing_named,
-    script_id: SCTX_SID,
-    attribute_count: hl_attr_table.len(),
-    compare_n: strncasecmp,
-    parse_integer: atoi,
-    parse_long: reovim_highlight_parse_long,
-    background_index: K_OPT_BACKGROUND,
-    starting: &raw const starting,
     core: &raw const reovim_highlight_core_host,
-    name_arena: &raw mut highlight_arena,
-    source_messages: &raw const reovim_message_host,
     messages: &raw const reovim_message_core_host,
-    error_texts: reovim_highlight_error_texts.as_ptr().cast(),
-    command_error_texts: reovim_highlight_command_error_texts.as_ptr().cast(),
 };
+
+impl GroupHost {
+    #[inline(always)]
+    pub(crate) fn array(&self) -> *const ArrayHost {
+        &raw const reovim_array_host
+    }
+    #[inline(always)]
+    pub(crate) fn color_names(&self) -> *const *const u8 {
+        color_names.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn color_names_count(&self) -> usize {
+        color_names.len()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn lookup_name(&self, a0: *const u8) -> i32 {
+        unsafe { reovim_highlight_lookup(a0) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn put_name(&self, a0: *const u8, a1: i32) {
+        unsafe { reovim_highlight_put(a0, a1) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn format_hex(&self, a0: *mut u8, a1: i32) {
+        unsafe { reovim_highlight_format_hex(a0, a1) }
+    }
+    #[inline(always)]
+    pub(crate) fn terminal_colors(&self) -> *const i32 {
+        &raw const t_colors
+    }
+    #[inline(always)]
+    pub(crate) fn numbers_8(&self) -> *const i32 {
+        color_numbers_8.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn numbers_16(&self) -> *const i32 {
+        color_numbers_16.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn numbers_88(&self) -> *const i32 {
+        color_numbers_88.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn numbers_256(&self) -> *const i32 {
+        color_numbers_256.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn color_scratch(&self) -> *mut u8 {
+        (&raw mut reovim_highlight_color_scratch).cast()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn format_number(&self, a0: *mut u8, a1: i32) {
+        unsafe { reovim_highlight_format_number(a0, a1) }
+    }
+    #[inline(always)]
+    pub(crate) fn highlight_attrs(&self) -> *const i32 {
+        &raw const highlight_attr
+    }
+    #[inline(always)]
+    pub(crate) fn dict_fields(&self) -> [usize; 8] {
+        [346, 347, 88, 152, 280, 56, 120, 248]
+    }
+    #[inline(always)]
+    pub(crate) fn dict_masks(&self) -> [u64; 4] {
+        [1u64 << 13, 1u64 << 2, 1u64 << 1, 1u64 << 3]
+    }
+    #[inline(always)]
+    pub(crate) fn dict_keys(&self) -> usize {
+        0
+    }
+    #[inline(always)]
+    pub(crate) fn script_context(&self) -> *const ScriptContext {
+        &raw const current_sctx
+    }
+    #[inline(always)]
+    pub(crate) fn script_line(&self) -> usize {
+        SCTX_LNUM
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn source_line(&self) -> i32 {
+        unsafe { reovim_highlight_source_line() }
+    }
+    #[inline(always)]
+    pub(crate) fn normal_fg_mut(&self) -> *mut i32 {
+        &raw mut normal_fg
+    }
+    #[inline(always)]
+    pub(crate) fn normal_bg_mut(&self) -> *mut i32 {
+        &raw mut normal_bg
+    }
+    #[inline(always)]
+    pub(crate) fn normal_cterm_fg(&self) -> *mut i32 {
+        &raw mut cterm_normal_fg_color
+    }
+    #[inline(always)]
+    pub(crate) fn updating_screen(&self) -> *const bool {
+        &raw const updating_screen
+    }
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
+        &raw const reovim_window_host
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_name(&self) -> usize {
+        BUF_FNAME
+    }
+    #[inline(always)]
+    pub(crate) fn had_both(&self) -> *mut bool {
+        &raw mut reovim_highlight_had_both
+    }
+    #[inline(always)]
+    pub(crate) fn loading_colors(&self) -> *mut bool {
+        &raw mut reovim_highlight_loading_colors
+    }
+    #[inline(always)]
+    pub(crate) fn initial_both(&self) -> *const *const u8 {
+        highlight_init_both.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn initial_light(&self) -> *const *const u8 {
+        highlight_init_light.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn initial_dark(&self) -> *const *const u8 {
+        highlight_init_dark.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn colors_autocmd(
+        &self,
+        a0: bool,
+        a1: *mut u8,
+        a2: *mut u8,
+        a3: *mut c_void,
+    ) -> bool {
+        unsafe { reovim_highlight_colors_autocmd(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn source_colors(&self, a0: *mut u8) -> i32 {
+        unsafe { reovim_highlight_source_colors(a0) }
+    }
+    #[inline(always)]
+    pub(crate) fn builtin_names(&self) -> *const *const u8 {
+        &raw const hlf_names
+    }
+    #[inline(always)]
+    pub(crate) fn previous_attributes(&self) -> *mut i32 {
+        &raw mut highlight_attr_last
+    }
+    #[inline(always)]
+    pub(crate) fn builtin_count(&self) -> i32 {
+        HLF_COUNT
+    }
+    #[inline(always)]
+    pub(crate) fn status_group(&self) -> i32 {
+        HLF_S
+    }
+    #[inline(always)]
+    pub(crate) fn inactive_status_group(&self) -> i32 {
+        HLF_SNC
+    }
+    #[inline(always)]
+    pub(crate) fn inactive_group(&self) -> i32 {
+        HLF_INACTIVE
+    }
+    #[inline(always)]
+    pub(crate) fn message_group(&self) -> i32 {
+        HLF_MSG
+    }
+    #[inline(always)]
+    pub(crate) fn clear_commandline(&self) -> *mut bool {
+        &raw mut clear_cmdline
+    }
+    #[inline(always)]
+    pub(crate) fn message_blending(&self) -> *mut bool {
+        (&raw mut msg_grid).wrapping_add(MSG_GRID_BLENDING).cast()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn group_event(&self, a0: crate::decoration::ApiString, a1: i32) {
+        unsafe { reovim_highlight_group_event(a0, a1) }
+    }
+    #[inline(always)]
+    pub(crate) fn providers(&self) -> *const crate::decoration::ProviderHost {
+        &raw const reovim_decor_provider_host
+    }
+    #[inline(always)]
+    pub(crate) fn completion_context(&self) -> usize {
+        XP_CONTEXT
+    }
+    #[inline(always)]
+    pub(crate) fn completion_pattern(&self) -> usize {
+        XP_PATTERN
+    }
+    #[inline(always)]
+    pub(crate) fn expand_highlight(&self) -> i32 {
+        EXPAND_HIGHLIGHT
+    }
+    #[inline(always)]
+    pub(crate) fn expand_nothing(&self) -> i32 {
+        EXPAND_NOTHING
+    }
+    #[inline(always)]
+    pub(crate) fn display_highlight(&self) -> i32 {
+        HLF_D
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted(&self) -> *const bool {
+        &raw const got_int
+    }
+    #[inline(always)]
+    pub(crate) fn verbose(&self) -> *const i64 {
+        &raw const p_verbose
+    }
+    #[inline(always)]
+    pub(crate) fn message_column(&self) -> *mut i32 {
+        &raw mut msg_col
+    }
+    #[inline(always)]
+    pub(crate) fn message_silent(&self) -> *const i32 {
+        &raw const msg_silent
+    }
+    #[inline(always)]
+    pub(crate) fn columns(&self) -> *const i32 {
+        &raw const Columns
+    }
+    #[inline(always)]
+    pub(crate) fn attribute_flags(&self) -> *const i32 {
+        hl_attr_table.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn attribute_names(&self) -> *const *const u8 {
+        hl_name_table.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn get_fields(&self) -> [usize; 4] {
+        [32, 33, 16, 8]
+    }
+    #[inline(always)]
+    pub(crate) fn get_keys(&self) -> usize {
+        0
+    }
+    #[inline(always)]
+    pub(crate) fn get_masks(&self) -> [u64; 4] {
+        [1u64 << 2, 1u64 << 4, 1u64 << 3, 1u64 << 1]
+    }
+    #[inline(always)]
+    pub(crate) fn active_namespace(&self) -> usize {
+        WIN_NS_HL_ACTIVE
+    }
+    #[inline(always)]
+    pub(crate) fn attribute_dict_size(&self) -> usize {
+        HLATTRS_DICT_SIZE
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn make_dict(
+        &self,
+        a0: *mut crate::ui::Arena,
+        a1: usize,
+    ) -> crate::decoration::ApiDict {
+        unsafe { reovim_api_direct_arena_dict(a0, a1) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn id_error(&self, a0: *mut crate::decoration::ApiError) {
+        unsafe { reovim_api_indirect_reovim_highlight_id_error(a0) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn sourcing_named(&self) -> bool {
+        unsafe { reovim_highlight_sourcing_named() }
+    }
+    #[inline(always)]
+    pub(crate) fn script_id(&self) -> usize {
+        SCTX_SID
+    }
+    #[inline(always)]
+    pub(crate) fn attribute_count(&self) -> usize {
+        hl_attr_table.len()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn compare_n(&self, a0: *const u8, a1: *const u8, a2: usize) -> i32 {
+        unsafe { strncasecmp(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn parse_integer(&self, a0: *const u8) -> i32 {
+        unsafe { atoi(a0) }
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn parse_long(&self, a0: *const u8) -> core::ffi::c_long {
+        unsafe { reovim_highlight_parse_long(a0) }
+    }
+    #[inline(always)]
+    pub(crate) fn background_index(&self) -> i32 {
+        K_OPT_BACKGROUND
+    }
+    #[inline(always)]
+    pub(crate) fn starting(&self) -> *const i32 {
+        &raw const starting
+    }
+    #[inline(always)]
+    pub(crate) fn name_arena(&self) -> *mut crate::allocation::Arena {
+        &raw mut highlight_arena
+    }
+    #[inline(always)]
+    pub(crate) fn source_messages(
+        &self,
+    ) -> *const crate::value::expression::evaluator::message::MessageHost {
+        &raw const reovim_message_host
+    }
+    #[inline(always)]
+    pub(crate) fn error_texts(&self) -> *const *const u8 {
+        reovim_highlight_error_texts.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_error_texts(&self) -> *const *const u8 {
+        reovim_highlight_command_error_texts.as_ptr().cast()
+    }
+}
 
 #[unsafe(no_mangle)]
 pub static reovim_highlight_group_boundary_host: BoundaryHost = BoundaryHost {

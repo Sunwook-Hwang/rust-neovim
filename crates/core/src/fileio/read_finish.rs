@@ -96,7 +96,7 @@ impl Reader<'_> {
                 reovim_xfree(s.encoding.cast(), m.allocation);
             }
             if s.iconv != usize::MAX as *mut _ {
-                ((*m.mbyte).iconv_close)(s.iconv);
+                (*m.mbyte).iconv_close(s.iconv);
             }
             if !i.buffer() && !i.stdin() {
                 close(s.fd);

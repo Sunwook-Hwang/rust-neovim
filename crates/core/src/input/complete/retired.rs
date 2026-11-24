@@ -36,7 +36,6 @@ use super::{
     },
 };
 use crate::{
-    allocation::xfree,
     cursor::CursorHost,
     decoration::ApiString,
     extmark::Host as ExtmarkHost,
@@ -312,225 +311,767 @@ static mut reovim_completion_next_state: NextState = NextState {
 };
 static mut reovim_completion_next_state_cleared: bool = false;
 
-unsafe extern "C" fn reovim_complete_clear_extmarks() {
-    unsafe {
-        xfree(compl_orig_extmarks.items.cast());
-        compl_orig_extmarks = Vector {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-    }
-}
-
 // SAFETY: host table is immutable and its pointers name process-lifetime objects.
 unsafe impl Sync for CompleteHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_complete_host: CompleteHost = CompleteHost {
-    input: &raw const reovim_input_host,
-    lua_owner: &raw const reovim_lua_runtime_host,
-    user_owner: &raw const reovim_user_function_host,
-    extmark_owner: &raw const reovim_extmark_host,
-    path_owner: &raw const reovim_search_path_host,
-    search_options: 1032,
-    last_pattern: 2,
-    extmark_undo: 1,
-    expand_action: 5,
-    maximum_line: i32::MAX,
-    completion_formats: [
-        s(c"E684: List index out of range: %lld"),
-        s(c"match %d of %d"),
-        s(c"match %d"),
-        s(c"Scanning dictionary: %s"),
-        s(c"Scanning: %s"),
-        s(c"Scanning tags."),
-    ],
-    match_reference_capacity: 81,
-    popup_owner: &raw const reovim_pum_host,
-    memline_owner: &raw const reovim_memline_host,
-    mbyte_owner: &raw const reovim_mbyte_host,
-    dictionary_number_buffer: &raw mut reovim_dictionary_number_buffer,
-    completed_item_index: 61,
-    completion_events: [34, 35, 36],
-    redraw_valid_kind: 10,
-    short_message_flags: [67, 99],
-    drive_letter_platform: cfg!(windows),
-    options: &raw const reovim_option_host,
-    values: &raw const reovim_value_host,
     mode: (&raw mut ctrl_x_mode).cast_const(),
-    continuation: (&raw mut compl_cont_status).cast_const(),
-    autocomplete: (&raw mut compl_autocomplete).cast_const(),
-    nonkeyword: (&raw mut compl_from_nonkeyword).cast_const(),
-    first: &raw mut compl_first_match,
-    column: (&raw mut compl_col).cast_const(),
-    selected: (&raw mut compl_selected_item).cast_const(),
-    requested: unsafe { &raw const pum_want.item },
     current_buffer: &raw const curbuf,
-    complete_option_offset: 10256,
-    deferred_keys: [-26365, -26877, -26621],
-    backward_keys: [-20587, -13131, -1277, -30059, 16, 12],
-    vertical_keys: [-30059, -25707],
-    current: &raw mut compl_curr_match,
-    shown: &raw mut compl_shown_match,
-    old: &raw mut compl_old_match,
-    pattern: &raw mut compl_pattern,
-    leader: &raw mut compl_leader,
-    direction: (&raw mut compl_direction).cast_const(),
-    menu_one: 2,
-    fuzzy: 128,
-    preinsert: 512,
     ignore_case: &raw const p_ic,
-    infer_case: &raw const p_inf,
-    expression: &raw const reovim_expression_host,
     buffers: &raw const reovim_input_buffer_host,
-    callback_offsets: [10288, 10312, 10912],
-    function_offsets: [10280, 10304, 10904],
-    global_callbacks: [&raw mut cfu_cb, &raw mut ofu_cb, &raw mut tsrfu_cb],
-    global_thesaurus: &raw mut p_tsrfu,
-    cached_callbacks: &raw mut cpt_cb,
-    cached_count: &raw mut cpt_cb_count,
-    buffer_callbacks_offset: 10264,
-    buffer_callback_count_offset: 10272,
-    invalid_argument: s(c"E474: Invalid argument"),
-    original: &raw mut compl_orig_text,
-    backspace: -25195,
-    did_error: &raw const did_emsg,
-    refresh_always: &raw mut compl_opt_refresh_always,
-    sources: (&raw mut cpt_sources_array).cast_const(),
-    source_stride: size_of::<Source>(),
-    source_column_offset: offset_of!(Source, start_column),
-    adjusted_leader: &raw mut reovim_adjusted_leader,
-    shown_direction: (&raw mut compl_shows_dir).cast_const(),
-    used_match: &raw mut compl_used_match,
-    interrupted: &raw const got_int,
-    longest: (&raw mut compl_get_longest).cast_const(),
-    source_index: (&raw mut cpt_sources_index).cast_const(),
-    nearest: 1024,
-    longest_flag: 4,
-    io_buffer: &raw mut IObuff,
-    io_capacity: 1025,
-    buffer_infer_case_offset: 10440,
-    source_count: &raw mut cpt_sources_count,
-    navigation_keys: [-30059, -25707, -20075, -13643, -1533, -20587, -13131, -1277],
-    popup_wants_active: unsafe { &raw const pum_want.active },
-    popup_wants_insert: unsafe { &raw const pum_want.insert },
-    started: &raw mut compl_started,
-    matches: &raw mut compl_matches,
-    insertion_end: &raw mut compl_ins_end_col,
-    completion_window: &raw mut compl_curr_win,
-    completion_buffer: &raw mut compl_curr_buf,
-    extra_submode: &raw mut edit_submode_extra,
-    original_extmarks: unsafe { (&raw mut compl_orig_extmarks.items).cast() },
-    enter_selects: &raw mut compl_enter_selects,
-    best_count: &raw mut compl_num_bests,
-    continuation_mode: &raw mut compl_cont_mode,
-    was_interrupted: (&raw mut compl_was_interrupted).cast_const(),
-    completion_line: (&raw mut compl_lnum).cast_const(),
-    highlight_longest: (&raw mut compl_hi_on_autocompl_longest).cast_const(),
-    maximum_column: i32::MAX,
-    mode_names: (&raw const ctrl_x_mode_names).cast(),
-    event_recursive: &raw mut reovim_completion_recursive,
-    text_lock: &raw mut textlock,
-    first_buffer: &raw const firstbuf,
-    first_window: &raw const firstwin,
-    scan_window: &raw mut reovim_scan_window,
-    buffer_scan_offsets: [120, 7832, 10172, 16, 168],
-    window_scan_offsets: [112, 8, 10473, 600, 384],
-    open_line_flags: 68,
-    length: &raw mut compl_length,
-    spell_bad_length: (&raw mut spell_bad_len).cast_const(),
-    source_pattern: &raw mut cpt_compl_pattern,
-    redraw_disabled: &raw mut RedrawingDisabled,
-    popup_array: &raw mut compl_match_array,
-    popup_count: &raw mut compl_match_arraysize,
-    popup_flags: [64, 256, 32, 1],
-    dollar_column: &raw mut dollar_vcol,
-    autocomplete_delay: &raw const p_acl,
-    restarting: &raw mut compl_restarting,
-    local_autocomplete_offset: 10104,
-    global_autocomplete: &raw const p_ac,
-    buffer_handle_offset: 0,
-    list_required: s(c"E714: List required"),
-    completion_interrupted: (&raw mut compl_interrupted).cast_const(),
-    dictionary_capacity: 512,
-    smart_case: &raw mut p_scs,
-    spell_offset: 1036,
-    read_dictionary: vim_fgets,
-    timeout_option: &raw const p_cto,
-    timeout: &raw mut compl_timeout_ms,
-    time_expired: &raw mut compl_time_slice_expired,
-    check_key_count: &raw mut reovim_completion_key_count,
-    normal_busy: &raw const ex_normal_busy,
-    pending: &raw mut compl_pending,
-    global_flags: &raw const cot_flags,
-    start_position: &raw mut compl_startpos,
-    deleted_completion_error: s(c"E840: Completion function deleted text"),
-    text: &raw const reovim_text_host,
-    dictionary_offsets: [10880, 10896],
-    dictionary_globals: [&raw const p_dict, &raw const p_tsr],
-    submode: &raw mut edit_submode,
-    previous_submode: &raw mut edit_submode_pre,
-    redraw_mode: &raw mut redraw_mode,
-    ctrl_x_message: (&raw const ctrl_x_msgs[1]).cast(),
-    error_silent: &raw const emsg_silent,
-    assert_failure: &raw const in_assert_fails,
-    completion_beep: 8,
-    status_column: &raw const sc_col,
-    message_history_off: &raw mut msg_hist_off,
-    redraw_command_line: &raw mut redraw_cmdline,
-    tag_at_cursor: &raw mut g_tag_at_cursor,
-    tag_flags: [78, 32, 300],
-    buffer_filename_offset: 160,
-    find_tags,
-    command_expansion: (&raw mut compl_xp).cast(),
-    expansion_modes: [2, 63, -2, 0],
-    windows: cfg!(windows),
-    option_not_set: s(c"E764: Option '%s' is not set"),
-    error_off: &raw mut emsg_off,
-    mode_keys: [-17003, -16715],
-    ignore_prep_keys: [
-        -22773, -19453, -19709, -19965, -20221, -25853, -26365, -26877, -26621,
-    ],
-    cursor_owner: &raw const reovim_cursor_host,
-    command_window_type: &raw const cmdwin_type,
-    complete_key: 259,
-    indentation_flags: [
-        &raw mut did_ai,
-        &raw mut did_si,
-        &raw mut can_si,
-        &raw mut can_si_back,
-    ],
-    comments_offset: 10224,
-    submode_messages: (&raw const ctrl_x_msgs).cast(),
-    clear_extmarks: reovim_complete_clear_extmarks,
-    submode_highlight: &raw mut edit_submode_highl,
-    highlights: [6, 26, 76, 18],
-    status_errors: [s(c"Hit end of paragraph"), s(c"Pattern not found")],
-    match_reference: (&raw mut reovim_completion_match_reference).cast(),
-    show_mode_option: &raw const p_smd,
-    best_matches: &raw mut compl_best_matches,
-    registers: &raw const reovim_register_host,
     line_count_offset: 8,
-    buffer_name_offset: 176,
-    paste_mode: &raw const p_paste,
-    join_spaces: &raw const p_js,
     wrap_scan: &raw mut p_ws,
-    next_state: &raw mut reovim_completion_next_state,
-    next_state_cleared: &raw mut reovim_completion_next_state_cleared,
-    autocomplete_timeout: &raw const p_act,
-    collection_timeouts: [80, 300, 1000],
-    backslash_paths: false,
-    path_separator: b'/',
-    complete_slash_offset: 0,
-    fuzzy_scores: &raw mut compl_fuzzy_scores,
-    file_ignore_case: &raw const p_fic,
-    wild_ignore_case: &raw const p_wic,
-    local_flags_offset: 10248,
-    extmarks: &raw mut compl_orig_extmarks,
-    find_define: 2,
-    find_any: 1,
 };
+
+impl CompleteHost {
+    #[inline(always)]
+    pub(crate) fn input(&self) -> *const InputHost {
+        &raw const reovim_input_host
+    }
+    #[inline(always)]
+    pub(crate) fn lua_owner(&self) -> *const crate::lua::converter::executor::RuntimeHost {
+        &raw const reovim_lua_runtime_host
+    }
+    #[inline(always)]
+    pub(crate) fn user_owner(
+        &self,
+    ) -> *const crate::value::expression::evaluator::userfunc::UserFunctionHost {
+        &raw const reovim_user_function_host
+    }
+    #[inline(always)]
+    pub(crate) fn extmark_owner(&self) -> *const crate::extmark::Host {
+        &raw const reovim_extmark_host
+    }
+    #[inline(always)]
+    pub(crate) fn path_owner(&self) -> *const crate::search::patterns::PathHost {
+        &raw const reovim_search_path_host
+    }
+    #[inline(always)]
+    pub(crate) fn search_options(&self) -> i32 {
+        1032
+    }
+    #[inline(always)]
+    pub(crate) fn last_pattern(&self) -> i32 {
+        2
+    }
+    #[inline(always)]
+    pub(crate) fn extmark_undo(&self) -> i32 {
+        1
+    }
+    #[inline(always)]
+    pub(crate) fn expand_action(&self) -> i32 {
+        5
+    }
+    #[inline(always)]
+    pub(crate) fn maximum_line(&self) -> i32 {
+        i32::MAX
+    }
+    #[inline(always)]
+    pub(crate) fn completion_formats(&self) -> [*const u8; 6] {
+        [
+            s(c"E684: List index out of range: %lld"),
+            s(c"match %d of %d"),
+            s(c"match %d"),
+            s(c"Scanning dictionary: %s"),
+            s(c"Scanning: %s"),
+            s(c"Scanning tags."),
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn match_reference_capacity(&self) -> usize {
+        81
+    }
+    #[inline(always)]
+    pub(crate) fn popup_owner(&self) -> *const crate::popupmenu::Host {
+        &raw const reovim_pum_host
+    }
+    #[inline(always)]
+    pub(crate) fn memline_owner(&self) -> *const crate::storage::memline::Host {
+        &raw const reovim_memline_host
+    }
+    #[inline(always)]
+    pub(crate) fn mbyte_owner(&self) -> *const crate::value::mbyte::MbyteHost {
+        &raw const reovim_mbyte_host
+    }
+    #[inline(always)]
+    pub(crate) fn dictionary_number_buffer(&self) -> *mut u8 {
+        &raw mut reovim_dictionary_number_buffer
+    }
+    #[inline(always)]
+    pub(crate) fn completed_item_index(&self) -> i32 {
+        61
+    }
+    #[inline(always)]
+    pub(crate) fn completion_events(&self) -> [i32; 3] {
+        [34, 35, 36]
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_valid_kind(&self) -> i32 {
+        10
+    }
+    #[inline(always)]
+    pub(crate) fn short_message_flags(&self) -> [i32; 2] {
+        [67, 99]
+    }
+    #[inline(always)]
+    pub(crate) fn drive_letter_platform(&self) -> bool {
+        cfg!(windows)
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const OptionHost {
+        &raw const reovim_option_host
+    }
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        &raw const reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn continuation(&self) -> *const i32 {
+        (&raw mut compl_cont_status).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn autocomplete(&self) -> *const bool {
+        (&raw mut compl_autocomplete).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn nonkeyword(&self) -> *const bool {
+        (&raw mut compl_from_nonkeyword).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn first(&self) -> *mut *mut Match {
+        &raw mut compl_first_match
+    }
+    #[inline(always)]
+    pub(crate) fn column(&self) -> *const i32 {
+        (&raw mut compl_col).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn selected(&self) -> *const i32 {
+        (&raw mut compl_selected_item).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn requested(&self) -> *const i32 {
+        unsafe { &raw const pum_want.item }
+    }
+    #[inline(always)]
+    pub(crate) fn complete_option_offset(&self) -> usize {
+        10256
+    }
+    #[inline(always)]
+    pub(crate) fn deferred_keys(&self) -> [i32; 3] {
+        [-26365, -26877, -26621]
+    }
+    #[inline(always)]
+    pub(crate) fn backward_keys(&self) -> [i32; 6] {
+        [-20587, -13131, -1277, -30059, 16, 12]
+    }
+    #[inline(always)]
+    pub(crate) fn vertical_keys(&self) -> [i32; 2] {
+        [-30059, -25707]
+    }
+    #[inline(always)]
+    pub(crate) fn current(&self) -> *mut *mut Match {
+        &raw mut compl_curr_match
+    }
+    #[inline(always)]
+    pub(crate) fn shown(&self) -> *mut *mut Match {
+        &raw mut compl_shown_match
+    }
+    #[inline(always)]
+    pub(crate) fn old(&self) -> *mut *mut Match {
+        &raw mut compl_old_match
+    }
+    #[inline(always)]
+    pub(crate) fn pattern(&self) -> *mut ApiString {
+        &raw mut compl_pattern
+    }
+    #[inline(always)]
+    pub(crate) fn leader(&self) -> *mut ApiString {
+        &raw mut compl_leader
+    }
+    #[inline(always)]
+    pub(crate) fn direction(&self) -> *const i32 {
+        (&raw mut compl_direction).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn menu_one(&self) -> u32 {
+        2
+    }
+    #[inline(always)]
+    pub(crate) fn fuzzy(&self) -> u32 {
+        128
+    }
+    #[inline(always)]
+    pub(crate) fn preinsert(&self) -> u32 {
+        512
+    }
+    #[inline(always)]
+    pub(crate) fn infer_case(&self) -> *const i32 {
+        &raw const p_inf
+    }
+    #[inline(always)]
+    pub(crate) fn expression(&self) -> *const crate::value::expression::ExpressionHost {
+        &raw const reovim_expression_host
+    }
+    #[inline(always)]
+    pub(crate) fn callback_offsets(&self) -> [usize; 3] {
+        [10288, 10312, 10912]
+    }
+    #[inline(always)]
+    pub(crate) fn function_offsets(&self) -> [usize; 3] {
+        [10280, 10304, 10904]
+    }
+    #[inline(always)]
+    pub(crate) fn global_callbacks(&self) -> [*mut Callback; 3] {
+        [&raw mut cfu_cb, &raw mut ofu_cb, &raw mut tsrfu_cb]
+    }
+    #[inline(always)]
+    pub(crate) fn global_thesaurus(&self) -> *mut *mut u8 {
+        &raw mut p_tsrfu
+    }
+    #[inline(always)]
+    pub(crate) fn cached_callbacks(&self) -> *mut *mut Callback {
+        &raw mut cpt_cb
+    }
+    #[inline(always)]
+    pub(crate) fn cached_count(&self) -> *mut i32 {
+        &raw mut cpt_cb_count
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_callbacks_offset(&self) -> usize {
+        10264
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_callback_count_offset(&self) -> usize {
+        10272
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        s(c"E474: Invalid argument")
+    }
+    #[inline(always)]
+    pub(crate) fn original(&self) -> *mut ApiString {
+        &raw mut compl_orig_text
+    }
+    #[inline(always)]
+    pub(crate) fn backspace(&self) -> i32 {
+        -25195
+    }
+    #[inline(always)]
+    pub(crate) fn did_error(&self) -> *const i32 {
+        &raw const did_emsg
+    }
+    #[inline(always)]
+    pub(crate) fn refresh_always(&self) -> *mut bool {
+        &raw mut compl_opt_refresh_always
+    }
+    #[inline(always)]
+    pub(crate) fn sources(&self) -> *const *mut c_void {
+        (&raw mut cpt_sources_array).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn source_stride(&self) -> usize {
+        size_of::<Source>()
+    }
+    #[inline(always)]
+    pub(crate) fn source_column_offset(&self) -> usize {
+        offset_of!(Source, start_column)
+    }
+    #[inline(always)]
+    pub(crate) fn adjusted_leader(&self) -> *mut ApiString {
+        &raw mut reovim_adjusted_leader
+    }
+    #[inline(always)]
+    pub(crate) fn shown_direction(&self) -> *const i32 {
+        (&raw mut compl_shows_dir).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn used_match(&self) -> *mut bool {
+        &raw mut compl_used_match
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted(&self) -> *const bool {
+        &raw const got_int
+    }
+    #[inline(always)]
+    pub(crate) fn longest(&self) -> *const bool {
+        (&raw mut compl_get_longest).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn source_index(&self) -> *const i32 {
+        (&raw mut cpt_sources_index).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn nearest(&self) -> u32 {
+        1024
+    }
+    #[inline(always)]
+    pub(crate) fn longest_flag(&self) -> u32 {
+        4
+    }
+    #[inline(always)]
+    pub(crate) fn io_buffer(&self) -> *mut u8 {
+        &raw mut IObuff
+    }
+    #[inline(always)]
+    pub(crate) fn io_capacity(&self) -> i32 {
+        1025
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_infer_case_offset(&self) -> usize {
+        10440
+    }
+    #[inline(always)]
+    pub(crate) fn source_count(&self) -> *mut i32 {
+        &raw mut cpt_sources_count
+    }
+    #[inline(always)]
+    pub(crate) fn navigation_keys(&self) -> [i32; 8] {
+        [-30059, -25707, -20075, -13643, -1533, -20587, -13131, -1277]
+    }
+    #[inline(always)]
+    pub(crate) fn popup_wants_active(&self) -> *const bool {
+        unsafe { &raw const pum_want.active }
+    }
+    #[inline(always)]
+    pub(crate) fn popup_wants_insert(&self) -> *const bool {
+        unsafe { &raw const pum_want.insert }
+    }
+    #[inline(always)]
+    pub(crate) fn started(&self) -> *mut bool {
+        &raw mut compl_started
+    }
+    #[inline(always)]
+    pub(crate) fn matches(&self) -> *mut i32 {
+        &raw mut compl_matches
+    }
+    #[inline(always)]
+    pub(crate) fn insertion_end(&self) -> *mut i32 {
+        &raw mut compl_ins_end_col
+    }
+    #[inline(always)]
+    pub(crate) fn completion_window(&self) -> *mut *mut c_void {
+        &raw mut compl_curr_win
+    }
+    #[inline(always)]
+    pub(crate) fn completion_buffer(&self) -> *mut *mut c_void {
+        &raw mut compl_curr_buf
+    }
+    #[inline(always)]
+    pub(crate) fn extra_submode(&self) -> *mut *mut u8 {
+        &raw mut edit_submode_extra
+    }
+    #[inline(always)]
+    pub(crate) fn enter_selects(&self) -> *mut bool {
+        &raw mut compl_enter_selects
+    }
+    #[inline(always)]
+    pub(crate) fn best_count(&self) -> *mut i32 {
+        &raw mut compl_num_bests
+    }
+    #[inline(always)]
+    pub(crate) fn continuation_mode(&self) -> *mut i32 {
+        &raw mut compl_cont_mode
+    }
+    #[inline(always)]
+    pub(crate) fn was_interrupted(&self) -> *const bool {
+        (&raw mut compl_was_interrupted).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn completion_line(&self) -> *const i32 {
+        (&raw mut compl_lnum).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn highlight_longest(&self) -> *const bool {
+        (&raw mut compl_hi_on_autocompl_longest).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn maximum_column(&self) -> i32 {
+        i32::MAX
+    }
+    #[inline(always)]
+    pub(crate) fn mode_names(&self) -> *const *mut u8 {
+        (&raw const ctrl_x_mode_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn event_recursive(&self) -> *mut bool {
+        &raw mut reovim_completion_recursive
+    }
+    #[inline(always)]
+    pub(crate) fn text_lock(&self) -> *mut i32 {
+        &raw mut textlock
+    }
+    #[inline(always)]
+    pub(crate) fn first_buffer(&self) -> *const *mut c_void {
+        &raw const firstbuf
+    }
+    #[inline(always)]
+    pub(crate) fn first_window(&self) -> *const *mut c_void {
+        &raw const firstwin
+    }
+    #[inline(always)]
+    pub(crate) fn scan_window(&self) -> *mut *mut c_void {
+        &raw mut reovim_scan_window
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_scan_offsets(&self) -> [usize; 5] {
+        [120, 7832, 10172, 16, 168]
+    }
+    #[inline(always)]
+    pub(crate) fn window_scan_offsets(&self) -> [usize; 5] {
+        [112, 8, 10473, 600, 384]
+    }
+    #[inline(always)]
+    pub(crate) fn open_line_flags(&self) -> i32 {
+        68
+    }
+    #[inline(always)]
+    pub(crate) fn length(&self) -> *mut i32 {
+        &raw mut compl_length
+    }
+    #[inline(always)]
+    pub(crate) fn spell_bad_length(&self) -> *const usize {
+        (&raw mut spell_bad_len).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn source_pattern(&self) -> *mut ApiString {
+        &raw mut cpt_compl_pattern
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_disabled(&self) -> *mut i32 {
+        &raw mut RedrawingDisabled
+    }
+    #[inline(always)]
+    pub(crate) fn popup_array(&self) -> *mut *mut PopupItem {
+        &raw mut compl_match_array
+    }
+    #[inline(always)]
+    pub(crate) fn popup_count(&self) -> *mut i32 {
+        &raw mut compl_match_arraysize
+    }
+    #[inline(always)]
+    pub(crate) fn popup_flags(&self) -> [u32; 4] {
+        [64, 256, 32, 1]
+    }
+    #[inline(always)]
+    pub(crate) fn dollar_column(&self) -> *mut i32 {
+        &raw mut dollar_vcol
+    }
+    #[inline(always)]
+    pub(crate) fn autocomplete_delay(&self) -> *const i64 {
+        &raw const p_acl
+    }
+    #[inline(always)]
+    pub(crate) fn restarting(&self) -> *mut bool {
+        &raw mut compl_restarting
+    }
+    #[inline(always)]
+    pub(crate) fn local_autocomplete_offset(&self) -> usize {
+        10104
+    }
+    #[inline(always)]
+    pub(crate) fn global_autocomplete(&self) -> *const i32 {
+        &raw const p_ac
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_handle_offset(&self) -> usize {
+        0
+    }
+    #[inline(always)]
+    pub(crate) fn list_required(&self) -> *const u8 {
+        s(c"E714: List required")
+    }
+    #[inline(always)]
+    pub(crate) fn completion_interrupted(&self) -> *const bool {
+        (&raw mut compl_interrupted).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn dictionary_capacity(&self) -> i32 {
+        512
+    }
+    #[inline(always)]
+    pub(crate) fn smart_case(&self) -> *mut i32 {
+        &raw mut p_scs
+    }
+    #[inline(always)]
+    pub(crate) fn spell_offset(&self) -> usize {
+        1036
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn read_dictionary(&self, a0: *mut u8, a1: i32, a2: *mut c_void) -> bool {
+        unsafe { vim_fgets(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(crate) fn timeout_option(&self) -> *const i64 {
+        &raw const p_cto
+    }
+    #[inline(always)]
+    pub(crate) fn timeout(&self) -> *mut u64 {
+        &raw mut compl_timeout_ms
+    }
+    #[inline(always)]
+    pub(crate) fn time_expired(&self) -> *mut bool {
+        &raw mut compl_time_slice_expired
+    }
+    #[inline(always)]
+    pub(crate) fn check_key_count(&self) -> *mut i32 {
+        &raw mut reovim_completion_key_count
+    }
+    #[inline(always)]
+    pub(crate) fn normal_busy(&self) -> *const i32 {
+        &raw const ex_normal_busy
+    }
+    #[inline(always)]
+    pub(crate) fn pending(&self) -> *mut i32 {
+        &raw mut compl_pending
+    }
+    #[inline(always)]
+    pub(crate) fn global_flags(&self) -> *const u32 {
+        &raw const cot_flags
+    }
+    #[inline(always)]
+    pub(crate) fn start_position(&self) -> *mut crate::value::mbyte::Position {
+        &raw mut compl_startpos
+    }
+    #[inline(always)]
+    pub(crate) fn deleted_completion_error(&self) -> *const u8 {
+        s(c"E840: Completion function deleted text")
+    }
+    #[inline(always)]
+    pub(crate) fn text(&self) -> *const crate::value::expression::text::TextHost {
+        &raw const reovim_text_host
+    }
+    #[inline(always)]
+    pub(crate) fn dictionary_offsets(&self) -> [usize; 2] {
+        [10880, 10896]
+    }
+    #[inline(always)]
+    pub(crate) fn dictionary_globals(&self) -> [*const *mut u8; 2] {
+        [&raw const p_dict, &raw const p_tsr]
+    }
+    #[inline(always)]
+    pub(crate) fn submode(&self) -> *mut *mut u8 {
+        &raw mut edit_submode
+    }
+    #[inline(always)]
+    pub(crate) fn previous_submode(&self) -> *mut *mut u8 {
+        &raw mut edit_submode_pre
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_mode(&self) -> *mut bool {
+        &raw mut redraw_mode
+    }
+    #[inline(always)]
+    pub(crate) fn ctrl_x_message(&self) -> *const *const u8 {
+        (&raw const ctrl_x_msgs[1]).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn error_silent(&self) -> *const i32 {
+        &raw const emsg_silent
+    }
+    #[inline(always)]
+    pub(crate) fn assert_failure(&self) -> *const bool {
+        &raw const in_assert_fails
+    }
+    #[inline(always)]
+    pub(crate) fn completion_beep(&self) -> u32 {
+        8
+    }
+    #[inline(always)]
+    pub(crate) fn status_column(&self) -> *const i32 {
+        &raw const sc_col
+    }
+    #[inline(always)]
+    pub(crate) fn message_history_off(&self) -> *mut bool {
+        &raw mut msg_hist_off
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_command_line(&self) -> *mut bool {
+        &raw mut redraw_cmdline
+    }
+    #[inline(always)]
+    pub(crate) fn tag_at_cursor(&self) -> *mut bool {
+        &raw mut g_tag_at_cursor
+    }
+    #[inline(always)]
+    pub(crate) fn tag_flags(&self) -> [i32; 3] {
+        [78, 32, 300]
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_filename_offset(&self) -> usize {
+        160
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn find_tags(
+        &self,
+        a0: *mut u8,
+        a1: *mut i32,
+        a2: *mut *mut *mut u8,
+        a3: i32,
+        a4: i32,
+        a5: *mut u8,
+    ) -> i32 {
+        unsafe { find_tags(a0, a1, a2, a3, a4, a5) }
+    }
+    #[inline(always)]
+    pub(crate) fn command_expansion(&self) -> *mut c_void {
+        (&raw mut compl_xp).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn expansion_modes(&self) -> [i32; 4] {
+        [2, 63, -2, 0]
+    }
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> bool {
+        cfg!(windows)
+    }
+    #[inline(always)]
+    pub(crate) fn option_not_set(&self) -> *const u8 {
+        s(c"E764: Option '%s' is not set")
+    }
+    #[inline(always)]
+    pub(crate) fn error_off(&self) -> *mut i32 {
+        &raw mut emsg_off
+    }
+    #[inline(always)]
+    pub(crate) fn mode_keys(&self) -> [i32; 2] {
+        [-17003, -16715]
+    }
+    #[inline(always)]
+    pub(crate) fn ignore_prep_keys(&self) -> [i32; 9] {
+        [
+            -22773, -19453, -19709, -19965, -20221, -25853, -26365, -26877, -26621,
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn cursor_owner(&self) -> *const crate::cursor::CursorHost {
+        &raw const reovim_cursor_host
+    }
+    #[inline(always)]
+    pub(crate) fn command_window_type(&self) -> *const i32 {
+        &raw const cmdwin_type
+    }
+    #[inline(always)]
+    pub(crate) fn complete_key(&self) -> i32 {
+        259
+    }
+    #[inline(always)]
+    pub(crate) fn indentation_flags(&self) -> [*mut bool; 4] {
+        [
+            &raw mut did_ai,
+            &raw mut did_si,
+            &raw mut can_si,
+            &raw mut can_si_back,
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn comments_offset(&self) -> usize {
+        10224
+    }
+    #[inline(always)]
+    pub(crate) fn submode_messages(&self) -> *const *mut u8 {
+        (&raw const ctrl_x_msgs).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn submode_highlight(&self) -> *mut i32 {
+        &raw mut edit_submode_highl
+    }
+    #[inline(always)]
+    pub(crate) fn highlights(&self) -> [i32; 4] {
+        [6, 26, 76, 18]
+    }
+    #[inline(always)]
+    pub(crate) fn status_errors(&self) -> [*const u8; 2] {
+        [s(c"Hit end of paragraph"), s(c"Pattern not found")]
+    }
+    #[inline(always)]
+    pub(crate) fn match_reference(&self) -> *mut u8 {
+        (&raw mut reovim_completion_match_reference).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn show_mode_option(&self) -> *const i32 {
+        &raw const p_smd
+    }
+    #[inline(always)]
+    pub(crate) fn best_matches(&self) -> *mut *mut *mut Match {
+        &raw mut compl_best_matches
+    }
+    #[inline(always)]
+    pub(crate) fn registers(&self) -> *const crate::input::register::RegisterHost {
+        &raw const reovim_register_host
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_name_offset(&self) -> usize {
+        176
+    }
+    #[inline(always)]
+    pub(crate) fn paste_mode(&self) -> *const i32 {
+        &raw const p_paste
+    }
+    #[inline(always)]
+    pub(crate) fn join_spaces(&self) -> *const i32 {
+        &raw const p_js
+    }
+    #[inline(always)]
+    pub(crate) fn next_state(&self) -> *mut NextState {
+        &raw mut reovim_completion_next_state
+    }
+    #[inline(always)]
+    pub(crate) fn next_state_cleared(&self) -> *mut bool {
+        &raw mut reovim_completion_next_state_cleared
+    }
+    #[inline(always)]
+    pub(crate) fn autocomplete_timeout(&self) -> *const i64 {
+        &raw const p_act
+    }
+    #[inline(always)]
+    pub(crate) fn collection_timeouts(&self) -> [u64; 3] {
+        [80, 300, 1000]
+    }
+    #[inline(always)]
+    pub(crate) fn backslash_paths(&self) -> bool {
+        false
+    }
+    #[inline(always)]
+    pub(crate) fn path_separator(&self) -> u8 {
+        b'/'
+    }
+    #[inline(always)]
+    pub(crate) fn complete_slash_offset(&self) -> usize {
+        0
+    }
+    #[inline(always)]
+    pub(crate) fn fuzzy_scores(&self) -> *mut *mut i32 {
+        &raw mut compl_fuzzy_scores
+    }
+    #[inline(always)]
+    pub(crate) fn file_ignore_case(&self) -> *const i32 {
+        &raw const p_fic
+    }
+    #[inline(always)]
+    pub(crate) fn wild_ignore_case(&self) -> *const i32 {
+        &raw const p_wic
+    }
+    #[inline(always)]
+    pub(crate) fn local_flags_offset(&self) -> usize {
+        10248
+    }
+    #[inline(always)]
+    pub(crate) fn extmarks(
+        &self,
+    ) -> *mut crate::storage::updates::Vector<crate::storage::undo::codec::Extmark> {
+        &raw mut compl_orig_extmarks
+    }
+    #[inline(always)]
+    pub(crate) fn find_define(&self) -> i32 {
+        2
+    }
+    #[inline(always)]
+    pub(crate) fn find_any(&self) -> i32 {
+        1
+    }
+}
 
 const HOST: *const CompleteHost = &raw const reovim_complete_host;
 

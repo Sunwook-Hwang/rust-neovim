@@ -15,8 +15,8 @@ pub unsafe extern "C" fn reovim_group_free_highlight(host: *const BoundaryHost) 
     unsafe {
         let h = &*host;
         let groups = &*h.groups;
-        garray::reovim_ga_clear(groups.array, groups.groups);
-        crate::maps::reovim_map_destroy(h.names, groups.array);
+        garray::reovim_ga_clear(groups.array(), groups.groups);
+        crate::maps::reovim_map_destroy(h.names, groups.array());
         let memory = crate::allocation::reovim_arena_finish(h.arena, h.allocation);
         crate::allocation::reovim_arena_mem_free(memory, h.allocation);
     }

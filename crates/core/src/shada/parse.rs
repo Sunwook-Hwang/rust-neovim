@@ -11,13 +11,6 @@ use crate::{
     value::decode::{decode_string, msgpack::unpack_typval},
 };
 use core::mem;
-type HashField = crate::event::unpacker::Hash;
-#[repr(C)]
-pub(super) struct ParserHost {
-    pub(super) defaults: *const Entry,
-    pub(super) hashes: [HashField; 4],
-    pub(super) message: unsafe extern "C" fn(i32) -> *const c_char,
-}
 #[repr(C)]
 struct Vector<T> {
     size: usize,
@@ -95,7 +88,7 @@ fn has(fields: u64, index: u32) -> bool {
 }
 unsafe fn error(id: Error, pos: u64, detail: *const u8) {
     unsafe {
-        let fmt = (retired::parser().message)(id as i32).cast();
+        let fmt = retired::parser_message(id as i32).cast();
         if matches!(
             id,
             Error::SearchDict | Error::MarkDict | Error::RegDict | Error::BufferDict
@@ -129,7 +122,7 @@ impl Reader {
         unsafe {
             unpack_keydict(
                 value.cast(),
-                retired::parser().hashes[kind],
+                retired::parser_hash(kind),
                 extra.cast(),
                 &raw mut self.pos,
                 &raw mut self.len,
@@ -459,7 +452,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
                 };
                 return Status::Success;
             }
-            (*out).data = (*retired::parser().defaults.add(kind as usize)).data;
+            (*out).data = retired::DEFAULT_VALUES[kind as usize].data;
             (*out).kind = kind as i32;
             let success = reader.body(&mut *out, kind as i32, pos);
             if allocated {

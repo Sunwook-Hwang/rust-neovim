@@ -17,13 +17,6 @@ pub(super) struct Info {
     pub(super) gid: u64,
     pub(super) directory: bool,
 }
-#[repr(C)]
-pub(super) struct WriterHost {
-    pub(super) exists: i32,
-    pub(super) loop_error: i32,
-    pub(super) inspect: unsafe extern "C" fn(*const u8, *mut Info) -> bool,
-    pub(super) diagnostic: unsafe extern "C" fn(i32) -> *const c_char,
-}
 #[repr(i32)]
 enum Error {
     Read,
@@ -46,7 +39,7 @@ unsafe extern "C" {
     fn getgid() -> u32;
 }
 fn message(e: Error) -> *const c_char {
-    unsafe { (retired::writer().diagnostic)(e as i32) }
+    unsafe { retired::write_message(e as i32) }
 }
 unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i32) -> bool {
     unsafe {
@@ -63,7 +56,7 @@ unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i
             return false;
         }
         let mut info = MaybeUninit::uninit();
-        if !(retired::writer().inspect)(file, info.as_mut_ptr()) {
+        if !retired::file_info(file, info.as_mut_ptr()) {
             semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
             return false;
         }
@@ -160,7 +153,7 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
             if err == 0 {
                 return true;
             }
-            if err != retired::writer().exists && err != retired::writer().loop_error {
+            if err != retired::UV_EEXIST && err != retired::UV_ELOOP {
                 semsg_fmt(
                     message(Error::TempOpen).cast(),
                     &[FormatArg::Str(temp), FormatArg::Str(uv_strerror(err))],

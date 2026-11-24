@@ -221,7 +221,7 @@ impl<'a> Stream<'a> {
                 s.format = read_lines::UNKNOWN;
             }
             if s.iconv != NO_ICONV {
-                ((*m.mbyte).iconv_close)(s.iconv);
+                (*m.mbyte).iconv_close(s.iconv);
                 s.iconv = NO_ICONV;
             }
             if self.advance {
@@ -432,7 +432,7 @@ impl<'a> Stream<'a> {
                         }
                         self.fio = 0;
                         if self.state.iconv != NO_ICONV {
-                            ((*m.mbyte).iconv_close)(self.state.iconv);
+                            (*m.mbyte).iconv_close(self.state.iconv);
                             self.state.iconv = NO_ICONV;
                         }
                     }

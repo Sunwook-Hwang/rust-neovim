@@ -40,9 +40,11 @@ impl Decoder<'_> {
             let mut output = block.cursor;
             let mut room = block.capacity as usize - left;
             loop {
-                let result = (self.mbyte.iconv)(fd, &mut input, &mut left, &mut output, &mut room);
+                let result = self
+                    .mbyte
+                    .iconv(fd, &mut input, &mut left, &mut output, &mut room);
                 let incomplete =
-                    result == usize::MAX && (self.mbyte.get_errno)() == *self.mbyte.errnos.add(1);
+                    result == usize::MAX && self.mbyte.get_errno() == *self.mbyte.errnos().add(1);
                 if (result != usize::MAX || incomplete) && left <= block.carry.len() {
                     break;
                 }

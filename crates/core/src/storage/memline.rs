@@ -2060,7 +2060,7 @@ mod tests {
         grapheme::reovim_utfc_ptr2len,
         value::mbyte::{MbyteHost, reovim_utf_head_off},
     };
-    use core::{ffi::c_void, ptr};
+    use core::ptr;
 
     unsafe extern "C" fn compose_combining(
         _first: *const u8,
@@ -2076,101 +2076,24 @@ mod tests {
         if c == 0x0301 { 6 } else { 0 }
     }
 
-    unsafe extern "C" fn i32_id(c: i32) -> i32 {
-        c
-    }
-    unsafe extern "C" fn u32_zero(_: *const u8, _: usize) -> u32 {
-        0
-    }
-    unsafe extern "C" fn null_const() -> *const u8 {
-        ptr::null()
-    }
-    unsafe extern "C" fn null_const_arg(_: *const u8) -> *const u8 {
-        ptr::null()
-    }
-    unsafe extern "C" fn null_line(_: *mut c_void, _: i32) -> *mut u8 {
-        ptr::null_mut()
-    }
-    unsafe extern "C" fn noop_ptr(_: *const u8) {}
     unsafe extern "C" fn false_i32(_: i32) -> bool {
         false
     }
-    unsafe extern "C" fn i32_ptr(_: *const u8) -> i32 {
-        0
-    }
-    unsafe extern "C" fn null_iconv_open(_: *const u8, _: *const u8) -> *mut c_void {
-        ptr::null_mut()
-    }
-    unsafe extern "C" fn i32_void(_: *mut c_void) -> i32 {
-        0
-    }
-    unsafe extern "C" fn zero_iconv(
-        _: *mut c_void,
-        _: *mut *const u8,
-        _: *mut usize,
-        _: *mut *mut u8,
-        _: *mut usize,
-    ) -> usize {
-        0
-    }
-    unsafe extern "C" fn i32_zero() -> i32 {
-        0
-    }
-    unsafe extern "C" fn noop() {}
-    unsafe extern "C" fn noop_width_err(_: i32, _: i64) {}
 
     fn mock_mbyte_host(arabic: &i32, bidi: &i32) -> MbyteHost {
         MbyteHost {
             viewport: ptr::null(),
-            values: ptr::null(),
-            encodings: ptr::null(),
-            encodings_len: 0,
-            aliases: ptr::null(),
-            default_encoding: ptr::null(),
             cmp_flags: ptr::null(),
-            ascii_upper: i32_id,
-            ascii_lower: i32_id,
-            wide_upper: i32_id,
-            wide_lower: i32_id,
-            unicode_upper: i32_id,
-            unicode_lower: i32_id,
-            store: u32_zero,
             compose: compose_combining,
             boundclass: boundclass_stub,
             arabic,
             bidi,
-            locale_codeset: null_const,
-            locale_setting: null_const,
-            getenv: null_const_arg,
-            current_win: ptr::null(),
-            window_cursor: 0,
-            window_buffer: 0,
-            get_line: null_line,
-            show: noop_ptr,
             io: ptr::null_mut(),
             io_size: 0,
-            print: false_i32,
-            cells: i32_ptr,
-            iconv_status: ptr::null_mut(),
-            iconv_open: null_iconv_open,
-            iconv_close: i32_void,
-            iconv: zero_iconv,
-            get_errno: i32_zero,
-            errnos: ptr::null(),
             utf8_lengths_zero: ptr::null(),
             iscomposing: false_i32,
-            char_cells: i32_id,
             current_buf: ptr::null(),
-            buffer_encoding: 0,
-            buffer_lines: 0,
             internal_encoding: ptr::null(),
-            beep: noop,
-            locale_alnum: false_i32,
-            widths: ptr::null_mut(),
-            widths_len: ptr::null_mut(),
-            width_error: noop_width_err,
-            check_options: null_const,
-            redraw: noop,
         }
     }
 

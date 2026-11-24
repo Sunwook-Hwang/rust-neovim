@@ -4,27 +4,26 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::deref_addrof)]
 
 use super::{
-    InputHost, ParseState, ParserHost, Point, State, language, reovim_ts_has_ancestor,
-    reovim_ts_input, reovim_ts_node_byte_length, reovim_ts_node_child, reovim_ts_node_child_count,
-    reovim_ts_node_child_with_descendant, reovim_ts_node_descendant_for_range, reovim_ts_node_end,
-    reovim_ts_node_eq, reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field,
-    reovim_ts_node_has_changes, reovim_ts_node_has_error, reovim_ts_node_id,
-    reovim_ts_node_iter_children, reovim_ts_node_missing, reovim_ts_node_named,
-    reovim_ts_node_named_child, reovim_ts_node_named_child_count, reovim_ts_node_named_children,
+    Point, State, language, reovim_ts_has_ancestor, reovim_ts_input, reovim_ts_node_byte_length,
+    reovim_ts_node_child, reovim_ts_node_child_count, reovim_ts_node_child_with_descendant,
+    reovim_ts_node_descendant_for_range, reovim_ts_node_end, reovim_ts_node_eq,
+    reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field, reovim_ts_node_has_changes,
+    reovim_ts_node_has_error, reovim_ts_node_id, reovim_ts_node_iter_children,
+    reovim_ts_node_missing, reovim_ts_node_named, reovim_ts_node_named_child,
+    reovim_ts_node_named_child_count, reovim_ts_node_named_children,
     reovim_ts_node_named_descendant_for_range, reovim_ts_node_next_named_sibling,
     reovim_ts_node_next_sibling, reovim_ts_node_parent, reovim_ts_node_prev_named_sibling,
     reovim_ts_node_prev_sibling, reovim_ts_node_range, reovim_ts_node_root, reovim_ts_node_sexpr,
     reovim_ts_node_start, reovim_ts_node_symbol, reovim_ts_node_tostring, reovim_ts_node_tree,
     reovim_ts_node_type, reovim_ts_parser_gc, reovim_ts_parser_get_logger,
-    reovim_ts_parser_get_ranges, reovim_ts_parser_parse, reovim_ts_parser_progress,
-    reovim_ts_parser_reset, reovim_ts_parser_set_logger, reovim_ts_parser_set_ranges,
-    reovim_ts_parser_tostring, reovim_ts_push_querycursor, reovim_ts_query_disable_capture,
-    reovim_ts_query_disable_pattern, reovim_ts_query_gc, reovim_ts_query_inspect,
-    reovim_ts_query_tostring, reovim_ts_querycursor_gc, reovim_ts_querycursor_next_capture,
-    reovim_ts_querycursor_next_match, reovim_ts_querycursor_remove_match,
-    reovim_ts_querymatch_captures, reovim_ts_querymatch_info, reovim_ts_tree_copy,
-    reovim_ts_tree_edit, reovim_ts_tree_gc, reovim_ts_tree_get_ranges, reovim_ts_tree_root,
-    reovim_ts_tree_tostring, runtime,
+    reovim_ts_parser_get_ranges, reovim_ts_parser_parse, reovim_ts_parser_reset,
+    reovim_ts_parser_set_logger, reovim_ts_parser_set_ranges, reovim_ts_parser_tostring,
+    reovim_ts_push_querycursor, reovim_ts_query_disable_capture, reovim_ts_query_disable_pattern,
+    reovim_ts_query_gc, reovim_ts_query_inspect, reovim_ts_query_tostring,
+    reovim_ts_querycursor_gc, reovim_ts_querycursor_next_capture, reovim_ts_querycursor_next_match,
+    reovim_ts_querycursor_remove_match, reovim_ts_querymatch_captures, reovim_ts_querymatch_info,
+    reovim_ts_tree_copy, reovim_ts_tree_edit, reovim_ts_tree_gc, reovim_ts_tree_get_ranges,
+    reovim_ts_tree_root, reovim_ts_tree_tostring, runtime,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -34,32 +33,51 @@ use core::{
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
-    fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    fn xfree(ptr: *mut c_void);
-    fn xstrdup(s: *const u8) -> *mut u8;
-    fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32;
-    fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr: *mut *mut c_void) -> i32;
-    fn uv_dlerror(lib: *const c_void) -> *const u8;
-    fn uv_dlclose(lib: *mut c_void);
+    pub(super) fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
+    pub(super) fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
+    pub(super) fn xmalloc(size: usize) -> *mut c_void;
+    pub(super) fn xcalloc(count: usize, size: usize) -> *mut c_void;
+    pub(super) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    pub(super) fn xfree(ptr: *mut c_void);
+    pub(super) fn xstrdup(s: *const u8) -> *mut u8;
+    pub(super) fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32;
+    pub(super) fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr: *mut *mut c_void) -> i32;
+    pub(super) fn uv_dlerror(lib: *const c_void) -> *const u8;
+    pub(super) fn uv_dlclose(lib: *mut c_void);
     static mut IObuff: u8;
     static mut tslua_query_parse_count: u64;
 }
 
 /// Verified `buf_T` field offsets.
-const BUF_ML_LINE_COUNT: usize = 8;
-const BUF_P_BIN: usize = 10136;
-const BUF_P_FIXEOL: usize = 10384;
-const BUF_P_EOL: usize = 10380;
-const BUF_NO_EOL_LNUM: usize = 11100;
+pub(super) const BUF_ML_LINE_COUNT: usize = 8;
+pub(super) const BUF_P_BIN: usize = 10136;
+pub(super) const BUF_P_FIXEOL: usize = 10384;
+pub(super) const BUF_P_EOL: usize = 10380;
+pub(super) const BUF_NO_EOL_LNUM: usize = 11100;
 
 /// Verified `IOSIZE` / `sizeof(IObuff)` and Tree-sitter language ABI bounds.
-const IOSIZE: usize = 1025;
-const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
-const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
+pub(super) const IOSIZE: usize = 1025;
+pub(super) const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
+pub(super) const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
+
+pub(super) fn io_buff() -> *mut u8 {
+    &raw mut IObuff
+}
+
+pub(super) unsafe fn bump_query_count() {
+    unsafe {
+        let p = &raw mut tslua_query_parse_count;
+        *p = (*p).wrapping_add(1);
+    }
+}
+
+pub(super) fn metas() -> &'static [runtime::Meta] {
+    &reovim_ts_metas
+}
+
+pub(super) fn registrations() -> &'static [runtime::Registration] {
+    &reovim_ts_registrations
+}
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
@@ -88,14 +106,14 @@ unsafe fn cstr_eq(a: *const u8, b: *const u8) -> bool {
     unsafe { CStr::from_ptr(a.cast()).to_bytes() == CStr::from_ptr(b.cast()).to_bytes() }
 }
 
-unsafe extern "C" fn reovim_ts_language_contains(name: *const u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_ts_language_contains(name: *const u8) -> bool {
     unsafe {
         let langs = &*(&raw const LANGS);
         langs.iter().any(|&(k, _)| cstr_eq(k, name))
     }
 }
 
-unsafe extern "C" fn reovim_ts_language_lookup(name: *const u8) -> *mut c_void {
+pub(super) unsafe extern "C" fn reovim_ts_language_lookup(name: *const u8) -> *mut c_void {
     unsafe {
         let langs = &*(&raw const LANGS);
         for &(k, v) in langs {
@@ -107,7 +125,7 @@ unsafe extern "C" fn reovim_ts_language_lookup(name: *const u8) -> *mut c_void {
     }
 }
 
-unsafe extern "C" fn reovim_ts_language_insert(name: *const u8, language: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_ts_language_insert(name: *const u8, language: *mut c_void) {
     unsafe {
         let langs = &mut *(&raw mut LANGS);
         for entry in langs.iter_mut() {
@@ -120,7 +138,7 @@ unsafe extern "C" fn reovim_ts_language_insert(name: *const u8, language: *mut c
     }
 }
 
-unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: *mut *const u8) {
+pub(super) unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: *mut *const u8) {
     unsafe {
         let langs = &mut *(&raw mut LANGS);
         if let Some(pos) = langs.iter().position(|&(k, _)| cstr_eq(k, name)) {
@@ -132,11 +150,7 @@ unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: *mut *const
     }
 }
 
-unsafe extern "C" fn reovim_ts_parser_buffer(handle: i32) -> *mut c_void {
-    unsafe { crate::api::helpers::reovim_api_helpers_host.find_buffer(handle) }
-}
-
-unsafe extern "C" fn input_cb(
+pub(super) unsafe extern "C" fn input_cb(
     payload: *mut c_void,
     _byte_index: u32,
     position: Point,
@@ -148,51 +162,36 @@ unsafe extern "C" fn input_cb(
             position,
             bytes_read,
             (&raw mut INPUT_BUFFER).cast(),
-            &raw const reovim_ts_input_host,
         )
     }
 }
 
-unsafe extern "C" fn on_parser_progress(state: *mut ParseState) -> bool {
-    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
-}
-
-unsafe extern "C-unwind" fn load_language_from_wasm(
-    state: *mut State,
-    path: *const u8,
-    lang_name: *const u8,
-) -> *const c_void {
-    unsafe {
-        runtime::reovim_ts_load_wasm(state, path, lang_name, &raw const reovim_ts_runtime_host)
-    }
-}
-
 unsafe extern "C-unwind" fn parser_parse(state: *mut State) -> i32 {
-    unsafe { reovim_ts_parser_parse(state, &raw const reovim_ts_parser_host) }
+    unsafe { reovim_ts_parser_parse(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_push_parser(state: *mut State) -> i32 {
-    unsafe { runtime::reovim_ts_push_parser(state, &raw const reovim_ts_runtime_host) }
+    unsafe { runtime::reovim_ts_push_parser(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_add_language_from_object(state: *mut State) -> i32 {
-    unsafe { runtime::reovim_ts_add_object(state, &raw const reovim_ts_runtime_host) }
+    unsafe { runtime::reovim_ts_add_object(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_has_language(state: *mut State) -> i32 {
-    unsafe { language::reovim_ts_has_language(state, &raw const reovim_ts_language_host) }
+    unsafe { language::reovim_ts_has_language(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_remove_lang(state: *mut State) -> i32 {
-    unsafe { language::reovim_ts_remove_language(state, &raw const reovim_ts_language_host) }
+    unsafe { language::reovim_ts_remove_language(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_inspect_lang(state: *mut State) -> i32 {
-    unsafe { language::reovim_ts_inspect_language(state, &raw const reovim_ts_language_host) }
+    unsafe { language::reovim_ts_inspect_language(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_parse_query(state: *mut State) -> i32 {
-    unsafe { runtime::reovim_ts_parse_query(state, &raw const reovim_ts_runtime_host) }
+    unsafe { runtime::reovim_ts_parse_query(state) }
 }
 
 unsafe extern "C-unwind" fn tslua_get_language_version(state: *mut State) -> i32 {
@@ -474,47 +473,9 @@ static querymatch_meta: [LuaLReg; 3] = [
     LUA_REG_END,
 ];
 
-// SAFETY: these host tables and metadata arrays are immutable and name process-lifetime items.
-unsafe impl Sync for InputHost {}
-unsafe impl Sync for ParserHost {}
-unsafe impl Sync for language::LanguageHost {}
+// SAFETY: these metadata arrays are immutable and name process-lifetime items.
 unsafe impl Sync for runtime::Meta {}
 unsafe impl Sync for runtime::Registration {}
-unsafe impl Sync for runtime::RuntimeHost {}
-
-static reovim_ts_input_host: InputHost = InputHost {
-    line_count: BUF_ML_LINE_COUNT,
-    binary: BUF_P_BIN,
-    fixed_eol: BUF_P_FIXEOL,
-    eol: BUF_P_EOL,
-    no_eol_line: BUF_NO_EOL_LNUM,
-    line: ml_get_buf,
-    line_length: ml_get_buf_len,
-};
-
-static reovim_ts_parser_host: ParserHost = ParserHost {
-    buffer: reovim_ts_parser_buffer,
-    read: input_cb,
-    progress: on_parser_progress,
-    clock: crate::os_time::reovim_os_hrtime,
-};
-
-static reovim_ts_language_host: language::LanguageHost = language::LanguageHost {
-    contains: reovim_ts_language_contains,
-    lookup: reovim_ts_language_lookup,
-    insert: reovim_ts_language_insert,
-    remove: reovim_ts_language_remove,
-    duplicate: xstrdup,
-    open: uv_dlopen,
-    symbol: uv_dlsym,
-    loader_error: uv_dlerror,
-    close: uv_dlclose,
-    error_buffer: &raw mut IObuff,
-    error_capacity: IOSIZE,
-    minimum: TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION,
-    maximum: TREE_SITTER_LANGUAGE_VERSION,
-    wasm_load: load_language_from_wasm,
-};
 
 static reovim_ts_metas: [runtime::Meta; 6] = [
     runtime::Meta {
@@ -582,22 +543,6 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
     },
 ];
 
-static reovim_ts_runtime_host: runtime::RuntimeHost = runtime::RuntimeHost {
-    language: &raw const reovim_ts_language_host,
-    wasm: ptr::null(),
-    query_count: &raw mut tslua_query_parse_count,
-    error_size: IOSIZE,
-    open: None,
-    malloc: xmalloc,
-    calloc: xcalloc,
-    realloc: xrealloc,
-    free: xfree,
-    metas: reovim_ts_metas.as_ptr(),
-    meta_count: reovim_ts_metas.len(),
-    registrations: reovim_ts_registrations.as_ptr(),
-    registration_count: reovim_ts_registrations.len(),
-};
-
 // Exported C entry points of the retired `lua/treesitter.c`.
 
 /// `void nlua_treesitter_free(void)`
@@ -605,9 +550,7 @@ static reovim_ts_runtime_host: runtime::RuntimeHost = runtime::RuntimeHost {
 /// # Safety
 /// Called during Neovim shutdown.
 #[unsafe(export_name = "nlua_treesitter_free")]
-pub unsafe extern "C" fn nlua_treesitter_free() {
-    unsafe { runtime::reovim_ts_free(&raw const reovim_ts_runtime_host) }
-}
+pub unsafe extern "C" fn nlua_treesitter_free() {}
 
 /// `void nlua_treesitter_init(lua_State *const lstate)`
 ///
@@ -615,5 +558,5 @@ pub unsafe extern "C" fn nlua_treesitter_free() {
 /// `lstate` is a live Lua state with the `vim` module table atop the stack.
 #[unsafe(export_name = "nlua_treesitter_init")]
 pub unsafe extern "C-unwind" fn nlua_treesitter_init(lstate: *mut State) {
-    unsafe { runtime::reovim_ts_register(lstate, &raw const reovim_ts_runtime_host) }
+    unsafe { runtime::reovim_ts_register(lstate) }
 }

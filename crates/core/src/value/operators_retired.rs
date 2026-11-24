@@ -1,6 +1,11 @@
 //! Retired `ops.c` (`REOVIM_RUST_CORE`): all 27 non-static C entry points,
 //! `reovim_ops_host`, and the file-scope statics and static callbacks previously owned by `ops.c`.
-#![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
+#![allow(
+    non_upper_case_globals,
+    non_snake_case,
+    clippy::missing_safety_doc,
+    clippy::too_many_arguments
+)]
 
 use super::{
     BlockDef, OpsHost, RedoVisual, reovim_adjust_cursor_eol, reovim_block_prep,
@@ -1702,244 +1707,1050 @@ unsafe impl Sync for OpsHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_ops_host: OpsHost = OpsHost {
-    current_buf: &raw mut curbuf,
-    current_win: &raw mut curwin,
-    opchars: opchars.as_ptr().cast(),
-    opchars_len: opchars.len(),
-    shiftround: &raw const p_sr,
-    report: &raw const p_report,
-    state: &raw mut State,
-    revins: &raw mut p_ri,
-    win_cursor: WIN_CURSOR,
-    op_start: OP_START,
-    op_end: OP_END,
-    op_motion_type: OP_MOTION_TYPE,
-    op_line_count: OP_LINE_COUNT,
-    op_type: OP_TYPE,
-    buf_op_start: BUF_OP_START,
-    buf_op_end: BUF_OP_END,
-    buf_sw: BUF_P_SW,
-    buf_ts: BUF_P_TS,
-    buf_vts_array: BUF_P_VTS_ARRAY,
-    internal_error,
-    u_save,
-    cursor_line: get_cursor_line_ptr,
-    preprocs_left,
-    beginline_sol_fix: reovim_ops_beginline_sol_fix,
-    fold_open_cursor: foldOpenCursor,
-    shift_message: reovim_ops_shift_message,
-    lockmarks: reovim_ops_lockmarks,
-    line_len: ml_get_len,
-    changed_lines: reovim_ops_changed_lines,
-    indent: get_indent,
-    op_start_vcol: OP_START_VCOL,
-    op_end_vcol: OP_END_VCOL,
-    buf_et: BUF_P_ET,
-    buf_visual_end: BUF_VISUAL_END,
-    sw_value_indent: reovim_ops_sw_value_indent,
-    block_prep: reovim_ops_block_prep,
-    cursor_line_len: get_cursor_line_len,
-    ptr2len: reovim_ops_ptr2len,
-    white_right: reovim_ops_white_right,
-    white_left: reovim_ops_white_left,
-    verbatim_end: reovim_ops_verbatim_end,
-    tabstop_fromto,
-    xmalloc: reovim_ops_xmalloc,
-    ml_replace: reovim_ops_ml_replace,
-    changed_bytes,
-    splice_cols: reovim_ops_splice_cols,
-    line: reovim_ops_line,
-    head_off: utf_head_off,
-    op_inclusive: OP_INCLUSIVE,
-    op_is_visual: OP_IS_VISUAL,
-    buf_line_textlen: BUF_ML_LINE_TEXTLEN,
-    restart_edit: &raw mut restart_edit,
-    line_mut: reovim_ops_line_mut,
-    splice_pending: reovim_ops_splice_pending,
-    ins_char,
-    dec_cursor,
-    dec,
-    inc,
-    pos_len: reovim_ops_pos_len,
-    pos_ptr: reovim_ops_pos_ptr,
-    changed_lines_col: reovim_ops_changed_lines_col,
-    redraw_inverted: reovim_ops_redraw_inverted,
-    changed_message: reovim_ops_changed_message,
-    gchar_pos,
-    islower: mb_islower,
-    isupper: mb_isupper,
-    toupper: mb_toupper,
-    tolower: mb_tolower,
-    del_bytes: reovim_ops_del_bytes,
-    char_len: reovim_ops_char_len,
-    cursor_pos: get_cursor_pos_ptr,
-    ve_state: reovim_ops_ve_state,
-    gchar_cursor,
-    op_regname: OP_REGNAME,
-    op_end_adjusted: OP_END_ADJUSTED,
-    op_excl_tr_ws: OP_EXCL_TR_WS,
-    cap_oap: CAP_OAP,
-    cap_nchar: CAP_NCHAR,
-    cap_count0: CAP_COUNT0,
-    cap_count1: CAP_COUNT1,
-    cap_arg: CAP_ARG,
-    cap_retval: CAP_RETVAL,
-    redo_visual: &raw mut reovim_redo_VIsual,
-    finish_op: (&raw mut finish_op).cast_const(),
-    visual_select: &raw mut VIsual_select,
-    visual_reselect: &raw mut VIsual_reselect,
     resel_visual_mode: &raw mut resel_VIsual_mode,
     resel_visual_vcol: &raw mut resel_VIsual_vcol,
     resel_visual_line_count: &raw mut resel_VIsual_line_count,
-    key_typed: &raw const KeyTyped,
-    startofline: &raw const p_sol,
-    motion_force: &raw mut motion_force,
-    is_lua_key: reovim_ops_is_lua_key,
-    prep_redo,
-    prep_redo_num2,
-    redo_append_cmd: reovim_ops_redo_append_cmd,
-    validated_virtcol: reovim_ops_validated_virtcol,
-    save_visual_for_gv: reovim_ops_save_visual_for_gv,
-    unadjust_for_sel,
-    has_folding2: reovim_ops_has_folding2,
-    invalidate_virtcol: reovim_ops_invalidate_virtcol,
-    check_pos_curwin_buf: reovim_ops_check_pos_curwin_buf,
-    visual_ended: reovim_ops_visual_ended,
-    beep_cancel_redo: reovim_ops_beep_cancel_redo,
-    op_yank: reovim_ops_op_yank,
-    record_changedtick_i: reovim_ops_record_changedtick_i,
-    filter_redo: reovim_ops_filter_redo,
-    op_reindent_internal: reovim_ops_op_reindent_internal,
-    has_formatexpr: reovim_ops_has_formatexpr,
-    op_formatexpr: reovim_ops_op_formatexpr,
-    op_format: reovim_ops_op_format,
-    fold_create: reovim_ops_fold_create,
-    fold_range: reovim_ops_fold_range,
-    fold_delete: reovim_ops_fold_delete,
-    clearopbeep: reovim_ops_clearopbeep,
-    clearop: reovim_ops_clearop,
-    op_motion_force: OP_MOTION_FORCE,
-    modifiable: reovim_ops_modifiable,
-    emsg_modifiable: reovim_ops_emsg_modifiable,
-    apply_visual_select_reg: reovim_ops_apply_visual_select_reg,
-    inindent,
-    cpo_has: reovim_ops_cpo_has,
-    delete_yank: reovim_ops_delete_yank,
-    del_lines_undo: reovim_ops_del_lines_undo,
-    beginline_for_change: reovim_ops_beginline_for_change,
-    truncate_line: reovim_ops_truncate_line,
-    u_clearline: reovim_ops_u_clearline,
-    beginline,
-    display_dollar,
-    del_bytes_fix: reovim_ops_del_bytes_fix,
-    msgmore,
-    op_empty: OP_EMPTY,
-    buf_op_start_orig: BUF_OP_START_ORIG,
-    insstart: &raw const Insstart,
-    char2cells: utf_char2cells,
-    char2len: utf_char2len,
-    char2bytes: utf_char2bytes,
-    ml_append: reovim_ops_ml_append,
-    appended_lines_mark,
-    extmark_splice: reovim_ops_extmark_splice,
-    getviscol,
-    getviscol2,
-    coladvance_force,
-    update_screen: reovim_ops_update_screen,
-    coladvance_force_ve_all: reovim_ops_coladvance_force_ve_all,
-    whitecols_curline: reovim_ops_whitecols_curline,
-    edit_count: reovim_ops_edit_count,
-    visual: &raw mut VIsual,
-    msg_no_lines: reovim_ops_msg_no_lines,
-    fileformat_dos: reovim_ops_fileformat_dos,
-    getvcols_no_showbreak: reovim_ops_getvcols_no_showbreak,
-    os_breakcheck,
-    block_prep_virtual: reovim_ops_block_prep_virtual,
-    buf_no_eol: reovim_ops_buf_no_eol,
-    bomb_size: reovim_ops_bomb_size,
-    pos_info_message: reovim_ops_pos_info_message,
-    pos_info_dict: reovim_ops_pos_info_dict,
-    win_buffer: WIN_BUFFER,
-    joinspaces: &raw const p_js,
-    splice_pending_count: &raw mut curbuf_splice_pending,
-    has_format_option,
-    ptr2char: utf_ptr2char,
-    eat_space: utf_eat_space,
-    join_splice: reovim_ops_join_splice,
-    line_breakcheck,
-    mark_col_adjust,
-    ml_replace_len: reovim_ops_ml_replace_len,
-    del_lines: reovim_ops_del_lines,
-    clear_deleted_bytes2: reovim_ops_clear_deleted_bytes2,
-    cpo_joincol: reovim_ops_cpo_joincol,
-    check_cursor_col: reovim_ops_check_cursor_col,
-    buf_nf: BUF_P_NF,
-    virtual_active: reovim_ops_virtual_active,
-    beep_flush,
-    del_char: reovim_ops_del_char,
-    visual_curswant_maxcol: reovim_ops_visual_curswant_maxcol,
-    str2nr: reovim_ops_str2nr,
-    alpha_upper: reovim_ops_alpha_upper,
-    ins_str,
-    set_curswant: reovim_ops_set_curswant,
-    disable_fold_update: &raw mut disable_fold_update,
-    visual_active: &raw mut VIsual_active,
-    set_can_si: reovim_ops_set_can_si,
-    buf_empty: reovim_ops_buf_empty,
-    u_save_cursor,
-    op_delete: reovim_ops_op_delete,
-    inc_cursor,
-    coladvance_force_viscol: reovim_ops_coladvance_force_viscol,
-    whitecols: reovim_ops_whitecols,
-    fix_indent,
-    edit_insert: reovim_ops_edit_insert,
-    got_int: reovim_ops_got_int,
-    getvpos: reovim_ops_getvpos,
-    check_cursor: reovim_ops_check_cursor,
-    xfree,
+    inc,
     auto_format: reovim_ops_auto_format,
-    do_addsub,
-    addsub_message: reovim_ops_addsub_message,
-    block_scan_start: reovim_ops_block_scan_start,
-    block_scan_end: reovim_ops_block_scan_end,
-    operatorfunc: &raw const p_opfunc,
-    emsg_opfunc_empty: reovim_ops_emsg_opfunc_empty,
-    decl,
-    opfunc_call: reovim_ops_opfunc_call,
-    win_view_width: WIN_VIEW_WIDTH,
-    win_curswant: WIN_CURSWANT,
-    visual_mode: &raw mut VIsual_mode,
-    redo_visual_busy: &raw mut redo_VIsual_busy,
-    selection: &raw const p_sel,
-    mb_adjustpos: reovim_ops_mb_adjustpos,
-    vvcol: reovim_ops_vvcol,
-    coladvance: reovim_ops_coladvance,
-    buf_fp: BUF_P_FP,
-    formatprg: &raw const p_fp,
-    stuffchar: stuffcharReadbuff,
-    stuff: stuffReadbuff,
-    stuffnum: reovim_ops_stuffnum,
-    has_folding: reovim_ops_has_folding,
-    equalprg: reovim_ops_equalprg,
-    last_leader_offset: get_last_leader_offset,
-    leader_len: reovim_ops_leader_len,
-    win_lbr: WIN_P_LBR,
-    cap_cmdchar: CAP_CMDCHAR,
-    buf_lines: BUF_ML_LINE_COUNT,
-    op_size: OP_SIZE,
-    e_invarg: &raw const e_invarg,
-    virtual_op: &raw mut virtual_op,
-    invalidate_cursor_cols: reovim_ops_invalidate_cursor_cols,
-    is_command_key: reovim_ops_is_command_key,
-    opfunc_set: reovim_ops_opfunc_set,
-    opfunc_free: reovim_ops_opfunc_free,
-    opfunc_set_ref: reovim_ops_opfunc_set_ref,
-    buf_line_len: reovim_ops_buf_line_len,
-    vcol_range: reovim_ops_vcol_range,
-    cursor_vcol_width: reovim_ops_cursor_vcol_width,
-    change_indent_set: reovim_ops_change_indent_set,
-    set_indent: reovim_ops_set_indent,
 };
+
+impl OpsHost {
+    #[inline(always)]
+    pub(super) fn current_buf(&self) -> *mut *mut c_void {
+        &raw mut curbuf
+    }
+    #[inline(always)]
+    pub(super) fn current_win(&self) -> *mut *mut c_void {
+        &raw mut curwin
+    }
+    #[inline(always)]
+    pub(super) fn opchars(&self) -> *const u8 {
+        opchars.as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(super) fn opchars_len(&self) -> usize {
+        opchars.len()
+    }
+    #[inline(always)]
+    pub(super) fn shiftround(&self) -> *const i32 {
+        &raw const p_sr
+    }
+    #[inline(always)]
+    pub(super) fn report(&self) -> *const i64 {
+        &raw const p_report
+    }
+    #[inline(always)]
+    pub(super) fn state(&self) -> *mut i32 {
+        &raw mut State
+    }
+    #[inline(always)]
+    pub(super) fn revins(&self) -> *mut i32 {
+        &raw mut p_ri
+    }
+    #[inline(always)]
+    pub(super) fn win_cursor(&self) -> usize {
+        WIN_CURSOR
+    }
+    #[inline(always)]
+    pub(super) fn op_start(&self) -> usize {
+        OP_START
+    }
+    #[inline(always)]
+    pub(super) fn op_end(&self) -> usize {
+        OP_END
+    }
+    #[inline(always)]
+    pub(super) fn op_motion_type(&self) -> usize {
+        OP_MOTION_TYPE
+    }
+    #[inline(always)]
+    pub(super) fn op_line_count(&self) -> usize {
+        OP_LINE_COUNT
+    }
+    #[inline(always)]
+    pub(super) fn op_type(&self) -> usize {
+        OP_TYPE
+    }
+    #[inline(always)]
+    pub(super) fn buf_op_start(&self) -> usize {
+        BUF_OP_START
+    }
+    #[inline(always)]
+    pub(super) fn buf_op_end(&self) -> usize {
+        BUF_OP_END
+    }
+    #[inline(always)]
+    pub(super) fn buf_sw(&self) -> usize {
+        BUF_P_SW
+    }
+    #[inline(always)]
+    pub(super) fn buf_ts(&self) -> usize {
+        BUF_P_TS
+    }
+    #[inline(always)]
+    pub(super) fn buf_vts_array(&self) -> usize {
+        BUF_P_VTS_ARRAY
+    }
+    #[inline(always)]
+    pub(super) unsafe fn internal_error(&self, a0: *const u8) {
+        unsafe { internal_error(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn u_save(&self, a0: i32, a1: i32) -> i32 {
+        unsafe { u_save(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn cursor_line(&self) -> *mut u8 {
+        unsafe { get_cursor_line_ptr() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn preprocs_left(&self) -> bool {
+        unsafe { preprocs_left() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn beginline_sol_fix(&self) {
+        unsafe { reovim_ops_beginline_sol_fix() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn fold_open_cursor(&self) {
+        unsafe { foldOpenCursor() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn shift_message(&self, a0: i32, a1: bool, a2: i32) {
+        unsafe { reovim_ops_shift_message(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn lockmarks(&self) -> bool {
+        unsafe { reovim_ops_lockmarks() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn line_len(&self, a0: i32) -> i32 {
+        unsafe { ml_get_len(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn changed_lines(&self, a0: i32, a1: i32) {
+        unsafe { reovim_ops_changed_lines(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn indent(&self) -> i32 {
+        unsafe { get_indent() }
+    }
+    #[inline(always)]
+    pub(super) fn op_start_vcol(&self) -> usize {
+        OP_START_VCOL
+    }
+    #[inline(always)]
+    pub(super) fn op_end_vcol(&self) -> usize {
+        OP_END_VCOL
+    }
+    #[inline(always)]
+    pub(super) fn buf_et(&self) -> usize {
+        BUF_P_ET
+    }
+    #[inline(always)]
+    pub(super) fn buf_visual_end(&self) -> usize {
+        BUF_VISUAL_END
+    }
+    #[inline(always)]
+    pub(super) unsafe fn sw_value_indent(&self, a0: bool) -> i32 {
+        unsafe { reovim_ops_sw_value_indent(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn block_prep(&self, a0: *mut c_void, a1: *mut BlockDef, a2: i32, a3: bool) {
+        unsafe { reovim_ops_block_prep(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn cursor_line_len(&self) -> i32 {
+        unsafe { get_cursor_line_len() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ptr2len(&self, a0: *const u8) -> i32 {
+        unsafe { reovim_ops_ptr2len(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn white_right(&self, a0: *mut u8, a1: *mut i32, a2: *mut i32) -> *mut u8 {
+        unsafe { reovim_ops_white_right(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn white_left(&self, a0: *mut u8, a1: *mut u8, a2: *mut i32) -> *mut u8 {
+        unsafe { reovim_ops_white_left(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn verbatim_end(&self, a0: *mut u8, a1: *mut i32, a2: i32) -> *mut u8 {
+        unsafe { reovim_ops_verbatim_end(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn tabstop_fromto(
+        &self,
+        a0: i32,
+        a1: i32,
+        a2: i32,
+        a3: *const i32,
+        a4: *mut i32,
+        a5: *mut i32,
+    ) {
+        unsafe { tabstop_fromto(a0, a1, a2, a3, a4, a5) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn xmalloc(&self, a0: usize) -> *mut u8 {
+        unsafe { reovim_ops_xmalloc(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ml_replace(&self, a0: i32, a1: *mut u8) {
+        unsafe { reovim_ops_ml_replace(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn changed_bytes(&self, a0: i32, a1: i32) {
+        unsafe { changed_bytes(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn splice_cols(&self, a0: i32, a1: i32, a2: i32, a3: i32) {
+        unsafe { reovim_ops_splice_cols(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn line(&self, a0: i32) -> *mut u8 {
+        unsafe { reovim_ops_line(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn head_off(&self, a0: *const u8, a1: *const u8) -> i32 {
+        unsafe { utf_head_off(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) fn op_inclusive(&self) -> usize {
+        OP_INCLUSIVE
+    }
+    #[inline(always)]
+    pub(super) fn op_is_visual(&self) -> usize {
+        OP_IS_VISUAL
+    }
+    #[inline(always)]
+    pub(super) fn buf_line_textlen(&self) -> usize {
+        BUF_ML_LINE_TEXTLEN
+    }
+    #[inline(always)]
+    pub(super) fn restart_edit(&self) -> *mut i32 {
+        &raw mut restart_edit
+    }
+    #[inline(always)]
+    pub(super) unsafe fn line_mut(&self, a0: i32) -> *mut u8 {
+        unsafe { reovim_ops_line_mut(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn splice_pending(&self) -> bool {
+        unsafe { reovim_ops_splice_pending() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ins_char(&self, a0: i32) {
+        unsafe { ins_char(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn dec_cursor(&self) -> i32 {
+        unsafe { dec_cursor() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn dec(&self, a0: *mut Position) -> i32 {
+        unsafe { dec(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn inc(&self, a0: *mut Position) -> i32 {
+        unsafe { inc(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn pos_len(&self, a0: *mut Position) -> i32 {
+        unsafe { reovim_ops_pos_len(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn pos_ptr(&self, a0: *mut Position) -> *mut u8 {
+        unsafe { reovim_ops_pos_ptr(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn changed_lines_col(&self, a0: i32, a1: i32, a2: i32) {
+        unsafe { reovim_ops_changed_lines_col(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn redraw_inverted(&self) {
+        unsafe { reovim_ops_redraw_inverted() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn changed_message(&self, a0: i32) {
+        unsafe { reovim_ops_changed_message(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn gchar_pos(&self, a0: *mut Position) -> i32 {
+        unsafe { gchar_pos(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn islower(&self, a0: i32) -> bool {
+        unsafe { mb_islower(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn isupper(&self, a0: i32) -> bool {
+        unsafe { mb_isupper(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn toupper(&self, a0: i32) -> i32 {
+        unsafe { mb_toupper(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn tolower(&self, a0: i32) -> i32 {
+        unsafe { mb_tolower(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn del_bytes(&self, a0: i32) {
+        unsafe { reovim_ops_del_bytes(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn char_len(&self, a0: *const u8) -> i32 {
+        unsafe { reovim_ops_char_len(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn cursor_pos(&self) -> *mut u8 {
+        unsafe { get_cursor_pos_ptr() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ve_state(&self) -> u32 {
+        unsafe { reovim_ops_ve_state() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn gchar_cursor(&self) -> i32 {
+        unsafe { gchar_cursor() }
+    }
+    #[inline(always)]
+    pub(super) fn op_regname(&self) -> usize {
+        OP_REGNAME
+    }
+    #[inline(always)]
+    pub(super) fn op_end_adjusted(&self) -> usize {
+        OP_END_ADJUSTED
+    }
+    #[inline(always)]
+    pub(super) fn op_excl_tr_ws(&self) -> usize {
+        OP_EXCL_TR_WS
+    }
+    #[inline(always)]
+    pub(super) fn cap_oap(&self) -> usize {
+        CAP_OAP
+    }
+    #[inline(always)]
+    pub(super) fn cap_nchar(&self) -> usize {
+        CAP_NCHAR
+    }
+    #[inline(always)]
+    pub(super) fn cap_count0(&self) -> usize {
+        CAP_COUNT0
+    }
+    #[inline(always)]
+    pub(super) fn cap_count1(&self) -> usize {
+        CAP_COUNT1
+    }
+    #[inline(always)]
+    pub(super) fn cap_arg(&self) -> usize {
+        CAP_ARG
+    }
+    #[inline(always)]
+    pub(super) fn cap_retval(&self) -> usize {
+        CAP_RETVAL
+    }
+    #[inline(always)]
+    pub(super) fn redo_visual(&self) -> *mut RedoVisual {
+        &raw mut reovim_redo_VIsual
+    }
+    #[inline(always)]
+    pub(super) fn finish_op(&self) -> *const bool {
+        (&raw mut finish_op).cast_const()
+    }
+    #[inline(always)]
+    pub(super) fn visual_select(&self) -> *mut bool {
+        &raw mut VIsual_select
+    }
+    #[inline(always)]
+    pub(super) fn visual_reselect(&self) -> *mut i32 {
+        &raw mut VIsual_reselect
+    }
+    #[inline(always)]
+    pub(super) fn resel_visual_mode(&self) -> *mut i32 {
+        &raw mut resel_VIsual_mode
+    }
+    #[inline(always)]
+    pub(super) fn resel_visual_vcol(&self) -> *mut i32 {
+        &raw mut resel_VIsual_vcol
+    }
+    #[inline(always)]
+    pub(super) fn resel_visual_line_count(&self) -> *mut i32 {
+        &raw mut resel_VIsual_line_count
+    }
+    #[inline(always)]
+    pub(super) fn key_typed(&self) -> *const bool {
+        &raw const KeyTyped
+    }
+    #[inline(always)]
+    pub(super) fn startofline(&self) -> *const i32 {
+        &raw const p_sol
+    }
+    #[inline(always)]
+    pub(super) fn motion_force(&self) -> *mut i32 {
+        &raw mut motion_force
+    }
+    #[inline(always)]
+    pub(super) unsafe fn is_lua_key(&self, a0: i32) -> bool {
+        unsafe { reovim_ops_is_lua_key(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn prep_redo(
+        &self,
+        a0: i32,
+        a1: i32,
+        a2: i32,
+        a3: i32,
+        a4: i32,
+        a5: i32,
+        a6: i32,
+    ) {
+        unsafe { prep_redo(a0, a1, a2, a3, a4, a5, a6) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn prep_redo_num2(
+        &self,
+        a0: i32,
+        a1: i32,
+        a2: i32,
+        a3: i32,
+        a4: i32,
+        a5: i32,
+        a6: i32,
+        a7: i32,
+    ) {
+        unsafe { prep_redo_num2(a0, a1, a2, a3, a4, a5, a6, a7) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn redo_append_cmd(&self, a0: *mut c_void) {
+        unsafe { reovim_ops_redo_append_cmd(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn validated_virtcol(&self) -> i32 {
+        unsafe { reovim_ops_validated_virtcol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn save_visual_for_gv(&self) {
+        unsafe { reovim_ops_save_visual_for_gv() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn unadjust_for_sel(&self) -> bool {
+        unsafe { unadjust_for_sel() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn has_folding2(&self, a0: i32, a1: *mut i32, a2: *mut i32) -> bool {
+        unsafe { reovim_ops_has_folding2(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn invalidate_virtcol(&self) {
+        unsafe { reovim_ops_invalidate_virtcol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn check_pos_curwin_buf(&self, a0: *mut Position) {
+        unsafe { reovim_ops_check_pos_curwin_buf(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn visual_ended(&self) {
+        unsafe { reovim_ops_visual_ended() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn beep_cancel_redo(&self) {
+        unsafe { reovim_ops_beep_cancel_redo() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn op_yank(&self, a0: *mut c_void, a1: bool) {
+        unsafe { reovim_ops_op_yank(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn record_changedtick_i(&self) {
+        unsafe { reovim_ops_record_changedtick_i() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn filter_redo(&self) {
+        unsafe { reovim_ops_filter_redo() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn op_reindent_internal(&self, a0: *mut c_void) {
+        unsafe { reovim_ops_op_reindent_internal(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn has_formatexpr(&self) -> bool {
+        unsafe { reovim_ops_has_formatexpr() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn op_formatexpr(&self, a0: *mut c_void) {
+        unsafe { reovim_ops_op_formatexpr(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn op_format(&self, a0: *mut c_void, a1: bool) {
+        unsafe { reovim_ops_op_format(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn fold_create(&self, a0: *mut Position, a1: *mut Position) {
+        unsafe { reovim_ops_fold_create(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn fold_range(
+        &self,
+        a0: *mut Position,
+        a1: *mut Position,
+        a2: bool,
+        a3: bool,
+        a4: bool,
+    ) {
+        unsafe { reovim_ops_fold_range(a0, a1, a2, a3, a4) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn fold_delete(&self, a0: i32, a1: i32, a2: bool, a3: bool) {
+        unsafe { reovim_ops_fold_delete(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn clearopbeep(&self, a0: *mut c_void) {
+        unsafe { reovim_ops_clearopbeep(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn clearop(&self, a0: *mut c_void) {
+        unsafe { reovim_ops_clearop(a0) }
+    }
+    #[inline(always)]
+    pub(super) fn op_motion_force(&self) -> usize {
+        OP_MOTION_FORCE
+    }
+    #[inline(always)]
+    pub(super) unsafe fn modifiable(&self) -> bool {
+        unsafe { reovim_ops_modifiable() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn emsg_modifiable(&self) {
+        unsafe { reovim_ops_emsg_modifiable() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn apply_visual_select_reg(&self, a0: *mut c_void) {
+        unsafe { reovim_ops_apply_visual_select_reg(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn inindent(&self, a0: i32) -> bool {
+        unsafe { inindent(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn cpo_has(&self, a0: i32) -> bool {
+        unsafe { reovim_ops_cpo_has(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn delete_yank(&self, a0: *mut c_void) -> bool {
+        unsafe { reovim_ops_delete_yank(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn del_lines_undo(&self, a0: i32) {
+        unsafe { reovim_ops_del_lines_undo(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn beginline_for_change(&self) {
+        unsafe { reovim_ops_beginline_for_change() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn truncate_line(&self, a0: bool) {
+        unsafe { reovim_ops_truncate_line(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn u_clearline(&self) {
+        unsafe { reovim_ops_u_clearline() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn beginline(&self, a0: i32) {
+        unsafe { beginline(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn display_dollar(&self, a0: i32) {
+        unsafe { display_dollar(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn del_bytes_fix(&self, a0: i32, a1: bool, a2: bool) {
+        unsafe { reovim_ops_del_bytes_fix(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn msgmore(&self, a0: i32) {
+        unsafe { msgmore(a0) }
+    }
+    #[inline(always)]
+    pub(super) fn op_empty(&self) -> usize {
+        OP_EMPTY
+    }
+    #[inline(always)]
+    pub(super) fn buf_op_start_orig(&self) -> usize {
+        BUF_OP_START_ORIG
+    }
+    #[inline(always)]
+    pub(super) fn insstart(&self) -> *const Position {
+        &raw const Insstart
+    }
+    #[inline(always)]
+    pub(super) unsafe fn char2cells(&self, a0: i32) -> i32 {
+        unsafe { utf_char2cells(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn char2len(&self, a0: i32) -> i32 {
+        unsafe { utf_char2len(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn char2bytes(&self, a0: i32, a1: *mut u8) -> i32 {
+        unsafe { utf_char2bytes(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ml_append(&self, a0: i32, a1: *mut u8, a2: i32) {
+        unsafe { reovim_ops_ml_append(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn appended_lines_mark(&self, a0: i32, a1: i32) {
+        unsafe { appended_lines_mark(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn extmark_splice(
+        &self,
+        a0: i32,
+        a1: i32,
+        a2: i32,
+        a3: i32,
+        a4: i64,
+        a5: i32,
+        a6: i32,
+        a7: i64,
+    ) {
+        unsafe { reovim_ops_extmark_splice(a0, a1, a2, a3, a4, a5, a6, a7) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn getviscol(&self) -> i32 {
+        unsafe { getviscol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn getviscol2(&self, a0: i32, a1: i32) -> i32 {
+        unsafe { getviscol2(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn coladvance_force(&self, a0: i32) -> i32 {
+        unsafe { coladvance_force(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn update_screen(&self) {
+        unsafe { reovim_ops_update_screen() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn coladvance_force_ve_all(&self, a0: i32) {
+        unsafe { reovim_ops_coladvance_force_ve_all(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn whitecols_curline(&self) -> i32 {
+        unsafe { reovim_ops_whitecols_curline() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn edit_count(&self, a0: i32) {
+        unsafe { reovim_ops_edit_count(a0) }
+    }
+    #[inline(always)]
+    pub(super) fn visual(&self) -> *mut Position {
+        &raw mut VIsual
+    }
+    #[inline(always)]
+    pub(super) unsafe fn msg_no_lines(&self) {
+        unsafe { reovim_ops_msg_no_lines() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn fileformat_dos(&self) -> bool {
+        unsafe { reovim_ops_fileformat_dos() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn getvcols_no_showbreak(
+        &self,
+        a0: *mut Position,
+        a1: *mut Position,
+        a2: *mut i32,
+        a3: *mut i32,
+    ) {
+        unsafe { reovim_ops_getvcols_no_showbreak(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn os_breakcheck(&self) {
+        unsafe { os_breakcheck() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn block_prep_virtual(&self, a0: *mut c_void, a1: *mut BlockDef, a2: i32) {
+        unsafe { reovim_ops_block_prep_virtual(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn buf_no_eol(&self) -> bool {
+        unsafe { reovim_ops_buf_no_eol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn bomb_size(&self) -> i32 {
+        unsafe { reovim_ops_bomb_size() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn pos_info_message(
+        &self,
+        a0: bool,
+        a1: i32,
+        a2: *mut Position,
+        a3: *mut Position,
+        a4: *mut c_void,
+        a5: i32,
+        a6: *const i64,
+    ) {
+        unsafe { reovim_ops_pos_info_message(a0, a1, a2, a3, a4, a5, a6) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn pos_info_dict(&self, a0: *mut c_void, a1: bool, a2: *const i64) {
+        unsafe { reovim_ops_pos_info_dict(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) fn win_buffer(&self) -> usize {
+        WIN_BUFFER
+    }
+    #[inline(always)]
+    pub(super) fn joinspaces(&self) -> *const i32 {
+        &raw const p_js
+    }
+    #[inline(always)]
+    pub(super) fn splice_pending_count(&self) -> *mut i32 {
+        &raw mut curbuf_splice_pending
+    }
+    #[inline(always)]
+    pub(super) unsafe fn has_format_option(&self, a0: i32) -> bool {
+        unsafe { has_format_option(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ptr2char(&self, a0: *const u8) -> i32 {
+        unsafe { utf_ptr2char(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn eat_space(&self, a0: i32) -> bool {
+        unsafe { utf_eat_space(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn join_splice(&self, a0: i32, a1: i32, a2: i32, a3: i32) {
+        unsafe { reovim_ops_join_splice(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn line_breakcheck(&self) {
+        unsafe { line_breakcheck() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn mark_col_adjust(&self, a0: i32, a1: i32, a2: i32, a3: i32, a4: i32) {
+        unsafe { mark_col_adjust(a0, a1, a2, a3, a4) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ml_replace_len(&self, a0: i32, a1: *mut u8, a2: usize) {
+        unsafe { reovim_ops_ml_replace_len(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn del_lines(&self, a0: i32) {
+        unsafe { reovim_ops_del_lines(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn clear_deleted_bytes2(&self) {
+        unsafe { reovim_ops_clear_deleted_bytes2() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn cpo_joincol(&self) -> bool {
+        unsafe { reovim_ops_cpo_joincol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn check_cursor_col(&self) {
+        unsafe { reovim_ops_check_cursor_col() }
+    }
+    #[inline(always)]
+    pub(super) fn buf_nf(&self) -> usize {
+        BUF_P_NF
+    }
+    #[inline(always)]
+    pub(super) unsafe fn virtual_active(&self) -> bool {
+        unsafe { reovim_ops_virtual_active() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn beep_flush(&self) {
+        unsafe { beep_flush() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn del_char(&self) {
+        unsafe { reovim_ops_del_char() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn visual_curswant_maxcol(&self) -> bool {
+        unsafe { reovim_ops_visual_curswant_maxcol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn str2nr(
+        &self,
+        a0: *const u8,
+        a1: *mut i32,
+        a2: *mut i32,
+        a3: bool,
+        a4: bool,
+        a5: bool,
+        a6: *mut u64,
+        a7: i32,
+        a8: *mut bool,
+    ) {
+        unsafe { reovim_ops_str2nr(a0, a1, a2, a3, a4, a5, a6, a7, a8) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn alpha_upper(&self, a0: i32) -> i32 {
+        unsafe { reovim_ops_alpha_upper(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn ins_str(&self, a0: *mut u8, a1: usize) {
+        unsafe { ins_str(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn set_curswant(&self) {
+        unsafe { reovim_ops_set_curswant() }
+    }
+    #[inline(always)]
+    pub(super) fn disable_fold_update(&self) -> *mut i32 {
+        &raw mut disable_fold_update
+    }
+    #[inline(always)]
+    pub(super) fn visual_active(&self) -> *mut bool {
+        &raw mut VIsual_active
+    }
+    #[inline(always)]
+    pub(super) unsafe fn set_can_si(&self) {
+        unsafe { reovim_ops_set_can_si() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn buf_empty(&self) -> bool {
+        unsafe { reovim_ops_buf_empty() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn u_save_cursor(&self) -> i32 {
+        unsafe { u_save_cursor() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn op_delete(&self, a0: *mut c_void) -> i32 {
+        unsafe { reovim_ops_op_delete(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn inc_cursor(&self) -> i32 {
+        unsafe { inc_cursor() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn coladvance_force_viscol(&self) {
+        unsafe { reovim_ops_coladvance_force_viscol() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn whitecols(&self, a0: *const u8) -> i32 {
+        unsafe { reovim_ops_whitecols(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn fix_indent(&self) {
+        unsafe { fix_indent() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn edit_insert(&self) -> i32 {
+        unsafe { reovim_ops_edit_insert() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn got_int(&self) -> bool {
+        unsafe { reovim_ops_got_int() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn getvpos(&self, a0: *mut Position, a1: i32) {
+        unsafe { reovim_ops_getvpos(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn check_cursor(&self) {
+        unsafe { reovim_ops_check_cursor() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn xfree(&self, a0: *mut c_void) {
+        unsafe { xfree(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn auto_format(&self) {
+        unsafe { reovim_ops_auto_format() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn do_addsub(&self, a0: i32, a1: *mut Position, a2: i32, a3: i32) -> bool {
+        unsafe { do_addsub(a0, a1, a2, a3) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn addsub_message(&self, a0: i64) {
+        unsafe { reovim_ops_addsub_message(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn block_scan_start(
+        &self,
+        a0: i32,
+        a1: *mut u8,
+        a2: i32,
+        a3: *mut BlockDef,
+        a4: *mut i32,
+        a5: *mut *mut u8,
+    ) -> *mut u8 {
+        unsafe { reovim_ops_block_scan_start(a0, a1, a2, a3, a4, a5) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn block_scan_end(
+        &self,
+        a0: i32,
+        a1: *mut u8,
+        a2: *mut u8,
+        a3: i32,
+        a4: *mut i32,
+        a5: *mut i32,
+        a6: *mut *mut u8,
+    ) -> *mut u8 {
+        unsafe { reovim_ops_block_scan_end(a0, a1, a2, a3, a4, a5, a6) }
+    }
+    #[inline(always)]
+    pub(super) fn operatorfunc(&self) -> *const *const u8 {
+        &raw const p_opfunc
+    }
+    #[inline(always)]
+    pub(super) unsafe fn emsg_opfunc_empty(&self) {
+        unsafe { reovim_ops_emsg_opfunc_empty() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn decl(&self, a0: *mut Position) -> i32 {
+        unsafe { decl(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn opfunc_call(&self, a0: i32) {
+        unsafe { reovim_ops_opfunc_call(a0) }
+    }
+    #[inline(always)]
+    pub(super) fn win_view_width(&self) -> usize {
+        WIN_VIEW_WIDTH
+    }
+    #[inline(always)]
+    pub(super) fn win_curswant(&self) -> usize {
+        WIN_CURSWANT
+    }
+    #[inline(always)]
+    pub(super) fn visual_mode(&self) -> *mut i32 {
+        &raw mut VIsual_mode
+    }
+    #[inline(always)]
+    pub(super) fn redo_visual_busy(&self) -> *mut bool {
+        &raw mut redo_VIsual_busy
+    }
+    #[inline(always)]
+    pub(super) fn selection(&self) -> *const *const u8 {
+        &raw const p_sel
+    }
+    #[inline(always)]
+    pub(super) unsafe fn mb_adjustpos(&self, a0: *mut Position) {
+        unsafe { reovim_ops_mb_adjustpos(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn vvcol(&self, a0: *mut Position, a1: *mut i32, a2: *mut i32) {
+        unsafe { reovim_ops_vvcol(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn coladvance(&self, a0: i32) {
+        unsafe { reovim_ops_coladvance(a0) }
+    }
+    #[inline(always)]
+    pub(super) fn buf_fp(&self) -> usize {
+        BUF_P_FP
+    }
+    #[inline(always)]
+    pub(super) fn formatprg(&self) -> *const *const u8 {
+        &raw const p_fp
+    }
+    #[inline(always)]
+    pub(super) unsafe fn stuffchar(&self, a0: i32) {
+        unsafe { stuffcharReadbuff(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn stuff(&self, a0: *const u8) {
+        unsafe { stuffReadbuff(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn stuffnum(&self, a0: i32) {
+        unsafe { reovim_ops_stuffnum(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn has_folding(&self, a0: i32, a1: *mut i32) -> bool {
+        unsafe { reovim_ops_has_folding(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn equalprg(&self) -> *const u8 {
+        unsafe { reovim_ops_equalprg() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn last_leader_offset(&self, a0: *mut u8, a1: *mut *mut u8) -> i32 {
+        unsafe { get_last_leader_offset(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn leader_len(&self, a0: *mut u8, a1: *mut *mut u8, a2: bool) -> i32 {
+        unsafe { reovim_ops_leader_len(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) fn win_lbr(&self) -> usize {
+        WIN_P_LBR
+    }
+    #[inline(always)]
+    pub(super) fn cap_cmdchar(&self) -> usize {
+        CAP_CMDCHAR
+    }
+    #[inline(always)]
+    pub(super) fn buf_lines(&self) -> usize {
+        BUF_ML_LINE_COUNT
+    }
+    #[inline(always)]
+    pub(super) fn op_size(&self) -> usize {
+        OP_SIZE
+    }
+    #[inline(always)]
+    pub(super) fn e_invarg(&self) -> *const u8 {
+        &raw const e_invarg
+    }
+    #[inline(always)]
+    pub(super) fn virtual_op(&self) -> *mut i32 {
+        &raw mut virtual_op
+    }
+    #[inline(always)]
+    pub(super) unsafe fn invalidate_cursor_cols(&self) {
+        unsafe { reovim_ops_invalidate_cursor_cols() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn is_command_key(&self, a0: i32) -> bool {
+        unsafe { reovim_ops_is_command_key(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn opfunc_set(&self) -> bool {
+        unsafe { reovim_ops_opfunc_set() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn opfunc_free(&self) {
+        unsafe { reovim_ops_opfunc_free() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn opfunc_set_ref(&self, a0: i32) -> bool {
+        unsafe { reovim_ops_opfunc_set_ref(a0) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn buf_line_len(&self, a0: *mut c_void, a1: i32) -> i32 {
+        unsafe { reovim_ops_buf_line_len(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn vcol_range(&self, a0: *mut Position, a1: *mut i32, a2: *mut i32) {
+        unsafe { reovim_ops_vcol_range(a0, a1, a2) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn cursor_vcol_width(&self) -> i32 {
+        unsafe { reovim_ops_cursor_vcol_width() }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn change_indent_set(&self, a0: i32, a1: i32) {
+        unsafe { reovim_ops_change_indent_set(a0, a1) }
+    }
+    #[inline(always)]
+    pub(super) unsafe fn set_indent(&self, a0: i32, a1: bool) {
+        unsafe { reovim_ops_set_indent(a0, a1) }
+    }
+}
 
 // All 27 non-static C entry points of `ops.c`.
 

@@ -9,12 +9,10 @@ use super::{
         Variable as EntryVariable,
     },
     merge::FileMarks,
-    pack,
-    parse::ParserHost,
-    reovim_mark_host,
+    pack, reovim_mark_host,
     restore::Layout as RestoreLayout,
     snapshots::Layout as SnapshotsLayout,
-    write_file::{self, Info, WriterHost},
+    write_file::{self, Info},
 };
 use crate::{
     decoration::{ApiDict, ApiString},
@@ -41,16 +39,16 @@ const UV_ENOENT: i32 = -2;
 const UV_ENOENT: i32 = -4058;
 
 #[cfg(unix)]
-const UV_EEXIST: i32 = -17;
+pub(super) const UV_EEXIST: i32 = -17;
 #[cfg(windows)]
-const UV_EEXIST: i32 = -4075;
+pub(super) const UV_EEXIST: i32 = -4075;
 
 #[cfg(target_os = "macos")]
-const UV_ELOOP: i32 = -62;
+pub(super) const UV_ELOOP: i32 = -62;
 #[cfg(all(unix, not(target_os = "macos")))]
-const UV_ELOOP: i32 = -40;
+pub(super) const UV_ELOOP: i32 = -40;
 #[cfg(windows)]
-const UV_ELOOP: i32 = -4067;
+pub(super) const UV_ELOOP: i32 = -4067;
 
 const VV_OLDFILES: i32 = 58;
 const S_IFMT: u64 = 0o170000;
@@ -60,14 +58,10 @@ unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
 unsafe impl Send for SnapshotsLayout {}
 unsafe impl Sync for SnapshotsLayout {}
-unsafe impl Send for WriterHost {}
-unsafe impl Sync for WriterHost {}
 unsafe impl Send for WriteLayout {}
 unsafe impl Sync for WriteLayout {}
 unsafe impl Send for RestoreLayout {}
 unsafe impl Sync for RestoreLayout {}
-unsafe impl Send for ParserHost {}
-unsafe impl Sync for ParserHost {}
 unsafe impl Sync for Entry {}
 
 unsafe extern "C" fn io_message(index: i32) -> *const c_char {
@@ -92,7 +86,7 @@ unsafe extern "C" fn io_message(index: i32) -> *const c_char {
     MESSAGES[index as usize].as_ptr()
 }
 
-unsafe extern "C" fn write_message(id: i32) -> *const c_char {
+pub(super) unsafe extern "C" fn write_message(id: i32) -> *const c_char {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E886: System error while opening ShaDa file %s for reading to merge before writing it: %s",
         c"E138: All %s.tmp.X files exist, cannot write ShaDa file!",
@@ -110,7 +104,7 @@ unsafe extern "C" fn write_message(id: i32) -> *const c_char {
     MESSAGES[id as usize].as_ptr()
 }
 
-unsafe extern "C" fn parser_message(id: i32) -> *const c_char {
+pub(super) unsafe extern "C" fn parser_message(id: i32) -> *const c_char {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E576: Failed to parse ShaDa file: extra bytes in msgpack string at position %llu",
         c"E576: Failed to parse ShaDa file: incomplete msgpack string at position %llu",
@@ -166,7 +160,7 @@ unsafe extern "C" fn op_reg_index(regname: i32) -> i32 {
     }
 }
 
-unsafe extern "C" fn file_info(path: *const u8, out: *mut Info) -> bool {
+pub(super) unsafe extern "C" fn file_info(path: *const u8, out: *mut Info) -> bool {
     unsafe {
         let mut stat = MaybeUninit::<Stat>::zeroed();
         if !reovim_os_fileinfo(path, stat.as_mut_ptr()) {
@@ -184,7 +178,7 @@ unsafe extern "C" fn file_info(path: *const u8, out: *mut Info) -> bool {
     }
 }
 
-const DEFAULT_VALUES: [Entry; 12] = [
+pub(super) const DEFAULT_VALUES: [Entry; 12] = [
     Entry {
         kind: 0,
         owned: false,
@@ -355,15 +349,17 @@ const DEFAULT_VALUES: [Entry; 12] = [
 
 static IO: OnceLock<Host> = OnceLock::new();
 static SNAPSHOTS: OnceLock<SnapshotsLayout> = OnceLock::new();
-static WRITER: WriterHost = WriterHost {
-    exists: UV_EEXIST,
-    loop_error: UV_ELOOP,
-    inspect: file_info,
-    diagnostic: write_message,
-};
 static WRITE_LAYOUT: OnceLock<WriteLayout> = OnceLock::new();
 static RESTORE: OnceLock<RestoreLayout> = OnceLock::new();
-static PARSER: OnceLock<ParserHost> = OnceLock::new();
+
+pub(super) fn parser_hash(kind: usize) -> crate::event::unpacker::Hash {
+    match kind {
+        0 => KeyDict__shada_search_pat_get_field,
+        1 => KeyDict__shada_mark_get_field,
+        2 => KeyDict__shada_register_get_field,
+        _ => KeyDict__shada_buflist_item_get_field,
+    }
+}
 
 pub(super) fn io() -> &'static Host {
     IO.get_or_init(|| unsafe {
@@ -391,10 +387,6 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
             reg_index: op_reg_index,
         }
     })
-}
-
-pub(super) fn writer() -> &'static WriterHost {
-    &WRITER
 }
 
 pub(super) fn write_layout() -> &'static WriteLayout {
@@ -426,19 +418,6 @@ pub(super) fn restore() -> &'static RestoreLayout {
             change_index: reovim_mark_host.win_change_idx,
             oldfiles: VV_OLDFILES,
         }
-    })
-}
-
-pub(super) fn parser() -> &'static ParserHost {
-    PARSER.get_or_init(|| ParserHost {
-        defaults: DEFAULT_VALUES.as_ptr(),
-        hashes: [
-            KeyDict__shada_search_pat_get_field,
-            KeyDict__shada_mark_get_field,
-            KeyDict__shada_register_get_field,
-            KeyDict__shada_buflist_item_get_field,
-        ],
-        message: parser_message,
     })
 }
 

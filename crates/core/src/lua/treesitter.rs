@@ -1099,16 +1099,6 @@ binding!(reovim_ts_query_inspect, (s), {
     1
 });
 
-#[repr(C)]
-pub struct InputHost {
-    pub(super) line_count: usize,
-    pub(super) binary: usize,
-    pub(super) fixed_eol: usize,
-    pub(super) eol: usize,
-    pub(super) no_eol_line: usize,
-    pub(super) line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    pub(super) line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-}
 /// # Safety
 /// Buffer and 256-byte output belong to Native; offsets are verified against buf_T.
 pub unsafe extern "C" fn reovim_ts_input(
@@ -1116,18 +1106,16 @@ pub unsafe extern "C" fn reovim_ts_input(
     position: Point,
     bytes_read: *mut u32,
     output: *mut u8,
-    host: *const InputHost,
 ) -> *const u8 {
     unsafe {
-        let h = &*host;
-        let count = *buffer.byte_add(h.line_count).cast::<i32>();
+        let count = *buffer.byte_add(retired::BUF_ML_LINE_COUNT).cast::<i32>();
         if position.row as i32 >= count {
             *bytes_read = 0;
             return c"".as_ptr().cast();
         }
         let number = (position.row as i32).wrapping_add(1);
-        let text = (h.line)(buffer, number);
-        let length = (h.line_length)(buffer, number) as usize;
+        let text = retired::ml_get_buf(buffer, number);
+        let length = retired::ml_get_buf_len(buffer, number) as usize;
         if position.column as usize > length {
             *bytes_read = 0;
             return c"".as_ptr().cast();
@@ -1141,10 +1129,10 @@ pub unsafe extern "C" fn reovim_ts_input(
         }
         *bytes_read = copy as u32;
         if copy < 256 {
-            let binary = *buffer.byte_add(h.binary).cast::<i32>();
-            let fixed = *buffer.byte_add(h.fixed_eol).cast::<i32>();
-            let eol = *buffer.byte_add(h.eol).cast::<i32>();
-            let no_eol = *buffer.byte_add(h.no_eol_line).cast::<i32>();
+            let binary = *buffer.byte_add(retired::BUF_P_BIN).cast::<i32>();
+            let fixed = *buffer.byte_add(retired::BUF_P_FIXEOL).cast::<i32>();
+            let eol = *buffer.byte_add(retired::BUF_P_EOL).cast::<i32>();
+            let no_eol = *buffer.byte_add(retired::BUF_NO_EOL_LNUM).cast::<i32>();
             if number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0) {
                 *output.add(copy) = b'\n';
                 *bytes_read += 1;
@@ -1180,27 +1168,13 @@ struct ParseOptions {
     payload: *mut c_void,
     progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
-#[repr(C)]
-pub struct ParserHost {
-    #[allow(dead_code)]
-    pub(super) buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub(super) read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
-    #[allow(dead_code)]
-    pub(super) progress: unsafe extern "C" fn(*mut ParseState) -> bool,
-    #[allow(dead_code)]
-    pub(super) clock: unsafe extern "C" fn() -> u64,
-}
 unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
     unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }
 /// # Safety
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.
-pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(
-    state: *mut State,
-    host: *const ParserHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32 {
     unsafe {
-        let h = &*host;
         let p = reovim_ts_parser_check(state, 1);
         let old_tree = if lua_type(state, 2) == NIL {
             ptr::null()
@@ -1230,7 +1204,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(
                 }
                 let input = Input {
                     payload: buffer,
-                    read: h.read,
+                    read: retired::input_cb,
                     encoding: 0,
                     decode: None,
                 };
@@ -1441,19 +1415,6 @@ mod runtime;
 #[path = "treesitter_retired.rs"]
 pub mod retired;
 
-crate::foundations::layout!(
-    reovim_final_layout_2,
-    InputHost {
-        line_count,
-        binary,
-        fixed_eol,
-        eol,
-        no_eol_line,
-        line,
-        line_length
-    }
-);
-
 crate::foundations::layout!(reovim_final_layout_28, Node { context, id, tree });
 
 crate::foundations::layout!(reovim_final_layout_29, Point { row, column });
@@ -1516,16 +1477,6 @@ crate::foundations::layout!(
 );
 
 crate::foundations::layout!(reovim_final_layout_38, ParseOptions { payload, progress });
-
-crate::foundations::layout!(
-    reovim_final_layout_39,
-    ParserHost {
-        buffer,
-        read,
-        progress,
-        clock
-    }
-);
 
 crate::foundations::layout!(
     reovim_final_layout_40,

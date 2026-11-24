@@ -248,7 +248,7 @@ pub(super) unsafe fn cmdwin_result() -> *mut i32 {
 pub(super) unsafe fn edit_submode_extra() -> *mut *mut u8 {
     unsafe {
         (*(&raw const reovim_complete_host).cast::<crate::input::complete::CompleteHost>())
-            .extra_submode
+            .extra_submode()
     }
 }
 pub(super) unsafe fn p_sta() -> *const i32 {

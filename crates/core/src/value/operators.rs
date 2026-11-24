@@ -7,279 +7,12 @@ use core::ptr;
 
 #[repr(C)]
 pub struct OpsHost {
-    pub current_buf: *mut *mut c_void,
-    pub current_win: *mut *mut c_void,
-    pub opchars: *const u8,
-    pub opchars_len: usize,
-    pub shiftround: *const i32,
-    pub report: *const i64,
-    pub state: *mut i32,
-    pub revins: *mut i32,
-    pub win_cursor: usize,
-    pub op_start: usize,
-    pub op_end: usize,
-    pub op_motion_type: usize,
-    pub op_line_count: usize,
-    pub op_type: usize,
-    pub buf_op_start: usize,
-    pub buf_op_end: usize,
-    pub buf_sw: usize,
-    pub buf_ts: usize,
-    pub buf_vts_array: usize,
-    pub internal_error: unsafe extern "C-unwind" fn(*const u8),
-    pub u_save: unsafe extern "C-unwind" fn(i32, i32) -> i32,
-    pub cursor_line: unsafe extern "C-unwind" fn() -> *mut u8,
-    pub preprocs_left: unsafe extern "C-unwind" fn() -> bool,
-    pub beginline_sol_fix: unsafe extern "C-unwind" fn(),
-    pub fold_open_cursor: unsafe extern "C-unwind" fn(),
-    pub shift_message: unsafe extern "C-unwind" fn(i32, bool, i32),
-    pub lockmarks: unsafe extern "C-unwind" fn() -> bool,
-    pub line_len: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub changed_lines: unsafe extern "C-unwind" fn(i32, i32),
-    pub indent: unsafe extern "C-unwind" fn() -> i32,
-    pub op_start_vcol: usize,
-    pub op_end_vcol: usize,
-    pub buf_et: usize,
-    pub buf_visual_end: usize,
-    pub sw_value_indent: unsafe extern "C-unwind" fn(bool) -> i32,
-    pub block_prep: unsafe extern "C-unwind" fn(*mut c_void, *mut BlockDef, i32, bool),
-    pub cursor_line_len: unsafe extern "C-unwind" fn() -> i32,
-    pub ptr2len: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub white_right: unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut i32) -> *mut u8,
-    pub white_left: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8,
-    pub verbatim_end: unsafe extern "C-unwind" fn(*mut u8, *mut i32, i32) -> *mut u8,
-    pub tabstop_fromto: unsafe extern "C-unwind" fn(i32, i32, i32, *const i32, *mut i32, *mut i32),
-    pub xmalloc: unsafe extern "C-unwind" fn(usize) -> *mut u8,
-    pub ml_replace: unsafe extern "C-unwind" fn(i32, *mut u8),
-    pub changed_bytes: unsafe extern "C-unwind" fn(i32, i32),
-    pub splice_cols: unsafe extern "C-unwind" fn(i32, i32, i32, i32),
-    pub line: unsafe extern "C-unwind" fn(i32) -> *mut u8,
-    pub head_off: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32,
-    pub op_inclusive: usize,
-    pub op_is_visual: usize,
-    pub buf_line_textlen: usize,
-    pub restart_edit: *mut i32,
-    pub line_mut: unsafe extern "C-unwind" fn(i32) -> *mut u8,
-    pub splice_pending: unsafe extern "C-unwind" fn() -> bool,
-    pub ins_char: unsafe extern "C-unwind" fn(i32),
-    pub dec_cursor: unsafe extern "C-unwind" fn() -> i32,
-    pub dec: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub inc: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub pos_len: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub pos_ptr: unsafe extern "C-unwind" fn(*mut Position) -> *mut u8,
-    pub changed_lines_col: unsafe extern "C-unwind" fn(i32, i32, i32),
-    pub redraw_inverted: unsafe extern "C-unwind" fn(),
-    pub changed_message: unsafe extern "C-unwind" fn(i32),
-    pub gchar_pos: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub islower: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub isupper: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub toupper: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub tolower: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub del_bytes: unsafe extern "C-unwind" fn(i32),
-    pub char_len: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub cursor_pos: unsafe extern "C-unwind" fn() -> *mut u8,
-    pub ve_state: unsafe extern "C-unwind" fn() -> u32,
-    pub gchar_cursor: unsafe extern "C-unwind" fn() -> i32,
-    pub op_regname: usize,
-    pub op_end_adjusted: usize,
-    pub op_excl_tr_ws: usize,
-    pub cap_oap: usize,
-    pub cap_nchar: usize,
-    pub cap_count0: usize,
-    pub cap_count1: usize,
-    pub cap_arg: usize,
-    pub cap_retval: usize,
-    pub redo_visual: *mut RedoVisual,
-    pub finish_op: *const bool,
-    pub visual_select: *mut bool,
-    pub visual_reselect: *mut i32,
     pub resel_visual_mode: *mut i32,
     pub resel_visual_vcol: *mut i32,
     pub resel_visual_line_count: *mut i32,
-    pub key_typed: *const bool,
-    pub startofline: *const i32,
-    pub motion_force: *mut i32,
-    pub is_lua_key: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub prep_redo: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32, i32, i32),
-    pub prep_redo_num2: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32, i32, i32, i32),
-    pub redo_append_cmd: unsafe extern "C-unwind" fn(*mut c_void),
-    pub validated_virtcol: unsafe extern "C-unwind" fn() -> i32,
-    pub save_visual_for_gv: unsafe extern "C-unwind" fn(),
-    pub unadjust_for_sel: unsafe extern "C-unwind" fn() -> bool,
-    pub has_folding2: unsafe extern "C-unwind" fn(i32, *mut i32, *mut i32) -> bool,
-    pub invalidate_virtcol: unsafe extern "C-unwind" fn(),
-    pub check_pos_curwin_buf: unsafe extern "C-unwind" fn(*mut Position),
-    pub visual_ended: unsafe extern "C-unwind" fn(),
-    pub beep_cancel_redo: unsafe extern "C-unwind" fn(),
-    pub op_yank: unsafe extern "C-unwind" fn(*mut c_void, bool),
-    pub record_changedtick_i: unsafe extern "C-unwind" fn(),
-    pub filter_redo: unsafe extern "C-unwind" fn(),
-    pub op_reindent_internal: unsafe extern "C-unwind" fn(*mut c_void),
-    pub has_formatexpr: unsafe extern "C-unwind" fn() -> bool,
-    pub op_formatexpr: unsafe extern "C-unwind" fn(*mut c_void),
-    pub op_format: unsafe extern "C-unwind" fn(*mut c_void, bool),
-    pub fold_create: unsafe extern "C-unwind" fn(*mut Position, *mut Position),
-    pub fold_range: unsafe extern "C-unwind" fn(*mut Position, *mut Position, bool, bool, bool),
-    pub fold_delete: unsafe extern "C-unwind" fn(i32, i32, bool, bool),
-    pub clearopbeep: unsafe extern "C-unwind" fn(*mut c_void),
-    pub clearop: unsafe extern "C-unwind" fn(*mut c_void),
-    pub op_motion_force: usize,
-    pub modifiable: unsafe extern "C-unwind" fn() -> bool,
-    pub emsg_modifiable: unsafe extern "C-unwind" fn(),
-    pub apply_visual_select_reg: unsafe extern "C-unwind" fn(*mut c_void),
-    pub inindent: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub cpo_has: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub delete_yank: unsafe extern "C-unwind" fn(*mut c_void) -> bool,
-    pub del_lines_undo: unsafe extern "C-unwind" fn(i32),
-    pub beginline_for_change: unsafe extern "C-unwind" fn(),
-    pub truncate_line: unsafe extern "C-unwind" fn(bool),
-    pub u_clearline: unsafe extern "C-unwind" fn(),
-    pub beginline: unsafe extern "C-unwind" fn(i32),
-    pub display_dollar: unsafe extern "C-unwind" fn(i32),
-    pub del_bytes_fix: unsafe extern "C-unwind" fn(i32, bool, bool),
-    pub msgmore: unsafe extern "C-unwind" fn(i32),
-    pub op_empty: usize,
-    pub buf_op_start_orig: usize,
-    pub insstart: *const Position,
-    pub char2cells: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub char2len: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub char2bytes: unsafe extern "C-unwind" fn(i32, *mut u8) -> i32,
-    pub ml_append: unsafe extern "C-unwind" fn(i32, *mut u8, i32),
-    pub appended_lines_mark: unsafe extern "C-unwind" fn(i32, i32),
-    pub extmark_splice: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i64, i32, i32, i64),
-    pub getviscol: unsafe extern "C-unwind" fn() -> i32,
-    pub getviscol2: unsafe extern "C-unwind" fn(i32, i32) -> i32,
-    pub coladvance_force: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub update_screen: unsafe extern "C-unwind" fn(),
-    pub coladvance_force_ve_all: unsafe extern "C-unwind" fn(i32),
-    pub whitecols_curline: unsafe extern "C-unwind" fn() -> i32,
-    pub edit_count: unsafe extern "C-unwind" fn(i32),
-    pub visual: *mut Position,
-    pub msg_no_lines: unsafe extern "C-unwind" fn(),
-    pub fileformat_dos: unsafe extern "C-unwind" fn() -> bool,
-    pub getvcols_no_showbreak:
-        unsafe extern "C-unwind" fn(*mut Position, *mut Position, *mut i32, *mut i32),
-    pub os_breakcheck: unsafe extern "C-unwind" fn(),
-    pub block_prep_virtual: unsafe extern "C-unwind" fn(*mut c_void, *mut BlockDef, i32),
-    pub buf_no_eol: unsafe extern "C-unwind" fn() -> bool,
-    pub bomb_size: unsafe extern "C-unwind" fn() -> i32,
-    pub pos_info_message: unsafe extern "C-unwind" fn(
-        bool,
-        i32,
-        *mut Position,
-        *mut Position,
-        *mut c_void,
-        i32,
-        *const i64,
-    ),
-    pub pos_info_dict: unsafe extern "C-unwind" fn(*mut c_void, bool, *const i64),
-    pub win_buffer: usize,
-    pub joinspaces: *const i32,
-    pub splice_pending_count: *mut i32,
-    pub has_format_option: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub ptr2char: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub eat_space: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub join_splice: unsafe extern "C-unwind" fn(i32, i32, i32, i32),
-    pub line_breakcheck: unsafe extern "C-unwind" fn(),
-    pub mark_col_adjust: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32),
-    pub ml_replace_len: unsafe extern "C-unwind" fn(i32, *mut u8, usize),
-    pub del_lines: unsafe extern "C-unwind" fn(i32),
-    pub clear_deleted_bytes2: unsafe extern "C-unwind" fn(),
-    pub cpo_joincol: unsafe extern "C-unwind" fn() -> bool,
-    pub check_cursor_col: unsafe extern "C-unwind" fn(),
-    pub buf_nf: usize,
-    pub virtual_active: unsafe extern "C-unwind" fn() -> bool,
-    pub beep_flush: unsafe extern "C-unwind" fn(),
-    pub del_char: unsafe extern "C-unwind" fn(),
-    pub visual_curswant_maxcol: unsafe extern "C-unwind" fn() -> bool,
-    pub str2nr: unsafe extern "C-unwind" fn(
-        *const u8,
-        *mut i32,
-        *mut i32,
-        bool,
-        bool,
-        bool,
-        *mut u64,
-        i32,
-        *mut bool,
-    ),
-    pub alpha_upper: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub ins_str: unsafe extern "C-unwind" fn(*mut u8, usize),
-    pub set_curswant: unsafe extern "C-unwind" fn(),
-    pub disable_fold_update: *mut i32,
-    pub visual_active: *mut bool,
-    pub set_can_si: unsafe extern "C-unwind" fn(),
-    pub buf_empty: unsafe extern "C-unwind" fn() -> bool,
-    pub u_save_cursor: unsafe extern "C-unwind" fn() -> i32,
-    pub op_delete: unsafe extern "C-unwind" fn(*mut c_void) -> i32,
-    pub inc_cursor: unsafe extern "C-unwind" fn() -> i32,
-    pub coladvance_force_viscol: unsafe extern "C-unwind" fn(),
-    pub whitecols: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub fix_indent: unsafe extern "C-unwind" fn(),
-    pub edit_insert: unsafe extern "C-unwind" fn() -> i32,
-    pub got_int: unsafe extern "C-unwind" fn() -> bool,
-    pub getvpos: unsafe extern "C-unwind" fn(*mut Position, i32),
-    pub check_cursor: unsafe extern "C-unwind" fn(),
-    pub xfree: unsafe extern "C-unwind" fn(*mut c_void),
+    pub inc: unsafe extern "C-unwind" fn(*mut Position) -> i32,
     pub auto_format: unsafe extern "C-unwind" fn(),
-    pub do_addsub: unsafe extern "C-unwind" fn(i32, *mut Position, i32, i32) -> bool,
-    pub addsub_message: unsafe extern "C-unwind" fn(i64),
-    pub block_scan_start: unsafe extern "C-unwind" fn(
-        i32,
-        *mut u8,
-        i32,
-        *mut BlockDef,
-        *mut i32,
-        *mut *mut u8,
-    ) -> *mut u8,
-    pub block_scan_end: unsafe extern "C-unwind" fn(
-        i32,
-        *mut u8,
-        *mut u8,
-        i32,
-        *mut i32,
-        *mut i32,
-        *mut *mut u8,
-    ) -> *mut u8,
-    pub operatorfunc: *const *const u8,
-    pub emsg_opfunc_empty: unsafe extern "C-unwind" fn(),
-    pub decl: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub opfunc_call: unsafe extern "C-unwind" fn(i32),
-    pub win_view_width: usize,
-    pub win_curswant: usize,
-    pub visual_mode: *mut i32,
-    pub redo_visual_busy: *mut bool,
-    pub selection: *const *const u8,
-    pub mb_adjustpos: unsafe extern "C-unwind" fn(*mut Position),
-    pub vvcol: unsafe extern "C-unwind" fn(*mut Position, *mut i32, *mut i32),
-    pub coladvance: unsafe extern "C-unwind" fn(i32),
-    pub buf_fp: usize,
-    pub formatprg: *const *const u8,
-    pub stuffchar: unsafe extern "C-unwind" fn(i32),
-    pub stuff: unsafe extern "C-unwind" fn(*const u8),
-    pub stuffnum: unsafe extern "C-unwind" fn(i32),
-    pub has_folding: unsafe extern "C-unwind" fn(i32, *mut i32) -> bool,
-    pub equalprg: unsafe extern "C-unwind" fn() -> *const u8,
-    pub last_leader_offset: unsafe extern "C-unwind" fn(*mut u8, *mut *mut u8) -> i32,
-    pub leader_len: unsafe extern "C-unwind" fn(*mut u8, *mut *mut u8, bool) -> i32,
-    pub win_lbr: usize,
-    pub cap_cmdchar: usize,
-    pub buf_lines: usize,
-    pub op_size: usize,
-    pub e_invarg: *const u8,
-    pub virtual_op: *mut i32,
-    pub invalidate_cursor_cols: unsafe extern "C-unwind" fn(),
-    pub is_command_key: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub opfunc_set: unsafe extern "C-unwind" fn() -> bool,
-    pub opfunc_free: unsafe extern "C-unwind" fn(),
-    pub opfunc_set_ref: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub buf_line_len: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
-    pub vcol_range: unsafe extern "C-unwind" fn(*mut Position, *mut i32, *mut i32),
-    pub cursor_vcol_width: unsafe extern "C-unwind" fn() -> i32,
-    pub change_indent_set: unsafe extern "C-unwind" fn(i32, i32),
-    pub set_indent: unsafe extern "C-unwind" fn(i32, bool),
 }
-const _: () = assert!(core::mem::size_of::<OpsHost>() == 237 * 8);
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -313,10 +46,10 @@ const CTRL_A: i32 = 1;
 const CTRL_X: i32 = 24;
 
 unsafe fn cursor(h: &OpsHost) -> *mut Position {
-    unsafe { field(*h.current_win, h.win_cursor) }
+    unsafe { field(*h.current_win(), h.win_cursor()) }
 }
 unsafe fn opchar(h: &OpsHost, op: i32, index: usize) -> i32 {
-    unsafe { i32::from(*h.opchars.offset(op as isize * 3).add(index) as i8) }
+    unsafe { i32::from(*h.opchars().offset(op as isize * 3).add(index) as i8) }
 }
 fn trim_to_int(n: i64) -> i32 {
     n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
@@ -351,8 +84,8 @@ unsafe fn get_op_type(h: &OpsHost, char1: i32, char2: i32) -> i32 {
             if opchar(h, i, 0) == char1 && opchar(h, i, 1) == char2 {
                 break;
             }
-            if i == h.opchars_len as i32 - 1 {
-                (h.internal_error)(c"get_op_type()".as_ptr().cast());
+            if i == h.opchars_len() as i32 - 1 {
+                h.internal_error(c"get_op_type()".as_ptr().cast());
                 break;
             }
             i += 1;
@@ -389,14 +122,14 @@ export!(reovim_get_extra_op_char,get_extra_op_char,(optype:i32) -> i32);
 /// handle a shift operation
 unsafe fn op_shift(h: &OpsHost, oap: *mut c_void, curs_top: bool, amount: i32) {
     unsafe {
-        let start: Position = load(oap, h.op_start);
-        let end: Position = load(oap, h.op_end);
-        let motion_type: i32 = load(oap, h.op_motion_type);
-        let line_count: i32 = load(oap, h.op_line_count);
-        let op_type: i32 = load(oap, h.op_type);
+        let start: Position = load(oap, h.op_start());
+        let end: Position = load(oap, h.op_end());
+        let motion_type: i32 = load(oap, h.op_motion_type());
+        let line_count: i32 = load(oap, h.op_line_count());
+        let op_type: i32 = load(oap, h.op_type());
         let mut block_col = 0;
 
-        if (h.u_save)(start.line - 1, end.line + 1) == 0 {
+        if h.u_save(start.line - 1, end.line + 1) == 0 {
             return;
         }
 
@@ -407,16 +140,16 @@ unsafe fn op_shift(h: &OpsHost, oap: *mut c_void, curs_top: bool, amount: i32) {
 
         let mut i = line_count - 1;
         while i >= 0 {
-            let first_char = *(h.cursor_line)();
+            let first_char = *h.cursor_line();
             if first_char == 0 {
                 // empty line
                 (*cur).col = 0;
             } else if motion_type == MT_BLOCK_WISE {
                 shift_block(h, oap, amount);
-            } else if first_char != b'#' || !(h.preprocs_left)() {
+            } else if first_char != b'#' || !h.preprocs_left() {
                 // Move the line right if it doesn't start with '#', 'smartindent'
                 // isn't set or 'cindent' isn't set or '#' isn't in 'cino'.
-                shift_line(h, op_type == OP_LSHIFT, *h.shiftround != 0, amount, 0);
+                shift_line(h, op_type == OP_LSHIFT, *h.shiftround() != 0, amount, 0);
             }
             (*cur).line += 1;
             i -= 1;
@@ -428,31 +161,31 @@ unsafe fn op_shift(h: &OpsHost, oap: *mut c_void, curs_top: bool, amount: i32) {
         } else if curs_top {
             // put cursor on first line, for ">>"
             (*cur).line = start.line;
-            (h.beginline_sol_fix)(); // shift_line() may have set cursor.col
+            h.beginline_sol_fix(); // shift_line() may have set cursor.col
         } else {
             (*cur).line -= 1; // put cursor on last line, for ":>"
         }
 
         // The cursor line is not in a closed fold
-        (h.fold_open_cursor)();
+        h.fold_open_cursor();
 
-        if i64::from(line_count) > *h.report {
-            (h.shift_message)(line_count, op_type == OP_RSHIFT, amount);
+        if i64::from(line_count) > *h.report() {
+            h.shift_message(line_count, op_type == OP_RSHIFT, amount);
         }
 
         // Set "'[" and "']" marks.
-        if !(h.lockmarks)() {
-            let b = *h.current_buf;
-            *field::<Position>(b, h.buf_op_start) = start;
-            let op_end = field::<Position>(b, h.buf_op_end);
+        if !h.lockmarks() {
+            let b = *h.current_buf();
+            *field::<Position>(b, h.buf_op_start()) = start;
+            let op_end = field::<Position>(b, h.buf_op_end());
             (*op_end).line = end.line;
-            (*op_end).col = (h.line_len)(end.line);
+            (*op_end).col = h.line_len(end.line);
             if (*op_end).col > 0 {
                 (*op_end).col -= 1;
             }
         }
 
-        (h.changed_lines)(start.line, end.line + 1);
+        h.changed_lines(start.line, end.line + 1);
     }
 }
 export!(reovim_op_shift,op_shift,(oap:*mut c_void,curs_top:bool,amount:i32) -> ());
@@ -525,7 +258,7 @@ unsafe fn get_new_sw_indent(
     sw_val: i64,
 ) -> i64 {
     unsafe {
-        let mut count = i64::from((h.indent)());
+        let mut count = i64::from(h.indent());
 
         if round {
             // round off indent
@@ -567,7 +300,7 @@ unsafe fn get_new_vts_indent(
     vts_array: *mut i32,
 ) -> i64 {
     unsafe {
-        let mut indent = i64::from((h.indent)());
+        let mut indent = i64::from(h.indent());
         let mut vtsi = 0;
         let mut vts_indent = 0i32;
         let mut ts = 0; // Silence uninitialized variable warning.
@@ -617,10 +350,10 @@ export!(reovim_get_new_vts_indent,get_new_vts_indent,(left:bool,round:bool,amoun
 /// 'tabstop'.
 unsafe fn shift_line(h: &OpsHost, left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
     unsafe {
-        let b = *h.current_buf;
-        let sw_val: i64 = load(b, h.buf_sw);
-        let ts_val: i64 = load(b, h.buf_ts);
-        let vts_array: *mut i32 = load(b, h.buf_vts_array);
+        let b = *h.current_buf();
+        let sw_val: i64 = load(b, h.buf_sw());
+        let ts_val: i64 = load(b, h.buf_ts());
+        let vts_array: *mut i32 = load(b, h.buf_vts_array());
 
         let count = if sw_val != 0 {
             // 'shiftwidth' is not zero; use it as the shift size.
@@ -636,10 +369,10 @@ unsafe fn shift_line(h: &OpsHost, left: bool, round: bool, amount: i32, call_cha
         };
 
         // Set new indent
-        if (*h.state & VREPLACE_FLAG) != 0 {
-            (h.change_indent_set)(trim_to_int(count), call_changed_bytes);
+        if (*h.state() & VREPLACE_FLAG) != 0 {
+            h.change_indent_set(trim_to_int(count), call_changed_bytes);
         } else {
-            (h.set_indent)(trim_to_int(count), call_changed_bytes != 0);
+            h.set_indent(trim_to_int(count), call_changed_bytes != 0);
         }
     }
 }
@@ -681,20 +414,20 @@ unsafe fn strlen(p: *const u8) -> usize {
 unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
     unsafe {
         let cur = cursor(h);
-        let b = *h.current_buf;
-        let left = load::<i32>(oap, h.op_type) == OP_LSHIFT;
-        let oldstate = *h.state;
+        let b = *h.current_buf();
+        let left = load::<i32>(oap, h.op_type()) == OP_LSHIFT;
+        let oldstate = *h.state();
         let newp: *mut u8;
         let oldcol = (*cur).col;
-        let sw_val = (h.sw_value_indent)(left);
-        let ts_val = load::<i64>(b, h.buf_ts) as i32;
+        let sw_val = h.sw_value_indent(left);
+        let ts_val = load::<i64>(b, h.buf_ts()) as i32;
         let mut bd: BlockDef = core::mem::zeroed();
-        let old_p_ri = *h.revins;
+        let old_p_ri = *h.revins();
 
-        *h.revins = 0; // don't want revins in indent
+        *h.revins() = 0; // don't want revins in indent
 
-        *h.state = MODE_INSERT; // don't want MODE_REPLACE for State
-        (h.block_prep)(oap, &raw mut bd, (*cur).line, true);
+        *h.state() = MODE_INSERT; // don't want MODE_REPLACE for State
+        h.block_prep(oap, &raw mut bd, (*cur).line, true);
         if bd.is_short != 0 {
             return;
         }
@@ -707,8 +440,8 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
             return; // multiplication overflow
         }
 
-        let oldp = (h.cursor_line)();
-        let old_line_len = (h.cursor_line_len)();
+        let oldp = h.cursor_line();
+        let old_line_len = h.cursor_line_len();
 
         let startcol;
         let oldlen;
@@ -723,7 +456,7 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
             let mut ws_vcol = bd.start_vcol - bd.pre_whitesp;
             let old_textstart = bd.textstart;
             if bd.startspaces != 0 {
-                if (h.ptr2len)(bd.textstart) == 1 {
+                if h.ptr2len(bd.textstart) == 1 {
                     bd.textstart = bd.textstart.add(1);
                 } else {
                     ws_vcol = 0;
@@ -733,19 +466,19 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
 
             // TODO(vim): is passing bd.textstart for start of the line OK?
             let mut vcol = bd.start_vcol;
-            bd.textstart = (h.white_right)(bd.textstart, &raw mut vcol, &raw mut total);
+            bd.textstart = h.white_right(bd.textstart, &raw mut vcol, &raw mut total);
             bd.start_vcol = vcol;
 
             let mut tabs = 0;
             let mut spaces = 0;
             // OK, now total=all the VWS reqd, and textstart points at the 1st
             // non-ws char in the block.
-            if load::<i32>(b, h.buf_et) == 0 {
-                (h.tabstop_fromto)(
+            if load::<i32>(b, h.buf_et()) == 0 {
+                h.tabstop_fromto(
                     ws_vcol,
                     ws_vcol + total,
                     ts_val,
-                    load(b, h.buf_vts_array),
+                    load(b, h.buf_vts_array()),
                     &raw mut tabs,
                     &raw mut spaces,
                 );
@@ -760,7 +493,7 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
 
             let new_line_len =
                 bd.textcol + tabs + spaces + (old_line_len - bd.textstart.offset_from(oldp) as i32);
-            newp = (h.xmalloc)(new_line_len as usize + 1);
+            newp = h.xmalloc(new_line_len as usize + 1);
             ptr::copy(oldp, newp, bd.textcol as usize);
             startcol = bd.textcol;
             oldlen = bd.textstart.offset_from(old_textstart) as i32 + col_pre;
@@ -793,14 +526,14 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
             // the part of which is displayed at the block's beginning. Let's start
             // searching from the next character.
             if bd.startspaces != 0 {
-                non_white = non_white.add((h.ptr2len)(non_white) as usize);
+                non_white = non_white.add(h.ptr2len(non_white) as usize);
             }
 
             // The first character is the non-white character's virtual column.
             let mut non_white_col = bd.start_vcol;
-            non_white = (h.white_left)(bd.textstart, non_white, &raw mut non_white_col);
+            non_white = h.white_left(bd.textstart, non_white, &raw mut non_white_col);
 
-            let block_space_width = non_white_col - load::<i32>(oap, h.op_start_vcol);
+            let block_space_width = non_white_col - load::<i32>(oap, h.op_start_vcol());
             // We will shift by "total" or "block_space_width", whichever is less.
             let shift_amount = block_space_width.min(total);
             // The column to which we will shift the text.
@@ -817,7 +550,7 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
                 verbatim_copy_width -= bd.start_char_vcols;
             }
             let verbatim_copy_end =
-                (h.verbatim_end)(bd.textstart, &raw mut verbatim_copy_width, destination_col);
+                h.verbatim_end(bd.textstart, &raw mut verbatim_copy_width, destination_col);
 
             // If "destination_col" is different from the width of the initial
             // part of the line that will be copied, it means we encountered a tab
@@ -832,7 +565,7 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
             let new_line_len =
                 fixedlen + fill + (old_line_len - non_white.offset_from(oldp) as i32);
 
-            newp = (h.xmalloc)(new_line_len as usize + 1);
+            newp = h.xmalloc(new_line_len as usize + 1);
             startcol = fixedlen;
             oldlen = bd.textcol + non_white.offset_from(bd.textstart) as i32 - fixedlen;
             newlen = fill;
@@ -846,12 +579,12 @@ unsafe fn shift_block(h: &OpsHost, oap: *mut c_void, amount: i32) {
             );
         }
         // replace the line
-        (h.ml_replace)((*cur).line, newp);
-        (h.changed_bytes)((*cur).line, bd.textcol);
-        (h.splice_cols)((*cur).line - 1, startcol, oldlen, newlen);
-        *h.state = oldstate;
+        h.ml_replace((*cur).line, newp);
+        h.changed_bytes((*cur).line, bd.textcol);
+        h.splice_cols((*cur).line - 1, startcol, oldlen, newlen);
+        *h.state() = oldstate;
         (*cur).col = oldcol;
-        *h.revins = old_p_ri;
+        *h.revins() = old_p_ri;
     }
 }
 export!(reovim_shift_block,shift_block,(oap:*mut c_void,amount:i32) -> ());
@@ -867,25 +600,25 @@ unsafe fn block_insert(
     bdp: *mut BlockDef,
 ) {
     unsafe {
-        let b = *h.current_buf;
-        let start: Position = load(oap, h.op_start);
-        let end: Position = load(oap, h.op_end);
+        let b = *h.current_buf();
+        let start: Position = load(oap, h.op_start());
+        let end: Position = load(oap, h.op_end());
         let mut ts_val;
         let mut count = 0; // extra spaces to replace a cut TAB
         let mut spaces = 0; // non-zero if cutting a TAB
         let mut offset; // pointer along new line
-        let oldstate = *h.state;
-        *h.state = MODE_INSERT; // don't want MODE_REPLACE for State
+        let oldstate = *h.state();
+        *h.state() = MODE_INSERT; // don't want MODE_REPLACE for State
 
         let mut lnum = start.line + 1;
         while lnum <= end.line {
             'body: {
-                (h.block_prep)(oap, bdp, lnum, true);
+                h.block_prep(oap, bdp, lnum, true);
                 if (*bdp).is_short != 0 && b_insert {
                     break 'body; // OP_INSERT, line ends before block start
                 }
 
-                let mut oldp: *const u8 = (h.line)(lnum);
+                let mut oldp: *const u8 = h.line(lnum);
 
                 if b_insert {
                     ts_val = (*bdp).start_char_vcols;
@@ -911,7 +644,7 @@ unsafe fn block_insert(
                     } else {
                         // spaces = number of spaces after the end of the line
                         if (*bdp).is_max == 0 {
-                            spaces = (load::<i32>(oap, h.op_end_vcol) - (*bdp).end_vcol) + 1;
+                            spaces = (load::<i32>(oap, h.op_end_vcol()) - (*bdp).end_vcol) + 1;
                         }
                         count = spaces;
                         offset = (*bdp).textcol + (*bdp).textlen;
@@ -920,12 +653,12 @@ unsafe fn block_insert(
 
                 if spaces > 0 {
                     // avoid copying part of a multi-byte character
-                    offset -= (h.head_off)(oldp, oldp.offset(offset as isize));
+                    offset -= h.head_off(oldp, oldp.offset(offset as isize));
                 }
                 spaces = spaces.max(0); // can happen when the cursor was moved
 
-                let newp = (h.xmalloc)(
-                    (h.line_len)(lnum) as usize
+                let newp = h.xmalloc(
+                    h.line_len(lnum) as usize
                         + spaces as usize
                         + slen
                         + if spaces > 0 && (*bdp).is_short == 0 {
@@ -974,16 +707,16 @@ unsafe fn block_insert(
                 }
                 ptr::copy(oldp, newp.offset(offset as isize), strlen(oldp) + 1);
 
-                (h.ml_replace)(lnum, newp);
-                (h.splice_cols)(lnum - 1, startcol, skipped, offset - startcol);
+                h.ml_replace(lnum, newp);
+                h.splice_cols(lnum - 1, startcol, skipped, offset - startcol);
 
                 if lnum == end.line {
                     // Set "']" mark to the end of the block instead of the end of
                     // the insert in the first line.
-                    let op_end = field::<Position>(b, h.buf_op_end);
+                    let op_end = field::<Position>(b, h.buf_op_end());
                     (*op_end).line = end.line;
                     (*op_end).col = offset;
-                    let vi_end = field::<Position>(b, h.buf_visual_end);
+                    let vi_end = field::<Position>(b, h.buf_visual_end());
                     if (*vi_end).extra != 0 {
                         (*vi_end).col += (*vi_end).extra;
                         (*vi_end).extra = 0;
@@ -993,12 +726,12 @@ unsafe fn block_insert(
             lnum += 1;
         } // for all lnum
 
-        *h.state = oldstate;
+        *h.state() = oldstate;
 
         // Only call changed_lines if we actually modified additional lines beyond the first
         // This matches the condition for the for loop above: start + 1 <= end
         if start.line < end.line {
-            (h.changed_lines)(start.line + 1, end.line + 1);
+            h.changed_lines(start.line + 1, end.line + 1);
         }
     }
 }
@@ -1014,16 +747,16 @@ const MODE_REPLACE: i32 = 0x100 | MODE_INSERT;
 /// Used for deletion.
 unsafe fn mb_adjust_opend(h: &OpsHost, oap: *mut c_void) {
     unsafe {
-        if !load::<bool>(oap, h.op_inclusive) {
+        if !load::<bool>(oap, h.op_inclusive()) {
             return;
         }
 
-        let end = field::<Position>(oap, h.op_end);
-        let line: *const u8 = (h.line)((*end).line);
+        let end = field::<Position>(oap, h.op_end());
+        let line: *const u8 = h.line((*end).line);
         let mut p = line.offset((*end).col as isize);
         if *p != 0 {
-            p = p.sub((h.head_off)(line, p) as usize);
-            p = p.offset((h.ptr2len)(p) as isize - 1);
+            p = p.sub(h.head_off(line, p) as usize);
+            p = p.offset(h.ptr2len(p) as isize - 1);
             (*end).col = p.offset_from(line) as i32;
         }
     }
@@ -1033,16 +766,16 @@ export!(reovim_mb_adjust_opend,mb_adjust_opend,(oap:*mut c_void) -> ());
 /// put byte 'c' at position 'lp', but verify that the position is valid
 unsafe fn pbyte(h: &OpsHost, mut lp: Position, c: i32) {
     unsafe {
-        let p = (h.line_mut)(lp.line);
-        let len: i32 = load(*h.current_buf, h.buf_line_textlen);
+        let p = h.line_mut(lp.line);
+        let len: i32 = load(*h.current_buf(), h.buf_line_textlen());
 
         // safety check
         if lp.col >= len {
             lp.col = if len > 1 { len - 2 } else { 0 };
         }
         *p.offset(lp.col as isize) = c as u8;
-        if !(h.splice_pending)() {
-            (h.splice_cols)(lp.line - 1, lp.col, 1, 1);
+        if !h.splice_pending() {
+            h.splice_cols(lp.line - 1, lp.col, 1, 1);
         }
     }
 }
@@ -1052,13 +785,13 @@ export!(reovim_pbyte,pbyte,(lp:Position,c:i32) -> ());
 /// This takes care of multi-byte characters.
 unsafe fn replace_character(h: &OpsHost, c: i32) {
     unsafe {
-        let n = *h.state;
+        let n = *h.state();
 
-        *h.state = MODE_REPLACE;
-        (h.ins_char)(c);
-        *h.state = n;
+        *h.state() = MODE_REPLACE;
+        h.ins_char(c);
+        *h.state() = n;
         // Backup to the replaced character.
-        (h.dec_cursor)();
+        h.dec_cursor();
     }
 }
 export!(reovim_replace_character,replace_character,(c:i32) -> ());
@@ -1066,15 +799,15 @@ export!(reovim_replace_character,replace_character,(c:i32) -> ());
 /// Handle the (non-standard vi) tilde operator.  Also for "gu", "gU" and "g?".
 unsafe fn op_tilde(h: &OpsHost, oap: *mut c_void) {
     unsafe {
-        let start = field::<Position>(oap, h.op_start);
-        let end = field::<Position>(oap, h.op_end);
-        let motion_type: i32 = load(oap, h.op_motion_type);
-        let op_type: i32 = load(oap, h.op_type);
-        let line_count: i32 = load(oap, h.op_line_count);
+        let start = field::<Position>(oap, h.op_start());
+        let end = field::<Position>(oap, h.op_end());
+        let motion_type: i32 = load(oap, h.op_motion_type());
+        let op_type: i32 = load(oap, h.op_type());
+        let line_count: i32 = load(oap, h.op_line_count());
         let mut bd: BlockDef = core::mem::zeroed();
         let mut did_change = false;
 
-        if (h.u_save)((*start).line - 1, (*end).line + 1) == 0 {
+        if h.u_save((*start).line - 1, (*end).line + 1) == 0 {
             return;
         }
 
@@ -1082,26 +815,26 @@ unsafe fn op_tilde(h: &OpsHost, oap: *mut c_void) {
         if motion_type == MT_BLOCK_WISE {
             // Visual block mode
             while pos.line <= (*end).line {
-                (h.block_prep)(oap, &raw mut bd, pos.line, false);
+                h.block_prep(oap, &raw mut bd, pos.line, false);
                 pos.col = bd.textcol;
                 let one_change = swapchars(h, op_type, &raw mut pos, bd.textlen) != 0;
                 did_change |= one_change;
                 pos.line += 1;
             }
             if did_change {
-                (h.changed_lines)((*start).line, (*end).line + 1);
+                h.changed_lines((*start).line, (*end).line + 1);
             }
         } else {
             // not block mode
             if motion_type == MT_LINE_WISE {
                 (*start).col = 0;
                 pos.col = 0;
-                (*end).col = (h.line_len)((*end).line);
+                (*end).col = h.line_len((*end).line);
                 if (*end).col != 0 {
                     (*end).col -= 1;
                 }
-            } else if !load::<bool>(oap, h.op_inclusive) {
-                (h.dec)(end);
+            } else if !load::<bool>(oap, h.op_inclusive()) {
+                h.dec(end);
             }
 
             if pos.line == (*end).line {
@@ -1111,36 +844,36 @@ unsafe fn op_tilde(h: &OpsHost, oap: *mut c_void) {
                     let length = if pos.line == (*end).line {
                         (*end).col + 1
                     } else {
-                        (h.pos_len)(&raw mut pos)
+                        h.pos_len(&raw mut pos)
                     };
                     did_change |= swapchars(h, op_type, &raw mut pos, length) != 0;
                     let e = *end;
                     if (e.line, e.col, e.extra) <= (pos.line, pos.col, pos.extra)
-                        || (h.inc)(&raw mut pos) == -1
+                        || h.inc(&raw mut pos) == -1
                     {
                         break;
                     }
                 }
             }
             if did_change {
-                (h.changed_lines_col)((*start).line, (*start).col, (*end).line + 1);
+                h.changed_lines_col((*start).line, (*start).col, (*end).line + 1);
             }
         }
 
-        if !did_change && load::<bool>(oap, h.op_is_visual) {
+        if !did_change && load::<bool>(oap, h.op_is_visual()) {
             // No change: need to remove the Visual selection
-            (h.redraw_inverted)();
+            h.redraw_inverted();
         }
 
-        if !(h.lockmarks)() {
+        if !h.lockmarks() {
             // Set '[ and '] marks.
-            let b = *h.current_buf;
-            *field::<Position>(b, h.buf_op_start) = *start;
-            *field::<Position>(b, h.buf_op_end) = *end;
+            let b = *h.current_buf();
+            *field::<Position>(b, h.buf_op_start()) = *start;
+            *field::<Position>(b, h.buf_op_end()) = *end;
         }
 
-        if i64::from(line_count) > *h.report {
-            (h.changed_message)(line_count);
+        if i64::from(line_count) > *h.report() {
+            h.changed_message(line_count);
         }
     }
 }
@@ -1159,14 +892,14 @@ unsafe fn swapchars(h: &OpsHost, op_type: i32, pos: *mut Position, length: i32) 
 
         let mut todo = length;
         while todo > 0 {
-            let len = (h.ptr2len)((h.pos_ptr)(pos));
+            let len = h.ptr2len(h.pos_ptr(pos));
 
             // we're counting bytes, not characters
             if len > 0 {
                 todo -= len - 1;
             }
             did_change |= i32::from(swapchar(h, op_type, pos));
-            if (h.inc)(pos) == -1 {
+            if h.inc(pos) == -1 {
                 // at end of file
                 break;
             }
@@ -1186,7 +919,7 @@ export!(reovim_swapchars,swapchars,(op_type:i32,pos:*mut Position,length:i32) ->
 /// @return  true when something actually changed.
 unsafe fn swapchar(h: &OpsHost, op_type: i32, pos: *mut Position) -> bool {
     unsafe {
-        let c = (h.gchar_pos)(pos);
+        let c = h.gchar_pos(pos);
 
         // Only do rot13 encoding for ASCII characters.
         if c >= 0x80 && op_type == OP_ROT13 {
@@ -1195,17 +928,17 @@ unsafe fn swapchar(h: &OpsHost, op_type: i32, pos: *mut Position) -> bool {
 
         let rot13 = |c: i32, a: u8| ((c - i32::from(a) + 13) % 26) + i32::from(a);
         let mut nc = c;
-        if (h.islower)(c) {
+        if h.islower(c) {
             if op_type == OP_ROT13 {
                 nc = rot13(c, b'a');
             } else if op_type != OP_LOWER {
-                nc = (h.toupper)(c);
+                nc = h.toupper(c);
             }
-        } else if (h.isupper)(c) {
+        } else if h.isupper(c) {
             if op_type == OP_ROT13 {
                 nc = rot13(c, b'A');
             } else if op_type != OP_UPPER {
-                nc = (h.tolower)(c);
+                nc = h.tolower(c);
             }
         }
         if nc != c {
@@ -1215,8 +948,8 @@ unsafe fn swapchar(h: &OpsHost, op_type: i32, pos: *mut Position) -> bool {
 
                 *cur = *pos;
                 // don't use del_char(), it also removes composing chars
-                (h.del_bytes)((h.char_len)((h.cursor_pos)()));
-                (h.ins_char)(nc);
+                h.del_bytes(h.char_len(h.cursor_pos()));
+                h.ins_char(nc);
                 *cur = sp;
             } else {
                 pbyte(h, *pos, nc);
@@ -1234,23 +967,23 @@ unsafe fn adjust_cursor_eol(h: &OpsHost) {
     unsafe {
         let cur = cursor(h);
         // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
-        let ve = (h.ve_state)();
+        let ve = h.ve_state();
 
         let adj_cursor = (*cur).col > 0
-            && (h.gchar_cursor)() == 0
+            && h.gchar_cursor() == 0
             && (ve & 1) == 0
             && (ve & 2) == 0
-            && !(*h.restart_edit != 0 || (*h.state & MODE_INSERT) != 0);
+            && !(*h.restart_edit() != 0 || (*h.state() & MODE_INSERT) != 0);
         if !adj_cursor {
             return;
         }
 
         // Put the cursor on the last character in the line.
-        (h.dec_cursor)();
+        h.dec_cursor();
 
         if (ve & 4) != 0 {
             // In virtual edit mode keep the cursor past the end of the line.
-            (*cur).extra = (h.cursor_vcol_width)();
+            (*cur).extra = h.cursor_vcol_width();
         }
     }
 }
@@ -1260,13 +993,13 @@ export!(reovim_adjust_cursor_eol,adjust_cursor_eol,() -> ());
 /// @return  the previous value, to be passed to restore_lbr().
 unsafe fn reset_lbr(h: &OpsHost) -> bool {
     unsafe {
-        let lbr = field::<i32>(*h.current_win, h.win_lbr);
+        let lbr = field::<i32>(*h.current_win(), h.win_lbr());
         if *lbr == 0 {
             return false;
         }
         // changing 'linebreak' may require w_virtcol to be updated
         *lbr = 0;
-        (h.invalidate_cursor_cols)();
+        h.invalidate_cursor_cols();
         true
     }
 }
@@ -1275,28 +1008,28 @@ export!(reovim_reset_lbr,reset_lbr,() -> bool);
 /// Restore 'linebreak' and take care of side effects.
 unsafe fn restore_lbr(h: &OpsHost, lbr_saved: bool) {
     unsafe {
-        let lbr = field::<i32>(*h.current_win, h.win_lbr);
+        let lbr = field::<i32>(*h.current_win(), h.win_lbr());
         if *lbr != 0 || !lbr_saved {
             return;
         }
 
         // changing 'linebreak' may require w_virtcol to be updated
         *lbr = 1;
-        (h.invalidate_cursor_cols)();
+        h.invalidate_cursor_cols();
     }
 }
 export!(reovim_restore_lbr,restore_lbr,(lbr_saved:bool) -> ());
 
 unsafe fn clear_oparg(h: &OpsHost, oap: *mut c_void) {
-    unsafe { ptr::write_bytes(oap.cast::<u8>(), 0, h.op_size) }
+    unsafe { ptr::write_bytes(oap.cast::<u8>(), 0, h.op_size()) }
 }
 export!(reovim_clear_oparg,clear_oparg,(oap:*mut c_void) -> ());
 
 /// @return  true if "cap" is the ":" or the "<Cmd>" command character.
 unsafe fn is_ex_cmdchar(h: &OpsHost, cap: *mut c_void) -> bool {
     unsafe {
-        let cmdchar: i32 = load(cap, h.cap_cmdchar);
-        cmdchar == i32::from(b':') || (h.is_command_key)(cmdchar)
+        let cmdchar: i32 = load(cap, h.cap_cmdchar());
+        cmdchar == i32::from(b':') || h.is_command_key(cmdchar)
     }
 }
 export!(reovim_is_ex_cmdchar,is_ex_cmdchar,(cap:*mut c_void) -> bool);
@@ -1304,8 +1037,8 @@ export!(reovim_is_ex_cmdchar,is_ex_cmdchar,(cap:*mut c_void) -> bool);
 /// Process the 'operatorfunc' option value.
 unsafe fn did_set_operatorfunc(h: &OpsHost, _args: *mut c_void) -> *const u8 {
     unsafe {
-        if !(h.opfunc_set)() {
-            return h.e_invarg;
+        if !h.opfunc_set() {
+            return h.e_invarg();
         }
         ptr::null()
     }
@@ -1313,14 +1046,14 @@ unsafe fn did_set_operatorfunc(h: &OpsHost, _args: *mut c_void) -> *const u8 {
 export!(reovim_did_set_operatorfunc,did_set_operatorfunc,(args:*mut c_void) -> *const u8);
 
 unsafe fn free_operatorfunc_option(h: &OpsHost) {
-    unsafe { (h.opfunc_free)() }
+    unsafe { h.opfunc_free() }
 }
 export!(reovim_free_operatorfunc_option,free_operatorfunc_option,() -> ());
 
 /// Mark the global 'operatorfunc' callback with "copyID" so that it is not
 /// garbage collected.
 unsafe fn set_ref_in_opfunc(h: &OpsHost, copy_id: i32) -> bool {
-    unsafe { (h.opfunc_set_ref)(copy_id) }
+    unsafe { h.opfunc_set_ref(copy_id) }
 }
 export!(reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
 
@@ -1335,21 +1068,21 @@ unsafe fn get_region_bytecount(
     end_col: i32,
 ) -> i64 {
     unsafe {
-        let max_lnum: i32 = load(buf, h.buf_lines);
+        let max_lnum: i32 = load(buf, h.buf_lines());
         if start_lnum > max_lnum {
             return 0;
         }
         if start_lnum == end_lnum {
             return i64::from(end_col - start_col);
         }
-        let mut deleted_bytes = i64::from((h.buf_line_len)(buf, start_lnum) - start_col + 1);
+        let mut deleted_bytes = i64::from(h.buf_line_len(buf, start_lnum) - start_col + 1);
 
         let mut i = 1;
         while i < end_lnum - start_lnum {
             if start_lnum + i > max_lnum {
                 return deleted_bytes;
             }
-            deleted_bytes += i64::from((h.buf_line_len)(buf, start_lnum + i) + 1);
+            deleted_bytes += i64::from(h.buf_line_len(buf, start_lnum + i) + 1);
             i += 1;
         }
         if end_lnum > max_lnum {
@@ -1392,7 +1125,7 @@ unsafe fn line_count_info(
                 is_word = true;
             }
             chars += 1;
-            i += i64::from((h.ptr2len)(line.offset(i as isize)));
+            i += i64::from(h.ptr2len(line.offset(i as isize)));
         }
 
         if is_word {
@@ -1426,8 +1159,8 @@ unsafe fn charwise_block_prep(
         let mut endcol = i32::MAX;
         let mut cs = 0;
         let mut ce = 0;
-        let p = (h.line)(lnum);
-        let plen = (h.line_len)(lnum);
+        let p = h.line(lnum);
+        let plen = h.line_len(lnum);
 
         (*bdp).startspaces = 0;
         (*bdp).endspaces = 0;
@@ -1436,8 +1169,8 @@ unsafe fn charwise_block_prep(
 
         if lnum == start.line {
             startcol = start.col;
-            if *h.virtual_op != 0 {
-                (h.vcol_range)(&raw mut start, &raw mut cs, &raw mut ce);
+            if *h.virtual_op() != 0 {
+                h.vcol_range(&raw mut start, &raw mut cs, &raw mut ce);
                 if ce != cs && start.extra > 0 {
                     // Part of a tab selected -- but don't double-count it.
                     (*bdp).start_char_vcols = ce - cs + 1;
@@ -1449,14 +1182,14 @@ unsafe fn charwise_block_prep(
 
         if lnum == end.line {
             endcol = end.col;
-            if *h.virtual_op != 0 {
-                (h.vcol_range)(&raw mut end, &raw mut cs, &raw mut ce);
+            if *h.virtual_op() != 0 {
+                h.vcol_range(&raw mut end, &raw mut cs, &raw mut ce);
                 if *p.offset(endcol as isize) == 0
                     || (cs + end.extra < ce
                         // Don't add space for double-wide
                         // char; endcol will be on last byte
                         // of multi-byte char.
-                        && (h.head_off)(p, p.offset(endcol as isize)) == 0)
+                        && h.head_off(p, p.offset(endcol as isize)) == 0)
                 {
                     if start.line == end.line && start.col == end.col {
                         // Special case: inside a single char
@@ -1471,7 +1204,7 @@ unsafe fn charwise_block_prep(
             }
         }
         if endcol == i32::MAX {
-            endcol = (h.line_len)(lnum);
+            endcol = h.line_len(lnum);
         }
         if startcol > endcol || (*bdp).is_one_char != 0 {
             (*bdp).textlen = 0;
@@ -1504,7 +1237,7 @@ unsafe fn skip_comment(
 ) -> *mut u8 {
     unsafe {
         let mut comment_flags: *mut u8 = ptr::null_mut();
-        let leader_offset = (h.last_leader_offset)(line, &raw mut comment_flags);
+        let leader_offset = h.last_leader_offset(line, &raw mut comment_flags);
 
         *is_comment = false;
         if leader_offset != -1 {
@@ -1525,7 +1258,7 @@ unsafe fn skip_comment(
             return line;
         }
 
-        let lead_len = (h.leader_len)(line, &raw mut comment_flags, include_space);
+        let lead_len = h.leader_len(line, &raw mut comment_flags, include_space);
 
         if lead_len == 0 {
             return line;
@@ -1561,44 +1294,44 @@ const OP_COLON: i32 = 10;
 /// Handle the ":" and filter operators: stuff the command line start.
 unsafe fn op_colon(h: &OpsHost, oap: *mut c_void) {
     unsafe {
-        let b = *h.current_buf;
+        let b = *h.current_buf();
         let cur = cursor(h);
-        let start: Position = load(oap, h.op_start);
-        let end: Position = load(oap, h.op_end);
-        let op_type: i32 = load(oap, h.op_type);
-        let stuff = |s: &core::ffi::CStr| (h.stuff)(s.as_ptr().cast());
+        let start: Position = load(oap, h.op_start());
+        let end: Position = load(oap, h.op_end());
+        let op_type: i32 = load(oap, h.op_type());
+        let stuff = |s: &core::ffi::CStr| h.stuff(s.as_ptr().cast());
 
-        (h.stuffchar)(i32::from(b':'));
-        if load::<bool>(oap, h.op_is_visual) {
+        h.stuffchar(i32::from(b':'));
+        if load::<bool>(oap, h.op_is_visual()) {
             stuff(c"'<,'>");
         } else {
             // Make the range look nice, so it can be repeated.
             if start.line == (*cur).line {
-                (h.stuffchar)(i32::from(b'.'));
+                h.stuffchar(i32::from(b'.'));
             } else {
-                (h.stuffnum)(start.line);
+                h.stuffnum(start.line);
             }
 
             // When using !! on a closed fold the range ".!" works best to operate
             // on, it will be made the whole closed fold later.
             let mut end_of_start_fold = start.line;
-            (h.has_folding)(start.line, &raw mut end_of_start_fold);
+            h.has_folding(start.line, &raw mut end_of_start_fold);
             if end.line != start.line && end.line != end_of_start_fold {
                 // Make it a range with the end line.
-                (h.stuffchar)(i32::from(b','));
+                h.stuffchar(i32::from(b','));
                 if end.line == (*cur).line {
-                    (h.stuffchar)(i32::from(b'.'));
-                } else if end.line == load::<i32>(b, h.buf_lines) {
-                    (h.stuffchar)(i32::from(b'$'));
+                    h.stuffchar(i32::from(b'.'));
+                } else if end.line == load::<i32>(b, h.buf_lines()) {
+                    h.stuffchar(i32::from(b'$'));
                 } else if start.line == (*cur).line
                     // do not use ".+number" for a closed fold, it would count
                     // folded lines twice
-                    && !(h.has_folding)(end.line, ptr::null_mut())
+                    && !h.has_folding(end.line, ptr::null_mut())
                 {
                     stuff(c".+");
-                    (h.stuffnum)(load::<i32>(oap, h.op_line_count) - 1);
+                    h.stuffnum(load::<i32>(oap, h.op_line_count()) - 1);
                 } else {
-                    (h.stuffnum)(end.line);
+                    h.stuffnum(end.line);
                 }
             }
         }
@@ -1606,14 +1339,14 @@ unsafe fn op_colon(h: &OpsHost, oap: *mut c_void) {
             stuff(c"!");
         }
         if op_type == OP_INDENT {
-            (h.stuff)((h.equalprg)());
+            h.stuff(h.equalprg());
             stuff(c"\n");
         } else if op_type == OP_FORMAT {
-            let local: *const u8 = load(b, h.buf_fp);
+            let local: *const u8 = load(b, h.buf_fp());
             if *local != 0 {
-                (h.stuff)(local);
-            } else if **h.formatprg != 0 {
-                (h.stuff)(*h.formatprg);
+                h.stuff(local);
+            } else if **h.formatprg() != 0 {
+                h.stuff(*h.formatprg());
             } else {
                 stuff(c"fmt");
             }
@@ -1628,31 +1361,32 @@ export!(reovim_op_colon,op_colon,(oap:*mut c_void) -> ());
 /// Set the start and end virtual columns of a blockwise operation.
 unsafe fn get_op_vcol(h: &OpsHost, oap: *mut c_void, redo_visual_vcol: i32, initial: bool) {
     unsafe {
-        let w = *h.current_win;
+        let w = *h.current_win();
         let cur = cursor(h);
-        let ostart = field::<Position>(oap, h.op_start);
-        let oend = field::<Position>(oap, h.op_end);
-        let start_vcol = field::<i32>(oap, h.op_start_vcol);
-        let end_vcol = field::<i32>(oap, h.op_end_vcol);
+        let ostart = field::<Position>(oap, h.op_start());
+        let oend = field::<Position>(oap, h.op_end());
+        let start_vcol = field::<i32>(oap, h.op_start_vcol());
+        let end_vcol = field::<i32>(oap, h.op_end_vcol());
         let mut start = 0;
         let mut end = 0;
 
-        if *h.visual_mode != 22 || (!initial && (*oend).col < load::<i32>(w, h.win_view_width)) {
+        if *h.visual_mode() != 22 || (!initial && (*oend).col < load::<i32>(w, h.win_view_width()))
+        {
             return;
         }
 
-        *field::<i32>(oap, h.op_motion_type) = MT_BLOCK_WISE;
+        *field::<i32>(oap, h.op_motion_type()) = MT_BLOCK_WISE;
 
         // prevent from moving onto a trail byte
-        (h.mb_adjustpos)(oend);
+        h.mb_adjustpos(oend);
 
-        (h.vvcol)(ostart, start_vcol, end_vcol);
-        if !*h.redo_visual_busy {
-            (h.vvcol)(oend, &raw mut start, &raw mut end);
+        h.vvcol(ostart, start_vcol, end_vcol);
+        if !*h.redo_visual_busy() {
+            h.vvcol(oend, &raw mut start, &raw mut end);
 
             *start_vcol = (*start_vcol).min(start);
             if end > *end_vcol {
-                if initial && **h.selection == b'e' && start >= 1 && start > *end_vcol {
+                if initial && **h.selection() == b'e' && start >= 1 && start > *end_vcol {
                     *end_vcol = start - 1;
                 } else {
                     *end_vcol = end;
@@ -1661,16 +1395,16 @@ unsafe fn get_op_vcol(h: &OpsHost, oap: *mut c_void, redo_visual_vcol: i32, init
         }
 
         // if '$' was used, get oap->end_vcol from longest line
-        if load::<i32>(w, h.win_curswant) == i32::MAX {
+        if load::<i32>(w, h.win_curswant()) == i32::MAX {
             (*cur).col = i32::MAX;
             *end_vcol = 0;
             (*cur).line = (*ostart).line;
             while (*cur).line <= (*oend).line {
-                (h.vvcol)(cur, ptr::null_mut(), &raw mut end);
+                h.vvcol(cur, ptr::null_mut(), &raw mut end);
                 *end_vcol = (*end_vcol).max(end);
                 (*cur).line += 1;
             }
-        } else if *h.redo_visual_busy {
+        } else if *h.redo_visual_busy() {
             *end_vcol = *start_vcol + redo_visual_vcol - 1;
         }
 
@@ -1680,11 +1414,11 @@ unsafe fn get_op_vcol(h: &OpsHost, oap: *mut c_void, redo_visual_vcol: i32, init
         // (Actually, this does convert column positions into character
         // positions)
         (*cur).line = (*oend).line;
-        (h.coladvance)(*end_vcol);
+        h.coladvance(*end_vcol);
         *oend = *cur;
 
         *cur = *ostart;
-        (h.coladvance)(*start_vcol);
+        h.coladvance(*start_vcol);
         *ostart = *cur;
     }
 }
@@ -1693,34 +1427,34 @@ export!(reovim_get_op_vcol,get_op_vcol,(oap:*mut c_void,redo_visual_vcol:i32,ini
 /// Handle the "g@" operator: call 'operatorfunc'.
 unsafe fn op_function(h: &OpsHost, oap: *const c_void) {
     unsafe {
-        let b = *h.current_buf;
-        let op_start = field::<Position>(b, h.buf_op_start);
-        let op_end = field::<Position>(b, h.buf_op_end);
+        let b = *h.current_buf();
+        let op_start = field::<Position>(b, h.buf_op_start());
+        let op_end = field::<Position>(b, h.buf_op_end());
         let orig_start = *op_start;
         let orig_end = *op_end;
         let oap = oap.cast_mut();
 
-        if **h.operatorfunc == 0 {
-            (h.emsg_opfunc_empty)();
+        if **h.operatorfunc() == 0 {
+            h.emsg_opfunc_empty();
         } else {
             // Set '[ and '] marks to text to be operated on.
-            *op_start = load(oap, h.op_start);
-            *op_end = load(oap, h.op_end);
-            let motion_type: i32 = load(oap, h.op_motion_type);
-            if motion_type != MT_LINE_WISE && !load::<bool>(oap, h.op_inclusive) {
+            *op_start = load(oap, h.op_start());
+            *op_end = load(oap, h.op_end());
+            let motion_type: i32 = load(oap, h.op_motion_type());
+            if motion_type != MT_LINE_WISE && !load::<bool>(oap, h.op_inclusive()) {
                 // Exclude the end position.
-                (h.decl)(op_end);
+                h.decl(op_end);
             }
 
             // Reset virtual_op and finish_op so that 'virtualedit' can be changed
             // in the function; the callback shim saves and restores them.
-            (h.opfunc_call)(motion_type);
+            h.opfunc_call(motion_type);
 
-            if (h.lockmarks)() {
+            if h.lockmarks() {
                 // the function may have switched buffers
-                let b = *h.current_buf;
-                *field::<Position>(b, h.buf_op_start) = orig_start;
-                *field::<Position>(b, h.buf_op_end) = orig_end;
+                let b = *h.current_buf();
+                *field::<Position>(b, h.buf_op_start()) = orig_start;
+                *field::<Position>(b, h.buf_op_end()) = orig_end;
             }
         }
     }
@@ -1745,9 +1479,9 @@ const OP_APPEND: i32 = 18;
 unsafe fn block_prep(h: &OpsHost, oap: *mut c_void, bdp: *mut BlockDef, lnum: i32, is_del: bool) {
     unsafe {
         let bd = &mut *bdp;
-        let op_type: i32 = load(oap, h.op_type);
-        let o_start_vcol: i32 = load(oap, h.op_start_vcol);
-        let o_end_vcol: i32 = load(oap, h.op_end_vcol);
+        let op_type: i32 = load(oap, h.op_type());
+        let o_start_vcol: i32 = load(oap, h.op_start_vcol());
+        let o_end_vcol: i32 = load(oap, h.op_end_vcol());
         let mut incr = 0;
         // Avoid a problem with unwanted linebreaks.
         let lbr_saved = reset_lbr(h);
@@ -1764,12 +1498,12 @@ unsafe fn block_prep(h: &OpsHost, oap: *mut c_void, bdp: *mut BlockDef, lnum: i3
         bd.end_char_vcols = 0;
         bd.start_char_vcols = 0;
 
-        let line = (h.line)(lnum);
+        let line = h.line(lnum);
         let mut prev_pstart = line;
 
         // Scan up to the block start; the charsize loop stays in C and fills
         // start_vcol, pre_whitesp and pre_whitesp_c.
-        let mut pstart = (h.block_scan_start)(
+        let mut pstart = h.block_scan_start(
             lnum,
             line,
             o_start_vcol,
@@ -1815,7 +1549,7 @@ unsafe fn block_prep(h: &OpsHost, oap: *mut c_void, bdp: *mut BlockDef, lnum: i3
             } else {
                 let mut vcol = bd.end_vcol;
                 let mut prev_pend = pend;
-                pend = (h.block_scan_end)(
+                pend = h.block_scan_end(
                     lnum,
                     line,
                     pend,
@@ -1833,9 +1567,9 @@ unsafe fn block_prep(h: &OpsHost, oap: *mut c_void, bdp: *mut BlockDef, lnum: i3
                     // Disadvantage: can lead to trailing spaces when the line is
                     // short where the text is put
                     // if (!is_del || oap->op_type == OP_APPEND)
-                    if op_type == OP_APPEND || *h.virtual_op != 0 {
-                        bd.endspaces =
-                            o_end_vcol - bd.end_vcol + i32::from(load::<bool>(oap, h.op_inclusive));
+                    if op_type == OP_APPEND || *h.virtual_op() != 0 {
+                        bd.endspaces = o_end_vcol - bd.end_vcol
+                            + i32::from(load::<bool>(oap, h.op_inclusive()));
                     }
                 } else if bd.end_vcol > o_end_vcol {
                     bd.endspaces = bd.end_vcol - o_end_vcol - 1;
@@ -1866,8 +1600,8 @@ export!(reovim_block_prep,block_prep,(oap:*mut c_void,bdp:*mut BlockDef,lnum:i32
 unsafe fn op_change(h: &OpsHost, oap: *mut c_void) -> i32 {
     unsafe {
         let cur = cursor(h);
-        let ostart: Position = load(oap, h.op_start);
-        let motion_type: i32 = load(oap, h.op_motion_type);
+        let ostart: Position = load(oap, h.op_start());
+        let motion_type: i32 = load(oap, h.op_motion_type());
         let mut pre_textlen = 0;
         let mut pre_indent = 0;
         let mut bd: BlockDef = core::mem::zeroed();
@@ -1875,63 +1609,63 @@ unsafe fn op_change(h: &OpsHost, oap: *mut c_void) -> i32 {
         let mut l = ostart.col;
         if motion_type == MT_LINE_WISE {
             l = 0;
-            (h.set_can_si)();
+            h.set_can_si();
         }
 
         // First delete the text in the region.  In an empty buffer only need to
         // save for undo
-        if (h.buf_empty)() {
-            if (h.u_save_cursor)() == 0 {
+        if h.buf_empty() {
+            if h.u_save_cursor() == 0 {
                 return 0;
             }
-        } else if (h.op_delete)(oap) == 0 {
+        } else if h.op_delete(oap) == 0 {
             return 0;
         }
 
-        if l > (*cur).col && *(h.line)((*cur).line) != 0 && *h.virtual_op == 0 {
-            (h.inc_cursor)();
+        if l > (*cur).col && *h.line((*cur).line) != 0 && *h.virtual_op() == 0 {
+            h.inc_cursor();
         }
 
         // check for still on same line (<CR> in inserted text meaningless)
         // skip blank lines too
         if motion_type == MT_BLOCK_WISE {
             // Add spaces before getting the current length.
-            if *h.virtual_op != 0 && ((*cur).extra > 0 || (h.gchar_cursor)() == 0) {
-                (h.coladvance_force_viscol)();
+            if *h.virtual_op() != 0 && ((*cur).extra > 0 || h.gchar_cursor() == 0) {
+                h.coladvance_force_viscol();
             }
-            let firstline = (h.line)(ostart.line);
-            pre_textlen = (h.line_len)(ostart.line);
-            pre_indent = (h.whitecols)(firstline);
+            let firstline = h.line(ostart.line);
+            pre_textlen = h.line_len(ostart.line);
+            pre_indent = h.whitecols(firstline);
             bd.textcol = (*cur).col;
         }
 
         if motion_type == MT_LINE_WISE {
-            (h.fix_indent)();
+            h.fix_indent();
         }
 
         // Reset finish_op now, don't want it set inside edit().
-        let retval = (h.edit_insert)();
+        let retval = h.edit_insert();
 
         // In Visual block mode, handle copying the new text to all lines of the
         // block.
         // Don't repeat the insert when Insert mode ended with CTRL-C.
-        let oend: Position = load(oap, h.op_end);
-        if motion_type == MT_BLOCK_WISE && ostart.line != oend.line && !(h.got_int)() {
+        let oend: Position = load(oap, h.op_end());
+        if motion_type == MT_BLOCK_WISE && ostart.line != oend.line && !h.got_int() {
             // Auto-indenting may have changed the indent.  If the cursor was past
             // the indent, exclude that indent change from the inserted text.
-            let firstline = (h.line)(ostart.line);
+            let firstline = h.line(ostart.line);
             if bd.textcol > pre_indent {
-                let new_indent = (h.whitecols)(firstline);
+                let new_indent = h.whitecols(firstline);
 
                 pre_textlen += new_indent - pre_indent;
                 bd.textcol += new_indent - pre_indent;
             }
 
-            let ins_len = (h.line_len)(ostart.line) - pre_textlen;
+            let ins_len = h.line_len(ostart.line) - pre_textlen;
             if ins_len > 0 {
                 // Subsequent calls to ml_get() flush the firstline data - take a
                 // copy of the inserted text.
-                let ins_text = (h.xmalloc)(ins_len as usize + 1);
+                let ins_text = h.xmalloc(ins_len as usize + 1);
                 ptr::copy_nonoverlapping(
                     firstline.offset(bd.textcol as isize),
                     ins_text,
@@ -1940,8 +1674,8 @@ unsafe fn op_change(h: &OpsHost, oap: *mut c_void) -> i32 {
                 *ins_text.add(ins_len as usize) = 0;
                 let mut linenr = ostart.line + 1;
                 while linenr <= oend.line {
-                    (h.block_prep)(oap, &raw mut bd, linenr, true);
-                    if bd.is_short == 0 || *h.virtual_op != 0 {
+                    h.block_prep(oap, &raw mut bd, linenr, true);
+                    if bd.is_short == 0 || *h.virtual_op() != 0 {
                         let mut vpos = Position {
                             line: 0,
                             col: 0,
@@ -1952,13 +1686,13 @@ unsafe fn op_change(h: &OpsHost, oap: *mut c_void) -> i32 {
                         // initial coladd offset as part of "startspaces"
                         if bd.is_short != 0 {
                             vpos.line = linenr;
-                            (h.getvpos)(&raw mut vpos, load::<i32>(oap, h.op_start_vcol));
+                            h.getvpos(&raw mut vpos, load::<i32>(oap, h.op_start_vcol()));
                         } else {
                             vpos.extra = 0;
                         }
-                        let oldp = (h.line)(linenr);
-                        let newp = (h.xmalloc)(
-                            (h.line_len)(linenr) as usize
+                        let oldp = h.line(linenr);
+                        let newp = h.xmalloc(
+                            h.line_len(linenr) as usize
                                 + vpos.extra as usize
                                 + ins_len as usize
                                 + 1,
@@ -1976,17 +1710,17 @@ unsafe fn op_change(h: &OpsHost, oap: *mut c_void) -> i32 {
                             newp.offset(newlen as isize),
                             strlen(rest) + 1,
                         );
-                        (h.ml_replace)(linenr, newp);
-                        (h.splice_cols)(linenr - 1, bd.textcol, 0, vpos.extra + ins_len);
+                        h.ml_replace(linenr, newp);
+                        h.splice_cols(linenr - 1, bd.textcol, 0, vpos.extra + ins_len);
                     }
                     linenr += 1;
                 }
-                (h.check_cursor)();
-                (h.changed_lines)(ostart.line + 1, oend.line + 1);
-                (h.xfree)(ins_text.cast());
+                h.check_cursor();
+                h.changed_lines(ostart.line + 1, oend.line + 1);
+                h.xfree(ins_text.cast());
             }
         }
-        (h.auto_format)();
+        h.auto_format();
 
         retval
     }
@@ -2001,11 +1735,11 @@ export!(reovim_op_change,op_change,(oap:*mut c_void) -> i32);
 unsafe fn op_addsub(h: &OpsHost, oap: *mut c_void, prenum1: i32, g_cmd: bool) {
     unsafe {
         let cur = cursor(h);
-        let b = *h.current_buf;
-        let op_type: i32 = load(oap, h.op_type);
-        let ostart = field::<Position>(oap, h.op_start);
-        let oend = field::<Position>(oap, h.op_end);
-        let motion_type: i32 = load(oap, h.op_motion_type);
+        let b = *h.current_buf();
+        let op_type: i32 = load(oap, h.op_type());
+        let ostart = field::<Position>(oap, h.op_start());
+        let oend = field::<Position>(oap, h.op_end());
+        let motion_type: i32 = load(oap, h.op_motion_type());
         let mut bd: BlockDef = core::mem::zeroed();
         let mut change_cnt = 0i64;
         let mut amount = prenum1;
@@ -2013,18 +1747,18 @@ unsafe fn op_addsub(h: &OpsHost, oap: *mut c_void, prenum1: i32, g_cmd: bool) {
         // do_addsub() might trigger re-evaluation of 'foldexpr' halfway, when the
         // buffer is not completely updated yet. Postpone updating folds until before
         // the call to changed_lines().
-        *h.disable_fold_update += 1;
+        *h.disable_fold_update() += 1;
 
-        if !*h.visual_active {
+        if !*h.visual_active() {
             let mut pos = *cur;
-            if (h.u_save_cursor)() == 0 {
-                *h.disable_fold_update -= 1;
+            if h.u_save_cursor() == 0 {
+                *h.disable_fold_update() -= 1;
                 return;
             }
-            change_cnt = i64::from((h.do_addsub)(op_type, &raw mut pos, 0, amount));
-            *h.disable_fold_update -= 1;
+            change_cnt = i64::from(h.do_addsub(op_type, &raw mut pos, 0, amount));
+            *h.disable_fold_update() -= 1;
             if change_cnt != 0 {
-                (h.changed_lines)(pos.line, pos.line + 1);
+                h.changed_lines(pos.line, pos.line + 1);
             }
         } else {
             let mut length;
@@ -2034,8 +1768,8 @@ unsafe fn op_addsub(h: &OpsHost, oap: *mut c_void, prenum1: i32, g_cmd: bool) {
                 extra: 0,
             };
 
-            if (h.u_save)((*ostart).line - 1, (*oend).line + 1) == 0 {
-                *h.disable_fold_update -= 1;
+            if h.u_save((*ostart).line - 1, (*oend).line + 1) == 0 {
+                *h.disable_fold_update() -= 1;
                 return;
             }
 
@@ -2043,35 +1777,35 @@ unsafe fn op_addsub(h: &OpsHost, oap: *mut c_void, prenum1: i32, g_cmd: bool) {
             while pos.line <= (*oend).line {
                 if motion_type == MT_BLOCK_WISE {
                     // Visual block mode
-                    (h.block_prep)(oap, &raw mut bd, pos.line, false);
+                    h.block_prep(oap, &raw mut bd, pos.line, false);
                     pos.col = bd.textcol;
                     length = bd.textlen;
                 } else if motion_type == MT_LINE_WISE {
                     (*cur).col = 0;
                     pos.col = 0;
-                    length = (h.line_len)(pos.line);
+                    length = h.line_len(pos.line);
                 } else {
                     // oap->motion_type == kMTCharWise
-                    if pos.line == (*ostart).line && !load::<bool>(oap, h.op_inclusive) {
-                        (h.dec)(oend);
+                    if pos.line == (*ostart).line && !load::<bool>(oap, h.op_inclusive()) {
+                        h.dec(oend);
                     }
-                    length = (h.line_len)(pos.line);
+                    length = h.line_len(pos.line);
                     pos.col = 0;
                     if pos.line == (*ostart).line {
                         pos.col += (*ostart).col;
                         length -= (*ostart).col;
                     }
                     if pos.line == (*oend).line {
-                        length = (h.line_len)((*oend).line);
+                        length = h.line_len((*oend).line);
                         (*oend).col = (*oend).col.min(length - 1);
                         length = (*oend).col - pos.col + 1;
                     }
                 }
-                let one_change = (h.do_addsub)(op_type, &raw mut pos, length, amount);
+                let one_change = h.do_addsub(op_type, &raw mut pos, length, amount);
                 if one_change {
                     // Remember the start position of the first change.
                     if change_cnt == 0 {
-                        startpos = load(b, h.buf_op_start);
+                        startpos = load(b, h.buf_op_start());
                     }
                     change_cnt += 1;
                 }
@@ -2082,24 +1816,24 @@ unsafe fn op_addsub(h: &OpsHost, oap: *mut c_void, prenum1: i32, g_cmd: bool) {
                 pos.line += 1;
             }
 
-            *h.disable_fold_update -= 1;
+            *h.disable_fold_update() -= 1;
             if change_cnt != 0 {
-                (h.changed_lines)((*ostart).line, (*oend).line + 1);
+                h.changed_lines((*ostart).line, (*oend).line + 1);
             }
 
-            if change_cnt == 0 && load::<bool>(oap, h.op_is_visual) {
+            if change_cnt == 0 && load::<bool>(oap, h.op_is_visual()) {
                 // No change: need to remove the Visual selection
-                (h.redraw_inverted)();
+                h.redraw_inverted();
             }
 
             // Set '[ mark if something changed. Keep the last end
             // position from do_addsub().
-            if change_cnt > 0 && !(h.lockmarks)() {
-                *field::<Position>(b, h.buf_op_start) = startpos;
+            if change_cnt > 0 && !h.lockmarks() {
+                *field::<Position>(b, h.buf_op_start()) = startpos;
             }
 
-            if change_cnt > *h.report {
-                (h.addsub_message)(change_cnt);
+            if change_cnt > *h.report() {
+                h.addsub_message(change_cnt);
             }
         }
     }
@@ -2141,13 +1875,13 @@ unsafe fn do_addsub(
 ) -> bool {
     unsafe {
         let cur = cursor(h);
-        let b = *h.current_buf;
+        let b = *h.current_buf();
         let mut pre = 0i32;
         let mut n = 0u64;
         let mut blank_unsigned = false; // blank: treat as unsigned?
         let mut negative = false;
         let mut was_positive = true;
-        let visual = *h.visual_active;
+        let visual = *h.visual_active();
         let mut did_change = false;
         let save_cursor = *cur;
         let mut maxlen = 0;
@@ -2155,7 +1889,7 @@ unsafe fn do_addsub(
         let endpos;
         let mut save_coladd = 0;
 
-        let nf: *const u8 = load(b, h.buf_nf);
+        let nf: *const u8 = load(b, h.buf_nf());
         let do_hex = has_flag(nf, b'x'); // "heX"
         let do_oct = has_flag(nf, b'o'); // "Octal"
         let do_bin = has_flag(nf, b'b'); // "Bin"
@@ -2163,17 +1897,17 @@ unsafe fn do_addsub(
         let do_unsigned = has_flag(nf, b'u'); // "Unsigned"
         let do_blank = has_flag(nf, b'k'); // "blanK"
 
-        if (h.virtual_active)() {
+        if h.virtual_active() {
             save_coladd = (*pos).extra;
             (*pos).extra = 0;
         }
 
         *cur = *pos;
-        let ptr0: *const u8 = (h.line)((*pos).line);
-        let linelen = (h.line_len)((*pos).line);
+        let ptr0: *const u8 = h.line((*pos).line);
+        let linelen = h.line_len((*pos).line);
         let mut col = (*pos).col;
         let at = |i: i32| *ptr0.offset(i as isize);
-        let head = |i: i32| (h.head_off)(ptr0, ptr0.offset(i as isize));
+        let head = |i: i32| h.head_off(ptr0, ptr0.offset(i as isize));
         let bdigit = |c: u8| c == b'0' || c == b'1';
         let alpha = |c: u8| c.is_ascii_alphabetic();
         let white = |c: u8| c == b' ' || c == b'\t';
@@ -2184,7 +1918,7 @@ unsafe fn do_addsub(
             }
 
             // First check if we are on a hexadecimal number, after the "0x".
-            if !*h.visual_active {
+            if !*h.visual_active() {
                 if do_bin {
                     while col > 0 && bdigit(at(col)) {
                         col -= 1;
@@ -2253,7 +1987,7 @@ unsafe fn do_addsub(
                     && !at(col).is_ascii_digit()
                     && !(do_alpha && alpha(at(col)))
                 {
-                    let mb_len = (h.ptr2len)(ptr0.offset(col as isize));
+                    let mb_len = h.ptr2len(ptr0.offset(col as isize));
 
                     col += mb_len;
                     length -= mb_len;
@@ -2277,7 +2011,7 @@ unsafe fn do_addsub(
             let mut firstdigit = i32::from(at(col));
             let fd_alpha = |fd: i32| alpha(fd as u8);
             if !(firstdigit as u8).is_ascii_digit() && !(do_alpha && fd_alpha(firstdigit)) {
-                (h.beep_flush)();
+                h.beep_flush();
                 break 'theend;
             }
 
@@ -2303,8 +2037,8 @@ unsafe fn do_addsub(
                 (*cur).col = col;
                 startpos = *cur;
                 did_change = true;
-                (h.del_char)();
-                (h.ins_char)(firstdigit);
+                h.del_char();
+                h.ins_char(firstdigit);
                 endpos = *cur;
                 (*cur).col = col;
             } else {
@@ -2319,8 +2053,8 @@ unsafe fn do_addsub(
                 }
 
                 // get the number value (unsigned)
-                if visual && *h.visual_mode != i32::from(b'V') {
-                    maxlen = if (h.visual_curswant_maxcol)() {
+                if visual && *h.visual_mode() != i32::from(b'V') {
+                    maxlen = if h.visual_curswant_maxcol() {
                         linelen - col
                     } else {
                         length
@@ -2328,7 +2062,7 @@ unsafe fn do_addsub(
                 }
 
                 let mut overflow = false;
-                (h.str2nr)(
+                h.str2nr(
                     ptr0.offset(col as isize),
                     &raw mut pre,
                     &raw mut length,
@@ -2409,7 +2143,7 @@ unsafe fn do_addsub(
                 startpos = *cur;
                 did_change = true;
                 let mut todel = length;
-                let mut c = (h.gchar_cursor)();
+                let mut c = h.gchar_cursor();
 
                 // Don't include the '-' in the length, only the length of the part
                 // after it is kept the same.
@@ -2420,19 +2154,19 @@ unsafe fn do_addsub(
                     todel -= 1;
                     // The C isalpha()/isupper() are locale dependent, so ask C:
                     // negative when "c" is not alphabetic, else whether it is upper case.
-                    let u = (h.alpha_upper)(c);
+                    let u = h.alpha_upper(c);
                     if u >= 0 {
                         HEXUPPER.store(u != 0, core::sync::atomic::Ordering::Relaxed);
                     }
                     // del_char() will mark line needing displaying
-                    (h.del_char)();
-                    c = (h.gchar_cursor)();
+                    h.del_char();
+                    c = h.gchar_cursor();
                 }
 
                 // Prepare the leading characters in buf1[].
                 // When there are many leading zeros it could be very long.
                 // Allocate a bit too much.
-                let buf1 = (h.xmalloc)((length as isize as usize).wrapping_add(NUMBUFLEN));
+                let buf1 = h.xmalloc((length as isize as usize).wrapping_add(NUMBUFLEN));
                 let mut p = buf1;
                 if negative && (!visual || was_positive) {
                     *p = b'-';
@@ -2494,8 +2228,8 @@ unsafe fn do_addsub(
                 *p.add(buf2.len()) = 0;
                 let buf1len = p.offset_from(buf1) as usize + buf2.len();
 
-                (h.ins_str)(buf1, buf1len); // insert the new number
-                (h.xfree)(buf1.cast());
+                h.ins_str(buf1, buf1len); // insert the new number
+                h.xfree(buf1.cast());
 
                 endpos = *cur;
                 if (*cur).col != 0 {
@@ -2503,10 +2237,10 @@ unsafe fn do_addsub(
                 }
             }
 
-            if !(h.lockmarks)() {
+            if !h.lockmarks() {
                 // set the '[ and '] marks
-                *field::<Position>(b, h.buf_op_start) = startpos;
-                let e = field::<Position>(b, h.buf_op_end);
+                *field::<Position>(b, h.buf_op_start()) = startpos;
+                let e = field::<Position>(b, h.buf_op_end());
                 *e = endpos;
                 if (*e).col > 0 {
                     (*e).col -= 1;
@@ -2517,8 +2251,8 @@ unsafe fn do_addsub(
         if visual {
             *cur = save_cursor;
         } else if did_change {
-            (h.set_curswant)();
-        } else if (h.virtual_active)() {
+            h.set_curswant();
+        } else if h.virtual_active() {
             (*cur).extra = save_coladd;
         }
 
@@ -2559,12 +2293,12 @@ unsafe fn do_join(
         let mut endcurr2 = 0i32;
         let mut currsize = 0i32; // size of the current line
         let mut sumsize = 0i32; // size of the long new line
-        let remove_comments = use_formatoptions && (h.has_format_option)(i32::from(b'j'));
+        let remove_comments = use_formatoptions && h.has_format_option(i32::from(b'j'));
         let mut prev_was_comment = false;
 
         if save_undo {
             let line = (*cursor(h)).line;
-            if (h.u_save)(line - 1, line + count as i32) == 0 {
+            if h.u_save(line - 1, line + count as i32) == 0 {
                 return 0;
             }
         }
@@ -2574,7 +2308,7 @@ unsafe fn do_join(
         // proper placement of each original line in the new one.
         let mut spaces = vec![0i32; count];
         let mut comments = vec![0i32; if remove_comments { count } else { 0 }];
-        let back = |start: *mut u8, p: *mut u8| p.sub((h.head_off)(start, p.sub(1)) as usize + 1);
+        let back = |start: *mut u8, p: *mut u8| p.sub(h.head_off(start, p.sub(1)) as usize + 1);
 
         // Don't move anything yet, just compute the final line length
         // and setup the array of space strings lengths
@@ -2583,12 +2317,12 @@ unsafe fn do_join(
         let mut t = 0i32;
         while t < count as i32 {
             let ti = t as usize;
-            curr_start = (h.line)((*cur).line + t);
+            curr_start = h.line((*cur).line + t);
             curr = curr_start;
-            if t == 0 && setmark && !(h.lockmarks)() {
+            if t == 0 && setmark && !h.lockmarks() {
                 // Set the '[ mark.
-                let wb: *mut c_void = load(*h.current_win, h.win_buffer);
-                let s = field::<Position>(wb, h.buf_op_start);
+                let wb: *mut c_void = load(*h.current_win(), h.win_buffer());
+                let s = field::<Position>(wb, h.buf_op_start());
                 (*s).line = (*cur).line;
                 (*s).col = strlen(curr) as i32;
             }
@@ -2611,11 +2345,11 @@ unsafe fn do_join(
                     && *curr != b')'
                     && sumsize != 0
                     && endcurr1 != i32::from(TAB)
-                    && (!(h.has_format_option)(i32::from(b'M'))
-                        || ((h.ptr2char)(curr) < 0x100 && endcurr1 < 0x100))
-                    && (!(h.has_format_option)(i32::from(b'B'))
-                        || ((h.ptr2char)(curr) < 0x100 && !(h.eat_space)(endcurr1))
-                        || (endcurr1 < 0x100 && !(h.eat_space)((h.ptr2char)(curr))))
+                    && (!h.has_format_option(i32::from(b'M'))
+                        || (h.ptr2char(curr) < 0x100 && endcurr1 < 0x100))
+                    && (!h.has_format_option(i32::from(b'B'))
+                        || (h.ptr2char(curr) < 0x100 && !h.eat_space(endcurr1))
+                        || (endcurr1 < 0x100 && !h.eat_space(h.ptr2char(curr))))
                 {
                     // don't add a space if the line is ending in a space
                     if endcurr1 == i32::from(b' ') {
@@ -2624,7 +2358,7 @@ unsafe fn do_join(
                         spaces[ti] += 1;
                     }
                     // Extra space when 'joinspaces' set and line ends in '.', '?' or '!'.
-                    if *h.joinspaces != 0
+                    if *h.joinspaces() != 0
                         && (endcurr1 == i32::from(b'.')
                             || endcurr1 == i32::from(b'?')
                             || endcurr1 == i32::from(b'!'))
@@ -2634,9 +2368,9 @@ unsafe fn do_join(
                 }
             }
 
-            if t > 0 && *h.splice_pending_count == 0 {
+            if t > 0 && *h.splice_pending_count() == 0 {
                 let removed = curr.offset_from(curr_start) as i32;
-                (h.join_splice)((*cur).line - 1, sumsize, removed, spaces[ti]);
+                h.join_splice((*cur).line - 1, sumsize, removed, spaces[ti]);
             }
             currsize = strlen(curr) as i32;
             sumsize += currsize + spaces[ti];
@@ -2645,14 +2379,14 @@ unsafe fn do_join(
             if insert_space && currsize > 0 {
                 let mut cend = curr.offset(currsize as isize);
                 cend = back(curr, cend);
-                endcurr1 = (h.ptr2char)(cend);
+                endcurr1 = h.ptr2char(cend);
                 if cend > curr {
                     cend = back(curr, cend);
-                    endcurr2 = (h.ptr2char)(cend);
+                    endcurr2 = h.ptr2char(cend);
                 }
             }
-            (h.line_breakcheck)();
-            if (h.got_int)() {
+            h.line_breakcheck();
+            if h.got_int() {
                 return 0;
             }
             t += 1;
@@ -2663,7 +2397,7 @@ unsafe fn do_join(
 
         // allocate the space for the new line
         let newp_len = sumsize as usize;
-        let newp = (h.xmalloc)(newp_len + 1);
+        let newp = h.xmalloc(newp_len + 1);
         *newp.add(newp_len) = 0;
         let mut cend = newp.offset(sumsize as isize);
 
@@ -2674,7 +2408,7 @@ unsafe fn do_join(
         // column.  This is not Vi compatible, but Vi deletes the marks, thus that
         // should not really be a problem.
 
-        *h.splice_pending_count += 1;
+        *h.splice_pending_count() += 1;
 
         let mut t = count as i32 - 1;
         loop {
@@ -2693,13 +2427,13 @@ unsafe fn do_join(
             let lnum = (*cur).line + t;
             let col_amount = cend.offset_from(newp) as i32 - spaces_removed;
 
-            (h.mark_col_adjust)(lnum, 0, -t, col_amount, spaces_removed);
+            h.mark_col_adjust(lnum, 0, -t, col_amount, spaces_removed);
 
             if t == 0 {
                 break;
             }
 
-            curr_start = (h.line)((*cur).line + t - 1);
+            curr_start = h.line((*cur).line + t - 1);
             curr = curr_start;
             if remove_comments {
                 curr = curr.offset(comments[ti - 1] as isize);
@@ -2711,38 +2445,38 @@ unsafe fn do_join(
             t -= 1;
         }
 
-        (h.ml_replace_len)((*cur).line, newp, newp_len);
+        h.ml_replace_len((*cur).line, newp, newp_len);
 
-        if setmark && !(h.lockmarks)() {
+        if setmark && !h.lockmarks() {
             // Set the '] mark.
-            let wb: *mut c_void = load(*h.current_win, h.win_buffer);
-            let e = field::<Position>(wb, h.buf_op_end);
+            let wb: *mut c_void = load(*h.current_win(), h.win_buffer());
+            let e = field::<Position>(wb, h.buf_op_end());
             (*e).line = (*cur).line;
             (*e).col = sumsize;
         }
 
         // Only report the change in the first line here, del_lines() will report
         // the deleted line.
-        (h.changed_lines_col)((*cur).line, currsize, (*cur).line + 1);
+        h.changed_lines_col((*cur).line, currsize, (*cur).line + 1);
 
         // Delete following lines. To do this we move the cursor there
         // briefly, and then move it back. After del_lines() the cursor may
         // have moved up (last line deleted), so the current lnum is kept in t.
         let t = (*cur).line;
         (*cur).line += 1;
-        (h.del_lines)(count as i32 - 1);
+        h.del_lines(count as i32 - 1);
         (*cur).line = t;
-        *h.splice_pending_count -= 1;
-        (h.clear_deleted_bytes2)();
+        *h.splice_pending_count() -= 1;
+        h.clear_deleted_bytes2();
 
         // Set the cursor column:
         // Vi compatible: use the column of the first join
         // vim:             use the column of the last join
-        (*cur).col = if (h.cpo_joincol)() { currsize } else { col };
-        (h.check_cursor_col)();
+        (*cur).col = if h.cpo_joincol() { currsize } else { col };
+        h.check_cursor_col();
 
         (*cur).extra = 0;
-        (h.set_curswant)();
+        h.set_curswant();
 
         1
     }
@@ -2756,8 +2490,8 @@ export!(reovim_do_join,do_join,(count:usize,insert_space:bool,save_undo:bool,use
 /// @param dict  when not NULL, store the info there instead of showing it.
 unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
     unsafe {
-        let b = *h.current_buf;
-        let w = *h.current_win;
+        let b = *h.current_buf();
+        let w = *h.current_win();
         let cur = cursor(h);
         let mut byte_count = 0i64;
         let mut bom_count = 0i64;
@@ -2774,25 +2508,25 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
         let mut min_pos = zero;
         let mut max_pos = zero;
         // C leaves this oparg_T uninitialised apart from the fields set below.
-        let mut oparg_storage = vec![0u64; h.op_size.div_ceil(8)];
+        let mut oparg_storage = vec![0u64; h.op_size().div_ceil(8)];
         let oparg: *mut c_void = oparg_storage.as_mut_ptr().cast();
         let mut bd: BlockDef = core::mem::zeroed();
-        let l_visual_active = *h.visual_active;
-        let l_visual_mode = *h.visual_mode;
+        let l_visual_active = *h.visual_active();
+        let l_visual_mode = *h.visual_mode();
 
         // Compute the length of the file in characters.
-        if (h.buf_empty)() {
+        if h.buf_empty() {
             if dict.is_null() {
-                (h.msg_no_lines)();
+                h.msg_no_lines();
                 return;
             }
         } else {
             let mut last_check = 100000i64;
             let mut line_count_selected = 0;
-            let eol_size = if (h.fileformat_dos)() { 2 } else { 1 };
+            let eol_size = if h.fileformat_dos() { 2 } else { 1 };
 
             if l_visual_active {
-                let v = *h.visual;
+                let v = *h.visual();
                 if (v.line, v.col, v.extra) < ((*cur).line, (*cur).col, (*cur).extra) {
                     min_pos = v;
                     max_pos = *cur;
@@ -2800,24 +2534,24 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                     min_pos = *cur;
                     max_pos = v;
                 }
-                if **h.selection == b'e' && max_pos.col > 0 {
+                if **h.selection() == b'e' && max_pos.col > 0 {
                     max_pos.col -= 1;
                 }
 
                 if l_visual_mode == 22 {
-                    let start_vcol = field::<i32>(oparg, h.op_start_vcol);
-                    let end_vcol = field::<i32>(oparg, h.op_end_vcol);
-                    *field::<bool>(oparg, h.op_is_visual) = true;
-                    *field::<i32>(oparg, h.op_motion_type) = MT_BLOCK_WISE;
-                    *field::<i32>(oparg, h.op_type) = 0; // OP_NOP
+                    let start_vcol = field::<i32>(oparg, h.op_start_vcol());
+                    let end_vcol = field::<i32>(oparg, h.op_end_vcol());
+                    *field::<bool>(oparg, h.op_is_visual()) = true;
+                    *field::<i32>(oparg, h.op_motion_type()) = MT_BLOCK_WISE;
+                    *field::<i32>(oparg, h.op_type()) = 0; // OP_NOP
                     // 'showbreak' is cleared around this getvcols() call in the callback.
-                    (h.getvcols_no_showbreak)(
+                    h.getvcols_no_showbreak(
                         &raw mut min_pos,
                         &raw mut max_pos,
                         start_vcol,
                         end_vcol,
                     );
-                    if load::<i32>(w, h.win_curswant) == i32::MAX {
+                    if load::<i32>(w, h.win_curswant()) == i32::MAX {
                         *end_vcol = i32::MAX;
                     }
                     // Swap the start, end vcol if needed
@@ -2831,11 +2565,11 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
             }
 
             let mut lnum = 1;
-            while lnum <= load::<i32>(b, h.buf_lines) {
+            while lnum <= load::<i32>(b, h.buf_lines()) {
                 // Check for a CTRL-C every 100000 characters.
                 if byte_count > last_check {
-                    (h.os_breakcheck)();
-                    if (h.got_int)() {
+                    h.os_breakcheck();
+                    if h.got_int() {
                         return;
                     }
                     last_check = byte_count + 100000;
@@ -2848,11 +2582,11 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
 
                     if l_visual_mode == 22 {
                         // virtual_op is set from virtual_active() around block_prep() in the callback.
-                        (h.block_prep_virtual)(oparg, &raw mut bd, lnum);
+                        h.block_prep_virtual(oparg, &raw mut bd, lnum);
                         s = bd.textstart;
                         len = bd.textlen;
                     } else if l_visual_mode == i32::from(b'V') {
-                        s = (h.line)(lnum);
+                        s = h.line(lnum);
                         len = i32::MAX;
                     } else if l_visual_mode == i32::from(b'v') {
                         let start_col = if lnum == min_pos.line { min_pos.col } else { 0 };
@@ -2862,7 +2596,7 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                             i32::MAX
                         };
 
-                        s = (h.line)(lnum).offset(start_col as isize);
+                        s = h.line(lnum).offset(start_col as isize);
                         len = end_col;
                     }
                     if !s.is_null() {
@@ -2874,8 +2608,8 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                             i64::from(len),
                             eol_size,
                         );
-                        if lnum == load::<i32>(b, h.buf_lines)
-                            && (h.buf_no_eol)()
+                        if lnum == load::<i32>(b, h.buf_lines())
+                            && h.buf_no_eol()
                             && (strlen(s) as i32) < len
                         {
                             byte_count_cursor -= i64::from(eol_size);
@@ -2888,7 +2622,7 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                     byte_count_cursor = byte_count
                         + line_count_info(
                             h,
-                            (h.line)(lnum),
+                            h.line(lnum),
                             &raw mut word_count_cursor,
                             &raw mut char_count_cursor,
                             i64::from((*cur).col) + 1,
@@ -2898,7 +2632,7 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                 // Add to the running totals
                 byte_count += line_count_info(
                     h,
-                    (h.line)(lnum),
+                    h.line(lnum),
                     &raw mut word_count,
                     &raw mut char_count,
                     i64::from(i32::MAX),
@@ -2908,11 +2642,11 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
             }
 
             // Correction for when last line doesn't have an EOL.
-            if (h.buf_no_eol)() {
+            if h.buf_no_eol() {
                 byte_count -= i64::from(eol_size);
             }
 
-            bom_count = i64::from((h.bomb_size)());
+            bom_count = i64::from(h.bomb_size());
             if dict.is_null() {
                 // The translated message text is formatted and shown by the callback.
                 let counts = [
@@ -2924,7 +2658,7 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                     byte_count,
                     bom_count,
                 ];
-                (h.pos_info_message)(
+                h.pos_info_message(
                     l_visual_active,
                     l_visual_mode,
                     &raw mut min_pos,
@@ -2945,7 +2679,7 @@ unsafe fn cursor_pos_info(h: &OpsHost, dict: *mut c_void) {
                 char_count_cursor,
                 word_count_cursor,
             ];
-            (h.pos_info_dict)(dict, l_visual_active, counts.as_ptr());
+            h.pos_info_dict(dict, l_visual_active, counts.as_ptr());
         }
     }
 }
@@ -2959,16 +2693,16 @@ fn pos_le(a: Position, b: Position) -> bool {
 unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
     unsafe {
         let cur = cursor(h);
-        let b = *h.current_buf;
-        let ostart = field::<Position>(oap, h.op_start);
-        let oend = field::<Position>(oap, h.op_end);
-        let motion_type: i32 = load(oap, h.op_motion_type);
+        let b = *h.current_buf();
+        let ostart = field::<Position>(oap, h.op_start());
+        let oend = field::<Position>(oap, h.op_end());
+        let motion_type: i32 = load(oap, h.op_motion_type());
         let mut n;
         let mut bd: BlockDef = core::mem::zeroed();
         let mut after_p: *mut u8 = ptr::null_mut();
         let mut had_ctrl_v_cr = false;
 
-        if (h.buf_empty)() || load::<bool>(oap, h.op_empty) {
+        if h.buf_empty() || load::<bool>(oap, h.op_empty()) {
             return 1; // nothing to do
         }
         if c == -1 {
@@ -2983,20 +2717,20 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
 
         mb_adjust_opend(h, oap);
 
-        if (h.u_save)((*ostart).line - 1, (*oend).line + 1) == 0 {
+        if h.u_save((*ostart).line - 1, (*oend).line + 1) == 0 {
             return 0;
         }
 
         // block mode replace
         if motion_type == MT_BLOCK_WISE {
-            let o_start_vcol: i32 = load(oap, h.op_start_vcol);
-            let o_end_vcol: i32 = load(oap, h.op_end_vcol);
-            bd.is_max = i32::from(load::<i32>(*h.current_win, h.win_curswant) == i32::MAX);
+            let o_start_vcol: i32 = load(oap, h.op_start_vcol());
+            let o_end_vcol: i32 = load(oap, h.op_end_vcol());
+            bd.is_max = i32::from(load::<i32>(*h.current_win(), h.win_curswant()) == i32::MAX);
             while (*cur).line <= (*oend).line {
                 'body: {
                     (*cur).col = 0; // make sure cursor position is valid
-                    (h.block_prep)(oap, &raw mut bd, (*cur).line, true);
-                    if bd.textlen == 0 && (*h.virtual_op == 0 || bd.is_max != 0) {
+                    h.block_prep(oap, &raw mut bd, (*cur).line, true);
+                    if bd.textlen == 0 && (*h.virtual_op() == 0 || bd.is_max != 0) {
                         break 'body; // nothing to replace
                     }
 
@@ -3005,13 +2739,13 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                     // Thus the number of characters may increase!
                     // If the range starts in virtual space, count the initial
                     // coladd offset as part of "startspaces"
-                    if *h.virtual_op != 0 && bd.is_short != 0 && *bd.textstart == 0 {
+                    if *h.virtual_op() != 0 && bd.is_short != 0 && *bd.textstart == 0 {
                         let mut vpos = Position {
                             line: (*cur).line,
                             col: 0,
                             extra: 0,
                         };
-                        (h.getvpos)(&raw mut vpos, o_start_vcol);
+                        h.getvpos(&raw mut vpos, o_start_vcol);
                         bd.startspaces += vpos.extra;
                         n = bd.startspaces;
                     } else {
@@ -3031,13 +2765,13 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                     };
                     // Figure out how many characters to replace.
                     let mut numc = o_end_vcol - o_start_vcol + 1;
-                    if bd.is_short != 0 && (*h.virtual_op == 0 || bd.is_max != 0) {
+                    if bd.is_short != 0 && (*h.virtual_op() == 0 || bd.is_max != 0) {
                         numc -= (o_end_vcol - bd.end_vcol) + 1;
                     }
 
                     // A double-wide character can be replaced only up to half the
                     // times.
-                    if (h.char2cells)(c) > 1 {
+                    if h.char2cells(c) > 1 {
                         if (numc & 1) != 0 && bd.is_short == 0 {
                             bd.endspaces += 1;
                             n += 1;
@@ -3048,10 +2782,10 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
 
                     // Compute bytes needed, move character count to num_chars.
                     let mut num_chars = numc;
-                    numc *= (h.char2len)(c);
+                    numc *= h.char2len(c);
 
-                    let mut oldp = (h.cursor_line)();
-                    let oldlen = (h.cursor_line_len)();
+                    let mut oldp = h.cursor_line();
+                    let oldlen = h.cursor_line_len();
 
                     let mut newp_size = bd.textcol as usize + bd.startspaces as usize;
                     let replace_chars =
@@ -3064,7 +2798,7 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                             );
                         }
                     }
-                    let newp = (h.xmalloc)(newp_size + 1);
+                    let newp = h.xmalloc(newp_size + 1);
                     *newp.add(newp_size) = 0;
                     // copy up to deleted part
                     ptr::copy(oldp, newp, bd.textcol as usize);
@@ -3089,7 +2823,7 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                             if num_chars < 0 {
                                 break;
                             }
-                            newp_len += (h.char2bytes)(c, newp.offset(newp_len as isize));
+                            newp_len += h.char2bytes(c, newp.offset(newp_len as isize));
                         }
                         if bd.is_short == 0 {
                             // insert post-spaces
@@ -3106,23 +2840,23 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                     } else {
                         // Replacing with \r or \n means splitting the line.
                         after_p_len = col as usize;
-                        after_p = (h.xmalloc)(after_p_len);
+                        after_p = h.xmalloc(after_p_len);
                         ptr::copy(oldp, after_p, after_p_len);
                         newrows = 1;
                     }
                     // replace the line
-                    (h.ml_replace)((*cur).line, newp);
-                    *h.splice_pending_count += 1;
+                    h.ml_replace((*cur).line, newp);
+                    *h.splice_pending_count() += 1;
                     let baselnum = (*cur).line;
                     if !after_p.is_null() {
-                        (h.ml_append)((*cur).line, after_p, after_p_len as i32);
+                        h.ml_append((*cur).line, after_p, after_p_len as i32);
                         (*cur).line += 1;
-                        (h.appended_lines_mark)((*cur).line, 1);
+                        h.appended_lines_mark((*cur).line, 1);
                         (*oend).line += 1;
-                        (h.xfree)(after_p.cast());
+                        h.xfree(after_p.cast());
                     }
-                    *h.splice_pending_count -= 1;
-                    (h.extmark_splice)(
+                    *h.splice_pending_count() -= 1;
+                    h.extmark_splice(
                         baselnum - 1,
                         bd.textcol,
                         0,
@@ -3140,12 +2874,12 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
             if motion_type == MT_LINE_WISE {
                 (*ostart).col = 0;
                 (*cur).col = 0;
-                (*oend).col = (h.line_len)((*oend).line);
+                (*oend).col = h.line_len((*oend).line);
                 if (*oend).col != 0 {
                     (*oend).col -= 1;
                 }
-            } else if !load::<bool>(oap, h.op_inclusive) {
-                (h.dec)(oend);
+            } else if !load::<bool>(oap, h.op_inclusive()) {
+                h.dec(oend);
             }
 
             // TODO(bfredl): we could batch all the splicing
@@ -3153,10 +2887,10 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
             while pos_le(*cur, *oend) {
                 let mut done = false;
 
-                n = (h.gchar_cursor)();
+                n = h.gchar_cursor();
                 if n != 0 {
-                    let new_byte_len = (h.char2len)(c);
-                    let old_byte_len = (h.ptr2len)((h.cursor_pos)());
+                    let new_byte_len = h.char2len(c);
+                    let old_byte_len = h.ptr2len(h.cursor_pos());
 
                     if new_byte_len > 1 || old_byte_len > 1 {
                         // This is slow, but it handles replacing characters
@@ -3173,21 +2907,21 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                             if (*cur).line == (*oend).line {
                                 // oap->end has to be recalculated when
                                 // the tab breaks
-                                end_vcol = (h.getviscol2)((*oend).col, (*oend).extra);
+                                end_vcol = h.getviscol2((*oend).col, (*oend).extra);
                             }
-                            (h.coladvance_force)((h.getviscol)());
+                            h.coladvance_force(h.getviscol());
                             if (*cur).line == (*oend).line {
-                                (h.getvpos)(oend, end_vcol);
+                                h.getvpos(oend, end_vcol);
                             }
                         }
                         // with "coladd" set may move to just after a TAB
-                        if (h.gchar_cursor)() != 0 {
+                        if h.gchar_cursor() != 0 {
                             pbyte(h, *cur, c);
                             done = true;
                         }
                     }
                 }
-                if !done && *h.virtual_op != 0 && (*cur).line == (*oend).line {
+                if !done && *h.virtual_op() != 0 && (*cur).line == (*oend).line {
                     let mut virtcols = (*oend).extra;
 
                     if (*cur).line == (*ostart).line
@@ -3200,15 +2934,15 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                     // oap->end has been trimmed so it's effectively inclusive;
                     // as a result an extra +1 must be counted so we don't
                     // trample the NUL byte.
-                    (h.coladvance_force)((h.getviscol2)((*oend).col, (*oend).extra) + 1);
+                    h.coladvance_force(h.getviscol2((*oend).col, (*oend).extra) + 1);
                     (*cur).col -= virtcols + 1;
                     while virtcols >= 0 {
-                        if (h.char2len)(c) > 1 {
+                        if h.char2len(c) > 1 {
                             replace_character(h, c);
                         } else {
                             pbyte(h, *cur, c);
                         }
-                        if (h.inc)(cur) == -1 {
+                        if h.inc(cur) == -1 {
                             break;
                         }
                         virtcols -= 1;
@@ -3216,20 +2950,20 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                 }
 
                 // Advance to next character, stop at the end of the file.
-                if (h.inc_cursor)() == -1 {
+                if h.inc_cursor() == -1 {
                     break;
                 }
             }
         }
 
         *cur = *ostart;
-        (h.check_cursor)();
-        (h.changed_lines_col)((*ostart).line, (*ostart).col, (*oend).line + 1);
+        h.check_cursor();
+        h.changed_lines_col((*ostart).line, (*ostart).col, (*oend).line + 1);
 
-        if !(h.lockmarks)() {
+        if !h.lockmarks() {
             // Set "'[" and "']" marks.
-            *field::<Position>(b, h.buf_op_start) = *ostart;
-            *field::<Position>(b, h.buf_op_end) = *oend;
+            *field::<Position>(b, h.buf_op_start()) = *ostart;
+            *field::<Position>(b, h.buf_op_end()) = *oend;
         }
 
         1
@@ -3242,24 +2976,24 @@ export!(reovim_op_replace,op_replace,(oap:*mut c_void,c:i32) -> i32);
 unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
     unsafe {
         let cur = cursor(h);
-        let ostart = field::<Position>(oap, h.op_start);
-        let oend = field::<Position>(oap, h.op_end);
-        let o_start_vcol = field::<i32>(oap, h.op_start_vcol);
-        let o_end_vcol = field::<i32>(oap, h.op_end_vcol);
-        let o_type = field::<i32>(oap, h.op_type);
-        let motion_type: i32 = load(oap, h.op_motion_type);
+        let ostart = field::<Position>(oap, h.op_start());
+        let oend = field::<Position>(oap, h.op_end());
+        let o_start_vcol = field::<i32>(oap, h.op_start_vcol());
+        let o_end_vcol = field::<i32>(oap, h.op_end_vcol());
+        let o_type = field::<i32>(oap, h.op_type());
+        let motion_type: i32 = load(oap, h.op_motion_type());
         let mut pre_textlen = 0;
         let mut ind_pre_col = 0;
         let mut ind_pre_vcol = 0;
         let mut bd: BlockDef = core::mem::zeroed();
 
         // edit() changes this - record it for OP_APPEND
-        bd.is_max = i32::from(load::<i32>(*h.current_win, h.win_curswant) == i32::MAX);
+        bd.is_max = i32::from(load::<i32>(*h.current_win(), h.win_curswant()) == i32::MAX);
 
         // vis block is still marked. Get rid of it now.
         (*cur).line = (*ostart).line;
-        (h.redraw_inverted)();
-        (h.update_screen)();
+        h.redraw_inverted();
+        h.update_screen();
 
         if motion_type == MT_BLOCK_WISE {
             // When 'virtualedit' is used, need to insert the extra spaces before
@@ -3270,25 +3004,25 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
             // state for the current window.  To override that state, we need to
             // set the window-local value of ve_flags rather than the global value.
             if (*cur).extra > 0 {
-                if (h.u_save_cursor)() == 0 {
+                if h.u_save_cursor() == 0 {
                     return;
                 }
                 let vcol = if *o_type == OP_APPEND {
                     *o_end_vcol + 1
                 } else {
-                    (h.getviscol)()
+                    h.getviscol()
                 };
-                (h.coladvance_force_ve_all)(vcol);
+                h.coladvance_force_ve_all(vcol);
                 if *o_type == OP_APPEND {
                     (*cur).col -= 1;
                 }
             }
             // Get the info about the block before entering the text
-            (h.block_prep)(oap, &raw mut bd, (*ostart).line, true);
+            h.block_prep(oap, &raw mut bd, (*ostart).line, true);
             // Get indent information
-            ind_pre_col = (h.whitecols_curline)();
-            ind_pre_vcol = (h.indent)();
-            pre_textlen = (h.line_len)((*ostart).line) - bd.textcol;
+            ind_pre_col = h.whitecols_curline();
+            ind_pre_vcol = h.indent();
+            pre_textlen = h.line_len((*ostart).line) - bd.textcol;
             if *o_type == OP_APPEND {
                 pre_textlen -= bd.textlen;
             }
@@ -3297,45 +3031,45 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
         if *o_type == OP_APPEND {
             if motion_type == MT_BLOCK_WISE && (*cur).extra == 0 {
                 // Move the cursor to the character right of the block.
-                (h.set_curswant)();
-                while *(h.cursor_pos)() != 0 && (*cur).col < bd.textcol + bd.textlen {
+                h.set_curswant();
+                while *h.cursor_pos() != 0 && (*cur).col < bd.textcol + bd.textlen {
                     (*cur).col += 1;
                 }
                 if bd.is_short != 0 && bd.is_max == 0 {
                     // First line was too short, make it longer and adjust the
                     // values in "bd".
-                    if (h.u_save_cursor)() == 0 {
+                    if h.u_save_cursor() == 0 {
                         return;
                     }
                     let mut i = 0;
                     while i < bd.endspaces {
-                        (h.ins_char)(i32::from(b' '));
+                        h.ins_char(i32::from(b' '));
                         i += 1;
                     }
                     bd.textlen += bd.endspaces;
                 }
             } else {
                 *cur = *oend;
-                (h.check_cursor_col)();
+                h.check_cursor_col();
 
                 // Works just like an 'i'nsert on the next character.
-                if *(h.line)((*cur).line) != 0 && *o_start_vcol != *o_end_vcol {
-                    (h.inc_cursor)();
+                if *h.line((*cur).line) != 0 && *o_start_vcol != *o_end_vcol {
+                    h.inc_cursor();
                 }
             }
         }
 
         let t1 = *ostart;
         let start_insert = *cur;
-        (h.edit_count)(count1);
+        h.edit_count(count1);
         // edit() may have moved to another window or buffer
         let cur = cursor(h);
-        let b = *h.current_buf;
+        let b = *h.current_buf();
 
         // When a tab was inserted, and the characters in front of the tab
         // have been converted to a tab as well, the column of the cursor
         // might have actually been reduced, so need to adjust here.
-        let orig: Position = load(b, h.buf_op_start_orig);
+        let orig: Position = load(b, h.buf_op_start_orig());
         if t1.line == orig.line && !pos_le(t1, orig) {
             *ostart = orig;
         }
@@ -3343,7 +3077,7 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
         // If user has moved off this line, we don't know what to do, so do
         // nothing.
         // Also don't repeat the insert when Insert mode ended with CTRL-C.
-        if (*cur).line != (*ostart).line || (h.got_int)() {
+        if (*cur).line != (*ostart).line || h.got_int() {
             return;
         }
 
@@ -3354,10 +3088,11 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
 
             // if indent kicked in, the firstline might have changed
             // but only do that, if the indent actually increased
-            let ind_post_col = (h.whitecols_curline)();
-            if load::<Position>(b, h.buf_op_start).col > ind_pre_col && ind_post_col > ind_pre_col {
+            let ind_post_col = h.whitecols_curline();
+            if load::<Position>(b, h.buf_op_start()).col > ind_pre_col && ind_post_col > ind_pre_col
+            {
                 bd.textcol += ind_post_col - ind_pre_col;
-                ind_post_vcol = (h.indent)();
+                ind_post_vcol = h.indent();
                 bd.start_vcol += ind_post_vcol - ind_pre_vcol;
                 did_indent = true;
             }
@@ -3365,9 +3100,9 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
             // The user may have used ":normal" or CTRL-O to change the position
             // of the first line.  Adjust for it: only if the line itself didn't
             // change and it isn't a "$" block.
-            let orig: Position = load(b, h.buf_op_start_orig);
+            let orig: Position = load(b, h.buf_op_start_orig());
             if (*ostart).line == orig.line && bd.is_max == 0 && !did_indent {
-                let t = (h.getviscol2)(orig.col, orig.extra);
+                let t = h.getviscol2(orig.col, orig.extra);
 
                 if *o_type == OP_INSERT && (*ostart).col + (*ostart).extra != orig.col + orig.extra
                 {
@@ -3399,7 +3134,7 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
                 (*oend).col += ind_post_col - ind_pre_col;
                 *o_end_vcol += ind_post_vcol - ind_pre_vcol;
             }
-            (h.block_prep)(oap, &raw mut bd2, (*ostart).line, true);
+            h.block_prep(oap, &raw mut bd2, (*ostart).line, true);
             if shift {
                 // undo for where "oap" is used below
                 (*ostart).col -= ind_post_col - ind_pre_col;
@@ -3420,14 +3155,14 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
 
             // Subsequent calls to ml_get() flush the firstline data - take a
             // copy of the required string.
-            let mut firstline = (h.line)((*ostart).line);
-            let mut len = (h.line_len)((*ostart).line);
+            let mut firstline = h.line((*ostart).line);
+            let mut len = h.line_len((*ostart).line);
             let mut add = bd.textcol;
             let mut offset = 0;
             if *o_type == OP_APPEND {
                 add += bd.textlen;
                 // account for pressing cursor in insert mode when '$' was used
-                let ins: Position = *h.insstart;
+                let ins: Position = *h.insstart();
                 if bd.is_max != 0 && start_insert.line == ins.line && start_insert.col > ins.col {
                     offset = start_insert.col - ins.col;
                     add -= offset;
@@ -3444,11 +3179,11 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
             len -= add;
             let ins_len = len - pre_textlen - offset;
             if pre_textlen >= 0 && ins_len > 0 {
-                let ins_text = (h.xmalloc)(ins_len as usize + 1);
+                let ins_text = h.xmalloc(ins_len as usize + 1);
                 ptr::copy_nonoverlapping(firstline, ins_text, ins_len as usize);
                 *ins_text.add(ins_len as usize) = 0;
                 // block handled here
-                if (h.u_save)((*ostart).line, (*oend).line + 1) == 1 {
+                if h.u_save((*ostart).line, (*oend).line + 1) == 1 {
                     block_insert(
                         h,
                         oap,
@@ -3460,8 +3195,8 @@ unsafe fn op_insert(h: &OpsHost, oap: *mut c_void, count1: i32) {
                 }
 
                 (*cur).col = (*ostart).col;
-                (h.check_cursor)();
-                (h.xfree)(ins_text.cast());
+                h.check_cursor();
+                h.xfree(ins_text.cast());
             }
         }
     }
@@ -3479,33 +3214,33 @@ const MT_CHAR_WISE: i32 = 0;
 unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
     unsafe {
         let cur = cursor(h);
-        let b = *h.current_buf;
-        let ostart = field::<Position>(oap, h.op_start);
-        let oend = field::<Position>(oap, h.op_end);
-        let motion = field::<i32>(oap, h.op_motion_type);
-        let op_type: i32 = load(oap, h.op_type);
-        let is_visual: bool = load(oap, h.op_is_visual);
-        let line_count = field::<i32>(oap, h.op_line_count);
+        let b = *h.current_buf();
+        let ostart = field::<Position>(oap, h.op_start());
+        let oend = field::<Position>(oap, h.op_end());
+        let motion = field::<i32>(oap, h.op_motion_type());
+        let op_type: i32 = load(oap, h.op_type());
+        let is_visual: bool = load(oap, h.op_is_visual());
+        let line_count = field::<i32>(oap, h.op_line_count());
         let mut bd: BlockDef = core::mem::zeroed();
-        let old_lcount: i32 = load(b, h.buf_lines);
+        let old_lcount: i32 = load(b, h.buf_lines());
 
-        if (h.buf_empty)() {
+        if h.buf_empty() {
             // nothing to do
             return 1;
         }
 
         // Nothing to delete, return here. Do prepare undo, for op_change().
-        if load::<bool>(oap, h.op_empty) {
-            return (h.u_save_cursor)();
+        if load::<bool>(oap, h.op_empty()) {
+            return h.u_save_cursor();
         }
 
-        if !(h.modifiable)() {
-            (h.emsg_modifiable)();
+        if !h.modifiable() {
+            h.emsg_modifiable();
             return 0;
         }
 
         // use the register given with CTRL_R, defaults to zero
-        (h.apply_visual_select_reg)(oap);
+        h.apply_visual_select_reg(oap);
 
         mb_adjust_opend(h, oap);
 
@@ -3516,15 +3251,15 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
             if *motion == MT_CHAR_WISE
                 && !is_visual
                 && *line_count > 1
-                && load::<i32>(oap, h.op_motion_force) == 0
+                && load::<i32>(oap, h.op_motion_force()) == 0
                 && op_type == OP_DELETE
             {
-                let mut p = (h.line)((*oend).line).offset((*oend).col as isize);
+                let mut p = h.line((*oend).line).offset((*oend).col as isize);
                 if *p != 0 {
-                    p = p.add(usize::from(load::<bool>(oap, h.op_inclusive)));
+                    p = p.add(usize::from(load::<bool>(oap, h.op_inclusive())));
                 }
                 p = skipwhite(p);
-                if *p == 0 && (h.inindent)(0) {
+                if *p == 0 && h.inindent(0) {
                     *motion = MT_LINE_WISE;
                 }
             }
@@ -3534,17 +3269,17 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
             if *motion != MT_LINE_WISE
                 && *line_count == 1
                 && op_type == OP_DELETE
-                && *(h.line)((*ostart).line) == 0
+                && *h.line((*ostart).line) == 0
             {
                 // It's an error to operate on an empty region, when 'E' included in
                 // 'cpoptions' (Vi compatible).
-                if *h.virtual_op != 0 {
+                if *h.virtual_op() != 0 {
                     // Virtual editing: Nothing gets deleted, but we set the '[ and ']
                     // marks as if it happened.
                     break 'setmarks;
                 }
-                if (h.cpo_has)(i32::from(b'E')) {
-                    (h.beep_flush)();
+                if h.cpo_has(i32::from(b'E')) {
+                    h.beep_flush();
                 }
                 return 1;
             }
@@ -3552,20 +3287,20 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
             // If a yank register was specified, put the deleted text into that
             // register.  For the black hole register '_' don't yank anything.
             // The register handling stays in C; it reports an invalid register.
-            if !(h.delete_yank)(oap) {
+            if !h.delete_yank(oap) {
                 return 1;
             }
 
             // block mode delete
             if *motion == MT_BLOCK_WISE {
-                if (h.u_save)((*ostart).line - 1, (*oend).line + 1) == 0 {
+                if h.u_save((*ostart).line - 1, (*oend).line + 1) == 0 {
                     return 0;
                 }
 
                 let mut lnum = (*cur).line;
                 while lnum <= (*oend).line {
                     'body: {
-                        (h.block_prep)(oap, &raw mut bd, lnum, true);
+                        h.block_prep(oap, &raw mut bd, lnum, true);
                         if bd.textlen == 0 {
                             // nothing to delete
                             break 'body;
@@ -3580,9 +3315,9 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                         // "n" == number of chars deleted
                         // If we delete a TAB, it may be replaced by several characters.
                         let n = bd.textlen - bd.startspaces - bd.endspaces;
-                        let oldp = (h.line)(lnum);
+                        let oldp = h.line(lnum);
                         let newp =
-                            (h.xmalloc)(((h.line_len)(lnum) as usize).wrapping_sub(n as usize) + 1);
+                            h.xmalloc((h.line_len(lnum) as usize).wrapping_sub(n as usize) + 1);
                         // copy up to deleted part
                         ptr::copy(oldp, newp, bd.textcol as usize);
                         // insert spaces
@@ -3599,9 +3334,9 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                             strlen(rest) + 1,
                         );
                         // replace the line
-                        (h.ml_replace)(lnum, newp);
+                        h.ml_replace(lnum, newp);
 
-                        (h.splice_cols)(
+                        h.splice_cols(
                             lnum - 1,
                             bd.textcol,
                             bd.textlen,
@@ -3611,8 +3346,8 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                     lnum += 1;
                 }
 
-                (h.check_cursor_col)();
-                (h.changed_lines_col)((*cur).line, (*cur).col, (*oend).line + 1);
+                h.check_cursor_col();
+                h.changed_lines_col((*cur).line, (*cur).col, (*oend).line + 1);
                 *line_count = 0; // no lines deleted
             } else if *motion == MT_LINE_WISE {
                 if op_type == OP_CHANGE {
@@ -3623,42 +3358,42 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                     if *line_count > 1 {
                         let lnum = (*cur).line;
                         (*cur).line += 1;
-                        (h.del_lines_undo)(*line_count - 1);
+                        h.del_lines_undo(*line_count - 1);
                         (*cur).line = lnum;
                     }
-                    if (h.u_save_cursor)() == 0 {
+                    if h.u_save_cursor() == 0 {
                         return 0;
                     }
                     // cursor on first non-white when 'autoindent' is set (remembered
                     // in did_ai/ai_col by the callback), else at column 0
-                    (h.beginline_for_change)();
-                    (h.truncate_line)(false); // delete the rest of the line,
+                    h.beginline_for_change();
+                    h.truncate_line(false); // delete the rest of the line,
                     // leaving cursor past last char in line
                     if *line_count > 1 {
-                        (h.u_clearline)(); // cancel 'U' command
+                        h.u_clearline(); // cancel 'U' command
                     }
                 } else {
-                    (h.del_lines_undo)(*line_count);
-                    (h.beginline)(1 | 4); // BL_WHITE | BL_FIX
-                    (h.u_clearline)(); // cancel 'U' command
+                    h.del_lines_undo(*line_count);
+                    h.beginline(1 | 4); // BL_WHITE | BL_FIX
+                    h.u_clearline(); // cancel 'U' command
                 }
             } else {
-                if *h.virtual_op != 0 {
+                if *h.virtual_op() != 0 {
                     // For virtualedit: break the tabs that are partly included.
-                    if (h.gchar_pos)(ostart) == i32::from(TAB) {
+                    if h.gchar_pos(ostart) == i32::from(TAB) {
                         let mut endcol = 0;
 
-                        if (h.u_save_cursor)() == 0 {
+                        if h.u_save_cursor() == 0 {
                             // save first line for undo
                             return 0;
                         }
                         if *line_count == 1 {
-                            endcol = (h.getviscol2)((*oend).col, (*oend).extra);
+                            endcol = h.getviscol2((*oend).col, (*oend).extra);
                         }
-                        (h.coladvance_force)((h.getviscol2)((*ostart).col, (*ostart).extra));
+                        h.coladvance_force(h.getviscol2((*ostart).col, (*ostart).extra));
                         *ostart = *cur;
                         if *line_count == 1 {
-                            (h.coladvance)(endcol);
+                            h.coladvance(endcol);
                             (*oend).col = (*cur).col;
                             (*oend).extra = (*cur).extra;
                             *cur = *ostart;
@@ -3666,45 +3401,45 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                     }
 
                     // Break a tab only when it's included in the area.
-                    if (h.gchar_pos)(oend) == i32::from(TAB)
+                    if h.gchar_pos(oend) == i32::from(TAB)
                         && (*oend).extra == 0
-                        && load::<bool>(oap, h.op_inclusive)
+                        && load::<bool>(oap, h.op_inclusive())
                     {
                         // save last line for undo
-                        if (h.u_save)((*oend).line - 1, (*oend).line + 1) == 0 {
+                        if h.u_save((*oend).line - 1, (*oend).line + 1) == 0 {
                             return 0;
                         }
                         *cur = *oend;
-                        (h.coladvance_force)((h.getviscol2)((*oend).col, (*oend).extra));
+                        h.coladvance_force(h.getviscol2((*oend).col, (*oend).extra));
                         *oend = *cur;
                         *cur = *ostart;
                     }
                     mb_adjust_opend(h, oap);
                 }
 
-                let inclusive = load::<bool>(oap, h.op_inclusive);
+                let inclusive = load::<bool>(oap, h.op_inclusive());
                 if *line_count == 1 {
                     // delete characters within one line
-                    if (h.u_save_cursor)() == 0 {
+                    if h.u_save_cursor() == 0 {
                         // save line for undo
                         return 0;
                     }
 
                     // if 'cpoptions' contains '$', display '$' at end of change
-                    if (h.cpo_has)(i32::from(b'$'))
+                    if h.cpo_has(i32::from(b'$'))
                         && op_type == OP_CHANGE
                         && (*oend).line == (*cur).line
                         && !is_visual
                     {
-                        (h.display_dollar)((*oend).col - i32::from(!inclusive));
+                        h.display_dollar((*oend).col - i32::from(!inclusive));
                     }
 
                     let mut n = (*oend).col - (*ostart).col + 1 - i32::from(!inclusive);
 
-                    if *h.virtual_op != 0 {
+                    if *h.virtual_op() != 0 {
                         // fix up things for virtualedit-delete:
                         // break the tabs which are going to get in our way
-                        let len = (h.cursor_line_len)();
+                        let len = h.cursor_line_len();
 
                         if (*oend).extra != 0
                             && (*oend).col >= len - 1
@@ -3718,21 +3453,21 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                         }
 
                         // When deleted a char in the line, reset coladd.
-                        if (h.gchar_cursor)() != 0 {
+                        if h.gchar_cursor() != 0 {
                             (*cur).extra = 0;
                         }
                     }
 
-                    (h.del_bytes_fix)(n, *h.virtual_op == 0, op_type == OP_DELETE && !is_visual);
+                    h.del_bytes_fix(n, *h.virtual_op() == 0, op_type == OP_DELETE && !is_visual);
                 } else {
                     // delete characters between lines
 
                     // save deleted and changed lines for undo
-                    if (h.u_save)((*cur).line - 1, (*cur).line + *line_count) == 0 {
+                    if h.u_save((*cur).line - 1, (*cur).line + *line_count) == 0 {
                         return 0;
                     }
 
-                    *h.splice_pending_count += 1;
+                    *h.splice_pending_count() += 1;
                     let startpos = *cur; // start position for delete
                     let deleted_bytes = get_region_bytecount(
                         h,
@@ -3742,21 +3477,21 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                         startpos.col,
                         (*oend).col,
                     ) + i64::from(inclusive);
-                    (h.truncate_line)(true); // delete from cursor to end of line
+                    h.truncate_line(true); // delete from cursor to end of line
 
                     let curpos = *cur; // remember curwin->w_cursor
                     (*cur).line += 1;
 
-                    (h.del_lines)(*line_count - 2);
+                    h.del_lines(*line_count - 2);
 
                     // delete from start of line until op_end
                     let n = (*oend).col + 1 - i32::from(!inclusive);
                     (*cur).col = 0;
-                    (h.del_bytes_fix)(n, *h.virtual_op == 0, op_type == OP_DELETE && !is_visual);
+                    h.del_bytes_fix(n, *h.virtual_op() == 0, op_type == OP_DELETE && !is_visual);
                     *cur = curpos; // restore curwin->w_cursor
                     do_join(h, 2, false, false, false, false);
-                    *h.splice_pending_count -= 1;
-                    (h.extmark_splice)(
+                    *h.splice_pending_count() -= 1;
+                    h.extmark_splice(
                         startpos.line - 1,
                         startpos.col,
                         *line_count - 1,
@@ -3768,22 +3503,22 @@ unsafe fn op_delete(h: &OpsHost, oap: *mut c_void) -> i32 {
                     );
                 }
                 if op_type == OP_DELETE {
-                    (h.auto_format)();
+                    h.auto_format();
                 }
             }
 
-            (h.msgmore)(load::<i32>(b, h.buf_lines) - old_lcount);
+            h.msgmore(load::<i32>(b, h.buf_lines()) - old_lcount);
         }
 
-        if !(h.lockmarks)() {
-            let e = field::<Position>(b, h.buf_op_end);
+        if !h.lockmarks() {
+            let e = field::<Position>(b, h.buf_op_end());
             if *motion == MT_BLOCK_WISE {
                 (*e).line = (*oend).line;
                 (*e).col = (*ostart).col;
             } else {
                 *e = *ostart;
             }
-            *field::<Position>(b, h.buf_op_start) = *ostart;
+            *field::<Position>(b, h.buf_op_start()) = *ostart;
         }
 
         1
@@ -3827,31 +3562,31 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
         // curwin and curbuf can change while an operator runs, so they are read
         // again at every use, as the C code does.
         let cur = || cursor(h);
-        let lines = || load::<i32>(*h.current_buf, h.buf_lines);
+        let lines = || load::<i32>(*h.current_buf(), h.buf_lines());
         let ch = |c: u8| i32::from(c);
 
-        let oap: *mut c_void = load(cap, h.cap_oap);
-        let o_type = field::<i32>(oap, h.op_type);
-        let o_regname = field::<i32>(oap, h.op_regname);
-        let o_motion = field::<i32>(oap, h.op_motion_type);
-        let o_force = field::<i32>(oap, h.op_motion_force);
-        let o_incl = field::<bool>(oap, h.op_inclusive);
-        let o_end_adjusted = field::<bool>(oap, h.op_end_adjusted);
-        let o_start = field::<Position>(oap, h.op_start);
-        let o_end = field::<Position>(oap, h.op_end);
-        let o_lc = field::<i32>(oap, h.op_line_count);
-        let o_empty = field::<bool>(oap, h.op_empty);
-        let o_isvis = field::<bool>(oap, h.op_is_visual);
-        let o_start_vcol = field::<i32>(oap, h.op_start_vcol);
-        let o_end_vcol = field::<i32>(oap, h.op_end_vcol);
-        let cmdchar: i32 = load(cap, h.cap_cmdchar);
-        let nchar: i32 = load(cap, h.cap_nchar);
-        let c_count0 = field::<i32>(cap, h.cap_count0);
-        let c_count1 = field::<i32>(cap, h.cap_count1);
-        let c_retval = field::<i32>(cap, h.cap_retval);
-        let rv = h.redo_visual;
+        let oap: *mut c_void = load(cap, h.cap_oap());
+        let o_type = field::<i32>(oap, h.op_type());
+        let o_regname = field::<i32>(oap, h.op_regname());
+        let o_motion = field::<i32>(oap, h.op_motion_type());
+        let o_force = field::<i32>(oap, h.op_motion_force());
+        let o_incl = field::<bool>(oap, h.op_inclusive());
+        let o_end_adjusted = field::<bool>(oap, h.op_end_adjusted());
+        let o_start = field::<Position>(oap, h.op_start());
+        let o_end = field::<Position>(oap, h.op_end());
+        let o_lc = field::<i32>(oap, h.op_line_count());
+        let o_empty = field::<bool>(oap, h.op_empty());
+        let o_isvis = field::<bool>(oap, h.op_is_visual());
+        let o_start_vcol = field::<i32>(oap, h.op_start_vcol());
+        let o_end_vcol = field::<i32>(oap, h.op_end_vcol());
+        let cmdchar: i32 = load(cap, h.cap_cmdchar());
+        let nchar: i32 = load(cap, h.cap_nchar());
+        let c_count0 = field::<i32>(cap, h.cap_count0());
+        let c_count1 = field::<i32>(cap, h.cap_count1());
+        let c_retval = field::<i32>(cap, h.cap_retval());
+        let rv = h.redo_visual();
 
-        let lbr_saved = load::<i32>(*h.current_win, h.win_lbr) != 0;
+        let lbr_saved = load::<i32>(*h.current_win(), h.win_lbr()) != 0;
 
         // The visual area is remembered for redo
         let old_cursor = *cur();
@@ -3859,16 +3594,16 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
         let lt = |a: Position, b: Position| (a.line, a.col, a.extra) < (b.line, b.col, b.extra);
 
         // If an operation is pending, handle it...
-        if (*h.finish_op || *h.visual_active) && *o_type != OP_NOP {
+        if (*h.finish_op() || *h.visual_active()) && *o_type != OP_NOP {
             let mut include_line_break = false;
             // Yank can be redone when 'y' is in 'cpoptions', but not when yanking
             // for the clipboard.
-            let redo_yank = (h.cpo_has)(ch(b'y')) && !gui_yank;
+            let redo_yank = h.cpo_has(ch(b'y')) && !gui_yank;
 
             // Avoid a problem with unwanted linebreaks.
             reset_lbr(h);
 
-            *o_isvis = *h.visual_active;
+            *o_isvis = *h.visual_active();
             if *o_force == ch(b'V') {
                 *o_motion = MT_LINE_WISE;
             } else if *o_force == ch(b'v') {
@@ -3883,26 +3618,26 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 *o_motion = MT_CHAR_WISE;
             } else if *o_force == CTRL_V {
                 // Change line- or charwise motion into Visual block mode.
-                if !*h.visual_active {
-                    *h.visual_active = true;
-                    *h.visual = *o_start;
+                if !*h.visual_active() {
+                    *h.visual_active() = true;
+                    *h.visual() = *o_start;
                 }
-                *h.visual_mode = CTRL_V;
-                *h.visual_select = false;
-                *h.visual_reselect = 0;
+                *h.visual_mode() = CTRL_V;
+                *h.visual_select() = false;
+                *h.visual_reselect() = 0;
             }
 
             // Only redo yank when 'y' flag is in 'cpoptions'.
             // Never redo "zf" (define fold).
-            let ex_or_lua = is_ex_cmdchar(h, cap) || (h.is_lua_key)(cmdchar);
+            let ex_or_lua = is_ex_cmdchar(h, cap) || h.is_lua_key(cmdchar);
             if (redo_yank || *o_type != OP_YANK)
-                && ((!*h.visual_active || *o_force != 0)
+                && ((!*h.visual_active() || *o_force != 0)
                     // Also redo Operator-pending Visual mode mappings.
                     || (ex_or_lua && *o_type != OP_COLON))
                 && cmdchar != ch(b'D')
                 && !is_fold(*o_type)
             {
-                (h.prep_redo)(
+                h.prep_redo(
                     *o_regname,
                     *c_count0,
                     get_op_char(h, *o_type),
@@ -3912,60 +3647,60 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                     nchar,
                 );
                 // the search pattern, command line or Lua reference that goes with it
-                (h.redo_append_cmd)(cap);
+                h.redo_append_cmd(cap);
             }
 
-            if *h.redo_visual_busy {
+            if *h.redo_visual_busy() {
                 // Redo of an operation on a Visual area. Use the same size from
                 // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
                 *o_start = *cur();
                 (*cur()).line += (*rv).rv_line_count - 1;
                 (*cur()).line = (*cur()).line.min(lines());
-                *h.visual_mode = (*rv).rv_mode;
-                if (*rv).rv_vcol == i32::MAX || *h.visual_mode == ch(b'v') {
-                    let curswant = field::<i32>(*h.current_win, h.win_curswant);
-                    if *h.visual_mode == ch(b'v') {
+                *h.visual_mode() = (*rv).rv_mode;
+                if (*rv).rv_vcol == i32::MAX || *h.visual_mode() == ch(b'v') {
+                    let curswant = field::<i32>(*h.current_win(), h.win_curswant());
+                    if *h.visual_mode() == ch(b'v') {
                         if (*rv).rv_line_count <= 1 {
-                            *curswant = (h.validated_virtcol)() + (*rv).rv_vcol - 1;
+                            *curswant = h.validated_virtcol() + (*rv).rv_vcol - 1;
                         } else {
                             *curswant = (*rv).rv_vcol;
                         }
                     } else {
                         *curswant = i32::MAX;
                     }
-                    (h.coladvance)(*curswant);
+                    h.coladvance(*curswant);
                 }
                 *c_count0 = (*rv).rv_count;
                 *c_count1 = if *c_count0 == 0 { 1 } else { *c_count0 };
-            } else if *h.visual_active {
+            } else if *h.visual_active() {
                 if !gui_yank {
                     // Save the current VIsual area for '< and '> marks, and "gv"
-                    (h.save_visual_for_gv)();
+                    h.save_visual_for_gv();
                 }
 
                 // In Select mode, a linewise selection is operated upon like a
                 // charwise selection.
                 // Special case: gH<Del> deletes the last line.
-                if *h.visual_select
-                    && *h.visual_mode == ch(b'V')
-                    && load::<i32>(load::<*mut c_void>(cap, h.cap_oap), h.op_type) != OP_DELETE
+                if *h.visual_select()
+                    && *h.visual_mode() == ch(b'V')
+                    && load::<i32>(load::<*mut c_void>(cap, h.cap_oap()), h.op_type()) != OP_DELETE
                 {
-                    if lt(*h.visual, *cur()) {
-                        (*h.visual).col = 0;
-                        (*cur()).col = (h.line_len)((*cur()).line);
+                    if lt(*h.visual(), *cur()) {
+                        (*h.visual()).col = 0;
+                        (*cur()).col = h.line_len((*cur()).line);
                     } else {
                         (*cur()).col = 0;
-                        (*h.visual).col = (h.line_len)((*h.visual).line);
+                        (*h.visual()).col = h.line_len((*h.visual()).line);
                     }
-                    *h.visual_mode = ch(b'v');
-                } else if *h.visual_mode == ch(b'v') {
+                    *h.visual_mode() = ch(b'v');
+                } else if *h.visual_mode() == ch(b'v') {
                     // If 'selection' is "exclusive", backup one character for
                     // charwise selections.
-                    include_line_break = (h.unadjust_for_sel)();
+                    include_line_break = h.unadjust_for_sel();
                 }
 
-                *o_start = *h.visual;
-                if *h.visual_mode == ch(b'V') {
+                *o_start = *h.visual();
+                if *h.visual_mode() == ch(b'V') {
                     (*o_start).col = 0;
                     (*o_start).extra = 0;
                 }
@@ -3975,15 +3710,14 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
             // to the end of the operated text.  w_cursor is equal to oap->start.
             if lt(*o_start, *cur()) {
                 // Include folded lines completely.
-                if !*h.visual_active {
-                    if (h.has_folding2)((*o_start).line, &raw mut (*o_start).line, ptr::null_mut())
-                    {
+                if !*h.visual_active() {
+                    if h.has_folding2((*o_start).line, &raw mut (*o_start).line, ptr::null_mut()) {
                         (*o_start).col = 0;
                     }
                     if ((*cur()).col > 0 || *o_incl || *o_motion == MT_LINE_WISE)
-                        && (h.has_folding2)((*cur()).line, ptr::null_mut(), &raw mut (*cur()).line)
+                        && h.has_folding2((*cur()).line, ptr::null_mut(), &raw mut (*cur()).line)
                     {
-                        (*cur()).col = (h.cursor_line_len)();
+                        (*cur()).col = h.cursor_line_len();
                     }
                 }
                 *o_end = *cur();
@@ -3992,16 +3726,15 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 // w_virtcol may have been updated; if the cursor goes back to its
                 // previous position w_virtcol becomes invalid and isn't updated
                 // automatically.
-                (h.invalidate_virtcol)();
+                h.invalidate_virtcol();
             } else {
                 // Include folded lines completely.
-                if !*h.visual_active && *o_motion == MT_LINE_WISE {
-                    if (h.has_folding2)((*cur()).line, &raw mut (*cur()).line, ptr::null_mut()) {
+                if !*h.visual_active() && *o_motion == MT_LINE_WISE {
+                    if h.has_folding2((*cur()).line, &raw mut (*cur()).line, ptr::null_mut()) {
                         (*cur()).col = 0;
                     }
-                    if (h.has_folding2)((*o_start).line, ptr::null_mut(), &raw mut (*o_start).line)
-                    {
-                        (*o_start).col = (h.line_len)((*o_start).line);
+                    if h.has_folding2((*o_start).line, ptr::null_mut(), &raw mut (*o_start).line) {
+                        (*o_start).col = h.line_len((*o_start).line);
                     }
                 }
                 *o_end = *o_start;
@@ -4009,35 +3742,35 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
             }
 
             // Just in case lines were deleted that make the position invalid.
-            (h.check_pos_curwin_buf)(o_end);
+            h.check_pos_curwin_buf(o_end);
             *o_lc = (*o_end).line - (*o_start).line + 1;
 
             // Set "virtual_op" before resetting VIsual_active.
-            *h.virtual_op = i32::from((h.virtual_active)());
+            *h.virtual_op() = i32::from(h.virtual_active());
 
-            if *h.visual_active || *h.redo_visual_busy {
+            if *h.visual_active() || *h.redo_visual_busy() {
                 get_op_vcol(h, oap, (*rv).rv_vcol, true);
 
-                if !*h.redo_visual_busy && !gui_yank {
+                if !*h.redo_visual_busy() && !gui_yank {
                     // Prepare to reselect and redo Visual: this is based on the
                     // size of the Visual text
-                    *h.resel_visual_mode = *h.visual_mode;
-                    if load::<i32>(*h.current_win, h.win_curswant) == i32::MAX {
-                        *h.resel_visual_vcol = i32::MAX;
+                    *h.resel_visual_mode() = *h.visual_mode();
+                    if load::<i32>(*h.current_win(), h.win_curswant()) == i32::MAX {
+                        *h.resel_visual_vcol() = i32::MAX;
                     } else {
-                        if *h.visual_mode != CTRL_V {
-                            (h.vvcol)(o_end, ptr::null_mut(), o_end_vcol);
+                        if *h.visual_mode() != CTRL_V {
+                            h.vvcol(o_end, ptr::null_mut(), o_end_vcol);
                         }
-                        if *h.visual_mode == CTRL_V || *o_lc <= 1 {
-                            if *h.visual_mode != CTRL_V {
-                                (h.vvcol)(o_start, o_start_vcol, ptr::null_mut());
+                        if *h.visual_mode() == CTRL_V || *o_lc <= 1 {
+                            if *h.visual_mode() != CTRL_V {
+                                h.vvcol(o_start, o_start_vcol, ptr::null_mut());
                             }
-                            *h.resel_visual_vcol = *o_end_vcol - *o_start_vcol + 1;
+                            *h.resel_visual_vcol() = *o_end_vcol - *o_start_vcol + 1;
                         } else {
-                            *h.resel_visual_vcol = *o_end_vcol;
+                            *h.resel_visual_vcol() = *o_end_vcol;
                         }
                     }
-                    *h.resel_visual_line_count = *o_lc;
+                    *h.resel_visual_line_count() = *o_lc;
                 }
 
                 // can't redo yank (unless 'y' is in 'cpoptions') and ":"
@@ -4050,7 +3783,7 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                     // otherwise it might be the second char of the operator.
                     if cmdchar == ch(b'g') && (nchar == ch(b'n') || nchar == ch(b'N')) {
                         // "gn" and "gN" are a bit different
-                        (h.prep_redo)(
+                        h.prep_redo(
                             *o_regname,
                             *c_count0,
                             get_op_char(h, *o_type),
@@ -4059,7 +3792,7 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                             cmdchar,
                             nchar,
                         );
-                    } else if !is_ex_cmdchar(h, cap) && !(h.is_lua_key)(cmdchar) {
+                    } else if !is_ex_cmdchar(h, cap) && !h.is_lua_key(cmdchar) {
                         let opchar = get_op_char(h, *o_type);
                         let extra_opchar = get_extra_op_char(h, *o_type);
                         let mut nc = if *o_type == OP_REPLACE { nchar } else { 0 };
@@ -4073,7 +3806,7 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
 
                         if opchar == ch(b'g') && extra_opchar == ch(b'@') {
                             // also repeat the count for 'operatorfunc'
-                            (h.prep_redo_num2)(
+                            h.prep_redo_num2(
                                 *o_regname,
                                 0,
                                 0,
@@ -4084,15 +3817,15 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                                 nc,
                             );
                         } else {
-                            (h.prep_redo)(*o_regname, 0, 0, ch(b'v'), opchar, extra_opchar, nc);
+                            h.prep_redo(*o_regname, 0, 0, ch(b'v'), opchar, extra_opchar, nc);
                         }
                     }
-                    if !*h.redo_visual_busy {
-                        (*rv).rv_mode = *h.resel_visual_mode;
-                        (*rv).rv_vcol = *h.resel_visual_vcol;
-                        (*rv).rv_line_count = *h.resel_visual_line_count;
+                    if !*h.redo_visual_busy() {
+                        (*rv).rv_mode = *h.resel_visual_mode();
+                        (*rv).rv_vcol = *h.resel_visual_vcol();
+                        (*rv).rv_line_count = *h.resel_visual_line_count();
                         (*rv).rv_count = *c_count0;
-                        (*rv).rv_arg = load(cap, h.cap_arg);
+                        (*rv).rv_arg = load(cap, h.cap_arg());
                     }
                 }
 
@@ -4102,15 +3835,15 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 if *o_force == 0 || *o_motion == MT_LINE_WISE {
                     *o_incl = true;
                 }
-                if *h.visual_mode == ch(b'V') {
+                if *h.visual_mode() == ch(b'V') {
                     *o_motion = MT_LINE_WISE;
-                } else if *h.visual_mode == ch(b'v') {
+                } else if *h.visual_mode() == ch(b'v') {
                     *o_motion = MT_CHAR_WISE;
-                    if *(h.pos_ptr)(o_end) == 0 && (include_line_break || *h.virtual_op == 0) {
+                    if *h.pos_ptr(o_end) == 0 && (include_line_break || *h.virtual_op() == 0) {
                         *o_incl = false;
                         // Try to include the newline, unless it's an operator
                         // that works on lines only.
-                        if **h.selection != b'o'
+                        if **h.selection() != b'o'
                             && op_on_lines(h, *o_type) == 0
                             && (*o_end).line < lines()
                         {
@@ -4122,7 +3855,7 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                     }
                 }
 
-                *h.redo_visual_busy = false;
+                *h.redo_visual_busy() = false;
 
                 // Switch Visual off now, so screen updating does
                 // not show inverted text when the screen is redrawn.
@@ -4130,8 +3863,8 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 // no screen redraw, so it is done here to remove the inverted
                 // part.
                 if !gui_yank {
-                    *h.visual_active = false;
-                    (h.visual_ended)();
+                    *h.visual_active() = false;
+                    h.visual_ended();
                     if (*o_type == OP_YANK
                         || *o_type == OP_COLON
                         || *o_type == OP_FUNCTION
@@ -4140,36 +3873,36 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                     {
                         // Make sure redrawing is correct.
                         restore_lbr(h, lbr_saved);
-                        (h.redraw_inverted)();
+                        h.redraw_inverted();
                     }
                 }
             }
 
             // Include the trailing byte of a multi-byte char.
             if *o_incl {
-                let l = (h.ptr2len)((h.pos_ptr)(o_end));
+                let l = h.ptr2len(h.pos_ptr(o_end));
                 if l > 1 {
                     (*o_end).col += l - 1;
                 }
             }
-            (h.set_curswant)();
+            h.set_curswant();
 
             // oap->empty is set when start and end are the same.  The inclusive
             // flag affects this too, unless yanking and the end is on a NUL.
             *o_empty = *o_motion != MT_LINE_WISE
-                && (!*o_incl || (*o_type == OP_YANK && (h.gchar_pos)(o_end) == 0))
+                && (!*o_incl || (*o_type == OP_YANK && h.gchar_pos(o_end) == 0))
                 && ((*o_start).line, (*o_start).col, (*o_start).extra)
                     == ((*o_end).line, (*o_end).col, (*o_end).extra)
-                && !(*h.virtual_op != 0 && (*o_start).extra != (*o_end).extra);
+                && !(*h.virtual_op() != 0 && (*o_start).extra != (*o_end).extra);
             // For SELECT mode, 'cpo' flag 'E' is ignored: an empty region is
             // an error then.
-            let empty_region_error = *o_empty && (h.cpo_has)(ch(b'E'));
+            let empty_region_error = *o_empty && h.cpo_has(ch(b'E'));
 
             // Force a redraw when operating on an empty Visual region, when
             // 'modifiable is off or creating a fold.
-            if *o_isvis && (*o_empty || !(h.modifiable)() || *o_type == OP_FOLD) {
+            if *o_isvis && (*o_empty || !h.modifiable() || *o_type == OP_FOLD) {
                 restore_lbr(h, lbr_saved);
-                (h.redraw_inverted)();
+                h.redraw_inverted();
             }
 
             // If the end of an operator is in column one while oap->motion_type
@@ -4181,16 +3914,16 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 && !*o_incl
                 && (*c_retval & CA_NO_ADJ_OP_END) == 0
                 && (*o_end).col == 0
-                && (!*o_isvis || **h.selection == b'o')
+                && (!*o_isvis || **h.selection() == b'o')
                 && *o_lc > 1
             {
                 *o_end_adjusted = true; // remember that we did this
                 *o_lc -= 1;
                 (*o_end).line -= 1;
-                if (h.inindent)(0) {
+                if h.inindent(0) {
                     *o_motion = MT_LINE_WISE;
                 } else {
-                    (*o_end).col = (h.line_len)((*o_end).line);
+                    (*o_end).col = h.line_len((*o_end).line);
                     if (*o_end).col != 0 {
                         (*o_end).col -= 1;
                         *o_incl = true;
@@ -4200,35 +3933,35 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 *o_end_adjusted = false;
             }
 
-            let beep_cancel = || (h.beep_cancel_redo)();
+            let beep_cancel = || h.beep_cancel_redo();
             match *o_type {
                 OP_LSHIFT | OP_RSHIFT => {
                     op_shift(h, oap, true, if *o_isvis { *c_count1 } else { 1 });
-                    (h.auto_format)();
+                    h.auto_format();
                 }
 
                 OP_JOIN_NS | OP_JOIN => {
                     *o_lc = (*o_lc).max(2);
                     if (*cur()).line + *o_lc - 1 > lines() {
-                        (h.beep_flush)();
+                        h.beep_flush();
                     } else {
                         do_join(h, *o_lc as usize, *o_type == OP_JOIN, true, true, true);
-                        (h.auto_format)();
+                        h.auto_format();
                     }
                 }
 
                 OP_DELETE => {
-                    *h.visual_reselect = 0; // don't reselect now
+                    *h.visual_reselect() = 0; // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
                         op_delete(h, oap);
                         // save cursor line for undo if it wasn't saved yet
                         if *o_motion == MT_LINE_WISE
-                            && (h.has_format_option)(ch(b'a'))
-                            && (h.u_save_cursor)() == 1
+                            && h.has_format_option(ch(b'a'))
+                            && h.u_save_cursor() == 1
                         {
-                            (h.auto_format)();
+                            h.auto_format();
                         }
                     }
                 }
@@ -4240,35 +3973,35 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                         }
                     } else {
                         restore_lbr(h, lbr_saved);
-                        *field::<bool>(oap, h.op_excl_tr_ws) = cmdchar == ch(b'z');
-                        (h.op_yank)(oap, !gui_yank);
+                        *field::<bool>(oap, h.op_excl_tr_ws()) = cmdchar == ch(b'z');
+                        h.op_yank(oap, !gui_yank);
                     }
-                    (h.check_cursor_col)();
+                    h.check_cursor_col();
                 }
 
                 OP_CHANGE => {
-                    *h.visual_reselect = 0; // don't reselect now
+                    *h.visual_reselect() = 0; // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
                         // This is a new edit command, not a restart.  Need to
                         // remember it to make i_CTRL-O work with mappings for
                         // Visual mode.  But do this only once and not when typed.
-                        let restart_edit_save = if *h.key_typed { 0 } else { *h.restart_edit };
-                        *h.restart_edit = 0;
+                        let restart_edit_save = if *h.key_typed() { 0 } else { *h.restart_edit() };
+                        *h.restart_edit() = 0;
 
                         // Restore linebreak, so that when the user edits it looks as before.
                         restore_lbr(h, lbr_saved);
 
                         // trigger TextChangedI
-                        (h.record_changedtick_i)();
+                        h.record_changedtick_i();
 
                         if op_change(h, oap) != 0 {
                             // will call edit()
                             *c_retval |= CA_COMMAND_BUSY;
                         }
-                        if *h.restart_edit == 0 {
-                            *h.restart_edit = restart_edit_save;
+                        if *h.restart_edit() == 0 {
+                            *h.restart_edit() = restart_edit_save;
                         }
                     }
                 }
@@ -4276,12 +4009,12 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 OP_FILTER | OP_INDENT | OP_COLON => {
                     if *o_type == OP_FILTER {
                         // "!\r" goes to the redo buffer, or bangredo is set
-                        (h.filter_redo)();
+                        h.filter_redo();
                     }
                     // If 'equalprg' is empty, do the indenting internally.
-                    if *o_type == OP_INDENT && *(h.equalprg)() == 0 {
+                    if *o_type == OP_INDENT && *h.equalprg() == 0 {
                         // the callback picks lisp, 'indentexpr' or C indenting
-                        (h.op_reindent_internal)(oap);
+                        h.op_reindent_internal(oap);
                     } else {
                         op_colon(h, oap);
                     }
@@ -4293,22 +4026,22 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                     } else {
                         op_tilde(h, oap);
                     }
-                    (h.check_cursor_col)();
+                    h.check_cursor_col();
                 }
 
                 OP_FORMAT => {
-                    if (h.has_formatexpr)() {
-                        (h.op_formatexpr)(oap); // use expression
-                    } else if **h.formatprg != 0
-                        || *load::<*const u8>(*h.current_buf, h.buf_fp) != 0
+                    if h.has_formatexpr() {
+                        h.op_formatexpr(oap); // use expression
+                    } else if **h.formatprg() != 0
+                        || *load::<*const u8>(*h.current_buf(), h.buf_fp()) != 0
                     {
                         op_colon(h, oap); // use external command
                     } else {
-                        (h.op_format)(oap, false); // use internal function
+                        h.op_format(oap, false); // use internal function
                     }
                 }
 
-                OP_FORMAT2 => (h.op_format)(oap, true), // use internal function
+                OP_FORMAT2 => h.op_format(oap, true), // use internal function
 
                 OP_FUNCTION => {
                     let save_redo_visual = *rv;
@@ -4321,21 +4054,21 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 }
 
                 OP_INSERT | OP_APPEND => {
-                    *h.visual_reselect = 0; // don't reselect now
+                    *h.visual_reselect() = 0; // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
                         // This is a new edit command, not a restart.  Need to
                         // remember it to make i_CTRL-O work with mappings for
                         // Visual mode.  But do this only once.
-                        let restart_edit_save = *h.restart_edit;
-                        *h.restart_edit = 0;
+                        let restart_edit_save = *h.restart_edit();
+                        *h.restart_edit() = 0;
 
                         // Restore linebreak, so that when the user edits it looks as before.
                         restore_lbr(h, lbr_saved);
 
                         // trigger TextChangedI
-                        (h.record_changedtick_i)();
+                        h.record_changedtick_i();
 
                         op_insert(h, oap, *c_count1);
 
@@ -4344,10 +4077,10 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
 
                         // TODO(vim): when inserting in several lines, should format all
                         // the lines.
-                        (h.auto_format)();
+                        h.auto_format();
 
-                        if *h.restart_edit == 0 {
-                            *h.restart_edit = restart_edit_save;
+                        if *h.restart_edit() == 0 {
+                            *h.restart_edit() = restart_edit_save;
                         } else {
                             *c_retval |= CA_COMMAND_BUSY;
                         }
@@ -4355,7 +4088,7 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 }
 
                 OP_REPLACE => {
-                    *h.visual_reselect = 0; // don't reselect now
+                    *h.visual_reselect() = 0; // don't reselect now
                     if empty_region_error {
                         beep_cancel();
                     } else {
@@ -4367,13 +4100,13 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 }
 
                 OP_FOLD => {
-                    *h.visual_reselect = 0; // don't reselect now
-                    (h.fold_create)(o_start, o_end);
+                    *h.visual_reselect() = 0; // don't reselect now
+                    h.fold_create(o_start, o_end);
                 }
 
                 OP_FOLDOPEN | OP_FOLDOPENREC | OP_FOLDCLOSE | OP_FOLDCLOSEREC => {
-                    *h.visual_reselect = 0; // don't reselect now
-                    (h.fold_range)(
+                    *h.visual_reselect() = 0; // don't reselect now
+                    h.fold_range(
                         o_start,
                         o_end,
                         *o_type == OP_FOLDOPEN || *o_type == OP_FOLDOPENREC,
@@ -4383,8 +4116,8 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                 }
 
                 OP_FOLDDEL | OP_FOLDDELREC => {
-                    *h.visual_reselect = 0; // don't reselect now
-                    (h.fold_delete)(
+                    *h.visual_reselect() = 0; // don't reselect now
+                    h.fold_delete(
                         (*o_start).line,
                         (*o_end).line,
                         *o_type == OP_FOLDDELREC,
@@ -4396,32 +4129,32 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
                     if empty_region_error {
                         beep_cancel();
                     } else {
-                        *h.visual_active = true;
+                        *h.visual_active() = true;
                         restore_lbr(h, lbr_saved);
                         op_addsub(h, oap, *c_count1, (*rv).rv_arg != 0);
-                        *h.visual_active = false;
+                        *h.visual_active() = false;
                     }
-                    (h.check_cursor_col)();
+                    h.check_cursor_col();
                 }
-                _ => (h.clearopbeep)(oap),
+                _ => h.clearopbeep(oap),
             }
-            *h.virtual_op = -1; // kNone
+            *h.virtual_op() = -1; // kNone
             if !gui_yank {
                 // if 'sol' not set, go back to old column for some commands
-                if *h.startofline == 0
+                if *h.startofline() == 0
                     && *o_motion == MT_LINE_WISE
                     && !*o_end_adjusted
                     && (*o_type == OP_LSHIFT || *o_type == OP_RSHIFT || *o_type == OP_DELETE)
                 {
                     reset_lbr(h);
-                    *field::<i32>(*h.current_win, h.win_curswant) = old_col;
-                    (h.coladvance)(old_col);
+                    *field::<i32>(*h.current_win(), h.win_curswant()) = old_col;
+                    h.coladvance(old_col);
                 }
             } else {
                 *cur() = old_cursor;
             }
-            (h.clearop)(oap);
-            *h.motion_force = 0;
+            h.clearop(oap);
+            *h.motion_force() = 0;
         }
         restore_lbr(h, lbr_saved);
     }

@@ -2,14 +2,12 @@
 use super::{
     encoding,
     messages::MessageHost,
-    names::{self, NameHost},
+    names,
     patterns::PatternHost,
     read::{self, Host as InputHost},
     read_stream::StreamHost,
     read_support::ReadHost,
-    reload::ReloadHost,
-    stdio,
-    timestamps::TimestampHost,
+    reload, stdio, timestamps,
 };
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
@@ -42,23 +40,23 @@ use core::{
 use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
-const MAXPATHL: usize = 1024;
+pub(super) const MAXPATHL: usize = 1024;
 #[cfg(all(unix, not(target_os = "macos")))]
-const MAXPATHL: usize = 4096;
+pub(super) const MAXPATHL: usize = 4096;
 #[cfg(windows)]
-const MAXPATHL: usize = 1024;
+pub(super) const MAXPATHL: usize = 1024;
 
-const BASENAMELEN: usize = 250;
+pub(super) const BASENAMELEN: usize = 250;
 const TEMP_FILE_PATH_MAXLEN: usize = 256;
 const NAMEBUFF_SIZE: usize = 4096;
 const BF_NOTEDITED: i32 = 8;
 const UPD_NOT_VALID: i32 = 40;
 const K_OPT_FILEENCODING: i32 = 92;
-const VV_FCS_REASON: i32 = 38;
-const VV_FCS_CHOICE: i32 = 39;
-const MODE_NORMAL_BUSY: i32 = 4097;
-const K_UI_MESSAGES: i32 = 4;
-const VIM_WARNING: i32 = 2;
+pub(super) const VV_FCS_REASON: i32 = 38;
+pub(super) const VV_FCS_CHOICE: i32 = 39;
+pub(super) const MODE_NORMAL_BUSY: i32 = 4097;
+pub(super) const K_UI_MESSAGES: i32 = 4;
+pub(super) const VIM_WARNING: i32 = 2;
 const UV_FS_COPYFILE_EXCL: i32 = 1;
 const UV_EOF: i32 = -4095;
 
@@ -105,8 +103,8 @@ const EVENT_BUFREADCMD: i32 = 12;
 const EVENT_BUFREADPOST: i32 = 13;
 const EVENT_BUFREADPRE: i32 = 14;
 const EVENT_BUFWIPEOUT: i32 = 18;
-const EVENT_FILECHANGEDSHELL: i32 = 52;
-const EVENT_FILECHANGEDSHELLPOST: i32 = 53;
+pub(super) const EVENT_FILECHANGEDSHELL: i32 = 52;
+pub(super) const EVENT_FILECHANGEDSHELLPOST: i32 = 53;
 const EVENT_FILEREADCMD: i32 = 55;
 const EVENT_FILEREADPOST: i32 = 56;
 const EVENT_FILEREADPRE: i32 = 57;
@@ -368,7 +366,7 @@ unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
         .cast()
 }
 
-unsafe extern "C" fn file_timestamp_translation(id: i32) -> *const u8 {
+pub(super) unsafe extern "C" fn file_timestamp_translation(id: i32) -> *const u8 {
     const MESSAGES: &[&CStr] = &[
         c"E211: File \"%s\" no longer available",
         c"W12: Warning: File \"%s\" has changed and the buffer was changed in Vim as well",
@@ -389,7 +387,7 @@ unsafe extern "C" fn file_timestamp_translation(id: i32) -> *const u8 {
         .cast()
 }
 
-unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
     unsafe {
         if id == 0 {
             semsg_fmt(
@@ -543,8 +541,6 @@ pub static reovim_file_pattern_host: PatternHost = PatternHost {
 };
 
 unsafe impl Sync for PatternHost {}
-unsafe impl Send for NameHost {}
-unsafe impl Sync for NameHost {}
 unsafe impl Send for ReadHost {}
 unsafe impl Sync for ReadHost {}
 unsafe impl Send for StreamHost {}
@@ -553,10 +549,6 @@ unsafe impl Send for MessageHost {}
 unsafe impl Sync for MessageHost {}
 unsafe impl Send for InputHost {}
 unsafe impl Sync for InputHost {}
-unsafe impl Send for ReloadHost {}
-unsafe impl Sync for ReloadHost {}
-unsafe impl Send for TimestampHost {}
-unsafe impl Sync for TimestampHost {}
 
 static DIRECTORY_HOST: DirectoryHostInit = DirectoryHostInit {
     arrays: &raw const reovim_array_host,
@@ -594,16 +586,77 @@ static TEMP_HOST: TempHostInit = TempHostInit {
     log: temp_log,
 };
 
-static NAME_HOST: NameHost = NameHost {
-    paths: &raw const reovim_native_path_host,
-    windows: &raw const reovim_window_host,
-    memory_files: &raw const reovim_memfile_host,
-    mbyte: &raw const reovim_mbyte_host,
-    screen: &raw const reovim_screen_host,
-    allocation: &raw const reovim_allocation_host,
-    maxpath: MAXPATHL,
-    basename_len: BASENAMELEN,
-};
+pub(super) unsafe fn windows() -> &'static crate::value::window::WindowHost {
+    unsafe { &reovim_window_host }
+}
+
+pub(super) unsafe fn paths() -> &'static NativePathHost {
+    unsafe { &reovim_native_path_host }
+}
+
+pub(super) fn allocation() -> *const AllocationHost {
+    &raw const reovim_allocation_host
+}
+
+pub(super) fn memfile() -> *const MemfileHost {
+    &raw const reovim_memfile_host
+}
+
+pub(super) fn mbyte() -> *const MbyteHost {
+    &raw const reovim_mbyte_host
+}
+
+pub(super) fn screen() -> *const ScreenHost {
+    &raw const reovim_screen_host
+}
+
+pub(super) fn read_host() -> &'static ReadHost {
+    &READ_HOST
+}
+
+pub(super) unsafe fn undo_limit() -> i64 {
+    unsafe { p_ur }
+}
+
+pub(super) unsafe fn bad_char_offset() -> usize {
+    unsafe { reovim_window_host.buffer_start_encoding + size_of::<*mut c_void>() }
+}
+
+pub(super) unsafe fn keep_filetype_offset() -> usize {
+    unsafe { reovim_window_host.buffer_operation_end + size_of::<Position>() + 3 }
+}
+
+pub(super) unsafe fn orig_mode_offset() -> usize {
+    unsafe { reovim_window_host.read_mtime_ns + 16 }
+}
+
+pub(super) unsafe fn ro_locked_offset() -> usize {
+    unsafe { reovim_option_host.buffer_read_lock }
+}
+
+pub(super) fn no_check_timestamps_ptr() -> *const i32 {
+    &raw const no_check_timestamps
+}
+
+pub(super) fn did_check_timestamps_ptr() -> *mut bool {
+    &raw mut did_check_timestamps
+}
+
+pub(super) fn need_check_timestamps_ptr() -> *mut bool {
+    &raw mut need_check_timestamps
+}
+
+pub(super) fn already_warned_ptr() -> *mut bool {
+    &raw mut ALREADY_WARNED
+}
+
+pub(super) fn allbuf_lock_ptr() -> *mut i32 {
+    &raw mut allbuf_lock
+}
+
+pub(super) fn autoread_ptr() -> *const i32 {
+    &raw const p_ar
+}
 
 static READ_HOST: ReadHost = ReadHost {
     messages: &raw const reovim_message_core_host,
@@ -632,8 +685,6 @@ static MESSAGE_HOST: MessageHost = MessageHost {
 
 static STREAM_HOST: OnceLock<StreamHost> = OnceLock::new();
 static INPUT_HOST: OnceLock<InputHost> = OnceLock::new();
-static RELOAD_HOST: OnceLock<ReloadHost> = OnceLock::new();
-static TIMESTAMP_HOST: OnceLock<TimestampHost> = OnceLock::new();
 
 fn stream_host() -> &'static StreamHost {
     STREAM_HOST.get_or_init(|| unsafe {
@@ -696,49 +747,6 @@ pub(super) fn input_host() -> &'static InputHost {
             translate: file_input_translation,
             cloexec: crate::filesystem::descriptors::os_set_cloexec,
             restore_stdin: file_restore_stdin,
-        }
-    })
-}
-
-fn reload_host() -> &'static ReloadHost {
-    RELOAD_HOST.get_or_init(|| unsafe {
-        ReloadHost {
-            read: &READ_HOST,
-            undo_limit: &raw const p_ur,
-            bad_char: reovim_window_host.buffer_start_encoding + size_of::<*mut c_void>(),
-            keep_filetype: reovim_window_host.buffer_operation_end + size_of::<Position>() + 3,
-            modified_region: reovim_window_host.buffer_modified_set,
-            mode: reovim_window_host.read_mtime_ns + 16,
-            error: reload_error,
-        }
-    })
-}
-
-fn timestamp_host() -> &'static TimestampHost {
-    TIMESTAMP_HOST.get_or_init(|| unsafe {
-        TimestampHost {
-            reload: reload_host(),
-            disabled: &raw const no_check_timestamps,
-            checked: &raw mut did_check_timestamps,
-            pending: &raw mut need_check_timestamps,
-            warned: &raw mut ALREADY_WARNED,
-            allbuf_lock: &raw mut allbuf_lock,
-            autoread: &raw const p_ar,
-            ro_locked: reovim_option_host.buffer_read_lock,
-            saving: reovim_window_host.buffer_saving,
-            time: reovim_window_host.buffer_modified_seconds,
-            nsec: reovim_window_host.buffer_modified_nanoseconds,
-            read_time: reovim_window_host.read_mtime,
-            read_nsec: reovim_window_host.read_mtime_ns,
-            original_size: reovim_window_host.read_mtime_ns + 8,
-            event: EVENT_FILECHANGEDSHELL,
-            post_event: EVENT_FILECHANGEDSHELLPOST,
-            reason_var: VV_FCS_REASON,
-            choice_var: VV_FCS_CHOICE,
-            normal_busy: MODE_NORMAL_BUSY,
-            ext_messages: K_UI_MESSAGES,
-            warning_dialog: VIM_WARNING,
-            translate: file_timestamp_translation,
         }
     })
 }
@@ -810,7 +818,7 @@ pub unsafe extern "C-unwind" fn c_add_quoted_fname(
 }
 #[unsafe(export_name = "buf_check_timestamp")]
 pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
-    unsafe { timestamp_host().buffer(buf) }
+    unsafe { timestamps::buffer(buf) }
 }
 #[unsafe(export_name = "buf_reload")]
 pub unsafe extern "C-unwind" fn c_buf_reload(
@@ -818,7 +826,7 @@ pub unsafe extern "C-unwind" fn c_buf_reload(
     orig_mode: i32,
     reload_options: bool,
 ) {
-    unsafe { reload_host().reload(buf, orig_mode, reload_options) }
+    unsafe { reload::reload(buf, orig_mode, reload_options) }
 }
 #[unsafe(export_name = "buf_store_file_info")]
 pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
@@ -839,7 +847,7 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
 }
 #[unsafe(export_name = "check_timestamps")]
 pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
-    unsafe { timestamp_host().check(focus) }
+    unsafe { timestamps::check(focus) }
 }
 #[unsafe(export_name = "delete_recursive")]
 pub unsafe extern "C-unwind" fn c_delete_recursive(name: *const u8) -> i32 {
@@ -908,7 +916,7 @@ pub unsafe extern "C-unwind" fn c_match_file_pat(
 }
 #[unsafe(export_name = "modname")]
 pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
-    unsafe { NAME_HOST.modname(fname, ext, prepend_dot) }
+    unsafe { names::modname(fname, ext, prepend_dot) }
 }
 #[unsafe(export_name = "msg_add_fileformat")]
 pub unsafe extern "C-unwind" fn c_msg_add_fileformat(eol_type: i32) -> bool {
@@ -1056,13 +1064,13 @@ pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
     dirname: *mut u8,
     force: i32,
 ) {
-    unsafe { NAME_HOST.shorten(buf, dirname, force) }
+    unsafe { names::shorten(buf, dirname, force) }
 }
 #[unsafe(export_name = "shorten_fnames")]
 pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
     unsafe {
         let mut dirname = vec![0u8; MAXPATHL];
-        NAME_HOST.shorten_all(force, dirname.as_mut_ptr());
+        names::shorten_all(force, dirname.as_mut_ptr());
     }
 }
 #[unsafe(export_name = "time_differs")]
