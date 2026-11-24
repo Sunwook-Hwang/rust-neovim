@@ -1127,10 +1127,7 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
         ) {
             return false;
         }
-        let lifecycle = (*(*(&raw const crate::api::window::reovim_editing_host)
-            .cast::<crate::command::editing::EditingHost>())
-        .normal)
-            .lifecycle;
+        let lifecycle = crate::command::ex_docmd_retired::normal_native::lifecycle();
         if *(&raw const crate::startup::globals_retired::textlock).cast::<i32>() != 0
             || crate::command::lifecycle::reovim_cmd_expression_locked(lifecycle)
         {

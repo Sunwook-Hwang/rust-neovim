@@ -294,7 +294,6 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                     1,
                     4 | i32::from(hide),
                     *w.current_win,
-                    c.files(),
                 );
                 if tab_drop_empty && i == count - 1 {
                     *w.buffer_no_enter += 1;

@@ -251,7 +251,7 @@ unsafe fn view(split: bool) {
             navigation_error(0);
             return;
         }
-        let services = (*(*retired::reovim_file_edit_host.editing).normal).services;
+        let services = crate::command::ex_docmd_retired::normal_native::services();
         if split {
             jump::reovim_qf_jump_new(
                 s,

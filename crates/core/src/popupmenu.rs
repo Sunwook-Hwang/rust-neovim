@@ -96,10 +96,6 @@ fn storage_buffer_host() -> *const crate::storage::buffer::Host {
     (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast()
 }
 #[inline(always)]
-fn file_edit_host() -> *const crate::command::file_edit::FileEditHost {
-    (&raw const crate::command::ex_cmds_retired::reovim_file_edit_host).cast()
-}
-#[inline(always)]
 fn printing_host() -> *const crate::command::printing::PrintingHost {
     (&raw const crate::command::ex_cmds_retired::reovim_printing_host).cast()
 }
@@ -1574,7 +1570,6 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             1,
                             0,
                             ptr::null_mut(),
-                            file_edit_host(),
                         );
                         *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
                         if result == 1 {

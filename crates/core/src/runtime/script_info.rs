@@ -33,7 +33,6 @@ pub(super) struct Info {
     pub(super) error: unsafe extern "C-unwind" fn(*const u8),
 }
 use crate::{
-    command::ex_docmd_retired::reovim_editing_host,
     decoration_provider::reovim_message_core_host,
     profile_retired::hash_removed,
     regex::{reovim_regex_boundary_host, reovim_regex_host},
@@ -58,7 +57,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
                 (h.expand)((*e).arg);
                 (*e).arg = h.file;
             }
-            reovim_do_exedit(e, ptr::null_mut(), &raw const reovim_editing_host);
+            reovim_do_exedit(e, ptr::null_mut());
             return;
         }
         let messages = &raw const reovim_message_core_host;

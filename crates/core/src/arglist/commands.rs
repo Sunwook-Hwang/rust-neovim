@@ -86,7 +86,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
             load(win, crate::value::window::WIN_BUFFER),
             w,
         )) | if (*e).forceit != 0 { 8 } else { 0 };
-        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win, c.files()) == 0 {
+        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win) == 0 {
             *index(h) = saved;
         } else if (*e).cmdidx != c.argdo() {
             reovim_setmark(i32::from(b'\''), w.marks_host);

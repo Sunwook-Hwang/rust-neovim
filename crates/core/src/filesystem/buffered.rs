@@ -143,8 +143,7 @@ unsafe extern "C" fn reovim_file_open(
         debug_assert!(flags & READ == 0 || flags & WRITING == 0);
         if flags & MKDIR != 0 {
             debug_assert!(flags & CREATE_ONLY == 0 || !has_nofollow);
-            let status =
-                (crate::command::ex_cmds_retired::reovim_write_host.mkdir)(path.cast_mut(), 0o755);
+            let status = crate::filesystem::operations::os_file_mkdir(path.cast_mut(), 0o755);
             if status < 0 {
                 return status;
             }

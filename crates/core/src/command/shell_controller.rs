@@ -9,6 +9,7 @@ use super::{
     substitution::{reovim_filter_command, reovim_filter_has_previous},
     write_commands::reovim_write_secure,
 };
+use crate::command::ex_docmd_retired::normal_native;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     garray::string_len,
@@ -122,7 +123,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
 ) {
     unsafe {
         let w = &*wc::write();
-        let n = &*wc::normal();
         let p = &*native::printing();
         let r = &*p.range;
         let alloc = allocation();
@@ -130,14 +130,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
         let last = (*e).line2;
         let mut command: *mut u8 = ptr::null_mut();
         let mut free = false;
-        let scroll = *n.scroll;
+        let scroll = *normal_native::scroll();
         if reovim_write_secure(w) {
             return;
         }
         if addresses == 0 {
-            *n.scroll = 0;
+            *normal_native::scroll() = 0;
             reovim_cmd_autowrite_all(w.buffers);
-            *n.scroll = scroll;
+            *normal_native::scroll() = scroll;
         }
         let mut previous = force;
         let mut tail = reovim_text_skipwhite((*e).arg);
@@ -256,7 +256,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
     unsafe {
         let w = &*wc::write();
         let b = &*w.buffers;
-        let n = &*wc::normal();
         let p = &*native::printing();
         let r = &*p.range;
         let alloc = allocation();
@@ -437,11 +436,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     let msg_host = (*crate::host_tables::ui()).messages();
                     if input {
                         let formatted = format!("{} lines filtered", i64::from(count));
-                        let dst =
-                            core::slice::from_raw_parts_mut(p.message_buffer, p.message_capacity);
+                        let dst = core::slice::from_raw_parts_mut(
+                            p.message_buffer,
+                            super::ex_cmds_retired::MSG_BUF_LEN,
+                        );
                         crate::message::copy_fixed_message(dst, formatted.as_bytes());
                         if crate::message::reovim_msg(p.message_buffer, 0, msg_host)
-                            && *n.scroll == 0
+                            && *normal_native::scroll() == 0
                         {
                             crate::message::reovim_set_keep_msg(p.message_buffer, 0, msg_host);
                         }

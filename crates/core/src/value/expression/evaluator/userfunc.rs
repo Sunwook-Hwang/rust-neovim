@@ -194,25 +194,12 @@ macro_rules! function {
 #[inline]
 unsafe fn find_item(h: &UserFunctionHost, key: *const u8) -> *mut HashItem {
     unsafe {
-        if (*h.hash()).debug.is_null() {
-            crate::hashtab::reovim_hash_find(
-                (*h.table()).array,
-                (*h.table()).mask,
-                key,
-                (*h.hash()).removed,
-            )
-        } else {
-            let length = core::ffi::CStr::from_ptr(key.cast()).count_bytes();
-            let hash = crate::reovim_hash_hash(key);
-            crate::hashtab::reovim_hash_lookup_host(
-                (*h.table()).array,
-                (*h.table()).mask,
-                key,
-                length,
-                hash,
-                h.hash(),
-            )
-        }
+        crate::hashtab::reovim_hash_find(
+            (*h.table()).array,
+            (*h.table()).mask,
+            key,
+            (*h.hash()).removed,
+        )
     }
 }
 #[inline]

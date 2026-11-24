@@ -35,7 +35,6 @@ pub struct PrintingHost {
     pub substitutions: *mut i32,
     pub sub_lines: *mut i32,
     pub message_buffer: *mut u8,
-    pub message_capacity: usize,
     pub rows: *const i32,
     pub columns: *const i32,
     pub window_height: *mut i64,
@@ -186,7 +185,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
             let line_word = if lines == 1 { "line" } else { "lines" };
             let prefix = if *h.interrupted { "(Interrupted) " } else { "" };
             let formatted = format!("{prefix}{subs} {noun} on {lines} {line_word}");
-            let dst = core::slice::from_raw_parts_mut(h.message_buffer, h.message_capacity);
+            let dst = core::slice::from_raw_parts_mut(
+                h.message_buffer,
+                super::ex_cmds_retired::MSG_BUF_LEN,
+            );
             crate::message::copy_fixed_message(dst, formatted.as_bytes());
             if crate::message::reovim_msg(h.message_buffer, 0, msg_host) {
                 crate::message::reovim_set_keep_msg(h.message_buffer, 0, msg_host);

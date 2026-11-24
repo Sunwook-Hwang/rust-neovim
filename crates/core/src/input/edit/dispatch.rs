@@ -29,8 +29,6 @@ unsafe fn command() {
             Some(command_key_line),
             crate::input::edit::edit_hf::buffers().cast_mut().cast(),
             0,
-            (&raw const crate::command::ex_docmd_retired::reovim_commandline_host)
-                .cast::<crate::command::commandline::CommandlineHost>(),
         );
     }
 }
@@ -42,8 +40,6 @@ unsafe fn quickfix(text: *const u8) -> i32 {
             None,
             core::ptr::null_mut(),
             QUICKFIX_FLAGS,
-            (&raw const crate::command::ex_docmd_retired::reovim_commandline_host)
-                .cast::<crate::command::commandline::CommandlineHost>(),
         )
     }
 }

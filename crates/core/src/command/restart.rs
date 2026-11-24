@@ -109,8 +109,8 @@ unsafe fn error() -> ApiError {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
     unsafe {
-        let ui = &super::ex_docmd_retired::reovim_ui_command_host;
-        let alloc = (*(*(*ui.range).lookup()).arguments()).allocation();
+        let alloc =
+            (*(*(*super::ex_docmd_retired::ui_native::range()).lookup()).arguments()).allocation();
         let mut err = error();
         if (*e).forceit == 0 {
             let mut args = [
@@ -391,7 +391,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 reovim_xfree(address.cast(), alloc);
                 set_vim_var_string(id(6), reason, -1);
                 let mut quit_copy = ptr::null_mut();
-                if (*ui.modifiers.cast::<NativeModifiers>()).flags & id(5) != 0 {
+                if (*super::ex_docmd_retired::ui_native::modifiers().cast::<NativeModifiers>())
+                    .flags
+                    & id(5)
+                    != 0
+                {
                     let len = string_len(quit);
                     quit_copy = crate::allocation::reovim_xmalloc(len + 9, alloc).cast::<u8>();
                     ptr::copy_nonoverlapping(b"confirm ".as_ptr(), quit_copy, 8);
@@ -402,7 +406,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 if err.kind != -1 {
                     restart_error(5, err.message);
                     api_clear_error((&mut err as *mut ApiError).cast());
-                } else if !*ui.exiting {
+                } else if !*super::ex_docmd_retired::ui_native::exiting() {
                     restart_error(0, quit);
                 }
                 reovim_xfree(quit_copy.cast(), alloc);

@@ -12,7 +12,7 @@ use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::{
     allocation::{self, Arena},
-    command::normal::{self, NormalCommandHost},
+    command::normal,
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair as Pair, ApiString as String,
@@ -254,10 +254,6 @@ pub(crate) mod vim_hf {
         ((&raw mut crate::startup::globals_retired::ex_normal_busy).cast::<i32>())
     }
     #[inline(always)]
-    pub(crate) fn normal() -> *const NormalCommandHost {
-        (&raw const crate::command::ex_docmd_retired::reovim_normal_command_host)
-    }
-    #[inline(always)]
     pub(crate) fn key_special() -> [i32; 3] {
         ([128, 254, 88])
     }
@@ -276,10 +272,6 @@ pub(crate) mod vim_hf {
     #[inline(always)]
     pub(crate) fn runtime_flags() -> [i32; 2] {
         ([512, 1])
-    }
-    #[inline(always)]
-    pub(crate) fn directory() -> *const crate::command::directories::DirectoryHost {
-        (&raw const crate::command::ex_docmd_retired::reovim_directory_host)
     }
     #[inline(always)]
     pub(crate) fn ui() -> *const crate::ui::UiHost {
@@ -1241,7 +1233,7 @@ unsafe fn feedkeys(h: &Host, keys: String, mode: String, escape: bool) {
             if !dangerous {
                 *vim_hf::normal_busy() += 1;
             }
-            normal::reovim_execute_normal(true, lowlevel, vim_hf::normal());
+            normal::reovim_execute_normal(true, lowlevel);
             if !dangerous {
                 *vim_hf::normal_busy() -= 1;
             }
@@ -1700,7 +1692,7 @@ unsafe fn current_dir(h: &Host, dir: String, scratch: *mut u8, err: *mut Error) 
         *p.add(dir.size) = 0;
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(vim_hf::helpers(), &mut saved);
-        crate::command::directories::reovim_cmd_change_directory(p, CD_GLOBAL, vim_hf::directory());
+        crate::command::directories::reovim_cmd_change_directory(p, CD_GLOBAL);
         helpers::reovim_api_try_leave(vim_hf::helpers(), &saved, err);
     }
 }

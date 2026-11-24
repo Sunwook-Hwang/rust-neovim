@@ -118,7 +118,6 @@ pub(crate) unsafe fn command(text: *const u8) -> i32 {
             None,
             ptr::null_mut(),
             0x01 | 0x02 | 0x08,
-            &raw const retired::reovim_commandline_host,
         )
     }
 }
@@ -170,7 +169,6 @@ pub(crate) unsafe fn source_getter(command: *mut c_void) -> bool {
             e.ea_getline,
             e.cookie,
             retired::getsourceline as *const c_void,
-            &raw const retired::reovim_ex_line_host,
         )
     }
 }

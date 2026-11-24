@@ -305,11 +305,7 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
         }
         (*e).cmdidx = diff_window_host().split_command;
         *field::<i32>(*w.current_win, crate::value::window::WIN_DIFF) = 1;
-        editing::reovim_do_exedit(
-            e,
-            old,
-            &raw const crate::command::ex_docmd_retired::reovim_editing_host,
-        );
+        editing::reovim_do_exedit(e, old);
         if *w.current_win == old {
             return;
         }
@@ -345,11 +341,7 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
         }
         (*e).cmdidx = diff_window_host().split_command;
         (*e).arg = path;
-        editing::reovim_do_exedit(
-            e,
-            old,
-            &raw const crate::command::ex_docmd_retired::reovim_editing_host,
-        );
+        editing::reovim_do_exedit(e, old);
         let w = diff_tabs().windows();
         if *w.current_win == old
             || !window::control::reovim_win_valid(

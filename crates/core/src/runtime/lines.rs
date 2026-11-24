@@ -26,7 +26,6 @@ pub(super) struct Layout {
     pub(super) tick: usize,
     pub(super) level: usize,
 }
-use crate::command::ex_docmd_retired::reovim_ex_line_host;
 pub(crate) unsafe extern "C" fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
     unsafe { field(cookie, super::retired::cookie().breakpoint) }
 }
@@ -53,14 +52,7 @@ pub(super) unsafe extern "C" fn reovim_get_sourced_lnum(
     }
 }
 unsafe fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
-    unsafe {
-        reovim_cmd_getline_equal(
-            getter,
-            cookie,
-            source_getter(),
-            &raw const reovim_ex_line_host,
-        )
-    }
+    unsafe { reovim_cmd_getline_equal(getter, cookie, source_getter()) }
 }
 pub(super) unsafe extern "C" fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
     unsafe { i32::from(is_source((*e).ea_getline, (*e).cookie)) }
@@ -73,7 +65,7 @@ pub(crate) unsafe extern "C" fn reovim_source_finished(
     unsafe {
         is_source(func, cookie)
             && load(
-                reovim_cmd_getline_cookie(func, cookie, &raw const reovim_ex_line_host),
+                reovim_cmd_getline_cookie(func, cookie),
                 super::retired::cookie().finished,
             )
     }
@@ -120,9 +112,7 @@ pub(super) unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, t
 }
 
 pub(super) unsafe fn cookie(e: *mut Exarg) -> *mut c_void {
-    unsafe {
-        reovim_cmd_getline_cookie((*e).ea_getline, (*e).cookie, &raw const reovim_ex_line_host)
-    }
+    unsafe { reovim_cmd_getline_cookie((*e).ea_getline, (*e).cookie) }
 }
 
 pub(super) unsafe fn buffer_lines(cookie: *mut c_void) -> *mut GArray {

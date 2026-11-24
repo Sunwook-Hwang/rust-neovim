@@ -121,24 +121,20 @@ pub unsafe extern "C" fn reovim_hash_lookup(
     hash: usize,
     removed: *const u8,
 ) -> *mut HashItem {
-    unsafe { lookup::<false>(array, mask, key, len, hash, removed, core::ptr::null()) }
+    unsafe { lookup(array, mask, key, len, hash, removed) }
 }
 
-unsafe fn lookup<const DEBUG: bool>(
+unsafe fn lookup(
     array: *mut HashItem,
     mask: usize,
     key: *const u8,
     len: usize,
     hash: usize,
     removed: *const u8,
-    debug: *const HashDebug,
 ) -> *mut HashItem {
     // SAFETY: the caller supplies the array, live strings and tombstone.
     // Use raw pointers throughout; the table's ownership remains in C.
     unsafe {
-        if DEBUG {
-            *(*debug).lookups = (*(*debug).lookups).wrapping_add(1);
-        }
         let mut index = hash & mask;
         let mut item = array.add(index);
         if (*item).key.is_null() {
@@ -157,9 +153,6 @@ unsafe fn lookup<const DEBUG: bool>(
 
         let mut perturb = hash;
         loop {
-            if DEBUG {
-                *(*debug).perturbs = (*(*debug).perturbs).wrapping_add(1);
-            }
             index = index.wrapping_mul(5).wrapping_add(perturb).wrapping_add(1);
             item = array.add(index & mask);
             if (*item).key.is_null() {
@@ -236,30 +229,29 @@ pub unsafe extern "C" fn reovim_hash_find_len(
     }
 }
 
-/// Allocation and diagnostics for the native dictionary table.
-#[repr(C)]
-pub struct HashDebug {
-    pub lookups: *mut u64,
-    pub perturbs: *mut u64,
-    pub diagnose: unsafe extern "C" fn(i32),
-    pub print: unsafe extern "C" fn(i64, i64, i64),
-}
+/// Tombstone of the native dictionary table. Allocation goes straight to
+/// `crate::allocation`; the build has no `HT_DEBUG` counters.
 #[repr(C)]
 pub struct HashHost {
-    pub calloc: unsafe extern "C" fn(usize, usize) -> *mut core::ffi::c_void,
-    pub free: unsafe extern "C" fn(*mut core::ffi::c_void),
-    pub duplicate: unsafe extern "C" fn(*const u8),
     pub removed: *const u8,
-    pub debug: *const HashDebug,
+}
+
+/// `hash_add()` duplicate-key internal error (`_()` is the identity in this build).
+unsafe fn duplicate(key: *const u8) {
+    let mut msg = b"E685: Internal error: hash_add(): duplicate key \"".to_vec();
+    if !key.is_null() {
+        msg.extend_from_slice(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() });
+    }
+    msg.push(b'"');
+    unsafe { crate::message::siemsg_bytes(&msg) };
 }
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, host: *const HashHost) {
+pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, _host: *const HashHost) {
     unsafe {
-        let h = &*host;
         if (*table).array != core::ptr::addr_of_mut!((*table).smallarray).cast() {
-            (h.free)((*table).array.cast());
+            crate::allocation::xfree((*table).array.cast());
         }
     }
 }
@@ -277,7 +269,7 @@ pub unsafe extern "C" fn reovim_hash_clear_all(
         while remaining != 0 {
             let key = (*item).key;
             if !key.is_null() && key != h.removed {
-                (h.free)(key.sub(offset as usize).cast_mut().cast());
+                crate::allocation::xfree(key.sub(offset as usize).cast_mut().cast());
                 remaining -= 1;
             }
             item = item.add(1);
@@ -296,15 +288,6 @@ pub unsafe extern "C" fn reovim_hash_may_resize(
         let h = &*host;
         if (*table).locked > 0 {
             return;
-        }
-        if !h.debug.is_null() {
-            let d = &*h.debug;
-            if (*table).used > (*table).filled {
-                (d.diagnose)(0);
-            }
-            if (*table).filled > (*table).mask {
-                (d.diagnose)(1);
-            }
         }
         let small = core::ptr::addr_of_mut!((*table).smallarray).cast::<HashItem>();
         let old_size = (*table).mask + 1;
@@ -346,7 +329,8 @@ pub unsafe extern "C" fn reovim_hash_may_resize(
             small.write_bytes(0, 16);
             small
         } else {
-            (h.calloc)(new_size, core::mem::size_of::<HashItem>()).cast::<HashItem>()
+            crate::allocation::xcalloc(new_size, core::mem::size_of::<HashItem>())
+                .cast::<HashItem>()
         };
         let mask = new_size - 1;
         let mut remaining = (*table).used;
@@ -372,7 +356,7 @@ pub unsafe extern "C" fn reovim_hash_may_resize(
             item = item.add(1);
         }
         if (*table).array != small {
-            (h.free)((*table).array.cast());
+            crate::allocation::xfree((*table).array.cast());
         }
         (*table).array = new;
         (*table).mask = mask;
@@ -429,7 +413,7 @@ pub unsafe extern "C" fn reovim_hash_add(
         let (hash, length) = key_hash_len(key);
         let item = reovim_hash_lookup_host((*table).array, (*table).mask, key, length, hash, h);
         if !(*item).key.is_null() && (*item).key != h.removed {
-            (h.duplicate)(key);
+            duplicate(key);
             return 0;
         }
         reovim_hash_add_item_full(table, item, key, hash, h);
@@ -438,7 +422,7 @@ pub unsafe extern "C" fn reovim_hash_add(
 }
 
 /// # Safety
-/// Native table storage, key bytes and optional exclusive debug counters are valid.
+/// Native table storage and key bytes are valid.
 pub unsafe extern "C" fn reovim_hash_lookup_host(
     array: *mut HashItem,
     mask: usize,
@@ -449,31 +433,12 @@ pub unsafe extern "C" fn reovim_hash_lookup_host(
 ) -> *mut HashItem {
     unsafe {
         let h = &*host;
-        if h.debug.is_null() {
-            lookup::<false>(array, mask, key, len, hash, h.removed, h.debug)
-        } else {
-            lookup::<true>(array, mask, key, len, hash, h.removed, h.debug)
-        }
+        lookup(array, mask, key, len, hash, h.removed)
     }
 }
 /// # Safety
-/// The optional debug state contains exclusive initialized counters and output service.
-pub unsafe extern "C" fn reovim_hash_debug_results(host: *const HashHost) {
-    unsafe {
-        let d = (*host).debug;
-        if d.is_null() {
-            return;
-        }
-        let d = &*d;
-        let lookups = *d.lookups;
-        let perturbs = *d.perturbs;
-        (d.print)(
-            lookups as i64,
-            perturbs as i64,
-            perturbs.wrapping_mul(100).checked_div(lookups).unwrap_or(0) as i64,
-        );
-    }
-}
+/// `hash_debug_results()`: a no-op, as in the C build without `HT_DEBUG`.
+pub unsafe extern "C" fn reovim_hash_debug_results(_host: *const HashHost) {}
 
 pub(crate) unsafe fn debug_results() {
     unsafe { reovim_hash_debug_results((*crate::diff::var_runtime_host()).hash()) }

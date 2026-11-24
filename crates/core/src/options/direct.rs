@@ -1951,7 +1951,6 @@ impl OptionHost {
                 error,
                 modifiers.cast(),
                 skip,
-                &raw const reovim_command_parser_host,
             )
         }
     }
@@ -1962,14 +1961,7 @@ impl OptionHost {
         error: *mut *const u8,
         silent: bool,
     ) -> i32 {
-        unsafe {
-            crate::command::parser::reovim_parse_address(
-                command.cast(),
-                error,
-                silent,
-                &raw const reovim_command_parser_host,
-            )
-        }
+        unsafe { crate::command::parser::reovim_parse_address(command.cast(), error, silent) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_parse(
@@ -1980,13 +1972,7 @@ impl OptionHost {
         error: *mut *const u8,
     ) -> bool {
         unsafe {
-            crate::command::parser::reovim_parse_cmdline(
-                text,
-                command.cast(),
-                parsed.cast(),
-                error,
-                &raw const reovim_command_parser_host,
-            )
+            crate::command::parser::reovim_parse_cmdline(text, command.cast(), parsed.cast(), error)
         }
     }
     #[inline]

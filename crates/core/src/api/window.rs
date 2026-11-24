@@ -3,7 +3,7 @@
 use super::helpers;
 use crate::{
     allocation::Arena,
-    command::editing::{self, EditingHost},
+    command::editing,
     cursor,
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
@@ -432,8 +432,9 @@ unsafe fn hide(id: i32, e: *mut Error) {
             &mut saved,
         );
         if crate::value::window::eval_retired::reovim_window_aucmd(p) {
-            let editing = &*(&raw const reovim_editing_host).cast::<EditingHost>();
-            crate::command::ex_docmd_retired::filename_native::error((editing.error_text)(3));
+            crate::command::ex_docmd_retired::filename_native::error(
+                crate::command::ex_docmd_retired::reovim_editing_error_text(3),
+            );
         } else if t == *w.current_tab {
             window::reovim_win_close(
                 p,
@@ -486,7 +487,6 @@ unsafe fn close(id: i32, force: bool, e: *mut Error) {
             } else {
                 t
             },
-            (&raw const reovim_editing_host).cast::<EditingHost>(),
         );
         helpers::reovim_api_try_leave(
             (&raw const crate::api::helpers::reovim_api_helpers_host),
@@ -757,7 +757,6 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
         abort()
     }
 }
-pub(super) use crate::command::ex_docmd_retired::reovim_editing_host;
 use crate::ffi::libc_ext::abort;
 pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;

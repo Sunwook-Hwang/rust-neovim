@@ -5819,8 +5819,6 @@ pub(crate) mod direct {
     }
 }
 
-unsafe extern "C" fn hash_dup_unused(_: *const u8) {}
-
 impl SyntaxHost {
     #[inline(always)]
     pub(crate) const fn block_isk(&self) -> usize {
@@ -5953,11 +5951,7 @@ impl SyntaxHost {
     #[inline]
     unsafe fn hash_host(&self) -> crate::hashtab::HashHost {
         crate::hashtab::HashHost {
-            calloc: crate::foundations::memory_retired::xcalloc,
-            free: crate::foundations::memory_retired::xfree,
-            duplicate: hash_dup_unused,
             removed: self.hash_removed(),
-            debug: ptr::null(),
         }
     }
     #[inline]

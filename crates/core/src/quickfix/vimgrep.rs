@@ -299,7 +299,7 @@ unsafe fn jump_match(
             let mut e: Exarg = mem::zeroed();
             e.arg = dir;
             e.cmdidx = dummy::IDS[1];
-            directories::reovim_ex_cd(&mut e, &raw const retired::reovim_directory_host);
+            directories::reovim_ex_cd(&mut e);
         }
     }
 }
@@ -349,13 +349,20 @@ unsafe fn files(
 ) -> i32 {
     unsafe {
         let w = retired::window_host();
-        let _v = &retired::reovim_value_host;
-        let d = &retired::reovim_directory_host;
         let mut id = (*super::reovim_qf_current_list(s)).id;
         let mut duplicate = false;
-        let start = crate::allocation::xmalloc(d.capacity).cast();
-        let now = crate::allocation::xmalloc(d.capacity).cast();
-        (d.dirname)(start, d.capacity);
+        let start = crate::allocation::xmalloc(
+            crate::command::ex_docmd_retired::directory_native::CAPACITY,
+        )
+        .cast();
+        let now = crate::allocation::xmalloc(
+            crate::command::ex_docmd_retired::directory_native::CAPACITY,
+        )
+        .cast();
+        crate::command::ex_docmd_retired::directory_native::dirname(
+            start,
+            crate::command::ex_docmd_retired::directory_native::CAPACITY,
+        );
         let mut seconds = 0i64;
         let mut status = 1;
         for i in 0..(*a).count {

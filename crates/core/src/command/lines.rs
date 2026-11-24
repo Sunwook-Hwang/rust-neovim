@@ -1,8 +1,9 @@
 //! Nested Ex line getters and loop storage retain callback reentry and ownership.
+use super::ex_docmd_retired::line_native as native;
 use crate::{
-    allocation::{AllocationHost, reovim_xstrdup},
-    completion::boundary::{BoundaryHost, reovim_getcmdline},
-    garray::{ArrayHost, GArray, reovim_ga_append_via_ptr},
+    allocation::reovim_xstrdup,
+    completion::boundary::reovim_getcmdline,
+    garray::{GArray, reovim_ga_append_via_ptr},
 };
 use core::{ffi::c_void, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
@@ -19,22 +20,12 @@ pub struct StoredLine {
     pub line: *mut u8,
     pub number: i32,
 }
-#[repr(C)]
-pub struct LineHost {
-    pub array: *const ArrayHost,
-    pub allocation: *const AllocationHost,
-    pub command: *const BoundaryHost,
-    pub stack: *mut GArray,
-    pub stack_entry_size: usize,
-    pub stack_line_offset: usize,
-    pub key_typed: *mut bool,
-    pub loop_getter: *const c_void,
-}
-unsafe fn source_line(h: &LineHost) -> *mut i32 {
+unsafe fn source_line() -> *mut i32 {
     unsafe {
-        (*h.stack)
+        let stack = native::stack();
+        (*stack)
             .data
-            .add(((*h.stack).len - 1) as usize * h.stack_entry_size + h.stack_line_offset)
+            .add(((*stack).len - 1) as usize * native::STACK_ENTRY_SIZE + native::STACK_LINE_OFFSET)
             .cast()
     }
 }
@@ -43,10 +34,9 @@ unsafe fn source_line(h: &LineHost) -> *mut i32 {
 pub unsafe extern "C" fn reovim_cmd_getline_cookie(
     mut getter: *const c_void,
     mut cookie: *mut c_void,
-    host: *const LineHost,
 ) -> *mut c_void {
     unsafe {
-        while getter == (*host).loop_getter {
+        while getter == native::loop_getter() {
             let c = cookie.cast::<Cookie>();
             getter = (*c).getter.map_or(ptr::null(), |f| f as *const c_void);
             cookie = (*c).cookie;
@@ -60,10 +50,9 @@ pub unsafe extern "C" fn reovim_cmd_getline_equal(
     mut getter: *const c_void,
     mut cookie: *mut c_void,
     function: *const c_void,
-    host: *const LineHost,
 ) -> bool {
     unsafe {
-        while getter == (*host).loop_getter {
+        while getter == native::loop_getter() {
             let c = cookie.cast::<Cookie>();
             getter = (*c).getter.map_or(ptr::null(), |f| f as *const c_void);
             cookie = (*c).cookie;
@@ -73,17 +62,13 @@ pub unsafe extern "C" fn reovim_cmd_getline_equal(
 }
 /// # Safety
 /// Array owns Native allocations; line is borrowed; execution stack remains live after allocation.
-pub unsafe extern "C" fn reovim_cmd_store_line(
-    array: *mut GArray,
-    line: *const u8,
-    host: *const LineHost,
-) {
+pub unsafe extern "C" fn reovim_cmd_store_line(array: *mut GArray, line: *const u8) {
     unsafe {
-        let h = &*host;
-        let p = reovim_ga_append_via_ptr(h.array, array, core::mem::size_of::<StoredLine>())
-            .cast::<StoredLine>();
-        (*p).line = reovim_xstrdup(line, h.allocation);
-        (*p).number = *source_line(h);
+        let p =
+            reovim_ga_append_via_ptr(native::array(), array, core::mem::size_of::<StoredLine>())
+                .cast::<StoredLine>();
+        (*p).line = reovim_xstrdup(line, native::allocation());
+        (*p).number = *source_line();
     }
 }
 /// # Safety
@@ -93,10 +78,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
     cookie: *mut c_void,
     indent: i32,
     concat: bool,
-    host: *const LineHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         let cp = cookie.cast::<Cookie>();
         if (*cp).current + 1 >= (*(*cp).lines).len {
             if (*cp).repeating != 0 {
@@ -105,21 +88,21 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
             let line = if let Some(getter) = (*cp).getter {
                 getter(c, (*cp).cookie, indent, concat)
             } else {
-                reovim_getcmdline(c, 0, indent, h.command)
+                reovim_getcmdline(c, 0, indent, native::command())
             };
             if !line.is_null() {
-                reovim_cmd_store_line((*cp).lines, line, host);
+                reovim_cmd_store_line((*cp).lines, line);
                 (*cp).current += 1;
             }
             return line;
         }
-        *h.key_typed = false;
+        *native::key_typed() = false;
         (*cp).current += 1;
         let p = (*(*cp).lines)
             .data
             .cast::<StoredLine>()
             .add((*cp).current as usize);
-        *source_line(h) = (*p).number;
-        reovim_xstrdup((*p).line, h.allocation)
+        *source_line() = (*p).number;
+        reovim_xstrdup((*p).line, native::allocation())
     }
 }

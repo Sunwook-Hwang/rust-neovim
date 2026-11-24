@@ -268,9 +268,7 @@ unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
 #[allow(unused_imports)]
 pub(crate) mod retired {
     use super::*;
-    use crate::command::{
-        buffer_commands::BufferCommandHost, file_edit::FileEditHost, ranges::Exarg,
-    };
+    use crate::command::{buffer_commands::BufferCommandHost, ranges::Exarg};
     use crate::value::{Value, normal_mode::NormalHost, window::control::ControlHost};
     use std::sync::OnceLock;
 
@@ -288,7 +286,6 @@ pub(crate) mod retired {
 
     use crate::autocmd::retired::reovim_autocmd_context_host;
     use crate::command::ex_cmds_retired::reovim_buffer_command_host;
-    use crate::command::ex_cmds_retired::reovim_file_edit_host;
     use crate::foundations::memory_retired::reovim_allocation_host;
     use crate::input::os::retired::reovim_os_input_host;
     use crate::paths::retired::reovim_native_path_host;
@@ -386,10 +383,6 @@ pub(crate) mod retired {
         #[inline(always)]
         pub(super) unsafe fn state(&self) -> *const Host {
             unsafe { state_host() }
-        }
-        #[inline(always)]
-        pub(super) fn files(&self) -> *const FileEditHost {
-            &raw const reovim_file_edit_host
         }
         #[inline(always)]
         pub(super) fn buffers(&self) -> *const BufferCommandHost {

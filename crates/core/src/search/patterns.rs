@@ -706,7 +706,7 @@ unsafe fn searchc(h: &SearchHost, cap: *mut c_void, mut until: bool) -> i32 {
         *op.add(SEARCHHOST_OP_INCLUSIVE).cast::<bool>() = dir != -1;
         let pos = (*h.current_win())
             .cast::<u8>()
-            .add((*h.regex()).window_cursor)
+            .add(crate::regex::WINDOW_CURSOR)
             .cast::<crate::value::mbyte::Position>();
         let p = crate::storage::memline::native::ml_get_buf(*h.current_buf(), (*pos).line);
         let mut col = (*pos).col;
@@ -908,7 +908,7 @@ unsafe fn showmatch(h: &SearchHost, c: i32) {
         let matched = *matched;
         let position = (*h.current_win())
             .cast::<u8>()
-            .add((*h.regex()).window_cursor)
+            .add(crate::regex::WINDOW_CURSOR)
             .cast::<crate::value::mbyte::Position>();
         let saved = *position;
         let saved_so = *so;
@@ -927,7 +927,7 @@ unsafe fn showmatch(h: &SearchHost, c: i32) {
         h.cursor_shape();
         *(*h.current_win())
             .cast::<u8>()
-            .add((*h.regex()).window_cursor)
+            .add(crate::regex::WINDOW_CURSOR)
             .cast::<crate::value::mbyte::Position>() = matched;
         *so = 0;
         *siso = 0;
@@ -953,7 +953,7 @@ unsafe fn showmatch(h: &SearchHost, c: i32) {
         }
         *(*h.current_win())
             .cast::<u8>()
-            .add((*h.regex()).window_cursor)
+            .add(crate::regex::WINDOW_CURSOR)
             .cast::<crate::value::mbyte::Position>() = saved;
         *so = saved_so;
         *siso = saved_siso;
@@ -975,7 +975,7 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
         let cursor = || {
             (*h.current_win())
                 .cast::<u8>()
-                .add(regex.window_cursor)
+                .add(crate::regex::WINDOW_CURSOR)
                 .cast::<Position>()
         };
         let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
@@ -1045,7 +1045,7 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
                     let buffer = ptr::read(
                         (*h.current_win())
                             .cast::<u8>()
-                            .add(regex.window_buffer)
+                            .add(crate::regex::WINDOW_BUFFER)
                             .cast::<*mut c_void>(),
                     );
                     pos.line = ptr::read(buffer.cast::<u8>().add(BUF_LINES).cast::<i32>());
@@ -1188,7 +1188,7 @@ unsafe fn f_searchcount(
         let mut pos = ptr::read(
             (*h.current_win())
                 .cast::<u8>()
-                .add((*h.regex()).window_cursor)
+                .add(crate::regex::WINDOW_CURSOR)
                 .cast::<Position>(),
         );
         let mut pattern = ptr::null();
@@ -2047,7 +2047,7 @@ unsafe fn do_search(
         let cursor = || {
             (*h.current_win())
                 .cast::<u8>()
-                .add((*h.regex()).window_cursor)
+                .add(crate::regex::WINDOW_CURSOR)
                 .cast::<Position>()
         };
         let lines = || ptr::read((*h.current_buf()).cast::<u8>().add(BUF_LINES).cast::<i32>());
@@ -2387,7 +2387,7 @@ unsafe fn findmatchlimit(
         let cursor = || {
             (*h.current_win())
                 .cast::<u8>()
-                .add((*h.regex()).window_cursor)
+                .add(crate::regex::WINDOW_CURSOR)
                 .cast::<Position>()
         };
         let lines = || ptr::read((*h.current_buf()).cast::<u8>().add(BUF_LINES).cast::<i32>());

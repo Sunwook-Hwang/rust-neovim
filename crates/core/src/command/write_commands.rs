@@ -19,8 +19,6 @@ pub struct WriteHost {
     pub sandbox: *const i32,
     pub new_buffer: *mut BufferReference,
     pub redraw_tabline: *mut bool,
-    pub mkdir: unsafe extern "C" fn(*mut u8, i32) -> i32,
-    pub other_file: unsafe extern "C" fn(*mut u8) -> bool,
 }
 unsafe fn write_error(kind: i32, name: *const u8) {
     unsafe {
@@ -150,8 +148,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(
     host: *const WriteHost,
 ) -> i32 {
     unsafe {
-        let h = &*host;
-        i32::from((*e).mkdir_p == 0 || (h.mkdir)(name, 0o755) >= 0)
+        let _ = host;
+        i32::from(
+            (*e).mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0,
+        )
     }
 }
 /// # Safety
@@ -288,7 +288,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
         let other = if number == 0 {
             super::ex_cmds_retired::fname_expand(buf(h), &mut full, &mut short);
             owned = full;
-            (h.other_file)(full)
+            crate::storage::buffer_retired::otherfile(full)
         } else {
             number != *slot::<i32>(buf(h), 6, h)
         };

@@ -5,7 +5,6 @@
 //! `reovim_hash_host` table that `spell.c`, `tag.c`, `eval/vars.c` and
 //! `eval/userfunc.c` still pass to Rust. They are defined here with the exact C
 //! symbol names and ABI.
-use super::memory_retired::{xcalloc, xfree};
 use crate::hashtab::{self, HashHost, HashItem, HashTable};
 
 /// `char hash_removed;`: its address (`HI_KEY_REMOVED`) marks removed hashtable items.
@@ -17,28 +16,14 @@ fn removed() -> *const u8 {
     &raw const HASH_REMOVED
 }
 
-/// `reovim_hash_duplicate` of hashtab.c (`_()` is the identity in this build).
-unsafe extern "C" fn duplicate(key: *const u8) {
-    let mut msg = b"E685: Internal error: hash_add(): duplicate key \"".to_vec();
-    if !key.is_null() {
-        msg.extend_from_slice(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() });
-    }
-    msg.push(b'"');
-    unsafe { crate::message::siemsg_bytes(&msg) };
-}
-
 #[repr(transparent)]
 pub struct SyncHashHost(pub HashHost);
 unsafe impl Sync for SyncHashHost {}
 
-/// `reovim_hash_host` (built without `HT_DEBUG`, so `debug` is NULL).
+/// `reovim_hash_host` (built without `HT_DEBUG`).
 #[unsafe(export_name = "reovim_hash_host")]
 pub static REOVIM_HASH_HOST: SyncHashHost = SyncHashHost(HashHost {
-    calloc: xcalloc,
-    free: xfree,
-    duplicate,
     removed: &raw const HASH_REMOVED,
-    debug: core::ptr::null(),
 });
 
 #[inline(always)]

@@ -13,6 +13,8 @@ use super::{
         reovim_sub_set, reovim_sub_skip,
     },
 };
+use crate::command::ex_docmd_retired::dispatch_native;
+use crate::command::ex_docmd_retired::normal_native;
 use crate::regex::reovim_vim_regsub_multi;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xmallocz, reovim_xstrdup, reovim_xstrnsave},
@@ -73,9 +75,8 @@ static mut PREVIEW_HIGHLIGHT: i32 = 0;
 use super::ex_cmds_retired::{
     changed_window_setting, coladvance, do_check_cursorbind, get_search_pat, getcmdline_prompt,
     getvcol, gotocmdline, hasAnyFolding, mark_adjust, prompt_for_input, re_multiline,
-    reovim_dispatch_host, reovim_ex_display_host, reovim_ex_range_host, reovim_normal_command_host,
-    reovim_regex_host, scrolldown_clamp, scrollup_clamp, search_regcomp, set_option_direct,
-    vim_regfree,
+    reovim_ex_display_host, reovim_ex_range_host, reovim_regex_host, scrolldown_clamp,
+    scrollup_clamp, search_regcomp, set_option_direct, vim_regfree,
 };
 unsafe fn disable_preview() {
     unsafe {
@@ -221,13 +222,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
     unsafe {
         let p = &reovim_printing_host;
         let printing_ptr = &raw const reovim_printing_host;
-        let n = &reovim_normal_command_host;
         let display = &reovim_ex_display_host;
         let r = &reovim_ex_range_host;
-        let d = &reovim_dispatch_host;
         let regex_ptr = &raw const reovim_regex_host;
         let alloc = (*(*r.lookup()).arguments()).allocation();
-        let ex = (*n.exceptions).primitive();
+        let ex = (*normal_native::exceptions()).primitive();
         let mut pat = ptr::null_mut();
         let mut sub: *mut u8 = ptr::null_mut();
         let mut patlen = 0;
@@ -240,8 +239,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         let old_count = lines(r);
         let mut first_text: *mut u8 = ptr::null_mut();
         let mut endcolumn = false;
-        let keep = (*d.modifiers).flags & IDS[0] != 0;
-        let old_cursor = *cursor(&*n.operations);
+        let keep = (*dispatch_native::modifiers()).flags & IDS[0] != 0;
+        let old_cursor = *cursor(&*normal_native::operations());
         let mut preview_results = Vec::new();
         let mut preview_needed = 0;
         let mut undo_saved = false;
@@ -474,7 +473,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             alloc,
                         );
                     }
-                    (*cursor(&*n.operations)).line = line;
+                    (*cursor(&*normal_native::operations())).line = line;
                     let mut again = false;
                     'replace: {
                         if matchcol == previous_col
@@ -509,8 +508,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         }
                         if FLAGS.do_ask && namespace <= 0 {
                             let mut typed = 0;
-                            let saved_state = *n.state;
-                            (*cursor(&*n.operations)).col = (*m).start[0].col;
+                            let saved_state = *normal_native::state();
+                            (*cursor(&*normal_native::operations())).col = (*m).start[0].col;
                             if *field::<i32>(*r.window(), 3) != 0 {
                                 do_check_cursorbind();
                             }
@@ -525,7 +524,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     .cast::<i32>()) += 1;
                             }
                             while FLAGS.do_ask {
-                                if *d.exmode {
+                                if *dispatch_native::exmode() {
                                     reovim_print_line_body(
                                         line,
                                         FLAGS.do_number,
@@ -536,20 +535,22 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     let mut ec = 0;
                                     getvcol(
                                         *r.window(),
-                                        cursor(&*n.operations),
+                                        cursor(&*normal_native::operations()),
                                         &mut sc,
                                         ptr::null_mut(),
                                         ptr::null_mut(),
                                     );
-                                    (*cursor(&*n.operations)).col = ((*m).end[0].col - 1).max(0);
+                                    (*cursor(&*normal_native::operations())).col =
+                                        ((*m).end[0].col - 1).max(0);
                                     getvcol(
                                         *r.window(),
-                                        cursor(&*n.operations),
+                                        cursor(&*normal_native::operations()),
                                         ptr::null_mut(),
                                         ptr::null_mut(),
                                         &mut ec,
                                     );
-                                    (*cursor(&*n.operations)).col = (*m).start[0].col;
+                                    (*cursor(&*normal_native::operations())).col =
+                                        (*m).start[0].col;
                                     if FLAGS.do_number || *field::<i32>(*r.window(), 4) != 0 {
                                         let width = crate::screen::reovim_number_width(
                                             *r.window(),
@@ -587,7 +588,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         reovim_xfree(response.cast(), alloc);
                                         c
                                     };
-                                    if *n.normal_busy != 0 && typed == 0 {
+                                    if *normal_native::normal_busy() != 0 && typed == 0 {
                                         typed = b'q' as i32;
                                     }
                                 } else {
@@ -622,7 +623,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         );
                                         length_change = string_len(replacement) as i32
                                             - string_len(original_line) as i32;
-                                        (*cursor(&*n.operations)).col += length_change;
+                                        (*cursor(&*normal_native::operations())).col +=
+                                            length_change;
                                         crate::storage::memline::reovim_ml_replace_current(
                                             line,
                                             replacement,
@@ -663,7 +665,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     typed = prompt_for_input(prompt, HLF_R, true, ptr::null_mut());
                                     (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = false;
                                     reovim_xfree(prompt.cast(), alloc);
-                                    *n.did_out = false;
+                                    *normal_native::did_out() = false;
                                     gotocmdline(true);
                                     (*(&raw mut crate::startup::globals_retired::p_lz)
                                         .cast::<i32>()) = lazy as i32;
@@ -699,7 +701,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     _ => {}
                                 }
                             }
-                            *n.state = saved_state;
+                            *normal_native::state() = saved_state;
                             crate::command::ex_docmd_retired::setmouse();
                             if core::ffi::CStr::from_ptr(
                                 *crate::command::ex_docmd_retired::filename_native::cpoptions()
@@ -722,7 +724,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 break 'replace;
                             }
                         }
-                        (*cursor(&*n.operations)).col = (*m).start[0].col;
+                        (*cursor(&*normal_native::operations())).col = (*m).start[0].col;
                         if nmatch > lines(r) - first_line + 1 {
                             nmatch = lines(r) - first_line + 1;
                             current.end.row = first_line + nmatch;
@@ -752,10 +754,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         if namespace <= 0 || has_delimiter {
                             let line_start = line;
                             let saved_modifiable = *field::<i32>(*r.buffer(), 2);
-                            let saved_sandbox = *d.sandbox;
+                            let saved_sandbox = *dispatch_native::sandbox();
                             if FLAGS.do_count {
                                 *field::<i32>(*r.buffer(), 2) = 0;
-                                *d.sandbox += 1;
+                                *dispatch_native::sandbox() += 1;
                             }
                             let saved_flags = ptr::read(&raw const FLAGS);
                             *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
@@ -772,7 +774,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             ptr::write(&raw mut FLAGS, saved_flags);
                             if sublen == 0 || reovim_aborting(ex) || FLAGS.do_count {
                                 *field::<i32>(*r.buffer(), 2) = saved_modifiable;
-                                *d.sandbox = saved_sandbox;
+                                *dispatch_native::sandbox() = saved_sandbox;
                                 break 'replace;
                             }
                             let rest = if nmatch == 1 {
@@ -807,7 +809,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
                             *p.substitutions += 1;
                             did_sub = true;
-                            (*cursor(&*n.operations)).col = 0;
+                            (*cursor(&*normal_native::operations())).col = 0;
                             copycol = (*m).end[0].col;
                             adjust(
                                 &mut first_line,
@@ -868,7 +870,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         first_line += 1;
                                         line += 1;
                                         line2 += 1;
-                                        (*cursor(&*n.operations)).line += 1;
+                                        (*cursor(&*normal_native::operations())).line += 1;
                                         ptr::copy(
                                             scan.add(1),
                                             new_text,
@@ -1094,11 +1096,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         }
         reovim_xfree(first_text.cast(), alloc);
         if FLAGS.do_count {
-            *cursor(&*n.operations) = old_cursor;
+            *cursor(&*normal_native::operations()) = old_cursor;
         }
         let msg_host = (*crate::host_tables::ui()).messages();
         if *p.substitutions > start_substitutions {
-            if (*d.modifiers).flags & IDS[12] == 0 {
+            if (*dispatch_native::modifiers()).flags & IDS[12] == 0 {
                 let start = field::<crate::value::mbyte::Position>(*r.buffer(), 6);
                 let end = field::<crate::value::mbyte::Position>(*r.buffer(), 7);
                 (*start).line = (*e).line1;
@@ -1126,7 +1128,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             }
             if FLAGS.do_print {
                 reovim_print_line(
-                    (*cursor(&*n.operations)).line,
+                    (*cursor(&*normal_native::operations())).line,
                     FLAGS.do_number,
                     FLAGS.do_list,
                     true,

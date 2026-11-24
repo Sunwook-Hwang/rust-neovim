@@ -1,7 +1,7 @@
 //! Resolve each diff anchor against the buffer and window that own its address.
 use super::DiffTabs;
 use crate::{
-    command::{ex_docmd_retired::reovim_command_parser_host, parser::reovim_get_address},
+    command::parser::reovim_get_address,
     options::{field, load},
 };
 use core::{ffi::c_void, ptr};
@@ -63,7 +63,6 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
                 0,
                 1,
                 &mut error,
-                &raw const reovim_command_parser_host,
             );
             *windows.current_buf = saved_buf;
             *windows.current_win = saved_win;

@@ -477,6 +477,10 @@ pub struct AChar {
     pub final_form: u32,
 }
 
+/// `offsetof(win_T, w_cursor)`.
+pub(crate) const WINDOW_CURSOR: usize = 136;
+/// `offsetof(win_T, w_buffer)`.
+pub(crate) const WINDOW_BUFFER: usize = 8;
 #[repr(C)]
 pub struct RegexHost {
     pub rc_did_emsg: *mut bool,
@@ -489,8 +493,6 @@ pub struct RegexHost {
     pub selection: *const *mut u8,
     pub called_emsg: *const i32,
     pub verbose: *const i64,
-    pub window_cursor: usize,
-    pub window_buffer: usize,
 }
 impl RegexHost {
     #[inline(always)]
@@ -847,11 +849,11 @@ impl RegexHost {
     }
     #[inline(always)]
     pub(crate) const fn window_cursor(&self) -> usize {
-        136
+        WINDOW_CURSOR
     }
     #[inline(always)]
     pub(crate) const fn window_buffer(&self) -> usize {
-        8
+        WINDOW_BUFFER
     }
     #[inline(always)]
     pub(crate) fn behind_position(&self) -> *mut Saved {
@@ -2367,18 +2369,16 @@ kernel!(nfa_regfree,(h,p:*mut Prog)->(), {
 });
 #[repr(C)]
 pub struct ArabicHost {
-    pub table: *mut AChar,
-    pub len: usize,
     pub enabled: unsafe extern "C" fn() -> bool,
 }
 #[inline]
-unsafe fn achar(h: &ArabicHost, c: i32) -> *mut AChar {
+unsafe fn achar(_h: &ArabicHost, c: i32) -> *mut AChar {
     unsafe {
         let mut low = 0;
-        let mut high = h.len;
+        let mut high = ARABIC_TABLE.len();
         while low < high {
             let mid = (low + high) / 2;
-            let p = h.table.add(mid);
+            let p = ARABIC_TABLE.as_ptr().cast_mut().add(mid);
             if (*p).c == c as u32 {
                 return p;
             }
@@ -2705,7 +2705,6 @@ mod indent_host_tests {
         let a = unsafe { std::ffi::CStr::from_ptr(arg.cast()) }.to_string_lossy();
         ERRORS.lock().unwrap().push(format!("{m}:{a}"));
     }
-
     unsafe extern "C" fn test_tabstop() -> i32 {
         8
     }
@@ -3958,8 +3957,6 @@ unsafe impl Sync for SyncArabicHost {}
 
 #[unsafe(export_name = "reovim_arabic_host")]
 pub static REOVIM_ARABIC_HOST: SyncArabicHost = SyncArabicHost(ArabicHost {
-    table: ARABIC_TABLE.as_ptr().cast_mut(),
-    len: ARABIC_TABLE.len(),
     enabled: reovim_arabic_enabled,
 });
 
@@ -4117,7 +4114,7 @@ mod layout_tests {
         assert_eq!(offset_of!(NfaProg, in_use), offset_of!(Prog, in_use));
 
         assert_eq!(offset_of!(AChar, c), 0);
-        assert_eq!(offset_of!(ArabicHost, table), 0);
+        assert_eq!(offset_of!(ArabicHost, enabled), 0);
         assert_eq!(offset_of!(IndentHost, message), 0);
     }
 }
@@ -5771,8 +5768,6 @@ pub static reovim_regex_host: RegexHost = RegexHost {
     selection: (&raw const globals_retired::p_sel).cast(),
     called_emsg: (&raw const globals_retired::called_emsg).cast(),
     verbose: (&raw const globals_retired::p_verbose).cast(),
-    window_cursor: 136,
-    window_buffer: 8,
 };
 
 /// Retired `regexp.c` boundary host table (`reovim_regex_boundary_host`).

@@ -42,7 +42,7 @@ unsafe fn cursor(h: &PathHost) -> *mut crate::value::mbyte::Position {
     unsafe {
         (*(*h.search()).current_win())
             .cast::<u8>()
-            .add((*(*h.search()).regex()).window_cursor)
+            .add(crate::regex::WINDOW_CURSOR)
             .cast()
     }
 }
@@ -507,7 +507,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             let buf = ptr::read(
                                                 saved_window
                                                     .cast::<u8>()
-                                                    .add(r.window_buffer)
+                                                    .add(crate::regex::WINDOW_BUFFER)
                                                     .cast::<*mut c_void>(),
                                             );
                                             let number = ptr::read(

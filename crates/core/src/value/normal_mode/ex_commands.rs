@@ -154,7 +154,6 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
                 *h.current_buf(),
             )),
             *h.current_win(),
-            &raw const crate::command::ex_cmds_retired::reovim_file_edit_host,
         );
         if result == 1 && (*cap).next == i32::from(b'F') && line >= 0 {
             (*cursor(h)).line = line;

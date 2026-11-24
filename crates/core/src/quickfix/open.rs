@@ -291,7 +291,6 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
             1,
             flags,
             old,
-            &raw const retired::reovim_file_edit_host,
         ) == 0
         {
             return 0;

@@ -1,5 +1,6 @@
 //! Command API controllers compose canonical parsing and user-command owners.
 use super::helpers;
+use crate::command::ex_docmd_retired::dispatch_native;
 use crate::command::{
     dispatch, lookup,
     parser::{self, ParseInfo},
@@ -569,13 +570,7 @@ unsafe fn parse(
         )
         .cast::<u8>();
         let mut error = ptr::null();
-        if !parser::reovim_parse_cmdline(
-            &mut cmdline,
-            &mut ea,
-            &mut info,
-            &mut error,
-            &raw const reovim_command_parser_host,
-        ) {
+        if !parser::reovim_parse_cmdline(&mut cmdline, &mut ea, &mut info, &mut error) {
             let mut text = b"Parsing command-line".to_vec();
             if !error.is_null() {
                 text.extend_from_slice(b": ");
@@ -584,14 +579,12 @@ unsafe fn parse(
             fail(e, 0, &text);
             return out;
         }
-        let p = &reovim_command_parser_host;
-        let d = &*p.dispatch;
-        let lookup = &*(*d.range).lookup();
+        let lookup = &*(*dispatch_native::range()).lookup();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         let length = bytes(ea.arg).len();
         let mut args = helpers::empty_array();
         if ea.cmdidx != usercmd_retired::CMD_SIZE
-            && lookup::reovim_cmd_is_map(ea.cmdidx, (*d.range).lookup())
+            && lookup::reovim_cmd_is_map(ea.cmdidx, (*dispatch_native::range()).lookup())
             && *ea.arg != 0
         {
             args = parse_map(ea.arg, a);
@@ -819,7 +812,7 @@ unsafe fn parse(
         put(&mut magic, c"bar", boolean(info.bar));
         out.magic = magic;
         out.present |= CMD_BITS[6];
-        dispatch::reovim_undo_cmdmod(&mut info.modifiers, p.dispatch);
+        dispatch::reovim_undo_cmdmod(&mut info.modifiers);
         out
     }
 }
@@ -1046,9 +1039,7 @@ unsafe fn execute(
         let mut line = ptr::null_mut();
         let mut args = helpers::empty_array();
         let mut ret = helpers::empty_string();
-        let p = &reovim_command_parser_host;
-        let d = &*p.dispatch;
-        let range = &*d.range;
+        let range = &*dispatch_native::range();
         let lookup = &*range.lookup();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         let alloc = crate::api::helpers::helpers_hf::allocation();
@@ -1235,7 +1226,7 @@ unsafe fn execute(
                     } else {
                         ptr::null_mut()
                     },
-                    d.range,
+                    dispatch_native::range(),
                 );
             }
             if present(1) {
@@ -1258,16 +1249,16 @@ unsafe fn execute(
                     ea.line1 = (*cmd.range.items).data.integer as i32;
                     ea.line2 = (*cmd.range.items.add(cmd.range.size - 1)).data.integer as i32;
                 }
-                if !ranges::reovim_cmd_invalid_range(&mut ea, d.range).is_null() {
+                if !ranges::reovim_cmd_invalid_range(&mut ea, dispatch_native::range()).is_null() {
                     invalid(e, c"range", c"".as_ptr().cast(), 0);
                     break 'command;
                 }
             }
             if ea.addr_count == 0 {
                 if ea.argt & masks[8] != 0 {
-                    ranges::reovim_cmd_all_range(&mut ea, d.range);
+                    ranges::reovim_cmd_all_range(&mut ea, dispatch_native::range());
                 } else {
-                    let n = ranges::reovim_cmd_default_range(&mut ea, d.range);
+                    let n = ranges::reovim_cmd_default_range(&mut ea, dispatch_native::range());
                     ea.line1 = n;
                     ea.line2 = if ea.addr_type == usercmd_retired::ATTRIBUTE_CONTEXTS[2] {
                         1
@@ -1288,7 +1279,12 @@ unsafe fn execute(
                     expect(e, c"count", c"non-negative Integer", ptr::null());
                     break 'command;
                 }
-                ranges::reovim_cmd_set_count(&mut ea, cmd.count as i32, true, d.range);
+                ranges::reovim_cmd_set_count(
+                    &mut ea,
+                    cmd.count as i32,
+                    true,
+                    dispatch_native::range(),
+                );
             }
             if present(3) {
                 if reject_modifier(e, ea.argt & masks[1] != 0, b"register", cmd.cmd.data) {
@@ -1494,12 +1490,7 @@ unsafe fn execute(
                 *messages.column() = 0;
             }
             let context = helpers::reovim_api_api_set_sctx(crate::api::vim::vim_hf::helpers(), id);
-            dispatch::reovim_execute_cmd(
-                &mut ea,
-                (&mut info as *mut ParseInfo).cast(),
-                false,
-                p.dispatch,
-            );
+            dispatch::reovim_execute_cmd(&mut ea, (&mut info as *mut ParseInfo).cast(), false);
             *crate::api::helpers::helpers_hf::script() = context;
             if opts.output {
                 *messages.capture().cast_mut() = old_capture;
@@ -1543,7 +1534,6 @@ unsafe extern "C" {
     fn KeyDict_cmd_mods_filter_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
     fn KeyDict_cmd_mods_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
 }
-use crate::command::ex_docmd_retired::reovim_command_parser_host;
 use crate::completion::user_context::usercmd_retired;
 use crate::ex_eval::retired::reovim_ex_exception_host;
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

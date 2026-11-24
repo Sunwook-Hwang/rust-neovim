@@ -9,7 +9,6 @@ use core::ptr;
 use crate::autocmd::retired::reovim_autocmd_context_host;
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::command::ex_cmds_retired::reovim_write_host;
-use crate::command::ex_docmd_retired::reovim_command_parser_host;
 use crate::fold::retired::reovim_fold_host;
 use crate::fold::retired::reovim_fold_mutation_host;
 use crate::fold::retired::reovim_fold_query_host;

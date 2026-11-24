@@ -252,7 +252,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 if !allocated.is_null() {
                     full = allocated;
                 }
-                (w.other_file)(full)
+                crate::storage::buffer_retired::otherfile(full)
             };
             if other {
                 alternate = if contains(*native::cpoptions(), id(7) as u8) || (*e).cmdidx == id(6) {
@@ -398,7 +398,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
         let force = (*e).forceit;
         let exiting = *b.exiting();
         if matches_command((*e).cmdidx, &[11, 12]) {
-            if reovim_cmd_before_quit_all(e, (*native::normal()).lifecycle) == 0 {
+            if reovim_cmd_before_quit_all(e, super::ex_docmd_retired::normal_native::lifecycle())
+                == 0
+            {
                 return;
             }
             *b.exiting() = true;

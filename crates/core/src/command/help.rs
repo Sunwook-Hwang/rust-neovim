@@ -606,7 +606,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
                             id(h, 10),
                             id(h, 11),
                             ptr::null_mut(),
-                            crate::host_tables::file_edit(),
                         );
                         if *h.modifier_flags() & id(h, 12) == 0 {
                             *slot::<i32>(window(h), 6, h) = alt;

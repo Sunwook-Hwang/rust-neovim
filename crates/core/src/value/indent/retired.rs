@@ -18,7 +18,6 @@ use core::{
 pub(super) use crate::command::ex_docmd_retired::handle_did_throw;
 use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
 use crate::extmark::native::extmark_splice_cols;
-use crate::ffi::libc_ext::strtol;
 use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::edit::retired::{
     entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
@@ -166,9 +165,6 @@ unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
     unsafe {
         crate::message::semsg_fmt(msg, &[crate::message::FormatArg::Str(arg)]);
     }
-}
-unsafe extern "C" fn native_strtol(s: *const u8, end: *mut *mut u8, base: i32) -> i64 {
-    unsafe { strtol(s, end, base) }
 }
 unsafe extern "C" fn native_tabstop() -> i32 {
     unsafe { *buffer_field::<i64>(B_P_TS) as i32 }
@@ -377,10 +373,9 @@ pub struct Callback(*const ());
 unsafe impl Sync for Callback {}
 /// The ported static callbacks, in this order, for `tests/text_retired_indent_verify.py`.
 #[unsafe(no_mangle)]
-pub static reovim_indent_native_callbacks: [Callback; 33] = [
+pub static reovim_indent_native_callbacks: [Callback; 32] = [
     Callback(native_message as *const ()),
     Callback(native_message_arg as *const ()),
-    Callback(native_strtol as *const ()),
     Callback(native_tabstop as *const ()),
     Callback(native_edit_line as *const ()),
     Callback(native_edit_len as *const ()),

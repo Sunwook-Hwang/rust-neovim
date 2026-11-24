@@ -5,6 +5,7 @@ use super::{
     operations::cursor,
     ranges::{Exarg, lines, read},
 };
+use crate::command::ex_docmd_retired::normal_native;
 use crate::{
     allocation::{reovim_xfree, reovim_xmemdupz, reovim_xstrdup, reovim_xstrnsave},
     garray::string_len,
@@ -20,8 +21,7 @@ const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
 
 use super::ex_cmds_retired::{
     check_cursor_lnum, foldMoveRange, get_cursor_pos_ptr, get_digraph_for_char, get_fileformat,
-    get_indent_lnum, mark_adjust_nofold, reovim_normal_command_host, transchar_nonprint,
-    utf_iscomposing_first, vim_isprintc,
+    get_indent_lnum, mark_adjust_nofold, transchar_nonprint, utf_iscomposing_first, vim_isprintc,
 };
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
@@ -249,7 +249,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
     unsafe {
         let p = &reovim_printing_host;
-        let n = &reovim_normal_command_host;
         let r = &*p.range;
         let alloc = allocation();
         let mut undo = false;
@@ -269,12 +268,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         if empty && line == 1 {
             line = 0;
         }
-        *n.state = IDS[7];
+        *normal_native::state() = IDS[7];
         if *field::<i64>(*r.buffer(), 7) == i64::from(IDS[8]) {
-            *n.state |= IDS[9];
+            *normal_native::state() |= IDS[9];
         }
         loop {
-            *n.scroll = 1;
+            *normal_native::scroll() = 1;
             (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
             if *field::<i32>(*r.buffer(), 6) != 0 {
                 if append_indent >= 0 {
@@ -309,8 +308,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 };
                 text
             } else {
-                let saved = *n.state;
-                *n.state = IDS[10];
+                let saved = *normal_native::state();
+                *normal_native::state() = IDS[10];
                 let getter: Getter = mem::transmute((*e).ea_getline);
                 let text = getter(
                     if (*(*e)
@@ -327,7 +326,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                     indent,
                     true,
                 );
-                *n.state = saved;
+                *normal_native::state() = saved;
                 text
             };
             (*(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>()) = *p.rows - 1;
@@ -374,7 +373,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 empty = false;
             }
         }
-        *n.state = IDS[11];
+        *normal_native::state() = IDS[11];
         super::ex_docmd_retired::ui_cursor_shape();
         if (*e).forceit != 0 {
             let ai = field::<i32>(*r.buffer(), 6);

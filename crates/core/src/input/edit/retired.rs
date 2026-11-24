@@ -149,10 +149,10 @@ pub(super) unsafe fn mapping_reader() -> *const crate::input::reader::MappingRea
     crate::input::reader::rh_hf::mapping()
 }
 pub(super) unsafe fn force_restart_edit() -> *mut bool {
-    crate::command::ex_docmd_retired::reovim_normal_command_host.force_restart
+    crate::command::ex_docmd_retired::normal_native::force_restart()
 }
 pub(super) unsafe fn quit_host() -> *const crate::command::lifecycle::LifecycleHost {
-    crate::command::ex_docmd_retired::reovim_normal_command_host.lifecycle
+    crate::command::ex_docmd_retired::normal_native::lifecycle()
 }
 pub(super) unsafe fn p_ari() -> *const i32 {
     unsafe { (*host_tables::option()).cmdline_allow_reverse() }

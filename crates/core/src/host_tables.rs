@@ -148,10 +148,6 @@ pub(crate) unsafe fn command_boundary() -> *const crate::completion::boundary::B
     &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host
 }
 
-pub(crate) unsafe fn commandline() -> *const crate::command::commandline::CommandlineHost {
-    &raw const crate::input::digraph::retired::reovim_commandline_host
-}
-
 pub(crate) unsafe fn compositor() -> *const crate::compositor::CompositorHost {
     reovim_message_core_host.compositor()
 }
@@ -166,10 +162,6 @@ pub(crate) unsafe fn ex_exception() -> *const crate::ex_eval::ExceptionHost {
 
 pub(crate) unsafe fn ex_setting() -> *const crate::command::settings::SettingHost {
     &raw const crate::command::ex_docmd_retired::reovim_ex_setting_host
-}
-
-pub(crate) unsafe fn file_edit() -> *const crate::command::file_edit::FileEditHost {
-    &raw const crate::command::ex_cmds_retired::reovim_file_edit_host
 }
 
 pub(crate) unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {

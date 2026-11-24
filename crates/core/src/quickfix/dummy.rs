@@ -20,10 +20,14 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn restore(start: *mut u8) {
     unsafe {
-        let _values = &retired::reovim_value_host;
-        let d = &retired::reovim_directory_host;
-        let now = crate::allocation::xmalloc(d.capacity).cast();
-        (d.dirname)(now, d.capacity);
+        let now = crate::allocation::xmalloc(
+            crate::command::ex_docmd_retired::directory_native::CAPACITY,
+        )
+        .cast();
+        crate::command::ex_docmd_retired::directory_native::dirname(
+            now,
+            crate::command::ex_docmd_retired::directory_native::CAPACITY,
+        );
         if !equal(start, now) {
             let w = retired::window_host();
             let mut e: Exarg = mem::zeroed();
@@ -31,7 +35,7 @@ unsafe fn restore(start: *mut u8) {
             e.cmdidx = IDS[usize::from(
                 !(*field::<*mut u8>(*w.current_win, crate::value::window::WIN_LOCALDIR)).is_null(),
             )];
-            directories::reovim_ex_cd(&mut e, d);
+            directories::reovim_ex_cd(&mut e);
         }
         crate::allocation::xfree(now.cast());
     }
@@ -158,7 +162,10 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
             }
             *field::<i32>(b, crate::value::window::BUFFER_FLAGS) |= FLAGS[0];
         }
-        (retired::reovim_directory_host.dirname)(result, retired::reovim_directory_host.capacity);
+        crate::command::ex_docmd_retired::directory_native::dirname(
+            result,
+            crate::command::ex_docmd_retired::directory_native::CAPACITY,
+        );
         restore(start);
         if !window::reovim_bufref_valid((&mut original as *mut BufferReference).cast(), w) {
             return ptr::null_mut();

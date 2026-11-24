@@ -5,8 +5,6 @@
 //! (checked by `tests/misc2_retired_digraph_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Digraph, Header};
-pub(crate) use crate::command::ex_docmd_retired::reovim_commandline_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_line_host;
 pub(super) use crate::foundations::cmdhist_retired::reovim_input_host;
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;

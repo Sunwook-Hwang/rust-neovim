@@ -38,9 +38,9 @@ pub(super) use crate::autocmd::retired::{
     reovim_autocmd_context_host, reovim_autocmd_dispatch_host,
 };
 pub(super) use crate::command::ex_cmds_retired::{
-    reovim_buffer_command_host, reovim_file_edit_host, retired_check_secure as check_secure,
+    reovim_buffer_command_host, retired_check_secure as check_secure,
 };
-pub(super) use crate::command::ex_docmd_retired::{reovim_directory_host, reovim_ex_lookup_host};
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_lookup_host;
 pub(super) use crate::command::help::retired::reovim_help_host;
 pub(super) use crate::cursor::retired::entry_coladvance as coladvance;
 pub(super) use crate::decoration_provider::reovim_message_core_host;

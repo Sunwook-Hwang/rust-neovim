@@ -12,11 +12,9 @@ use crate::command::{
         reovim_ex_listdo, reovim_script_host_execute, reovim_script_host_file,
         reovim_script_host_range,
     },
-    commandline::CommandlineHost,
     dispatch::NativeModifiers,
     display::DisplayHost,
-    editing::EditingHost,
-    file_edit::{FileEditHost, reovim_do_ecmd},
+    file_edit::reovim_do_ecmd,
     global::{
         reovim_ex_global, reovim_ex_oldfiles, reovim_ex_substitute_entry,
         reovim_ex_substitute_preview_entry,
@@ -24,7 +22,6 @@ use crate::command::{
     help::HelpHost,
     line_editing::{reovim_do_ascii, reovim_do_move, reovim_ex_append},
     navigation::NavigationHost,
-    normal::NormalCommandHost,
     operations::OperationHost,
     printing::{
         PrintingHost, reovim_ex_align, reovim_ex_change, reovim_ex_copy, reovim_ex_z,
@@ -61,7 +58,7 @@ use core::{
     ptr,
 };
 
-const MSG_BUF_LEN: usize = 480;
+pub(crate) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
 const CMOD_FLAGS: usize = 0;
 
@@ -71,16 +68,12 @@ fn s(text: &CStr) -> *const u8 {
 }
 
 pub(super) use crate::command::ex_docmd_retired::dialog_msg;
-use crate::command::ex_docmd_retired::reovim_commandline_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_dispatch_host;
-use crate::command::ex_docmd_retired::reovim_editing_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_display_host;
 use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_operation_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_range_host;
 use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::command::ex_docmd_retired::reovim_ex_setting_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_normal_command_host;
 use crate::command::help::retired::reovim_help_host;
 use crate::cursor::plines::retired::entry_getvcol as dn_getvcol;
 pub(super) use crate::cursor::plines::retired::entry_plines_m_win_fill as plines_m_win_fill;
@@ -591,7 +584,6 @@ pub(super) unsafe extern "C" fn reovim_buffer_full_name(
 // SAFETY: these host tables are immutable and their pointers name process-lifetime objects.
 unsafe impl Sync for PrintingHost {}
 unsafe impl Sync for WriteHost {}
-unsafe impl Sync for FileEditHost {}
 
 /// Former `SubstitutionHost` fields, read directly from the Native globals they named.
 pub(crate) mod substitution_native {
@@ -648,7 +640,6 @@ pub static reovim_printing_host: PrintingHost = PrintingHost {
     substitutions: (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>(),
     sub_lines: (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>(),
     message_buffer: (&raw mut crate::startup::globals_retired::msg_buf).cast::<u8>(),
-    message_capacity: MSG_BUF_LEN,
     rows: (&raw const crate::startup::globals_retired::Rows).cast::<i32>(),
     columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
     window_height: (&raw mut crate::startup::globals_retired::p_window).cast::<i64>(),
@@ -674,8 +665,6 @@ pub static reovim_write_host: WriteHost = WriteHost {
     sandbox: (&raw const crate::startup::globals_retired::sandbox).cast::<i32>(),
     new_buffer: (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>(),
     redraw_tabline: (&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>(),
-    mkdir: os_file_mkdir,
-    other_file: otherfile,
 };
 
 /// Former `WriteControllerHost` fields, read directly from the Native globals they named.
@@ -683,9 +672,6 @@ pub(crate) mod write_controller_native {
     use super::*;
     pub(crate) fn write() -> *const WriteHost {
         &raw const reovim_write_host
-    }
-    pub(crate) fn normal() -> *const NormalCommandHost {
-        &raw const reovim_normal_command_host
     }
     pub(crate) fn display() -> *const DisplayHost {
         &raw const reovim_ex_display_host
@@ -755,29 +741,67 @@ pub(crate) mod shell_native {
     }
 }
 
-pub static reovim_file_edit_host: FileEditHost = FileEditHost {
-    editing: &raw const reovim_editing_host,
-    commandline: &raw const reovim_commandline_host,
-    offsets: (&raw const reovim_file_edit_offsets).cast(),
-    ids: (&raw const reovim_file_edit_ids).cast(),
-    insensitive: cfg!(any(target_os = "macos", windows)),
-    scrolloff: (&raw mut crate::startup::globals_retired::p_so).cast::<i64>(),
-    startofline: (&raw const crate::startup::globals_retired::p_sol).cast::<i32>(),
-    undo_reload: (&raw const crate::startup::globals_retired::p_ur).cast::<i64>(),
-    keep_help: (&raw const crate::startup::globals_retired::keep_help_flag).cast::<bool>(),
-    swap_action: (&raw mut crate::startup::globals_retired::swap_exists_action).cast::<i32>(),
-    skip_redraw: (&raw const crate::startup::globals_retired::skip_redraw).cast::<bool>(),
-    message_scrolled_ignore: (&raw mut crate::startup::globals_retired::msg_scrolled_ign)
-        .cast::<bool>(),
-    command_window_type: (&raw mut crate::startup::globals_retired::cmdwin_type).cast::<i32>(),
-    command_window_buffer: (&raw const crate::startup::globals_retired::cmdwin_buf)
-        .cast::<*mut c_void>(),
-    command_window: (&raw mut crate::startup::globals_retired::cmdwin_win).cast::<*mut c_void>(),
-    command_window_old: (&raw mut crate::startup::globals_retired::cmdwin_old_curwin)
-        .cast::<*mut c_void>(),
-    new_autocmd_buffer: (&raw mut crate::startup::globals_retired::au_new_curbuf)
-        .cast::<BufferReference>(),
-};
+/// Former `FileEditHost` fields, read directly from the Native globals they named.
+pub(crate) mod file_edit_native {
+    use super::*;
+    pub(crate) const INSENSITIVE: bool = cfg!(any(target_os = "macos", windows));
+    #[inline]
+    pub(crate) fn offset(index: usize) -> usize {
+        reovim_file_edit_offsets[index]
+    }
+    #[inline]
+    pub(crate) fn id(index: usize) -> i32 {
+        reovim_file_edit_ids[index]
+    }
+    #[inline]
+    pub(crate) fn scrolloff() -> *mut i64 {
+        (&raw mut crate::startup::globals_retired::p_so).cast::<i64>()
+    }
+    #[inline]
+    pub(crate) fn startofline() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_sol).cast::<i32>()
+    }
+    #[inline]
+    pub(crate) fn undo_reload() -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_ur).cast::<i64>()
+    }
+    #[inline]
+    pub(crate) fn keep_help() -> *const bool {
+        (&raw const crate::startup::globals_retired::keep_help_flag).cast::<bool>()
+    }
+    #[inline]
+    pub(crate) fn swap_action() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::swap_exists_action).cast::<i32>()
+    }
+    #[inline]
+    pub(crate) fn skip_redraw() -> *const bool {
+        (&raw const crate::startup::globals_retired::skip_redraw).cast::<bool>()
+    }
+    #[inline]
+    pub(crate) fn message_scrolled_ignore() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::msg_scrolled_ign).cast::<bool>()
+    }
+    #[inline]
+    pub(crate) fn command_window_type() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::cmdwin_type).cast::<i32>()
+    }
+    #[inline]
+    pub(crate) fn command_window_buffer() -> *const *mut c_void {
+        (&raw const crate::startup::globals_retired::cmdwin_buf).cast::<*mut c_void>()
+    }
+    #[inline]
+    pub(crate) fn command_window() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::cmdwin_win).cast::<*mut c_void>()
+    }
+    #[inline]
+    pub(crate) fn command_window_old() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::cmdwin_old_curwin).cast::<*mut c_void>()
+    }
+    #[inline]
+    pub(crate) fn new_autocmd_buffer() -> *mut BufferReference {
+        (&raw mut crate::startup::globals_retired::au_new_curbuf).cast::<BufferReference>()
+    }
+}
 
 #[unsafe(no_mangle)]
 pub static reovim_buffer_command_host: BufferCommandHost = BufferCommandHost(0);
@@ -996,18 +1020,7 @@ pub unsafe extern "C-unwind" fn retired_do_ecmd(
     flags: i32,
     oldwin: *mut c_void,
 ) -> i32 {
-    unsafe {
-        reovim_do_ecmd(
-            fnum,
-            ffname,
-            sfname,
-            eap,
-            newlnum,
-            flags,
-            oldwin,
-            &raw const reovim_file_edit_host,
-        )
-    }
+    unsafe { reovim_do_ecmd(fnum, ffname, sfname, eap, newlnum, flags, oldwin) }
 }
 
 /// # Safety

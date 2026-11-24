@@ -1,5 +1,5 @@
 //! Current/previous directory ownership and scoped change notifications.
-use super::ranges::{Exarg, RangeHost};
+use super::{ex_docmd_retired::directory_native as native, ranges::Exarg};
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
     environment::expand::expand_env,
@@ -7,84 +7,58 @@ use crate::{
     paths::native_paths,
 };
 use core::{ffi::CStr, ptr};
-#[repr(C)]
-pub struct DirectoryHost {
-    pub dirname: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    pub range: *const RangeHost,
-    pub offsets: *const usize,
-    pub ids: *const i32,
-    pub name: *mut u8,
-    pub capacity: usize,
-    pub previous: *mut *mut u8,
-    pub global: *mut *mut u8,
-    pub reason: *mut *mut u8,
-    pub home: *const i32,
-    pub verbose: *const i64,
-    pub key_typed: *const bool,
-    pub cpoptions: *const *mut u8,
-    pub no_symlinks: u8,
-    pub backslash: bool,
-    pub chdir: unsafe extern "C" fn(*mut u8) -> i32,
-    pub shorten: unsafe extern "C-unwind" fn(i32),
+unsafe fn allocation() -> *const AllocationHost {
+    unsafe { (*(*(*native::range()).lookup()).arguments()).allocation() }
 }
-unsafe fn allocation(h: &DirectoryHost) -> *const AllocationHost {
-    unsafe { (*(*(*h.range).lookup()).arguments()).allocation() }
-}
-unsafe fn slot(h: &DirectoryHost, tab: bool, index: usize) -> *mut *mut u8 {
+unsafe fn slot(tab: bool, index: usize) -> *mut *mut u8 {
     unsafe {
         let p = if tab {
-            *(*h.range).tab()
+            *(*native::range()).tab()
         } else {
-            *(*h.range).window()
+            *(*native::range()).window()
         };
-        p.cast::<u8>().add(*h.offsets.add(index)).cast()
+        p.cast::<u8>().add(*native::offsets().add(index)).cast()
     }
 }
-unsafe fn id(h: &DirectoryHost, i: usize) -> i32 {
-    unsafe { *h.ids.add(i) }
+unsafe fn id(i: usize) -> i32 {
+    unsafe { *native::ids().add(i) }
 }
 /// # Safety
 /// Returned directory is borrowed from current scope storage until the next callback.
-pub unsafe extern "C" fn reovim_cmd_previous_directory(
-    scope: i32,
-    host: *const DirectoryHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {
     unsafe {
-        let h = &*host;
         match scope {
-            1 => *slot(h, true, 1),
-            0 => *slot(h, false, 0),
-            _ => *h.previous,
+            1 => *slot(true, 1),
+            0 => *slot(false, 0),
+            _ => *native::previous(),
         }
     }
 }
 /// # Safety
 /// Global directory allocations belong to the Native allocator.
-pub unsafe extern "C" fn reovim_cmd_free_directories(host: *const DirectoryHost) {
+pub unsafe extern "C" fn reovim_cmd_free_directories() {
     unsafe {
-        let h = &*host;
-        reovim_xfree((*h.previous).cast(), allocation(h));
-        *h.previous = ptr::null_mut();
-        reovim_xfree((*h.global).cast(), allocation(h));
-        *h.global = ptr::null_mut();
+        reovim_xfree((*native::previous()).cast(), allocation());
+        *native::previous() = ptr::null_mut();
+        reovim_xfree((*native::global()).cast(), allocation());
+        *native::global() = ptr::null_mut();
     }
 }
 /// # Safety
 /// Name buffer has Native MAXPATHL capacity; directory state is reread after OS calls.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const DirectoryHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        if super::ex_docmd_retired::os_dirname(h.name, h.capacity) == 1 {
-            if h.backslash {
-                native_paths().adjust_slashes(h.name);
+        if super::ex_docmd_retired::os_dirname(native::name(), native::CAPACITY) == 1 {
+            if cfg!(windows) {
+                native_paths().adjust_slashes(native::name());
             }
-            if *h.verbose > 0 {
-                let context = if !(*h.reason).is_null() {
-                    *h.reason
-                } else if !(*slot(h, false, 2)).is_null() {
+            if *native::verbose() > 0 {
+                let context = if !(*native::reason()).is_null() {
+                    *native::reason()
+                } else if !(*slot(false, 2)).is_null() {
                     c"window".as_ptr().cast_mut().cast()
-                } else if !(*slot(h, true, 3)).is_null() {
+                } else if !(*slot(true, 3)).is_null() {
                     c"tabpage".as_ptr().cast_mut().cast()
                 } else {
                     c"global".as_ptr().cast_mut().cast()
@@ -92,10 +66,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const Direc
                 smsg_fmt(
                     0,
                     c"[%s] %s".as_ptr().cast(),
-                    &[FormatArg::Str(context), FormatArg::Str(h.name)],
+                    &[FormatArg::Str(context), FormatArg::Str(native::name())],
                 );
             } else {
-                smsg_bytes(0, CStr::from_ptr(h.name.cast()).to_bytes());
+                smsg_bytes(0, CStr::from_ptr(native::name().cast()).to_bytes());
             }
         } else {
             emsg(c"E187: Unknown".as_ptr().cast());
@@ -104,66 +78,56 @@ pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const Direc
 }
 /// # Safety
 /// Scope directory allocations and callback mutation follow Native post-chdir contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
-    scope: i32,
-    trigger: bool,
-    host: *const DirectoryHost,
-) {
+pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
     unsafe {
-        let h = &*host;
-        reovim_xfree((*slot(h, false, 2)).cast(), allocation(h));
-        *slot(h, false, 2) = ptr::null_mut();
+        reovim_xfree((*slot(false, 2)).cast(), allocation());
+        *slot(false, 2) = ptr::null_mut();
         if scope >= 1 {
-            reovim_xfree((*slot(h, true, 3)).cast(), allocation(h));
-            *slot(h, true, 3) = ptr::null_mut();
+            reovim_xfree((*slot(true, 3)).cast(), allocation());
+            *slot(true, 3) = ptr::null_mut();
         }
         if scope < 2 {
-            let previous = reovim_cmd_previous_directory(scope, host);
-            if (*h.global).is_null() && !previous.is_null() {
-                *h.global = reovim_xstrdup(previous, allocation(h));
+            let previous = reovim_cmd_previous_directory(scope);
+            if (*native::global()).is_null() && !previous.is_null() {
+                *native::global() = reovim_xstrdup(previous, allocation());
             }
         }
         let mut cwd = [0u8; 4096];
-        assert!(h.capacity <= cwd.len());
-        if super::ex_docmd_retired::os_dirname(cwd.as_mut_ptr(), h.capacity) != 1 {
+        assert!(native::CAPACITY <= cwd.len());
+        if super::ex_docmd_retired::os_dirname(cwd.as_mut_ptr(), native::CAPACITY) != 1 {
             return;
         }
         match scope {
             2 => {
-                reovim_xfree((*h.global).cast(), allocation(h));
-                *h.global = ptr::null_mut();
+                reovim_xfree((*native::global()).cast(), allocation());
+                *native::global() = ptr::null_mut();
             }
             1 => {
-                let value = reovim_xstrdup(cwd.as_ptr(), allocation(h));
-                *slot(h, true, 3) = value;
+                let value = reovim_xstrdup(cwd.as_ptr(), allocation());
+                *slot(true, 3) = value;
             }
             0 => {
-                let value = reovim_xstrdup(cwd.as_ptr(), allocation(h));
-                *slot(h, false, 2) = value;
+                let value = reovim_xstrdup(cwd.as_ptr(), allocation());
+                *slot(false, 2) = value;
             }
             _ => {
                 use crate::ffi::libc_ext::abort;
                 abort();
             }
         }
-        *h.reason = ptr::null_mut();
-        let mut p = *h.cpoptions;
+        *native::reason() = ptr::null_mut();
+        let mut p = *native::cpoptions();
         let mut symlink = true;
         while *p != 0 {
-            if *p == h.no_symlinks {
+            if *p == native::NO_SYMLINKS {
                 symlink = false;
                 break;
             }
             p = p.add(1);
         }
-        (h.shorten)(i32::from(symlink));
+        native::shorten(i32::from(symlink));
         if trigger {
-            super::ex_docmd_retired::do_autocmd_dirchanged(
-                cwd.as_mut_ptr(),
-                scope,
-                id(h, 4),
-                false,
-            );
+            super::ex_docmd_retired::do_autocmd_dirchanged(cwd.as_mut_ptr(), scope, id(4), false);
         }
     }
 }
@@ -172,70 +136,74 @@ pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
 pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
     mut new_dir: *mut u8,
     scope: i32,
-    host: *const DirectoryHost,
 ) -> bool {
     unsafe {
-        let h = &*host;
         if new_dir.is_null() || super::ex_docmd_retired::allbuf_locked() {
             return false;
         }
         if *new_dir == b'-' && *new_dir.add(1) == 0 {
-            new_dir = reovim_cmd_previous_directory(scope, host);
+            new_dir = reovim_cmd_previous_directory(scope);
             if new_dir.is_null() {
                 emsg(c"E186: No previous directory".as_ptr().cast());
                 return false;
             }
         }
-        let previous = if super::ex_docmd_retired::os_dirname(h.name, h.capacity) == 1 {
-            reovim_xstrdup(h.name, allocation(h))
+        let previous = if super::ex_docmd_retired::os_dirname(native::name(), native::CAPACITY) == 1
+        {
+            reovim_xstrdup(native::name(), allocation())
         } else {
             ptr::null_mut()
         };
-        if *new_dir == 0 && *h.home != 0 {
-            expand_env(c"$HOME".as_ptr().cast(), h.name, h.capacity as i32);
-            new_dir = h.name;
+        if *new_dir == 0 && *native::home() != 0 {
+            expand_env(
+                c"$HOME".as_ptr().cast(),
+                native::name(),
+                native::CAPACITY as i32,
+            );
+            new_dir = native::name();
         }
         let differs =
             previous.is_null() || super::ex_docmd_retired::pathcmp(previous, new_dir, -1) != 0;
         if differs {
-            super::ex_docmd_retired::do_autocmd_dirchanged(new_dir, scope, id(h, 4), true);
-            if (h.chdir)(new_dir) != 0 {
+            super::ex_docmd_retired::do_autocmd_dirchanged(new_dir, scope, id(4), true);
+            if native::chdir(new_dir) != 0 {
                 emsg(c"E472: Command failed".as_ptr().cast());
-                reovim_xfree(previous.cast(), allocation(h));
+                reovim_xfree(previous.cast(), allocation());
                 return false;
             }
         }
         let target = match scope {
-            1 => slot(h, true, 1),
-            0 => slot(h, false, 0),
-            _ => h.previous,
+            1 => slot(true, 1),
+            0 => slot(false, 0),
+            _ => native::previous(),
         };
-        reovim_xfree((*target).cast(), allocation(h));
+        reovim_xfree((*target).cast(), allocation());
         *target = previous;
-        reovim_cmd_post_chdir(scope, differs, host);
+        reovim_cmd_post_chdir(scope, differs);
         true
     }
 }
 /// # Safety
 /// Exarg and directory globals remain live across directory/autocommand callbacks.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg, host: *const DirectoryHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         let new_dir = (*e).arg;
-        if *new_dir == 0 && *h.home == 0 {
-            reovim_ex_pwd(ptr::null_mut(), host);
+        if *new_dir == 0 && *native::home() == 0 {
+            reovim_ex_pwd(ptr::null_mut());
             return;
         }
-        let scope = if (*e).cmdidx == id(h, 0) || (*e).cmdidx == id(h, 1) {
+        let scope = if (*e).cmdidx == id(0) || (*e).cmdidx == id(1) {
             1
-        } else if (*e).cmdidx == id(h, 2) || (*e).cmdidx == id(h, 3) {
+        } else if (*e).cmdidx == id(2) || (*e).cmdidx == id(3) {
             0
         } else {
             2
         };
-        if reovim_cmd_change_directory(new_dir, scope, host) && (*h.key_typed || *h.verbose >= 5) {
-            reovim_ex_pwd(e, host);
+        if reovim_cmd_change_directory(new_dir, scope)
+            && (*native::key_typed() || *native::verbose() >= 5)
+        {
+            reovim_ex_pwd(e);
         }
     }
 }

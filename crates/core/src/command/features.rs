@@ -1,7 +1,6 @@
 //! Ex autocmd, fold, digraph, tag and path-search controllers.
 use super::{
-    arguments::reovim_cmd_check_nextcmd, navigation::NavigationHost, ranges::Exarg,
-    settings::SettingHost,
+    arguments::reovim_cmd_check_nextcmd, ex_docmd_retired::feature_native as native, ranges::Exarg,
 };
 use crate::{
     completion::user::reovim_ends_excmd,
@@ -12,40 +11,15 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-#[repr(C)]
-pub struct FeatureHost {
-    pub settings: *const SettingHost,
-    pub navigation: *const NavigationHost,
-    pub ids: *const i32,
-    pub secure: *mut i32,
-    pub split_tab: *const i32,
-    pub postponed: *mut i32,
-    pub postponed_flags: *mut i32,
-    pub postponed_tab: *mut i32,
-    pub find: unsafe extern "C-unwind" fn(
-        *mut u8,
-        i32,
-        usize,
-        bool,
-        bool,
-        i32,
-        i32,
-        i32,
-        i32,
-        i32,
-        bool,
-        bool,
-    ),
+unsafe fn id(i: usize) -> i32 {
+    unsafe { *native::ids().add(i) }
 }
-unsafe fn id(h: &FeatureHost, i: usize) -> i32 {
-    unsafe { *h.ids.add(i) }
+unsafe fn window() -> *mut c_void {
+    unsafe { *(*(*native::settings()).range).window() }
 }
-unsafe fn window(h: &FeatureHost) -> *mut c_void {
-    unsafe { *(*(*h.settings).range).window() }
-}
-unsafe fn name(e: *mut Exarg, h: &FeatureHost) -> *mut u8 {
+unsafe fn name(e: *mut Exarg) -> *mut u8 {
     unsafe {
-        (*(*(*(*h.settings).range).lookup())
+        (*(*(*(*native::settings()).range).lookup())
             .commands()
             .add((*e).cmdidx as usize))
         .name
@@ -54,16 +28,15 @@ unsafe fn name(e: *mut Exarg, h: &FeatureHost) -> *mut u8 {
 /// # Safety
 /// Exarg and secure/autocmd state preserve Native dispatch/reentry contracts.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        if *h.secure != 0 {
-            *h.secure = 2;
+        if *native::secure() != 0 {
+            *native::secure() = 2;
             (*e).errmsg = c"E12: Command not allowed in secure mode in current dir or tag search"
                 .as_ptr()
                 .cast_mut()
                 .cast();
-        } else if (*e).cmdidx == id(h, 0) {
+        } else if (*e).cmdidx == id(0) {
             super::ex_docmd_retired::do_autocmd(e, (*e).arg, (*e).forceit);
         } else {
             super::ex_docmd_retired::do_augroup((*e).arg, (*e).forceit != 0);
@@ -73,9 +46,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg, host: *const Fe
 /// # Safety
 /// Autocmd result and modeline services retain Native ordering.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
     unsafe {
-        let _h = &*host;
         let mut arg = (*e).arg;
         let modeline = super::ex_docmd_retired::check_nomodeline(&raw mut arg);
         let mut did = false;
@@ -88,9 +60,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg, host: *const 
 /// # Safety
 /// Current window is reacquired after the manual-fold permission callback.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         if super::ex_docmd_retired::foldManualAllowed(true) != 0 {
             let first = Position {
                 line: (*e).line1,
@@ -102,16 +73,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg, host: *const Featu
                 col: 1,
                 extra: 0,
             };
-            super::ex_docmd_retired::foldCreate(window(h), first, last);
+            super::ex_docmd_retired::foldCreate(window(), first, last);
         }
     }
 }
 /// # Safety
 /// Exarg ranges and fold services preserve Native argument types.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         let first = Position {
             line: (*e).line1,
             col: 1,
@@ -125,7 +95,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg, host: *const F
         super::ex_docmd_retired::opFoldRange(
             first,
             last,
-            i32::from((*e).cmdidx == id(h, 1)),
+            i32::from((*e).cmdidx == id(1)),
             (*e).forceit,
             false,
         );
@@ -134,17 +104,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg, host: *const F
 /// # Safety
 /// Current window/exarg values are reread after fold/mark callbacks.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         let mut line = (*e).line1;
         while line <= (*e).line2 {
-            if super::ex_docmd_retired::hasFolding(
-                window(h),
-                line,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            ) == ((*e).cmdidx == id(h, 2))
+            if super::ex_docmd_retired::hasFolding(window(), line, ptr::null_mut(), ptr::null_mut())
+                == ((*e).cmdidx == id(2))
             {
                 super::ex_docmd_retired::ml_setmarked(line);
             }
@@ -157,9 +122,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg, host: *const Fea
 /// # Safety
 /// Digraph input strings remain borrowed through Native services.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
     unsafe {
-        let _h = &*host;
         if *(*e).arg != 0 {
             super::ex_docmd_retired::putdigraph((*e).arg);
         } else {
@@ -169,13 +133,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg, host: *const F
 }
 /// # Safety
 /// Name is a Native command name with at least two readable bytes.
-pub unsafe extern "C-unwind" fn reovim_ex_tag_command(
-    e: *mut Exarg,
-    name: *const u8,
-    host: *const FeatureHost,
-) {
+pub unsafe extern "C-unwind" fn reovim_ex_tag_command(e: *mut Exarg, name: *const u8) {
     unsafe {
-        let _h = &*host;
         let mut command = match *name.add(1) {
             b'j' => 9,
             b's' => 7,
@@ -201,43 +160,40 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag_command(
 /// # Safety
 /// Exarg command index addresses the Native table and tag services remain live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
     unsafe {
-        reovim_ex_tag_command(e, name(e, &*host), host);
+        reovim_ex_tag_command(e, name(e));
     }
 }
 /// # Safety
 /// Split flags and tab state are restored after the Native tag callback.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        *h.postponed = -1;
-        *h.postponed_flags = *(*h.navigation).split();
-        *h.postponed_tab = *h.split_tab;
-        reovim_ex_tag_command(e, name(e, h).add(1), host);
-        *h.postponed_flags = 0;
-        *h.postponed_tab = 0;
+        *native::postponed() = -1;
+        *native::postponed_flags() = *(*native::navigation()).split();
+        *native::postponed_tab() = *native::split_tab();
+        reovim_ex_tag_command(e, name(e).add(1));
+        *native::postponed_flags() = 0;
+        *native::postponed_tab() = 0;
     }
 }
 /// # Safety
 /// Preview height and tag command services retain Native state ordering.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        *(*h.navigation).tag_preview() = *(*h.navigation).preview_height() as i32;
-        reovim_ex_tag_command(e, name(e, h).add(1), host);
+        *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
+        reovim_ex_tag_command(e, name(e).add(1));
     }
 }
 /// # Safety
 /// Writable pattern/exarg storage and regexp/path callbacks follow Native contracts.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
         let mut whole = true;
-        let command = name(e, h);
+        let command = name(e);
         let action = match *command.add(2) {
             b'e' => {
                 if *command == b'p' {
@@ -252,8 +208,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
         };
         let mut count = 1;
         if (*(*e).arg).is_ascii_digit() {
-            count =
-                reovim_getdigits_int((*(*h.settings).range).text(), &raw mut (*e).arg, false, 0);
+            count = reovim_getdigits_int(
+                (*(*native::settings()).range).text(),
+                &raw mut (*e).arg,
+                false,
+                0,
+            );
             (*e).arg = reovim_text_skipwhite((*e).arg);
         }
         if *(*e).arg == b'/' {
@@ -279,7 +239,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
             }
         }
         if (*e).skip == 0 {
-            (h.find)(
+            native::find(
                 (*e).arg,
                 0,
                 CStr::from_ptr((*e).arg.cast()).count_bytes(),
@@ -299,20 +259,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
 /// # Safety
 /// Preview state is cleared after Native pattern search services.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
     unsafe {
-        let h = &*host;
-        *(*h.navigation).tag_preview() = *(*h.navigation).preview_height() as i32;
-        reovim_ex_findpat(e, host);
-        *(*h.navigation).tag_preview() = 0;
+        *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
+        reovim_ex_findpat(e);
+        *(*native::navigation()).tag_preview() = 0;
     }
 }
 /// # Safety
 /// Exarg flags and Native include-path search callbacks retain original contracts.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg, host: *const FeatureHost) {
+pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
     unsafe {
-        ((*host).find)(
+        native::find(
             ptr::null_mut(),
             0,
             0,

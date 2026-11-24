@@ -7,6 +7,7 @@ use super::{
     substitute_controller::reovim_do_sub,
     substitution::reovim_sub_delimiter,
 };
+use crate::command::ex_docmd_retired::dispatch_native;
 use crate::{
     allocation::reovim_xfree, garray::string_len, regex::MultiMatch, value::reovim_tv_list_find_str,
 };
@@ -14,9 +15,7 @@ use core::{mem, ptr};
 
 const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 
-use super::ex_cmds_retired::{
-    reovim_dispatch_host, reovim_ex_range_host, search_regcomp, tv_get_string, vim_regfree,
-};
+use super::ex_cmds_retired::{reovim_ex_range_host, search_regcomp, tv_get_string, vim_regfree};
 unsafe fn global_error(kind: i32) {
     unsafe {
         let msg = match kind {
@@ -181,7 +180,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
     unsafe {
         let range = &reovim_ex_range_host;
         let print = &reovim_printing_host;
-        let dispatch = &reovim_dispatch_host;
         let msg_host = (*crate::host_tables::ui()).messages();
         let list = super::ex_docmd_retired::reovim_filename_oldfiles();
         let mut number = 0;
@@ -214,7 +212,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
             item = (*item).next;
         }
         *print.interrupted.cast_mut() = false;
-        if (*dispatch.modifiers).flags & IDS[5] != 0 {
+        if (*dispatch_native::modifiers()).flags & IDS[5] != 0 {
             *(&raw mut crate::startup::globals_retired::quit_more).cast::<bool>() = false;
             number = crate::input::prompt::reovim_prompt_for_input(
                 ptr::null_mut(),
@@ -236,12 +234,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
                 let s = super::ex_docmd_retired::expand_env_save(p.cast_mut());
                 (*e).arg = s;
                 (*e).cmdidx = IDS[6];
-                (*dispatch.modifiers).flags &= !IDS[5];
-                super::editing::reovim_do_exedit(
-                    e,
-                    ptr::null_mut(),
-                    (*crate::host_tables::file_edit()).editing,
-                );
+                (*dispatch_native::modifiers()).flags &= !IDS[5];
+                super::editing::reovim_do_exedit(e, ptr::null_mut());
                 reovim_xfree(s.cast(), (*(*range.lookup()).arguments()).allocation());
             }
         }
