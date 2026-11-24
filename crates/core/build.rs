@@ -11,15 +11,15 @@
 //! - `options_table.rs` <- `upstream/neovim/src/nvim/options.lua` + native headers
 //!   (replaces `gen_options.lua` / `REOVIM_OPTIONS` + `options_enum.generated.h`)
 //! - `api_keysets.rs` <- `upstream/neovim/src/nvim/api/keysets_defs.h`
+//! - `api_dispatch_wrappers.rs` + `lua_api_bindings.rs` <- `upstream/neovim/src/nvim/api/*`
+//!   (replaces `gen_api_dispatch.lua` / `REOVIM_API_DISPATCH_WRAPPERS` + `REOVIM_LUA_API_BINDINGS`)
+//! - `eval_funcs.rs` <- `upstream/neovim/src/nvim/eval.lua` + API metadata
+//!   (replaces `gen_eval.lua` / `REOVIM_EVAL_FUNCS`)
+//! - `api_metadata.bin` <- `upstream/neovim/src/nvim/api/*` + `CMakeLists.txt`
+//!   (replaces `gen_api_metadata.lua` / `REOVIM_API_METADATA`)
 //!
-//! Remaining CMake-passed generated inputs (until Phase 4D):
-//! - `REOVIM_API_METADATA` (`api/private/api_metadata.generated.h`)
-//! - `REOVIM_API_DISPATCH_WRAPPERS` (`api/private/dispatch_wrappers.generated.h`)
-//! - `REOVIM_LUA_API_BINDINGS` (`lua_api_c_bindings.generated.h`)
-//! - `REOVIM_EVAL_FUNCS` (`funcs.generated.h`)
-//!
-//! Plain `cargo` runs without `upstream/neovim` or `REOVIM_*` emit empty stubs
-//! so `cargo test` and `cargo clippy` pass.
+//! When `upstream/neovim` is absent, falls back to `REOVIM_*` env vars; plain `cargo`
+//! runs without either emit empty stubs so `cargo test` and `cargo clippy` pass.
 mod build_codegen;
 
 use std::{
@@ -38,9 +38,14 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     for sub in [
         "build_codegen/mod.rs",
-        "build_codegen/lua_value.rs",
-        "build_codegen/lua_modules.rs",
+        "build_codegen/api_dispatch.rs",
+        "build_codegen/api_metadata.rs",
+        "build_codegen/c_grammar.rs",
+        "build_codegen/eval_funcs.rs",
         "build_codegen/ex_cmds.rs",
+        "build_codegen/hashy.rs",
+        "build_codegen/lua_modules.rs",
+        "build_codegen/lua_value.rs",
         "build_codegen/options.rs",
     ] {
         println!("cargo:rerun-if-changed={sub}");
@@ -58,14 +63,25 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    api_metadata(&out_dir);
+    let api_dir = upstream_neovim_dir().join("src/nvim/api");
+    let api_model = if api_dir.is_dir() {
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
+        for path in &model.watched_files {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        Some(model)
+    } else {
+        None
+    };
+
+    api_metadata(&out_dir, api_model.as_ref());
     lua_modules(&out_dir);
     options_table(&out_dir);
     ex_cmds_defs(&out_dir);
-    api_keysets(&out_dir);
-    api_dispatch_wrappers(&out_dir);
-    lua_api_bindings(&out_dir);
-    eval_funcs(&out_dir);
+    api_keysets(&out_dir, api_model.as_ref());
+    api_dispatch_wrappers(&out_dir, api_model.as_ref());
+    lua_api_bindings(&out_dir, api_model.as_ref());
+    eval_funcs(&out_dir, api_model.as_ref());
 }
 
 fn read_env_file(var: &str) -> Option<String> {
@@ -85,17 +101,28 @@ fn parse_bytes(body: &str) -> Vec<u8> {
         .collect()
 }
 
-fn api_metadata(out_dir: &Path) {
-    let bytes = match read_env_file("REOVIM_API_METADATA") {
-        Some(text) => {
-            let start = text
-                .find("packed_api_metadata[] = {")
-                .expect("packed_api_metadata");
-            let body = &text[start..];
-            let body = &body[body.find('{').unwrap() + 1..body.find('}').expect("array end")];
-            parse_bytes(body)
+fn api_metadata(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
+    let bytes = if let Some(model) = api_model {
+        let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_upstream(
+            &upstream_neovim_dir(),
+            &model.exported_functions,
+        );
+        for path in watched {
+            println!("cargo:rerun-if-changed={}", path.display());
         }
-        None => Vec::new(),
+        bytes
+    } else {
+        match read_env_file("REOVIM_API_METADATA") {
+            Some(text) => {
+                let start = text
+                    .find("packed_api_metadata[] = {")
+                    .expect("packed_api_metadata");
+                let body = &text[start..];
+                let body = &body[body.find('{').unwrap() + 1..body.find('}').expect("array end")];
+                parse_bytes(body)
+            }
+            None => Vec::new(),
+        }
     };
     fs::write(out_dir.join("api_metadata.bin"), bytes).expect("write api_metadata.bin");
 }
@@ -368,7 +395,13 @@ fn c_api_type_to_rust(c_ty: &str) -> String {
 // 2. API KeyDict structs (`keysets_defs.h` -> `api_keysets.rs`)
 // ---------------------------------------------------------------------------
 
-fn api_keysets(out_dir: &Path) {
+fn api_keysets(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
+    if let Some(model) = api_model {
+        let code = build_codegen::api_dispatch::render_api_keysets_rs(&model.keysets);
+        fs::write(out_dir.join("api_keysets.rs"), code).expect("write api_keysets.rs");
+        return;
+    }
+
     let Some(text) = read_env_file("REOVIM_KEYSETS_DEFS") else {
         fs::write(out_dir.join("api_keysets.rs"), "").expect("write api_keysets.rs");
         return;
@@ -447,7 +480,17 @@ fn object_type_const(name: &str) -> i32 {
     }
 }
 
-fn api_dispatch_wrappers(out_dir: &Path) {
+fn api_dispatch_wrappers(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+) {
+    if let Some(model) = api_model {
+        let code = build_codegen::api_dispatch::render_api_dispatch_wrappers_rs(model);
+        fs::write(out_dir.join("api_dispatch_wrappers.rs"), code)
+            .expect("write api_dispatch_wrappers.rs");
+        return;
+    }
+
     let Some(text) = read_env_file("REOVIM_API_DISPATCH_WRAPPERS") else {
         let stub = "\
 #[unsafe(no_mangle)]\n\
@@ -1005,7 +1048,16 @@ fn emit_handle_fn(
 // 4. Lua API bindings (`lua_api_c_bindings.generated.h` -> `lua_api_bindings.rs`)
 // ---------------------------------------------------------------------------
 
-fn lua_api_bindings(out_dir: &Path) {
+fn lua_api_bindings(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+) {
+    if let Some(model) = api_model {
+        let code = build_codegen::api_dispatch::render_lua_api_bindings_rs(model);
+        fs::write(out_dir.join("lua_api_bindings.rs"), code).expect("write lua_api_bindings.rs");
+        return;
+    }
+
     let Some(text) = read_env_file("REOVIM_LUA_API_BINDINGS") else {
         let stub = "\
 #[unsafe(no_mangle)]\n\
@@ -1685,7 +1737,20 @@ fn options_table(out_dir: &Path) {
 /// generated (hash) order ending with the NULL sentinel, the extern declarations of every
 /// function and `float_func` it names, and the `REOVIM_RUST_CORE` lookup data
 /// `POSITIONS` (`reovim_builtin_positions[]`) and `RANGES` (`reovim_builtin_ranges[][256][2]`).
-fn eval_funcs(out_dir: &Path) {
+fn eval_funcs(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
+    let eval_lua = upstream_neovim_dir().join("src/nvim/eval.lua");
+    if eval_lua.is_file()
+        && let Some(model) = api_model
+    {
+        println!("cargo:rerun-if-changed={}", eval_lua.display());
+        let src = fs::read_to_string(&eval_lua)
+            .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
+        let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
+        let code = build_codegen::eval_funcs::render_eval_funcs_rs(&table);
+        fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
+        return;
+    }
+
     let mut entries = Vec::new();
     let mut positions = vec![255u8];
     let mut ranges = Vec::new();

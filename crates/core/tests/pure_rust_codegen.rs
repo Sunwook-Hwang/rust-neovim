@@ -892,3 +892,457 @@ fn pure_rust_lua_modules_matches_baseline_module_names_and_order_when_present() 
         "pure-Rust builtin Lua module list/order diverged from gen_char_blob.lua"
     );
 }
+
+// ============================================================================
+// 4. Phase 4D: Pure-Rust `gen_api_dispatch.lua`, `gen_eval.lua`, `gen_api_metadata.lua`
+// ============================================================================
+
+#[test]
+fn pure_rust_c_grammar_and_hashy_unit_fixtures() {
+    use build_codegen::c_grammar::{CItem, parse_c_file, real_type};
+    use build_codegen::hashy::hashy_order;
+
+    let c_src = r#"
+typedef struct {
+  OptionalKeys is_set__sample_;
+  Boolean flag;
+  HLGroupID hl DictKey(hl_group);
+  Union(Integer, String) value;
+} Dict(sample);
+
+ArrayOf(String) nvim_sample_fn(uint64_t channel_id, Buffer buf, Dict(sample) *opts, Arena *arena, Error *err)
+  FUNC_API_SINCE(10) FUNC_API_FAST FUNC_API_RET_ALLOC
+{
+  return (Array)ARRAY_DICT_INIT;
+}
+"#;
+    let items = parse_c_file(c_src);
+    assert_eq!(items.len(), 2);
+    let CItem::Keyset(ks) = &items[0] else {
+        panic!("expected keyset");
+    };
+    assert_eq!(ks.keyset_name, "sample");
+    assert_eq!(ks.fields.len(), 4);
+    assert_eq!(ks.fields[2].dict_key.as_deref(), Some("hl_group"));
+
+    let CItem::Proto(p) = &items[1] else {
+        panic!("expected proto");
+    };
+    assert_eq!(p.name, "nvim_sample_fn");
+    assert_eq!(p.return_type, "ArrayOf(String)");
+    assert_eq!(p.since, Some(10));
+    assert!(p.fast);
+    assert!(p.ret_alloc);
+    assert_eq!(p.parameters.len(), 5);
+    assert_eq!(p.parameters[3].0, "arena");
+    assert_eq!(p.parameters[4].0, "error");
+
+    assert_eq!(real_type("ArrayOf(String)", true), "ArrayOf(String)");
+    assert_eq!(real_type("ArrayOf(String)", false), "Array");
+    assert_eq!(real_type("Dict(sample)", true), "Dict");
+    assert_eq!(real_type("Dict(sample)", false), "KeyDict_sample");
+    assert_eq!(real_type("Union(Integer, String)", false), "Object");
+
+    let keys: Vec<String> = ["abc", "abd", "xyz", "a"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let (order, ph) = hashy_order(&keys);
+    assert_eq!(order.len(), 4);
+    assert_eq!(ph.maxlen, 3);
+    assert_eq!(order[0], "a");
+}
+
+#[test]
+fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
+    use build_codegen::api_dispatch::{
+        load_api_dispatch_from_upstream, render_api_dispatch_wrappers_rs,
+        render_lua_api_bindings_rs,
+    };
+
+    let root = repo_root();
+    let api_dir = root.join("upstream/neovim/src/nvim/api");
+    let dispatch_path =
+        root.join("build/baseline/src/nvim/auto/api/private/dispatch_wrappers.generated.h");
+    let lua_path = root.join("build/baseline/src/nvim/auto/lua_api_c_bindings.generated.h");
+    if !api_dir.exists() || !dispatch_path.exists() || !lua_path.exists() {
+        return;
+    }
+
+    let model = load_api_dispatch_from_upstream(&api_dir);
+    let dispatch_text = fs::read_to_string(&dispatch_path).unwrap();
+    let lua_text = fs::read_to_string(&lua_path).unwrap();
+
+    // 1. Verify exact `method_handlers` list (name, handler fn, fast, ret_alloc) and order.
+    let mh_marker = "const MsgpackRpcRequestHandler method_handlers[] = {";
+    let mh_start = dispatch_text.find(mh_marker).unwrap() + mh_marker.len();
+    let mh_end = mh_start + dispatch_text[mh_start..].find("};").unwrap();
+    let mut baseline_handlers = Vec::new();
+    for line in dispatch_text[mh_start..mh_end].lines().map(str::trim) {
+        if !line.starts_with('{') {
+            continue;
+        }
+        let between = |s: &str, a: &str, b: &str| {
+            let i = s.find(a).unwrap() + a.len();
+            let j = i + s[i..].find(b).unwrap();
+            s[i..j].trim().to_owned()
+        };
+        let name = between(line, ".name = \"", "\"");
+        let func = between(line, ".fn = handle_", ",");
+        let fast = between(line, ".fast = ", ",") == "true";
+        let ret_alloc = between(line, ".ret_alloc = ", "}") == "true";
+        baseline_handlers.push((name, func, fast, ret_alloc));
+    }
+    let rust_handlers: Vec<(String, String, bool, bool)> = model
+        .method_handlers
+        .iter()
+        .map(|h| (h.name.clone(), h.impl_name.clone(), h.fast, h.ret_alloc))
+        .collect();
+    assert_eq!(
+        rust_handlers, baseline_handlers,
+        "method_handlers diverged from gen_api_dispatch.lua"
+    );
+
+    // 2. Verify exact `reovim_api_method_positions` and `reovim_api_method_ranges` if present in baseline.
+    let pos_marker = "static const uint8_t reovim_api_method_positions[";
+    if let Some(pos_idx) = dispatch_text.find(pos_marker) {
+        let pos_start = pos_idx + pos_marker.len();
+        let pos_len: usize = dispatch_text
+            [pos_start..pos_start + dispatch_text[pos_start..].find(']').unwrap()]
+            .trim()
+            .parse()
+            .unwrap();
+        let pos_brace = pos_start + dispatch_text[pos_start..].find('{').unwrap() + 1;
+        let pos_end = pos_brace + dispatch_text[pos_brace..].find("};").unwrap();
+        let mut baseline_pos = vec![0u8; pos_len];
+        for line in dispatch_text[pos_brace..pos_end].lines().map(str::trim) {
+            if let Some(rest_l) = line.strip_prefix('[') {
+                let idx: usize = rest_l[..rest_l.find(']').unwrap()].trim().parse().unwrap();
+                let val: u8 = rest_l[rest_l.find('=').unwrap() + 1..]
+                    .trim()
+                    .trim_end_matches(',')
+                    .parse()
+                    .unwrap();
+                baseline_pos[idx] = val;
+            }
+        }
+        assert_eq!(model.method_positions, baseline_pos);
+    }
+
+    // 3. Verify exact `KeySetLink <name>_table` names and key order.
+    let mut baseline_keysets = Vec::new();
+    let mut rest = dispatch_text.as_str();
+    while let Some(pos) = rest.find("KeySetLink ") {
+        let after = &rest[pos + "KeySetLink ".len()..];
+        let Some(eq) = after.find("_table[] = {") else {
+            rest = after;
+            continue;
+        };
+        let table_name = after[..eq].trim();
+        if table_name.contains('\n') || table_name.contains(' ') {
+            rest = after;
+            continue;
+        }
+        let body_start = eq + "_table[] = {".len();
+        let body_end = body_start + after[body_start..].find("};").unwrap();
+        let body = &after[body_start..body_end];
+        rest = &after[body_end + 2..];
+        let mut keys = Vec::new();
+        for line in body.lines().map(str::trim).filter(|l| l.starts_with('{')) {
+            let first = line
+                .strip_prefix('{')
+                .unwrap()
+                .split(',')
+                .next()
+                .unwrap()
+                .trim();
+            if first != "NULL" {
+                keys.push(first.trim_matches('"').to_owned());
+            }
+        }
+        baseline_keysets.push((table_name.to_owned(), keys));
+    }
+    let rust_keysets: Vec<(String, Vec<String>)> = model
+        .keysets
+        .iter()
+        .map(|ks| {
+            let (order, _) = build_codegen::hashy::hashy_order(&ks.keys);
+            (ks.name.clone(), order)
+        })
+        .collect();
+    assert_eq!(
+        rust_keysets, baseline_keysets,
+        "KeySetLink tables diverged from gen_api_dispatch.lua"
+    );
+
+    // 4. Verify exact `nlua_api_*` function list and order against `lua_api_c_bindings.generated.h`.
+    let mut baseline_lua_fns = Vec::new();
+    let mut lrest = lua_text.as_str();
+    while let Some(pos) = lrest.find("static int nlua_api_") {
+        let after = &lrest[pos + "static int nlua_api_".len()..];
+        let sig_end = after.find("(lua_State *lstate)").unwrap();
+        baseline_lua_fns.push(after[..sig_end].trim().to_owned());
+        lrest = &after[sig_end..];
+    }
+    let rust_lua_fns: Vec<String> = model
+        .functions
+        .iter()
+        .filter(|f| f.lua || f.name.starts_with("_vim"))
+        .map(|f| f.name.clone())
+        .collect();
+    assert_eq!(
+        rust_lua_fns, baseline_lua_fns,
+        "lua_api_c_bindings function list diverged from gen_api_dispatch.lua"
+    );
+
+    // Ensure renderers succeed and produce non-empty Rust source.
+    assert!(!render_api_dispatch_wrappers_rs(&model).is_empty());
+    assert!(!render_lua_api_bindings_rs(&model).is_empty());
+}
+
+#[test]
+fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
+    use build_codegen::api_dispatch::load_api_dispatch_from_upstream;
+    use build_codegen::eval_funcs::{
+        EvalFuncData, EvalFuncEntry, build_eval_funcs_table, render_eval_funcs_rs,
+    };
+
+    let root = repo_root();
+    let api_dir = root.join("upstream/neovim/src/nvim/api");
+    let eval_lua = root.join("upstream/neovim/src/nvim/eval.lua");
+    let gen_path = root.join("build/baseline/src/nvim/auto/funcs.generated.h");
+    if !api_dir.exists() || !eval_lua.exists() || !gen_path.exists() {
+        return;
+    }
+
+    let model = load_api_dispatch_from_upstream(&api_dir);
+    let from_rust =
+        build_eval_funcs_table(&fs::read_to_string(&eval_lua).unwrap(), &model.functions);
+
+    let text = fs::read_to_string(&gen_path).unwrap();
+    let table_start = text
+        .find("static const EvalFuncDef functions[] = {")
+        .unwrap()
+        + "static const EvalFuncDef functions[] = {".len();
+    let table_end = table_start + text[table_start..].find("};").unwrap();
+    let mut baseline_entries = Vec::new();
+    for line in text[table_start..table_end]
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        let inner = line
+            .strip_prefix("{ ")
+            .and_then(|l| l.strip_suffix(" },"))
+            .unwrap();
+        if inner.starts_with("NULL, ") {
+            continue;
+        }
+        let (head, data) = inner.split_once(", { ").unwrap();
+        let fields: Vec<&str> = head.split(", ").collect();
+        let name = fields[0].trim_matches('"').to_owned();
+        let count = |v: &str| match v {
+            "MAX_FUNC_ARGS" => "MAX_FUNC_ARGS".to_owned(),
+            v => v.parse::<u8>().unwrap().to_string(),
+        };
+        let base = match fields[3] {
+            "BASE_NONE" => "0".to_owned(),
+            "BASE_LAST" => "u8::MAX".to_owned(),
+            v => v.parse::<u8>().unwrap().to_string(),
+        };
+        let fast = fields[4] == "true";
+        let function = fields[5].strip_prefix('&').unwrap().to_owned();
+        let data = data.strip_suffix(" }").unwrap();
+        let data = if data == ".null = NULL" {
+            EvalFuncData::Null
+        } else if let Some(f) = data.strip_prefix(".float_func = &") {
+            EvalFuncData::Float(f.to_owned())
+        } else if let Some(i) = data
+            .strip_prefix(".api_handler = &method_handlers[")
+            .and_then(|i| i.strip_suffix(']'))
+        {
+            EvalFuncData::Api(i.parse().unwrap())
+        } else {
+            panic!("unexpected eval func data: {data}");
+        };
+        baseline_entries.push(EvalFuncEntry {
+            name,
+            min_args: count(fields[1]),
+            max_args: count(fields[2]),
+            base,
+            fast,
+            function,
+            data,
+        });
+    }
+
+    assert_eq!(
+        from_rust.entries, baseline_entries,
+        "eval_funcs entries diverged from gen_eval.lua"
+    );
+    assert!(!render_eval_funcs_rs(&from_rust).is_empty());
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MpackVal {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    Array(Vec<MpackVal>),
+    Map(BTreeMap<String, MpackVal>),
+}
+
+fn decode_mpack(bytes: &[u8], pos: &mut usize) -> MpackVal {
+    let b = bytes[*pos];
+    *pos += 1;
+    match b {
+        0x00..=0x7f => MpackVal::Int(i64::from(b)),
+        0xe0..=0xff => MpackVal::Int(i64::from(b as i8)),
+        0xc0 => MpackVal::Nil,
+        0xc2 => MpackVal::Bool(false),
+        0xc3 => MpackVal::Bool(true),
+        0xcc => {
+            let v = bytes[*pos];
+            *pos += 1;
+            MpackVal::Int(i64::from(v))
+        }
+        0xcd => {
+            let v = u16::from_be_bytes([bytes[*pos], bytes[*pos + 1]]);
+            *pos += 2;
+            MpackVal::Int(i64::from(v))
+        }
+        0xce => {
+            let v = u32::from_be_bytes([
+                bytes[*pos],
+                bytes[*pos + 1],
+                bytes[*pos + 2],
+                bytes[*pos + 3],
+            ]);
+            *pos += 4;
+            MpackVal::Int(i64::from(v))
+        }
+        0xd0 => {
+            let v = bytes[*pos] as i8;
+            *pos += 1;
+            MpackVal::Int(i64::from(v))
+        }
+        0xd1 => {
+            let v = i16::from_be_bytes([bytes[*pos], bytes[*pos + 1]]);
+            *pos += 2;
+            MpackVal::Int(i64::from(v))
+        }
+        0xd2 => {
+            let v = i32::from_be_bytes([
+                bytes[*pos],
+                bytes[*pos + 1],
+                bytes[*pos + 2],
+                bytes[*pos + 3],
+            ]);
+            *pos += 4;
+            MpackVal::Int(i64::from(v))
+        }
+        0xa0..=0xbf => {
+            let len = (b & 0x1f) as usize;
+            let s = std::str::from_utf8(&bytes[*pos..*pos + len])
+                .unwrap()
+                .to_owned();
+            *pos += len;
+            MpackVal::Str(s)
+        }
+        0xd9 => {
+            let len = bytes[*pos] as usize;
+            *pos += 1;
+            let s = std::str::from_utf8(&bytes[*pos..*pos + len])
+                .unwrap()
+                .to_owned();
+            *pos += len;
+            MpackVal::Str(s)
+        }
+        0xda => {
+            let len = u16::from_be_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
+            *pos += 2;
+            let s = std::str::from_utf8(&bytes[*pos..*pos + len])
+                .unwrap()
+                .to_owned();
+            *pos += len;
+            MpackVal::Str(s)
+        }
+        0x90..=0x9f => {
+            let len = (b & 0x0f) as usize;
+            MpackVal::Array((0..len).map(|_| decode_mpack(bytes, pos)).collect())
+        }
+        0xdc => {
+            let len = u16::from_be_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
+            *pos += 2;
+            MpackVal::Array((0..len).map(|_| decode_mpack(bytes, pos)).collect())
+        }
+        0x80..=0x8f => {
+            let len = (b & 0x0f) as usize;
+            let mut m = BTreeMap::new();
+            for _ in 0..len {
+                let MpackVal::Str(k) = decode_mpack(bytes, pos) else {
+                    panic!("expected string map key");
+                };
+                let v = decode_mpack(bytes, pos);
+                m.insert(k, v);
+            }
+            MpackVal::Map(m)
+        }
+        0xde => {
+            let len = u16::from_be_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
+            *pos += 2;
+            let mut m = BTreeMap::new();
+            for _ in 0..len {
+                let MpackVal::Str(k) = decode_mpack(bytes, pos) else {
+                    panic!("expected string map key");
+                };
+                let v = decode_mpack(bytes, pos);
+                m.insert(k, v);
+            }
+            MpackVal::Map(m)
+        }
+        other => panic!("unsupported msgpack tag 0x{other:02x} at {}", *pos - 1),
+    }
+}
+
+#[test]
+fn pure_rust_api_metadata_matches_baseline_generated_header_when_present() {
+    use build_codegen::api_dispatch::load_api_dispatch_from_upstream;
+    use build_codegen::api_metadata::generate_api_metadata_from_upstream;
+
+    let root = repo_root();
+    let upstream = root.join("upstream/neovim");
+    let api_dir = upstream.join("src/nvim/api");
+    let gen_path = root.join("build/baseline/src/nvim/auto/api/private/api_metadata.generated.h");
+    if !api_dir.exists() || !gen_path.exists() {
+        return;
+    }
+
+    let model = load_api_dispatch_from_upstream(&api_dir);
+    let (rust_bytes, _) = generate_api_metadata_from_upstream(&upstream, &model.exported_functions);
+
+    let text = fs::read_to_string(&gen_path).unwrap();
+    let start = text.find("packed_api_metadata[] = {").unwrap();
+    let body = &text[start..];
+    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
+    let baseline_bytes: Vec<u8> = body
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<u8>().unwrap())
+        .collect();
+
+    let mut p1 = 0;
+    let rust_decoded = decode_mpack(&rust_bytes, &mut p1);
+    assert_eq!(p1, rust_bytes.len());
+
+    let mut p2 = 0;
+    let baseline_decoded = decode_mpack(&baseline_bytes, &mut p2);
+    assert_eq!(p2, baseline_bytes.len());
+
+    assert_eq!(
+        rust_decoded, baseline_decoded,
+        "pure-Rust api_metadata msgpack diverged from gen_api_metadata.lua"
+    );
+}
