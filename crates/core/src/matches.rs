@@ -201,7 +201,7 @@ unsafe fn length(p: *const u8, h: &Host) -> i32 {
                 0,
                 false,
                 regex.grapheme_break,
-                *regex.arabic_shape != 0 && *regex.terminal_bidi == 0,
+                *regex.arabic_shape() != 0 && *regex.terminal_bidi() == 0,
             )
         }
     }

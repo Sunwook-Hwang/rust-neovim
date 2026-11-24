@@ -3483,8 +3483,8 @@ unsafe fn find_endpos(
         } else {
             ptr::null_mut()
         };
-        crate::regex::reovim_unref_extmatch(*(*h.regex()).ext_in, h.regex());
-        *(*h.regex()).ext_in = crate::regex::reovim_ref_extmatch(start_ext, h.regex());
+        crate::regex::reovim_unref_extmatch(*(*h.regex()).ext_in(), h.regex());
+        *(*h.regex()).ext_in() = crate::regex::reovim_ref_extmatch(start_ext, h.regex());
         let mut column = (*start).col;
         let first_end = index;
         let mut best_storage = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
@@ -3590,8 +3590,8 @@ unsafe fn find_endpos(
             (*match_end).line = 0;
         }
         restore_chartab(h, table.as_mut_ptr().cast());
-        crate::regex::reovim_unref_extmatch(*(*h.regex()).ext_in, h.regex());
-        *(*h.regex()).ext_in = ptr::null_mut();
+        crate::regex::reovim_unref_extmatch(*(*h.regex()).ext_in(), h.regex());
+        *(*h.regex()).ext_in() = ptr::null_mut();
     }
 }
 export!(reovim_find_endpos,find_endpos,(index:i32,start:*mut Pos,match_end:*mut Pos,highlight_end:*mut Pos,flags:*mut i32,end_end:*mut Pos,end_index:*mut i32,start_ext:*mut ExtMatch)->());
@@ -4933,7 +4933,7 @@ unsafe fn syn_cmd_match(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
         init_syn_patterns(h);
         let mut value: SynPattern = mem::zeroed();
         rest = get_syn_pattern(h, rest, &mut value);
-        if *(*h.regex()).had_eol != 0 && opt.flags & 0x800 == 0 {
+        if *(*h.regex()).had_eol() != 0 && opt.flags & 0x800 == 0 {
             opt.flags |= 8;
         }
         rest = get_syn_options(h, rest, &mut opt, &mut conceal, load(args, h.ex_skip()));
@@ -5075,10 +5075,10 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 (*link).next = lists[kind];
                 lists[kind] = link;
                 (*link).pattern = ((*h.values()).calloc)(1, mem::size_of::<SynPattern>()).cast();
-                *(*h.regex()).extmatch_flags = if kind == 0 { 1 } else { 2 };
+                *(*h.regex()).extmatch_flags() = if kind == 0 { 1 } else { 2 };
                 rest = get_syn_pattern(h, rest, (*link).pattern);
-                *(*h.regex()).extmatch_flags = 0;
-                if kind == 2 && *(*h.regex()).had_eol != 0 && opt.flags & 0x800 == 0 {
+                *(*h.regex()).extmatch_flags() = 0;
+                if kind == 2 && *(*h.regex()).had_eol() != 0 && opt.flags & 0x800 == 0 {
                     (*(*link).pattern).flags |= 8;
                 }
                 (*link).group = group;
@@ -5548,8 +5548,8 @@ unsafe fn syn_current_attr(
                             syn_add_start_off(h, &mut hl_start, mp, pat, 2, -1);
                             syn_add_end_off(h, &mut eos, mp, pat, 4, 0);
                             crate::regex::reovim_unref_extmatch(external, h.regex());
-                            external = *(*h.regex()).ext_out;
-                            *(*h.regex()).ext_out = ptr::null_mut();
+                            external = *(*h.regex()).ext_out();
+                            *(*h.regex()).ext_out() = ptr::null_mut();
                             let mut flags = 0;
                             let mut eoe = Pos { line: 0, col: 0 };
                             let mut end_idx = 0;
@@ -5750,8 +5750,8 @@ unsafe fn syn_current_attr(
         if zero.len != 0 {
             garray::clear(h.array(), &mut zero);
         }
-        crate::regex::reovim_unref_extmatch(*(*h.regex()).ext_out, h.regex());
-        *(*h.regex()).ext_out = ptr::null_mut();
+        crate::regex::reovim_unref_extmatch(*(*h.regex()).ext_out(), h.regex());
+        *(*h.regex()).ext_out() = ptr::null_mut();
         crate::regex::reovim_unref_extmatch(external, h.regex());
         (*h.runtime_state()).current_attr
     }
@@ -5803,196 +5803,44 @@ pub struct SynRuntime {
     pub syn_block: *mut SynBlock,
 }
 
-/// Native syntax ABI, including complete private layouts and a borrowed synblock prefix.
-/// # Safety
-/// `out` has capacity writable usize elements, or is null when capacity is zero.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_syntax_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        mem::size_of::<SynRuntime>(),
-        mem::align_of::<SynRuntime>(),
-        mem::offset_of!(SynRuntime, current_attr),
-        mem::offset_of!(SynRuntime, current_id),
-        mem::offset_of!(SynRuntime, current_trans_id),
-        mem::offset_of!(SynRuntime, current_flags),
-        mem::offset_of!(SynRuntime, current_seqnr),
-        mem::offset_of!(SynRuntime, current_sub_char),
-        mem::offset_of!(SynRuntime, keepend_level),
-        mem::offset_of!(SynRuntime, next_seqnr),
-        mem::offset_of!(SynRuntime, next_match_col),
-        mem::offset_of!(SynRuntime, next_match_m_endpos),
-        mem::offset_of!(SynRuntime, next_match_h_startpos),
-        mem::offset_of!(SynRuntime, next_match_h_endpos),
-        mem::offset_of!(SynRuntime, next_match_idx),
-        mem::offset_of!(SynRuntime, next_match_flags),
-        mem::offset_of!(SynRuntime, next_match_eos_pos),
-        mem::offset_of!(SynRuntime, next_match_eoe_pos),
-        mem::offset_of!(SynRuntime, next_match_end_idx),
-        mem::offset_of!(SynRuntime, next_match_extmatch),
-        mem::offset_of!(SynRuntime, current_lnum),
-        mem::offset_of!(SynRuntime, current_col),
-        mem::offset_of!(SynRuntime, current_state_stored),
-        mem::offset_of!(SynRuntime, current_finished),
-        mem::offset_of!(SynRuntime, current_state),
-        mem::offset_of!(SynRuntime, current_next_list),
-        mem::offset_of!(SynRuntime, current_next_flags),
-        mem::offset_of!(SynRuntime, current_line_id),
-        mem::offset_of!(SynRuntime, syn_win),
-        mem::offset_of!(SynRuntime, syn_buf),
-        mem::offset_of!(SynRuntime, syn_block),
-        mem::size_of::<Pos>(),
-        mem::align_of::<Pos>(),
-        mem::offset_of!(Pos, line),
-        mem::offset_of!(Pos, col),
-        mem::size_of::<SpSyn>(),
-        mem::align_of::<SpSyn>(),
-        mem::offset_of!(SpSyn, inc_tag),
-        mem::offset_of!(SpSyn, id),
-        mem::offset_of!(SpSyn, cont_in_list),
-        mem::size_of::<SynTime>(),
-        mem::align_of::<SynTime>(),
-        mem::offset_of!(SynTime, total),
-        mem::offset_of!(SynTime, slowest),
-        mem::offset_of!(SynTime, count),
-        mem::offset_of!(SynTime, matched),
-        mem::size_of::<SynPattern>(),
-        mem::align_of::<SynPattern>(),
-        mem::offset_of!(SynPattern, kind),
-        mem::offset_of!(SynPattern, syncing),
-        mem::offset_of!(SynPattern, match_id),
-        mem::offset_of!(SynPattern, off_flags),
-        mem::offset_of!(SynPattern, offsets),
-        mem::offset_of!(SynPattern, flags),
-        mem::offset_of!(SynPattern, cchar),
-        mem::offset_of!(SynPattern, ic),
-        mem::offset_of!(SynPattern, sync_idx),
-        mem::offset_of!(SynPattern, line_id),
-        mem::offset_of!(SynPattern, start_col),
-        mem::offset_of!(SynPattern, cont_list),
-        mem::offset_of!(SynPattern, next_list),
-        mem::offset_of!(SynPattern, syn),
-        mem::offset_of!(SynPattern, pattern),
-        mem::offset_of!(SynPattern, prog),
-        mem::offset_of!(SynPattern, time),
-        mem::size_of::<StateItem>(),
-        mem::align_of::<StateItem>(),
-        mem::offset_of!(StateItem, idx),
-        mem::offset_of!(StateItem, id),
-        mem::offset_of!(StateItem, trans_id),
-        mem::offset_of!(StateItem, match_lnum),
-        mem::offset_of!(StateItem, start_col),
-        mem::offset_of!(StateItem, match_end),
-        mem::offset_of!(StateItem, highlight_start),
-        mem::offset_of!(StateItem, highlight_end),
-        mem::offset_of!(StateItem, end_of_end),
-        mem::offset_of!(StateItem, end_idx),
-        mem::offset_of!(StateItem, ends),
-        mem::offset_of!(StateItem, attr),
-        mem::offset_of!(StateItem, flags),
-        mem::offset_of!(StateItem, seqnr),
-        mem::offset_of!(StateItem, cchar),
-        mem::offset_of!(StateItem, cont_list),
-        mem::offset_of!(StateItem, next_list),
-        mem::offset_of!(StateItem, extmatch),
-        mem::size_of::<BufState>(),
-        mem::align_of::<BufState>(),
-        mem::offset_of!(BufState, idx),
-        mem::offset_of!(BufState, flags),
-        mem::offset_of!(BufState, seqnr),
-        mem::offset_of!(BufState, cchar),
-        mem::offset_of!(BufState, extmatch),
-        mem::size_of::<StateStorage>(),
-        mem::align_of::<StateStorage>(),
-        mem::offset_of!(StateStorage, fixed),
-        mem::offset_of!(StateStorage, array),
-        mem::size_of::<SynState>(),
-        mem::align_of::<SynState>(),
-        mem::offset_of!(SynState, next),
-        mem::offset_of!(SynState, lnum),
-        mem::offset_of!(SynState, storage),
-        mem::offset_of!(SynState, next_flags),
-        mem::offset_of!(SynState, len),
-        mem::offset_of!(SynState, next_list),
-        mem::offset_of!(SynState, tick),
-        mem::offset_of!(SynState, change_lnum),
-        mem::size_of::<SynBlock>(),
-        mem::align_of::<SynBlock>(),
-        mem::offset_of!(SynBlock, keywords),
-        mem::offset_of!(SynBlock, keywords_ic),
-        mem::offset_of!(SynBlock, error),
-        mem::offset_of!(SynBlock, slow),
-        mem::offset_of!(SynBlock, ic),
-        mem::offset_of!(SynBlock, foldlevel),
-        mem::offset_of!(SynBlock, spell),
-        mem::offset_of!(SynBlock, patterns),
-        mem::offset_of!(SynBlock, clusters),
-        mem::offset_of!(SynBlock, spell_cluster),
-        mem::offset_of!(SynBlock, nospell_cluster),
-        mem::offset_of!(SynBlock, containedin),
-        mem::offset_of!(SynBlock, sync_flags),
-        mem::offset_of!(SynBlock, sync_id),
-        mem::offset_of!(SynBlock, sync_minlines),
-        mem::offset_of!(SynBlock, sync_maxlines),
-        mem::offset_of!(SynBlock, sync_linebreaks),
-        mem::offset_of!(SynBlock, linecont_pattern),
-        mem::offset_of!(SynBlock, linecont_prog),
-        mem::offset_of!(SynBlock, linecont_time),
-        mem::offset_of!(SynBlock, linecont_ic),
-        mem::offset_of!(SynBlock, topgroup),
-        mem::offset_of!(SynBlock, conceal),
-        mem::offset_of!(SynBlock, folditems),
-        mem::offset_of!(SynBlock, state_array),
-        mem::offset_of!(SynBlock, state_len),
-        mem::offset_of!(SynBlock, first),
-        mem::offset_of!(SynBlock, firstfree),
-        mem::offset_of!(SynBlock, free_count),
-        mem::offset_of!(SynBlock, check_lnum),
-        mem::offset_of!(SynBlock, last_tick),
-        mem::size_of::<SynCluster>(),
-        mem::align_of::<SynCluster>(),
-        mem::offset_of!(SynCluster, name),
-        mem::offset_of!(SynCluster, upper),
-        mem::offset_of!(SynCluster, list),
-        mem::size_of::<Keyword>(),
-        mem::align_of::<Keyword>(),
-        mem::offset_of!(Keyword, next),
-        mem::offset_of!(Keyword, syn),
-        mem::offset_of!(Keyword, next_list),
-        mem::offset_of!(Keyword, flags),
-        mem::offset_of!(Keyword, cchar),
-        mem::offset_of!(Keyword, name),
-        mem::size_of::<TimeEntry>(),
-        mem::align_of::<TimeEntry>(),
-        mem::offset_of!(TimeEntry, total),
-        mem::offset_of!(TimeEntry, count),
-        mem::offset_of!(TimeEntry, matched),
-        mem::offset_of!(TimeEntry, slowest),
-        mem::offset_of!(TimeEntry, average),
-        mem::offset_of!(TimeEntry, id),
-        mem::offset_of!(TimeEntry, pattern),
-        mem::size_of::<SynOptions>(),
-        mem::align_of::<SynOptions>(),
-        mem::offset_of!(SynOptions, flags),
-        mem::offset_of!(SynOptions, keyword),
-        mem::offset_of!(SynOptions, sync_idx),
-        mem::offset_of!(SynOptions, has_cont_list),
-        mem::offset_of!(SynOptions, cont_list),
-        mem::offset_of!(SynOptions, cont_in_list),
-        mem::offset_of!(SynOptions, next_list),
-        mem::size_of::<KeyValue>(),
-        mem::align_of::<KeyValue>(),
-        mem::offset_of!(KeyValue, key),
-        mem::offset_of!(KeyValue, value),
-        mem::offset_of!(KeyValue, length),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn syntax_struct_invariants() {
+        assert_eq!(mem::offset_of!(Pos, line), 0);
+        assert!(mem::offset_of!(Pos, col) >= mem::size_of::<i32>());
+        assert_eq!(mem::offset_of!(SpSyn, inc_tag), 0);
+        assert!(mem::offset_of!(SpSyn, cont_in_list) >= mem::offset_of!(SpSyn, id));
+        assert_eq!(mem::offset_of!(SynTime, total), 0);
+        assert!(
+            mem::size_of::<SynPattern>()
+                >= mem::offset_of!(SynPattern, time) + mem::size_of::<SynTime>()
+        );
+        assert!(
+            mem::size_of::<StateItem>()
+                >= mem::offset_of!(StateItem, extmatch) + mem::size_of::<*mut ExtMatch>()
+        );
+        assert_eq!(mem::offset_of!(BufState, idx), 0);
+        assert_eq!(mem::offset_of!(StateStorage, fixed), 0);
+        assert_eq!(mem::offset_of!(StateStorage, array), 0);
+        assert_eq!(mem::offset_of!(SynState, next), 0);
+        assert!(
+            mem::size_of::<SynBlock>()
+                >= mem::offset_of!(SynBlock, last_tick) + mem::size_of::<u64>()
+        );
+        assert_eq!(mem::offset_of!(SynCluster, name), 0);
+        assert_eq!(mem::offset_of!(Keyword, next), 0);
+        assert_eq!(mem::offset_of!(TimeEntry, total), 0);
+        assert_eq!(mem::offset_of!(SynOptions, flags), 0);
+        assert_eq!(mem::offset_of!(KeyValue, key), 0);
+        assert!(
+            mem::size_of::<SynRuntime>()
+                >= mem::offset_of!(SynRuntime, syn_block) + mem::size_of::<*mut SynBlock>()
+        );
     }
-    values.len()
 }
-// END_SYNTAX_LAYOUT
 
 pub(crate) mod direct {
     use super::reovim_syn_maybe_enable;

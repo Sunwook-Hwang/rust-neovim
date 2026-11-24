@@ -343,7 +343,7 @@ unsafe fn init_sign_text(
             s = s.add(1);
         }
         let r = &*h.regex();
-        let arabic = *r.arabic_shape != 0 && *r.terminal_bidi == 0;
+        let arabic = *r.arabic_shape() != 0 && *r.terminal_bidi() == 0;
         let o = &*h.options();
         let mut cells = 0i32;
         s = text;

@@ -34,7 +34,7 @@ unsafe fn cluster_len(p: *const u8) -> i32 {
             return 1;
         }
         let r = &retired::reovim_regex_host;
-        let arabic = *r.arabic_shape != 0 && *r.terminal_bidi == 0;
+        let arabic = *r.arabic_shape() != 0 && *r.terminal_bidi() == 0;
         crate::grapheme::cluster_from_length_with::<false>(
             p,
             usize::MAX,

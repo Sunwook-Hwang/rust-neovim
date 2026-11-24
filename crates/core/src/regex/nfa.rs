@@ -11,8 +11,8 @@ pub(super) unsafe fn sub_equal(h: &RegexHost, a: *mut Sub, b: *mut Sub) -> bool 
         let common = a_used.min(b_used);
         let count = a_used.max(b_used);
         let tail = if a_used > b_used { a } else { b };
-        let backref = (*h.rex).backref != 0;
-        if (*h.rex).single.is_null() {
+        let backref = (*h.rex()).backref != 0;
+        if (*h.rex()).single.is_null() {
             for i in 0..common {
                 let x = (&raw const (*a).positions).cast::<MultiPos>().add(i);
                 let y = (&raw const (*b).positions).cast::<MultiPos>().add(i);
@@ -113,12 +113,12 @@ unsafe fn grow_state_threads(h: &RegexHost, l: *mut StateList, mut subs: *mut Su
             );
             return ptr::null_mut();
         }
-        if subs != h.add_temp {
-            copy_sub(h, &raw mut (*h.add_temp).normal, &raw mut (*subs).normal);
-            if (*h.rex).zgroups != 0 {
-                copy_sub(h, &raw mut (*h.add_temp).syntax, &raw mut (*subs).syntax);
+        if subs != h.add_temp() {
+            copy_sub(h, &raw mut (*h.add_temp()).normal, &raw mut (*subs).normal);
+            if (*h.rex()).zgroups != 0 {
+                copy_sub(h, &raw mut (*h.add_temp()).syntax, &raw mut (*subs).syntax);
             }
-            subs = h.add_temp;
+            subs = h.add_temp();
         }
         (*l).threads = crate::regex::reovim_regex_realloc((*l).threads.cast(), bytes).cast();
         (*l).len = len;
@@ -140,16 +140,16 @@ unsafe fn register_state_thread(
         let here = off_arg <= -10;
         let index = -(off_arg + 10);
         if matches!(c, NFA_BOL | NFA_BOF)
-            && (*h.rex).input > (*h.rex).line
-            && *(*h.rex).input != 0
-            && ((*h.end_position).is_null()
-                || !(*h.rex).single.is_null()
-                || (*h.rex).line_number == (**h.end_position).location.pos.line)
+            && (*h.rex()).input > (*h.rex()).line
+            && *(*h.rex()).input != 0
+            && ((*h.end_position()).is_null()
+                || !(*h.rex()).single.is_null()
+                || (*h.rex()).line_number == (**h.end_position()).location.pos.line)
         {
             return (subs, false);
         }
-        if (*state).last[*h.nfa_ll_index as usize] == (*l).id && c != NFA_SKIP {
-            if (*h.rex).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
+        if (*state).last[*h.nfa_ll_index() as usize] == (*l).id && c != NFA_SKIP {
+            if (*h.rex()).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
                 let found = here
                     && (0..(*l).n.min(index))
                         .any(|i| (*(*(*l).threads.add(i as usize)).state).id == (*state).id);
@@ -167,7 +167,7 @@ unsafe fn register_state_thread(
                 return (ptr::null_mut(), false);
             }
         }
-        (*state).last[*h.nfa_ll_index as usize] = (*l).id;
+        (*state).last[*h.nfa_ll_index() as usize] = (*l).id;
         let thread = (*l).threads.add((*l).n as usize);
         (*l).n += 1;
         (*thread).state = state;
@@ -178,7 +178,7 @@ unsafe fn register_state_thread(
             (*l).has_pim = 1;
         }
         copy_sub(h, &raw mut (*thread).subs.normal, &raw mut (*subs).normal);
-        if (*h.rex).zgroups != 0 {
+        if (*h.rex()).zgroups != 0 {
             copy_sub(h, &raw mut (*thread).subs.syntax, &raw mut (*subs).syntax);
         }
         (subs, true)
@@ -206,16 +206,16 @@ unsafe fn addstate_epsilon(
     off_arg: i32,
 ) -> *mut Subs {
     unsafe {
-        let mut depth = EpsilonDepth(h.add_depth, 0);
+        let mut depth = EpsilonDepth(h.add_depth(), 0);
         loop {
-            if *h.add_depth >= 4999 || subs.is_null() {
+            if *h.add_depth() >= 4999 || subs.is_null() {
                 return ptr::null_mut();
             }
             let c = (*state).c;
             if !matches!(c, NFA_EMPTY | NFA_NCLOSE | NFA_NOPEN) {
                 return addstate(h, l, state, subs, pim, off_arg);
             }
-            *h.add_depth += 1;
+            *h.add_depth() += 1;
             depth.1 += 1;
             if c == NFA_NOPEN {
                 let (next_subs, expand) = register_state_thread(h, l, state, subs, pim, off_arg, c);
@@ -238,9 +238,9 @@ unsafe fn addstate(
     off_arg: i32,
 ) -> *mut Subs {
     unsafe {
-        *h.add_depth += 1;
-        let _depth = Depth(h.add_depth);
-        if *h.add_depth >= 5000 || subs.is_null() {
+        *h.add_depth() += 1;
+        let _depth = Depth(h.add_depth());
+        if *h.add_depth() >= 5000 || subs.is_null() {
             return ptr::null_mut();
         }
         let here = off_arg <= -10;
@@ -252,16 +252,16 @@ unsafe fn addstate(
             || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
         if !hidden {
             if matches!(c, NFA_BOL | NFA_BOF)
-                && (*h.rex).input > (*h.rex).line
-                && *(*h.rex).input != 0
-                && ((*h.end_position).is_null()
-                    || !(*h.rex).single.is_null()
-                    || (*h.rex).line_number == (**h.end_position).location.pos.line)
+                && (*h.rex()).input > (*h.rex()).line
+                && *(*h.rex()).input != 0
+                && ((*h.end_position()).is_null()
+                    || !(*h.rex()).single.is_null()
+                    || (*h.rex()).line_number == (**h.end_position()).location.pos.line)
             {
                 return subs;
             }
-            if (*state).last[*h.nfa_ll_index as usize] == (*l).id && c != NFA_SKIP {
-                if (*h.rex).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
+            if (*state).last[*h.nfa_ll_index() as usize] == (*l).id && c != NFA_SKIP {
+                if (*h.rex()).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
                     let found = here
                         && (0..(*l).n.min(index))
                             .any(|i| (*(*(*l).threads.add(i as usize)).state).id == (*state).id);
@@ -279,7 +279,7 @@ unsafe fn addstate(
                     return ptr::null_mut();
                 }
             }
-            (*state).last[*h.nfa_ll_index as usize] = (*l).id;
+            (*state).last[*h.nfa_ll_index() as usize] = (*l).id;
             let thread = (*l).threads.add((*l).n as usize);
             (*l).n += 1;
             (*thread).state = state;
@@ -290,7 +290,7 @@ unsafe fn addstate(
                 (*l).has_pim = 1;
             }
             copy_sub(h, &raw mut (*thread).subs.normal, &raw mut (*subs).normal);
-            if (*h.rex).zgroups != 0 {
+            if (*h.rex()).zgroups != 0 {
                 copy_sub(h, &raw mut (*thread).subs.syntax, &raw mut (*subs).syntax);
             }
         }
@@ -302,7 +302,7 @@ unsafe fn addstate(
             NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => {
                 let next = (*state).out;
                 // Classify by state semantics, never by input or chain length.
-                if *h.add_depth < 4999 && matches!((*next).c, NFA_EMPTY | NFA_NCLOSE) {
+                if *h.add_depth() < 4999 && matches!((*next).c, NFA_EMPTY | NFA_NCLOSE) {
                     subs = addstate_epsilon(h, l, next, subs, pim, off_arg);
                 } else {
                     subs = addstate(h, l, next, subs, pim, off_arg);
@@ -332,7 +332,7 @@ unsafe fn addstate(
                 } else {
                     (*sub).used
                 };
-                if (*h.rex).single.is_null() {
+                if (*h.rex()).single.is_null() {
                     if saved_used == -1 {
                         save_multi = (*sub).positions.multi[idx];
                     } else {
@@ -343,11 +343,11 @@ unsafe fn addstate(
                         (*sub).used = idx as i32 + 1;
                     }
                     let pos = &mut (*sub).positions.multi[idx];
-                    pos.start_line = (*h.rex).line_number + i32::from(off == -1);
+                    pos.start_line = (*h.rex()).line_number + i32::from(off == -1);
                     pos.start_col = if off == -1 {
                         0
                     } else {
-                        (*h.rex).input.offset_from((*h.rex).line) as i32 + off
+                        (*h.rex()).input.offset_from((*h.rex()).line) as i32 + off
                     };
                     pos.end_line = -1;
                 } else {
@@ -360,7 +360,7 @@ unsafe fn addstate(
                         }
                         (*sub).used = idx as i32 + 1;
                     }
-                    (*sub).positions.single[idx].start = (*h.rex).input.offset(off as isize);
+                    (*sub).positions.single[idx].start = (*h.rex()).input.offset(off as isize);
                 }
                 subs = addstate(h, l, (*state).out, subs, pim, off_arg);
                 if !subs.is_null() {
@@ -370,7 +370,7 @@ unsafe fn addstate(
                         &raw mut (*subs).normal
                     };
                     if saved_used == -1 {
-                        if (*h.rex).single.is_null() {
+                        if (*h.rex()).single.is_null() {
                             (*sub).positions.multi[idx] = save_multi;
                         } else {
                             (*sub).positions.single[idx].start = save_ptr;
@@ -385,8 +385,8 @@ unsafe fn addstate(
                 || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c) =>
             {
                 let preserve = c == NFA_MCLOSE
-                    && (*h.rex).zend != 0
-                    && if (*h.rex).single.is_null() {
+                    && (*h.rex()).zend != 0
+                    && if (*h.rex()).single.is_null() {
                         (*subs).normal.positions.multi[0].end_line >= 0
                     } else {
                         !(*subs).normal.positions.single[0].end.is_null()
@@ -411,18 +411,18 @@ unsafe fn addstate(
                 (*sub).used = (*sub).used.max(idx as i32 + 1);
                 let mut save_multi: MultiPos = core::mem::zeroed();
                 let mut save_ptr = ptr::null_mut();
-                if (*h.rex).single.is_null() {
+                if (*h.rex()).single.is_null() {
                     save_multi = (*sub).positions.multi[idx];
                     let pos = &mut (*sub).positions.multi[idx];
-                    pos.end_line = (*h.rex).line_number + i32::from(off == -1);
+                    pos.end_line = (*h.rex()).line_number + i32::from(off == -1);
                     pos.end_col = if off == -1 {
                         0
                     } else {
-                        (*h.rex).input.offset_from((*h.rex).line) as i32 + off
+                        (*h.rex()).input.offset_from((*h.rex()).line) as i32 + off
                     };
                 } else {
                     save_ptr = (*sub).positions.single[idx].end;
-                    (*sub).positions.single[idx].end = (*h.rex).input.offset(off as isize);
+                    (*sub).positions.single[idx].end = (*h.rex()).input.offset(off as isize);
                 }
                 subs = addstate(h, l, (*state).out, subs, pim, off_arg);
                 if !subs.is_null() {
@@ -431,7 +431,7 @@ unsafe fn addstate(
                     } else {
                         &raw mut (*subs).normal
                     };
-                    if (*h.rex).single.is_null() {
+                    if (*h.rex()).single.is_null() {
                         (*sub).positions.multi[idx] = save_multi;
                     } else {
                         (*sub).positions.single[idx].end = save_ptr;
@@ -523,13 +523,13 @@ unsafe fn match_backref(h: &RegexHost, sub: *mut Sub, idx: i32, length: *mut i32
         let idx = idx as usize;
         let mut len;
         let start;
-        if (*h.rex).single.is_null() {
+        if (*h.rex()).single.is_null() {
             let pos = (*sub).positions.multi[idx];
             if pos.start_line < 0 || pos.end_line < 0 {
                 *length = 0;
                 return 1;
             }
-            if pos.start_line != (*h.rex).line_number || pos.end_line != (*h.rex).line_number {
+            if pos.start_line != (*h.rex()).line_number || pos.end_line != (*h.rex()).line_number {
                 return i32::from(
                     match_with_backref(
                         h,
@@ -542,7 +542,7 @@ unsafe fn match_backref(h: &RegexHost, sub: *mut Sub, idx: i32, length: *mut i32
                 );
             }
             len = pos.end_col - pos.start_col;
-            start = (*h.rex).line.offset(pos.start_col as isize);
+            start = (*h.rex()).line.offset(pos.start_col as isize);
         } else {
             let pos = (*sub).positions.single[idx];
             if pos.start.is_null() || pos.end.is_null() {
@@ -552,7 +552,7 @@ unsafe fn match_backref(h: &RegexHost, sub: *mut Sub, idx: i32, length: *mut i32
             len = pos.end.offset_from(pos.start) as i32;
             start = pos.start;
         }
-        if cstrncmp(h, start, (*h.rex).input, &mut len) == 0 {
+        if cstrncmp(h, start, (*h.rex()).input, &mut len) == 0 {
             *length = len;
             1
         } else {
@@ -563,14 +563,14 @@ unsafe fn match_backref(h: &RegexHost, sub: *mut Sub, idx: i32, length: *mut i32
 unsafe fn match_zref(h: &RegexHost, idx: i32, length: *mut i32) -> i32 {
     unsafe {
         cleanup_zsubexpr(h);
-        let m = *h.ext_in;
+        let m = *h.ext_in();
         if m.is_null() || (*m).matches[idx as usize].is_null() {
             *length = 0;
             return 1;
         }
         let start = (*m).matches[idx as usize];
         let mut len = garray::string_len(start) as i32;
-        if cstrncmp(h, start, (*h.rex).input, &mut len) == 0 {
+        if cstrncmp(h, start, (*h.rex()).input, &mut len) == 0 {
             *length = len;
             1
         } else {
@@ -587,15 +587,15 @@ pub(super) unsafe fn nfa_regtry(
     timed_out: *mut i32,
 ) -> i32 {
     unsafe {
-        (*h.rex).input = (*h.rex).line.offset(col as isize);
-        *h.time_limit = time;
-        *h.timed_out = timed_out;
-        *h.time_count = 0;
+        (*h.rex()).input = (*h.rex()).line.offset(col as isize);
+        *h.time_limit() = time;
+        *h.timed_out() = timed_out;
+        *h.time_count() = 0;
         let mut subs: Subs = core::mem::zeroed();
         let mut m: Subs = core::mem::zeroed();
         // Single-line positions and used counts are already zeroed above.
         // Multi-line positions require the distinct -1 sentinel.
-        if (*h.rex).single.is_null() {
+        if (*h.rex()).single.is_null() {
             clear_sub(h, &raw mut subs.normal);
             clear_sub(h, &raw mut subs.syntax);
             clear_sub(h, &raw mut m.normal);
@@ -606,52 +606,52 @@ pub(super) unsafe fn nfa_regtry(
             return result;
         }
         cleanup_subexpr(h);
-        if (*h.rex).single.is_null() {
+        if (*h.rex()).single.is_null() {
             let used = subs.normal.used as usize;
             for (i, pos) in subs.normal.positions.multi[..used].iter().enumerate() {
-                *(*h.rex).startpos.add(i) = Pos {
+                *(*h.rex()).startpos.add(i) = Pos {
                     line: pos.start_line,
                     col: pos.start_col,
                 };
-                *(*h.rex).endpos.add(i) = Pos {
+                *(*h.rex()).endpos.add(i) = Pos {
                     line: pos.end_line,
                     col: pos.end_col,
                 };
             }
-            if !(*h.rex).multi.is_null() {
-                (*(*h.rex).multi).col = subs.normal.original_col;
+            if !(*h.rex()).multi.is_null() {
+                (*(*h.rex()).multi).col = subs.normal.original_col;
             }
-            if (*(*h.rex).startpos).line < 0 {
-                *(*h.rex).startpos = Pos { line: 0, col };
+            if (*(*h.rex()).startpos).line < 0 {
+                *(*h.rex()).startpos = Pos { line: 0, col };
             }
-            if (*(*h.rex).endpos).line < 0 {
-                *(*h.rex).endpos = Pos {
-                    line: (*h.rex).line_number,
-                    col: (*h.rex).input.offset_from((*h.rex).line) as i32,
+            if (*(*h.rex()).endpos).line < 0 {
+                *(*h.rex()).endpos = Pos {
+                    line: (*h.rex()).line_number,
+                    col: (*h.rex()).input.offset_from((*h.rex()).line) as i32,
                 };
             } else {
-                (*h.rex).line_number = (*(*h.rex).endpos).line;
+                (*h.rex()).line_number = (*(*h.rex()).endpos).line;
             }
         } else {
             let used = subs.normal.used as usize;
             for (i, pos) in subs.normal.positions.single[..used].iter().enumerate() {
-                *(*h.rex).startp.add(i) = pos.start;
-                *(*h.rex).endp.add(i) = pos.end;
+                *(*h.rex()).startp.add(i) = pos.start;
+                *(*h.rex()).endp.add(i) = pos.end;
             }
-            if (*(*h.rex).startp).is_null() {
-                *(*h.rex).startp = (*h.rex).line.offset(col as isize);
+            if (*(*h.rex()).startp).is_null() {
+                *(*h.rex()).startp = (*h.rex()).line.offset(col as isize);
             }
-            if (*(*h.rex).endp).is_null() {
-                *(*h.rex).endp = (*h.rex).input;
+            if (*(*h.rex()).endp).is_null() {
+                *(*h.rex()).endp = (*h.rex()).input;
             }
         }
-        unref_extmatch(h, *h.ext_out);
-        *h.ext_out = ptr::null_mut();
+        unref_extmatch(h, *h.ext_out());
+        *h.ext_out() = ptr::null_mut();
         if (*prog).zgroups == 1 {
             cleanup_zsubexpr(h);
-            *h.ext_out = make_extmatch(h);
+            *h.ext_out() = make_extmatch(h);
             for i in 1..subs.syntax.used as usize {
-                if (*h.rex).single.is_null() {
+                if (*h.rex()).single.is_null() {
                     let pos = subs.syntax.positions.multi[i];
                     if pos.start_line >= 0
                         && pos.start_line == pos.end_line
@@ -659,7 +659,7 @@ pub(super) unsafe fn nfa_regtry(
                     {
                         let mut line = ptr::null_mut();
                         reg_getline_common(h, pos.start_line, 1, &mut line, ptr::null_mut());
-                        (**h.ext_out).matches[i] = duplicate(
+                        (**h.ext_out()).matches[i] = duplicate(
                             h,
                             line.offset(pos.start_col as isize),
                             (pos.end_col - pos.start_col) as usize,
@@ -668,13 +668,13 @@ pub(super) unsafe fn nfa_regtry(
                 } else {
                     let pos = subs.syntax.positions.single[i];
                     if !pos.start.is_null() && !pos.end.is_null() {
-                        (**h.ext_out).matches[i] =
+                        (**h.ext_out()).matches[i] =
                             duplicate(h, pos.start, pos.end.offset_from(pos.start) as usize);
                     }
                 }
             }
         }
-        1 + (*h.rex).line_number
+        1 + (*h.rex()).line_number
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -689,14 +689,14 @@ unsafe fn recursive_regmatch(
     ids_len: *mut i32,
 ) -> i32 {
     unsafe {
-        let col = (*h.rex).input.offset_from((*h.rex).line) as i32;
-        let line = (*h.rex).line_number;
-        let matched = *h.matched;
-        let listid = (*h.rex).listid;
-        let saved_end = *h.end_position;
+        let col = (*h.rex()).input.offset_from((*h.rex()).line) as i32;
+        let line = (*h.rex()).line_number;
+        let matched = *h.matched();
+        let listid = (*h.rex()).listid;
+        let saved_end = *h.end_position();
         if !pim.is_null() {
-            (*h.rex).input = if (*h.rex).single.is_null() {
-                (*h.rex).line.offset((*pim).end.pos.col as isize)
+            (*h.rex()).input = if (*h.rex()).single.is_null() {
+                (*h.rex()).line.offset((*pim).end.pos.col as isize)
             } else {
                 (*pim).end.ptr
             };
@@ -712,16 +712,16 @@ unsafe fn recursive_regmatch(
         ) {
             endp = &mut end;
             let location = if pim.is_null() {
-                if (*h.rex).single.is_null() {
+                if (*h.rex()).single.is_null() {
                     Location {
                         pos: Pos {
-                            line: (*h.rex).line_number,
-                            col: (*h.rex).input.offset_from((*h.rex).line) as i32,
+                            line: (*h.rex()).line_number,
+                            col: (*h.rex()).input.offset_from((*h.rex()).line) as i32,
                         },
                     }
                 } else {
                     Location {
-                        ptr: (*h.rex).input,
+                        ptr: (*h.rex()).input,
                     }
                 }
             } else {
@@ -729,67 +729,67 @@ unsafe fn recursive_regmatch(
             };
             ptr::write(&raw mut end.location, location);
             if (*state).val <= 0 {
-                if (*h.rex).single.is_null() {
-                    (*h.rex).line_number -= 1;
+                if (*h.rex()).single.is_null() {
+                    (*h.rex()).line_number -= 1;
                     reg_getline_common(
                         h,
-                        (*h.rex).line_number,
+                        (*h.rex()).line_number,
                         1,
-                        &raw mut (*h.rex).line,
+                        &raw mut (*h.rex()).line,
                         ptr::null_mut(),
                     );
-                    if (*h.rex).line.is_null() {
-                        (*h.rex).line_number += 1;
+                    if (*h.rex()).line.is_null() {
+                        (*h.rex()).line_number += 1;
                         reg_getline_common(
                             h,
-                            (*h.rex).line_number,
+                            (*h.rex()).line_number,
                             1,
-                            &raw mut (*h.rex).line,
+                            &raw mut (*h.rex()).line,
                             ptr::null_mut(),
                         );
                     }
                 }
-                (*h.rex).input = (*h.rex).line;
+                (*h.rex()).input = (*h.rex()).line;
             } else {
-                if (*h.rex).single.is_null()
-                    && ((*h.rex).input.offset_from((*h.rex).line) as i32) < (*state).val
+                if (*h.rex()).single.is_null()
+                    && ((*h.rex()).input.offset_from((*h.rex()).line) as i32) < (*state).val
                 {
-                    (*h.rex).line_number -= 1;
+                    (*h.rex()).line_number -= 1;
                     reg_getline_common(
                         h,
-                        (*h.rex).line_number,
+                        (*h.rex()).line_number,
                         1,
-                        &raw mut (*h.rex).line,
+                        &raw mut (*h.rex()).line,
                         ptr::null_mut(),
                     );
-                    if (*h.rex).line.is_null() {
-                        (*h.rex).line_number += 1;
+                    if (*h.rex()).line.is_null() {
+                        (*h.rex()).line_number += 1;
                         reg_getline_common(
                             h,
-                            (*h.rex).line_number,
+                            (*h.rex()).line_number,
                             1,
-                            &raw mut (*h.rex).line,
+                            &raw mut (*h.rex()).line,
                             ptr::null_mut(),
                         );
-                        (*h.rex).input = (*h.rex).line;
+                        (*h.rex()).input = (*h.rex()).line;
                     } else {
                         let mut len = 0;
-                        reg_getline_common(h, (*h.rex).line_number, 2, ptr::null_mut(), &mut len);
-                        (*h.rex).input = (*h.rex).line.offset(len as isize);
+                        reg_getline_common(h, (*h.rex()).line_number, 2, ptr::null_mut(), &mut len);
+                        (*h.rex()).input = (*h.rex()).line.offset(len as isize);
                     }
                 }
-                if (*h.rex).input.offset_from((*h.rex).line) as i32 >= (*state).val {
-                    (*h.rex).input = (*h.rex).input.offset(-((*state).val as isize));
-                    (*h.rex).input = (*h.rex).input.offset(
-                        -(crate::regex::reovim_regex_head_off((*h.rex).line, (*h.rex).input)
+                if (*h.rex()).input.offset_from((*h.rex()).line) as i32 >= (*state).val {
+                    (*h.rex()).input = (*h.rex()).input.offset(-((*state).val as isize));
+                    (*h.rex()).input = (*h.rex()).input.offset(
+                        -(crate::regex::reovim_regex_head_off((*h.rex()).line, (*h.rex()).input)
                             as isize),
                     );
                 } else {
-                    (*h.rex).input = (*h.rex).line;
+                    (*h.rex()).input = (*h.rex()).line;
                 }
             }
         }
-        let restore = *h.nfa_ll_index == 1;
+        let restore = *h.nfa_ll_index() == 1;
         if restore {
             if (*ids).is_null() || *ids_len < (*prog).states {
                 h.free((*ids).cast());
@@ -798,27 +798,27 @@ unsafe fn recursive_regmatch(
             }
             nfa_save_listids(h, prog, *ids);
         } else {
-            *h.nfa_ll_index += 1;
-            (*h.rex).listid = (*h.rex).listid.max((*h.rex).alt_listid);
+            *h.nfa_ll_index() += 1;
+            (*h.rex()).listid = (*h.rex()).listid.max((*h.rex()).alt_listid);
         }
-        *h.end_position = endp;
+        *h.end_position() = endp;
         let result = execution::nfa_regmatch(h, prog, (*state).out, submatch, m);
         if restore {
             nfa_restore_listids(h, prog, *ids);
         } else {
-            *h.nfa_ll_index -= 1;
-            (*h.rex).alt_listid = (*h.rex).listid;
+            *h.nfa_ll_index() -= 1;
+            (*h.rex()).alt_listid = (*h.rex()).listid;
         }
-        (*h.rex).line_number = line;
-        if (*h.rex).single.is_null() {
-            reg_getline_common(h, line, 1, &raw mut (*h.rex).line, ptr::null_mut());
+        (*h.rex()).line_number = line;
+        if (*h.rex()).single.is_null() {
+            reg_getline_common(h, line, 1, &raw mut (*h.rex()).line, ptr::null_mut());
         }
-        (*h.rex).input = (*h.rex).line.offset(col as isize);
+        (*h.rex()).input = (*h.rex()).line.offset(col as isize);
         if result != -1 {
-            *h.matched = matched;
-            (*h.rex).listid = listid;
+            *h.matched() = matched;
+            (*h.rex()).listid = listid;
         }
-        *h.end_position = saved_end;
+        *h.end_position() = saved_end;
         result
     }
 }
@@ -967,11 +967,11 @@ pub unsafe extern "C" fn reovim_failure_chance(
 
 unsafe fn emit(h: &RegexHost, c: i32) {
     unsafe {
-        if *h.post_ptr >= *h.post_end {
+        if *h.post_ptr() >= *h.post_end() {
             realloc_post_list(h);
         }
-        **h.post_ptr = c;
-        *h.post_ptr = (*h.post_ptr).add(1);
+        **h.post_ptr() = c;
+        *h.post_ptr() = (*h.post_ptr()).add(1);
     }
 }
 unsafe fn nfa_regconcat(h: &RegexHost) -> i32 {
@@ -982,7 +982,7 @@ unsafe fn nfa_regconcat(h: &RegexHost) -> i32 {
             match c {
                 0 | -132 | -218 | -215 => return 1,
                 -166 | -157 | -189 => {
-                    *h.regflags |= match c {
+                    *h.regflags() |= match c {
                         -166 => 8,
                         -157 => 1,
                         _ => 2,
@@ -990,14 +990,14 @@ unsafe fn nfa_regconcat(h: &RegexHost) -> i32 {
                     skipchr_keepstart(h);
                 }
                 -138 | -147 | -179 | -170 => {
-                    *h.reg_magic = match c {
+                    *h.reg_magic() = match c {
                         -138 => 4,
                         -147 => 3,
                         -179 => 2,
                         _ => 1,
                     };
                     skipchr_keepstart(h);
-                    *h.curchr = -1;
+                    *h.curchr() = -1;
                 }
                 _ => {
                     if nfa_regpiece(h) == 0 {
@@ -1015,27 +1015,27 @@ unsafe fn nfa_regconcat(h: &RegexHost) -> i32 {
 }
 unsafe fn nfa_regbranch(h: &RegexHost) -> i32 {
     unsafe {
-        let mut pos = (*h.post_ptr).offset_from(*h.post_start);
+        let mut pos = (*h.post_ptr()).offset_from(*h.post_start());
         if nfa_regconcat(h) == 0 {
             return 0;
         }
         while peekchr(h) == -218 {
             skipchr(h);
-            if pos == (*h.post_ptr).offset_from(*h.post_start) {
+            if pos == (*h.post_ptr()).offset_from(*h.post_start()) {
                 emit(h, NFA_EMPTY);
             }
             emit(h, NFA_NOPEN);
             emit(h, NFA_PREV_ATOM_NO_WIDTH);
-            pos = (*h.post_ptr).offset_from(*h.post_start);
+            pos = (*h.post_ptr()).offset_from(*h.post_start());
             if nfa_regconcat(h) == 0 {
                 return 0;
             }
-            if pos == (*h.post_ptr).offset_from(*h.post_start) {
+            if pos == (*h.post_ptr()).offset_from(*h.post_start()) {
                 emit(h, NFA_EMPTY);
             }
             emit(h, NFA_CONCAT);
         }
-        if pos == (*h.post_ptr).offset_from(*h.post_start) {
+        if pos == (*h.post_ptr()).offset_from(*h.post_start()) {
             emit(h, NFA_EMPTY);
         }
         1
@@ -1044,7 +1044,7 @@ unsafe fn nfa_regbranch(h: &RegexHost) -> i32 {
 unsafe fn compile_error(h: &RegexHost, message: *const u8) -> i32 {
     unsafe {
         h.message(message);
-        *h.rc_did_emsg = true;
+        *h.rc_did_emsg() = true;
     }
     0
 }
@@ -1052,9 +1052,11 @@ unsafe fn bracket_error(h: &RegexHost, message: *const u8) -> i32 {
     unsafe {
         h.message_arg(
             message,
-            if *h.reg_magic == 4 { c"" } else { c"\\" }.as_ptr().cast(),
+            if *h.reg_magic() == 4 { c"" } else { c"\\" }
+                .as_ptr()
+                .cast(),
         );
-        *h.rc_did_emsg = true;
+        *h.rc_did_emsg() = true;
     }
     0
 }
@@ -1062,17 +1064,17 @@ unsafe fn nfa_reg(h: &RegexHost, paren: i32) -> i32 {
     unsafe {
         let mut number = 0;
         if paren == 1 {
-            if *h.regnpar >= 10 {
+            if *h.regnpar() >= 10 {
                 return compile_error(h, c"E872: (NFA regexp) Too many '('".as_ptr().cast());
             }
-            number = *h.regnpar;
-            *h.regnpar += 1;
+            number = *h.regnpar();
+            *h.regnpar() += 1;
         } else if paren == 2 {
-            if *h.regnzpar >= 10 {
+            if *h.regnzpar() >= 10 {
                 return compile_error(h, c"E879: (NFA regexp) Too many \\z(".as_ptr().cast());
             }
-            number = *h.regnzpar;
-            *h.regnzpar += 1;
+            number = *h.regnzpar();
+            *h.regnzpar() += 1;
         }
         if nfa_regbranch(h) == 0 {
             return 0;
@@ -1107,7 +1109,7 @@ unsafe fn nfa_reg(h: &RegexHost, paren: i32) -> i32 {
             );
         }
         if paren == 1 {
-            *h.had_endbrace.add(number as usize) = 1;
+            *h.had_endbrace().add(number as usize) = 1;
             emit(h, NFA_MOPEN + number);
         } else if paren == 2 {
             emit(h, NFA_ZOPEN + number);
@@ -1272,7 +1274,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
         let mut old = core::mem::MaybeUninit::<ParseState>::uninit();
         save_parse_state(h, old.as_mut_ptr());
         let old = old.assume_init();
-        let start = (*h.post_ptr).offset_from(*h.post_start);
+        let start = (*h.post_ptr()).offset_from(*h.post_start());
         if nfa_regatom(h) == 0 {
             return 0;
         }
@@ -1285,7 +1287,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
             42 => emit(h, NFA_STAR),
             43 => {
                 restore_parse_state(h, &old as *const ParseState as *mut ParseState);
-                *h.curchr = -1;
+                *h.curchr() = -1;
                 if nfa_regatom(h) == 0 {
                     return 0;
                 }
@@ -1337,26 +1339,26 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                             .as_ptr()
                             .cast(),
                     );
-                    *h.rc_did_emsg = true;
+                    *h.rc_did_emsg() = true;
                     return 0;
                 }
                 let star = if greedy { NFA_STAR } else { NFA_STAR_NONGREEDY };
                 if min == 0 && max == 32767 << 16 {
                     emit(h, star);
                 } else if max == 0 {
-                    *h.post_ptr = (*h.post_start).offset(start);
+                    *h.post_ptr() = (*h.post_start()).offset(start);
                     emit(h, NFA_EMPTY);
                     return 1;
                 } else {
-                    if *h.nfa_flags & 8 != 0
+                    if *h.nfa_flags() & 8 != 0
                         && (max > 500 || max > min + 200)
                         && max != 32767 << 16
                         && min < 200
-                        && !*h.wants_nfa
+                        && !*h.wants_nfa()
                     {
                         return 0;
                     }
-                    *h.post_ptr = (*h.post_start).offset(start);
+                    *h.post_ptr() = (*h.post_start()).offset(start);
                     let mut new = core::mem::MaybeUninit::<ParseState>::uninit();
                     save_parse_state(h, new.as_mut_ptr());
                     let new = new.assume_init();
@@ -1367,7 +1369,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                     };
                     for i in 0..max {
                         restore_parse_state(h, &old as *const ParseState as *mut ParseState);
-                        let previous = (*h.post_ptr).offset_from(*h.post_start);
+                        let previous = (*h.post_ptr()).offset_from(*h.post_start());
                         if nfa_regatom(h) == 0 {
                             return 0;
                         }
@@ -1382,7 +1384,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                         }
                     }
                     restore_parse_state(h, &new as *const ParseState as *mut ParseState);
-                    *h.curchr = -1;
+                    *h.curchr() = -1;
                 }
             }
             _ => {}
@@ -1393,7 +1395,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                     .as_ptr()
                     .cast(),
             );
-            *h.rc_did_emsg = true;
+            *h.rc_did_emsg() = true;
             return 0;
         }
         1
@@ -1423,7 +1425,7 @@ pub(super) unsafe fn re2post(h: &RegexHost) -> *mut i32 {
             return ptr::null_mut();
         }
         emit(h, NFA_MOPEN);
-        *h.post_start
+        *h.post_start()
     }
 }
 /// # Safety
@@ -1437,7 +1439,7 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
         if expr.is_null() {
             return ptr::null_mut();
         }
-        *h.nfa_flags.cast_mut() = flags;
+        *h.nfa_flags().cast_mut() = flags;
         init_class_tab(h);
         nfa_regcomp_start(h, expr, flags);
         let mut prog = ptr::null_mut::<NfaProg>();
@@ -1446,37 +1448,37 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
             if postfix.is_null() {
                 break 'compile;
             }
-            post2nfa(h, postfix, *h.post_ptr, 1);
-            let size = offset_of!(NfaProg, state) + size_of::<State>() * *h.nstate as usize;
+            post2nfa(h, postfix, *h.post_ptr(), 1);
+            let size = offset_of!(NfaProg, state) + size_of::<State>() * *h.nstate() as usize;
             prog = h.alloc(size).cast();
-            *h.state_ptr = prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast();
+            *h.state_ptr() = prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast();
             (*prog).in_use = false;
-            (*prog).start = post2nfa(h, postfix, *h.post_ptr, 0);
+            (*prog).start = post2nfa(h, postfix, *h.post_ptr(), 0);
             if (*prog).start.is_null() {
                 h.free(prog.cast());
                 prog = ptr::null_mut();
                 break 'compile;
             }
-            (*prog).flags = *h.regflags;
-            (*prog).engine = h.nfa_engine.cast_mut();
-            (*prog).states = *h.nstate;
-            (*prog).zend = (*h.rex).zend;
-            (*prog).backref = (*h.rex).backref;
-            (*prog).groups = *h.regnpar;
+            (*prog).flags = *h.regflags();
+            (*prog).engine = h.nfa_engine().cast_mut();
+            (*prog).states = *h.nstate();
+            (*prog).zend = (*h.rex()).zend;
+            (*prog).backref = (*h.rex()).backref;
+            (*prog).groups = *h.regnpar();
             nfa_postprocess(prog);
             (*prog).anchored = nfa_get_reganch(h, (*prog).start, 0);
             (*prog).first = nfa_get_regstart(h, (*prog).start, 0);
             (*prog).text = nfa_get_match_text(h, (*prog).start);
-            (*prog).zgroups = *h.re_has_z;
+            (*prog).zgroups = *h.re_has_z();
             let len = garray::string_len(expr);
             (*prog).pattern = h.alloc(len + 1).cast();
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
         }
-        h.free((*h.post_start).cast());
-        *h.post_start = ptr::null_mut();
-        *h.post_ptr = ptr::null_mut();
-        *h.post_end = ptr::null_mut();
-        *h.state_ptr = ptr::null_mut();
+        h.free((*h.post_start()).cast());
+        *h.post_start() = ptr::null_mut();
+        *h.post_ptr() = ptr::null_mut();
+        *h.post_end() = ptr::null_mut();
+        *h.state_ptr() = ptr::null_mut();
         prog.cast()
     }
 }
@@ -1514,17 +1516,17 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
                     }
                     _ => 1,
                 };
-                *h.nstate += count;
+                *h.nstate() += count;
                 p = p.add(1);
             }
-            *h.nstate += 1;
+            *h.nstate() += 1;
             return ptr::null_mut();
         }
         let stack = h
-            .alloc((*h.nstate as usize + 1) * size_of::<Frag>())
+            .alloc((*h.nstate() as usize + 1) * size_of::<Frag>())
             .cast::<Frag>();
         let mut stackp = stack;
-        let stack_end = stack.add(*h.nstate as usize + 1);
+        let stack_end = stack.add(*h.nstate() as usize + 1);
         let result = 'build: {
             macro_rules! pop {
                 () => {{
@@ -1730,7 +1732,7 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
                 compile_error(h,c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack".as_ptr().cast());
                 break 'build ptr::null_mut();
             }
-            if *h.istate >= *h.nstate {
+            if *h.istate() >= *h.nstate() {
                 compile_error(
                     h,
                     c"E876: (NFA regexp) Not enough space to store the whole NFA "
@@ -1739,8 +1741,8 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
                 );
                 break 'build ptr::null_mut();
             }
-            let matched = (*h.state_ptr).add(*h.istate as usize);
-            *h.istate += 1;
+            let matched = (*h.state_ptr()).add(*h.istate() as usize);
+            *h.istate() += 1;
             (*matched).c = NFA_MATCH;
             (*matched).out = ptr::null_mut();
             (*matched).out1 = ptr::null_mut();
@@ -1758,7 +1760,7 @@ unsafe fn atom_diagnostic(h: &RegexHost, kind: i32, c: i32, set_error: bool) -> 
     unsafe {
         crate::regex::reovim_regex_bt_error(kind, false, c);
         if set_error {
-            *h.rc_did_emsg = true;
+            *h.rc_did_emsg() = true;
         }
         0
     }
@@ -1780,7 +1782,7 @@ unsafe fn literal_atom(h: &RegexHost, mut c: i32, start: *mut u8) -> i32 {
                 c = utf8::reovim_utf_ptr2char(start.add(offset));
             }
             emit(h, NFA_COMPOSING);
-            *h.regparse = start.add(len);
+            *h.regparse() = start.add(len);
         } else {
             emit(h, no_Magic(h, c));
         }
@@ -1789,8 +1791,8 @@ unsafe fn literal_atom(h: &RegexHost, mut c: i32, start: *mut u8) -> i32 {
 }
 unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
     unsafe {
-        let mut old = *h.regparse;
-        let saved_start = *h.prev_at_start;
+        let mut old = *h.regparse();
+        let saved_start = *h.prev_at_start();
         let mut c = getchr(h);
         let underscore = c == 95 - 256;
         if underscore {
@@ -1809,7 +1811,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
             }
             if c == 36 {
                 emit(h, NFA_EOL);
-                *h.had_eol = 1;
+                *h.had_eol() = 1;
                 return 1;
             }
             if c == 91 {
@@ -1822,7 +1824,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
                 return atom_diagnostic(h, 13, c, true);
             };
             if c == 46 - 256 && h.iscomposing(peekchr(h)) {
-                old = *h.regparse;
+                old = *h.regparse();
                 c = getchr(h);
                 return literal_atom(h, c, old);
             }
@@ -1836,7 +1838,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
             if underscore {
                 emit(h, NFA_NEWL);
                 emit(h, NFA_OR);
-                *h.regflags |= 4;
+                *h.regflags() |= 4;
             }
             return 1;
         }
@@ -1852,16 +1854,16 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
             -162 => emit(h, NFA_BOL),
             -220 => {
                 emit(h, NFA_EOL);
-                *h.had_eol = 1;
+                *h.had_eol() = 1;
             }
             -196 => emit(h, NFA_BOW),
             -194 => emit(h, NFA_EOW),
             -146 => {
-                if *h.reg_string != 0 {
+                if *h.reg_string() != 0 {
                     emit(h, 10);
                 } else {
                     emit(h, NFA_NEWL);
-                    *h.regflags |= 4;
+                    *h.regflags() |= 4;
                 }
             }
             -216 => {
@@ -1873,7 +1875,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
                 return atom_diagnostic(h, 14, no_Magic(h, c), false);
             }
             -130 => {
-                let mut p = *h.previous_sub;
+                let mut p = *h.previous_sub();
                 if p.is_null() {
                     h.message(
                         c"E33: No previous substitute regular expression"
@@ -1898,7 +1900,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
                     return 0;
                 }
                 emit(h, NFA_BACKREF1 + number);
-                (*h.rex).backref = 1;
+                (*h.rex()).backref = 1;
             }
             -134 => {
                 c = no_Magic(h, getchr(h));
@@ -1906,7 +1908,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
                     115 | 101 => {
                         emit(h, if c == 115 { NFA_ZSTART } else { NFA_ZEND });
                         if c == 101 {
-                            (*h.rex).zend = 1;
+                            (*h.rex()).zend = 1;
                         }
                         let name = if c == 115 { c"\\zs" } else { c"\\ze" };
                         if !re_mult_next(h, name.as_ptr().cast_mut().cast()) {
@@ -1914,23 +1916,23 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
                         }
                     }
                     49..=57 => {
-                        if *h.extmatch_flags & 2 == 0 {
+                        if *h.extmatch_flags() & 2 == 0 {
                             return compile_error(
                                 h,
                                 c"E67: \\z1 - \\z9 not allowed here".as_ptr().cast(),
                             );
                         }
                         emit(h, NFA_ZREF1 + c - 49);
-                        *h.re_has_z = 2;
+                        *h.re_has_z() = 2;
                     }
                     40 => {
-                        if *h.extmatch_flags != 1 {
+                        if *h.extmatch_flags() != 1 {
                             return compile_error(h, c"E66: \\z( not allowed here".as_ptr().cast());
                         }
                         if nfa_reg(h, 2) == 0 {
                             return 0;
                         }
-                        *h.re_has_z = 1;
+                        *h.re_has_z() = 1;
                     }
                     _ => return atom_diagnostic(h, 15, no_Magic(h, c), false),
                 }
@@ -1971,7 +1973,7 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
             94 => emit(h, NFA_BOF),
             36 => emit(h, NFA_EOF),
             35 => {
-                let p = *h.regparse;
+                let p = *h.regparse();
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
                     return atom_diagnostic(h, 10, i32::from(*p.add(1)), false);
                 }
@@ -2027,10 +2029,10 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                         return atom_diagnostic(h, 16, no_Magic(h, c), false);
                     }
                     let mut limit = i32::MAX;
-                    let w = *h.current_win;
+                    let w = *h.current_win();
                     let cursor = w
                         .cast::<u8>()
-                        .add(h.window_cursor)
+                        .add(h.window_cursor())
                         .cast::<crate::value::mbyte::Position>();
                     let (eq, lt, gt) = match c {
                         108 => {
@@ -2038,7 +2040,7 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                                 number = i64::from((*cursor).line);
                             }
                             if saved_start != 0 {
-                                *h.at_start = 1;
+                                *h.at_start() = 1;
                             }
                             (NFA_LNUM, NFA_LNUM_LT, NFA_LNUM_GT)
                         }
@@ -2051,7 +2053,7 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                         _ => {
                             if current {
                                 let mut col = 0;
-                                (*h.cursor_host).vvcol(w, cursor, ptr::null_mut(), &mut col);
+                                (*h.cursor_host()).vvcol(w, cursor, ptr::null_mut(), &mut col);
                                 number = i64::from(col) + 1;
                             }
                             limit = i32::MAX / 21;
@@ -2096,14 +2098,14 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
 }
 unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -> i32 {
     unsafe {
-        let end = skip_anyof(h, *h.regparse);
+        let end = skip_anyof(h, *h.regparse());
         if *end != 93 {
-            if *h.reg_strict != 0 {
+            if *h.reg_strict() != 0 {
                 return compile_error(h, c"E769: Missing ] after %s[".as_ptr().cast());
             }
             return literal_atom(h, c, old);
         }
-        let recognized = nfa_recognize_char_class(h, *h.regparse, end, i32::from(extra == 31));
+        let recognized = nfa_recognize_char_class(h, *h.regparse(), end, i32::from(extra == 31));
         if recognized != 0 {
             if (NFA_ANY + 31..=NFA_NUPPER_IC + 31).contains(&recognized) {
                 emit(h, recognized - 31);
@@ -2112,37 +2114,37 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
             } else {
                 emit(h, recognized);
             }
-            *h.regparse = end.add(cluster(h, end));
+            *h.regparse() = end.add(cluster(h, end));
             return 1;
         }
-        let negated = **h.regparse == 94;
+        let negated = **h.regparse() == 94;
         if negated {
-            *h.regparse = (*h.regparse).add(cluster(h, *h.regparse));
+            *h.regparse() = (*h.regparse()).add(cluster(h, *h.regparse()));
             emit(h, NFA_START_NEG_COLL);
         } else {
             emit(h, NFA_START_COLL);
         }
         let mut start = -1;
-        if **h.regparse == 45 {
+        if **h.regparse() == 45 {
             start = 45;
             emit(h, start);
             emit(h, NFA_CONCAT);
-            *h.regparse = (*h.regparse).add(cluster(h, *h.regparse));
+            *h.regparse() = (*h.regparse()).add(cluster(h, *h.regparse()));
         }
         let mut range = false;
-        while *h.regparse < end {
+        while *h.regparse() < end {
             let previous = start;
             start = -1;
             let mut endpoint = false;
             let mut collated = false;
-            if **h.regparse == 91 {
-                let class = get_char_class(h, h.regparse);
+            if **h.regparse() == 91 {
+                let class = get_char_class(h, h.regparse());
                 let mut equivalent = 0;
                 let mut element = 0;
                 if class == 99 {
-                    equivalent = get_equi_class(h, h.regparse);
+                    equivalent = get_equi_class(h, h.regparse());
                     if equivalent == 0 {
-                        element = get_coll_element(h, h.regparse);
+                        element = get_coll_element(h, h.regparse());
                     }
                 }
                 if class != 99 {
@@ -2168,7 +2170,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                         NFA_CLASS_FNAME,
                     ];
                     if class == 6 || class == 10 {
-                        *h.wants_nfa = true;
+                        *h.wants_nfa() = true;
                     }
                     emit(h, codes[class as usize]);
                     emit(h, NFA_CONCAT);
@@ -2182,22 +2184,22 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                     start = element;
                 }
             }
-            if **h.regparse == 45 && previous != -1 {
+            if **h.regparse() == 45 && previous != -1 {
                 range = true;
                 start = previous;
-                *h.regparse = (*h.regparse).add(cluster(h, *h.regparse));
+                *h.regparse() = (*h.regparse()).add(cluster(h, *h.regparse()));
                 continue;
             }
-            let p = *h.regparse;
+            let p = *h.regparse();
             if *p == 92
                 && p.add(1) <= end
                 && (b"]^-n\\".contains(&*p.add(1))
-                    || (*h.reg_cpo_lit == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
+                    || (*h.reg_cpo_lit() == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
             {
-                *h.regparse = p.add(cluster(h, p));
-                match **h.regparse {
+                *h.regparse() = p.add(cluster(h, p));
+                match **h.regparse() {
                     110 => {
-                        start = if *h.reg_string != 0 || range || *(*h.regparse).add(1) == 45 {
+                        start = if *h.reg_string() != 0 || range || *(*h.regparse()).add(1) == 45 {
                             10
                         } else {
                             NFA_NEWL
@@ -2214,14 +2216,14 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                             );
                         }
                         collated = true;
-                        let p = (*h.regparse).sub(1);
-                        *h.regparse = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
+                        let p = (*h.regparse()).sub(1);
+                        *h.regparse() = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
                     }
-                    _ => start = backslash_trans(h, i32::from(**h.regparse)),
+                    _ => start = backslash_trans(h, i32::from(**h.regparse())),
                 }
             }
             if start == -1 {
-                start = utf8::reovim_utf_ptr2char(*h.regparse);
+                start = utf8::reovim_utf_ptr2char(*h.regparse());
             }
             if range {
                 let last = start;
@@ -2237,7 +2239,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                     if start == 0 {
                         emit(h, 1);
                     } else {
-                        *h.post_ptr = (*h.post_ptr).sub(1);
+                        *h.post_ptr() = (*h.post_ptr()).sub(1);
                     }
                     emit(h, last);
                     emit(h, NFA_RANGE);
@@ -2259,11 +2261,11 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                 emit(h, NFA_CONCAT);
             } else {
                 emit(h, start);
-                if utf8::reovim_utf_ptr2len(*h.regparse) as usize == cluster(h, *h.regparse) {
+                if utf8::reovim_utf_ptr2len(*h.regparse()) as usize == cluster(h, *h.regparse()) {
                     emit(h, NFA_CONCAT);
                 }
             }
-            let p = *h.regparse;
+            let p = *h.regparse();
             let base = utf8::reovim_utf_ptr2len(p) as usize;
             let length = cluster(h, p);
             if !endpoint && base != length {
@@ -2280,15 +2282,15 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                 emit(h, NFA_COMPOSING);
                 emit(h, NFA_CONCAT);
             }
-            *h.regparse = (*h.regparse).add(cluster(h, *h.regparse));
+            *h.regparse() = (*h.regparse()).add(cluster(h, *h.regparse()));
         }
-        let p = (*h.regparse).sub(1);
-        *h.regparse = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
-        if **h.regparse == 45 {
+        let p = (*h.regparse()).sub(1);
+        *h.regparse() = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
+        if **h.regparse() == 45 {
             emit(h, 45);
             emit(h, NFA_CONCAT);
         }
-        *h.regparse = end.add(cluster(h, end));
+        *h.regparse() = end.add(cluster(h, end));
         emit(
             h,
             if negated {
@@ -2298,7 +2300,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
             },
         );
         if extra == 31 {
-            emit(h, if *h.reg_string != 0 { 10 } else { NFA_NEWL });
+            emit(h, if *h.reg_string() != 0 { 10 } else { NFA_NEWL });
             emit(h, NFA_OR);
         }
         1

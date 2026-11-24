@@ -143,7 +143,7 @@ pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
         super::retired::vim_findfile_cleanup((*name).context);
         (*name).context = ptr::null_mut();
         crate::garray::reovim_ga_clear_strings(
-            (*super::retired::reovim_regex_host.values).array,
+            (*super::retired::reovim_regex_host.values()).array,
             &raw mut super::retired::tag_fnames,
         );
     }

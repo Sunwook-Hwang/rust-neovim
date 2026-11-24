@@ -88,7 +88,7 @@ pub(crate) unsafe fn reovim_tag_expand(
 unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, mut end: *const u8) -> i32 {
     unsafe {
         let r = &super::retired::reovim_regex_host;
-        let v = r.values;
+        let v = r.values();
         if !value::reovim_tv_dict_find(v, d, key, -1).is_null() {
             if *super::retired::p_verbose_ptr() > 0 {
                 duplicate(&raw const super::retired::reovim_message_core_host, key);
@@ -123,7 +123,7 @@ pub(crate) unsafe fn reovim_tag_get_results(
 ) -> i32 {
     unsafe {
         let r = &super::retired::reovim_regex_host;
-        let v = r.values;
+        let v = r.values();
         let mut count = MaybeUninit::<i32>::uninit();
         let mut matches = MaybeUninit::<*mut *mut u8>::uninit();
         let mut result = super::search::reovim_tag_find(

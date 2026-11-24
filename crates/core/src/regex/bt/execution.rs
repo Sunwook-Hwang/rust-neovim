@@ -21,22 +21,26 @@ struct BackPosition {
 unsafe fn save_capture(h: &RegexHost, item: *mut RegItem, z: bool, end: bool, n: usize) {
     unsafe {
         let saved = ptr::addr_of_mut!((*item).saved).cast::<SaveExpr>();
-        if (*h.rex).single.is_null() {
+        if (*h.rex()).single.is_null() {
             let base = if z {
-                if end { h.reg_endzpos } else { h.reg_startzpos }
+                if end {
+                    h.reg_endzpos()
+                } else {
+                    h.reg_startzpos()
+                }
             } else if end {
-                (*h.rex).endpos
+                (*h.rex()).endpos
             } else {
-                (*h.rex).startpos
+                (*h.rex()).startpos
             };
             save_se_multi(h, saved, base.add(n));
         } else {
             let base = if z {
-                if end { h.reg_endzp } else { h.reg_startzp }
+                if end { h.reg_endzp() } else { h.reg_startzp() }
             } else if end {
-                (*h.rex).endp
+                (*h.rex()).endp
             } else {
-                (*h.rex).startp
+                (*h.rex()).startp
             };
             save_se_one(h, saved, base.add(n));
         }
@@ -44,7 +48,7 @@ unsafe fn save_capture(h: &RegexHost, item: *mut RegItem, z: bool, end: bool, n:
 }
 unsafe fn extra_stack(h: &RegexHost, size: usize) -> bool {
     unsafe {
-        if i64::from((*h.regstack).len as u32 >> 10) >= crate::regex::maxmem_value(h) {
+        if i64::from((*h.regstack()).len as u32 >> 10) >= crate::regex::maxmem_value(h) {
             h.message(
                 c"E363: Pattern uses more memory than 'maxmempattern'"
                     .as_ptr()
@@ -52,8 +56,8 @@ unsafe fn extra_stack(h: &RegexHost, size: usize) -> bool {
             );
             false
         } else {
-            h.grow(h.regstack, size as i32);
-            (*h.regstack).len += size as i32;
+            h.grow(h.regstack(), size as i32);
+            (*h.regstack()).len += size as i32;
             true
         }
     }
@@ -70,7 +74,7 @@ unsafe fn limit(scan: *mut u8, offset: usize) -> i64 {
 }
 pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i32 {
     unsafe {
-        let r = h.rex;
+        let r = h.rex();
         let multi = (*r).single.is_null();
         let raw = i32::from(*scan);
         let newline = (50..=78).contains(&raw);
@@ -118,7 +122,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     let p = ptr::read(
                         (*r).win
                             .cast::<u8>()
-                            .add(h.window_cursor)
+                            .add(h.window_cursor())
                             .cast::<crate::value::mbyte::Position>(),
                     );
                     if p.line != (*r).line_number + (*r).first
@@ -181,7 +185,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             }
             206 => {
                 let win = if (*r).win.is_null() {
-                    *h.current_win
+                    *h.current_win()
                 } else {
                     (*r).win
                 };
@@ -190,7 +194,11 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 } else {
                     1
                 };
-                let buf = ptr::read(win.cast::<u8>().add(h.window_buffer).cast::<*mut c_void>());
+                let buf = ptr::read(
+                    win.cast::<u8>()
+                        .add(h.window_buffer())
+                        .cast::<*mut c_void>(),
+                );
                 if multi
                     && (n <= 0
                         || n > ptr::read(buf.cast::<u8>().add(h.buffer_line_count()).cast::<i32>()))
@@ -245,7 +253,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                         if c == 0 || !(0..256).contains(&c) {
                             op % 2 == 0 && c != 0
                         } else {
-                            let yes = i32::from(*h.class_tab.add(c as usize)) & mask != 0;
+                            let yes = i32::from(*h.class_tab().add(c as usize)) & mask != 0;
                             if op % 2 == 1 { yes } else { !yes }
                         }
                     }
@@ -343,7 +351,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             NOTHING => {}
             BACK => {
                 let mut i = 0;
-                let array = h.backpos;
+                let array = h.backpos();
                 while i < (*array).len
                     && (*(*array).data.cast::<BackPosition>().add(i as usize)).scan != scan
                 {
@@ -444,7 +452,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             }
             131..=139 => {
                 cleanup_zsubexpr(h);
-                let ext = *h.ext_in;
+                let ext = *h.ext_in();
                 if !ext.is_null() {
                     let text = (*ext).matches[(op - 130) as usize];
                     if !text.is_null() {
@@ -469,13 +477,13 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             BRACE_LIMITS => {
                 let n = i32::from(**next);
                 if n == BRACE_SIMPLE {
-                    *h.brace_simple_min = limit(scan, 3);
-                    *h.brace_simple_max = limit(scan, 7);
+                    *h.brace_simple_min() = limit(scan, 3);
+                    *h.brace_simple_max() = limit(scan, 7);
                 } else if (140..150).contains(&n) {
                     let i = (n - 140) as usize;
-                    *h.brace_min.add(i) = limit(scan, 3);
-                    *h.brace_max.add(i) = limit(scan, 7);
-                    *h.brace_count.add(i) = 0;
+                    *h.brace_min().add(i) = limit(scan, 3);
+                    *h.brace_max().add(i) = limit(scan, 7);
+                    *h.brace_count().add(i) = 0;
                 } else {
                     h.internal_message(c"BRACE_LIMITS".as_ptr().cast());
                     status = FAIL;
@@ -483,10 +491,10 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             }
             140..=149 => {
                 let i = (op - 140) as usize;
-                *h.brace_count.add(i) += 1;
-                let count = i64::from(*h.brace_count.add(i));
-                let min = *h.brace_min.add(i);
-                let max = *h.brace_max.add(i);
+                *h.brace_count().add(i) += 1;
+                let count = i64::from(*h.brace_count().add(i));
+                let min = *h.brace_min().add(i);
+                let max = *h.brace_max().add(i);
                 let state = if count <= min.min(max) {
                     6
                 } else if min <= max && count <= max {
@@ -505,7 +513,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                             (*item).no = i as i16;
                             *next = operand;
                         }
-                        reg_save(h, ptr::addr_of_mut!((*item).saved), h.backpos);
+                        reg_save(h, ptr::addr_of_mut!((*item).saved), h.backpos());
                     }
                 }
             }
@@ -521,19 +529,19 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     i32::from(first)
                 };
                 let min = if op == BRACE_SIMPLE {
-                    *h.brace_simple_min
+                    *h.brace_simple_min()
                 } else if op == STAR {
                     0
                 } else {
                     1
                 };
                 let max = if op == BRACE_SIMPLE {
-                    *h.brace_simple_max
+                    *h.brace_simple_max()
                 } else {
                     32767i64 << 16
                 };
                 let count = i64::from(regrepeat(h, operand, max));
-                if *h.got_int {
+                if *h.got_int() {
                     return FAIL;
                 }
                 if count < min.min(max) {
@@ -565,7 +573,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     status = FAIL;
                 } else {
                     (*item).no = op as i16;
-                    reg_save(h, ptr::addr_of_mut!((*item).saved), h.backpos);
+                    reg_save(h, ptr::addr_of_mut!((*item).saved), h.backpos());
                     *next = operand;
                 }
             }
@@ -579,12 +587,12 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     } else {
                         save_subexpr(h, item.cast::<Behind>().sub(1));
                         (*item).no = op as i16;
-                        reg_save(h, ptr::addr_of_mut!((*item).saved), h.backpos);
+                        reg_save(h, ptr::addr_of_mut!((*item).saved), h.backpos());
                     }
                 }
             }
             BHPOS => {
-                if !reg_save_equal(h, h.behind_position) {
+                if !reg_save_equal(h, h.behind_position()) {
                     status = NO;
                 }
             }
@@ -615,22 +623,26 @@ unsafe fn restore_capture(h: &RegexHost, item: *mut RegItem) {
         let z = matches!(state, 3 | 4);
         let end = matches!(state, 2 | 4);
         let n = (*item).no as usize;
-        if (*h.rex).single.is_null() {
+        if (*h.rex()).single.is_null() {
             let base = if z {
-                if end { h.reg_endzpos } else { h.reg_startzpos }
+                if end {
+                    h.reg_endzpos()
+                } else {
+                    h.reg_startzpos()
+                }
             } else if end {
-                (*h.rex).endpos
+                (*h.rex()).endpos
             } else {
-                (*h.rex).startpos
+                (*h.rex()).startpos
             };
             *base.add(n) = (*item).saved.location.pos;
         } else {
             let base = if z {
-                if end { h.reg_endzp } else { h.reg_startzp }
+                if end { h.reg_endzp() } else { h.reg_startzp() }
             } else if end {
-                (*h.rex).endp
+                (*h.rex()).endp
             } else {
-                (*h.rex).startp
+                (*h.rex()).startp
             };
             *base.add(n) = (*item).saved.location.ptr;
         }
@@ -639,17 +651,17 @@ unsafe fn restore_capture(h: &RegexHost, item: *mut RegItem) {
 unsafe fn back_char(h: &RegexHost, p: *mut u8) -> *mut u8 {
     unsafe {
         let q = p.sub(1);
-        q.sub(crate::regex::reovim_regex_head_off((*h.rex).line, q) as usize)
+        q.sub(crate::regex::reovim_regex_head_off((*h.rex()).line, q) as usize)
     }
 }
 unsafe fn top(h: &RegexHost) -> *mut RegItem {
     unsafe {
-        if (*h.regstack).len == 0 {
+        if (*h.regstack()).len == 0 {
             return ptr::null_mut();
         }
-        (*h.regstack)
+        (*h.regstack())
             .data
-            .add((*h.regstack).len as usize)
+            .add((*h.regstack()).len as usize)
             .cast::<RegItem>()
             .sub(1)
     }
@@ -661,9 +673,9 @@ pub(super) unsafe fn regmatch(
     timed_out: *mut i32,
 ) -> bool {
     unsafe {
-        let r = h.rex;
-        let stack = h.regstack;
-        let backs = h.backpos;
+        let r = h.rex();
+        let stack = h.regstack();
+        let backs = h.backpos();
         (*stack).len = 0;
         (*backs).len = 0;
         let mut time_count = 0;
@@ -671,7 +683,7 @@ pub(super) unsafe fn regmatch(
             reg_breakcheck(h);
             let mut status;
             loop {
-                if *h.got_int || scan.is_null() {
+                if *h.got_int() || scan.is_null() {
                     status = FAIL;
                     break;
                 }
@@ -728,7 +740,7 @@ pub(super) unsafe fn regmatch(
                         let state = (*item).state;
                         if status == NO {
                             reg_restore(h, saved, backs);
-                            *h.brace_count.add((*item).no as usize) -= 1;
+                            *h.brace_count().add((*item).no as usize) -= 1;
                             if state == 7 {
                                 status = CONT;
                             }
@@ -775,8 +787,8 @@ pub(super) unsafe fn regmatch(
                             (*stack).len -= size_of::<Behind>() as i32;
                         } else {
                             reg_save(h, ptr::addr_of_mut!((*behind).after), backs);
-                            (*behind).behind = *h.behind_position;
-                            *h.behind_position = *saved;
+                            (*behind).behind = *h.behind_position();
+                            *h.behind_position() = *saved;
                             (*item).state = 11;
                             reg_restore(h, saved, backs);
                             scan = (*item).scan.add(7);
@@ -784,8 +796,8 @@ pub(super) unsafe fn regmatch(
                     }
                     11 => {
                         let behind = item.cast::<Behind>().sub(1);
-                        if status == MATCHED && reg_save_equal(h, h.behind_position) {
-                            *h.behind_position = (*behind).behind;
+                        if status == MATCHED && reg_save_equal(h, h.behind_position()) {
+                            *h.behind_position() = (*behind).behind;
                             if i32::from((*item).no) == BEHIND {
                                 reg_restore(h, ptr::addr_of_mut!((*behind).after), backs);
                             } else {
@@ -799,7 +811,7 @@ pub(super) unsafe fn regmatch(
                             let mut advance = true;
                             if (*r).single.is_null() {
                                 let mut p = (*saved).location.pos;
-                                let target = (*h.behind_position).location.pos;
+                                let target = (*h.behind_position()).location.pos;
                                 let distance = (if p.line < target.line {
                                     garray::string_len((*r).line) as i32
                                 } else {
@@ -834,7 +846,7 @@ pub(super) unsafe fn regmatch(
                                     let q = back_char(h, p);
                                     (*saved).location.ptr = q;
                                     if limit > 0
-                                        && (*h.behind_position).location.ptr.offset_from(q) as i64
+                                        && (*h.behind_position()).location.ptr.offset_from(q) as i64
                                             > limit
                                     {
                                         advance = false;
@@ -849,7 +861,7 @@ pub(super) unsafe fn regmatch(
                                     restore_subexpr(h, behind);
                                 }
                             } else {
-                                *h.behind_position = (*behind).behind;
+                                *h.behind_position() = (*behind).behind;
                                 if i32::from((*item).no) == NOBEHIND {
                                     reg_restore(h, ptr::addr_of_mut!((*behind).after), backs);
                                     status = MATCHED;
@@ -903,7 +915,7 @@ pub(super) unsafe fn regmatch(
                                         }
                                         (*star).count += 1;
                                     }
-                                    if *h.got_int {
+                                    if *h.got_int() {
                                         break;
                                     }
                                 } else {

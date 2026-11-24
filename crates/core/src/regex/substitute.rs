@@ -43,15 +43,15 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
         if prog_magic_wrong(h) != 0 {
             return 0;
         }
-        if *h.sub_nesting == 4 {
+        if *h.sub_nesting() == 4 {
             crate::regex::reovim_regex_sub_error(1);
             return 0;
         }
-        let nested = *h.sub_nesting as usize;
+        let nested = *h.sub_nesting() as usize;
         let mut src = source;
         let mut out = 0usize;
         if !expr.is_null() || *source == b'\\' && *source.add(1) == b'=' {
-            let slot = h.eval_result.add(nested);
+            let slot = h.eval_result().add(nested);
             if copy {
                 if !(*slot).is_null() {
                     let len = garray::string_len(*slot);
@@ -63,20 +63,20 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     }
                 }
             } else {
-                let previous = *h.can_submatch;
+                let previous = *h.can_submatch();
                 let mut saved = core::mem::MaybeUninit::<SubMatch>::uninit();
                 h.free((*slot).cast());
                 *slot = ptr::null_mut();
                 if previous {
-                    ptr::copy_nonoverlapping(h.rsm, saved.as_mut_ptr(), 1);
+                    ptr::copy_nonoverlapping(h.rsm(), saved.as_mut_ptr(), 1);
                 }
-                *h.can_submatch = true;
-                (*h.rsm).single = (*h.rex).single;
-                (*h.rsm).multi = (*h.rex).multi;
-                (*h.rsm).first = (*h.rex).first;
-                (*h.rsm).maxline = (*h.rex).maxline;
-                (*h.rsm).linebreak = i32::from((*h.rex).linebreak);
-                *h.sub_nesting += 1;
+                *h.can_submatch() = true;
+                (*h.rsm()).single = (*h.rex()).single;
+                (*h.rsm()).multi = (*h.rex()).multi;
+                (*h.rsm()).first = (*h.rex()).first;
+                (*h.rsm()).maxline = (*h.rex()).maxline;
+                (*h.rsm()).linebreak = i32::from((*h.rex()).linebreak);
+                *h.sub_nesting() += 1;
                 if !expr.is_null() {
                     let mut matched = core::mem::zeroed::<StaticList10>();
                     matched.list.lock = 2;
@@ -105,7 +105,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     } else {
                         let mut buf = [0u8; 65];
                         let text = crate::value::reovim_tv_get_string_buf_chk(
-                            h.values,
+                            h.values(),
                             &ret,
                             buf.as_mut_ptr(),
                         );
@@ -115,20 +115,20 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                             duplicate(h, text, garray::string_len(text))
                         };
                     }
-                    ((*h.values).clear)(&mut ret);
+                    ((*h.values()).clear)(&mut ret);
                 } else {
                     *slot = crate::regex::reovim_regex_sub_evaluate(source.add(2));
                 }
-                *h.sub_nesting -= 1;
+                *h.sub_nesting() -= 1;
                 if !(*slot).is_null() {
                     let mut p = *slot;
                     let mut slash = false;
                     while *p != 0 {
-                        if *p == b'\n' && (*h.rsm).linebreak == 0 {
+                        if *p == b'\n' && (*h.rsm()).linebreak == 0 {
                             *p = b'\r';
                         } else if *p == b'\\' && *p.add(1) != 0 {
                             p = p.add(1);
-                            if *p == b'\n' && (*h.rsm).linebreak == 0 {
+                            if *p == b'\n' && (*h.rsm()).linebreak == 0 {
                                 *p = b'\r';
                             }
                             slash = true;
@@ -142,9 +142,9 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     }
                     out += garray::string_len(*slot);
                 }
-                *h.can_submatch = previous;
+                *h.can_submatch() = previous;
                 if previous {
-                    ptr::copy_nonoverlapping(saved.as_ptr(), h.rsm, 1);
+                    ptr::copy_nonoverlapping(saved.as_ptr(), h.rsm(), 1);
                 }
             }
         } else {
@@ -289,8 +289,8 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     let mut line_number = 0;
                     let mut remaining = 0;
                     let mut s;
-                    if (*h.rex).single.is_null() {
-                        let m = (*h.rex).multi;
+                    if (*h.rex()).single.is_null() {
+                        let m = (*h.rex()).multi;
                         line_number = (*m).start[n].line;
                         if line_number < 0 || (*m).end[n].line < 0 {
                             s = ptr::null_mut();
@@ -303,7 +303,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                             };
                         }
                     } else {
-                        let m = (*h.rex).single;
+                        let m = (*h.rex()).single;
                         s = (*m).start[n];
                         if (*m).end[n].is_null() {
                             s = ptr::null_mut();
@@ -314,8 +314,8 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     if !s.is_null() {
                         loop {
                             if remaining == 0 {
-                                if (*h.rex).single.is_null() {
-                                    let m = (*h.rex).multi;
+                                if (*h.rex()).single.is_null() {
+                                    let m = (*h.rex()).multi;
                                     if (*m).end[n].line == line_number {
                                         break;
                                     }
@@ -444,21 +444,21 @@ unsafe fn vim_regsub(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let busy = *h.rex_in_use;
+        let busy = *h.rex_in_use();
         let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
         if busy {
-            ptr::copy_nonoverlapping(h.rex, saved.as_mut_ptr(), 1);
+            ptr::copy_nonoverlapping(h.rex(), saved.as_mut_ptr(), 1);
         }
-        *h.rex_in_use = true;
-        (*h.rex).single = m;
-        (*h.rex).multi = ptr::null_mut();
-        (*h.rex).maxline = 0;
-        (*h.rex).buf = *h.current_buf;
-        (*h.rex).linebreak = true;
+        *h.rex_in_use() = true;
+        (*h.rex()).single = m;
+        (*h.rex()).multi = ptr::null_mut();
+        (*h.rex()).maxline = 0;
+        (*h.rex()).buf = *h.current_buf();
+        (*h.rex()).linebreak = true;
         let result = vim_regsub_both(h, source, expr, dest, len, flags);
-        *h.rex_in_use = busy;
+        *h.rex_in_use() = busy;
         if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex, 1);
+            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex(), 1);
         }
         result
     }
@@ -473,27 +473,27 @@ unsafe fn vim_regsub_multi(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let busy = *h.rex_in_use;
+        let busy = *h.rex_in_use();
         let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
         if busy {
-            ptr::copy_nonoverlapping(h.rex, saved.as_mut_ptr(), 1);
+            ptr::copy_nonoverlapping(h.rex(), saved.as_mut_ptr(), 1);
         }
-        *h.rex_in_use = true;
-        (*h.rex).single = ptr::null_mut();
-        (*h.rex).multi = m;
-        (*h.rex).buf = *h.current_buf;
-        (*h.rex).first = line;
-        (*h.rex).maxline = ptr::read(
-            (*h.current_buf)
+        *h.rex_in_use() = true;
+        (*h.rex()).single = ptr::null_mut();
+        (*h.rex()).multi = m;
+        (*h.rex()).buf = *h.current_buf();
+        (*h.rex()).first = line;
+        (*h.rex()).maxline = ptr::read(
+            (*h.current_buf())
                 .cast::<u8>()
                 .add(h.buffer_line_count())
                 .cast::<i32>(),
         ) - line;
-        (*h.rex).linebreak = false;
+        (*h.rex()).linebreak = false;
         let result = vim_regsub_both(h, source, ptr::null_mut(), dest, len, flags);
-        *h.rex_in_use = busy;
+        *h.rex_in_use() = busy;
         if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex, 1);
+            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex(), 1);
         }
         result
     }

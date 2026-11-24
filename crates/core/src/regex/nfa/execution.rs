@@ -16,7 +16,7 @@ unsafe fn negative(state: *const State) -> bool {
 unsafe fn copy_offsets(h: &RegexHost, to: *mut Subs, from: *mut Subs) {
     unsafe {
         copy_sub_off(h, &raw mut (*to).normal, &raw mut (*from).normal);
-        if (*h.rex).zgroups != 0 {
+        if (*h.rex()).zgroups != 0 {
             copy_sub_off(h, &raw mut (*to).syntax, &raw mut (*from).syntax);
         }
     }
@@ -28,7 +28,7 @@ unsafe fn composing(h: &RegexHost, mut state: *mut State, current: i32, cluster_
         } else {
             0
         };
-        if (*h.rex).icombine && len == 0 {
+        if (*h.rex()).icombine && len == 0 {
             return (*state).c == current;
         }
         if len == 0 {
@@ -41,7 +41,7 @@ unsafe fn composing(h: &RegexHost, mut state: *mut State, current: i32, cluster_
         let mut chars = [0i32; 6];
         let mut count = 0;
         while len < cluster_len {
-            let c = utf8::reovim_utf_ptr2char((*h.rex).input.offset(len as isize));
+            let c = utf8::reovim_utf_ptr2char((*h.rex()).input.offset(len as isize));
             chars[count] = c;
             count += 1;
             len += char_bytes(c) as i32;
@@ -59,7 +59,7 @@ unsafe fn composing(h: &RegexHost, mut state: *mut State, current: i32, cluster_
     }
 }
 unsafe fn ri(h: &RegexHost, c: i32, flag: i16) -> bool {
-    unsafe { (0..256).contains(&c) && *h.class_tab.add(c as usize) & flag != 0 }
+    unsafe { (0..256).contains(&c) && *h.class_tab().add(c as usize) & flag != 0 }
 }
 unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
     unsafe {
@@ -67,8 +67,8 @@ unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
         match state {
             NFA_IDENT => h.is_ident(c),
             NFA_SIDENT => !digit && h.is_ident(c),
-            NFA_KWORD => h.word_text((*h.rex).input, (*h.rex).buf),
-            NFA_SKWORD => !digit && h.word_text((*h.rex).input, (*h.rex).buf),
+            NFA_KWORD => h.word_text((*h.rex()).input, (*h.rex()).buf),
+            NFA_SKWORD => !digit && h.word_text((*h.rex()).input, (*h.rex()).buf),
             NFA_FNAME => crate::regex::reovim_regex_is_file(c),
             NFA_SFNAME => !digit && crate::regex::reovim_regex_is_file(c),
             NFA_PRINT => h.is_print(c),
@@ -91,10 +91,10 @@ unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
             NFA_NLOWER => c != 0 && !ri(h, c, 64),
             NFA_UPPER => ri(h, c, 128),
             NFA_NUPPER => c != 0 && !ri(h, c, 128),
-            NFA_LOWER_IC => ri(h, c, 64) || ((*h.rex).ic && ri(h, c, 128)),
-            NFA_NLOWER_IC => c != 0 && !(ri(h, c, 64) || ((*h.rex).ic && ri(h, c, 128))),
-            NFA_UPPER_IC => ri(h, c, 128) || ((*h.rex).ic && ri(h, c, 64)),
-            NFA_NUPPER_IC => c != 0 && !(ri(h, c, 128) || ((*h.rex).ic && ri(h, c, 64))),
+            NFA_LOWER_IC => ri(h, c, 64) || ((*h.rex()).ic && ri(h, c, 128)),
+            NFA_NLOWER_IC => c != 0 && !(ri(h, c, 64) || ((*h.rex()).ic && ri(h, c, 128))),
+            NFA_UPPER_IC => ri(h, c, 128) || ((*h.rex()).ic && ri(h, c, 64)),
+            NFA_NUPPER_IC => c != 0 && !(ri(h, c, 128) || ((*h.rex()).ic && ri(h, c, 64))),
             _ => false,
         }
     }
@@ -102,13 +102,13 @@ unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
 unsafe fn interrupted(h: &RegexHost) -> bool {
     unsafe {
         reg_breakcheck(h);
-        if *h.got_int {
+        if *h.got_int() {
             return true;
         }
-        if !(*h.time_limit).is_null() {
-            *h.time_count += 1;
-            if *h.time_count == 20 {
-                *h.time_count = 0;
+        if !(*h.time_limit()).is_null() {
+            *h.time_count() += 1;
+            if *h.time_count() == 20 {
+                *h.time_count() = 0;
                 return nfa_did_time_out(h) != 0;
             }
         }
@@ -125,10 +125,10 @@ pub(super) unsafe fn nfa_regmatch(
 ) -> i32 {
     unsafe {
         reg_breakcheck(h);
-        if *h.got_int || nfa_did_time_out(h) != 0 {
+        if *h.got_int() || nfa_did_time_out(h) != 0 {
             return 0;
         }
-        *h.matched = 0;
+        *h.matched() = 0;
         let len = (*prog).states + 1;
         let bytes = len as usize * size_of::<Thread>();
         let mut lists: [StateList; 2] = core::mem::zeroed();
@@ -136,7 +136,7 @@ pub(super) unsafe fn nfa_regmatch(
             list.threads = h.alloc(bytes).cast();
             list.len = len;
         }
-        lists[0].id = (*h.rex).listid + 1;
+        lists[0].id = (*h.rex()).listid + 1;
         let top = (*start).c == NFA_MOPEN;
         let mut ids = ptr::null_mut();
         let mut ids_len = 0;
@@ -144,13 +144,13 @@ pub(super) unsafe fn nfa_regmatch(
         let mut next_line = false;
         'execute: {
             let r = if top {
-                if (*h.rex).single.is_null() {
-                    (*m).normal.positions.multi[0].start_line = (*h.rex).line_number;
+                if (*h.rex()).single.is_null() {
+                    (*m).normal.positions.multi[0].start_line = (*h.rex()).line_number;
                     (*m).normal.positions.multi[0].start_col =
-                        (*h.rex).input.offset_from((*h.rex).line) as i32;
+                        (*h.rex()).input.offset_from((*h.rex()).line) as i32;
                     (*m).normal.original_col = (*m).normal.positions.multi[0].start_col;
                 } else {
-                    (*m).normal.positions.single[0].start = (*h.rex).input;
+                    (*m).normal.positions.single[0].start = (*h.rex()).input;
                 }
                 (*m).normal.used = 1;
                 addstate(h, &mut lists[0], (*start).out, m, ptr::null_mut(), 0)
@@ -158,7 +158,7 @@ pub(super) unsafe fn nfa_regmatch(
                 addstate(h, &mut lists[0], start, m, ptr::null_mut(), 0)
             };
             if r.is_null() {
-                *h.matched = -1;
+                *h.matched() = -1;
                 break 'execute;
             }
             loop {
@@ -167,25 +167,25 @@ pub(super) unsafe fn nfa_regmatch(
                 let next = &raw mut lists[flag];
                 (*next).n = 0;
                 (*next).has_pim = 0;
-                (*h.rex).listid += 1;
-                if (*prog).engine_number == 0 && (*h.rex).listid >= 100000 {
-                    *h.matched = -1;
+                (*h.rex()).listid += 1;
+                if (*prog).engine_number == 0 && (*h.rex()).listid >= 100000 {
+                    *h.matched() = -1;
                     break 'execute;
                 }
-                (*this).id = (*h.rex).listid;
-                (*next).id = (*h.rex).listid + 1;
+                (*this).id = (*h.rex()).listid;
+                (*next).id = (*h.rex()).listid + 1;
                 if (*this).n == 0 {
                     break;
                 }
-                let (char_len, current) = utf8::decode_with_length((*h.rex).input);
+                let (char_len, current) = utf8::decode_with_length((*h.rex()).input);
                 let mut clen = if current == 0 {
                     0
-                } else if *(*h.rex).input.add(char_len) < 128 {
+                } else if *(*h.rex()).input.add(char_len) < 128 {
                     // No non-ASCII suffix means the decoded character ends this cluster.
                     char_len as i32
                 } else {
                     crate::grapheme::decoded_cluster::<false>(
-                        (*h.rex).input,
+                        (*h.rex()).input,
                         usize::MAX,
                         (char_len, current),
                         crate::regex::utf8proc_grapheme_break_stateful,
@@ -211,20 +211,20 @@ pub(super) unsafe fn nfa_regmatch(
                     let mut off = 0;
                     match c {
                         NFA_MATCH => {
-                            if !(*h.rex).icombine
-                                && (*h.rex).input != (*h.rex).line
+                            if !(*h.rex()).icombine
+                                && (*h.rex()).input != (*h.rex()).line
                                 && legacy_composing(h, current)
                             {
                                 idx += 1;
                                 continue;
                             }
-                            *h.matched = 1;
+                            *h.matched() = 1;
                             copy_sub(
                                 h,
                                 &raw mut (*submatch).normal,
                                 &raw mut (*thread).subs.normal,
                             );
-                            if (*h.rex).zgroups != 0 {
+                            if (*h.rex()).zgroups != 0 {
                                 copy_sub(
                                     h,
                                     &raw mut (*submatch).syntax,
@@ -238,14 +238,14 @@ pub(super) unsafe fn nfa_regmatch(
                             break;
                         }
                         NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
-                            let end = *h.end_position;
+                            let end = *h.end_position();
                             if !end.is_null()
-                                && if (*h.rex).single.is_null() {
-                                    (*h.rex).line_number != (*end).location.pos.line
-                                        || (*h.rex).input.offset_from((*h.rex).line) as i32
+                                && if (*h.rex()).single.is_null() {
+                                    (*h.rex()).line_number != (*end).location.pos.line
+                                        || (*h.rex()).input.offset_from((*h.rex()).line) as i32
                                             != (*end).location.pos.col
                                 } else {
-                                    (*h.rex).input != (*end).location.ptr
+                                    (*h.rex()).input != (*end).location.ptr
                                 }
                             {
                                 idx += 1;
@@ -253,7 +253,7 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                             if c != NFA_END_INVISIBLE_NEG {
                                 copy_sub(h, &raw mut (*m).normal, &raw mut (*thread).subs.normal);
-                                if (*h.rex).zgroups != 0 {
+                                if (*h.rex()).zgroups != 0 {
                                     copy_sub(
                                         h,
                                         &raw mut (*m).syntax,
@@ -261,7 +261,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     );
                                 }
                             }
-                            *h.matched = 1;
+                            *h.matched() = 1;
                             if (*next).n == 0 {
                                 clen = 0;
                             }
@@ -291,7 +291,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     &mut ids_len,
                                 );
                                 if result == -1 {
-                                    *h.matched = -1;
+                                    *h.matched() = -1;
                                     break 'execute;
                                 }
                                 if result != i32::from(negative(state)) {
@@ -309,16 +309,17 @@ pub(super) unsafe fn nfa_regmatch(
                                 let mut pim: Pim = core::mem::zeroed();
                                 pim.state = state;
                                 pim.result = 1;
-                                pim.end = if (*h.rex).single.is_null() {
+                                pim.end = if (*h.rex()).single.is_null() {
                                     Location {
                                         pos: Pos {
-                                            line: (*h.rex).line_number,
-                                            col: (*h.rex).input.offset_from((*h.rex).line) as i32,
+                                            line: (*h.rex()).line_number,
+                                            col: (*h.rex()).input.offset_from((*h.rex()).line)
+                                                as i32,
                                         },
                                     }
                                 } else {
                                     Location {
-                                        ptr: (*h.rex).input,
+                                        ptr: (*h.rex()).input,
                                     }
                                 };
                                 if addstate_here(
@@ -331,7 +332,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 )
                                 .is_null()
                                 {
-                                    *h.matched = -1;
+                                    *h.matched() = -1;
                                     break 'execute;
                                 }
                             }
@@ -357,18 +358,18 @@ pub(super) unsafe fn nfa_regmatch(
                                 &mut ids_len,
                             );
                             if result == -1 {
-                                *h.matched = -1;
+                                *h.matched() = -1;
                                 break 'execute;
                             }
                             if result != 0 {
                                 copy_offsets(h, &raw mut (*thread).subs, m);
-                                let n = if (*h.rex).single.is_null() {
+                                let n = if (*h.rex()).single.is_null() {
                                     (*m).normal.positions.multi[0].end_col
-                                        - (*h.rex).input.offset_from((*h.rex).line) as i32
+                                        - (*h.rex()).input.offset_from((*h.rex()).line) as i32
                                 } else {
                                     (*m).normal.positions.single[0]
                                         .end
-                                        .offset_from((*h.rex).input)
+                                        .offset_from((*h.rex()).input)
                                         as i32
                                 };
                                 if n == 0 {
@@ -385,7 +386,7 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_BOL => {
-                            if (*h.rex).input == (*h.rex).line {
+                            if (*h.rex()).input == (*h.rex()).line {
                                 here = true;
                                 add = (*state).out;
                             }
@@ -398,8 +399,10 @@ pub(super) unsafe fn nfa_regmatch(
                         }
                         NFA_BOW => {
                             if current != 0 {
-                                let class =
-                                    crate::regex::reovim_regex_class((*h.rex).input, (*h.rex).buf);
+                                let class = crate::regex::reovim_regex_class(
+                                    (*h.rex()).input,
+                                    (*h.rex()).buf,
+                                );
                                 if class > 1 && reg_prev_class(h) != class {
                                     here = true;
                                     add = (*state).out;
@@ -407,9 +410,11 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_EOW => {
-                            if (*h.rex).input != (*h.rex).line {
-                                let class =
-                                    crate::regex::reovim_regex_class((*h.rex).input, (*h.rex).buf);
+                            if (*h.rex()).input != (*h.rex()).line {
+                                let class = crate::regex::reovim_regex_class(
+                                    (*h.rex()).input,
+                                    (*h.rex()).buf,
+                                );
                                 let prev = reg_prev_class(h);
                                 if class != prev && prev > 1 {
                                     here = true;
@@ -418,16 +423,16 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_BOF => {
-                            if (*h.rex).line_number == 0
-                                && (*h.rex).input == (*h.rex).line
-                                && (!(*h.rex).single.is_null() || (*h.rex).first == 1)
+                            if (*h.rex()).line_number == 0
+                                && (*h.rex()).input == (*h.rex()).line
+                                && (!(*h.rex()).single.is_null() || (*h.rex()).first == 1)
                             {
                                 here = true;
                                 add = (*state).out;
                             }
                         }
                         NFA_EOF => {
-                            if (*h.rex).line_number == (*h.rex).maxline && current == 0 {
+                            if (*h.rex()).line_number == (*h.rex()).maxline && current == 0 {
                                 here = true;
                                 add = (*state).out;
                             }
@@ -440,14 +445,14 @@ pub(super) unsafe fn nfa_regmatch(
                         }
                         NFA_NEWL => {
                             if current == 0
-                                && !(*h.rex).linebreak
-                                && (*h.rex).single.is_null()
-                                && (*h.rex).line_number <= (*h.rex).maxline
+                                && !(*h.rex()).linebreak
+                                && (*h.rex()).single.is_null()
+                                && (*h.rex()).line_number <= (*h.rex()).maxline
                             {
                                 next_line = true;
                                 add = (*state).out;
                                 off = -1;
-                            } else if current == 10 && (*h.rex).linebreak {
+                            } else if current == 10 && (*h.rex()).linebreak {
                                 add = (*state).out;
                                 off = 1;
                             }
@@ -475,7 +480,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     let high = (*item).val;
                                     if (low..=high).contains(&current) {
                                         true
-                                    } else if (*h.rex).ic {
+                                    } else if (*h.rex()).ic {
                                         let fold = literal_fold(h, current);
                                         let mut found = false;
                                         while low <= high {
@@ -493,7 +498,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     check_char_class(h, (*item).c, current) != 0
                                 } else {
                                     current == (*item).c
-                                        || ((*h.rex).ic
+                                        || ((*h.rex()).ic
                                             && literal_fold(h, current)
                                                 == literal_fold(h, (*item).c))
                                 };
@@ -564,13 +569,13 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_LNUM..=NFA_LNUM_LT => {
-                            if (*h.rex).single.is_null()
+                            if (*h.rex()).single.is_null()
                                 && nfa_re_num_cmp(
                                     h,
                                     (*state).val as u64,
                                     c - NFA_LNUM,
-                                    ((*h.rex).line_number as u64)
-                                        .wrapping_add((*h.rex).first as u64),
+                                    ((*h.rex()).line_number as u64)
+                                        .wrapping_add((*h.rex()).first as u64),
                                 )
                             {
                                 here = true;
@@ -582,7 +587,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 h,
                                 (*state).val as u64,
                                 c - NFA_COL,
-                                (*h.rex).input.offset_from((*h.rex).line) as u64 + 1,
+                                (*h.rex()).input.offset_from((*h.rex()).line) as u64 + 1,
                             ) {
                                 here = true;
                                 add = (*state).out;
@@ -590,18 +595,20 @@ pub(super) unsafe fn nfa_regmatch(
                         }
                         NFA_VCOL..=NFA_VCOL_LT => {
                             let op = c - NFA_VCOL;
-                            let col = (*h.rex).input.offset_from((*h.rex).line) as i32;
+                            let col = (*h.rex()).input.offset_from((*h.rex()).line) as i32;
                             if op != 1 && col > (*state).val.wrapping_mul(21) {
                                 idx += 1;
                                 continue;
                             }
-                            let win = if (*h.rex).win.is_null() {
-                                *h.current_win
+                            let win = if (*h.rex()).win.is_null() {
+                                *h.current_win()
                             } else {
-                                (*h.rex).win
+                                (*h.rex()).win
                             };
-                            let buffer =
-                                *win.cast::<u8>().add(h.window_buffer).cast::<*mut c_void>();
+                            let buffer = *win
+                                .cast::<u8>()
+                                .add(h.window_buffer())
+                                .cast::<*mut c_void>();
                             let mut found = false;
                             if op == 1 && col - 1 > (*state).val && col > 100 {
                                 let ts =
@@ -610,12 +617,12 @@ pub(super) unsafe fn nfa_regmatch(
                                 found = col as i64 > (*state).val as i64 * ts;
                             }
                             if !found {
-                                let mut line = if (*h.rex).single.is_null() {
-                                    (*h.rex).first + (*h.rex).line_number
+                                let mut line = if (*h.rex()).single.is_null() {
+                                    (*h.rex()).first + (*h.rex()).line_number
                                 } else {
                                     1
                                 };
-                                if (*h.rex).single.is_null()
+                                if (*h.rex()).single.is_null()
                                     && (line <= 0
                                         || line
                                             > *buffer
@@ -628,7 +635,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 let vcol = crate::regex::reovim_regex_virtual_width(
                                     win,
                                     line,
-                                    (*h.rex).line,
+                                    (*h.rex()).line,
                                     col,
                                 );
                                 found = nfa_re_num_cmp(h, (*state).val as u64, op, vcol as u64 + 1);
@@ -639,26 +646,27 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_MARK..=NFA_MARK_LT => {
-                            let col = if (*h.rex).single.is_null() {
-                                (*h.rex).input.offset_from((*h.rex).line)
+                            let col = if (*h.rex()).single.is_null() {
+                                (*h.rex()).input.offset_from((*h.rex()).line)
                             } else {
                                 0
                             };
                             let mut pos = Pos { line: 0, col: 0 };
-                            let exists = h.mark_position((*h.rex).buf, (*state).val, &mut pos);
-                            if (*h.rex).single.is_null() {
-                                (*h.rex).line = line(h, (*h.rex).line_number);
-                                (*h.rex).input = (*h.rex).line.offset(col);
+                            let exists = h.mark_position((*h.rex()).buf, (*state).val, &mut pos);
+                            if (*h.rex()).single.is_null() {
+                                (*h.rex()).line = line(h, (*h.rex()).line_number);
+                                (*h.rex()).input = (*h.rex()).line.offset(col);
                             }
                             if exists && pos.line > 0 {
-                                let line = (*h.rex).line_number + (*h.rex).first;
+                                let line = (*h.rex()).line_number + (*h.rex()).first;
                                 let col = if pos.line == line && pos.col == i32::MAX {
-                                    line_len(h, pos.line - (*h.rex).first)
+                                    line_len(h, pos.line - (*h.rex()).first)
                                 } else {
                                     pos.col
                                 };
                                 let expected = if pos.line == line {
-                                    let current = (*h.rex).input.offset_from((*h.rex).line) as i32;
+                                    let current =
+                                        (*h.rex()).input.offset_from((*h.rex()).line) as i32;
                                     if col == current {
                                         NFA_MARK
                                     } else if col < current {
@@ -678,11 +686,14 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_CURSOR => {
-                            if !(*h.rex).win.is_null() {
-                                let cursor =
-                                    (*h.rex).win.cast::<u8>().add(h.window_cursor).cast::<Pos>();
-                                if (*h.rex).line_number + (*h.rex).first == (*cursor).line
-                                    && (*h.rex).input.offset_from((*h.rex).line) as i32
+                            if !(*h.rex()).win.is_null() {
+                                let cursor = (*h.rex())
+                                    .win
+                                    .cast::<u8>()
+                                    .add(h.window_cursor())
+                                    .cast::<Pos>();
+                                if (*h.rex()).line_number + (*h.rex()).first == (*cursor).line
+                                    && (*h.rex()).input.offset_from((*h.rex()).line) as i32
                                         == (*cursor).col
                                 {
                                     here = true;
@@ -702,10 +713,11 @@ pub(super) unsafe fn nfa_regmatch(
                         | NFA_ZSTART => {}
                         _ => {
                             let found = c == current
-                                || ((*h.rex).ic && literal_fold(h, c) == literal_fold(h, current));
+                                || ((*h.rex()).ic
+                                    && literal_fold(h, c) == literal_fold(h, current));
                             if found {
-                                if !(*h.rex).icombine {
-                                    clen = if *(*h.rex).input == 0 {
+                                if !(*h.rex()).icombine {
+                                    clen = if *(*h.rex()).input == 0 {
                                         0
                                     } else {
                                         char_len as i32
@@ -766,28 +778,28 @@ pub(super) unsafe fn nfa_regmatch(
                             r
                         };
                         if r.is_null() {
-                            *h.matched = -1;
+                            *h.matched() = -1;
                             break 'execute;
                         }
                     }
                     idx += 1;
                 }
                 if !finished {
-                    let col = (*h.rex).input.offset_from((*h.rex).line) as i32;
-                    let end = *h.end_position;
+                    let col = (*h.rex()).input.offset_from((*h.rex()).line) as i32;
+                    let end = *h.end_position();
                     let before_end = !end.is_null()
-                        && if (*h.rex).single.is_null() {
-                            (*h.rex).line_number < (*end).location.pos.line
-                                || ((*h.rex).line_number == (*end).location.pos.line
+                        && if (*h.rex()).single.is_null() {
+                            (*h.rex()).line_number < (*end).location.pos.line
+                                || ((*h.rex()).line_number == (*end).location.pos.line
                                     && col < (*end).location.pos.col)
                         } else {
-                            (*h.rex).input < (*end).location.ptr
+                            (*h.rex()).input < (*end).location.ptr
                         };
-                    if *h.matched == 0
+                    if *h.matched() == 0
                         && ((top
-                            && (*h.rex).line_number == 0
+                            && (*h.rex()).line_number == 0
                             && clen != 0
-                            && ((*h.rex).maxcol == 0 || col < (*h.rex).maxcol))
+                            && ((*h.rex()).maxcol == 0 || col < (*h.rex()).maxcol))
                             || before_end)
                     {
                         if top {
@@ -798,13 +810,14 @@ pub(super) unsafe fn nfa_regmatch(
                                     if skip_to_start(h, (*prog).first, &mut col) == 0 {
                                         break;
                                     }
-                                    (*h.rex).input = (*h.rex).line.offset((col - clen) as isize);
+                                    (*h.rex()).input =
+                                        (*h.rex()).line.offset((col - clen) as isize);
                                 } else {
                                     let c = utf8::reovim_utf_ptr2char(
-                                        (*h.rex).input.offset(clen as isize),
+                                        (*h.rex()).input.offset(clen as isize),
                                     );
                                     if c != (*prog).first
-                                        && (!(*h.rex).ic
+                                        && (!(*h.rex()).ic
                                             || literal_fold(h, c) != literal_fold(h, (*prog).first))
                                     {
                                         add = false;
@@ -812,34 +825,34 @@ pub(super) unsafe fn nfa_regmatch(
                                 }
                             }
                             if add {
-                                if (*h.rex).single.is_null() {
+                                if (*h.rex()).single.is_null() {
                                     (*m).normal.positions.multi[0].start_col =
-                                        (*h.rex).input.offset_from((*h.rex).line) as i32 + clen;
+                                        (*h.rex()).input.offset_from((*h.rex()).line) as i32 + clen;
                                     (*m).normal.original_col =
                                         (*m).normal.positions.multi[0].start_col;
                                 } else {
                                     (*m).normal.positions.single[0].start =
-                                        (*h.rex).input.offset(clen as isize);
+                                        (*h.rex()).input.offset(clen as isize);
                                 }
                                 if addstate(h, next, (*start).out, m, ptr::null_mut(), clen)
                                     .is_null()
                                 {
-                                    *h.matched = -1;
+                                    *h.matched() = -1;
                                     break 'execute;
                                 }
                             }
                         } else if addstate(h, next, start, m, ptr::null_mut(), clen).is_null() {
-                            *h.matched = -1;
+                            *h.matched() = -1;
                             break 'execute;
                         }
                     }
                 }
                 if clen != 0 {
-                    (*h.rex).input = (*h.rex).input.offset(clen as isize);
+                    (*h.rex()).input = (*h.rex()).input.offset(clen as isize);
                 } else if next_line
-                    || (!(*h.end_position).is_null()
-                        && (*h.rex).single.is_null()
-                        && (*h.rex).line_number < (**h.end_position).location.pos.line)
+                    || (!(*h.end_position()).is_null()
+                        && (*h.rex()).single.is_null()
+                        && (*h.rex()).line_number < (**h.end_position()).location.pos.line)
                 {
                     reg_nextline(h);
                 } else {
@@ -853,7 +866,7 @@ pub(super) unsafe fn nfa_regmatch(
         h.free(lists[0].threads.cast());
         h.free(lists[1].threads.cast());
         h.free(ids.cast());
-        *h.matched
+        *h.matched()
     }
 }
 /// # Safety

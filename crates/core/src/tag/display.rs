@@ -298,7 +298,7 @@ pub(crate) unsafe fn reovim_tag_location_list(
 ) -> i32 {
     unsafe {
         let r = &super::retired::reovim_regex_host;
-        let v = r.values;
+        let v = r.values();
         let mut name = [0u8; 129];
         let fname = r.alloc(super::files::MAX_PATH + 1).cast::<u8>();
         let cmd = r.alloc((COMMAND_SIZE + 1) as usize).cast::<u8>();

@@ -48,7 +48,7 @@ unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
                 super::files::adjust_slashes(copy);
             }
             super::retired::simplify_filename(copy);
-            crate::garray::reovim_ga_grow((*r.values).array, array, 1);
+            crate::garray::reovim_ga_grow((*r.values()).array, array, 1);
             *(*array).data.cast::<*mut u8>().add((*array).len as usize) = copy;
             (*array).len += 1;
             if !all {
@@ -68,7 +68,7 @@ unsafe fn shift(p: *mut u8) {
 pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
     unsafe {
         let r = &super::retired::reovim_regex_host;
-        let arrays = (*r.values).array;
+        let arrays = (*r.values()).array;
         let names = &raw mut super::retired::tag_fnames;
         if first != 0 {
             n.write_bytes(0, 1);
