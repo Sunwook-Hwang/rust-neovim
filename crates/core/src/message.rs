@@ -4696,8 +4696,8 @@ mod tests {
         4
     }
 
-    unsafe extern "C" fn test_release_scrollback(_all: bool) {}
-    unsafe extern "C" fn test_release_memfiles() -> bool {
+    unsafe extern "C-unwind" fn test_release_scrollback(_all: bool) {}
+    unsafe extern "C-unwind" fn test_release_memfiles() -> bool {
         false
     }
     unsafe extern "C" fn test_exit(_msg: *const u8) {}

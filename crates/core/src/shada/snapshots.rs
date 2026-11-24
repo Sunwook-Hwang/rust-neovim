@@ -47,10 +47,8 @@ pub(super) struct Pattern {
     pub(super) offset: PatternOffset,
     pub(super) extra: Native,
 }
-unsafe extern "C" {
-    static hash_removed: u8;
-    fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-}
+use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
+use crate::profile_retired::hash_removed;
 const PTR: usize = size_of::<Native>();
 const POINTER_KEY: u32 = (PTR == 8) as u32;
 pub(super) unsafe extern "C" fn reovim_shada_var_shada_iter(

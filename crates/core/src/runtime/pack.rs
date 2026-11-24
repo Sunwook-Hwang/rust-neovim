@@ -10,11 +10,8 @@ use super::{
 use crate::{
     allocation::{xfree, xstrdup},
     api::helpers::reovim_api_helpers_host,
-    command::{
-        ranges::Exarg,
-        services::{ServiceHost, reovim_do_cmdline_cmd},
-    },
-    options::{OptionHost, reovim_copy_option_part},
+    command::{ranges::Exarg, services::reovim_do_cmdline_cmd},
+    options::reovim_copy_option_part,
     profile::{StartupHost, reovim_startup_message},
     value::expression::evaluator::reovim_eval_to_number,
 };
@@ -27,14 +24,12 @@ const NO_AFTER: i32 = 64;
 static ADD_ONLY: u8 = 1;
 static LOAD_ONLY: u8 = 2;
 static BOTH: u8 = 3;
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-    static reovim_ex_service_host: ServiceHost;
-    static reovim_startup_host: StartupHost;
-}
+use crate::{
+    command::ex_docmd_retired::reovim_ex_service_host, options::retired::REOVIM_OPTION_HOST,
+};
 
 pub(crate) unsafe fn startup_host() -> *const StartupHost {
-    &raw const reovim_startup_host
+    crate::host_tables::startup_profile()
 }
 fn token(item: &'static u8) -> *mut c_void {
     ptr::from_ref(item).cast_mut().cast()
@@ -106,7 +101,7 @@ unsafe extern "C" fn reovim_add_pack_plugins(
                         buf.as_mut_ptr(),
                         buf.len(),
                         c",".as_ptr().cast_mut().cast(),
-                        &raw const reovim_option_host,
+                        &raw const REOVIM_OPTION_HOST.0,
                     );
                     if native_paths().fnamecmp(buf.as_ptr(), file) == 0 {
                         present = true;
@@ -246,7 +241,7 @@ pub(super) unsafe extern "C" fn reovim_load_plugins() {
         reovim_startup_message(
             c"loading rtp plugins".as_ptr().cast(),
             ptr::null(),
-            &raw const reovim_startup_host,
+            startup_host(),
         );
         if owns_path {
             xfree(path.cast());
@@ -257,13 +252,13 @@ pub(super) unsafe extern "C" fn reovim_load_plugins() {
         reovim_startup_message(
             c"loading packages".as_ptr().cast(),
             ptr::null(),
-            &raw const reovim_startup_host,
+            startup_host(),
         );
         reovim_source_runtime_vim_lua(pattern, ALL | AFTER);
         reovim_startup_message(
             c"loading after plugins".as_ptr().cast(),
             ptr::null(),
-            &raw const reovim_startup_host,
+            startup_host(),
         );
     }
 }

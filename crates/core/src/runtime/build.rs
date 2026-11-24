@@ -5,14 +5,12 @@ use super::{
 };
 use crate::{
     allocation::{xmalloc, xstrdup},
-    options::{OptionHost, reovim_copy_option_part},
+    options::reovim_copy_option_part,
 };
 use core::{ffi::CStr, ptr, slice};
 use std::collections::{HashMap, HashSet};
 
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-}
+use crate::options::retired::REOVIM_OPTION_HOST;
 
 struct Builder {
     seen: HashSet<Vec<u8>>,
@@ -105,7 +103,7 @@ unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
             buf.as_mut_ptr(),
             buf.len(),
             c",".as_ptr().cast_mut().cast(),
-            &raw const reovim_option_host,
+            &raw const REOVIM_OPTION_HOST.0,
         )
     }
 }

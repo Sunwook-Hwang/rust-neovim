@@ -16,14 +16,12 @@ use crate::allocation::{
 };
 use core::{ffi::c_void, ptr};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
+use crate::startup::main_retired::preserve_exit;
+use crate::storage::memfile::mf_release_all;
 #[allow(clashing_extern_declarations)]
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     fn clear_sb_text(all: bool);
-    fn mf_release_all() -> bool;
-    fn preserve_exit(errmsg: *const u8);
 }
 
 /// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
@@ -84,7 +82,12 @@ pub static reovim_allocation_host: AllocationHost = AllocationHost {
     free: reovim_allocation_free,
     release_scrollback: clear_sb_text,
     release_memfiles: mf_release_all,
-    exit: preserve_exit,
+    exit: unsafe {
+        core::mem::transmute::<
+            unsafe extern "C" fn(*const core::ffi::c_char) -> !,
+            unsafe extern "C" fn(*const u8),
+        >(preserve_exit)
+    },
     report: reovim_allocation_report,
     out_of_memory: (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>(),
     too_large: c"Nvim: Data too large to fit into virtual memory space\n"
@@ -145,7 +148,7 @@ entry! {
 /// which CMake passes when `main_lib` carries the `EXITFREE` definition (sanitizer / IWYU
 /// builds); the C functions it names exist only in those builds.
 #[cfg(feature = "exitfree")]
-mod exitfree {
+pub(crate) mod exitfree {
     use crate::allocation::shutdown::reovim_free_all_mem;
 
     #[unsafe(no_mangle)]

@@ -6,7 +6,7 @@ use crate::{
     options::{field, load},
     profile::{script_line_end, script_line_start},
     text::reovim_text_skipwhite_len,
-    value::mbyte::{Conversion, MbyteHost, reovim_string_convert_ext},
+    value::mbyte::{Conversion, reovim_string_convert_ext},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -25,18 +25,19 @@ pub(super) struct Reader {
     pub(super) warn_separator: unsafe extern "C-unwind" fn(),
 }
 
-unsafe extern "C" {
-    static reovim_os_input_host: OsHost;
-    static reovim_mbyte_host: MbyteHost;
-    fn dbg_find_breakpoint(file: bool, name: *mut u8, after: i32) -> i32;
-}
+use crate::{
+    input::os::retired::reovim_os_input_host,
+    value::{
+        expression::evaluator::debugger::retired::{
+            entry_dbg_breakpoint as dbg_breakpoint,
+            entry_dbg_find_breakpoint as dbg_find_breakpoint,
+        },
+        mbyte::retired::reovim_mbyte_host,
+    },
+};
 
 pub(crate) unsafe fn os_input_host() -> *const OsHost {
     &raw const reovim_os_input_host
-}
-
-unsafe extern "C-unwind" {
-    fn dbg_breakpoint(name: *mut u8, line: i32);
 }
 
 fn byte_array(growsize: i32) -> GArray {

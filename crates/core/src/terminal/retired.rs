@@ -4,7 +4,7 @@ use super::{
     cells::{self, Cells},
     keys::Mouse,
     main_loop,
-    mode::{self, Layout as ModeLayout},
+    mode::Layout as ModeLayout,
     owner::{self, Owner},
     refresh::{self, Pos, Rect, Refresh},
     reovim_option_host,
@@ -12,7 +12,6 @@ use super::{
     shape_table, vterm_state_set_penattr, vterm_state_set_termprop,
 };
 use crate::{
-    decoration::ApiString,
     event::{multiqueue::Queue, runtime as event_runtime},
     format::output::Builder,
     garray::array_host,
@@ -753,11 +752,6 @@ pub unsafe extern "C" fn c_terminal_destroy(termpp: *mut Terminal) {
     unsafe { owner::reovim_terminal_destroy(termpp) }
 }
 
-#[unsafe(export_name = "terminal_enter")]
-pub unsafe extern "C" fn c_terminal_enter() -> bool {
-    unsafe { mode::reovim_terminal_enter() }
-}
-
 #[unsafe(export_name = "terminal_get_line_attributes")]
 pub unsafe extern "C" fn c_terminal_get_line_attributes(
     term: Terminal,
@@ -766,11 +760,6 @@ pub unsafe extern "C" fn c_terminal_get_line_attributes(
     term_attrs: *mut i32,
 ) {
     unsafe { cells::reovim_terminal_get_line_attributes(term, wp, linenr, term_attrs) }
-}
-
-#[unsafe(export_name = "terminal_init")]
-pub unsafe extern "C" fn c_terminal_init() {
-    unsafe { refresh::reovim_terminal_init() }
 }
 
 #[unsafe(export_name = "terminal_notify_theme")]
@@ -786,11 +775,6 @@ pub unsafe extern "C" fn c_terminal_open(termpp: *mut Terminal, buf: Terminal) {
     }
 }
 
-#[unsafe(export_name = "terminal_paste")]
-pub unsafe extern "C" fn c_terminal_paste(count: i32, y_array: *const ApiString, y_size: usize) {
-    unsafe { super::reovim_terminal_paste(count, y_array, y_size) }
-}
-
 #[unsafe(export_name = "terminal_receive")]
 pub unsafe extern "C" fn c_terminal_receive(term: Terminal, data: *const u8, len: usize) {
     unsafe { super::reovim_terminal_receive(term, data, len) }
@@ -801,12 +785,6 @@ pub unsafe extern "C" fn c_terminal_running(term: Terminal) -> bool {
     unsafe { super::reovim_terminal_running(term) }
 }
 
-#[unsafe(export_name = "terminal_set_state")]
-pub unsafe extern "C" fn c_terminal_set_state(term: Terminal, suspended: bool) {
-    unsafe { refresh::reovim_terminal_set_state(term, suspended) }
-}
-
-#[unsafe(export_name = "terminal_set_streamed_paste")]
 pub unsafe extern "C" fn c_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
     unsafe { super::reovim_terminal_set_streamed_paste(term, streamed) }
 }
@@ -814,9 +792,4 @@ pub unsafe extern "C" fn c_terminal_set_streamed_paste(term: Terminal, streamed:
 #[unsafe(export_name = "terminal_suspended")]
 pub unsafe extern "C" fn c_terminal_suspended(term: Terminal) -> bool {
     unsafe { super::reovim_terminal_suspended(term) }
-}
-
-#[unsafe(export_name = "terminal_teardown")]
-pub unsafe extern "C" fn c_terminal_teardown() {
-    unsafe { refresh::reovim_terminal_teardown() }
 }

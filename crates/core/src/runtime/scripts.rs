@@ -20,14 +20,12 @@ pub(super) struct Layout {
     pub(super) message: unsafe extern "C" fn(i32) -> *mut u8,
 }
 
-use crate::ffi::libc_ext::snprintf;
-
-unsafe extern "C" {
-    static reovim_var_runtime_host: vars::VarRuntimeHost;
-    fn profile_reset();
-    #[cfg(windows)]
-    fn slash_adjust(name: *mut u8);
-}
+#[cfg(windows)]
+use crate::value::window::direct::slash_adjust;
+use crate::{
+    ffi::libc_ext::snprintf, profile_retired::profile_reset,
+    value::expression::evaluator::vars::retired::reovim_var_runtime_host,
+};
 
 pub(super) unsafe fn script(id: i32) -> *mut c_void {
     unsafe { *script_items.data.cast::<*mut c_void>().add(id as usize - 1) }

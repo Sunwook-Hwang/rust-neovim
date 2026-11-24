@@ -2,7 +2,7 @@
 use super::{
     Modes, Tui,
     attrs::{self, Attrs},
-    device::{self, Device},
+    device::Device,
     life::{self, Life},
     output::{self, Output},
     p_ttimeout, p_ttm,
@@ -752,10 +752,6 @@ pub unsafe extern "C" fn c_tui_grid_scroll(
 ) {
     unsafe { events::reovim_tui_grid_scroll(tui, startrow, endrow, startcol, endcol, rows) }
 }
-#[unsafe(export_name = "tui_guess_size")]
-pub unsafe extern "C" fn c_tui_guess_size(tui: Tui) {
-    unsafe { device::reovim_tui_guess_size(tui) }
-}
 #[unsafe(export_name = "tui_handle_term_mode")]
 pub unsafe extern "C" fn c_tui_handle_term_mode(tui: Tui, mode: i32, state: i32) {
     unsafe { super::reovim_tui_handle_term_mode(tui, mode, state) }
@@ -824,10 +820,6 @@ pub unsafe extern "C" fn c_tui_screenshot(tui: Tui, path: ApiString) {
 #[unsafe(export_name = "tui_set_icon")]
 pub unsafe extern "C" fn c_tui_set_icon(tui: Tui, icon: ApiString) {
     unsafe { events::reovim_tui_set_icon(tui, icon) }
-}
-#[unsafe(export_name = "tui_set_key_encoding")]
-pub unsafe extern "C" fn c_tui_set_key_encoding(tui: Tui) {
-    unsafe { super::reovim_tui_set_key_encoding(tui) }
 }
 #[unsafe(export_name = "tui_set_size")]
 pub unsafe extern "C" fn c_tui_set_size(tui: Tui, width: i32, height: i32) {

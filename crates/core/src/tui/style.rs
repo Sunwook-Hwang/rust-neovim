@@ -55,9 +55,6 @@ use crate::ffi::{
     libc_ext::{fclose, fopen, fprintf},
     libuv::{uv_chdir, uv_strerror, uv_tty_set_mode},
 };
-unsafe extern "C" {
-    static reovim_cursor_shape_host: crate::cursor::shape::Host;
-}
 unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
     unsafe {
         match CStr::from_ptr(name.cast()).to_bytes() {
@@ -80,7 +77,7 @@ unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
 }
 unsafe fn decode_cursor_entry(args: ApiDict) -> Entry {
     unsafe {
-        let mut r = ptr::read(reovim_cursor_shape_host.table);
+        let mut r = ptr::read((*crate::host_tables::cursor_shape()).table);
         for i in 0..args.size {
             let pair = *args.items.add(i);
             match CStr::from_ptr(pair.key.data.cast()).to_bytes() {

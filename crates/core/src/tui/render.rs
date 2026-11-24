@@ -51,9 +51,7 @@ pub(super) struct Render {
     pub(super) attrs: unsafe extern "C" fn(Tui, i32),
     pub(super) differ: unsafe extern "C" fn(Tui, i32, i32, bool) -> bool,
 }
-unsafe extern "C" {
-    fn utf_char2cells(c: i32) -> i32;
-}
+use crate::value::mbyte::retired::utf_char2cells;
 pub(super) unsafe fn grid(tui: Tui) -> *mut Grid {
     unsafe { tui.byte_add(super::retired::render_host().grid).cast() }
 }

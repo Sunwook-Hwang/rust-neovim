@@ -26,13 +26,8 @@ pub(super) struct Cache {
     pub(super) reference: *mut *mut i32,
     pub(super) mutex: *mut c_void,
 }
-unsafe extern "C" {
-    static reovim_lua_runtime_host: executor::RuntimeHost;
-    static reovim_message_core_host: message::Host;
-    fn uv_mutex_init(mutex: *mut c_void) -> i32;
-    pub(super) fn uv_mutex_lock(mutex: *mut c_void);
-    pub(super) fn uv_mutex_unlock(mutex: *mut c_void);
-}
+pub(super) use crate::event::runtime::{uv_mutex_lock, uv_mutex_unlock};
+use crate::{decoration_provider::reovim_message_core_host, event::runtime::uv_mutex_init};
 pub(super) unsafe extern "C" fn reovim_runtime_init() {
     unsafe {
         uv_mutex_init(super::retired::cache_host().mutex);
@@ -92,7 +87,7 @@ pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: 
 pub(crate) unsafe extern "C" fn reovim_runtime_search_path_validate() {
     unsafe {
         let c = super::retired::cache_host();
-        if !executor::reovim_lua_deferred_safe(&raw const reovim_lua_runtime_host) || *c.valid {
+        if !executor::reovim_lua_deferred_safe(crate::host_tables::lua_runtime()) || *c.valid {
             return;
         }
         if (*c.reference).is_null() {

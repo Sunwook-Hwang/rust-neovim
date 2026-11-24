@@ -4,14 +4,14 @@ use crate::{
     allocation::{xfree, xstrdup},
     command::ranges::Exarg,
     ex_eval::{
-        cleanup::{CleanupHost, ConditionalStack, reovim_cleanup_conditionals},
+        cleanup::{ConditionalStack, reovim_cleanup_conditionals},
         pending::reovim_report_make_pending,
     },
     garray::{ga_append_via_ptr, ga_init},
     input::buffer::{BufferHost, reovim_openscript},
     options::{field, load},
-    storage::memline::{Host as MemlineHost, reovim_ml_get},
-    value::mbyte::{Conversion, MbyteHost, reovim_convert_setup_ext, reovim_enc_canonize},
+    storage::memline::reovim_ml_get,
+    value::mbyte::{Conversion, reovim_convert_setup_ext, reovim_enc_canonize},
 };
 use core::{ffi::c_void, ptr};
 
@@ -32,14 +32,11 @@ pub(super) struct Commands {
     pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 
-use crate::ffi::libc_ext::snprintf;
-
-unsafe extern "C" {
-    static reovim_input_buffer_host: BufferHost;
-    static reovim_memline_host: MemlineHost;
-    static reovim_ex_cleanup_host: CleanupHost;
-    static reovim_mbyte_host: MbyteHost;
-}
+use crate::{
+    ex_eval::retired::reovim_ex_cleanup_host, ffi::libc_ext::snprintf,
+    input::buffer::retired::reovim_input_buffer_host,
+    storage::memline::native::REOVIM_MEMLINE_HOST, value::mbyte::retired::reovim_mbyte_host,
+};
 
 pub(crate) unsafe fn input_buffer_host() -> *const BufferHost {
     &raw const reovim_input_buffer_host
@@ -207,7 +204,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
         let arr = lines::buffer_lines(cookie);
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
         for n in (*e).line1..=(*e).line2 {
-            let line = reovim_ml_get(n, &raw const reovim_memline_host);
+            let line = reovim_ml_get(n, &raw const REOVIM_MEMLINE_HOST.0);
             let slot = ga_append_via_ptr(arr, size_of::<*mut u8>()).cast::<*mut u8>();
             slot.write(xstrdup(line));
         }

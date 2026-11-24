@@ -33,12 +33,11 @@ pub(super) struct WriterState {
     pub variables: Set,
     pub files: Map,
 }
-unsafe extern "C" {
-    static mut namedfm: [ExtendedMark; 36];
-    fn search_pattern_cleared(sub: bool) -> bool;
-    fn get_search_pattern_timestamp(sub: bool) -> u64;
-    fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-}
+use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
+use crate::search::patterns::retired::{
+    entry_get_search_pattern_timestamp as get_search_pattern_timestamp,
+    entry_search_pattern_cleared as search_pattern_cleared,
+};
 fn same_position(a: Mark, b: Mark) -> bool {
     a.position[..2] == b.position[..2]
 }
@@ -303,7 +302,13 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                         merge_numbered(&mut w.numbered, &mut e);
                     } else if name.is_ascii_uppercase() {
                         let idx = usize::from(name - b'A');
-                        if w.globals[idx].kind == 0 && namedfm[idx].mark.timestamp >= e.timestamp {
+                        if w.globals[idx].kind == 0
+                            && (*(&raw mut crate::startup::globals_retired::namedfm)
+                                .cast::<[ExtendedMark; 36]>())[idx]
+                                .mark
+                                .timestamp
+                                >= e.timestamp
+                        {
                             reovim_shada_free_shada_entry(&mut e);
                         } else {
                             newer(&mut w.globals[idx], &mut e);

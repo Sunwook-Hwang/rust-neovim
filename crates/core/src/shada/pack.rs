@@ -15,11 +15,20 @@ struct Additional {
     size: u32,
     bytes: [u8; 0],
 }
+use crate::filesystem::buffered::entry_file_flush;
+use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_vim_to_msgpack;
 unsafe extern "C" {
     static reovim_packer_host: PackerHost;
-    fn file_flush(file: *mut File) -> i32;
-    fn encode_vim_to_msgpack(packer: *mut Packer, value: *mut Value, description: *const u8)
-    -> i32;
+}
+unsafe fn file_flush(file: *mut File) -> i32 {
+    unsafe { entry_file_flush(file.cast()) }
+}
+unsafe fn encode_vim_to_msgpack(
+    packer: *mut Packer,
+    value: *mut Value,
+    description: *const u8,
+) -> i32 {
+    unsafe { retired_encode_vim_to_msgpack(packer.cast(), value, description) }
 }
 unsafe extern "C" fn reovim_shada_check_buffer(b: *mut Packer) {
     unsafe {

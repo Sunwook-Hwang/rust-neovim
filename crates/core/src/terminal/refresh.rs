@@ -71,10 +71,8 @@ pub(super) struct Refresh {
     pub(super) hor: i32,
     pub(super) ver: i32,
 }
+use crate::cursor::retired::entry_coladvance as coladvance;
 use crate::ffi::vterm::vterm_set_size;
-unsafe extern "C" {
-    fn coladvance(win: Terminal, col: i32) -> i32;
-}
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {
         let h = retired::refresh_host();

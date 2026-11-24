@@ -75,21 +75,15 @@ pub(super) struct Layout {
     pub(super) check_stack: unsafe extern "C" fn(i32),
 }
 
-use crate::ffi::libc_ext::fclose;
-
-unsafe extern "C" {
-    #[cfg(windows)]
-    static mut p_ffs: *const u8;
-    fn has_autocmd(event: i32, name: *mut u8, buffer: *mut c_void) -> bool;
-    fn verbose_enter();
-    fn verbose_leave();
-    fn dbg_find_breakpoint(file: bool, name: *mut u8, after: i32) -> i32;
-    fn time_pop(relative: u64);
-    fn has_profiling(file: bool, name: *mut u8, force: *mut bool) -> bool;
-    fn profile_start() -> u64;
-    fn profile_end(start: u64) -> u64;
-    fn profile_sub_wait(wait: u64, total: u64) -> u64;
-}
+use crate::{
+    autocmd::retired::has_autocmd,
+    ffi::libc_ext::fclose,
+    profile_retired::{profile_end, profile_start, profile_sub_wait, time_pop},
+    shada::{verbose_enter, verbose_leave},
+    value::expression::evaluator::debugger::retired::{
+        entry_dbg_find_breakpoint as dbg_find_breakpoint, entry_has_profiling as has_profiling,
+    },
+};
 
 unsafe fn duplicate(name: *const u8) -> *mut u8 {
     unsafe { xstrdup(name) }
@@ -302,6 +296,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         }
         #[cfg(windows)]
         {
+            let p_ffs = *(&raw mut crate::startup::globals_retired::p_ffs).cast::<*const u8>();
             cookie.fileformat = if *p_ffs == 0 { 1 } else { -1 };
         }
         cookie.breakpoint = dbg_find_breakpoint(true, name, 0);

@@ -4,7 +4,7 @@ use crate::{
     allocation::xmemdupz,
     command::{
         commandline::source_getter,
-        lines::{Getter, LineHost, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
+        lines::{Getter, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
         ranges::Exarg,
     },
     garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
@@ -26,9 +26,7 @@ pub(super) struct Layout {
     pub(super) tick: usize,
     pub(super) level: usize,
 }
-unsafe extern "C" {
-    static reovim_ex_line_host: LineHost;
-}
+use crate::command::ex_docmd_retired::reovim_ex_line_host;
 pub(crate) unsafe extern "C" fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
     unsafe { field(cookie, super::retired::cookie().breakpoint) }
 }

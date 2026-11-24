@@ -1,16 +1,13 @@
 //! Completion of runtime, colorscheme, compiler, filetype and optional package names.
 use super::search::native_paths;
 use super::source::{NO_RTP, OPT, START};
+use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::{
     allocation::xstrdup,
     completion::reovim_globpath,
     garray::{GArray, ga_grow, ga_remove_duplicate_strings},
-    options::OptionHost,
 };
 use core::{ffi::CStr, ptr};
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-}
 fn new_matches() -> GArray {
     GArray {
         len: 0,
@@ -37,7 +34,7 @@ unsafe fn collect(
             output,
             flags,
             dirs,
-            &raw const reovim_option_host,
+            &raw const REOVIM_OPTION_HOST.0,
         );
     }
 }

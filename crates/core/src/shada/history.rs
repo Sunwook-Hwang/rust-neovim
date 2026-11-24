@@ -5,7 +5,7 @@ use crate::{
     api::helpers::{api_free_dict, api_free_string},
     decoration::ApiDict,
     garray::array_host,
-    input::{HistoryEntry, InputHost, reovim_hist_iter},
+    input::{HistoryEntry, reovim_hist_iter},
     maps::{self, Map},
     value::{Value, control::clear::tv_clear},
 };
@@ -124,9 +124,7 @@ pub(super) struct Merger {
     last: Entry,
     kind: u8,
 }
-unsafe extern "C" {
-    static reovim_input_host: InputHost;
-}
+use crate::foundations::cmdhist_retired::reovim_input_host;
 unsafe fn free<T>(p: *mut T) {
     unsafe {
         xfree(p.cast());

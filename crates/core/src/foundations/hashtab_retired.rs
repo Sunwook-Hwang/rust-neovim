@@ -5,13 +5,8 @@
 //! `reovim_hash_host` table that `spell.c`, `tag.c`, `eval/vars.c` and
 //! `eval/userfunc.c` still pass to Rust. They are defined here with the exact C
 //! symbol names and ABI.
+use super::memory_retired::{xcalloc, xfree};
 use crate::hashtab::{self, HashHost, HashItem, HashTable};
-use core::ffi::c_void;
-
-unsafe extern "C" {
-    fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    fn xfree(ptr: *mut c_void);
-}
 
 /// `char hash_removed;`: its address (`HI_KEY_REMOVED`) marks removed hashtable items.
 #[unsafe(export_name = "hash_removed")]

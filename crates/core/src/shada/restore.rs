@@ -18,10 +18,9 @@ use crate::{
     os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
     value::{
-        List, ValueHost,
+        List,
         expression::evaluator::{
-            EvaluatorHost, parser::direct::var_set_global, reovim_set_vim_var_list,
-            vars::get_vim_var_list,
+            parser::direct::var_set_global, reovim_set_vim_var_list, vars::get_vim_var_list,
         },
         marks::{
             ExtendedMark, Mark as EditorMark, View,
@@ -29,7 +28,7 @@ use crate::{
         },
         mbyte::Position,
         reovim_tv_list_alloc, tv_list_append_allocated_string,
-        window::{WindowHost, frame::direct::buflist_setfpos, reovim_buflist_new},
+        window::{frame::direct::buflist_setfpos, reovim_buflist_new},
     },
 };
 use core::mem;
@@ -48,18 +47,46 @@ pub(super) struct Layout {
     pub(super) change_index: usize,
     pub(super) oldfiles: i32,
 }
-unsafe extern "C" {
-    static reovim_evaluator_host: EvaluatorHost;
-    static reovim_value_host: ValueHost;
-    fn get_search_pattern(p: *mut Pattern);
-    fn get_substitute_pattern(p: *mut Pattern);
-    fn set_substitute_pattern(p: Pattern);
-    fn set_search_pattern(p: Pattern);
-    fn set_last_used_pattern(sub: bool);
-    fn sub_get_replacement(p: *mut Replacement);
-    fn sub_set_replacement(p: Replacement);
-    fn path_try_shorten_fname(path: *mut u8) -> *mut u8;
-    static reovim_window_host: WindowHost;
+use crate::command::ex_cmds_retired::{retired_sub_get_replacement, retired_sub_set_replacement};
+use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
+use crate::search::patterns::retired::{
+    entry_get_search_pattern, entry_get_substitute_pattern,
+    entry_set_last_used_pattern as set_last_used_pattern, entry_set_search_pattern,
+    entry_set_substitute_pattern,
+};
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::typval_retired::reovim_value_host;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
+unsafe fn get_search_pattern(p: *mut Pattern) {
+    unsafe { entry_get_search_pattern(p.cast()) }
+}
+unsafe fn get_substitute_pattern(p: *mut Pattern) {
+    unsafe { entry_get_substitute_pattern(p.cast()) }
+}
+unsafe fn set_substitute_pattern(p: Pattern) {
+    unsafe {
+        entry_set_substitute_pattern(mem::transmute::<Pattern, crate::search::patterns::Pattern>(
+            p,
+        ))
+    }
+}
+unsafe fn set_search_pattern(p: Pattern) {
+    unsafe {
+        entry_set_search_pattern(mem::transmute::<Pattern, crate::search::patterns::Pattern>(
+            p,
+        ))
+    }
+}
+unsafe fn sub_get_replacement(p: *mut Replacement) {
+    unsafe { retired_sub_get_replacement(p.cast()) }
+}
+unsafe fn sub_set_replacement(p: Replacement) {
+    unsafe {
+        retired_sub_set_replacement(mem::transmute::<
+            Replacement,
+            crate::command::substitution::Replacement,
+        >(p))
+    }
 }
 fn position([line, col, extra]: [i32; 3]) -> Position {
     Position { line, col, extra }
@@ -248,7 +275,7 @@ unsafe fn buffers(e: &mut Entry) {
         for i in 0..v.count {
             let b = &mut *v.items.add(i);
             let short = path_try_shorten_fname(b.filename);
-            let buf = reovim_buflist_new(b.filename, short, 0, 2, &raw const reovim_window_host);
+            let buf = reovim_buflist_new(b.filename, short, 0, 2, &raw const REOVIM_WINDOW_HOST.0);
             if !buf.is_null() {
                 let m = buf.byte_add(layout.last_cursor).cast::<EditorMark>();
                 free_fmark(*m);

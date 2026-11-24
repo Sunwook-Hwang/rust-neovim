@@ -22,8 +22,8 @@ pub struct AllocationHost {
     pub calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     pub realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
     pub free: unsafe extern "C" fn(*mut c_void),
-    pub release_scrollback: unsafe extern "C" fn(bool),
-    pub release_memfiles: unsafe extern "C" fn() -> bool,
+    pub release_scrollback: unsafe extern "C-unwind" fn(bool),
+    pub release_memfiles: unsafe extern "C-unwind" fn() -> bool,
     pub exit: unsafe extern "C" fn(*const u8),
     pub report: unsafe extern "C" fn(usize),
     pub out_of_memory: *const u8,
@@ -34,11 +34,6 @@ pub struct AllocationHost {
     pub reuse: *mut *mut Block,
     pub reused: *mut usize,
     pub allocated: *mut usize,
-}
-
-#[cfg(not(test))]
-unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
 }
 
 #[cfg(test)]
@@ -54,8 +49,8 @@ unsafe fn test_host() -> *const AllocationHost {
         TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
         unsafe { free(p) };
     }
-    unsafe extern "C" fn test_release_scrollback(_force: bool) {}
-    unsafe extern "C" fn test_release_memfiles() -> bool {
+    unsafe extern "C-unwind" fn test_release_scrollback(_force: bool) {}
+    unsafe extern "C-unwind" fn test_release_memfiles() -> bool {
         false
     }
     unsafe extern "C" fn test_exit(_msg: *const u8) {
@@ -99,7 +94,7 @@ unsafe fn test_host() -> *const AllocationHost {
 pub(crate) fn host() -> *const AllocationHost {
     #[cfg(not(test))]
     {
-        &raw const reovim_allocation_host
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
     #[cfg(test)]
     {
@@ -345,7 +340,6 @@ pub unsafe extern "C" fn reovim_xmemcpyz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xstrnlen(
     text: *const u8,
     maximum: usize,
@@ -363,7 +357,6 @@ pub unsafe extern "C" fn reovim_xstrnlen(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xstpcpy(
     destination: *mut u8,
     source: *const u8,
@@ -388,7 +381,6 @@ pub unsafe extern "C" fn reovim_xstrdup(text: *const u8, host: *const Allocation
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xstrdupnul(
     text: *const u8,
     host: *const AllocationHost,
@@ -404,7 +396,6 @@ pub unsafe extern "C" fn reovim_xstrdupnul(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xmemrchr(
     source: *const c_void,
     character: u8,
@@ -424,7 +415,6 @@ pub unsafe extern "C" fn reovim_xmemrchr(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xstrndup(
     text: *const u8,
     length: usize,
@@ -437,7 +427,6 @@ pub unsafe extern "C" fn reovim_xstrndup(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_xmemdup(
     source: *const c_void,
     length: usize,
@@ -454,7 +443,6 @@ pub unsafe extern "C" fn reovim_xmemdup(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_strequal(
     a: *const u8,
     b: *const u8,
@@ -484,7 +472,6 @@ pub unsafe extern "C" fn reovim_strequal(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_strnequal(
     a: *const u8,
     b: *const u8,
@@ -514,7 +501,6 @@ pub unsafe extern "C" fn reovim_strnequal(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_time_to_bytes(
     time: i64,
     output: *mut u8,
@@ -547,7 +533,6 @@ pub unsafe extern "C" fn reovim_arena_finish(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_alloc_block(host: *const AllocationHost) -> *mut c_void {
     unsafe {
         let h = &*host;
@@ -564,7 +549,6 @@ pub unsafe extern "C" fn reovim_alloc_block(host: *const AllocationHost) -> *mut
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_align_offset(
     offset: u64,
     host: *const AllocationHost,
@@ -578,7 +562,6 @@ pub unsafe extern "C" fn reovim_arena_align_offset(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_alloc_block(arena: *mut Arena, host: *const AllocationHost) {
     unsafe {
         let h = &*host;
@@ -673,7 +656,6 @@ unsafe fn arena_alloc_slow(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_free_block(block: *mut c_void, host: *const AllocationHost) {
     unsafe {
         let h = &*host;
@@ -708,7 +690,6 @@ pub unsafe extern "C" fn reovim_arena_mem_free(memory: *mut Block, host: *const 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_allocz(
     arena: *mut Arena,
     size: usize,
@@ -723,7 +704,6 @@ pub unsafe extern "C" fn reovim_arena_allocz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_memdupz(
     arena: *mut Arena,
     text: *const u8,
@@ -739,7 +719,6 @@ pub unsafe extern "C" fn reovim_arena_memdupz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_strdup(
     arena: *mut Arena,
     text: *const u8,
@@ -942,11 +921,11 @@ mod tests {
             }
         }
     }
-    unsafe extern "C" fn mock_release_scrollback(force: bool) {
+    unsafe extern "C-unwind" fn mock_release_scrollback(force: bool) {
         assert!(force);
         OOM_EVENTS.lock().unwrap().push("scrollback");
     }
-    unsafe extern "C" fn mock_release_memfiles() -> bool {
+    unsafe extern "C-unwind" fn mock_release_memfiles() -> bool {
         OOM_EVENTS.lock().unwrap().push("memfiles");
         true
     }

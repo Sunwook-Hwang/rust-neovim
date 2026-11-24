@@ -39,13 +39,21 @@ pub(super) struct Replacement {
     pub timestamp: u64,
     pub extra: Native,
 }
+use crate::command::ex_cmds_retired::retired_sub_get_replacement;
 use crate::ffi::libc_ext::qsort;
-unsafe extern "C" {
-    static mut longVersion: *mut u8;
-    fn search_was_last_used() -> bool;
-    fn get_search_pattern(p: *mut Pattern);
-    fn get_substitute_pattern(p: *mut Pattern);
-    fn sub_get_replacement(r: *mut Replacement);
+use crate::search::patterns::retired::{
+    entry_get_search_pattern, entry_get_substitute_pattern,
+    entry_search_was_last_used as search_was_last_used,
+};
+use crate::version::retired::longVersion;
+unsafe extern "C" fn get_search_pattern(p: *mut Pattern) {
+    unsafe { entry_get_search_pattern(p.cast()) }
+}
+unsafe extern "C" fn get_substitute_pattern(p: *mut Pattern) {
+    unsafe { entry_get_substitute_pattern(p.cast()) }
+}
+unsafe fn sub_get_replacement(r: *mut Replacement) {
+    unsafe { retired_sub_get_replacement(r.cast()) }
 }
 struct Options {
     limit: usize,

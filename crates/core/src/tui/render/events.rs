@@ -10,7 +10,7 @@ use crate::{
     },
     highlight::HlAttrs,
     storage::updates::Vector,
-    ui_client::{Host as UiClientHost, reovim_ui_client_set_size},
+    ui_client::reovim_ui_client_set_size,
 };
 
 #[repr(C)]
@@ -41,9 +41,7 @@ struct Rect {
     left: i32,
     right: i32,
 }
-unsafe extern "C" {
-    static reovim_ui_client_host: UiClientHost;
-}
+use crate::ui_client::retired::reovim_ui_client_host;
 unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
     unsafe {
         tui.byte_add(super::super::retired::grid_events_host().invalid_regions)

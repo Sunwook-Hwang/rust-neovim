@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     allocation::{xfree, xmalloc, xstrdup},
-    options::{OptionHost, reovim_copy_option_part},
+    options::reovim_copy_option_part,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -25,9 +25,7 @@ pub(super) struct Search {
     pub(super) runtime_option: i32,
     pub(super) message: unsafe extern "C" fn(i32, *const u8, *const u8, *const u8),
 }
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-}
+use crate::options::retired::REOVIM_OPTION_HOST;
 
 pub(super) fn native_paths() -> &'static crate::paths::NativePathHost {
     crate::paths::native_paths()
@@ -122,7 +120,7 @@ impl Match {
                     tail,
                     limit,
                     c"\t ".as_ptr().cast_mut().cast(),
-                    &raw const reovim_option_host,
+                    &raw const REOVIM_OPTION_HOST.0,
                 );
                 if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10 {
                     message(2, buf, ptr::null(), ptr::null());
@@ -191,7 +189,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
                 buf,
                 limit,
                 c",".as_ptr().cast_mut().cast(),
-                &raw const reovim_option_host,
+                &raw const REOVIM_OPTION_HOST.0,
             );
             if flags & (NO_AFTER | AFTER) != 0 && !allowed(reovim_path_is_after(buf, length), flags)
             {

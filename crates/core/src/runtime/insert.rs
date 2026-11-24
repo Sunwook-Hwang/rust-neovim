@@ -4,18 +4,16 @@ use super::{
     pack::reovim_pack_has_entries,
     search::{native_paths, path_limit, runtime_option},
 };
+use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::{
     allocation::{reovim_try_malloc, xfree, xrealloc, xstrdup},
     filesystem::reovim_os_isdir,
     options::{
-        OptionData, OptionHost, OptionString, OptionValue, reovim_copy_option_part,
+        OptionData, OptionString, OptionValue, reovim_copy_option_part,
         reovim_set_option_value_give_err,
     },
 };
 use core::{ffi::CStr, ptr};
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-}
 unsafe fn free(p: *mut u8) {
     unsafe {
         xfree(p.cast());
@@ -68,7 +66,7 @@ unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
                 scratch.as_mut_ptr(),
                 scratch.len(),
                 c",".as_ptr().cast_mut().cast(),
-                &raw const reovim_option_host,
+                &raw const REOVIM_OPTION_HOST.0,
             );
             if after_component(&scratch[..n]) {
                 return Some((insertion.unwrap_or(current), Some(current)));
@@ -212,7 +210,12 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
                 },
             },
         };
-        reovim_set_option_value_give_err(runtime_option(), value, 0, &raw const reovim_option_host);
+        reovim_set_option_value_give_err(
+            runtime_option(),
+            value,
+            0,
+            &raw const REOVIM_OPTION_HOST.0,
+        );
         if valid && !is_pack && (*state.reference).is_null() {
             *state.valid = true;
             *state.thread_valid = false;

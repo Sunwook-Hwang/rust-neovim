@@ -10,14 +10,8 @@ use crate::garray::{
     reovim_ga_grow, reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
 };
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
+use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 use crate::text::strings_retired::sort_strings;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-}
 
 /// `LOGLVL_WRN` of `log.h`.
 const LOGLVL_WRN: i32 = 3;

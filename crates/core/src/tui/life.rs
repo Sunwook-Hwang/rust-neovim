@@ -10,14 +10,14 @@ use crate::{
         self, Arena, reovim_arena_finish, reovim_arena_mem_free, xcalloc, xfree, xmalloc,
     },
     decoration::ApiString,
-    event::{loop_state as lp, multiqueue as q, rpc_channel, runtime, watchers},
+    event::{loop_state as lp, multiqueue as q, runtime, watchers},
     garray::array_host,
     grid::tui::{ugrid_free, ugrid_init},
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
     maps::reovim_set_destroy,
     storage::updates::Vector,
-    ui_client::{Host as UiClientHost, reovim_ui_client_attach, reovim_ui_client_detach},
+    ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
 use core::{ffi::c_void, ptr};
 
@@ -65,11 +65,15 @@ pub(super) struct Life {
 #[cfg(unix)]
 use crate::ffi::libc_ext::kill;
 use crate::ffi::libuv::uv_tty_reset_mode;
+use crate::{
+    event::{
+        rpc_channel::retired::reovim_rpc_channel_host,
+        stream::entry_stream_set_blocking as stream_set_blocking,
+    },
+    ui_client::retired::reovim_ui_client_host,
+};
 unsafe extern "C" {
-    static reovim_rpc_channel_host: rpc_channel::Host;
-    static reovim_ui_client_host: UiClientHost;
     fn tinput_init(input: Tui, loop_: Tui, ti: Tui);
-    fn stream_set_blocking(fd: i32, blocking: bool) -> i32;
 }
 pub(crate) unsafe extern "C" fn reovim_tui_start(
     tui_p: *mut Tui,

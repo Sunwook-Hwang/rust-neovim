@@ -2,23 +2,20 @@
 use super::{reovim_value_host, script_items, scripts};
 use crate::{
     allocation::xfree,
-    command::{
-        editing::{EditingHost, reovim_do_exedit},
-        ranges::Exarg,
-    },
+    command::{editing::reovim_do_exedit, ranges::Exarg},
     input::os::line_breakcheck,
-    message::{self, Host as MessageHost},
+    message,
     options::{field, load},
     regex::{
-        Match, RegexHost,
-        boundaries::{BoundaryHost, reovim_regex_exec, reovim_regex_free_program},
+        Match,
+        boundaries::{reovim_regex_exec, reovim_regex_free_program},
         reovim_vim_regcomp,
     },
     value::{
         self, Dict, List, Value,
-        control::{ControlHost, reovim_value_check_optional_dict},
+        control::reovim_value_check_optional_dict,
         expression::evaluator::{
-            EvaluatorHost, parser::ScriptContext, reovim_get_copyID, userfunc::direct::func_tbl_get,
+            parser::ScriptContext, reovim_get_copyID, userfunc::direct::func_tbl_get,
         },
     },
 };
@@ -35,15 +32,16 @@ pub(super) struct Info {
     pub(super) expand: unsafe extern "C" fn(*const u8),
     pub(super) error: unsafe extern "C-unwind" fn(*const u8),
 }
-unsafe extern "C" {
-    static reovim_value_control_host: ControlHost;
-    static reovim_evaluator_host: EvaluatorHost;
-    static reovim_editing_host: EditingHost;
-    static reovim_message_core_host: MessageHost;
-    static reovim_regex_host: RegexHost;
-    static reovim_regex_boundary_host: BoundaryHost;
-    static hash_removed: u8;
-}
+use crate::{
+    command::ex_docmd_retired::reovim_editing_host,
+    decoration_provider::reovim_message_core_host,
+    profile_retired::hash_removed,
+    regex::{reovim_regex_boundary_host, reovim_regex_host},
+    value::{
+        expression::evaluator::vars::retired::reovim_evaluator_host,
+        typval_retired::reovim_value_control_host,
+    },
+};
 
 pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
     unsafe {

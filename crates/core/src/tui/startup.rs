@@ -9,7 +9,7 @@ use crate::{
     allocation::{Arena, reovim_arena_strdup, xfree},
     environment::{reovim_os_env_exists as os_env_exists, reovim_os_getenv},
     event::runtime,
-    input::os::{OsHost, reovim_os_isatty},
+    input::os::reovim_os_isatty,
     terminfo::entries::{self, Entry},
 };
 use core::{ffi::CStr, ptr};
@@ -69,9 +69,7 @@ use crate::ffi::{
     libc_ext::strtol,
     libuv::{uv_pipe_init, uv_pipe_open, uv_strerror, uv_tty_init},
 };
-unsafe extern "C" {
-    static reovim_os_input_host: OsHost;
-}
+use crate::input::os::retired::reovim_os_input_host;
 struct Env(*mut u8);
 impl Env {
     fn get(name: &CStr) -> Self {
