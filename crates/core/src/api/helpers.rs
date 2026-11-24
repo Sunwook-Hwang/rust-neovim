@@ -1793,7 +1793,6 @@ static mut API_METADATA: Object = Object {
 };
 static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
 use crate::ffi::libc_ext::vsnprintf;
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_api_helpers_host: Host = Host(0);
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
@@ -1879,13 +1878,11 @@ pub unsafe extern "C" fn entry_ga_take_string(g: *mut GArray) -> String {
 }
 /// # Safety
 /// Retains Neovim's `api_free_string` C entry point contract.
-#[unsafe(export_name = "api_free_string")]
 pub unsafe extern "C" fn entry_api_free_string(s: String) {
     unsafe { allocation::reovim_xfree(s.data.cast(), helpers_hf::allocation()) }
 }
 /// # Safety
 /// Retains Neovim's `api_typename` C entry point contract.
-#[unsafe(export_name = "api_typename")]
 pub unsafe extern "C" fn entry_api_typename(kind: i32) -> *const u8 {
     typename(kind)
 }

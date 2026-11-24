@@ -496,25 +496,18 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
     }
 }
 
-#[unsafe(export_name = "reovim_libuv_proc_host")]
 pub static reovim_libuv_proc_host: libuv_proc_host::Host = 0;
 
-#[unsafe(export_name = "reovim_event_runtime_host")]
 pub static reovim_event_runtime_host: runtime::Host = 0;
 
-#[unsafe(export_name = "reovim_stream_host")]
 pub static reovim_stream_host: stream_host::Host = 0;
 
-#[unsafe(export_name = "reovim_rstream_host")]
 pub static reovim_rstream_host: rstream_host::Host = 0;
 
-#[unsafe(export_name = "reovim_wstream_host")]
 pub static reovim_wstream_host: wstream::Host = 0;
 
-#[unsafe(export_name = "reovim_proc_host")]
 pub static reovim_proc_host: proc_host::Host = 0;
 
-#[unsafe(export_name = "reovim_socket_host")]
 pub static reovim_socket_host: socket_host::Host = 0;
 
 pub static reovim_server_host: server::Host = 0;

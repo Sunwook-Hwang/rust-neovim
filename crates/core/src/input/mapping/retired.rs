@@ -289,7 +289,6 @@ entry! {
 ///
 /// # Safety
 /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn check_map(
     keys: *mut u8,

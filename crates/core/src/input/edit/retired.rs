@@ -170,7 +170,6 @@ pub(super) unsafe fn p_sta() -> *const i32 {
     unsafe { (*host_tables::normal_mode()).smarttab() }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_edit_host: EditHost = 0;
 pub static reovim_insert_arrow_host: arrow::ArrowHost = 0;
 pub static reovim_insert_lifecycle_host: lifecycle::LifecycleHost = 0;

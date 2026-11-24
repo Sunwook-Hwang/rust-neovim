@@ -24,14 +24,12 @@ pub static reovim_input_native_callbacks: [NativeCallback; 1] =
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for PromptHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_prompt_input_host: PromptHost = PromptHost(0);
 
 /// `ask_yesno()` of the retired file.
 ///
 /// # Safety
 /// `str` is a NUL-terminated prompt; native global state and prompt services are live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ask_yesno(str: *const u8) -> i32 {
     unsafe { reovim_ask_yesno(str, &raw const reovim_prompt_input_host) }
 }
@@ -48,7 +46,6 @@ pub unsafe extern "C" fn get_keystroke(events: *mut c_void) -> i32 {
 ///
 /// # Safety
 /// `prompt` is null or a NUL-terminated string; `mouse_used` is null or writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn prompt_for_input(
     prompt: *mut u8,
     hl_id: i32,

@@ -242,7 +242,6 @@ static mut reovim_completion_next_state: NextState = NextState {
 };
 static mut reovim_completion_next_state_cleared: bool = false;
 
-#[unsafe(no_mangle)]
 pub static reovim_complete_host: CompleteHost = CompleteHost(0);
 
 impl CompleteHost {

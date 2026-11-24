@@ -37,7 +37,6 @@ pub unsafe extern "C" fn nvim_error_event(channel: u64, kind: i64, message: Stri
 
 /// # Safety
 /// Retains the Neovim `nvim_ui_term_event` entry point contract.
-#[unsafe(export_name = "nvim_ui_term_event")]
 pub unsafe extern "C-unwind" fn nvim_ui_term_event(
     _channel: u64,
     event: String,

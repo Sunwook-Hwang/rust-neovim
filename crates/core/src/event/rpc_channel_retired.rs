@@ -84,7 +84,6 @@ unsafe extern "C" fn reovim_rpc_paste_error(message: *const u8) {
     }
 }
 
-#[unsafe(export_name = "reovim_rpc_channel_host")]
 pub static reovim_rpc_channel_host: Host = Host(0);
 
 impl Host {

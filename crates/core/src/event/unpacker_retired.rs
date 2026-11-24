@@ -114,7 +114,6 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
 }
 
 /// `reovim_unpacker_host` of the retired `unpacker.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_unpacker_host: Host = 0;
 
@@ -166,21 +165,18 @@ pub unsafe extern "C" fn unpacker_parse_redraw(p: *mut Unpacker) -> bool {
 
 /// # Safety
 /// `*data[..*size]` is readable.
-#[unsafe(export_name = "unpack_string")]
 pub unsafe extern "C" fn unpack_string(data: *mut *const u8, size: *mut usize) -> String {
     unsafe { reovim_unpack_string(data, size, host()) }
 }
 
 /// # Safety
 /// `*data[..*size]` is readable.
-#[unsafe(export_name = "unpack_array")]
 pub unsafe extern "C" fn unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
     unsafe { reovim_unpack_array(data, size, host()) }
 }
 
 /// # Safety
 /// `*data[..*size]` is readable, `result` is writable.
-#[unsafe(export_name = "unpack_integer")]
 pub unsafe extern "C" fn unpack_integer(
     data: *mut *const u8,
     size: *mut usize,
@@ -197,21 +193,18 @@ pub unsafe extern "C" fn unpack_uint_or_sint(token: Token, result: *mut i64) -> 
 
 /// # Safety
 /// `*data[..*size]` is readable.
-#[unsafe(export_name = "unpack_skip")]
 pub unsafe extern "C" fn unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
     unsafe { reovim_unpack_skip(data, size, host()) }
 }
 
 /// # Safety
 /// `ad` is a live `AdditionalDataBuilder`, `data[..size]` is readable.
-#[unsafe(export_name = "push_additional_data")]
 pub unsafe extern "C" fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
     unsafe { reovim_unpacker_push_additional_data(ad, data, size, host()) }
 }
 
 /// # Safety
 /// Same contract as the C `unpack_keydict`.
-#[unsafe(export_name = "unpack_keydict")]
 pub unsafe extern "C" fn unpack_keydict(
     value: *mut c_void,
     hash: Hash,

@@ -43,7 +43,6 @@ pub(super) const LUA_NOREF: i32 = -2;
 pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 
 /// `reovim_packer_host` of the retired `packer.c` (retired zero-state token).
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_packer_host: Host = 0;
 

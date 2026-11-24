@@ -203,7 +203,6 @@ pub(super) unsafe extern "C" fn api_free_luaref(luaref: i32) {
     }
 }
 
-#[unsafe(export_name = "reovim_channel_host")]
 pub static reovim_channel_host: Host = 0;
 
 fn host() -> *const Host {
@@ -255,7 +254,6 @@ pub unsafe extern "C" fn callback_reader_start(reader: *mut Reader, kind: *const
 }
 
 #[allow(clippy::too_many_arguments)]
-#[unsafe(export_name = "channel_job_start")]
 pub unsafe extern "C" fn channel_job_start(
     argv: *mut *mut u8,
     exepath: *const u8,

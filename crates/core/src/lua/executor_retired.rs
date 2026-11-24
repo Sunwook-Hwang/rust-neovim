@@ -250,7 +250,6 @@ pub unsafe extern "C-unwind" fn nlua_run_script(argv: *mut *mut u8, argc: i32, l
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_free_all_mem() {
     unsafe { reovim_lua_free_all_mem(host()) }
 }
@@ -303,7 +302,6 @@ pub unsafe extern "C-unwind" fn nlua_pushref(state: *mut State, ref_: i32) {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn api_new_luaref(original: i32) -> i32 {
     unsafe { reovim_lua_copy_ref(original, host()) }
 }
@@ -407,13 +405,11 @@ pub unsafe extern "C-unwind" fn ex_lua(command: *mut ExCommand) {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_luado(command: *mut ExCommand) {
     unsafe { reovim_lua_ex_luado(command, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_luafile(command: *mut ExCommand) {
     unsafe { reovim_lua_ex_luafile(command, host()) }
 }

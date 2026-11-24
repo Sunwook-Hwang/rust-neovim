@@ -839,7 +839,6 @@ pub unsafe extern "C" fn plain_vgetc() -> i32 {
     unsafe { reovim_plain_vgetc(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vpeekc() -> i32 {
     unsafe { reovim_vpeekc(HOST) }
 }
