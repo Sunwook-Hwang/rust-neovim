@@ -259,5 +259,6 @@ unsafe extern "C-unwind" {
 // `execinfo.h` (`logging` stack capture).
 #[cfg(unix)]
 unsafe extern "C" {
+    #[allow(dead_code)]
     pub(crate) fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
 }

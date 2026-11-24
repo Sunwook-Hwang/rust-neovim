@@ -219,17 +219,14 @@ unsafe impl Sync for ViewHost {}
 unsafe impl Sync for NotifyHost {}
 
 /// `reovim_storage_change_host` of the retired `change.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_change_host: ChangeHost = ChangeHost(0);
 
 /// `reovim_storage_view_host` of the retired `change.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_view_host: ViewHost = ViewHost(0);
 
 /// `reovim_storage_notify_host` of the retired `change.c`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_notify_host: NotifyHost = NotifyHost(0);
 

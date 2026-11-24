@@ -570,7 +570,6 @@ pub static reovim_undo_native_callbacks: [Callback; 21] = [
 unsafe impl Sync for UndoHost {}
 unsafe impl Sync for SaveHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_storage_undo_host: UndoHost = UndoHost(0);
 pub(super) fn undo_undoes_ptr() -> *mut bool {
     &raw mut undo_undoes

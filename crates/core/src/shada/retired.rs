@@ -443,7 +443,6 @@ pub unsafe extern "C" fn c_shada_read_string(data: ApiString, flags: i32) {
     unsafe { super::reovim_shada_read_string(data, flags) }
 }
 
-#[unsafe(export_name = "shada_write_file")]
 pub unsafe extern "C" fn c_shada_write_file(path: *const c_char, nomerge: bool) -> i32 {
     unsafe {
         let mut part = vec![0u8; MAXPATHL + 1];

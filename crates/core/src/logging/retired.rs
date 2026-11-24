@@ -5,6 +5,7 @@ use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
 const MAXPATHL: usize = 4096;
+#[allow(dead_code)]
 const IOSIZE: usize = 1025;
 const K_XDG_STATE_HOME: i32 = 3;
 const VV_SEND_SERVER: i32 = 28;
@@ -239,6 +240,7 @@ pub unsafe extern "C" fn open_log_file() -> *mut c_void {
 }
 
 #[cfg(unix)]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_log_trace_header(
     file: *mut c_void,
     function: *const c_char,
@@ -261,6 +263,7 @@ unsafe extern "C" fn reovim_log_trace_header(
 /// # Safety
 /// `log_file` is a valid `FILE *` and `func_name` is a NUL-terminated string.
 #[cfg(unix)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn log_callstack_to_file(
     log_file: *mut c_void,
     func_name: *const c_char,
@@ -289,7 +292,7 @@ pub unsafe extern "C" fn log_callstack_to_file(
 /// # Safety
 /// `func_name` is a NUL-terminated string.
 #[cfg(unix)]
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn log_callstack(func_name: *const c_char, line_num: i32) {
     unsafe {
         trace::reovim_log_callstack(func_name, line_num, open_log_file, log_callstack_to_file);

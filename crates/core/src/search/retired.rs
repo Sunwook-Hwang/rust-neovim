@@ -388,10 +388,8 @@ unsafe impl Sync for PathHost {}
 
 pub static reovim_search_state_host: StateHost = StateHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_search_host: SearchHost = SearchHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_search_path_host: PathHost = PathHost(0);
 
 impl StateHost {
@@ -739,7 +737,6 @@ pub unsafe extern "C" fn entry_f_searchcount(
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(export_name = "find_pattern_in_path")]
 pub unsafe extern "C" fn entry_find_pattern_in_path(
     ptr: *mut u8,
     dir: i32,

@@ -376,7 +376,6 @@ pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_menu_cmd_modes(
     cmd: *const u8,
     forceit: bool,

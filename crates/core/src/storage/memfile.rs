@@ -881,7 +881,6 @@ unsafe extern "C-unwind" fn error(kind: i32) {
 }
 unsafe impl Sync for Host {}
 /// Every value equals the retired C initializer (checked by `tests/storage_retired_memfile_updates_verify.py`).
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_memfile_host: Host = Host(0);
 macro_rules! native {

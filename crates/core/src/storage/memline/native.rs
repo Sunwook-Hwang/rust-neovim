@@ -363,7 +363,6 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
 }
 
-#[unsafe(export_name = "reovim_memline_host")]
 pub(super) fn recursive_ptr() -> *mut i32 {
     &raw mut RECURSIVE
 }
@@ -457,7 +456,6 @@ pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) 
     }
 }
 
-#[unsafe(export_name = "reovim_storage_lifecycle_host")]
 pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost(0));
 
 pub(super) unsafe extern "C" fn read_link(

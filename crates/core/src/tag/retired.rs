@@ -286,7 +286,6 @@ pub unsafe extern "C-unwind" fn do_tags(_eap: *mut c_void) {
 ///
 /// # Safety
 /// Arguments follow the C `find_tags` contract.
-#[unsafe(export_name = "find_tags")]
 pub unsafe extern "C-unwind" fn find_tags(
     pat: *mut u8,
     num_matches: *mut i32,
@@ -329,7 +328,6 @@ pub unsafe extern "C" fn tagname_free(tnp: *mut NameState) {
 ///
 /// # Safety
 /// `item` is a live `taggy_T`.
-#[unsafe(export_name = "tagstack_clear_entry")]
 pub unsafe extern "C" fn tagstack_clear_entry(item: *mut Entry) {
     unsafe { reovim_tag_stack_free(item) }
 }
@@ -338,7 +336,6 @@ pub unsafe extern "C" fn tagstack_clear_entry(item: *mut Entry) {
 ///
 /// # Safety
 /// Arguments follow the C `expand_tags` contract.
-#[unsafe(export_name = "expand_tags")]
 pub unsafe extern "C-unwind" fn expand_tags(
     tagnames: bool,
     pat: *mut u8,

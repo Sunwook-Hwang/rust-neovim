@@ -259,13 +259,10 @@ fn s(text: &CStr) -> *const u8 {
 // Exported C globals from spell.c (7 symbols)
 // ============================================================================
 
-#[unsafe(no_mangle)]
 pub static mut first_lang: *mut Slang = ptr::null_mut();
 
-#[unsafe(no_mangle)]
 pub static mut int_wordlist: *mut u8 = ptr::null_mut();
 
-#[unsafe(no_mangle)]
 pub static mut spelltab: Table = Table {
     word: [false; 256],
     upper: [false; 256],
@@ -273,15 +270,12 @@ pub static mut spelltab: Table = Table {
     capitals: [0; 256],
 };
 
-#[unsafe(no_mangle)]
 pub static mut did_set_spelltab: bool = false;
 
 pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
 
-#[unsafe(no_mangle)]
 pub static mut repl_from: *mut u8 = ptr::null_mut();
 
-#[unsafe(no_mangle)]
 pub static mut repl_to: *mut u8 = ptr::null_mut();
 
 // ============================================================================
@@ -789,7 +783,6 @@ pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
 }
 
 /// Referenced by `normal.c` (`normal_mode` retired).
-#[unsafe(no_mangle)]
 pub static reovim_spell_navigation_host: NavigationHost = NavigationHost(0);
 
 /// Referenced by `normal.c` (`normal_mode` retired).

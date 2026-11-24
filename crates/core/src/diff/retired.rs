@@ -342,7 +342,7 @@ pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffthis() }
 }
 
-#[unsafe(export_name = "diff_win_options")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn diff_win_options(wp: *mut c_void, addbuf: bool) {
     unsafe { windows::reovim_diff_win_options(wp, addbuf) }
 }
@@ -478,7 +478,7 @@ pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
     unsafe { super::reovim_diff_lnum_win(lnum, wp, diff_tabs()) }
 }
 
-#[unsafe(export_name = "diff_redraw")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn diff_redraw(dofold: bool) {
     unsafe { status::reovim_diff_redraw(dofold) }
 }

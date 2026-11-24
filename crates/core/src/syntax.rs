@@ -2720,7 +2720,6 @@ unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *
 unsafe impl Sync for SyntaxHost {}
 
 /// Retired `syntax.c` host table (`reovim_syntax_host`).
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_syntax_host: SyntaxHost = SyntaxHost(0);
 unsafe fn syn_combine_list(

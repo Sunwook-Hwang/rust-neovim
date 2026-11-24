@@ -645,7 +645,6 @@ unsafe extern "C" fn dead_channel(channel: u64) {
 unsafe impl Sync for UpdateHost {}
 /// Every value equals the retired C initializer (checked by
 /// `tests/storage_retired_memfile_updates_verify.py`).
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_update_host: UpdateHost = UpdateHost(0);
 const H: *const UpdateHost = &raw const reovim_storage_update_host;

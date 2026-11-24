@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use crate::ffi::libc_ext::fwrite;
 
 #[repr(C)]
+#[allow(dead_code)]
 pub struct Trace {
     pub(super) out: *mut c_void,
     pub(super) err: *mut c_void,
@@ -20,6 +21,7 @@ pub struct Trace {
 /// # Safety
 /// The path buffer holds `capacity` bytes. The stream is either a standard
 /// stream or an owned log file which this routine closes after writing.
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_log_callstack_to_file(
     file: *mut c_void,
     function: *const c_char,
@@ -81,6 +83,7 @@ pub unsafe extern "C" fn reovim_log_callstack_to_file(
 
 /// # Safety
 /// The opener and trace writer use the active editor's log path and stream.
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_log_callstack(
     function: *const c_char,
     line: i32,
