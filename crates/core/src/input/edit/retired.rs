@@ -64,19 +64,19 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
         let h = host_tables::mark();
         let m = &*h;
         let window = *m.current_win;
-        let cursor = *window.cast::<u8>().add(m.win_cursor).cast::<Position>();
+        let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
         let view = crate::value::marks::reovim_mark_view_make(window, cursor, h);
         let buffer = (*m.current_buf).cast::<u8>();
         let mark = buffer
             .add(B_LAST_INSERT)
             .cast::<crate::value::marks::Mark>();
         crate::value::marks::reovim_free_fmark(ptr::read(mark), h);
-        let cursor = *window.cast::<u8>().add(m.win_cursor).cast::<Position>();
+        let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
         ptr::write(
             mark,
             crate::value::marks::Mark {
                 position: cursor,
-                number: *buffer.add(m.buf_number).cast::<i32>(),
+                number: *buffer.add(0_usize).cast::<i32>(),
                 timestamp: crate::os_time::reovim_os_time(),
                 view,
                 additional: ptr::null_mut(),

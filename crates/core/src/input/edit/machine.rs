@@ -367,8 +367,12 @@ pub unsafe extern "C" fn reovim_insert_check(
             );
             let tab = crate::regex::reovim_tabstop_at(
                 column,
-                *super::buffer(e).add(indent.buf_ts).cast::<i64>(),
-                *super::buffer(e).add(indent.buf_vts).cast::<*mut i32>(),
+                *super::buffer(e)
+                    .add(crate::value::indent::retired::B_P_TS)
+                    .cast::<i64>(),
+                *super::buffer(e)
+                    .add(crate::value::indent::retired::B_P_VTS_ARRAY)
+                    .cast::<*mut i32>(),
                 false,
                 indent.tabstops,
             );

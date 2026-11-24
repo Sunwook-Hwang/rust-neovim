@@ -41,7 +41,7 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 }
 /// The current window's cursor; re-read after every callback that may switch windows.
 unsafe fn cursor() -> *mut Position {
-    unsafe { field(retired::curwin, retired::W_CURSOR) }
+    unsafe { field(*retired::curwin(), retired::W_CURSOR) }
 }
 fn white(c: i32) -> bool {
     c == 32 || c == 9
@@ -58,10 +58,10 @@ unsafe fn whitechar(c: i32) -> bool {
 /// Take care of no formatting when 'paste' is set.
 unsafe fn has_format_option(x: i32) -> bool {
     unsafe {
-        if retired::p_paste != 0 {
+        if (*retired::p_paste()) != 0 {
             return false;
         }
-        !retired::vim_strchr(load(retired::curbuf, retired::B_P_FO), x).is_null()
+        !retired::vim_strchr(load(*retired::curbuf(), retired::B_P_FO), x).is_null()
     }
 }
 export!(reovim_has_format_option,has_format_option,(x:i32) -> bool);
@@ -92,14 +92,15 @@ unsafe fn internal_format(
         let mut leader_len: i32;
         let mut no_leader = false;
         let mut do_comments = flags & INSCHAR_DO_COM != 0;
-        let has_lbr = load::<i32>(retired::curwin, retired::W_P_LBR);
+        let has_lbr = load::<i32>(*retired::curwin(), retired::W_P_LBR);
 
         // make sure win_charsize() counts correctly
-        *field::<i32>(retired::curwin, retired::W_P_LBR) = 0;
+        *field::<i32>(*retired::curwin(), retired::W_P_LBR) = 0;
 
         // When 'ai' is off we don't want a space under the cursor to be
         // deleted.  Replace it with an 'x' temporarily.
-        if load::<i32>(retired::curbuf, retired::B_P_AI) == 0 && retired::State & VREPLACE_FLAG == 0
+        if load::<i32>(*retired::curbuf(), retired::B_P_AI) == 0
+            && (*retired::State()) & VREPLACE_FLAG == 0
         {
             cc = retired::gchar_cursor();
             if white(cc) {
@@ -110,7 +111,7 @@ unsafe fn internal_format(
 
         // Repeat breaking lines, until the current line is not too long.
         #[allow(clippy::while_immutable_condition)]
-        while !retired::got_int {
+        while !(*retired::got_int()) {
             let mut startcol: i32; // Cursor column at entry
             let mut foundcol: i32; // column for start of spaces
             let mut end_foundcol: i32 = 0; // column for start of word
@@ -135,7 +136,7 @@ unsafe fn internal_format(
             if do_comments {
                 let line = retired::get_cursor_line_ptr();
                 leader_len = retired::get_leader_len(line, ptr::null_mut(), false, true);
-                if leader_len == 0 && load::<i32>(retired::curbuf, retired::B_P_CIN) != 0 {
+                if leader_len == 0 && load::<i32>(*retired::curbuf(), retired::B_P_CIN) != 0 {
                     // Check for a line comment after code.
                     let comment_start = retired::reovim_textformat_linecomment(line);
                     if comment_start != MAXCOL {
@@ -182,8 +183,8 @@ unsafe fn internal_format(
             loop {
                 if !((!fo_ins_blank && !has(b'v'))
                     || flags & INSCHAR_FORMAT != 0
-                    || (*cursor()).line != retired::Insstart.line
-                    || (*cursor()).col >= retired::Insstart.col)
+                    || (*cursor()).line != (*retired::Insstart()).line
+                    || (*cursor()).col >= (*retired::Insstart()).col)
                 {
                     break;
                 }
@@ -359,10 +360,10 @@ unsafe fn internal_format(
             // Offset between cursor position and line break is used by replace
             // stack functions.  MODE_VREPLACE does not use this, and backspaces
             // over the text instead.
-            if retired::State & VREPLACE_FLAG != 0 {
+            if (*retired::State()) & VREPLACE_FLAG != 0 {
                 orig_col = startcol; // Will start backspacing from here
             } else {
-                retired::replace_offset = startcol - end_foundcol;
+                (*retired::replace_offset()) = startcol - end_foundcol;
             }
 
             // adjust startcol for spaces that will be deleted and
@@ -378,7 +379,7 @@ unsafe fn internal_format(
             startcol -= (*cursor()).col;
             startcol = startcol.max(0);
 
-            if retired::State & VREPLACE_FLAG != 0 {
+            if (*retired::State()) & VREPLACE_FLAG != 0 {
                 // In MODE_VREPLACE state, we will backspace over the text to be
                 // wrapped, so save a copy now to put on the next line.
                 saved_text = retired::xstrnsave(
@@ -415,12 +416,12 @@ unsafe fn internal_format(
                 if flags & INSCHAR_COM_LIST != 0 {
                     second_indent
                 } else {
-                    retired::old_indent
+                    *retired::old_indent()
                 },
                 &raw mut did_do_comment,
             );
             if flags & INSCHAR_COM_LIST == 0 {
-                retired::old_indent = 0;
+                (*retired::old_indent()) = 0;
             }
 
             // If a comment leader was inserted, may also do this on a following
@@ -429,7 +430,7 @@ unsafe fn internal_format(
                 no_leader = false;
             }
 
-            retired::replace_offset = 0;
+            (*retired::replace_offset()) = 0;
             if first_line {
                 if flags & INSCHAR_COM_LIST == 0 {
                     // This section is for auto-wrap of numeric lists.  When not
@@ -441,7 +442,7 @@ unsafe fn internal_format(
                         second_indent = retired::get_number_indent((*cursor()).line - 1);
                     }
                     if second_indent >= 0 {
-                        if retired::State & VREPLACE_FLAG != 0 {
+                        if (*retired::State()) & VREPLACE_FLAG != 0 {
                             retired::reovim_textformat_change_indent(second_indent);
                         } else if leader_len > 0 && second_indent - leader_len > 0 {
                             let padding = second_indent - leader_len;
@@ -463,7 +464,7 @@ unsafe fn internal_format(
                 first_line = false;
             }
 
-            if retired::State & VREPLACE_FLAG != 0 {
+            if (*retired::State()) & VREPLACE_FLAG != 0 {
                 // In MODE_VREPLACE state we have backspaced over the text to be
                 // moved, now we re-insert it into the new line.
                 retired::ins_bytes(saved_text);
@@ -479,10 +480,10 @@ unsafe fn internal_format(
             haveto_redraw = true;
             retired::set_can_cindent(true);
             // moved the cursor, don't autoindent or cindent now
-            retired::did_ai = false;
-            retired::did_si = false;
-            retired::can_si = false;
-            retired::can_si_back = false;
+            (*retired::did_ai()) = false;
+            (*retired::did_si()) = false;
+            (*retired::can_si()) = false;
+            (*retired::can_si_back()) = false;
             retired::line_breakcheck();
         }
 
@@ -491,7 +492,7 @@ unsafe fn internal_format(
             retired::pchar_cursor(save_char as i8);
         }
 
-        *field::<i32>(retired::curwin, retired::W_P_LBR) = has_lbr;
+        *field::<i32>(*retired::curwin(), retired::W_P_LBR) = has_lbr;
 
         if !format_only && haveto_redraw {
             retired::reovim_textformat_redraw_valid();
@@ -735,7 +736,11 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
         // will be inserted adjacent to the space, keeping it protected from
         // being consumed at a line break.  auto_format() will then reformat
         // properly on the next keystroke.
-        if *old != 0 && !trailblank && !wasatend && pos.col > 0 && retired::State & MODE_INSERT != 0
+        if *old != 0
+            && !trailblank
+            && !wasatend
+            && pos.col > 0
+            && (*retired::State()) & MODE_INSERT != 0
         {
             let line = retired::get_cursor_line_ptr();
             if whitechar(i32::from(*line.add(pos.col as usize - 1) as i8)) {
@@ -765,12 +770,12 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
 
         // Do the formatting and restore the cursor position.  "saved_cursor" will
         // be adjusted for the text formatting.
-        retired::saved_cursor = pos;
+        (*retired::saved_cursor()) = pos;
         format_lines(-1, false);
-        *cursor() = retired::saved_cursor;
-        retired::saved_cursor.line = 0;
+        *cursor() = *retired::saved_cursor();
+        (*retired::saved_cursor()).line = 0;
 
-        let lines = load::<i32>(retired::curbuf, retired::B_ML_LINE_COUNT);
+        let lines = load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT);
         if (*cursor()).line > lines {
             // "cannot happen"
             (*cursor()).line = lines;
@@ -841,29 +846,29 @@ export!(reovim_check_auto_format,check_auto_format,(end_insert:bool) -> ());
 ///      Set default to window width (maximum 79) for "gq" operator.
 unsafe fn comp_textwidth(ff: bool) -> i32 {
     unsafe {
-        let b = retired::curbuf;
-        let w = retired::curwin;
+        let b = *retired::curbuf();
+        let w = *retired::curwin();
         let mut textwidth = load::<i64>(b, retired::B_P_TW) as i32;
         let wm = load::<i64>(b, retired::B_P_WM);
         if textwidth == 0 && wm != 0 {
             // The width is the window width minus 'wrapmargin' minus all the
             // things that add to the margin.
             textwidth = load::<i32>(w, retired::W_VIEW_WIDTH).wrapping_sub(wm as i32);
-            if b == retired::cmdwin_buf {
+            if b == (*retired::cmdwin_buf()) {
                 textwidth -= 1;
             }
             textwidth -= retired::reovim_textformat_fdccol();
-            textwidth -= load::<i32>(retired::curwin, retired::W_SCWIDTH);
+            textwidth -= load::<i32>(*retired::curwin(), retired::W_SCWIDTH);
 
-            if load::<i32>(retired::curwin, retired::W_P_NU) != 0
-                || load::<i32>(retired::curwin, retired::W_P_RNU) != 0
+            if load::<i32>(*retired::curwin(), retired::W_P_NU) != 0
+                || load::<i32>(*retired::curwin(), retired::W_P_RNU) != 0
             {
                 textwidth -= 8;
             }
         }
         textwidth = textwidth.max(0);
         if ff && textwidth == 0 {
-            textwidth = (load::<i32>(retired::curwin, retired::W_VIEW_WIDTH) - 1).min(79);
+            textwidth = (load::<i32>(*retired::curwin(), retired::W_VIEW_WIDTH) - 1).min(79);
         }
         textwidth
     }
@@ -873,7 +878,7 @@ export!(reovim_comp_textwidth,comp_textwidth,(ff:bool) -> i32);
 /// Implementation of the format operator 'gq'.
 unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
     unsafe {
-        let mut old_line_count = load::<i32>(retired::curbuf, retired::B_ML_LINE_COUNT);
+        let mut old_line_count = load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT);
 
         // Place the cursor where the "gq" or "gw" command was given, so that "u"
         // can put it back there.
@@ -893,15 +898,16 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
             retired::reovim_textformat_redraw_inverted();
         }
 
-        if retired::cmdmod & CMOD_LOCKMARKS == 0 {
+        if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
             // Set '[ mark at the start of the formatted area
-            *field::<Position>(retired::curbuf, retired::B_OP_START) = load(oap, retired::OA_START);
+            *field::<Position>(*retired::curbuf(), retired::B_OP_START) =
+                load(oap, retired::OA_START);
         }
 
         // For "gw" remember the cursor position and put it back below (adjusted
         // for joined and split lines).
         if keep_cursor {
-            retired::saved_cursor = load(oap, retired::OA_CURSOR_START);
+            (*retired::saved_cursor()) = load(oap, retired::OA_CURSOR_START);
         }
 
         format_lines(load(oap, retired::OA_LINE_COUNT), keep_cursor);
@@ -910,29 +916,29 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
         // If the cursor was moved one line back (e.g. with "Q}") go to the next
         // line, so "." will do the next lines.
         if load::<bool>(oap, retired::OA_END_ADJUSTED)
-            && (*cursor()).line < load::<i32>(retired::curbuf, retired::B_ML_LINE_COUNT)
+            && (*cursor()).line < load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT)
         {
             (*cursor()).line += 1;
         }
         retired::reovim_textformat_beginline();
-        old_line_count = load::<i32>(retired::curbuf, retired::B_ML_LINE_COUNT) - old_line_count;
+        old_line_count = load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT) - old_line_count;
         retired::msgmore(old_line_count);
 
-        if retired::cmdmod & CMOD_LOCKMARKS == 0 {
+        if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
             // put '] mark on the end of the formatted area
-            *field::<Position>(retired::curbuf, retired::B_OP_END) = *cursor();
+            *field::<Position>(*retired::curbuf(), retired::B_OP_END) = *cursor();
         }
 
         if keep_cursor {
-            *cursor() = retired::saved_cursor;
-            retired::saved_cursor.line = 0;
+            *cursor() = *retired::saved_cursor();
+            (*retired::saved_cursor()).line = 0;
 
             // formatting may have made the cursor position invalid
             retired::reovim_textformat_check_cursor();
         }
 
         if load::<bool>(oap, retired::OA_IS_VISUAL) {
-            let mut wp = retired::firstwin;
+            let mut wp = *retired::firstwin();
             while !wp.is_null() {
                 let old_cursor = field::<i32>(wp, retired::W_OLD_CURSOR_LNUM);
                 let old_visual = field::<i32>(wp, retired::W_OLD_VISUAL_LNUM);
@@ -981,7 +987,7 @@ unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         let use_sandbox = retired::reovim_textformat_insecure();
         let mut save_sctx = [0u8; 64];
         ptr::copy_nonoverlapping(
-            (&raw mut retired::current_sctx),
+            (&raw mut (*retired::current_sctx())),
             save_sctx.as_mut_ptr(),
             retired::SCTX_SIZE,
         );
@@ -991,27 +997,27 @@ unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         retired::reovim_textformat_fex_vars(lnum, count, c);
 
         // Make a copy, the option could be changed while calling it.
-        let fex = retired::xstrdup(load(retired::curbuf, retired::B_P_FEX));
+        let fex = retired::xstrdup(load(*retired::curbuf(), retired::B_P_FEX));
         ptr::copy_nonoverlapping(
-            field::<u8>(retired::curbuf, retired::B_P_SCRIPT_CTX_FORMATEXPR),
-            (&raw mut retired::current_sctx),
+            field::<u8>(*retired::curbuf(), retired::B_P_SCRIPT_CTX_FORMATEXPR),
+            (&raw mut (*retired::current_sctx())),
             retired::SCTX_SIZE,
         );
 
         // Evaluate the function.
         if use_sandbox {
-            retired::sandbox += 1;
+            (*retired::sandbox()) += 1;
         }
         let r = retired::reovim_textformat_eval_number(fex) as i32;
         if use_sandbox {
-            retired::sandbox -= 1;
+            (*retired::sandbox()) -= 1;
         }
 
         retired::reovim_textformat_clear_char();
         retired::xfree(fex.cast());
         ptr::copy_nonoverlapping(
             save_sctx.as_ptr(),
-            (&raw mut retired::current_sctx),
+            (&raw mut (*retired::current_sctx())),
             retired::SCTX_SIZE,
         );
 
@@ -1042,7 +1048,7 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
         let mut need_set_indent = true; // set indent of next paragraph
         let first_line = (*cursor()).line;
         let mut force_format = false;
-        let old_state = retired::State;
+        let old_state = *retired::State();
 
         // length of a line to force formatting: 3 * 'tw'
         let max_len = comp_textwidth(true).wrapping_mul(3);
@@ -1078,8 +1084,8 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
 
         (*cursor()).line -= 1;
         let mut count = i64::from(line_count);
-        while count != 0 && !retired::got_int {
-            let lines = || load::<i32>(retired::curbuf, retired::B_ML_LINE_COUNT);
+        while count != 0 && !(*retired::got_int()) {
+            let lines = || load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT);
             // Advance to next paragraph.
             if advance {
                 (*cursor()).line += 1;
@@ -1177,10 +1183,10 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                         // indent.
                         let indent = if (*cursor()).line == first_line {
                             retired::get_indent()
-                        } else if load::<i32>(retired::curbuf, retired::B_P_LISP) != 0 {
+                        } else if load::<i32>(*retired::curbuf(), retired::B_P_LISP) != 0 {
                             retired::get_lisp_indent()
                         } else if retired::cindent_on() {
-                            if *load::<*const u8>(retired::curbuf, retired::B_P_INDE) != 0 {
+                            if *load::<*const u8>(*retired::curbuf(), retired::B_P_INDE) != 0 {
                                 retired::get_expr_indent()
                             } else {
                                 retired::get_c_indent()
@@ -1192,16 +1198,16 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                     }
 
                     // put cursor on last non-space
-                    retired::State = MODE_NORMAL; // don't go past end-of-line
+                    (*retired::State()) = MODE_NORMAL; // don't go past end-of-line
                     retired::reovim_textformat_coladvance(MAXCOL);
                     while (*cursor()).col != 0 && space(retired::gchar_cursor()) {
                         retired::reovim_textformat_dec();
                     }
 
                     // do the formatting, without 'showmode'
-                    retired::State = MODE_INSERT; // for open_line()
-                    let smd_save = retired::p_smd;
-                    retired::p_smd = 0;
+                    (*retired::State()) = MODE_INSERT; // for open_line()
+                    let smd_save = *retired::p_smd();
+                    (*retired::p_smd()) = 0;
 
                     retired::reovim_textformat_insertchar(
                         INSCHAR_FORMAT
@@ -1215,8 +1221,8 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                         second_indent,
                     );
 
-                    retired::State = old_state;
-                    retired::p_smd = smd_save;
+                    (*retired::State()) = old_state;
+                    (*retired::p_smd()) = smd_save;
                     // Cursor shape may have been updated (e.g. by :normal) in insertchar(),
                     // so it needs to be updated here.
                     retired::ui_cursor_shape();

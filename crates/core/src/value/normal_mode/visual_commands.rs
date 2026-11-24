@@ -61,7 +61,7 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 crate::value::normal_mode::retired::callbacks::check_cursor_cb();
             }
             *h.visual_mode = *ops.resel_visual_mode;
-            let want = field::<i32>(*h.current_win, h.win_curswant);
+            let want = field::<i32>(*h.current_win, 148_usize);
             let col = *ops.resel_visual_vcol;
             if *h.visual_mode == i32::from(b'v') {
                 if lines <= 1 {
@@ -136,8 +136,8 @@ pub(super) unsafe fn get_visual_text(
             return false;
         }
         if *h.visual_mode == i32::from(b'V') {
-            *out = (h.cursor_line_ptr)().cast();
-            *length = (h.cursor_line_len)() as usize;
+            *out = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast();
+            *length = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
         } else {
             let (first, last) = if ((*cur).col, (*cur).extra) < ((*h.visual).col, (*h.visual).extra)
             {
@@ -166,7 +166,7 @@ pub(super) unsafe fn nv_object(h: &NormalHost, cap: *mut Command) {
         let count = (*cap).count_one;
         let include = (*cap).character != i32::from(b'i');
         let op = (*cap).operator.cast();
-        let saved = field::<*const u8>(*h.current_buf, h.buf_matchpairs)
+        let saved = field::<*const u8>(*h.current_buf, 10568_usize)
             .replace(c"(:),{:},[:],<:>".as_ptr().cast());
         let ok = match u8::try_from((*cap).next) {
             Ok(c @ (b'w' | b'W')) => {
@@ -193,7 +193,7 @@ pub(super) unsafe fn nv_object(h: &NormalHost, cap: *mut Command) {
             }
             _ => false,
         };
-        *field::<*const u8>(*h.current_buf, h.buf_matchpairs) = saved;
+        *field::<*const u8>(*h.current_buf, 10568_usize) = saved;
         if !ok {
             clearopbeep(h, op);
         }
@@ -226,7 +226,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
             return;
         }
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            let start = load::<Position>(*h.current_buf, h.buf_prompt_start);
+            let start = load::<Position>(*h.current_buf, 11224_usize);
             if (*cursor(h)).line != start.line {
                 clearopbeep(h, oa.cast());
                 return;
@@ -273,7 +273,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
                 *m.silent += 1;
                 nv_operator(h, cap.cast());
                 crate::value::operators::reovim_do_pending_operator(cap.cast(), 0, false, ops);
-                empty = load::<i32>(*h.current_buf, h.buf_ml_flags) & 1 != 0;
+                empty = load::<i32>(*h.current_buf, 40_usize) & 1 != 0;
                 *m.silent -= 1;
                 (*oa).register = name;
             }
@@ -283,7 +283,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
                 CTRL_V if dir == FORWARD => flags |= PUT_LINE_FORWARD,
                 _ => {}
             }
-            let start = load::<Position>(*h.current_buf, h.buf_op_start);
+            let start = load::<Position>(*h.current_buf, 7704_usize);
             let cursor_before_start = if *h.visual_mode == VISUAL_LINE {
                 (*cursor(h)).line < start.line
             } else {
@@ -306,11 +306,11 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
                 *field::<i32>(*h.current_win, fold_offset) = 1;
             }
             let b = *h.current_buf;
-            *field::<Position>(b, h.buf_visual_start) = load(b, h.buf_op_start);
-            let end = field::<Position>(b, h.buf_visual_end);
-            *end = load(b, h.buf_op_end);
+            *field::<Position>(b, 1424_usize) = load(b, 7704_usize);
+            let end = field::<Position>(b, 1436_usize);
+            *end = load(b, 7728_usize);
             if **h.selection == b'e' {
-                (ops.inc)(end);
+                (crate::storage::memline::native::inc)(end);
             }
         }
         let mem = (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
@@ -328,7 +328,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
                 crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             }
         }
-        (ops.auto_format)();
+        (crate::value::operators::retired::reovim_ops_auto_format)();
     }
 }
 export!(reovim_nv_put_opt,nv_put_opt,(cap:*mut Command,fix_indent:bool)->());

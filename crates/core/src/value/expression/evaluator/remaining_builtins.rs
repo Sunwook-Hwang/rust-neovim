@@ -157,7 +157,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(
             && !error.is_null()
             && *error != 0
         {
-            ((*v).message)(error);
+            (crate::value::typval_retired::reovim_value_message)(error);
         }
         if silent {
             *h.emsg_off = (*h.emsg_off).wrapping_sub(1);
@@ -215,7 +215,7 @@ pub unsafe extern "C" fn reovim_remaining_expand(
             if *h.verbose == 0 {
                 *h.emsg_off = (*h.emsg_off).wrapping_sub(1);
             } else if !message.is_null() {
-                ((*v).message)(message);
+                (crate::value::typval_retired::reovim_value_message)(message);
             }
             if (*result).kind == LIST {
                 crate::value::reovim_tv_list_alloc_ret(v, result, isize::from(!output.is_null()));

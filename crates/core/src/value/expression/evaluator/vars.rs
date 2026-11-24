@@ -43,26 +43,18 @@ pub struct VarRuntimeHost {
     pub(crate) user: *const userfunc::UserFunctionHost,
     pub(crate) hash: *const HashHost,
     pub(super) vimvars: *mut VimVar,
-    count: usize,
-    char_index: i32,
-    pub(super) partial_index: i32,
     reset_indices: *const i32,
-    reset_count: usize,
     locals_used: *mut *mut bool,
     pub(super) global_scope: *mut DictItem,
     pub(super) vim_scope: *mut DictItem,
     msgpack_names: *const *const u8,
     msgpack_lists: *mut *const List,
-    msgpack_count: usize,
     pub(super) init_indices: *const i32,
     seeds: *const InitSeed,
-    seed_count: usize,
     screen_column: *const i32,
-    cmdarg_index: i32,
 
     pub(super) text: *const crate::value::expression::text::TextHost,
     buffer: *const crate::value::buffer::BufferHost,
-    quiet: i32,
     completion: *mut VarCompletion,
 
     prefix_buffer: *mut *mut u8,
@@ -74,7 +66,6 @@ pub struct VarRuntimeHost {
     diff_expr: *mut *mut u8,
     patch_expr: *mut *mut u8,
     verbose: *const i64,
-    const_command: i32,
     invalid_argument: *const u8,
     severe: *mut bool,
     pub(super) lvalue: *const lvalue::LValueHost,
@@ -120,7 +111,7 @@ unsafe fn set_var_const(
         let mut dict = ptr::null_mut();
         let table = find_var_ht_dict(e, name, length, &mut key, &mut dict);
         if table.is_null() || *key == 0 {
-            (v.string_error)(e.illvar, name);
+            (crate::value::typval_retired::reovim_value_string_error)(e.illvar, name);
             return;
         }
         let watched = if dict.is_null() {
@@ -144,11 +135,17 @@ unsafe fn set_var_const(
         };
         if !item.is_null() {
             if is_const {
-                (v.message)(c"E995: Cannot modify existing variable".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E995: Cannot modify existing variable".as_ptr().cast(),
+                );
                 return;
             }
             if var_check_ro(e, i32::from((*item).flags), name, length)
-                || (v.lock)((*item).value.lock, name, length)
+                || (crate::value::typval_retired::reovim_value_lock)(
+                    (*item).value.lock,
+                    name,
+                    length,
+                )
                 || var_check_lock(e, i32::from((*item).flags), name, length)
             {
                 return;
@@ -158,7 +155,7 @@ unsafe fn set_var_const(
                 && !before_set_vvar(e, key, item, input, copy, watched, &mut type_error)
             {
                 if type_error {
-                    (v.string_error)(
+                    (crate::value::typval_retired::reovim_value_string_error)(
                         c"E963: Setting v:%s to value with wrong type"
                             .as_ptr()
                             .cast(),
@@ -175,7 +172,7 @@ unsafe fn set_var_const(
             if table == ptr::addr_of_mut!((*e.vim_dict).table)
                 || table == userfunc::reovim_user_get_funccal_args_ht(h.user)
             {
-                (v.string_error)(e.illvar, name);
+                (crate::value::typval_retired::reovim_value_string_error)(e.illvar, name);
                 return;
             }
             if !valid_varname(e, key) {
@@ -291,10 +288,10 @@ variable!(reovim_vars_set_char,(h,character:i32)->(),{
     let mut buffer = [0u8; 22];
     let length = crate::unicode::reovim_utf_char2bytes(character, buffer.as_mut_ptr());
     buffer[length as usize] = 0;
-    reovim_set_vim_var_string(h.evaluator, h.char_index, buffer.as_ptr(), length as isize);
+    reovim_set_vim_var_string(h.evaluator, 50_i32, buffer.as_ptr(), length as isize);
 });
 variable!(reovim_vars_reset_options,(h)->(),{
-    for index in 0..h.reset_count {
+    for index in 0..6_usize {
         reovim_set_vim_var_string(h.evaluator, *h.reset_indices.add(index), ptr::null(), -1);
     }
 });
@@ -373,7 +370,7 @@ variable!(reovim_vars_check,(h,name:*const u8,length:usize)->(),{
 variable!(reovim_vars_spellword,(h,list:*mut List,word:*mut *const u8)->i32,{
     let v = &*(*(*h.evaluator).expression).value;
     if list.is_null() || (*list).len != 2 {
-        (v.message)(
+        (crate::value::typval_retired::reovim_value_message)(
             c"E5700: Expression from 'spellsuggest' must yield lists with exactly two values"
                 .as_ptr()
                 .cast(),
@@ -402,7 +399,7 @@ variable!(reovim_vars_init,(h)->(),{
     reovim_init_var_dict(h.evaluator, e.vim_dict, h.vim_scope, 1);
     (*e.vim_dict).lock = 2;
     crate::hashtab::reovim_hash_init(e.compat_table);
-    for index in 0..h.count {
+    for index in 0..107_usize {
         let variable = h.vimvars.add(index);
         let key = ptr::addr_of_mut!((*variable).item.key).cast::<u8>();
         let length = garray::string_len((*variable).name);
@@ -436,7 +433,7 @@ variable!(reovim_vars_init,(h)->(),{
         ),
     );
     let types = reovim_tv_dict_alloc(v);
-    for index in 0..h.msgpack_count {
+    for index in 0..8_usize {
         let list = reovim_tv_list_alloc(v, 0);
         (*list).lock = 2;
         (*list).refs += 1;
@@ -463,7 +460,7 @@ variable!(reovim_vars_init,(h)->(),{
     reovim_set_vim_var_list(h.evaluator, *indices.add(5), reovim_tv_list_alloc(v, -1));
     // Data-only seed descriptors retain the original initialization order and tags.
     let mut index = 0;
-    while index < h.seed_count {
+    while index < 16_usize {
         if index == 4 {
             reovim_set_vim_var_string(h.evaluator, *indices.add(6), c"normal".as_ptr().cast(), 6);
         }
@@ -492,7 +489,7 @@ variable!(reovim_vars_init,(h)->(),{
     *name = 0;
     (*partial).name = name;
     (*partial).refs = 1;
-    (*slot(h, h.partial_index)).data.pointer = partial.cast();
+    (*slot(h, 101_i32)).data.pointer = partial.cast();
     parser::reovim_set_reg_var(h.evaluator, 0);
     let env = c"__NVIM_STARTREASON".as_ptr().cast();
     let reason = crate::environment::reovim_os_getenv_noalloc(env).cast_const();
@@ -509,7 +506,7 @@ variable!(reovim_vars_init,(h)->(),{
 variable!(reovim_vars_clear_all,(h)->(),{
     let e = &*h.evaluator;
     let v = &*(*e.expression).value;
-    for index in 0..h.count {
+    for index in 0..107_usize {
         let value = slot(h, index as i32);
         if (*value).kind == STRING {
             (v.free)((*value).data.string.cast());
@@ -519,14 +516,14 @@ variable!(reovim_vars_clear_all,(h)->(),{
             (*value).data.list = ptr::null_mut();
         }
     }
-    (v.partial_unref)((*slot(h, h.partial_index)).data.pointer);
-    (*slot(h, h.partial_index)).data.pointer = ptr::null_mut();
+    (crate::value::typval_retired::reovim_value_partial_unref)((*slot(h, 101_i32)).data.pointer);
+    (*slot(h, 101_i32)).data.pointer = ptr::null_mut();
     crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*e.vim_dict).table), h.hash);
     crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*e.vim_dict).table));
     crate::hashtab::reovim_hash_clear(e.compat_table, h.hash);
     reovim_vars_clear_ext(h.evaluator, ptr::addr_of_mut!((*e.global_dict).table), true);
     for id in 1..=*e.script_count {
-        let dict = (e.script_dict)(id);
+        let dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(id);
         reovim_vars_clear_ext(h.evaluator, ptr::addr_of_mut!((*dict).table), true);
     }
 });
@@ -538,7 +535,7 @@ unsafe fn append_bytes(output: *mut u8, length: &mut usize, bytes: &[u8]) {
     }
 }
 variable!(reovim_vars_cmdarg,(h,command:*mut userfunc::ExCommand,oldarg:*mut u8)->*mut u8,{
-    let value = slot(h, h.cmdarg_index);
+    let value = slot(h, 22_i32);
     let old = (*value).data.string;
     let v = &*(*(*h.evaluator).expression).value;
     if command.is_null() {
@@ -664,14 +661,14 @@ unsafe fn let_one(
             }
             _ => {}
         }
-        let v = &*(*(*h.evaluator).expression).value;
+        let _v = &*(*(*h.evaluator).expression).value;
         if *arg != b'{'
             && !crate::value::expression::reovim_eval_isnamec1(
                 (*h.evaluator).expression,
                 i32::from(*arg as i8),
             )
         {
-            (v.string_error)((*h.evaluator).invarg, arg);
+            (crate::value::typval_retired::reovim_value_string_error)((*h.evaluator).invarg, arg);
             return ptr::null_mut();
         }
         let mut local = core::mem::MaybeUninit::<LValue>::uninit();
@@ -680,7 +677,9 @@ unsafe fn let_one(
         let mut result = ptr::null_mut();
         if !end.is_null() && !(*lp).name.is_null() {
             if !endchars.is_null() && !contains_char(endchars, *whitespace(end)) {
-                (v.message)(c"E18: Unexpected characters in :let".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E18: Unexpected characters in :let".as_ptr().cast(),
+                );
             } else {
                 lvalue::reovim_lvalue_set(h.lvalue, lp, end, input, copy, constant, op);
                 result = end;
@@ -699,17 +698,17 @@ variable!(reovim_vars_let_vars,(h,start:*mut u8,input:*mut Value,copy:i32,semico
     }
     let v = &*(*(*h.evaluator).expression).value;
     if (*input).kind != LIST {
-        (v.message)(c"E714: List required".as_ptr().cast());
+        (crate::value::typval_retired::reovim_value_message)(c"E714: List required".as_ptr().cast());
         return 0;
     }
     let list = (*input).data.list;
     let length = if list.is_null() { 0 } else { (*list).len };
     if semicolon == 0 && count < length {
-        (v.message)(c"E687: Less targets than List items".as_ptr().cast());
+        (crate::value::typval_retired::reovim_value_message)(c"E687: Less targets than List items".as_ptr().cast());
         return 0;
     }
     if count - semicolon > length {
-        (v.message)(c"E688: More targets than List items".as_ptr().cast());
+        (crate::value::typval_retired::reovim_value_message)(c"E688: More targets than List items".as_ptr().cast());
         return 0;
     }
     // The parser rejects an empty target list before this assignment boundary.
@@ -804,7 +803,7 @@ unsafe fn unletlock(
 ) {
     unsafe {
         let e = &*h.evaluator;
-        let v = &*(*e.expression).value;
+        let _v = &*(*e.expression).value;
         let mut arg = start;
         let mut error = false;
         let mut local = core::mem::MaybeUninit::<LValue>::uninit();
@@ -820,7 +819,7 @@ unsafe fn unletlock(
                     (&mut arg as *mut *mut u8).cast(),
                 ) == 0
                 {
-                    (v.string_error)(e.invarg, arg.sub(1));
+                    (crate::value::typval_retired::reovim_value_string_error)(e.invarg, arg.sub(1));
                     return;
                 }
                 if !error
@@ -849,7 +848,10 @@ unsafe fn unletlock(
                 {
                     if !end.is_null() {
                         *h.severe = true;
-                        (v.string_error)(e.trailing_arg, end);
+                        (crate::value::typval_retired::reovim_value_string_error)(
+                            e.trailing_arg,
+                            end,
+                        );
                     }
                     if (*command).skip == 0 && !error {
                         lvalue::reovim_lvalue_clear(h.lvalue, lp);
@@ -881,7 +883,7 @@ variable!(reovim_vars_unletlock,(h,command:*mut userfunc::ExCommand,start:*mut u
 variable!(reovim_vars_ex_let,(h,command:*mut userfunc::ExCommand)->(),{
     let e = &*h.evaluator;
     let v = &*(*e.expression).value;
-    let constant = (*command).index == h.const_command;
+    let constant = (*command).index == crate::value::expression::evaluator::vars::retired::CMD_CONST;
     let mut arg = (*command).arg;
     let mut count = 0;
     let mut semicolon = 0;
@@ -896,7 +898,7 @@ variable!(reovim_vars_ex_let,(h,command:*mut userfunc::ExCommand)->(),{
     if !assignment && !concat {
         let mut first = 1;
         if *arg == b'[' {
-            (v.message)(h.invalid_argument);
+            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument);
         } else if !e.ends_command(i32::from(*arg)) {
             arg = list_arguments(h, command, arg, &mut first).cast_mut();
         } else if (*command).skip == 0 {
@@ -1138,7 +1140,9 @@ unsafe fn heredoc(
             line_arg = newline.add(1);
             *newline = 0;
         } else if (*command).getline.is_none() {
-            (v.message)(c"E991: Cannot use =<< here".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E991: Cannot use =<< here".as_ptr().cast(),
+            );
             return ptr::null_mut();
         }
         cmd = whitespace(cmd);
@@ -1170,12 +1174,12 @@ unsafe fn heredoc(
                 end = end.add(1);
             }
             if !matches!(*whitespace(end), 0 | b'"') {
-                (v.string_error)(e.trailing_arg, end);
+                (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg, end);
                 return ptr::null_mut();
             }
             *end = 0;
             if !script && (*marker).is_ascii_lowercase() {
-                (v.message)(
+                (crate::value::typval_retired::reovim_value_message)(
                     c"E221: Marker cannot start with lower case letter"
                         .as_ptr()
                         .cast(),
@@ -1185,7 +1189,9 @@ unsafe fn heredoc(
         } else if script {
             marker = c".".as_ptr().cast_mut().cast();
         } else {
-            (v.message)(c"E172: Missing marker".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E172: Missing marker".as_ptr().cast(),
+            );
             return ptr::null_mut();
         }
         let mut line = ptr::null_mut::<u8>();
@@ -1194,7 +1200,10 @@ unsafe fn heredoc(
             if inline {
                 if *line_arg == 0 {
                     if !script {
-                        (v.string_error)(c"E990: Missing end marker '%s'".as_ptr().cast(), marker);
+                        (crate::value::typval_retired::reovim_value_string_error)(
+                            c"E990: Missing end marker '%s'".as_ptr().cast(),
+                            marker,
+                        );
                     }
                     break;
                 }
@@ -1211,7 +1220,10 @@ unsafe fn heredoc(
                 line = ((*command).getline.unwrap())(0, (*command).cookie, 0, false);
                 if line.is_null() {
                     if !script {
-                        (v.string_error)(c"E990: Missing end marker '%s'".as_ptr().cast(), marker);
+                        (crate::value::typval_retired::reovim_value_string_error)(
+                            c"E990: Missing end marker '%s'".as_ptr().cast(),
+                            marker,
+                        );
                     }
                     break;
                 }
@@ -1294,7 +1306,7 @@ unsafe fn list_arguments(
                 arg = reovim_find_name_end(h.evaluator, arg, ptr::null_mut(), ptr::null_mut(), 3);
                 if !matches!(*arg, b' ' | b'\t') && !e.ends_command(i32::from(*arg)) {
                     *h.severe = true;
-                    (v.string_error)(e.trailing_arg, arg);
+                    (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg, arg);
                     break;
                 }
             } else {
@@ -1303,9 +1315,9 @@ unsafe fn list_arguments(
                 let mut owned = ptr::null_mut();
                 let length = reovim_get_name_len(h.evaluator, &mut arg, &mut owned, true, true);
                 if length <= 0 {
-                    if length < 0 && !(e.aborting)() {
+                    if length < 0 && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
                         *h.severe = true;
-                        (v.string_error)(e.invarg, arg);
+                        (crate::value::typval_retired::reovim_value_string_error)(e.invarg, arg);
                         break;
                     }
                     error = true;
@@ -1352,7 +1364,7 @@ unsafe fn list_arguments(
                                 if let Some(scope) = scope {
                                     list_scope_vars(h, scope, first);
                                 } else {
-                                    (v.string_error)(
+                                    (crate::value::typval_retired::reovim_value_string_error)(
                                         c"E738: Can't list variables for %s".as_ptr().cast(),
                                         name,
                                     );
@@ -1408,7 +1420,9 @@ unsafe fn let_option(
         let e = &*h.evaluator;
         let v = &*(*e.expression).value;
         if constant {
-            (v.message)(c"E996: Cannot lock an option".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E996: Cannot lock an option".as_ptr().cast(),
+            );
             return ptr::null_mut();
         }
         let mut index = 0;
@@ -1421,12 +1435,15 @@ unsafe fn let_option(
         )
         .cast_mut();
         if end.is_null() || (!endchars.is_null() && !contains_char(endchars, *whitespace(end))) {
-            (v.message)(c"E18: Unexpected characters in :let".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E18: Unexpected characters in :let".as_ptr().cast(),
+            );
             return ptr::null_mut();
         }
         let saved = *end;
         *end = 0;
-        let tty = (e.option_tty)(arg);
+        let tty =
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(arg);
         let hidden = retired::is_option_hidden(index);
         let current: OptionValue = if tty {
             core::mem::transmute::<crate::options::OptionValue, OptionValue>(
@@ -1449,14 +1466,17 @@ unsafe fn let_option(
         let mut result = ptr::null_mut();
         'assign: {
             if current.kind == -1 {
-                (v.string_error)(e.unknown_option, arg);
+                (crate::value::typval_retired::reovim_value_string_error)(e.unknown_option, arg);
                 break 'assign;
             }
             if !op.is_null()
                 && *op != b'='
                 && ((current.kind != 2 && *op == b'.') || (current.kind == 2 && *op != b'.'))
             {
-                (v.string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op);
+                (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E734: Wrong variable type for %s=".as_ptr().cast(),
+                    op,
+                );
                 break 'assign;
             }
             let mut error = false;
@@ -1527,7 +1547,7 @@ unsafe fn let_option(
             );
             result = end;
             if !error.is_null() {
-                (v.message)(error);
+                (crate::value::typval_retired::reovim_value_message)(error);
             }
         }
         *end = saved;
@@ -1544,7 +1564,7 @@ unsafe fn adopt_option_context(h: &VarRuntimeHost, which: usize) {
     unsafe {
         let context = retired::get_option_sctx(*h.expr_options.add(which));
         if !context.is_null() {
-            ptr::copy_nonoverlapping(context, h.script_context, 1);
+            ptr::copy_nonoverlapping(context.cast(), h.script_context, 1);
         }
     }
 }
@@ -1684,7 +1704,7 @@ variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
             return parser::reovim_cat_prefix_varname(h.evaluator, i32::from(prefix), key);
         }
     }
-    if (*state).done[4] < h.count {
+    if (*state).done[4] < 107_usize {
         let index = (*state).done[4];
         (*state).done[4] = index + 1;
         return parser::reovim_cat_prefix_varname(
@@ -1749,7 +1769,7 @@ variable!(reovim_vars_ex_unlet,(h,command:*mut userfunc::ExCommand)->(),{
         command,
         (*command).arg,
         0,
-        if (*command).force != 0 { h.quiet } else { 0 },
+        if (*command).force != 0 { crate::value::expression::evaluator::vars::retired::GLV_QUIET } else { 0 },
         VarAction::Unlet,
     )
 });
@@ -1790,7 +1810,7 @@ variable!(reovim_vars_list_script,(h,first:*mut i32)->(),{
     let id = (*h.script_context).id;
     if id > 0 && id <= *e.script_count {
         reovim_vars_list_table(
-            ptr::addr_of_mut!((*(e.script_dict)(id)).table),
+            ptr::addr_of_mut!((*crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(id)).table),
             c"s:".as_ptr().cast(),
             0,
             first,

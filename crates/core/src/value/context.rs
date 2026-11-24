@@ -40,16 +40,14 @@ use crate::value::expression::evaluator::userfunc::retired::reovim_user_function
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::typval_retired::reovim_value_host;
 
-unsafe extern "C" {
-    fn shada_encode_regs() -> ApiString;
-    fn shada_encode_jumps() -> ApiString;
-    fn shada_encode_buflist() -> ApiString;
-    fn shada_encode_gvars() -> ApiString;
-    fn shada_read_string(text: ApiString, flags: i32) -> i32;
-    fn get_option_value(opt_idx: i32, opt_flags: i32) -> OptionValue;
-    fn set_option_value(opt_idx: i32, value: OptionValue, opt_flags: i32) -> *const u8;
-    fn optval_free(value: OptionValue);
-}
+use crate::options::option_retired::c_get_option_value as get_option_value;
+use crate::options::option_retired::c_optval_free as optval_free;
+use crate::options::option_retired::c_set_option_value as set_option_value;
+use crate::shada::retired::c_shada_encode_buflist as shada_encode_buflist;
+use crate::shada::retired::c_shada_encode_gvars as shada_encode_gvars;
+use crate::shada::retired::c_shada_encode_jumps as shada_encode_jumps;
+use crate::shada::retired::c_shada_encode_regs as shada_encode_regs;
+use crate::shada::retired::c_shada_read_string as shada_read_string;
 
 unsafe fn ctx_command(cmd: *const u8) -> i32 {
     unsafe { do_cmdline_cmd(cmd.cast()) }

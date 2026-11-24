@@ -417,7 +417,7 @@ pub(crate) mod retired {
         }
         #[inline(always)]
         pub(super) unsafe fn memline_flags(&self) -> usize {
-            unsafe { (*crate::host_tables::normal_mode()).buf_ml_flags }
+            40_usize
         }
         #[inline(always)]
         pub(super) unsafe fn error(&self, kind: i32) {

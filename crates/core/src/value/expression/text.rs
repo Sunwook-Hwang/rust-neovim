@@ -2,15 +2,7 @@
 use super::*;
 #[path = "text_retired.rs"]
 pub(crate) mod retired;
-unsafe extern "C" {
-    fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
-    fn strrchr(source: *const u8, byte: i32) -> *mut u8;
-    fn strtoimax(
-        source: *const core::ffi::c_char,
-        end: *mut *mut core::ffi::c_char,
-        base: core::ffi::c_int,
-    ) -> i64;
-}
+use crate::ffi::libc_ext::{strnlen, strrchr, strtoimax};
 use crate::unicode::reovim_utf_char2bytes as char_bytes;
 use crate::utf8::{reovim_utf_ptr2char as code, reovim_utf_ptr2len as char_len};
 #[repr(C)]
@@ -131,7 +123,7 @@ text!(tv_nr, (e, args: *mut Value, index: *mut i32) -> i64, {
     unsafe {
         let tv = args.offset((*index - 1) as isize);
         if (*tv).kind == UNKNOWN {
-            (e.values().message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
             return 0;
         }
         *index += 1;
@@ -144,7 +136,7 @@ text!(tv_str, (e, args: *mut Value, index: *mut i32, owned: *mut *mut u8) -> *co
     unsafe {
         let tv = args.offset((*index - 1) as isize);
         if (*tv).kind == UNKNOWN {
-            (e.values().message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
             return ptr::null();
         }
         *index += 1;
@@ -161,7 +153,7 @@ text!(tv_ptr, (e, args: *const Value, index: *mut i32) -> *const c_void, {
     unsafe {
         let tv = args.offset((*index - 1) as isize);
         if (*tv).kind == UNKNOWN {
-            (e.values().message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
             return ptr::null();
         }
         *index += 1;
@@ -172,7 +164,7 @@ text!(tv_float, (e, args: *const Value, index: *mut i32) -> f64, {
     unsafe {
         let tv = args.offset((*index - 1) as isize);
         if (*tv).kind == UNKNOWN {
-            (e.values().message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
             return 0.0;
         }
         *index += 1;
@@ -180,7 +172,7 @@ text!(tv_float, (e, args: *const Value, index: *mut i32) -> f64, {
             FLOAT => (*tv).data.float,
             NUMBER => (*tv).data.number as f64,
             _ => {
-                (e.values().message)(
+                (crate::value::typval_retired::reovim_value_message)(
                     c"E807: Expected Float argument for printf()"
                         .as_ptr()
                         .cast(),
@@ -307,7 +299,7 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
                 return;
             }
             if !(0..=1).contains(&utf16) {
-                (e.values().number_error)(
+                (crate::value::typval_retired::reovim_value_number_error)(
                     c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
                     utf16,
                 );
@@ -438,7 +430,7 @@ text!(f_str2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
         if (*args.add(1)).kind != UNKNOWN {
             base = value_number(e.values(), args.add(1), ptr::null_mut()) as i32;
             if !matches!(base, 2 | 8 | 10 | 16) {
-                (e.values().message)(c"E474: Invalid argument".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
                 return;
             }
             if (*args.add(2)).kind != UNKNOWN && retired::tv_get_bool_chk(args.add(2), ptr::null_mut()) != 0 {
@@ -655,7 +647,7 @@ text!(f_strchars, (e, args: *mut Value, ret: *mut Value) -> (), {
                 return;
             }
             if !(0..=1).contains(&skip) {
-                (e.values().number_error)(
+                (crate::value::typval_retired::reovim_value_number_error)(
                     c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
                     skip,
                 );
@@ -783,7 +775,7 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
                     return;
                 }
                 if !(0..=1).contains(&skip) {
-                    (e.values().number_error)(
+                    (crate::value::typval_retired::reovim_value_number_error)(
                         c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
                         skip,
                     );
@@ -1128,7 +1120,7 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
                 }
             }
             if error {
-                (e.values().string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), from);
+                (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), from);
                 garray::clear(e.values().array, &mut array);
                 return;
             }
@@ -1170,7 +1162,7 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
                     return;
                 }
                 if !(0..=2).contains(&dir) {
-                    (e.values().string_error)(
+                    (crate::value::typval_retired::reovim_value_string_error)(
                         c"E475: Invalid argument: %s".as_ptr().cast(),
                         retired::tv_get_string(args.add(2)),
                     );

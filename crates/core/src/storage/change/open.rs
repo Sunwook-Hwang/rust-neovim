@@ -32,13 +32,11 @@ unsafe fn option(offset: usize) -> i32 {
 }
 unsafe fn indentation(text: *mut u8) -> i32 {
     unsafe {
-        let i = &*(&raw const super::retired::reovim_indent_edit_host)
-            .cast::<crate::value::indent::IndentEditHost>();
         let b = current(&super::retired::reovim_storage_change_host);
         indent::reovim_indent_size_ts(
             text,
-            *field::<i64>(b, i.buf_ts),
-            *field::<*mut i32>(b, i.buf_vts),
+            *field::<i64>(b, crate::value::indent::retired::B_P_TS),
+            *field::<*mut i32>(b, crate::value::indent::retired::B_P_VTS_ARRAY),
             (&raw const super::retired::reovim_indent_edit_host)
                 .cast::<crate::value::indent::IndentEditHost>(),
         )
@@ -64,14 +62,12 @@ unsafe fn lead(text: *mut u8, flags: *mut *mut u8, backward: bool) -> i32 {
 unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
     unsafe {
         let c = &super::retired::reovim_storage_change_host;
-        let i = &*(&raw const super::retired::reovim_indent_edit_host)
-            .cast::<crate::value::indent::IndentEditHost>();
         let forward = dir == super::retired::FORWARD;
         if flags & 0x40 != 0 {
             w.new_indent = second;
             return;
         }
-        if option(i.buf_ai) == 0 && !do_si {
+        if option(crate::value::indent::retired::B_P_AI) == 0 && !do_si {
             return;
         }
         w.new_indent = indentation(w.saved);
@@ -109,7 +105,8 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                         while *p != 0 {
                             if *p == b'/' && *p.sub(1) == b'*' {
                                 (*cursor(c)).col = p.offset_from(text) as i32;
-                                let matched = (i.findmatch)(0);
+                                let matched =
+                                    (crate::value::indent::retired::native_edit_findmatch)(0);
                                 if !matched.is_null() {
                                     (*cursor(c)).line = (*matched).line;
                                     w.new_indent = current_indent();
@@ -137,7 +134,8 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                     }
                     if *p == b')' {
                         (*cursor(c)).col = p.offset_from(text) as i32;
-                        let matched = (i.findmatch)(i32::from(b'('));
+                        let matched =
+                            (crate::value::indent::retired::native_edit_findmatch)(i32::from(b'('));
                         if !matched.is_null() {
                             (*cursor(c)).line = (*matched).line;
                             w.new_indent = current_indent();
@@ -200,8 +198,6 @@ unsafe fn comment(
 ) {
     unsafe {
         let c = &super::retired::reovim_storage_change_host;
-        let i = &*(&raw const super::retired::reovim_indent_edit_host)
-            .cast::<crate::value::indent::IndentEditHost>();
         let forward = dir == super::retired::FORWARD;
         *(&raw mut super::retired::end_comment_pending).cast::<i32>() = 0;
         let mut lead_flags = ptr::null_mut();
@@ -491,7 +487,7 @@ unsafe fn comment(
                     }
                     *p = 0;
                 }
-                if option(i.buf_ai) != 0 || do_si {
+                if option(crate::value::indent::retired::B_P_AI) != 0 || do_si {
                     w.new_indent = indentation(w.leader);
                 }
                 if w.new_indent + offset < 0 {
@@ -534,11 +530,11 @@ unsafe fn comment(
         } else if !comment_end.is_null()
             && *comment_end == b'*'
             && *comment_end.add(1) == b'/'
-            && (option(i.buf_ai) != 0 || do_si)
+            && (option(crate::value::indent::retired::B_P_AI) != 0 || do_si)
         {
             let old = *cursor(c);
             (*cursor(c)).col = comment_end.offset_from(w.saved) as i32;
-            let matched = (i.findmatch)(0);
+            let matched = (crate::value::indent::retired::native_edit_findmatch)(0);
             if !matched.is_null() {
                 (*cursor(c)).line = (*matched).line;
                 w.new_indent = current_indent();
@@ -575,10 +571,8 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
 ) -> bool {
     unsafe {
         let c = &super::retired::reovim_storage_change_host;
-        let i = &*(&raw const super::retired::reovim_indent_edit_host)
-            .cast::<crate::value::indent::IndentEditHost>();
         let do_si = super::retired::may_do_si();
-        let saved_pi = option(i.buf_preserveindent);
+        let saved_pi = option(crate::value::indent::retired::B_P_PI);
         let lnum = (*cursor(c)).line;
         let mincol = (*cursor(c)).col + 1;
         let mut w = Work {
@@ -641,7 +635,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if normal_replace() {
                 super::retired::replace_push_nul();
             }
-            if option(i.buf_ai) != 0 || flags & 1 != 0 {
+            if option(crate::value::indent::retired::B_P_AI) != 0 || flags & 1 != 0 {
                 while white(*w.extra)
                     && !super::retired::utf_iscomposing_first(crate::utf8::reovim_utf_ptr2char(
                         w.extra.add(1),
@@ -755,7 +749,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                         (&raw const super::retired::reovim_indent_edit_host)
                             .cast::<crate::value::indent::IndentEditHost>(),
                     );
-                    *field::<i32>(current(c), i.buf_preserveindent) = 1;
+                    *field::<i32>(current(c), crate::value::indent::retired::B_P_PI) = 1;
                 } else {
                     indent::reovim_set_indent(
                         w.new_indent,
@@ -893,13 +887,14 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if *(&raw const super::retired::p_paste).cast::<i32>() == 0 {
                 if w.leader.is_null()
                     && !super::retired::use_indentexpr_for_lisp()
-                    && option(i.buf_lisp) != 0
-                    && option(i.buf_ai) != 0
+                    && option(crate::value::indent::retired::B_P_LISP) != 0
+                    && option(crate::value::indent::retired::B_P_AI) != 0
                 {
                     super::retired::open_lisp_indent();
                     *(&raw mut super::retired::ai_col).cast::<i32>() = super::retired::open_white();
                 } else if do_cindent
-                    || (option(i.buf_ai) != 0 && super::retired::use_indentexpr_for_lisp())
+                    || (option(crate::value::indent::retired::B_P_AI) != 0
+                        && super::retired::use_indentexpr_for_lisp())
                 {
                     super::retired::do_c_expr_indent();
                     *(&raw mut super::retired::ai_col).cast::<i32>() = super::retired::open_white();
@@ -919,7 +914,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             true
         };
-        *field::<i32>(current(c), i.buf_preserveindent) = saved_pi;
+        *field::<i32>(current(c), crate::value::indent::retired::B_P_PI) = saved_pi;
         allocation::reovim_xfree(w.saved.cast(), c.allocation);
         allocation::reovim_xfree(w.next.cast(), c.allocation);
         allocation::reovim_xfree(w.allocated.cast(), c.allocation);

@@ -55,21 +55,10 @@ pub struct Parser {
     tokens: TokenBuffer,
     items: [Node; 33],
 }
-type Walk = unsafe extern "C" fn(*mut Parser, *mut Node);
-unsafe extern "C" {
-    fn mpack_unpack_boolean(token: Token) -> bool;
-    fn mpack_unpack_sint(token: Token) -> i64;
-    fn mpack_unpack_uint(token: Token) -> u64;
-    fn mpack_unpack_float_fast(token: Token) -> f64;
-    fn mpack_parser_init(parser: *mut Parser, capacity: u32);
-    fn mpack_parse(
-        parser: *mut Parser,
-        data: *mut *const u8,
-        size: *mut usize,
-        enter: Walk,
-        exit: Walk,
-    ) -> i32;
-}
+use crate::ffi::mpack::{
+    mpack_parse, mpack_parser_init, mpack_unpack_boolean, mpack_unpack_float_fast,
+    mpack_unpack_sint, mpack_unpack_uint,
+};
 unsafe fn allocate_zero_end(_h: &DecodeHost, size: usize) -> *mut u8 {
     unsafe {
         let bytes = (value_host().malloc)(size + 1).cast::<u8>();

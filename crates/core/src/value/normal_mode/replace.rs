@@ -75,7 +75,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
         }
         if literal == 0
             && c == 9
-            && (load::<i32>(*h.current_buf, h.buf_expandtab) != 0 || *h.smarttab != 0)
+            && (load::<i32>(*h.current_buf, 10388_usize) != 0 || *h.smarttab != 0)
         {
             crate::value::normal_mode::retired::stuffnumReadbuff(count);
             for key in [i32::from(b'R'), 9, 27] {
@@ -97,7 +97,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             invoke_edit(h, cap.cast(), 1, i32::from(b'r'), 0);
         } else {
             prep_redo(h, (*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
-            *field::<Position>(*h.current_buf, h.buf_op_start) = *cursor(h);
+            *field::<Position>(*h.current_buf, 7704_usize) = *cursor(h);
             let state = *h.state;
             if (*cap).composing_length > 0 {
                 crate::value::normal_mode::retired::AppendToRedobuff(
@@ -132,7 +132,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             }
             (*cursor(h)).col -= 1;
             crate::value::normal_mode::retired::mb_adjust_cursor();
-            *field::<Position>(*h.current_buf, h.buf_op_end) = *cursor(h);
+            *field::<Position>(*h.current_buf, 7728_usize) = *cursor(h);
             set_curswant_later(h, true);
             edit::reovim_set_last_insert(c, edit);
         }

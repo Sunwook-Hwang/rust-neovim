@@ -4,8 +4,8 @@ use crate::{cursor::mouse::control::Command, input::buffer};
 
 pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
     unsafe {
-        let key = (*cap).character == h.command_key as i32;
-        let lua = (*cap).character == h.lua_key as i32;
+        let key = (*cap).character == 4294940419_usize as i32;
+        let lua = (*cap).character == 4294940675_usize as i32;
         if *h.visual_active && !key && !lua {
             nv_operator(h, cap.cast());
             return;
@@ -138,7 +138,7 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             return;
         }
         if (*m.options).buffer_is_changed()
-            && load::<i32>(*h.current_buf, h.buf_nwindows) <= 1
+            && load::<i32>(*h.current_buf, 136_usize) <= 1
             && !crate::value::normal_mode::retired::buf_hide(*h.current_buf)
         {
             crate::value::window::eval_retired::reovim_buffer_autowrite(*h.current_buf);

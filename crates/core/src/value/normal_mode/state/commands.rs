@@ -86,7 +86,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                 *h.state = 0x110;
                 crate::ui::reovim_ui_cursor_shape_no_check_conceal(m.ui);
             }
-            let mapped = lang && load::<i64>(*h.current_buf, h.buf_iminsert) == 1;
+            let mapped = lang && load::<i64>(*h.current_buf, 7840_usize) == 1;
             if mapped {
                 *b.no_mapping -= 1;
                 *b.allow_keys -= 1;
@@ -329,7 +329,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
         let m = &*h.messages;
         (*s).command_finished = false;
         (*s).ctrl_w = false;
-        (*s).old_col = load(*h.current_win, h.win_curswant);
+        (*s).old_col = load(*h.current_win, 148_usize);
         (*s).c = crate::input::reader::language(
             key,
             crate::input::state::reovim_get_real_state(h.input_state) != 0x40,

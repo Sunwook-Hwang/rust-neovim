@@ -71,15 +71,14 @@ pub(super) unsafe fn expand_env_save(src: *mut u8) -> *mut u8 {
     unsafe { crate::environment::expand::expand_env_save(src.cast_const()) }
 }
 
-#[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
-    pub(super) fn fileno(stream: *mut c_void) -> i32;
-    #[cfg(unix)]
-    pub(super) fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
-    #[cfg(windows)]
-    pub(super) fn _fseeki64(stream: *mut c_void, offset: i64, whence: i32) -> i32;
 }
+#[cfg(windows)]
+pub(super) use crate::ffi::libc_ext::_fseeki64;
+pub(super) use crate::ffi::libc_ext::fileno;
+#[cfg(unix)]
+pub(super) use crate::ffi::libc_ext::fseeko;
 
 const BUF_B_P_PATH: usize = 10840;
 const BUF_B_FFNAME: usize = 160;

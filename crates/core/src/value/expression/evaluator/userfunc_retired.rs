@@ -9,39 +9,53 @@ use crate::value::expression::evaluator::EvalArg;
 use crate::value::expression::evaluator::FuncExec;
 use crate::value::expression::evaluator::parser::ScriptContext;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_hash_host: HashHost;
-    static reovim_gc_host: gc::GcHost;
-    static reovim_lvalue_host: lvalue::LValueHost;
-    static script_items: GArray;
-    static exestack: GArray;
-
-    fn internal_error(where_str: *const u8);
-    fn dbg_find_breakpoint(file: bool, fname: *mut u8, after: i32) -> i32;
-    fn has_profiling(file: bool, fname: *mut u8, fp: *mut bool) -> bool;
-    pub(super) fn get_sourced_lnum(
-        fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-        cookie: *mut c_void,
-    ) -> i32;
-    pub(super) fn last_set_msg(script_ctx: ScriptContext);
-    pub(super) fn estack_push_ufunc(ufunc: *mut Function, lnum: i32);
-    pub(super) fn verbose_enter_scroll();
-    pub(super) fn verbose_leave_scroll();
-    pub(super) fn trunc_string(s: *const u8, buf: *mut u8, room_in: i32, buflen: i32);
+#[inline]
+const fn reovim_hash_host() -> *const HashHost {
+    (&raw const crate::foundations::hashtab_retired::REOVIM_HASH_HOST).cast()
 }
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn dbg_breakpoint(name: *mut u8, lnum: i32);
+#[inline]
+const fn reovim_gc_host() -> *const gc::GcHost {
+    (&raw const crate::value::expression::evaluator::retired::hosts::reovim_gc_host).cast()
 }
+#[inline]
+const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
+    (&raw const crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host).cast()
+}
+use crate::runtime::retired::exestack;
+use crate::runtime::retired::script_items;
+use crate::ui::retired::msg::internal_error;
+use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
+use crate::value::expression::evaluator::debugger::retired::entry_has_profiling as has_profiling;
+/// `get_sourced_lnum()`: the getter keeps the C ABI of the command line reader.
+pub(super) unsafe fn get_sourced_lnum(
+    fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
+    cookie: *mut c_void,
+) -> i32 {
+    // SAFETY: "C" and "C-unwind" function pointers share one call ABI.
+    unsafe {
+        crate::runtime::retired::c_get_sourced_lnum(
+            core::mem::transmute::<
+                Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
+                Option<crate::command::lines::Getter>,
+            >(fgetline),
+            cookie,
+        )
+    }
+}
+pub(super) use crate::runtime::retired::c_estack_push_ufunc as estack_push_ufunc;
+pub(super) use crate::ui::retired::msg::trunc_string;
+pub(super) use crate::ui::retired::msg::verbose_enter_scroll;
+pub(super) use crate::ui::retired::msg::verbose_leave_scroll;
+pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
 
-const IOSIZE: usize = 1025;
-const DO_NOT_FREE_CNT: i32 = 1073741823;
-const LUA_NOREF: i32 = -2;
+use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
+
+pub(crate) const IOSIZE: usize = 1025;
+pub(crate) const DO_NOT_FREE_CNT: i32 = 1073741823;
+pub(crate) const LUA_NOREF: i32 = -2;
 const EVENT_FUNCUNDEFINED: i32 = 68;
-const CMD_DEFER: i32 = 113;
-const EXPAND_USER_FUNC: i32 = 19;
+pub(crate) const CMD_DEFER: i32 = 113;
+pub(crate) const EXPAND_USER_FUNC: i32 = 19;
 const DOCMD_FUNC_FLAGS: i32 = 7;
 const UI_CMDLINE: i32 = 0;
 const VV_TESTING: i32 = 76;
@@ -348,7 +362,7 @@ static reovim_user_definition_host: DefinitionHost = DefinitionHost {
 #[unsafe(no_mangle)]
 pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
     values: &raw const crate::value::typval_retired::reovim_value_host,
-    hash: &raw const reovim_hash_host,
+    hash: reovim_hash_host(),
     table: &raw mut func_hashtab,
     current: &raw mut current_funccal,
     previous: &raw mut previous_funccal,
@@ -358,10 +372,8 @@ pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
     backtrace: (&raw mut globals_retired::debug_backtrace_level).cast(),
     did_emsg: (&raw const globals_retired::did_emsg).cast(),
     evaluator: &raw const super::super::vars::retired::reovim_evaluator_host,
-    no_free_count: DO_NOT_FREE_CNT,
-    lua_noref: LUA_NOREF,
     funcargs: &raw mut funcargs,
-    gc: &raw const reovim_gc_host,
+    gc: reovim_gc_host(),
     lambda_counter: &raw mut reovim_lambda_counter,
     lambda_buffer: (&raw mut lambda_name).cast(),
     script_context: (&raw const globals_retired::current_sctx).cast(),
@@ -370,8 +382,6 @@ pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
     profiling: (&raw const globals_retired::do_profiling).cast(),
     script_id: (&raw const globals_retired::current_sctx).cast(),
     io_buffer: (&raw mut globals_retired::IObuff).cast(),
-    io_capacity: IOSIZE,
-    defer_command: CMD_DEFER,
     thrown: (&raw const globals_retired::did_throw).cast(),
     severe: (&raw mut globals_retired::emsg_severe).cast(),
     key_typed: (&raw const globals_retired::KeyTyped).cast(),
@@ -386,8 +396,7 @@ pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
     runtime: &raw const reovim_user_runtime,
     definition: &raw const reovim_user_definition_host,
     completion: &raw mut reovim_user_completion,
-    user_completion: EXPAND_USER_FUNC,
-    lvalue: &raw const reovim_lvalue_host,
+    lvalue: reovim_lvalue_host(),
 };
 
 macro_rules! uf_entry {

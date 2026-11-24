@@ -338,7 +338,7 @@ text!(reovim_ins_shift,(character:i32,last:i32)->(),_h,{
  if super::arrow::reovim_stop_arrow(a)==0{return;}buffer::reovim_AppendCharToRedobuff(character,b);
  let typ=if character==4&&matches!(last,48|94)&&(*super::cursor(e)).col>0{
   (*super::cursor(e)).col-=1;crate::input::edit::lifecycle::delete_character(false);if *(*b.state).mode&0x100!=0{super::reovim_replace_pop_ins(e);}
-  if last==94{*(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>()=crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(a),*super::buffer(e).add(indent.buf_ts).cast::<i64>(),*super::buffer(e).add(indent.buf_vts).cast::<*mut i32>(),indent);}1
+  if last==94{*(&raw mut crate::startup::globals_retired::old_indent).cast::<i32>()=crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(a),*super::buffer(e).add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer(e).add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>(),indent);}1
  }else if character==4{3}else{2};
  let mut context:CharacterSizeContext=core::mem::zeroed();crate::value::indent::reovim_change_indent(typ,0,1,true,core::ptr::addr_of_mut!(context).cast(),indent);
  if *(&raw mut crate::startup::globals_retired::did_ai).cast::<bool>(){let mut p=super::arrow::current_line(a);while matches!(*p,b' '|b'\t'){p=p.add(1);}

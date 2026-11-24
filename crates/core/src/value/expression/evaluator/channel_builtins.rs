@@ -50,19 +50,21 @@ unsafe fn initialize(h: &ChannelBuiltinHost, ret: *mut Value) -> bool {
         !(*h.evaluator).secure()
     }
 }
-unsafe fn invalid(h: &ChannelBuiltinHost) {
+unsafe fn invalid(_h: &ChannelBuiltinHost) {
     unsafe {
-        (values(h).message)(c"E474: Invalid argument".as_ptr().cast());
+        (crate::value::typval_retired::reovim_value_message)(
+            c"E474: Invalid argument".as_ptr().cast(),
+        );
     }
 }
 channel_builtin!(f_chanclose,reovim_f_chanclose,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{if !initialize(h,ret){return;}
-if (*args).kind!=NUMBER || !matches!((*args.add(1)).kind,STRING|UNKNOWN){invalid(h);return;}let mut part=h.parts[0];if (*args.add(1)).kind==STRING{let mut buf=[0u8;65];let stream=string(h,args.add(1),buf.as_mut_ptr());let which=match std::ffi::CStr::from_ptr(stream.cast()).to_bytes(){b"stdin"=>1,b"stdout"=>2,b"stderr"=>3,b"rpc"=>4,_=>{(values(h).string_error)(c"Invalid channel stream \"%s\"".as_ptr().cast(),stream);return;}};part=h.parts[which];}let mut error=ptr::null();(*ret).data.number=i64::from(funcs_retired::native::reovim_channel_close_native((*args).data.number as u64,part,&mut error));if (*ret).data.number==0{(values(h).message)(error);}}
+if (*args).kind!=NUMBER || !matches!((*args.add(1)).kind,STRING|UNKNOWN){invalid(h);return;}let mut part=h.parts[0];if (*args.add(1)).kind==STRING{let mut buf=[0u8;65];let stream=string(h,args.add(1),buf.as_mut_ptr());let which=match std::ffi::CStr::from_ptr(stream.cast()).to_bytes(){b"stdin"=>1,b"stdout"=>2,b"stderr"=>3,b"rpc"=>4,_=>{(crate::value::typval_retired::reovim_value_string_error)(c"Invalid channel stream \"%s\"".as_ptr().cast(),stream);return;}};part=h.parts[which];}let mut error=ptr::null();(*ret).data.number=i64::from(funcs_retired::native::reovim_channel_close_native((*args).data.number as u64,part,&mut error));if (*ret).data.number==0{(crate::value::typval_retired::reovim_value_message)(error);}}
 });
 channel_builtin!(f_chansend,reovim_f_chansend,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values(h);if !initialize(h,ret){return;}
 if (*args).kind!=NUMBER || (*args.add(1)).kind==UNKNOWN{invalid(h);return;}let id=(*args).data.number as u64;let crlf=if h.unix{false}else{let channel=find(h,id);!channel.is_null() && !(*channel.add(h.offsets[0]).cast::<*mut c_void>()).is_null()};let mut len=0isize;
-  let input=if (*args.add(1)).kind==BLOB{let blob=(*args.add(1)).data.blob;len=if blob.is_null(){0}else{(*blob).array.len as isize};if len>0{let p=(v.malloc)(len as usize).cast::<u8>();ptr::copy_nonoverlapping((*blob).array.data,p,len as usize);p}else{ptr::null_mut()}}else{system::reovim_system_save_string(h.system,args.add(1),&mut len,false,crlf)};if input.is_null(){return;}let mut error=ptr::null();(*ret).data.number=funcs_retired::native::reovim_channel_send_native(id,input,len as usize,true,&mut error) as i64;if !error.is_null(){(v.message)(error);}
+  let input=if (*args.add(1)).kind==BLOB{let blob=(*args.add(1)).data.blob;len=if blob.is_null(){0}else{(*blob).array.len as isize};if len>0{let p=(v.malloc)(len as usize).cast::<u8>();ptr::copy_nonoverlapping((*blob).array.data,p,len as usize);p}else{ptr::null_mut()}}else{system::reovim_system_save_string(h.system,args.add(1),&mut len,false,crlf)};if input.is_null(){return;}let mut error=ptr::null();(*ret).data.number=funcs_retired::native::reovim_channel_send_native(id,input,len as usize,true,&mut error) as i64;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}
  }
 });
 channel_builtin!(f_jobpid,reovim_f_jobpid,(h,args:*mut Value,ret:*mut Value)->(),{
@@ -72,24 +74,24 @@ if (*args).kind!=NUMBER{invalid(h);return;}let channel=system::reovim_system_fin
 channel_builtin!(f_jobresize,reovim_f_jobresize,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{if !initialize(h,ret){return;}
 if (*args).kind!=NUMBER || (*args.add(1)).kind!=NUMBER || (*args.add(2)).kind!=NUMBER{invalid(h);return;}let channel=system::reovim_system_find_job(h.system,(*args).data.number as u64,true);if channel.is_null(){return;}
-if *channel.add(h.offsets[3]+h.offsets[5]).cast::<i32>()!=h.pty_type{(values(h).message)(c"E904: channel is not a pty".as_ptr().cast());return;}funcs_retired::native::pty_proc_resize(channel.add(h.offsets[4]).cast(),(*args.add(1)).data.number as u16,(*args.add(2)).data.number as u16);(*ret).data.number=1;}
+if *channel.add(h.offsets[3]+h.offsets[5]).cast::<i32>()!=h.pty_type{(crate::value::typval_retired::reovim_value_message)(c"E904: channel is not a pty".as_ptr().cast());return;}funcs_retired::native::pty_proc_resize(channel.add(h.offsets[4]).cast(),(*args.add(1)).data.number as u16,(*args.add(2)).data.number as u16);(*ret).data.number=1;}
 });
 channel_builtin!(f_jobstop,reovim_f_jobstop,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{if !initialize(h,ret){return;}
-if (*args).kind!=NUMBER{invalid(h);return;}let channel=system::reovim_system_find_job(h.system,(*args).data.number as u64,false);if channel.is_null(){return;}let mut error=ptr::null();if *channel.add(h.offsets[2]).cast::<bool>(){funcs_retired::native::reovim_channel_close_native(*channel.add(h.offsets[1]).cast::<u64>(),h.parts[4],&mut error);}funcs_retired::native::proc_stop(channel.add(h.offsets[3]).cast());(*ret).data.number=1;if !error.is_null(){(values(h).message)(error);}}
+if (*args).kind!=NUMBER{invalid(h);return;}let channel=system::reovim_system_find_job(h.system,(*args).data.number as u64,false);if channel.is_null(){return;}let mut error=ptr::null();if *channel.add(h.offsets[2]).cast::<bool>(){funcs_retired::native::reovim_channel_close_native(*channel.add(h.offsets[1]).cast::<u64>(),h.parts[4],&mut error);}funcs_retired::native::proc_stop(channel.add(h.offsets[3]).cast());(*ret).data.number=1;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}}
 });
 channel_builtin!(f_sockconnect,reovim_f_sockconnect,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values(h);if (*args).kind!=STRING || (*args.add(1)).kind!=STRING{invalid(h);return;}
-if !matches!((*args.add(2)).kind,DICT|UNKNOWN){(v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected dictionary".as_ptr().cast());return;}
-  let mut modebuf=[0u8;65];let mut addressbuf=[0u8;65];let mode=string(h,args,modebuf.as_mut_ptr());let address=string(h,args.add(1),addressbuf.as_mut_ptr());let tcp=match std::ffi::CStr::from_ptr(mode.cast()).to_bytes(){b"tcp"=>true,b"pipe"=>false,_=>{(v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"invalid mode".as_ptr().cast());return;}};
+if !matches!((*args.add(2)).kind,DICT|UNKNOWN){(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected dictionary".as_ptr().cast());return;}
+  let mut modebuf=[0u8;65];let mut addressbuf=[0u8;65];let mode=string(h,args,modebuf.as_mut_ptr());let address=string(h,args.add(1),addressbuf.as_mut_ptr());let tcp=match std::ffi::CStr::from_ptr(mode.cast()).to_bytes(){b"tcp"=>true,b"pipe"=>false,_=>{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"invalid mode".as_ptr().cast());return;}};
   let mut rpc=false;let mut reader=core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();if (*args.add(2)).kind==DICT{let opts=(*args.add(2)).data.dict;rpc=crate::value::reovim_tv_dict_get_number_def(v,opts,c"rpc".as_ptr().cast(),0)!=0;if !crate::value::reovim_tv_dict_get_callback(v,opts,c"on_data".as_ptr().cast(),7,ptr::addr_of_mut!(reader.callback)){return;}reader.buffered=crate::value::reovim_tv_dict_get_number_def(v,opts,c"data_buffered".as_ptr().cast(),0)!=0;if reader.buffered && reader.callback.kind==0{reader.dict=opts;}}
-  let mut error=ptr::null();let id=funcs_retired::native::channel_connect(tcp,address,rpc,reader,50,&mut error);if !error.is_null(){(v.string_error)(c"connection failed: %s".as_ptr().cast(),error);}(*ret).data.number=id as i64;(*ret).kind=NUMBER;
+  let mut error=ptr::null();let id=funcs_retired::native::channel_connect(tcp,address,rpc,reader,50,&mut error);if !error.is_null(){(crate::value::typval_retired::reovim_value_string_error)(c"connection failed: %s".as_ptr().cast(),error);}(*ret).data.number=id as i64;(*ret).kind=NUMBER;
  }
 });
 channel_builtin!(f_stdioopen,reovim_f_stdioopen,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values(h);if (*args).kind!=DICT{invalid(h);return;}let mut reader=core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();let opts=(*args).data.dict;let rpc=crate::value::reovim_tv_dict_get_number_def(v,opts,c"rpc".as_ptr().cast(),0)!=0;
   if !crate::value::reovim_tv_dict_get_callback(v,opts,c"on_stdin".as_ptr().cast(),8,ptr::addr_of_mut!(reader.callback)){return;}
-if !crate::value::reovim_tv_dict_get_callback(v,opts,c"on_print".as_ptr().cast(),8,h.print_callback){return;}reader.buffered=crate::value::reovim_tv_dict_get_number_def(v,opts,c"stdin_buffered".as_ptr().cast(),0)!=0;if reader.buffered && reader.callback.kind==0{reader.dict=opts;}let mut error=ptr::null();let id=funcs_retired::native::reovim_channel_from_stdio_native(rpc,reader,&mut error);if id==0{(v.string_error)(c"E905: Couldn't open stdio channel: %s".as_ptr().cast(),error);}(*ret).data.number=id as i64;(*ret).kind=NUMBER;
+if !crate::value::reovim_tv_dict_get_callback(v,opts,c"on_print".as_ptr().cast(),8,h.print_callback){return;}reader.buffered=crate::value::reovim_tv_dict_get_number_def(v,opts,c"stdin_buffered".as_ptr().cast(),0)!=0;if reader.buffered && reader.callback.kind==0{reader.dict=opts;}let mut error=ptr::null();let id=funcs_retired::native::reovim_channel_from_stdio_native(rpc,reader,&mut error);if id==0{(crate::value::typval_retired::reovim_value_string_error)(c"E905: Couldn't open stdio channel: %s".as_ptr().cast(),error);}(*ret).data.number=id as i64;(*ret).kind=NUMBER;
  }
 });
 

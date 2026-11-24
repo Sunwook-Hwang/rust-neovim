@@ -24,7 +24,7 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
   let mut context=EvalArg::parsing();reovim_fill_evalarg_from_eap(ev,&mut context,command.cast(),(*command).skip!=0);if (*command).skip!=0{*e.emsg_skip+=1;}
   while !matches!(*arg,0|b'|'|b'\n') && !*v.got_int{
    *e.need_clear_eos=true;let previous=arg;let mut ret=core::mem::MaybeUninit::<Value>::uninit();
-   if reovim_eval1(ev,&mut arg,ret.as_mut_ptr(),&mut context)==0{if !(e.aborting)() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(v.string_error)(e.invexpr,previous);}*e.need_clear_eos=false;break;}*e.need_clear_eos=false;
+   if reovim_eval1(ev,&mut arg,ret.as_mut_ptr(),&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(e.invexpr,previous);}*e.need_clear_eos=false;break;}*e.need_clear_eos=false;
    if (*command).skip==0{
     if start{start=false;hosts::msg_ext_set_append((*command).index==COMMANDS[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==COMMANDS[0]{if !hosts::msg_didout(){hosts::msg_sb_eol();}hosts::msg_start();}}
     else if (*command).index==COMMANDS[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),hosts::echo_hl_id,false);}

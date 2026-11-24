@@ -23,7 +23,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             i32::from(b'j')
         } else if key == *h.keys.add(K_HOME) || key == h.keypad_home as i32 {
             i32::from(b'0')
-        } else if key == *h.keys.add(K_END) || key == h.keypad_end as i32 {
+        } else if key == *h.keys.add(K_END) || key == 4294953909_usize as i32 {
             i32::from(b'$')
         } else {
             key
@@ -77,7 +77,11 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                     )
                 } else {
                     (*oa).motion = MT_LINE_WISE;
-                    let step = if down { h.cursor_down } else { h.cursor_up };
+                    let step = if down {
+                        crate::value::normal_mode::retired::callbacks::cursor_down_cb
+                    } else {
+                        crate::value::normal_mode::retired::callbacks::cursor_up_cb
+                    };
                     step((*cap).count_one, (*oa).operation == OP_NOP)
                 };
                 if !moved {

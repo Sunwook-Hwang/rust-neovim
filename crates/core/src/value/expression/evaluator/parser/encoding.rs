@@ -757,7 +757,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn error(&self, message: &'static core::ffi::CStr) -> bool {
         unsafe {
-            (self.values.message)((self.values.translate_text)(message.as_ptr().cast()));
+            (crate::value::typval_retired::reovim_value_message)((self.values.translate_text)(
+                message.as_ptr().cast(),
+            ));
             false
         }
     }
@@ -1005,7 +1007,10 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                         }
                     } else {
                         let mut buf = [0u8; 65];
-                        (self.values.format_float)(buf.as_mut_ptr(), number);
+                        (crate::value::typval_retired::reovim_value_format_float)(
+                            buf.as_mut_ptr(),
+                            number,
+                        );
                         self.span(buf.as_ptr(), garray::string_len(buf.as_ptr()));
                     }
                 }

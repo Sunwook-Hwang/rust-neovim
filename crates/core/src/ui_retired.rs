@@ -77,6 +77,13 @@ pub(crate) mod msg {
         verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ();
         verbose_leave, reovim_verbose_leave, () -> ();
         verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ();
+        emsg, reovim_emsg, (text: *const u8) -> bool;
+        msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool;
+        msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8;
+        msg_reset_scroll, reovim_msg_reset_scroll, () -> ();
+        msg_starthere, reovim_msg_starthere, () -> ();
+        msgmore, reovim_msgmore, (n: i32) -> ();
+        trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ();
     }
 }
 

@@ -60,7 +60,7 @@ provider!(eval_has_provider,reovim_provider_has,(feature:*const u8,throw_fast:bo
   let mut normalized=[0u8;32];name(&mut normalized,b"",feature,b"");if let Some(i)=normalized.iter().position(|b|*b==b'_'){normalized[i]=0;}
   let mut buffer=[0u8;256];let mut tv=core::mem::MaybeUninit::<Value>::uninit();let mut len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
   if reovim_eval_variable(ev,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
-   len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");((*ev).autoload)(buffer.as_ptr(),len as usize,false);
+   len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");crate::runtime::retired::c_script_autoload(buffer.as_ptr(),len as usize,false);
    len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
    if reovim_eval_variable(ev,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
     name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(user_host(),buffer.as_ptr()).is_null() && super::retired::hosts::p_lpl()!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
@@ -93,7 +93,7 @@ provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,ar
 provider!(script_host_eval,reovim_provider_eval,(key:*mut u8,args:*mut Value,ret:*mut Value)->(),{
  unsafe{
   if (*crate::host_tables::evaluator()).secure(){return;}
-if (*args).kind!=STRING{(values().message)((values().translate_text)(c"E474: Invalid argument".as_ptr().cast()));return;}
+if (*args).kind!=STRING{(crate::value::typval_retired::reovim_value_message)((values().translate_text)(c"E474: Invalid argument".as_ptr().cast()));return;}
   let list=crate::value::reovim_tv_list_alloc(values(),1);crate::value::reovim_tv_list_append_string(values(),list,(*args).data.string,-1);
   *ret=eval_call_provider(key,c"eval".as_ptr().cast_mut().cast(),list,false);
  }

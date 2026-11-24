@@ -11,7 +11,7 @@ unsafe fn enabled(h: &NormalHost) -> bool {
 }
 
 unsafe fn external(h: &NormalHost) -> bool {
-    unsafe { crate::ui::reovim_ui_has(h.ui_messages as i32, (*h.messages).ui) }
+    unsafe { crate::ui::reovim_ui_has(4_usize as i32, (*h.messages).ui) }
 }
 
 unsafe fn limit(h: &NormalHost) -> usize {
@@ -27,7 +27,7 @@ unsafe fn display_showcmd(h: &NormalHost) {
         match **screen.showcmd_location {
             b's' => {
                 if clear {
-                    *field::<bool>(*h.current_win, h.win_redraw_status) = true;
+                    *field::<bool>(*h.current_win, 700_usize) = true;
                 } else {
                     crate::statusline::reovim_win_redr_status(*h.current_win, screen.status);
                     crate::screen::reovim_setcursor(screen);
@@ -102,7 +102,7 @@ unsafe fn selection_size(h: &NormalHost) {
         let out = h.showcmd;
         if *h.visual_mode == CTRL_V {
             let saved = h.showbreak.replace(h.empty_option);
-            let local = field::<*mut u8>(*h.current_win, h.win_showbreak).replace(h.empty_option);
+            let local = field::<*mut u8>(*h.current_win, 1064_usize).replace(h.empty_option);
             let (mut left, mut right) = (0, 0);
             crate::value::normal_mode::retired::callbacks::vcols(
                 cursor(h),
@@ -111,7 +111,7 @@ unsafe fn selection_size(h: &NormalHost) {
                 &mut right,
             );
             *h.showbreak = saved;
-            *field::<*mut u8>(*h.current_win, h.win_showbreak) = local;
+            *field::<*mut u8>(*h.current_win, 1064_usize) = local;
             snprintf(
                 out,
                 CAPACITY,

@@ -71,23 +71,13 @@ pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {
     unsafe { crate::value::expression::evaluator::retired::eval_to_number(expr.cast(), simple) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn was_set_insecurely(window: *mut c_void, option: i32, flags: i32) -> i32;
-    fn findmatch(op: *mut c_void, c: i32) -> *mut Position;
-    fn msg_progress(
-        s: *mut u8,
-        id: *const u8,
-        status: *const u8,
-        hl_id: i32,
-        hist: bool,
-        trunc: bool,
-    ) -> *mut u8;
-    fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
-    fn get_flp_value(buf: *mut c_void) -> *mut u8;
-    fn get_showbreak_value(window: *mut c_void) -> *mut u8;
-    pub(super) fn linewhite(line: i32) -> bool;
-}
+use crate::options::option_retired::c_get_flp_value as get_flp_value;
+use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
+use crate::options::option_retired::c_set_option_direct as set_option_direct;
+use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
+use crate::search::patterns::retired::entry_findmatch as findmatch;
+pub(super) use crate::search::patterns::retired::entry_linewhite as linewhite;
+use crate::ui::retired::msg::msg_progress;
 
 /// `kOptIndentexpr` and `kOptVartabstop` (options_enum.generated.h), `OPT_LOCAL`.
 const OPT_INDENTEXPR: i32 = 148;
@@ -121,7 +111,7 @@ pub(super) const W_BRIOPT_SBR: usize = 4108;
 pub(super) const W_BRIOPT_LIST: usize = 4112;
 pub(super) const W_BRIOPT_VCOL: usize = 4116;
 pub(super) const B_FNUM: usize = 0;
-pub(super) const B_ML_LINE_COUNT: usize = 8;
+pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_ML_LINE_PTR: usize = 56;
 /// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
 const B_CHANGEDTICK: usize = 224;
@@ -129,7 +119,7 @@ pub(super) const B_OP_START: usize = 7704;
 pub(super) const B_OP_END: usize = 7728;
 /// `b_p_script_ctx[kBufOptIndentexpr]`.
 pub(super) const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
-pub(super) const B_P_AI: usize = 10108;
+pub(crate) const B_P_AI: usize = 10108;
 pub(crate) const B_P_CIN: usize = 10184;
 pub(super) const B_P_ET: usize = 10388;
 pub(super) const B_P_FLP: usize = 10432;
@@ -137,7 +127,7 @@ pub(crate) const B_P_INDE: usize = 10488;
 pub(crate) const B_P_LISP: usize = 10544;
 pub(crate) const B_P_LOP: usize = 10552;
 const B_P_MA: usize = 10584;
-pub(super) const B_P_PI: usize = 10600;
+pub(crate) const B_P_PI: usize = 10600;
 pub(crate) const B_P_SW: usize = 10624;
 pub(crate) const B_P_SI: usize = 10640;
 pub(crate) const B_P_STS: usize = 10648;
@@ -157,18 +147,6 @@ pub(super) const EX_LINE2: usize = 88;
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
-
-/// API `String` and `OptVal` holding a string (`CSTR_AS_OPTVAL`).
-#[repr(C)]
-struct NvimString {
-    data: *mut u8,
-    size: usize,
-}
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: NvimString,
-}
 
 // File-scope state of the retired C file.
 pub(super) static mut reovim_break_cache: BreakCache = unsafe { core::mem::zeroed() };
@@ -245,7 +223,7 @@ pub(super) unsafe extern "C" fn native_edit_insecure() -> bool {
 pub(super) unsafe extern "C" fn native_edit_set_lnum(n: i64) {
     unsafe { set_vim_var_nr(VV_LNUM, n) }
 }
-pub(super) unsafe extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
+pub(crate) unsafe extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
     unsafe { findmatch(ptr::null_mut(), c) }
 }
 pub(super) unsafe extern "C" fn native_edit_shift(
@@ -316,9 +294,11 @@ pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
         } else {
             CStr::from_ptr(s.cast()).count_bytes()
         };
-        let value = OptVal {
+        let value = crate::options::OptionValue {
             kind: OPT_VAL_STRING,
-            data: NvimString { data: s, size },
+            data: crate::options::OptionData {
+                string: crate::options::OptionString { data: s, size },
+            },
         };
         set_option_direct(OPT_VARTABSTOP, value, OPT_LOCAL, 0);
     }
@@ -463,13 +443,6 @@ pub static reovim_indent_host: IndentHost = IndentHost {
 pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     text: (&raw const reovim_text_host).cast::<TextHost>(),
     cursor: (&raw const reovim_cursor_host).cast(),
-    buf_lines: B_ML_LINE_COUNT,
-    buf_ts: B_P_TS,
-    buf_vts: B_P_VTS_ARRAY,
-    buf_lisp: B_P_LISP,
-    buf_ai: B_P_AI,
-    buf_preserveindent: B_P_PI,
-    findmatch: native_edit_findmatch,
     tabstops: &raw const reovim_indent_host,
 };
 

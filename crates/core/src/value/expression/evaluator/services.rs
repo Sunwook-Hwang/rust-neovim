@@ -26,11 +26,11 @@ if !error{(*ret).data.number=i64::from(services_funcs_retired::reovim_service_di
  }
 });
 service!(libcall_common,reovim_libcall_common,(h,args:*mut Value,ret:*mut Value,output_kind:i32)->(),{
- unsafe{let v=values(h);(*ret).kind=output_kind;if output_kind!=NUMBER{(*ret).data.string=ptr::null_mut();}
+ unsafe{let _v=values(h);(*ret).kind=output_kind;if output_kind!=NUMBER{(*ret).data.string=ptr::null_mut();}
 if (*h.evaluator).secure(){return;}
 if (*args).kind!=STRING || (*args.add(1)).kind!=STRING{return;}
   let library=(*args).data.string;let function=(*args.add(1)).data.string;let string=if (*args.add(2)).kind==STRING{(*args.add(2)).data.string}else{ptr::null_mut()};let input=(*args.add(2)).data.number as i32;let output=if output_kind==STRING{ptr::addr_of_mut!((*ret).data.string)}else{ptr::null_mut()};let mut number=0;
-  if !funcs_retired::native::os_libcall(library,function,string,input,output,&mut number){(v.string_error)(c"E364: Library call failed for \"%s()\"".as_ptr().cast(),function);return;}
+  if !funcs_retired::native::os_libcall(library,function,string,input,output,&mut number){(crate::value::typval_retired::reovim_value_string_error)(c"E364: Library call failed for \"%s()\"".as_ptr().cast(),function);return;}
 if output_kind==NUMBER{(*ret).data.number=i64::from(number);}
  }
 });

@@ -34,23 +34,23 @@ unsafe fn values(h: &ContextBuiltinHost) -> &ValueHost {
     unsafe { &*(*(*h.evaluator).expression).value }
 }
 context_builtin!(f_ctxget,reovim_f_ctxget,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);let index=if (*args).kind==NUMBER{(*args).data.number as usize}else if (*args).kind!=UNKNOWN{(v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a Number as an argument".as_ptr().cast());return;}else{0};let ctx=funcs_retired::native::ctx_get(index);if ctx.is_null(){context_builtins_funcs_retired::reovim_context_invalid_index();return;}
+ unsafe{let v=values(h);let index=if (*args).kind==NUMBER{(*args).data.number as usize}else if (*args).kind!=UNKNOWN{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a Number as an argument".as_ptr().cast());return;}else{0};let ctx=funcs_retired::native::ctx_get(index);if ctx.is_null(){context_builtins_funcs_retired::reovim_context_invalid_index();return;}
   let mut arena=Arena{block:ptr::null_mut(),position:0,size:0};let dict=funcs_retired::native::ctx_to_dict(ctx,&mut arena);let mut error=ApiError{kind:h.no_error,message:ptr::null_mut()};funcs_retired::native::reovim_api_object_to_vim_native(ApiObject{kind:h.dictionary_kind,data:ApiData{dict}},ret,&mut error);let memory=allocation::reovim_arena_finish(&mut arena,h.allocator);allocation::reovim_arena_mem_free(memory,h.allocator);funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
  }
 });
 context_builtin!(f_ctxpop,reovim_f_ctxpop,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=(args,ret);if !funcs_retired::native::ctx_restore(ptr::null_mut(),*h.all){(values(h).message)(c"Context stack is empty".as_ptr().cast());}}
+ unsafe{let _=(args,ret);if !funcs_retired::native::ctx_restore(ptr::null_mut(),*h.all){(crate::value::typval_retired::reovim_value_message)(c"Context stack is empty".as_ptr().cast());}}
 });
 context_builtin!(f_ctxpush,reovim_f_ctxpush,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=ret;let v=values(h);let mut flags=*h.all;if (*args).kind==LIST{flags=0;let list=(*args).data.list;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};while !item.is_null(){let tv=ptr::addr_of!((*item).value);if (*tv).kind==STRING && !(*tv).data.string.is_null(){let name=std::ffi::CStr::from_ptr((*tv).data.string.cast()).to_bytes();let flag=match name{b"regs"=>Some(0),b"jumps"=>Some(1),b"bufs"=>Some(2),b"gvars"=>Some(3),b"sfuncs"=>Some(4),b"funcs"=>Some(5),_=>None};if let Some(flag)=flag{flags|=h.flags[flag];}}item=(*item).next;}}
-  else if (*args).kind!=UNKNOWN{(v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a List as an argument".as_ptr().cast());return;}funcs_retired::native::ctx_save(ptr::null_mut(),flags);
+  else if (*args).kind!=UNKNOWN{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a List as an argument".as_ptr().cast());return;}funcs_retired::native::ctx_save(ptr::null_mut(),flags);
  }
 });
 context_builtin!(f_ctxset,reovim_f_ctxset,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=ret;let v=values(h);if (*args).kind!=DICT{(v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected dictionary as first argument".as_ptr().cast());return;}
-  let index=if (*args.add(1)).kind==NUMBER{(*args.add(1)).data.number as usize}else if (*args.add(1)).kind!=UNKNOWN{(v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a Number as second argument".as_ptr().cast());return;}else{0};let ctx=funcs_retired::native::ctx_get(index);if ctx.is_null(){context_builtins_funcs_retired::reovim_context_invalid_index();return;}
+ unsafe{let _=ret;let v=values(h);if (*args).kind!=DICT{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected dictionary as first argument".as_ptr().cast());return;}
+  let index=if (*args.add(1)).kind==NUMBER{(*args.add(1)).data.number as usize}else if (*args.add(1)).kind!=UNKNOWN{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a Number as second argument".as_ptr().cast());return;}else{0};let ctx=funcs_retired::native::ctx_get(index);if ctx.is_null(){context_builtins_funcs_retired::reovim_context_invalid_index();return;}
   let saved=*h.did_emsg;*h.did_emsg=0;let mut arena=Arena{block:ptr::null_mut(),position:0,size:0};let dict=funcs_retired::native::reovim_api_vim_to_object_native(args,&mut arena,true).data.dict;let mut temporary=core::mem::MaybeUninit::<Context>::zeroed().assume_init();let mut error=ApiError{kind:h.no_error,message:ptr::null_mut()};funcs_retired::native::ctx_from_dict(dict,&mut temporary,&mut error);
-  if error.kind!=h.no_error{(v.string_error)(c"%s".as_ptr().cast(),error.message);funcs_retired::native::ctx_free(&mut temporary);}else{funcs_retired::native::ctx_free(ctx);ptr::copy_nonoverlapping(&temporary,ctx,1);}
+  if error.kind!=h.no_error{(crate::value::typval_retired::reovim_value_string_error)(c"%s".as_ptr().cast(),error.message);funcs_retired::native::ctx_free(&mut temporary);}else{funcs_retired::native::ctx_free(ctx);ptr::copy_nonoverlapping(&temporary,ctx,1);}
   let memory=allocation::reovim_arena_finish(&mut arena,h.allocator);allocation::reovim_arena_mem_free(memory,h.allocator);funcs_retired::native::reovim_api_api_clear_error_native(&mut error);*h.did_emsg=saved;
  }
 });

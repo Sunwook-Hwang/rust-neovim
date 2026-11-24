@@ -10,8 +10,6 @@ pub struct OpsHost {
     pub resel_visual_mode: *mut i32,
     pub resel_visual_vcol: *mut i32,
     pub resel_visual_line_count: *mut i32,
-    pub inc: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub auto_format: unsafe extern "C-unwind" fn(),
 }
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {

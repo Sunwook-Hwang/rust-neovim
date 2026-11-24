@@ -93,10 +93,10 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     if h.secure() {
         return;
     }
-    let v = &retired::reovim_value_host;
+    let _v = &retired::reovim_value_host;
     let name = string(h, args);
     if *name == 0 {
-        (v.message)(INVALID_ARGUMENT);
+        (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
         return;
     }
     let mut buffer = [0u8; 65];
@@ -110,7 +110,7 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
         b"" => (*result).data.number = if h.remove(name) == 0 { 0 } else { -1 },
         b"d" => (*result).data.number = if retired::os_rmdir(name) == 0 { 0 } else { -1 },
         b"rf" => (*result).data.number = i64::from(retired::delete_recursive(name)),
-        _ => (v.string_error)(INVALID_EXPRESSION, flags),
+        _ => (crate::value::typval_retired::reovim_value_string_error)(INVALID_EXPRESSION, flags),
     }
 });
 filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
@@ -247,7 +247,7 @@ filesystem!(reovim_fs_isdirectory,(h,args:*mut Value,result:*mut Value)->(),{
 // Scope parsing retains Native argument narrowing, lookup order and diagnostics.
 unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, *mut c_void)> {
     unsafe {
-        let v = &retired::reovim_value_host;
+        let _v = &retired::reovim_value_host;
         let mut scope = -1;
         let mut numbers = [0i32; 2];
         for (i, number) in numbers.iter_mut().enumerate() {
@@ -256,12 +256,12 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
                 break;
             }
             if (*arg).kind != NUMBER {
-                (v.message)(INVALID_ARGUMENT);
+                (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
                 return None;
             }
             *number = (*arg).data.number as i32;
             if *number < -1 {
-                (v.message)(INVALID_ARGUMENT);
+                (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
                 return None;
             }
             if *number >= 0 && scope == -1 {
@@ -275,13 +275,15 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
         if numbers[1] > 0 {
             tab = h.find_tab(numbers[1]);
             if tab.is_null() {
-                (v.message)(c"E5000: Cannot find tab number.".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E5000: Cannot find tab number.".as_ptr().cast(),
+                );
                 return None;
             }
         }
         if numbers[0] >= 0 {
             if numbers[1] < 0 {
-                (v.message)(
+                (crate::value::typval_retired::reovim_value_message)(
                     c"E5001: Higher scope cannot be -1 if lower scope is >= 0."
                         .as_ptr()
                         .cast(),
@@ -291,7 +293,9 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
             if numbers[0] > 0 {
                 window = h.find_window(args, tab);
                 if window.is_null() {
-                    (v.message)(c"E5002: Cannot find window number.".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(
+                        c"E5002: Cannot find window number.".as_ptr().cast(),
+                    );
                     return None;
                 }
             }
@@ -524,7 +528,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
             item = (*item).next;
         }
     } else if kind != BLOB && !(kind == STRING && retired::fs_lua_script()) {
-        (retired::reovim_value_host.string_error)(
+        (crate::value::typval_retired::reovim_value_string_error)(
             c"E475: Invalid argument: %s".as_ptr().cast(),
             c"writefile() first argument must be a List or a Blob"
                 .as_ptr()
@@ -548,7 +552,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
                 b'S' => sync = false,
                 b'p' => mkdir = true,
                 _ => {
-                    (retired::reovim_value_host.string_error)(c"E5060: Unknown flag: %s".as_ptr().cast(), flags);
+                    (crate::value::typval_retired::reovim_value_string_error)(c"E5060: Unknown flag: %s".as_ptr().cast(), flags);
                     return;
                 }
             }
@@ -564,7 +568,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
         return;
     }
     if *name == 0 {
-        (retired::reovim_value_host.message)(c"E482: Can't open file with an empty name".as_ptr().cast());
+        (crate::value::typval_retired::reovim_value_message)(c"E482: Can't open file with an empty name".as_ptr().cast());
         return;
     }
     let mut storage = FileStorage([core::mem::MaybeUninit::uninit(); 256]);
@@ -794,7 +798,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     }
     let name = string(h, args);
     if h.isdir(name) {
-        (v.string_error)(DIRECTORY_ERROR, name);
+        (crate::value::typval_retired::reovim_value_string_error)(DIRECTORY_ERROR, name);
         return;
     }
     let file = if *name == 0 {
@@ -803,7 +807,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         h.fopen(name, c"rb".as_ptr().cast())
     };
     if file.is_null() {
-        (v.string_error)(
+        (crate::value::typval_retired::reovim_value_string_error)(
             OPEN_ERROR,
             if *name == 0 {
                 (v.translate_text)(c"<empty>".as_ptr().cast())
@@ -815,7 +819,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     }
     if blob {
         if reovim_fs_read_blob(file, result, offset, size) == 0 {
-            (v.string_error)(READ_ERROR, name);
+            (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
         }
         h.fclose(file);
         return;
@@ -1502,7 +1506,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                 if limit == 0 {
                     (v.free)(path.cast());
                     (v.free)(remaining.cast());
-                    (v.message)(c"E655: Too many symbolic links (cycle?)".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(c"E655: Too many symbolic links (cycle?)".as_ptr().cast());
                     (*result).data.string = ptr::null_mut();
                     (v.free)(buffer.cast());
                     return;

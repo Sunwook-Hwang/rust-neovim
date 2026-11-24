@@ -1568,18 +1568,18 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
     crate::garray::reovim_ga_clear(h.arrays,&mut entries);ApiArray{size:count,capacity:count,items}
 });
 export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
-    let options=&*h.options;let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
+    let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
     let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<bool>();let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0),h);
     let map_type=match *text {b'n'=>2,b'u'=>1,_=>0};let mut args:MapArguments=core::mem::zeroed();
     let argument= *command.cast::<u8>().add((*h.input).ex_argument).cast::<*mut u8>();
     let parsed=reovim_str_to_mapargs(argument,map_type==1,&mut args,h);
     if parsed==0 {
         match reovim_buf_do_map(map_type,&mut args,mode,abbreviation!=0,*h.current_buffer,h) {
-            1=>{((*(*options.windows).values).message)(h.invalid_argument);},
-            2=>{((*(*options.windows).values).message)(h.no_mapping[usize::from(abbreviation!=0)]);},
+            1=>{(crate::value::typval_retired::reovim_value_message)(h.invalid_argument);},
+            2=>{(crate::value::typval_retired::reovim_value_message)(h.no_mapping[usize::from(abbreviation!=0)]);},
             code @ (5|6)=>h.exists_error(code,abbreviation!=0,args.lhs.as_ptr()),_=>{},
         }
-    } else if parsed==1 {((*(*options.windows).values).message)(h.invalid_argument);}
+    } else if parsed==1 {(crate::value::typval_retired::reovim_value_message)(h.invalid_argument);}
     else {debug_assert!(false,"Unknown str_to_mapargs return code");}
     (*h.input).free(args.rhs.cast());(*h.input).free(args.original_rhs.cast());
 });
@@ -1592,7 +1592,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
         dictionary=(*arguments).data.dict;
         let mode=h.dictionary_string(dictionary,c"mode".as_ptr().cast(),false);
         abbreviation=crate::value::reovim_tv_dict_get_bool(values,dictionary,c"abbr".as_ptr().cast(),-1) as i32;
-        if mode.is_null() || abbreviation<0 {((*values).message)(h.missing_entries);return;}
+        if mode.is_null() || abbreviation<0 {(crate::value::typval_retired::reovim_value_message)(h.missing_entries);return;}
         mode.cast_const()
     } else {
         let mode=((*values).string)(arguments,number_buffer.as_mut_ptr(),true);if mode.is_null() {return;}
@@ -1613,7 +1613,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
             lua=h.retain_lua(*function.cast::<u8>().add(FUNCTION_LUA).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
         }
     }
-    if lhs.is_null() || raw.is_null() || right.is_null() {((*values).message)(h.missing_entries);h.free_lua(lua);return;}
+    if lhs.is_null() || raw.is_null() || right.is_null() {(crate::value::typval_retired::reovim_value_message)(h.missing_entries);h.free_lua(lua);return;}
     let mut noremap=if crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"noremap".as_ptr().cast(),0)!=0 {-1} else {0};
     if crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"script".as_ptr().cast(),0)!=0 {noremap= -2;}
     let mut args:MapArguments=core::mem::zeroed();

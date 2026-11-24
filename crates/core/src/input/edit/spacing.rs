@@ -39,8 +39,8 @@ pub(super) unsafe fn shift() -> i32 {
         } else {
             crate::regex::reovim_tabstop_at(
                 0,
-                option(i.buf_ts),
-                variable(i.buf_vts),
+                option(crate::value::indent::retired::B_P_TS),
+                variable(crate::value::indent::retired::B_P_VTS_ARRAY),
                 false,
                 i.tabstops,
             )
@@ -95,13 +95,14 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
         if *buffer(e).add(EXPAND).cast::<i32>() == 0
             && !(*super::retired::p_sta() != 0
                 && in_indent
-                && (count(indent.buf_vts) > 1
-                    || (count(indent.buf_vts) == 1
+                && (count(crate::value::indent::retired::B_P_VTS_ARRAY) > 1
+                    || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 1
                         && crate::regex::reovim_tabstop_first(
-                            variable(indent.buf_vts),
+                            variable(crate::value::indent::retired::B_P_VTS_ARRAY),
                             indent.tabstops,
                         ) != shift())
-                    || (count(indent.buf_vts) == 0 && option(indent.buf_ts) != i64::from(shift()))))
+                    || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 0
+                        && option(crate::value::indent::retired::B_P_TS) != i64::from(shift()))))
             && count(VARIABLE_SOFT) == 0
             && soft() == 0
         {
@@ -137,8 +138,8 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     (&raw const crate::input::edit::retired::reovim_insert_ui_host)
                         .cast::<crate::input::edit::ui::InsertUiHost>(),
                 ),
-                option(indent.buf_ts),
-                variable(indent.buf_vts),
+                option(crate::value::indent::retired::B_P_TS),
+                variable(crate::value::indent::retired::B_P_VTS_ARRAY),
             )
         };
         crate::storage::change::reovim_change_insert_character(

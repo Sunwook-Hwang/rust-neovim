@@ -1,6 +1,6 @@
 //! Modified ranges, changelist ownership and window invalidation compose directly in Rust.
 use super::{retired, *};
-use crate::value::marks::{Mark, MarkHost, View};
+use crate::value::marks::{Mark, View};
 
 const KEEP_JUMPS: i32 = 1024;
 const JUMP_CAPACITY: i32 = 100;
@@ -19,7 +19,6 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
         let c = &*(*notify_ptr).change;
         let w = &*c.window;
         let _v = &*c.views;
-        let marks: &MarkHost = &*(&raw const retired::reovim_mark_host).cast();
         let l = &*c.lifecycle;
         notify::reovim_change_modified(buffer, notify_ptr);
         let mut win = *w.first_win;
@@ -49,7 +48,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                     skipcol: *field::<i32>(current, crate::value::window::WIN_SKIPCOL),
                 };
             }
-            let last = field::<Mark>(buffer, marks.buf_last_change);
+            let last = field::<Mark>(buffer, 1544_usize);
             allocation::reovim_xfree((*last).additional, c.allocation);
             ptr::write(
                 last,
@@ -59,14 +58,14 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         col: column,
                         extra: 0,
                     },
-                    number: *field::<i32>(buffer, marks.buf_handle),
-                    timestamp: (marks.time)(),
+                    number: *field::<i32>(buffer, 0_usize),
+                    timestamp: crate::os_time::entry_os_time(),
                     view,
                     additional: ptr::null_mut(),
                 },
             );
-            let length = field::<i32>(buffer, marks.buf_changes_len);
-            let changes = field::<Mark>(buffer, marks.buf_changes);
+            let length = field::<i32>(buffer, 5584_usize);
+            let changes = field::<Mark>(buffer, 1584_usize);
             let new_change = field::<bool>(buffer, super::super::undo::save::B_NEW_CHANGE);
             if *new_change || *length == 0 {
                 let add = if *length == 0 {
@@ -96,7 +95,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                                 *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                             };
                             while !win.is_null() {
-                                let index = field::<i32>(win, marks.win_change_idx);
+                                let index = field::<i32>(win, 8992_usize);
                                 if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
                                     == buffer
                                     && *index > 0
@@ -116,7 +115,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                             *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                         };
                         while !win.is_null() {
-                            let index = field::<i32>(win, marks.win_change_idx);
+                            let index = field::<i32>(win, 8992_usize);
                             if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
                                 == buffer
                                 && *index == *length
@@ -132,7 +131,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
             }
             ptr::write(changes.add(*length as usize - 1), ptr::read(last));
             if *field::<*mut c_void>(*w.current_win, crate::value::window::WIN_BUFFER) == buffer {
-                *field::<i32>(*w.current_win, marks.win_change_idx) = *length;
+                *field::<i32>(*w.current_win, 8992_usize) = *length;
             }
         }
         if *field::<*mut c_void>(*w.current_win, crate::value::window::WIN_BUFFER) == buffer

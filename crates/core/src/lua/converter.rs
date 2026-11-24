@@ -1061,7 +1061,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                     }
                 }
                 TABLE => {
-                    let mut reference = v.lua_noref;
+                    let mut reference = crate::value::typval_retired::LUA_NOREF;
                     if lua_getmetatable(state, -1) != 0 {
                         pop(state, 1);
                         reference = executor::retired::nlua_ref_global(state, -1);
@@ -1143,7 +1143,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                 (*current.value).data.float = props.value;
                             }
                             NIL => {
-                                (v.message)((v.translate_text)(c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys".as_ptr().cast()));
+                                (crate::value::typval_retired::reovim_value_message)((v.translate_text)(c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys".as_ptr().cast()));
                                 success = false;
                             }
                             _ => std::process::abort(),
@@ -1170,14 +1170,14 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                         (*current.value).kind = 8;
                         (*current.value).data.small = SPECIAL_NULL;
                     } else {
-                        (v.message)((v.translate_text)(
+                        (crate::value::typval_retired::reovim_value_message)((v.translate_text)(
                             c"E5101: Cannot convert given Lua type".as_ptr().cast(),
                         ));
                         success = false;
                     }
                 }
                 _ => {
-                    (v.message)((v.translate_text)(
+                    (crate::value::typval_retired::reovim_value_message)((v.translate_text)(
                         c"E5101: Cannot convert given Lua type".as_ptr().cast(),
                     ));
                     success = false;

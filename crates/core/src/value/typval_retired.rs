@@ -7,26 +7,20 @@ use super::*;
 
 use crate::ffi::libc_ext::qsort;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-    static reovim_expression_host: expression::ExpressionHost;
-    static encode_bool_var_names: [*const u8; 2];
-    static encode_special_var_names: [*const u8; 1];
-    static hash_removed: u8;
-    fn api_free_luaref(ref_id: i32);
-    fn eexe_mod_op(tv1: *mut Value, tv2: *const Value, op: *const u8) -> i32;
-    fn hash_add(ht: *mut HashTable, key: *mut u8) -> i32;
-    fn hash_remove(ht: *mut HashTable, hi: *mut HashItem);
-    fn hash_unlock(ht: *mut HashTable);
-    fn hash_clear(ht: *mut HashTable);
-}
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
+use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
+use crate::foundations::hashtab_retired::entry_hash_remove as hash_remove;
+use crate::lua::converter::executor::retired::api_free_luaref;
+use crate::value::expression::evaluator::parser::encoding::retired::encode_bool_var_names;
+use crate::value::expression::evaluator::parser::encoding::retired::encode_special_var_names;
+use crate::value::expression::reovim_expression_host;
 
 #[repr(transparent)]
 pub struct SyncPtr(*const u8);
 unsafe impl Sync for SyncPtr {}
 
-const LUA_NOREF: i32 = -2;
+pub(crate) const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
 pub static mut tv_in_free_unref_items: bool = false;
@@ -100,11 +94,11 @@ unsafe extern "C" fn reovim_sort_array(
     }
 }
 
-unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
     unsafe { expression::evaluator::userfunc::retired::entry_func_ref(s.cast_mut()) }
 }
 
-unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
     unsafe { expression::evaluator::userfunc::retired::entry_func_unref(s.cast_mut()) }
 }
 
@@ -120,7 +114,7 @@ unsafe extern "C" fn reovim_value_xfree(ptr: *mut c_void) {
     unsafe { crate::allocation::xfree(ptr) }
 }
 
-unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
     unsafe {
         expression::evaluator::reovim_partial_unref(
             &raw const expression::evaluator::vars::retired::reovim_evaluator_host,
@@ -129,7 +123,7 @@ unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
+pub(crate) unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     unsafe {
         if *ref_ptr != LUA_NOREF {
             api_free_luaref(*ref_ptr);
@@ -138,19 +132,19 @@ unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     }
 }
 
-unsafe extern "C" fn reovim_value_message(s: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_value_message(s: *const u8) {
     unsafe {
         crate::message::emsg(s);
     }
 }
 
-unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
+pub(crate) unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(n)]);
     }
 }
 
-unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(s)]);
     }
@@ -172,7 +166,7 @@ unsafe extern "C" fn reovim_value_string(tv: *const Value, buf: *mut u8, check: 
     }
 }
 
-unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
+pub(crate) unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
     unsafe {
         crate::message::format_to_buf(
             buf,
@@ -187,11 +181,15 @@ unsafe extern "C" fn reovim_value_compare_string(ic: bool, a: *const u8, b: *con
     unsafe { crate::value::mbyte::retired::mb_strcmp_ic(ic, a, b) }
 }
 
-unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
+pub(crate) unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
     unsafe { entry_value_check_lock(lock, name, len) }
 }
 
-unsafe extern "C" fn reovim_value_readonly(flags: u8, name: *const u8, len: usize) -> bool {
+pub(crate) unsafe extern "C" fn reovim_value_readonly(
+    flags: u8,
+    name: *const u8,
+    len: usize,
+) -> bool {
     unsafe { expression::evaluator::vars::retired::entry_var_check_ro(i32::from(flags), name, len) }
 }
 
@@ -207,7 +205,11 @@ unsafe extern "C" fn reovim_value_convert(
     unsafe { crate::value::mbyte::retired::string_convert(conv.cast(), s.cast_mut(), len) }
 }
 
-unsafe extern "C" fn reovim_value_check_arg(args: *mut Value, idx: i32, kind: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_value_check_arg(
+    args: *mut Value,
+    idx: i32,
+    kind: i32,
+) -> i32 {
     unsafe {
         if kind == DICT {
             entry_tv_check_for_dict_arg(args, idx)
@@ -228,7 +230,10 @@ unsafe extern "C" fn reovim_value_invalid_blob(n: i32) {
     }
 }
 
-unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_value_hash_add(
+    table: *mut HashTable,
+    key: *const u8,
+) -> i32 {
     unsafe { hash_add(table, key.cast_mut()) }
 }
 
@@ -242,37 +247,20 @@ pub static reovim_value_host: ValueHost = ValueHost {
     calloc: reovim_value_xcalloc,
     free: reovim_value_xfree,
     clear: entry_tv_clear,
-    func_ref: reovim_value_func_ref,
-    func_unref: reovim_value_func_unref,
-    partial_unref: reovim_value_partial_unref,
-    clear_lua: reovim_value_clear_lua,
-    message: reovim_value_message,
-    number_error: reovim_value_number_error,
-    string_error: reovim_value_string_error,
     string: reovim_value_string,
-    format_float: reovim_value_format_float,
     num_errors: (&raw const NUM_ERRORS).cast(),
     str_errors: (&raw const STR_ERRORS).cast(),
     intern_error: c"E685: Internal error: %s".as_ptr().cast(),
     list_index_error: c"E684: List index out of range: %lld".as_ptr().cast(),
-    lock: reovim_value_lock,
-    mod_op: eexe_mod_op,
-    breakcheck: crate::input::os::retired::fast_breakcheck,
-    hash_add: reovim_value_hash_add,
     hash_remove,
-    hash_unlock,
-    hash_clear,
     notify: entry_tv_dict_watcher_notify,
-    readonly: reovim_value_readonly,
     translate_text: reovim_value_translate,
-    check_arg: reovim_value_check_arg,
     empty: c"".as_ptr().cast(),
     gc_list: &raw mut GC_FIRST_LIST,
     gc_dict: &raw mut GC_FIRST_DICT,
     in_free: &raw const tv_in_free_unref_items,
     got_int: (&raw const crate::startup::globals_retired::got_int).cast(),
     removed: &raw const hash_removed,
-    lua_noref: LUA_NOREF,
     cstring: (-2isize) as usize,
     translate: (-1isize) as usize,
 };

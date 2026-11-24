@@ -166,7 +166,7 @@ unsafe fn refresh_index(h: &NormalHost, s: *mut NormalState) {
             (*s).ca.character,
             h.commands,
             h.command_index,
-            h.command_count,
+            188_usize,
             *h.max_linear,
         );
     }
@@ -280,7 +280,7 @@ unsafe fn normal_check_folds(h: &NormalHost, _s: *mut NormalState) {
             && !buffer::reovim_char_avail((*h.input_state).buffers)
         {
             crate::fold::reovim_fold_check_close(control);
-            if *h.foldopen_flags & h.foldopen_all as u32 != 0 {
+            if *h.foldopen_flags & 1_usize as u32 != 0 {
                 crate::fold::reovim_fold_open_cursor(query);
             }
         }
@@ -484,11 +484,11 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             update_normal_cursor(h);
             crate::value::normal_events::reovim_normal_check_change_events(h.change_events);
             normal_check_safe_state(h, s);
-            if load::<i32>(*w.current_tab, h.tab_diff_update) != 0
+            if load::<i32>(*w.current_tab, 164_usize) != 0
                 || load::<i32>(*w.current_tab, crate::value::window::TAB_DIFF_INVALID) != 0
             {
                 crate::value::normal_mode::retired::callbacks::update_diffs();
-                *field::<i32>(*w.current_tab, h.tab_diff_update) = 0;
+                *field::<i32>(*w.current_tab, 164_usize) = 0;
             }
             if *w.diff_scrollbind {
                 scrollbind::check_scrollbind(h, 0, 0);

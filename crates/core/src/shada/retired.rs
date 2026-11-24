@@ -364,8 +364,8 @@ pub(super) fn parser_hash(kind: usize) -> crate::event::unpacker::Hash {
 pub(super) fn io() -> &'static Host {
     IO.get_or_init(|| Host {
         maxpath: MAXPATHL,
-        marks_read: reovim_mark_host.buf_op_end + size_of::<Position>(),
-        fullname: reovim_mark_host.buf_fullname,
+        marks_read: 7728_usize + size_of::<Position>(),
+        fullname: 160_usize,
         missing: UV_ENOENT,
         message: io_message,
     })
@@ -410,7 +410,7 @@ pub(super) fn restore() -> &'static RestoreLayout {
         jump_count: reovim_mark_host.win_jump_len,
         jump_index: reovim_mark_host.win_jump_idx,
         win_buf: crate::value::window::WIN_BUFFER,
-        change_index: reovim_mark_host.win_change_idx,
+        change_index: 8992_usize,
         oldfiles: VV_OLDFILES,
     })
 }

@@ -61,7 +61,7 @@ unsafe fn find_ident_at_pos(
             (*(*screen.status).storage_buffer).memline,
         );
         // 'iskeyword' always comes from the current buffer, even for another window.
-        let chartab = field::<u64>(*h.current_buf, h.buf_keyword_table);
+        let chartab = field::<u64>(*h.current_buf, 5592_usize);
         let class = |p| {
             crate::unicode::reovim_mb_class(
                 p,
@@ -258,7 +258,7 @@ unsafe fn find_decl(
         }
         pattern.push(0);
         let origin = *cursor(h);
-        let wrap = (&raw mut crate::value::textobject_retired::p_ws).replace(0);
+        let wrap = (&raw mut (*crate::value::textobject_retired::p_ws())).replace(0);
         let smart = search.smartcase.cast_mut().replace(0);
         let mut inclusive = false;
         let paragraph_line;
@@ -271,7 +271,8 @@ unsafe fn find_decl(
         } else {
             paragraph_line = (*cursor(h)).line;
             while (*cursor(h)).line > 1 {
-                let mut p = (h.cursor_line_ptr)().cast::<u8>();
+                let mut p =
+                    (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
                 while matches!(*p, b' ' | b'\t') {
                     p = p.add(1);
                 }
@@ -321,13 +322,17 @@ unsafe fn find_decl(
                 }
             }
             if crate::value::normal_mode::retired::callbacks::comment_leader(
-                (h.cursor_line_ptr)().cast(),
+                (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast(),
             ) {
                 (*cursor(h)).line += 1;
                 (*cursor(h)).col = 0;
                 continue;
             }
-            let valid = is_ident(h, (h.cursor_line_ptr)().cast(), (*cursor(h)).col);
+            let valid = is_ident(
+                h,
+                (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast(),
+                (*cursor(h)).col,
+            );
             if !valid && let Some(pos) = candidate {
                 *cursor(h) = pos;
                 break true;
@@ -350,7 +355,7 @@ unsafe fn find_decl(
         } else {
             *cursor(h) = origin;
         }
-        crate::value::textobject_retired::p_ws = wrap;
+        (*crate::value::textobject_retired::p_ws()) = wrap;
         *search.smartcase.cast_mut() = smart;
         found
     }
@@ -506,7 +511,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         }
         let m = &*h.messages;
         let search = &*(*m.options).completion_search;
-        let local: *const u8 = load(*h.current_buf, h.buf_keywordprg);
+        let local: *const u8 = load(*h.current_buf, 10536_usize);
         let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg } else { local }.cast())
             .to_bytes()
             .to_vec();
@@ -528,7 +533,9 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         let mut skip = 0;
         if searching {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor(h)).col = p.offset_from((h.cursor_line_ptr)().cast()) as i32;
+            (*cursor(h)).col = p
+                .offset_from((crate::value::normal_mode::retired::get_cursor_line_ptr)().cast())
+                as i32;
             if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
                 command.extend_from_slice(br"\<");
             }
@@ -608,7 +615,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         }
         if searching {
             if !g {
-                let base = (h.cursor_line_ptr)().cast::<u8>();
+                let base = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
                 let end = p.add(len);
                 let last = if end > base {
                     let prev = end.sub(1);

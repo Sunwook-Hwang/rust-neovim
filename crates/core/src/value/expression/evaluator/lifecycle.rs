@@ -18,13 +18,11 @@ use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_control_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 
-unsafe extern "C" {
-    static reovim_message_core_host: crate::message::Host;
-    static reovim_regex_host: crate::regex::RegexHost;
-    static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-    static reovim_packer_host: crate::event::packer::Host;
-    static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-}
+use crate::decoration_provider::reovim_message_core_host;
+use crate::event::packer_retired::reovim_packer_host;
+use crate::regex::reovim_regex_boundary_host;
+use crate::regex::reovim_regex_host;
+use crate::value::normal_mode::retired::reovim_normal_mode_host;
 #[inline]
 pub(crate) fn var_runtime_host() -> *const vars::VarRuntimeHost {
     &raw const reovim_var_runtime_host

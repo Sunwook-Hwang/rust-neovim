@@ -507,8 +507,8 @@ impl CompleteHost {
             let b = (*self.current_buffer).cast::<u8>();
             crate::value::indent::reovim_indent_size_ts(
                 self.current_line(),
-                ptr::read_unaligned(b.add((*owner).buf_ts).cast()),
-                ptr::read_unaligned(b.add((*owner).buf_vts).cast()),
+                ptr::read_unaligned(b.add(crate::value::indent::retired::B_P_TS).cast()),
+                ptr::read_unaligned(b.add(crate::value::indent::retired::B_P_VTS_ARRAY).cast()),
                 owner,
             )
         }

@@ -123,7 +123,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
                 message::reovim_msg_advance(30, normal.messages);
                 put(&mut text, rl.then_some(1));
             }
-            if !ui::reovim_ui_has(normal.ui_messages as i32, msg.ui) || i < count - 1 {
+            if !ui::reovim_ui_has(4_usize as i32, msg.ui) || i < count - 1 {
                 message::reovim_msg_putchar(i32::from(b'\n'), normal.messages);
             }
         }
@@ -193,9 +193,11 @@ unsafe fn suggest(count: i32) {
                     (*cursor()).col = visual.col;
                 }
                 badlen += 1;
-                (normal.end_visual_mode)();
+                (crate::value::normal_mode::retired::entry_end_visual_mode)();
                 // make sure we don't include the NUL at the end of the line
-                badlen = badlen.min((normal.cursor_line_len)() - (*cursor()).col);
+                badlen = badlen.min(
+                    (crate::value::normal_mode::retired::get_cursor_line_len)() - (*cursor()).col,
+                );
             } else if navigation::reovim_spell_navigation_move(
                 *curwin_ptr(),
                 FORWARD,
@@ -209,7 +211,8 @@ unsafe fn suggest(count: i32) {
                 // Find the start of the badly spelled word. No bad word or it starts after
                 // the cursor: use the word under the cursor.
                 *cursor() = prev_cursor;
-                let curline = (normal.cursor_line_ptr)().cast::<u8>();
+                let curline =
+                    (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
                 let mut p = curline.add((*cursor()).col as usize);
                 // Backup to before start of word.
                 while p > curline && characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
@@ -225,7 +228,7 @@ unsafe fn suggest(count: i32) {
                 }
                 if !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
                     // No word found.
-                    (normal.beep_flush)();
+                    (crate::value::normal_mode::retired::beep_flush)();
                     break 'skip;
                 }
                 (*cursor()).col = p.offset_from(curline) as i32;
@@ -240,9 +243,13 @@ unsafe fn suggest(count: i32) {
             );
 
             // Make a copy of current line since autocommands may free the line.
-            let len = (normal.cursor_line_len)() as usize;
+            let len = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
             let line = allocation::xmalloc(len + 1).cast::<u8>();
-            ptr::copy_nonoverlapping((normal.cursor_line_ptr)().cast::<u8>(), line, len);
+            ptr::copy_nonoverlapping(
+                (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>(),
+                line,
+                len,
+            );
             *line.add(len) = 0;
             spell_suggest_timeout = 5000;
 

@@ -17,7 +17,7 @@ use crate::{
     cursor::viewport,
     options::{OptionHost, field, option_variable},
     storage::memfile,
-    value::{Value, normal_mode::NormalHost, window::WindowHost},
+    value::{Value, window::WindowHost},
 };
 use core::{ffi::c_void, mem::size_of};
 use std::sync::OnceLock;
@@ -193,7 +193,7 @@ static COMMANDS: Commands = Commands {
 
 pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
     TABS.get_or_init(|| {
-        let update = reovim_normal_mode_host.tab_diff_update;
+        let update = 164_usize;
         let invalid = update - size_of::<i32>();
         let buffers = invalid - SLOTS * size_of::<*mut c_void>();
         let first = buffers - size_of::<*mut c_void>();
@@ -218,7 +218,7 @@ unsafe fn diff_files() -> &'static Files {
         Files {
             tabs: diff_tabs(),
             format: crate::options::BUFFER_FORMAT,
-            mem_flags: reovim_normal_mode_host.buf_ml_flags,
+            mem_flags: 40_usize,
             modifiers: (&raw mut crate::startup::globals_retired::cmdmod).cast(),
             expr,
             redirect,
@@ -512,5 +512,3 @@ pub unsafe extern "C" fn f_diff_hl_id(
         functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, &raw mut SIMPLE_DIFFLINE_CHANGE)
     }
 }
-
-use crate::value::normal_mode::retired::reovim_normal_mode_host;

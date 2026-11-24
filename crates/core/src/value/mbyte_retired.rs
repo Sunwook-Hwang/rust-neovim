@@ -32,7 +32,7 @@ use crate::{
             reovim_f_charclass,
             retired::{reovim_chartab, reovim_text_host},
         },
-        marks::{MarkHost, reovim_mark_mb_adjustpos},
+        marks::reovim_mark_mb_adjustpos,
     },
 };
 use core::{
@@ -58,26 +58,29 @@ use crate::ffi::{
         utf8proc_grapheme_break_stateful, utf8proc_tolower, utf8proc_toupper,
     },
 };
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_value_host: ValueHost;
-    static reovim_mark_host: MarkHost;
-    static cmp_flags: u32;
-    fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
-    fn msg(s: *const u8, attr: i32) -> i32;
-    fn emsg(s: *const u8) -> bool;
-    fn beep_flush();
-    fn redraw_all_later(type_: i32);
-    fn check_chars_options() -> *const u8;
-    fn os_getenv_noalloc(name: *const u8) -> *const u8;
-    fn schar_from_buf(buf: *const u8, len: usize) -> u32;
-    fn ptr2cells(p: *const u8) -> i32;
-    fn vim_isprintc(c: i32) -> bool;
-    fn vim_iswordc_tab(c: i32, chartab: *const u64) -> bool;
-    pub(crate) fn get_ve_flags(window: *mut c_void) -> u32;
-    pub(crate) fn virtual_active(window: *mut c_void) -> bool;
-    pub(crate) fn mark_mb_adjustpos(buffer: *mut c_void, position: *mut Position);
+use crate::input::buffer::retired::beep_flush;
+use crate::screen::retired::redraw_all_later;
+use crate::storage::memline::native::ml_get_buf;
+use crate::ui::retired::msg::emsg;
+use crate::ui::retired::msg::msg;
+use crate::value::marks::retired::reovim_mark_host;
+use crate::value::typval_retired::reovim_value_host;
+/// `check_chars_options()` against the option host.
+unsafe fn check_chars_options() -> *const u8 {
+    unsafe {
+        crate::options::reovim_check_chars_options(
+            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
+        )
+    }
 }
+use crate::environment::access::reovim_os_getenv_noalloc as os_getenv_noalloc;
+pub(crate) use crate::foundations::state_retired::entry_virtual_active as virtual_active;
+use crate::grid::retired::entry_schar_from_buf as schar_from_buf;
+pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
+use crate::value::expression::text::retired::entry_ptr2cells as ptr2cells;
+use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+use crate::value::expression::text::retired::entry_vim_iswordc_tab as vim_iswordc_tab;
+pub(crate) use crate::value::marks::retired::entry_mark_mb_adjustpos as mark_mb_adjustpos;
 
 const WIN_W_BUFFER: usize = 8;
 const WIN_W_CURSOR: usize = 136;
@@ -92,7 +95,7 @@ const KS_SPECIAL: i32 = 254;
 const KE_FILLER: i32 = 88;
 const UTF8PROC_CASEFOLD: i32 = 1024;
 const MAXCOL: i32 = i32::MAX;
-const IOSIZE: usize = 1025;
+pub(crate) const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
 #[cfg(target_os = "macos")]
@@ -543,7 +546,7 @@ unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
 #[unsafe(no_mangle)]
 pub static reovim_mbyte_host: MbyteHost = MbyteHost {
     viewport: &raw const reovim_viewport_host,
-    cmp_flags: &raw const cmp_flags,
+    cmp_flags: (&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>(),
     compose: utf_composinglike,
     boundclass: reovim_mbyte_boundclass,
     arabic: (&raw const crate::startup::globals_retired::p_arshape).cast::<i32>(),

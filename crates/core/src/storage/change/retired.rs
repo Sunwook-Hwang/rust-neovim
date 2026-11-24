@@ -59,7 +59,6 @@ pub(super) use crate::storage::memline::native::{
 pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
 pub(super) use crate::storage::updates::reovim_storage_update_host;
 pub(super) use crate::value::indent::retired::reovim_indent_edit_host;
-pub(super) use crate::value::marks::retired::reovim_mark_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 

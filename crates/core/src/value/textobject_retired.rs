@@ -32,25 +32,59 @@ pub(crate) use crate::value::indent::retired::entry_inindent as inindent;
 pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(crate) use crate::value::mbyte::retired::{utf_class, utf_head_off};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(crate) fn unadjust_for_sel() -> bool;
-}
+pub(crate) use crate::value::normal_mode::retired::entry_unadjust_for_sel as unadjust_for_sel;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(crate) static mut curbuf: *mut c_void;
-    pub(crate) static mut curwin: *mut c_void;
-    pub(crate) static p_cpo: *const u8;
-    pub(crate) static p_sections: *const u8;
-    pub(crate) static p_para: *const u8;
-    pub(crate) static p_sel: *const u8;
-    pub(crate) static VIsual_active: bool;
-    pub(crate) static mut VIsual_mode: i32;
-    pub(crate) static VIsual_select_exclu_adj: bool;
-    pub(crate) static mut VIsual: Position;
-    pub(crate) static mut redraw_cmdline: bool;
-    pub(crate) static mut p_ws: i32;
+#[inline]
+pub(crate) fn curbuf() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curbuf).cast()
+}
+#[inline]
+pub(crate) fn curwin() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curwin).cast()
+}
+#[inline]
+pub(crate) fn p_cpo() -> *mut *const u8 {
+    (&raw mut crate::startup::globals_retired::p_cpo).cast()
+}
+#[inline]
+pub(crate) fn p_sections() -> *mut *const u8 {
+    (&raw mut crate::startup::globals_retired::p_sections).cast()
+}
+#[inline]
+pub(crate) fn p_para() -> *mut *const u8 {
+    (&raw mut crate::startup::globals_retired::p_para).cast()
+}
+#[inline]
+pub(crate) fn p_sel() -> *mut *const u8 {
+    (&raw mut crate::startup::globals_retired::p_sel).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) fn VIsual_active() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::VIsual_active).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) fn VIsual_mode() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::VIsual_mode).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) fn VIsual_select_exclu_adj() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::VIsual_select_exclu_adj).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) fn VIsual() -> *mut Position {
+    (&raw mut crate::startup::globals_retired::VIsual).cast()
+}
+#[inline]
+pub(crate) fn redraw_cmdline() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redraw_cmdline).cast()
+}
+#[inline]
+pub(crate) fn p_ws() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_ws).cast()
 }
 
 /// `static bool cls_bigword;` -- true for "W", "B" or "E".
@@ -79,11 +113,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_has_folding(
     first: *mut i32,
     last: *mut i32,
 ) -> bool {
-    unsafe { hasFolding(curwin, lnum, first, last) }
+    unsafe { hasFolding(*curwin(), lnum, first, last) }
 }
 pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_coladvance_max() {
     unsafe {
-        coladvance(curwin, MAXCOL);
+        coladvance(*curwin(), MAXCOL);
     }
 }
 pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_unadjust_for_sel() {

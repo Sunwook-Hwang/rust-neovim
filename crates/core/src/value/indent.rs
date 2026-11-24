@@ -19,13 +19,6 @@ pub struct BreakCache {
 pub struct IndentEditHost {
     pub text: *const super::expression::text::TextHost,
     pub cursor: *const crate::cursor::CursorHost,
-    pub buf_lines: usize,
-    pub buf_ts: usize,
-    pub buf_vts: usize,
-    pub buf_lisp: usize,
-    pub buf_ai: usize,
-    pub buf_preserveindent: usize,
-    pub findmatch: unsafe extern "C" fn(i32) -> *mut Position,
     pub tabstops: *const crate::regex::IndentHost,
 }
 impl IndentEditHost {

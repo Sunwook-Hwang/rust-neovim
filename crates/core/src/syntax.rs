@@ -6150,7 +6150,9 @@ impl SyntaxHost {
     unsafe fn message(&self, kind: i32) {
         unsafe {
             if kind == 0 {
-                ((*self.values()).message)(c"E848: Too many syntax clusters".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E848: Too many syntax clusters".as_ptr().cast(),
+                );
             } else {
                 let text =
                     self.translate(c"No Syntax items defined for this buffer".as_ptr().cast());
@@ -6206,37 +6208,92 @@ impl SyntaxHost {
     #[inline]
     unsafe fn error(&self, kind: i32, s: *const u8) {
         unsafe {
-            let v = &*self.values();
+            let _v = &*self.values();
             match kind {
-                0 => (v.string_error)(c"E390: Illegal argument: %s".as_ptr().cast(), s),
-                1 => (v.string_error)(c"E391: No such syntax cluster: %s".as_ptr().cast(), s),
-                2 => (v.string_error)(c"E392: No such syntax cluster: %s".as_ptr().cast(), s),
-                3 => (v.string_error)(c"E28: No such highlight group name: %s".as_ptr().cast(), s),
-                4 => (v.string_error)(c"E410: Invalid :syntax subcommand: %s".as_ptr().cast(), s),
-                5 => (v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), s),
-                6 => (v.string_error)(c"E484: Can't open file %s".as_ptr().cast(), s),
-                7 => (v.string_error)(c"E401: Pattern delimiter not found: %s".as_ptr().cast(), s),
-                8 => (v.string_error)(c"E402: Garbage after pattern: %s".as_ptr().cast(), s),
-                9 => (v.message)(c"E395: Contains argument not accepted here".as_ptr().cast()),
-                10 => (v.message)(c"E844: Invalid cchar value".as_ptr().cast()),
-                11 => (v.string_error)(c"E394: Didn't find region item for %s".as_ptr().cast(), s),
-                12 => (v.string_error)(c"E405: Missing equal sign: %s".as_ptr().cast(), s),
-                13 => (v.string_error)(c"E406: Empty argument: %s".as_ptr().cast(), s),
-                14 => (v.string_error)(c"E407: %s not allowed here".as_ptr().cast(), s),
-                15 => (v.string_error)(
+                0 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E390: Illegal argument: %s".as_ptr().cast(),
+                    s,
+                ),
+                1 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E391: No such syntax cluster: %s".as_ptr().cast(),
+                    s,
+                ),
+                2 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E392: No such syntax cluster: %s".as_ptr().cast(),
+                    s,
+                ),
+                3 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E28: No such highlight group name: %s".as_ptr().cast(),
+                    s,
+                ),
+                4 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E410: Invalid :syntax subcommand: %s".as_ptr().cast(),
+                    s,
+                ),
+                5 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    s,
+                ),
+                6 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E484: Can't open file %s".as_ptr().cast(),
+                    s,
+                ),
+                7 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E401: Pattern delimiter not found: %s".as_ptr().cast(),
+                    s,
+                ),
+                8 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E402: Garbage after pattern: %s".as_ptr().cast(),
+                    s,
+                ),
+                9 => (crate::value::typval_retired::reovim_value_message)(
+                    c"E395: Contains argument not accepted here".as_ptr().cast(),
+                ),
+                10 => (crate::value::typval_retired::reovim_value_message)(
+                    c"E844: Invalid cchar value".as_ptr().cast(),
+                ),
+                11 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E394: Didn't find region item for %s".as_ptr().cast(),
+                    s,
+                ),
+                12 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E405: Missing equal sign: %s".as_ptr().cast(),
+                    s,
+                ),
+                13 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E406: Empty argument: %s".as_ptr().cast(),
+                    s,
+                ),
+                14 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E407: %s not allowed here".as_ptr().cast(),
+                    s,
+                ),
+                15 => (crate::value::typval_retired::reovim_value_string_error)(
                     c"E408: %s must be first in contains list".as_ptr().cast(),
                     s,
                 ),
-                16 => (v.string_error)(c"E409: Unknown group name: %s".as_ptr().cast(), s),
-                17 => (v.string_error)(c"E789: Missing ']': %s".as_ptr().cast(), s),
-                18 => (v.string_error)(c"E398: Missing '=': %s".as_ptr().cast(), s),
-                19 => (v.string_error)(
+                16 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E409: Unknown group name: %s".as_ptr().cast(),
+                    s,
+                ),
+                17 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E789: Missing ']': %s".as_ptr().cast(),
+                    s,
+                ),
+                18 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E398: Missing '=': %s".as_ptr().cast(),
+                    s,
+                ),
+                19 => (crate::value::typval_retired::reovim_value_string_error)(
                     c"E399: Not enough arguments: syntax region %s"
                         .as_ptr()
                         .cast(),
                     s,
                 ),
-                20 => (v.string_error)(c"E404: Illegal arguments: %s".as_ptr().cast(), s),
+                20 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E404: Illegal arguments: %s".as_ptr().cast(),
+                    s,
+                ),
                 21 => {
                     crate::message::reovim_msg(s, 0, &raw const reovim_message_core_host);
                 }
@@ -6375,7 +6432,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn plain_error(&self, error: *const u8) {
-        unsafe { ((*self.values()).message)(error) }
+        unsafe { (crate::value::typval_retired::reovim_value_message)(error) }
     }
     #[inline]
     unsafe fn printable(&self, c: i32) -> bool {

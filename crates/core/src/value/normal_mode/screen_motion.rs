@@ -27,7 +27,7 @@ pub(super) unsafe fn nv_screengo(
         let v = viewport(h);
         let w = *h.current_win;
         let pos = cursor(h);
-        let want = field::<i32>(w, h.win_curswant);
+        let want = field::<i32>(w, 148_usize);
         let virt = field::<i32>(w, (*v.cursor).win_virtcol);
         let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w, v);
@@ -207,7 +207,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
         let pos = cursor(h);
         let count = (*cap).count_one;
         if load::<i32>(w, crate::value::window::WIN_WRAP) != 0 && width != 0 {
-            *field::<i32>(w, h.win_curswant) = MAXCOL;
+            *field::<i32>(w, 148_usize) = MAXCOL;
             if count == 1 {
                 let cont = first + vp::reovim_win_col_off2(w, v);
                 vp::reovim_validate_virtcol(w, v);
@@ -226,7 +226,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
             }
         } else {
             if count > 1 {
-                (h.cursor_down)(count - 1, false);
+                (crate::value::normal_mode::retired::callbacks::cursor_down_cb)(count - 1, false);
             }
             let end = load::<i32>(w, crate::value::window::WIN_LEFTCOL) + first;
             crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
@@ -243,7 +243,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
             }
             vp::reovim_update_curswant_force(v);
         }
-        if (*cap).next == h.end_key as i32 || (*cap).next == h.keypad_end as i32 {
+        if (*cap).next == 4294953152_usize as i32 || (*cap).next == 4294953909_usize as i32 {
             while matches!(
                 crate::value::normal_mode::retired::gchar_cursor(),
                 0 | 9 | 32

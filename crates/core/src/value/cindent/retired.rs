@@ -35,14 +35,24 @@ pub(super) use crate::value::mbyte::retired::{mb_prevptr, mb_strnicmp};
 pub(super) use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
 pub(super) use native_get_c_indent as get_c_indent;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static p_paste: i32;
-    pub(super) static State: i32;
-    pub(super) fn skip_to_option_part(p: *const u8) -> *mut u8;
+#[inline]
+pub(super) fn curbuf() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curbuf).cast()
 }
+#[inline]
+pub(super) fn curwin() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curwin).cast()
+}
+#[inline]
+pub(super) fn p_paste() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_paste).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn State() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::State).cast()
+}
+pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
 
 /// `FM_BACKWARD` (search.h).
 pub(super) const FM_BACKWARD: i32 = 0x01;
@@ -130,7 +140,15 @@ pub(super) unsafe fn ptr2len(p: *const u8) -> i32 {
 }
 pub(super) unsafe fn vcol(fp: *mut Position) -> i32 {
     let mut col = 0;
-    unsafe { getvcol(curwin, fp, &raw mut col, ptr::null_mut(), ptr::null_mut()) };
+    unsafe {
+        getvcol(
+            *curwin(),
+            fp,
+            &raw mut col,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    };
     col
 }
 pub(super) unsafe fn sw_value(buf: *mut c_void) -> i32 {
@@ -169,7 +187,7 @@ pub(super) unsafe fn whitecols() -> i32 {
 pub(super) unsafe fn skip_option_part(p: *const u8) -> *mut u8 {
     unsafe { skip_to_option_part(p) }
 }
-unsafe extern "C" fn get_c_indent_c() -> i32 {
+pub(crate) unsafe extern "C" fn get_c_indent_c() -> i32 {
     unsafe { get_c_indent() }
 }
 pub(super) unsafe fn fixthisline_(expr: bool) {

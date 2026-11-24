@@ -4,10 +4,8 @@ pub mod retired;
 
 use super::*;
 use crate::ffi::utf8proc::utf8proc_category;
+use crate::value::expression::text::retired::reovim_text_host;
 use crate::{grapheme, unicode, utf8};
-unsafe extern "C" {
-    static reovim_text_host: crate::value::expression::text::TextHost;
-}
 #[inline]
 pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
     unsafe {
@@ -432,7 +430,7 @@ unsafe fn show_utf8(h: &MbyteHost) {
             *h.io.add(n + 3) = 0;
             n += 3;
             remaining -= 1;
-            if n > h.io_size - 20 {
+            if n > crate::value::mbyte::retired::IOSIZE - 20 {
                 break;
             }
         }
@@ -957,7 +955,7 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
         *h.widths_len() = len;
         let error = h.check_options();
         if !error.is_null() {
-            (v.message)(error);
+            (crate::value::typval_retired::reovim_value_message)(error);
             *h.widths() = old;
             *h.widths_len() = old_len;
             (v.free)(table.cast());

@@ -89,8 +89,9 @@ pub(crate) unsafe fn get_indent() -> i32 {
         let b = buffer().cast::<u8>();
         crate::value::indent::reovim_indent_size_ts(
             current_text(),
-            *b.add(h.buf_ts).cast::<i64>(),
-            *b.add(h.buf_vts).cast::<*mut i32>(),
+            *b.add(crate::value::indent::retired::B_P_TS).cast::<i64>(),
+            *b.add(crate::value::indent::retired::B_P_VTS_ARRAY)
+                .cast::<*mut i32>(),
             h,
         )
     }
@@ -191,11 +192,7 @@ unsafe fn lines() -> i32 {
     unsafe {
         *buffer()
             .cast::<u8>()
-            .add(
-                (*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                    .cast::<crate::value::indent::IndentEditHost>()))
-                .buf_lines,
-            )
+            .add(crate::value::indent::retired::B_ML_LINE_COUNT)
             .cast::<i32>()
     }
 }
@@ -549,11 +546,14 @@ pub unsafe extern "C" fn reovim_do_put(
             if ve == 4 && motion == 0 {
                 if character() == 9 {
                     let virtual_col = crate::cursor::retired::entry_getviscol();
-                    let ind =
-                        &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                            .cast::<crate::value::indent::IndentEditHost>());
-                    let ts = *buffer().cast::<u8>().add(ind.buf_ts).cast::<i64>();
-                    let vts = *buffer().cast::<u8>().add(ind.buf_vts).cast::<*mut i32>();
+                    let ts = *buffer()
+                        .cast::<u8>()
+                        .add(crate::value::indent::retired::B_P_TS)
+                        .cast::<i64>();
+                    let vts = *buffer()
+                        .cast::<u8>()
+                        .add(crate::value::indent::retired::B_P_VTS_ARRAY)
+                        .cast::<*mut i32>();
                     if if direction == 1 {
                         crate::render::reovim_tabstop_padding(virtual_col, ts, vts) != 1
                     } else {

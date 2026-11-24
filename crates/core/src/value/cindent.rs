@@ -22,7 +22,7 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 }
 
 unsafe fn cursor() -> *mut Position {
-    unsafe { field(retired::curwin, retired::W_CURSOR) }
+    unsafe { field(*retired::curwin(), retired::W_CURSOR) }
 }
 const FM_BLOCKSTOP: i32 = 0x04;
 fn lt(a: Position, b: Position) -> bool {
@@ -61,7 +61,7 @@ unsafe fn same_prefix(a: *const u8, b: *const u8, n: usize) -> bool {
 }
 
 unsafe fn ind_find_start_comment() -> *mut Position {
-    unsafe { find_start_comment(load(retired::curbuf, retired::B_IND_MAXCOMMENT)) }
+    unsafe { find_start_comment(load(*retired::curbuf(), retired::B_IND_MAXCOMMENT)) }
 }
 
 /// Find the start of a comment, not knowing if we are in a comment right now.
@@ -102,14 +102,15 @@ export!(reovim_find_start_comment,find_start_comment,(ind_maxcomment:i32) -> *mu
 /// "CORS" -> Comment Or Raw String
 unsafe fn ind_find_start_cors(is_raw: *mut i32) -> *mut Position {
     unsafe {
-        let mut comment_pos = find_start_comment(load(retired::curbuf, retired::B_IND_MAXCOMMENT));
+        let mut comment_pos =
+            find_start_comment(load(*retired::curbuf(), retired::B_IND_MAXCOMMENT));
         if !comment_pos.is_null() {
             // Need to make a copy of the static pos in findmatchlimit(),
             // calling find_start_rawstring() may change it.
             retired::reovim_cindent_comment_pos = *comment_pos;
             comment_pos = (&raw mut retired::reovim_cindent_comment_pos);
         }
-        let rs_pos = find_start_rawstring(load(retired::curbuf, retired::B_IND_MAXCOMMENT));
+        let rs_pos = find_start_rawstring(load(*retired::curbuf(), retired::B_IND_MAXCOMMENT));
 
         // If comment_pos is before rs_pos the raw string is inside the comment.
         // If rs_pos is before comment_pos the comment is inside the raw string.
@@ -257,7 +258,7 @@ pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(line: *const u8, col: i3
 unsafe fn cin_is_cinword(line: *const u8) -> bool {
     unsafe {
         let mut retval = false;
-        let mut cinw = load::<*mut u8>(retired::curbuf, retired::B_P_CINW);
+        let mut cinw = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINW);
         let cinw_len = strlen(cinw) + 1;
         let mut cinw_buf = vec![0u8; cinw_len];
 
@@ -286,8 +287,8 @@ export!(reovim_cin_is_cinword,cin_is_cinword,(line:*const u8) -> bool);
 /// Whether C indenting (or an indent expression) is in effect.
 unsafe fn cindent_on() -> bool {
     unsafe {
-        let b = retired::curbuf;
-        retired::p_paste == 0
+        let b = *retired::curbuf();
+        (*retired::p_paste()) == 0
             && (load::<i32>(b, retired::B_P_CIN) != 0
                 || *load::<*const u8>(b, retired::B_P_INDE) != 0)
     }
@@ -305,7 +306,7 @@ unsafe fn cin_skipcomment(mut s: *const u8) -> *const u8 {
 
             // Perl/shell # comment continues until eol.  Require a space
             // before # to avoid recognizing $#array.
-            if load::<i32>(retired::curbuf, retired::B_IND_HASH_COMMENT) != 0
+            if load::<i32>(*retired::curbuf(), retired::B_IND_HASH_COMMENT) != 0
                 && s != prev_s
                 && *s == b'#'
             {
@@ -666,7 +667,7 @@ unsafe fn cin_isscopedecl(p: *const u8) -> bool {
     unsafe {
         let s = cin_skipcomment(p);
 
-        let mut cinsd = load::<*mut u8>(retired::curbuf, retired::B_P_CINSD);
+        let mut cinsd = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINSD);
         let cinsd_len = strlen(cinsd) + 1;
         let mut cinsd_buf = vec![0u8; cinsd_len];
 
@@ -835,7 +836,7 @@ unsafe fn ends_in_backslash(line: *const u8) -> bool {
     unsafe { *line != 0 && *line.add(strlen(line) - 1) == b'\\' }
 }
 unsafe fn line_count() -> i32 {
-    unsafe { load(retired::curbuf, retired::B_ML_LINE_COUNT) }
+    unsafe { load(*retired::curbuf(), retired::B_ML_LINE_COUNT) }
 }
 
 /// Return the indent of the first variable name after a type in a declaration.
@@ -1052,7 +1053,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
 
         (*cursor()).line = lnum;
         if find_last_paren(s, b'(' as i8, b')' as i8) != 0 {
-            let trypos = find_match_paren(load(retired::curbuf, retired::B_IND_MAXPAREN));
+            let trypos = find_match_paren(load(*retired::curbuf(), retired::B_IND_MAXPAREN));
             if !trypos.is_null() {
                 lnum = (*trypos).line;
                 if lnum < min_lnum {
@@ -1193,7 +1194,7 @@ unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
                 (*cursor()).col += 1;
             }
             let trypos = retired::findmatch_any(i64::from(load::<i32>(
-                retired::curbuf,
+                *retired::curbuf(),
                 retired::B_IND_MAXPAREN,
             )));
             if !trypos.is_null() && *cin_skipcomment(retired::pos_ptr(trypos).add(1)) == b';' {
@@ -1276,7 +1277,8 @@ unsafe fn cin_iswhileofdo_end(terminated: i32) -> i32 {
                     // before the matching '('.  XXX
                     let i = p.offset_from(line) as i32;
                     (*cursor()).col = i;
-                    let trypos = find_match_paren(load(retired::curbuf, retired::B_IND_MAXPAREN));
+                    let trypos =
+                        find_match_paren(load(*retired::curbuf(), retired::B_IND_MAXPAREN));
                     if !trypos.is_null() {
                         s = cin_skipcomment(retired::line((*trypos).line));
                         if *s == b'}' {
@@ -1483,12 +1485,12 @@ unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
 unsafe fn get_baseclass_amount(col: i32) -> i32 {
     unsafe {
         let mut amount;
-        let base: i32 = load(retired::curbuf, retired::B_IND_CPP_BASECLASS);
+        let base: i32 = load(*retired::curbuf(), retired::B_IND_CPP_BASECLASS);
 
         if col == 0 {
             amount = retired::get_indent();
             if find_last_paren(retired::get_cursor_line_ptr(), b'(' as i8, b')' as i8) != 0 {
-                let trypos = find_match_paren(load(retired::curbuf, retired::B_IND_MAXPAREN));
+                let trypos = find_match_paren(load(*retired::curbuf(), retired::B_IND_MAXPAREN));
                 if !trypos.is_null() {
                     amount = retired::get_indent_lnum((*trypos).line); // XXX
                 }
@@ -1701,7 +1703,7 @@ unsafe fn find_match_paren_after_brace(ind_maxparen: i32) -> *mut Position {
 unsafe fn corr_ind_maxparen(startpos: *mut Position) -> i32 {
     unsafe {
         let n = (*startpos).line - (*cursor()).line;
-        let maxparen: i32 = load(retired::curbuf, retired::B_IND_MAXPAREN);
+        let maxparen: i32 = load(*retired::curbuf(), retired::B_IND_MAXPAREN);
         if n > 0 && n < maxparen / 2 {
             return maxparen - n;
         }
@@ -1924,7 +1926,7 @@ const RBRACE: i8 = b'}' as i8;
 )]
 unsafe fn get_c_indent() -> i32 {
     unsafe {
-        let b = retired::curbuf;
+        let b = *retired::curbuf();
         let ind = |offset: usize| -> i32 { load::<i32>(b, offset) };
         let cur = cursor();
         let cl = || -> *const u8 { retired::get_cursor_line_ptr() };
@@ -1984,7 +1986,7 @@ unsafe fn get_c_indent() -> i32 {
         // inserting new stuff.
         // For unknown reasons the cursor might be past the end of the line, thus
         // check for that.
-        if (retired::State & MODE_INSERT) != 0
+        if ((*retired::State()) & MODE_INSERT) != 0
             && (*cur).col >= 0
             && ((*cur).col as usize) < src_len
             && linecopy[(*cur).col as usize] == b')'
@@ -3885,7 +3887,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
             return false;
         }
 
-        let b = retired::curbuf;
+        let b = *retired::curbuf();
         let cur = cursor();
         let mut look: *mut u8 = if *load::<*const u8>(b, retired::B_P_INDE) != 0 {
             load(b, retired::B_P_INDK) // 'indentexpr' set: use 'indentkeys'
@@ -4077,7 +4079,7 @@ export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) 
 
 /// Do C or expression indenting on the current line.
 unsafe fn do_c_expr_indent() {
-    unsafe { retired::fixthisline_(*load::<*const u8>(retired::curbuf, retired::B_P_INDE) != 0) }
+    unsafe { retired::fixthisline_(*load::<*const u8>(*retired::curbuf(), retired::B_P_INDE) != 0) }
 }
 export!(reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 

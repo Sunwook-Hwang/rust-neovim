@@ -201,7 +201,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn edit_alternate(n: 
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tag_pop(count: i32) {
     unsafe { do_tag(c"".as_ptr().cast_mut().cast(), DT_POP, count, 0, true) }
 }
-pub(super) unsafe extern "C-unwind" fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
+pub(crate) unsafe extern "C-unwind" fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
     unsafe { cursor_up(n, upd_topline) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn beginline_white_fix() {
@@ -247,7 +247,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_prompt() -> bo
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn curpos_editable() -> bool {
     unsafe { prompt_curpos_editable() }
 }
-pub(super) unsafe extern "C-unwind" fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
+pub(crate) unsafe extern "C-unwind" fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
     unsafe { cursor_down(n, upd_topline) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_cmdline(
@@ -462,10 +462,9 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn join(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn prompt_before_start() -> bool {
     unsafe {
-        let h = host();
+        let _h = host();
         bt_prompt(curbuf())
-            && (*at::<Pos>(curwin(), h.win_cursor)).line
-                < (*at::<Pos>(curbuf(), h.buf_prompt_start)).line
+            && (*at::<Pos>(curwin(), 136_usize)).line < (*at::<Pos>(curbuf(), 11224_usize)).line
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_register(regname: i32) -> bool {
@@ -493,7 +492,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_changedtick_i
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn move_to_fold_edge(first: bool) {
     unsafe {
-        let lnum = &raw mut (*at::<Pos>(curwin(), host().win_cursor)).line;
+        let lnum = &raw mut (*at::<Pos>(curwin(), 136_usize)).line;
         if first {
             hasFolding(curwin(), *lnum, lnum, ptr::null_mut());
         } else {
@@ -629,7 +628,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redra
         // Only need to redraw this line, unless still need to redraw an old
         // Visual area (when 'lazyredraw' is set).
         if *at::<i32>(curwin(), W_REDR_TYPE) < UPD_INVERTED {
-            let lnum = (*at::<Pos>(curwin(), host().win_cursor)).line;
+            let lnum = (*at::<Pos>(curwin(), 136_usize)).line;
             *at::<i32>(curwin(), W_OLD_CURSOR_LNUM) = lnum;
             *at::<i32>(curwin(), W_OLD_VISUAL_LNUM) = lnum;
         }
@@ -641,17 +640,16 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn topline() {
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() {
     unsafe {
-        let h = host();
+        let _h = host();
         setmouse();
         // Don't leave the cursor past the end of the line
         *(&raw mut globals::mouse_dragging).cast::<i32>() = 0;
         // Save the current VIsual area for '< and '> marks, and "gv"
-        *at::<i32>(curbuf(), h.buf_visual_mode) = *(&raw const globals::VIsual_mode).cast::<i32>();
-        *at::<Pos>(curbuf(), h.buf_visual_start) = *(&raw const globals::VIsual).cast::<Pos>();
-        *at::<Pos>(curbuf(), h.buf_visual_end) = *at::<Pos>(curwin(), h.win_cursor);
-        *at::<i32>(curbuf(), h.buf_visual_curswant) = *at::<i32>(curwin(), h.win_curswant);
-        *at::<i32>(curbuf(), h.buf_visual_mode_eval) =
-            *(&raw const globals::VIsual_mode).cast::<i32>();
+        *at::<i32>(curbuf(), 1448_usize) = *(&raw const globals::VIsual_mode).cast::<i32>();
+        *at::<Pos>(curbuf(), 1424_usize) = *(&raw const globals::VIsual).cast::<Pos>();
+        *at::<Pos>(curbuf(), 1436_usize) = *at::<Pos>(curwin(), 136_usize);
+        *at::<i32>(curbuf(), 1452_usize) = *at::<i32>(curwin(), 148_usize);
+        *at::<i32>(curbuf(), 1456_usize) = *(&raw const globals::VIsual_mode).cast::<i32>();
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn start_visual(c: i32) {

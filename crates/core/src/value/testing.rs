@@ -103,14 +103,14 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
             number.as_mut_ptr(),
         );
         let mut result = 0;
-        retired::called_vim_beep = false;
-        retired::suppress_errthrow = true;
-        retired::emsg_silent = 0;
+        (*retired::called_vim_beep()) = false;
+        (*retired::suppress_errthrow()) = true;
+        (*retired::emsg_silent()) = 0;
         retired::do_cmdline_cmd(command);
         if if no_beep {
-            retired::called_vim_beep
+            *retired::called_vim_beep()
         } else {
-            !retired::called_vim_beep
+            !(*retired::called_vim_beep())
         } {
             let mut array = core::mem::MaybeUninit::<GArray>::uninit();
             reovim_testing_prepare(array.as_mut_ptr());
@@ -134,8 +134,8 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
             garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
             result = 1;
         }
-        retired::suppress_errthrow = false;
-        retired::emsg_on_display = false;
+        (*retired::suppress_errthrow()) = false;
+        (*retired::emsg_on_display()) = false;
         result
     }
 }
@@ -583,11 +583,7 @@ pub(super) unsafe fn reovim_testing_fill(
     }
 }
 
-use crate::ffi::libc_ext::fclose;
-
-unsafe extern "C" {
-    fn fgetc(file: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::{fclose, fgetc};
 /// # Safety
 /// File APIs and shared I/O buffer follow the Native binary-read contract.
 pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
@@ -607,7 +603,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
         if name1.is_null() || name2.is_null() {
             return 0;
         }
-        *(&raw mut retired::IObuff).cast::<u8>() = 0;
+        *(&raw mut (*retired::IObuff())).cast::<u8>() = 0;
         let mut length = 0usize;
         let file1 = retired::os_fopen(name1, c"rb".as_ptr().cast::<u8>());
         let mut line1 = [0u8; 200];
@@ -615,7 +611,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
         let mut index = 0usize;
         if file1.is_null() {
             length = retired::reovim_testing_file_error(
-                (&raw mut retired::IObuff).cast::<u8>(),
+                (&raw mut (*retired::IObuff())).cast::<u8>(),
                 retired::IOSIZE,
                 name1,
             );
@@ -624,7 +620,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
             if file2.is_null() {
                 fclose(file1);
                 length = retired::reovim_testing_file_error(
-                    (&raw mut retired::IObuff).cast::<u8>(),
+                    (&raw mut (*retired::IObuff())).cast::<u8>(),
                     retired::IOSIZE,
                     name2,
                 );
@@ -639,7 +635,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                             let message = c"first file is shorter";
                             ptr::copy_nonoverlapping(
                                 message.as_ptr().cast::<u8>(),
-                                (&raw mut retired::IObuff).cast::<u8>(),
+                                (&raw mut (*retired::IObuff())).cast::<u8>(),
                                 message.to_bytes_with_nul().len(),
                             );
                             length = message.to_bytes().len();
@@ -649,7 +645,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                         let message = c"second file is shorter";
                         ptr::copy_nonoverlapping(
                             message.as_ptr().cast::<u8>(),
-                            (&raw mut retired::IObuff).cast::<u8>(),
+                            (&raw mut (*retired::IObuff())).cast::<u8>(),
                             message.to_bytes_with_nul().len(),
                         );
                         length = message.to_bytes().len();
@@ -660,7 +656,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
                         index += 1;
                         if left != right {
                             length = retired::reovim_testing_difference(
-                                (&raw mut retired::IObuff).cast::<u8>(),
+                                (&raw mut (*retired::IObuff())).cast::<u8>(),
                                 retired::IOSIZE,
                                 count,
                                 line,
@@ -695,7 +691,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
             garray::reovim_ga_concat_len(
                 (&raw const retired::reovim_array_host),
                 array,
-                (&raw mut retired::IObuff).cast::<u8>(),
+                (&raw mut (*retired::IObuff())).cast::<u8>(),
                 length,
             );
             if index > 0 {
@@ -789,8 +785,8 @@ unsafe fn contains_text(text: *const u8, needle: *const u8) -> bool {
 /// pattern callbacks may mutate global error state; it is read again after each call.
 pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut Value) {
     unsafe {
-        let saved = retired::trylevel;
-        let before = retired::called_emsg;
+        let saved = *retired::trylevel();
+        let before = *retired::called_emsg();
         if retired::tv_check_for_string_or_number_arg(args, 0) == 0
             || retired::tv_check_for_opt_string_or_list_arg(args, 1) == 0
             || ((*args.add(1)).kind != UNKNOWN
@@ -801,18 +797,18 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         {
             return;
         }
-        retired::trylevel = 0;
-        retired::suppress_errthrow = true;
-        retired::in_assert_fails = true;
-        retired::no_wait_return = retired::no_wait_return.wrapping_add(1);
+        (*retired::trylevel()) = 0;
+        (*retired::suppress_errthrow()) = true;
+        (*retired::in_assert_fails()) = true;
+        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         let command = retired::tv_get_string_chk(args);
         retired::do_cmdline_cmd(command);
-        retired::trylevel = saved;
-        retired::suppress_errthrow = false;
+        (*retired::trylevel()) = saved;
+        (*retired::suppress_errthrow()) = false;
         let mut wrong = 0;
         let mut allocated = ptr::null_mut();
         'check: {
-            if retired::called_emsg == before {
+            if (*retired::called_emsg()) == before {
                 let mut array = core::mem::MaybeUninit::<GArray>::uninit();
                 let a = array.as_mut_ptr();
                 reovim_testing_prepare(a);
@@ -831,10 +827,10 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 let mut expected_string = ptr::null();
                 let mut found = false;
                 let mut index = 1usize;
-                let mut actual = if retired::emsg_assert_fails_msg.is_null() {
+                let mut actual = if (*retired::emsg_assert_fails_msg()).is_null() {
                     c"[unknown]".as_ptr().cast()
                 } else {
-                    retired::emsg_assert_fails_msg
+                    *retired::emsg_assert_fails_msg()
                 };
                 if (*args.add(1)).kind == STRING {
                     expected = reovim_tv_get_string_buf_chk(
@@ -903,7 +899,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         break 'check;
                     }
                     if (*args.add(3)).data.number >= 0
-                        && (*args.add(3)).data.number != retired::emsg_assert_fails_lnum
+                        && (*args.add(3)).data.number != (*retired::emsg_assert_fails_lnum())
                     {
                         found = true;
                         index = 3;
@@ -918,7 +914,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                             && expression::evaluator::reovim_pattern_match(
                                 (&raw const retired::reovim_evaluator_host),
                                 pattern,
-                                retired::emsg_assert_fails_context,
+                                *retired::emsg_assert_fails_context(),
                                 false,
                             ) == 0
                         {
@@ -937,9 +933,9 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     };
                     if index == 3 {
                         actual_value.kind = NUMBER;
-                        actual_value.data.number = retired::emsg_assert_fails_lnum;
+                        actual_value.data.number = *retired::emsg_assert_fails_lnum();
                     } else if index == 4 {
-                        actual_value.data.string = retired::emsg_assert_fails_context;
+                        actual_value.data.string = *retired::emsg_assert_fails_context();
                     }
                     let mut array = core::mem::MaybeUninit::<GArray>::uninit();
                     let a = array.as_mut_ptr();
@@ -964,19 +960,19 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 }
             }
         }
-        retired::trylevel = saved;
-        retired::suppress_errthrow = false;
-        retired::in_assert_fails = false;
-        retired::did_emsg = 0;
-        retired::got_int = false;
-        retired::msg_col = 0;
-        retired::no_wait_return = retired::no_wait_return.wrapping_sub(1);
-        retired::need_wait_return = false;
-        retired::emsg_on_display = false;
+        (*retired::trylevel()) = saved;
+        (*retired::suppress_errthrow()) = false;
+        (*retired::in_assert_fails()) = false;
+        (*retired::did_emsg()) = 0;
+        (*retired::got_int()) = false;
+        (*retired::msg_col()) = 0;
+        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
+        (*retired::need_wait_return()) = false;
+        (*retired::emsg_on_display()) = false;
         retired::msg_reset_scroll();
-        retired::lines_left = retired::Rows;
-        (retired::reovim_value_host.free)(retired::emsg_assert_fails_msg.cast());
-        retired::emsg_assert_fails_msg = ptr::null_mut();
+        (*retired::lines_left()) = *retired::Rows();
+        (retired::reovim_value_host.free)((*retired::emsg_assert_fails_msg()).cast());
+        (*retired::emsg_assert_fails_msg()) = ptr::null_mut();
         (retired::reovim_value_host.free)(allocated.cast());
         retired::reovim_testing_clear_errmsg();
         if wrong != 0 {

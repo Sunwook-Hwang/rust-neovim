@@ -5,6 +5,7 @@ use core::ffi::{c_char, c_int, c_long, c_ulong, c_void};
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
     pub(crate) fn abort() -> !;
+    pub(crate) fn atan2(a: f64, b: f64) -> f64;
     pub(crate) fn atoi(s: *const u8) -> i32;
     pub(crate) fn atol(s: *const u8) -> c_long;
     pub(crate) fn calloc(count: usize, size: usize) -> *mut c_void;
@@ -13,10 +14,14 @@ unsafe extern "C" {
     pub(crate) fn dup(fd: i32) -> i32;
     pub(crate) fn exit(status: i32) -> !;
     pub(crate) fn fclose(file: *mut c_void) -> i32;
+    pub(crate) fn fileno(stream: *mut c_void) -> i32;
+    pub(crate) fn fmod(a: f64, b: f64) -> f64;
     pub(crate) fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     pub(crate) fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
     pub(crate) fn fputs(text: *const u8, stream: *mut c_void) -> i32;
     pub(crate) fn free(ptr: *mut c_void);
+    #[cfg(unix)]
+    pub(crate) fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     pub(crate) fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void)
     -> usize;
     #[cfg(unix)]
@@ -34,6 +39,7 @@ unsafe extern "C" {
     pub(crate) fn iconv_open(tocode: *const u8, fromcode: *const u8) -> *mut c_void;
     pub(crate) fn isalnum(c: i32) -> i32;
     pub(crate) fn isalpha(c: i32) -> i32;
+    pub(crate) fn isspace(c: i32) -> i32;
     pub(crate) fn isupper(c: i32) -> i32;
     #[cfg(unix)]
     pub(crate) fn kill(pid: i32, signal: i32) -> i32;
@@ -42,6 +48,7 @@ unsafe extern "C" {
     pub(crate) fn mktime(tm: *mut c_void) -> i64;
     #[cfg(unix)]
     pub(crate) fn nl_langinfo(item: i32) -> *const u8;
+    pub(crate) fn pow(a: f64, b: f64) -> f64;
     pub(crate) fn qsort(
         base: *mut c_void,
         length: usize,
@@ -57,6 +64,7 @@ unsafe extern "C" {
     pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn strchr(s: *const u8, c: i32) -> *mut u8;
     pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
+    pub(crate) fn strcoll(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn strftime(
         buf: *mut u8,
         size: usize,
@@ -67,7 +75,10 @@ unsafe extern "C" {
     pub(crate) fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     pub(crate) fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
     pub(crate) fn strnlen(s: *const c_char, limit: usize) -> usize;
+    pub(crate) fn strrchr(source: *const u8, byte: i32) -> *mut u8;
     pub(crate) fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
+    pub(crate) fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
+    pub(crate) fn strtoimax(source: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
     pub(crate) fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
     pub(crate) fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
@@ -91,6 +102,8 @@ unsafe extern "C" {
     pub(crate) fn __errno_location() -> *mut i32;
     #[cfg(windows)]
     pub(crate) fn _errno() -> *mut i32;
+    #[cfg(windows)]
+    pub(crate) fn _fseeki64(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     #[cfg(windows)]
     pub(crate) fn _putenv_s(name: *const u8, value: *const u8) -> i32;
     #[cfg(windows)]

@@ -2030,7 +2030,7 @@ export!(reovim_expand_shellcmd, (file_pattern:*mut u8,matches:*mut *mut *mut u8,
     ((*(*h.windows).values).free)(buffer.cast());
     ((*(*h.windows).values).free)(pattern.cast());
     if owned_path { ((*(*h.windows).values).free)(path.cast_mut().cast()); }
-    ((*(*h.windows).values).hash_clear)(table);
+    (crate::foundations::hashtab_retired::entry_hash_clear)(table);
 });
 
 internal!(reovim_get_list_range, (text:*mut *mut u8,first:*mut i32,last:*mut i32) -> i32, _h, {

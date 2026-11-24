@@ -35,7 +35,7 @@ unsafe fn dict_key_error(e: &EvaluatorFrame<'_>, len: isize, key: *const u8) {
                 ],
             );
         } else {
-            (e.values().string_error)(
+            (crate::value::typval_retired::reovim_value_string_error)(
                 c"E716: Key not present in Dictionary: \"%s\""
                     .as_ptr()
                     .cast(),
@@ -67,7 +67,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
         }
         let mut end = (*arg).cast_const();
         if super::retired::hosts::reovim_parser_recurse == RECURSION_LIMIT {
-            (e.values().string_error)(c"E1169: Expression too recursive: %s".as_ptr().cast(), *arg);
+            (crate::value::typval_retired::reovim_value_string_error)(c"E1169: Expression too recursive: %s".as_ptr().cast(), *arg);
             return 0;
         }
         super::retired::hosts::reovim_parser_recurse += 1;
@@ -116,7 +116,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                 if **arg == b')' {
                     *arg = (*arg).add(1);
                 } else if r == 1 {
-                    (e.values().message)(c"E110: Missing ')'".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(c"E110: Missing ')'".as_ptr().cast());
                     clear_value(e.values(), ret);
                     r = 0;
                 }
@@ -198,7 +198,7 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
             (*ret).data.string = e.values().empty.cast_mut();
             (*ret).kind = FUNC;
         }
-        if evaluate && (e.aborting)() {
+        if evaluate && crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
             if result == 1 {
                 clear_value(e.values(), ret);
             }
@@ -219,13 +219,13 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
         } else if **arg != b'(' {
             if verbose {
                 if *whitespace(*arg) == b'(' {
-                    (e.values().message)(
+                    (crate::value::typval_retired::reovim_value_message)(
                         c"E274: No white space allowed before parenthesis"
                             .as_ptr()
                             .cast(),
                     );
                 } else {
-                    (e.values().string_error)(
+                    (crate::value::typval_retired::reovim_value_string_error)(
                         c"E107: Missing parentheses: %s".as_ptr().cast(),
                         c"lambda".as_ptr().cast(),
                     );
@@ -295,7 +295,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                 let prior = *p;
                 p = p.add(1);
                 if prior == b'}' && *p != b'}' {
-                    (e.values().string_error)(e.stray_curly, source);
+                    (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly, source);
                     return 0;
                 }
                 extra = extra.wrapping_sub(1);
@@ -303,7 +303,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
             p = p.add(cluster(&e.expression, p));
         }
         if *p != b'"' && !(interpolate && *p == b'{') {
-            (e.values().string_error)(c"E114: Missing quote: %s".as_ptr().cast(), source);
+            (crate::value::typval_retired::reovim_value_string_error)(c"E114: Missing quote: %s".as_ptr().cast(), source);
             return 0;
         }
         if !evaluate {
@@ -453,7 +453,7 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
         let end = find_option_var_end(e, arg, &mut index, &mut flags).cast_mut();
         if end.is_null() {
             if !ret.is_null() {
-                (e.values().string_error)(c"E112: Option name missing: %s".as_ptr().cast(), *arg);
+                (crate::value::typval_retired::reovim_value_string_error)(c"E112: Option name missing: %s".as_ptr().cast(), *arg);
             }
             return 0;
         }
@@ -463,11 +463,11 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
         }
         let saved = *end;
         *end = 0;
-        let tty = (e.option_tty)(*arg);
+        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(*arg);
         let mut result = 1;
         if index == INVALID_OPTION && !tty {
             if !ret.is_null() {
-                (e.values().string_error)(c"E113: Unknown option: %s".as_ptr().cast(), *arg);
+                (crate::value::typval_retired::reovim_value_string_error)(c"E113: Unknown option: %s".as_ptr().cast(), *arg);
             }
             result = 0;
         } else if !ret.is_null() {
@@ -543,7 +543,7 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
             }
             if **arg != b']' {
                 if verbose {
-                    (e.values().message)(c"E111: Missing ']'".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(c"E111: Missing ']'".as_ptr().cast());
                 }
                 clear_value(e.values(), &mut first);
                 if range {
@@ -589,7 +589,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
         if range {
             if (*ret).kind == DICT {
                 if verbose {
-                    (e.values().message)(c"E719: Cannot slice a Dictionary".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(c"E719: Cannot slice a Dictionary".as_ptr().cast());
                 }
                 return 0;
             }
@@ -728,7 +728,7 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
                     ptr::null_mut(),
                     lua_name,
                 );
-                if (e.aborting)() {
+                if crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
                     if result == 1 {
                         clear_value(e.values(), ret);
                     }
@@ -780,7 +780,7 @@ parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
 parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32, {
     unsafe {
         if super::retired::hosts::reovim_parser_copy_recurse >= 100 {
-            (e.values().message)(
+            (crate::value::typval_retired::reovim_value_message)(
                 c"E698: Variable nested too deep for making a copy"
                     .as_ptr()
                     .cast(),
@@ -1103,7 +1103,7 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
         let start = whitespace(source.add(1));
         let mut end = start;
         if *start == 0 {
-            (e.values().string_error)(c"E1279: Missing '}': %s".as_ptr().cast(), source);
+            (crate::value::typval_retired::reovim_value_string_error)(c"E1279: Missing '}': %s".as_ptr().cast(), source);
             return ptr::null_mut();
         }
         if skip_expr(e, &mut end, ptr::null_mut()) == 0 {
@@ -1111,7 +1111,7 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
         }
         end = whitespace(end);
         if *end != b'}' {
-            (e.values().string_error)(c"E1279: Missing '}': %s".as_ptr().cast(), source);
+            (crate::value::typval_retired::reovim_value_string_error)(c"E1279: Missing '}': %s".as_ptr().cast(), source);
             return ptr::null_mut();
         }
         if evaluate {
@@ -1146,7 +1146,7 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
             if escaped {
                 p = p.add(1);
             } else if *p == b'}' {
-                (e.values().string_error)(e.stray_curly, source);
+                (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly, source);
                 garray::clear(e.values().array, &mut array);
                 return ptr::null_mut();
             }
@@ -1171,18 +1171,18 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
 parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
     unsafe {
         if constant {
-            (e.values().message)(c"E996: Cannot lock an environment variable".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E996: Cannot lock an environment variable".as_ptr().cast());
             return ptr::null_mut();
         }
         let mut arg = source.add(1).cast_const();
         let name = arg;
         let len = get_env_len(&e.expression, &mut arg);
         if len == 0 {
-            (e.values().string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), source);
+            (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), source);
             return ptr::null_mut();
         }
         if !operation.is_null() && b"+-*/%".contains(&*operation) {
-            (e.values().string_error)(
+            (crate::value::typval_retired::reovim_value_string_error)(
                 c"E734: Wrong variable type for %s=".as_ptr().cast(),
                 operation,
             );
@@ -1195,7 +1195,7 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
             )
             .is_null()
         {
-            (e.values().message)(c"E18: Unexpected characters in :let".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E18: Unexpected characters in :let".as_ptr().cast());
             return ptr::null_mut();
         }
         if e.secure() {
@@ -1233,12 +1233,12 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
 parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
     unsafe {
         if constant {
-            (e.values().message)(c"E996: Cannot lock a register".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E996: Cannot lock a register".as_ptr().cast());
             return ptr::null_mut();
         }
         let arg = source.add(1);
         if !operation.is_null() && b"+-*/%".contains(&*operation) {
-            (e.values().string_error)(
+            (crate::value::typval_retired::reovim_value_string_error)(
                 c"E734: Wrong variable type for %s=".as_ptr().cast(),
                 operation,
             );
@@ -1251,7 +1251,7 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
             )
             .is_null()
         {
-            (e.values().message)(c"E18: Unexpected characters in :let".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E18: Unexpected characters in :let".as_ptr().cast());
             return ptr::null_mut();
         }
         let register = if *arg == b'@' {
@@ -1417,7 +1417,7 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
         if force {
             1
         } else {
-            (e.values().string_error)(c"E108: No such variable: \"%s\"".as_ptr().cast(), name);
+            (crate::value::typval_retired::reovim_value_string_error)(c"E108: No such variable: \"%s\"".as_ptr().cast(), name);
             0
         }
     }
@@ -1504,7 +1504,7 @@ parser!(var_exists, (e, source: *const u8) -> bool, {
 parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
     unsafe {
         if !eval_isnamec1(&e.expression, i32::from(*name as i8)) {
-            (e.values().message)(c"E474: Invalid argument".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
             return 0;
         }
         let h = variables(e);
@@ -1525,9 +1525,9 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
         if end.is_null() || (**h.redir_value).name.is_null() || *end != 0 {
             lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue, *h.redir_value);
             if !end.is_null() && *end != 0 {
-                (e.values().string_error)(e.trailing_arg, end);
+                (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg, end);
             } else {
-                (e.values().string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), name);
+                (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), name);
             }
             *h.redir_end = ptr::null_mut();
             var_redir_stop(e);
@@ -1719,7 +1719,7 @@ parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut 
 });
 parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32, {
     unsafe {
-        let builtin = (e.builtin)(name);
+        let builtin = crate::value::expression::evaluator::vars::retired::builtin_lookup(name);
         let count;
         let min;
         if !builtin.is_null() {
@@ -1814,7 +1814,7 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
         let mut valid = true;
         while !item.is_null() {
             if argc == limit {
-                (e.values().message)(c"E699: Too many arguments".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(c"E699: Too many arguments".as_ptr().cast());
                 valid = false;
                 break;
             }
@@ -1921,7 +1921,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
             }
             result = e.call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
             (*h.arguments).len -= saved;
-        } else if !(e.aborting)() && evaluate {
+        } else if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && evaluate {
             e.function_error(
                 if argc == 20 {
                     c"E740: Too many arguments for function %s".as_ptr().cast()
@@ -2803,24 +2803,24 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
    lua=name.add(6);*arg=crate::text::reovim_text_skipwhite(skip_luafunc_name(e,lua).cast_mut());(*arg).offset_from(lua) as i32
   }else{let n=get_name_len(e,arg.cast(),&mut alias,evaluate,true);if !alias.is_null(){name=alias;}n};
   let mut len=len;let mut owned=ptr::null_mut();let mut result=1;
-  if len<=0{if verbose{if lua.is_null(){(e.values().message)(c"E260: Missing name after ->".as_ptr().cast());}else{(e.values().string_error)(e.invexpr,name);}}result=0;}
+  if len<=0{if verbose{if lua.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E260: Missing name after ->".as_ptr().cast());}else{(crate::value::typval_retired::reovim_value_string_error)(e.invexpr,name);}}result=0;}
   else{
    *arg=crate::text::reovim_text_skipwhite(*arg);let mut paren=*arg;while *paren!=0 && *paren!=b'('{paren=paren.add(1);}
    if **arg!=b'(' && lua.is_null() && alias.is_null() && *paren==b'('{
     *arg=name;*paren=0;let mut reference=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
     if eval7(e,arg,&mut reference,context,false)==0{*arg=name.add(len as usize);result=0;}
-    else if *crate::text::reovim_text_skipwhite(*arg)!=0{if verbose{(e.values().string_error)(e.trailing_arg,*arg);}result=0;}
+    else if *crate::text::reovim_text_skipwhite(*arg)!=0{if verbose{(crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg,*arg);}result=0;}
     else if reference.kind==FUNC && !reference.data.string.is_null(){name=reference.data.string;reference.data.string=ptr::null_mut();owned=name;len=garray::string_len(name) as i32;}
     else if reference.kind==PARTIAL && !reference.data.pointer.is_null(){
      let partial=reference.data.pointer.cast::<Partial>();
-     if (*partial).argc>0 || !(*partial).dict.is_null(){if verbose{(e.values().message)(c"E1265: Cannot use a partial here".as_ptr().cast());}result=0;}
+     if (*partial).argc>0 || !(*partial).dict.is_null(){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E1265: Cannot use a partial here".as_ptr().cast());}result=0;}
      else{let source=crate::value::expression::evaluator::retired::hosts::expression_partial_name(partial.cast());name=duplicate(e.values(),source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
-    }else{if verbose{(e.values().string_error)(c"E1085: Not a callable type: %s".as_ptr().cast(),name);}result=0;}
+    }else{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E1085: Not a callable type: %s".as_ptr().cast(),name);}result=0;}
     clear_value(e.values(),&mut reference);*paren=b'(';
    }
    if result==1{
-    if **arg!=b'('{if verbose{(e.values().string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
-    else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(e.values().message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
+    if **arg!=b'('{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
+    else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
     else if !lua.is_null(){if evaluate{let partial=e.lua_partial();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
     else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
    }

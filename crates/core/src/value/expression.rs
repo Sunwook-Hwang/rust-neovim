@@ -11,6 +11,20 @@ pub struct ExpressionHost {
     pub did_emsg: *mut i32,
     pub called_emsg: *const i32,
 }
+// SAFETY: the table only caches process-lifetime global addresses and is never written.
+unsafe impl Sync for ExpressionHost {}
+/// Rust-side expression host: the same global slots as the exported C table, typed directly.
+#[allow(non_upper_case_globals)]
+pub(crate) static reovim_expression_host: ExpressionHost = {
+    use crate::startup::globals_retired as globals;
+    ExpressionHost {
+        value: &raw const crate::value::typval_retired::reovim_value_host,
+        arabic: (&raw const globals::p_arshape).cast(),
+        termbidi: (&raw const globals::p_tbidi).cast(),
+        did_emsg: (&raw mut globals::did_emsg).cast(),
+        called_emsg: (&raw const globals::called_emsg).cast(),
+    }
+};
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
 // receive a fresh frame and never retain a Rust reference to mutable values.
@@ -77,7 +91,7 @@ macro_rules! expression {
         }
     };
 }
-mod executor;
+pub(crate) mod executor;
 #[inline]
 unsafe fn values(e: &ExpressionHost) -> &ValueHost {
     // SAFETY: static C table is initialized and immutable throughout each call.
@@ -178,14 +192,14 @@ expression!(tv_check_num, reovim_tv_check_num, (e: *const ExpressionHost, tv: *c
     // SAFETY: only initialized type metadata and the borrowed diagnostic table are read.
     unsafe {
         if matches!((*tv).kind, NUMBER | BOOL | SPECIAL | STRING) { true }
-        else { (values(e).message)(*values(e).num_errors.add((*tv).kind as usize)); false }
+        else { (crate::value::typval_retired::reovim_value_message)(*values(e).num_errors.add((*tv).kind as usize)); false }
     }
 });
 expression!(tv_check_str, reovim_tv_check_str, (e: *const ExpressionHost, tv: *const Value) -> bool, {
     // SAFETY: initialized type metadata indexes the original host diagnostic table.
     unsafe {
         if matches!((*tv).kind, NUMBER | BOOL | SPECIAL | STRING | FLOAT) { true }
-        else { (values(e).message)(*values(e).str_errors.add((*tv).kind as usize)); false }
+        else { (crate::value::typval_retired::reovim_value_message)(*values(e).str_errors.add((*tv).kind as usize)); false }
     }
 });
 expression!(tv_check_str_or_nr, reovim_tv_check_str_or_nr, (e: *const ExpressionHost, tv: *const Value) -> bool, {
@@ -200,10 +214,10 @@ expression!(tv_check_str_or_nr, reovim_tv_check_str_or_nr, (e: *const Expression
             BLOB => c"E974: Expected a Number or a String, Blob found",
             BOOL => c"E5299: Expected a Number or a String, Boolean found",
             SPECIAL => c"E5300: Expected a Number or a String",
-            UNKNOWN => { (values(e).string_error)(values(e).intern_error, c"tv_check_str_or_nr(UNKNOWN)".as_ptr().cast()); return false; }
+            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(values(e).intern_error, c"tv_check_str_or_nr(UNKNOWN)".as_ptr().cast()); return false; }
             _ => unreachable!(),
         };
-        (values(e).message)(message.as_ptr().cast()); false
+        (crate::value::typval_retired::reovim_value_message)(message.as_ptr().cast()); false
     }
 });
 expression!(value_check_lock, reovim_value_check_lock, (e: *const ExpressionHost, lock: i32, name: *const u8, name_len: usize) -> bool, {
@@ -212,7 +226,7 @@ expression!(value_check_lock, reovim_value_check_lock, (e: *const ExpressionHost
         if lock == 0 { return false; }
         assert!(matches!(lock, 1 | 2));
         if name.is_null() {
-            (values(e).message)(if lock == 1 { c"E741: Value is locked" } else { c"E742: Cannot change value" }.as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(if lock == 1 { c"E741: Value is locked" } else { c"E742: Cannot change value" }.as_ptr().cast());
         } else {
             let mut name = name; let mut len = name_len;
             if len == values(e).translate { name = (values(e).translate_text)(name); len = garray::string_len(name); }
@@ -426,10 +440,7 @@ expression!(string_to_list, reovim_string_to_list, (e: *const ExpressionHost, s:
         let list = list_alloc(values(e), -1); crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), s, len); list
     }
 });
-unsafe extern "C" {
-    fn strtod(s: *const u8, end: *mut *mut u8) -> f64;
-    static reovim_expression_host: ExpressionHost;
-}
+use crate::ffi::libc_ext::{atan2, fmod, pow, strstr, strtod};
 expression!(string2float, reovim_string2float, (e: *const ExpressionHost, s: *const u8, output: *mut f64) -> usize, {
     // SAFETY: preserve the platform/locale comparison and strtod's exact consumed endpoint.
     unsafe {
@@ -439,11 +450,6 @@ expression!(string2float, reovim_string2float, (e: *const ExpressionHost, s: *co
         let mut end=ptr::null_mut(); *output=strtod(s,&mut end); end.offset_from(s) as usize
     }
 });
-unsafe extern "C" {
-    fn atan2(a: f64, b: f64) -> f64;
-    fn fmod(a: f64, b: f64) -> f64;
-    fn pow(a: f64, b: f64) -> f64;
-}
 expression!(float_op_wrapper, reovim_float_op_wrapper, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, op: unsafe extern "C" fn(f64) -> f64) -> (), {
     // SAFETY: caller supplies a live function pointer; failed conversion retains the C zero result.
     unsafe { let mut f = 0.0; (*ret).kind = FLOAT; (*ret).data.float = if crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args, &mut f) { op(f) } else { 0.0 }; }
@@ -522,7 +528,7 @@ expression!(f_len, reovim_f_len, (e: *const ExpressionHost, args: *mut Value, re
             LIST => i64::from(list_len((*args).data.list)),
             BLOB => i64::from(blob_len((*args).data.blob)),
             DICT => if (*args).data.dict.is_null() { 0 } else { (*(*args).data.dict).table.used as i64 },
-            _ => { (values(e).message)(c"E701: Invalid type for len()".as_ptr().cast()); return; },
+            _ => { (crate::value::typval_retired::reovim_value_message)(c"E701: Invalid type for len()".as_ptr().cast()); return; },
         };
     }
 });
@@ -538,7 +544,7 @@ expression!(f_nr2char, reovim_f_nr2char, (e: *const ExpressionHost, args: *mut V
     unsafe {
         if (*args.add(1)).kind != UNKNOWN && !tv_check_num(e,args.add(1)) { return; }
         let mut error=false; let n=value_number(values(e),args,&mut error); if error { return; }
-        if n<0 { (values(e).message)(c"E5070: Character number must not be less than zero".as_ptr().cast()); return; }
+        if n<0 { (crate::value::typval_retired::reovim_value_message)(c"E5070: Character number must not be less than zero".as_ptr().cast()); return; }
         if n>i64::from(i32::MAX) { crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(c"E5071: Character number must not be greater than INT_MAX (%i)".as_ptr().cast(),i32::MAX); return; }
         let mut buf=[0u8;7]; let len=crate::unicode::reovim_utf_char2bytes(n as i32,buf.as_mut_ptr()) as usize;
         (*ret).kind=STRING; (*ret).data.string=duplicate(values(e),buf.as_ptr(),len);
@@ -560,8 +566,8 @@ expression!(f_range, reovim_f_range, (e: *const ExpressionHost, args: *mut Value
         if (*args.add(1)).kind==UNKNOWN { end=start.wrapping_sub(1); start=0; }
         else { end=value_number(values(e),args.add(1),&mut error); if (*args.add(2)).kind!=UNKNOWN { stride=value_number(values(e),args.add(2),&mut error); } }
         if error { return; }
-        if stride==0 { (values(e).message)(c"E726: Stride is zero".as_ptr().cast()); return; }
-        if if stride>0 { end.wrapping_add(1)<start } else { end.wrapping_sub(1)>start } { (values(e).message)(c"E727: Start past end".as_ptr().cast()); return; }
+        if stride==0 { (crate::value::typval_retired::reovim_value_message)(c"E726: Stride is zero".as_ptr().cast()); return; }
+        if if stride>0 { end.wrapping_add(1)<start } else { end.wrapping_sub(1)>start } { (crate::value::typval_retired::reovim_value_message)(c"E727: Start past end".as_ptr().cast()); return; }
         list_alloc_ret(values(e),ret,end.wrapping_sub(start).wrapping_div(stride) as isize);
         let mut i=start;
         while if stride>0 { i<=end } else { i>=end } { list_append_number(values(e),(*ret).data.list,i); i=i.wrapping_add(stride); }
@@ -594,11 +600,11 @@ expression!(f_srand, reovim_f_srand, (e: *const ExpressionHost, args: *mut Value
 expression!(flatten_common, reovim_flatten_common, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, make_copy: bool) -> (), {
     // SAFETY: validate depth and lock before modifying nodes; preserve copy/reference ownership transitions.
     unsafe {
-        if (*args).kind!=LIST { (values(e).string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"flatten()".as_ptr().cast()); return; }
+        if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"flatten()".as_ptr().cast()); return; }
         let mut error=false;
         let depth=if (*args.add(1)).kind==UNKNOWN { 999999 } else { value_number(values(e),args.add(1),&mut error) as i32 };
         if error { return; }
-        if depth<0 { (values(e).message)(c"E900: maxdepth must be non-negative number".as_ptr().cast()); return; }
+        if depth<0 { (crate::value::typval_retired::reovim_value_message)(c"E900: maxdepth must be non-negative number".as_ptr().cast()); return; }
         let mut l=(*args).data.list; (*ret).kind=LIST; (*ret).data.list=l; if l.is_null() { return; }
         if make_copy { l=list_copy(values(e),ptr::null(),l,false,crate::value::expression::evaluator::retired::get_copyID()); (*ret).data.list=l; if l.is_null() { return; } }
         else { if value_check_lock(e,(*l).lock,c"flatten() argument".as_ptr().cast(),values(e).translate) { return; } (*l).refs+=1; }
@@ -610,7 +616,7 @@ expression!(count_list, reovim_count_list, (e: *const ExpressionHost, l: *mut Li
     unsafe {
         if list_len(l)==0 { return 0; }
         let mut item=list_find(values(e),l,index as i32);
-        if item.is_null() { (values(e).number_error)(values(e).list_index_error,index); return 0; }
+        if item.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,index); return 0; }
         let mut n=0;
         while !item.is_null() { if value_equal(values(e),ptr::addr_of_mut!((*item).value),needle,ic) { n+=1; } item=(*item).next; }
         n
@@ -623,9 +629,6 @@ expression!(count_dict, reovim_count_dict, (e: *const ExpressionHost, d: *mut Di
         each_dict(values(e),d,|_,item| { if value_equal(values(e),ptr::addr_of_mut!((*item).value),needle,ic) { n+=1; } true }); n
     }
 });
-unsafe extern "C" {
-    fn strstr(haystack: *const u8, needle: *const u8) -> *mut u8;
-}
 expression!(count_string, reovim_count_string, (e: *const ExpressionHost, haystack: *const u8, needle: *const u8, ic: bool) -> i64, {
     // SAFETY: matches skip the full needle, while failures advance one character with its composing characters, like MB_PTR_ADV.
     unsafe {
@@ -649,8 +652,8 @@ expression!(f_count, reovim_f_count, (e: *const ExpressionHost, args: *mut Value
         if !error { match (*args).kind {
             STRING => { let mut buf=[0u8;65]; n=count_string(e,(*args).data.string,value_string(values(e),args.add(1),buf.as_mut_ptr()),ic!=0); },
             LIST => { let index=if (*args.add(2)).kind!=UNKNOWN && (*args.add(3)).kind!=UNKNOWN { value_number(values(e),args.add(3),&mut error) } else { 0 }; if !error { n=count_list(e,(*args).data.list,args.add(1),index,ic!=0); } },
-            DICT => { let d=(*args).data.dict; if !d.is_null() { if (*args.add(2)).kind!=UNKNOWN && (*args.add(3)).kind!=UNKNOWN { (values(e).message)(c"E474: Invalid argument".as_ptr().cast()); } else { n=count_dict(e,d,args.add(1),ic!=0); } } },
-            _ => (values(e).string_error)(c"E706: Argument of %s must be a List, String or Dictionary".as_ptr().cast(),c"count()".as_ptr().cast()),
+            DICT => { let d=(*args).data.dict; if !d.is_null() { if (*args.add(2)).kind!=UNKNOWN && (*args.add(3)).kind!=UNKNOWN { (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast()); } else { n=count_dict(e,d,args.add(1),ic!=0); } } },
+            _ => (crate::value::typval_retired::reovim_value_string_error)(c"E706: Argument of %s must be a List, String or Dictionary".as_ptr().cast(),c"count()".as_ptr().cast()),
         } }
         (*ret).data.number=n;
     }
@@ -663,7 +666,7 @@ expression!(max_min, reovim_max_min, (e: *const ExpressionHost, tv: *const Value
         match (*tv).kind {
             LIST => { let l=(*tv).data.list; if list_len(l)==0 { return; } let mut item=first(l); while !item.is_null() { if !visit(ptr::addr_of!((*item).value)) { return; } item=(*item).next; } },
             DICT => { let d=(*tv).data.dict; if d.is_null() || (*d).table.used==0 { return; } each_dict(values(e),d,|_,di| visit(ptr::addr_of!((*di).value))); if error { return; } },
-            _ => { (values(e).string_error)(c"E712: Argument of %s must be a List or Dictionary".as_ptr().cast(),if maximum { c"max()" } else { c"min()" }.as_ptr().cast()); return; },
+            _ => { (crate::value::typval_retired::reovim_value_string_error)(c"E712: Argument of %s must be a List or Dictionary".as_ptr().cast(),if maximum { c"max()" } else { c"min()" }.as_ptr().cast()); return; },
         }
         (*ret).data.number=n;
     }
@@ -739,7 +742,7 @@ expression!(f_items, reovim_f_items, (e: *const ExpressionHost, args: *mut Value
 expression!(f_list2str, reovim_f_list2str, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: conversions retain non-NULL error semantics and legacy 1..6-byte encoding, including embedded NUL.
     unsafe {
-        (*ret).kind=STRING; (*ret).data.string=ptr::null_mut(); if (*args).kind!=LIST { (values(e).message)(c"E474: Invalid argument".as_ptr().cast()); return; }
+        (*ret).kind=STRING; (*ret).data.string=ptr::null_mut(); if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast()); return; }
         let l=(*args).data.list; if l.is_null() { return; } let mut array=core::mem::MaybeUninit::<GArray>::uninit(); garray::reovim_ga_init(values(e).array,array.as_mut_ptr(),1,80); let mut array=array.assume_init();
         let mut item=first(l);
         while !item.is_null() {
@@ -770,7 +773,7 @@ expression!(f_index, reovim_f_index, (e: *const ExpressionHost, args: *mut Value
                 if value_equal(values(e),&mut tv,args.add(1),false) { (*ret).data.number=i64::from(i); return; }
             } return;
         }
-        if (*args).kind!=LIST { (values(e).message)(c"E897: List or Blob required".as_ptr().cast()); return; }
+        if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_message)(c"E897: List or Blob required".as_ptr().cast()); return; }
         let l=(*args).data.list; if l.is_null() { return; } let mut item=first(l);
         if (*args.add(2)).kind!=UNKNOWN {
             let mut error=false; idx=value_number(values(e),args.add(2),&mut error) as i32;
@@ -826,13 +829,13 @@ expression!(tv_list_remove, reovim_tv_list_remove, (e: *const ExpressionHost, ar
     unsafe {
         let l=(*args).data.list; if value_check_lock(e,if l.is_null() { 2 } else { (*l).lock },message,values(e).translate) { return; }
         let mut error=false; let idx=value_number(values(e),args.add(1),&mut error); if error { return; }
-        let item=list_find(values(e),l,idx as i32); if item.is_null() { (values(e).number_error)(values(e).list_index_error,idx); return; }
+        let item=list_find(values(e),l,idx as i32); if item.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,idx); return; }
         if (*args.add(2)).kind==UNKNOWN { list_drop(values(e),l,item,item); ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ret,1); (values(e).free)(item.cast()); return; }
         let end=value_number(values(e),args.add(2),&mut error); if error { return; }
-        let last=list_find(values(e),l,end as i32); if last.is_null() { (values(e).number_error)(values(e).list_index_error,end); return; }
+        let last=list_find(values(e),l,end as i32); if last.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,end); return; }
         let mut count=0; let mut current=item;
         while !current.is_null() { count+=1; if current==last { break; } current=(*current).next; }
-        if current.is_null() { (values(e).message)(c"E16: Invalid range".as_ptr().cast()); }
+        if current.is_null() { (crate::value::typval_retired::reovim_value_message)(c"E16: Invalid range".as_ptr().cast()); }
         else { let target=list_alloc_ret(values(e),ret,count as isize); list_move(values(e),l,item,last,target,count); }
     }
 });
@@ -845,7 +848,7 @@ expression!(extend_list, reovim_extend_list, (e: *const ExpressionHost, args: *m
         let mut item=ptr::null_mut(); let mut error=false;
         if (*args.add(2)).kind!=UNKNOWN {
             let before=value_number(values(e),args.add(2),&mut error) as i32;
-            if !error && before!=list_len(one) { item=list_find(values(e),one,before); if item.is_null() { (values(e).number_error)(values(e).list_index_error,i64::from(before)); error=true; } }
+            if !error && before!=list_len(one) { item=list_find(values(e),one,before); if item.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,i64::from(before)); error=true; } }
         }
         if error { if is_new { list_unref(values(e),one); } return; }
         list_extend(values(e),one,two,item);
@@ -865,7 +868,7 @@ expression!(extend_dict, reovim_extend_dict, (e: *const ExpressionHost, args: *m
         if (*args.add(2)).kind!=UNKNOWN {
             action=value_string(values(e),args.add(2),buf.as_mut_ptr()); if action.is_null() { if is_new { dict_unref(values(e),one); } return; }
             let bytes=std::ffi::CStr::from_ptr(action.cast()).to_bytes();
-            if !matches!(bytes,b"keep"|b"force"|b"error") { if is_new { dict_unref(values(e),one); } (values(e).string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),action); return; }
+            if !matches!(bytes,b"keep"|b"force"|b"error") { if is_new { dict_unref(values(e),one); } (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),action); return; }
         }
         dict_extend(values(e),one,two,action);
         if is_new { ptr::write(ret,Value{kind:DICT,lock:0,data:Payload{dict:one}}); } else { copy_temporary(values(e),args,ret); }
@@ -876,7 +879,7 @@ expression!(extend, reovim_extend, (e: *const ExpressionHost, args: *mut Value, 
     unsafe {
         if (*args).kind==LIST && (*args.add(1)).kind==LIST { extend_list(e,args,message,is_new,ret); }
         else if (*args).kind==DICT && (*args.add(1)).kind==DICT { extend_dict(e,args,message,is_new,ret); }
-        else { (values(e).string_error)(c"E712: Argument of %s must be a List or Dictionary".as_ptr().cast(),if is_new { c"extendnew()" } else { c"extend()" }.as_ptr().cast()); }
+        else { (crate::value::typval_retired::reovim_value_string_error)(c"E712: Argument of %s must be a List or Dictionary".as_ptr().cast(),if is_new { c"extendnew()" } else { c"extend()" }.as_ptr().cast()); }
     }
 });
 expression!(f_add, reovim_f_add, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {
@@ -886,7 +889,7 @@ expression!(f_add, reovim_f_add, (e: *const ExpressionHost, args: *mut Value, re
         match (*args).kind {
             LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null() {2}else{(*l).lock},message,values(e).translate) { list_append_tv(values(e),l,args.add(1)); copy_temporary(values(e),args,ret); } },
             BLOB=>{ let b=(*args).data.blob; if !b.is_null() && !value_check_lock(e,(*b).lock,message,values(e).translate) { let mut error=false; let n=value_number(values(e),args.add(1),&mut error); if !error { garray::reovim_ga_append(values(e).array,ptr::addr_of_mut!((*b).array),n as u8); copy_temporary(values(e),args,ret); } } },
-            _=>(values(e).message)(c"E897: List or Blob required".as_ptr().cast()),
+            _=>(crate::value::typval_retired::reovim_value_message)(c"E897: List or Blob required".as_ptr().cast()),
         }
     }
 });
@@ -899,17 +902,17 @@ expression!(f_insert, reovim_f_insert, (e: *const ExpressionHost, args: *mut Val
             let len=blob_len(b); let mut before=0;
             if (*args.add(2)).kind!=UNKNOWN {
                 before=value_number(values(e),args.add(2),&mut error) as i32; if error { return; }
-                if before<0 || before>len { let mut buf=[0u8;65]; let s=value_string(values(e),args.add(2),buf.as_mut_ptr()); (values(e).string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),if s.is_null(){values(e).empty}else{s}); return; }
+                if before<0 || before>len { let mut buf=[0u8;65]; let s=value_string(values(e),args.add(2),buf.as_mut_ptr()); (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),if s.is_null(){values(e).empty}else{s}); return; }
             }
             let n=value_number(values(e),args.add(1),&mut error) as i32; if error { return; }
-            if !(0..=255).contains(&n) { let mut buf=[0u8;65]; let s=value_string(values(e),args.add(1),buf.as_mut_ptr()); (values(e).string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),if s.is_null(){values(e).empty}else{s}); return; }
+            if !(0..=255).contains(&n) { let mut buf=[0u8;65]; let s=value_string(values(e),args.add(1),buf.as_mut_ptr()); (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),if s.is_null(){values(e).empty}else{s}); return; }
             garray::grow(values(e).array,ptr::addr_of_mut!((*b).array),1); let p=(*b).array.data;
             ptr::copy(p.add(before as usize),p.add(before as usize+1),(len-before) as usize); *p.add(before as usize)=n as u8; (*b).array.len+=1; copy_temporary(values(e),args,ret);
-        } else if (*args).kind!=LIST { (values(e).string_error)(c"E899: Argument of %s must be a List or Blob".as_ptr().cast(),c"insert()".as_ptr().cast()); }
+        } else if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_string_error)(c"E899: Argument of %s must be a List or Blob".as_ptr().cast(),c"insert()".as_ptr().cast()); }
         else {
             let l=(*args).data.list; if value_check_lock(e,if l.is_null(){2}else{(*l).lock},message,values(e).translate) { return; }
             let before=if (*args.add(2)).kind==UNKNOWN {0}else{value_number(values(e),args.add(2),&mut error)}; if error { return; }
-            let item=if before==i64::from(list_len(l)) { ptr::null_mut() } else { let p=list_find(values(e),l,before as i32); if p.is_null() { (values(e).number_error)(values(e).list_index_error,before); return; } p };
+            let item=if before==i64::from(list_len(l)) { ptr::null_mut() } else { let p=list_find(values(e),l,before as i32); if p.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,before); return; } p };
             list_insert_tv(values(e),l,args.add(1),item); copy_temporary(values(e),args,ret);
         }
     }
@@ -976,9 +979,9 @@ expression!(callback_free, reovim_callback_free, (e: *const ExpressionHost, cb: 
     // SAFETY: release the active reference once, then clear kind and the pointer union member as in C.
     unsafe {
         match (*cb).kind {
-            1=>{ (values(e).func_unref)((*cb).data.pointer.cast()); (values(e).free)((*cb).data.pointer); },
-            2=>(values(e).partial_unref)((*cb).data.pointer),
-            3=>(values(e).clear_lua)(ptr::addr_of_mut!((*cb).data.lua_ref)),
+            1=>{ (crate::value::typval_retired::reovim_value_func_unref)((*cb).data.pointer.cast()); (values(e).free)((*cb).data.pointer); },
+            2=>(crate::value::typval_retired::reovim_value_partial_unref)((*cb).data.pointer),
+            3=>(crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*cb).data.lua_ref)),
             _=>{},
         }
         (*cb).kind=0; (*cb).data.pointer=ptr::null_mut();
@@ -990,7 +993,7 @@ expression!(callback_copy, reovim_callback_copy, (e: *const ExpressionHost, dest
         (*dest).kind=(*src).kind;
         match (*src).kind {
             2=>{ let p=(*src).data.pointer; (*dest).data.pointer=p; (*p.cast::<Partial>()).refs+=1; },
-            1=>{ let s=(*src).data.pointer.cast::<u8>(); (*dest).data.pointer=duplicate(values(e),s,garray::string_len(s)).cast(); (values(e).func_ref)((*src).data.pointer.cast()); },
+            1=>{ let s=(*src).data.pointer.cast::<u8>(); (*dest).data.pointer=duplicate(values(e),s,garray::string_len(s)).cast(); (crate::value::typval_retired::reovim_value_func_ref)((*src).data.pointer.cast()); },
             3=>(*dest).data.lua_ref=crate::value::expression::evaluator::retired::hosts::api_new_luaref((*src).data.lua_ref),
             _=>(*dest).data.pointer=ptr::null_mut(),
         }
@@ -1001,7 +1004,7 @@ expression!(callback_put, reovim_callback_put, (e: *const ExpressionHost, cb: *m
     unsafe {
         match (*cb).kind {
             2=>{ let p=(*cb).data.pointer; (*tv).kind=PARTIAL; (*tv).data.pointer=p; (*p.cast::<Partial>()).refs+=1; },
-            1=>{ let s=(*cb).data.pointer.cast::<u8>(); (*tv).kind=FUNC; (*tv).data.string=duplicate(values(e),s,garray::string_len(s)); (values(e).func_ref)(s); },
+            1=>{ let s=(*cb).data.pointer.cast::<u8>(); (*tv).kind=FUNC; (*tv).data.string=duplicate(values(e),s,garray::string_len(s)); (crate::value::typval_retired::reovim_value_func_ref)(s); },
             _=>{ (*tv).kind=SPECIAL; (*tv).data.small=0; },
         }
     }
@@ -1095,12 +1098,12 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e: *const Ex
 expression!(tv_dict_remove, reovim_tv_dict_remove, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, message: *const u8) -> (), {
     // SAFETY: value ownership moves before item removal; watcher notification follows deletion as in C.
     unsafe {
-        if (*args.add(2)).kind!=UNKNOWN { (values(e).string_error)(c"E118: Too many arguments for function: %s".as_ptr().cast(),c"remove()".as_ptr().cast()); return; }
+        if (*args.add(2)).kind!=UNKNOWN { (crate::value::typval_retired::reovim_value_string_error)(c"E118: Too many arguments for function: %s".as_ptr().cast(),c"remove()".as_ptr().cast()); return; }
         let d=(*args).data.dict; if d.is_null() || value_check_lock(e,(*d).lock,message,values(e).translate) { return; }
         let mut buf=[0u8;65]; let key=value_string(values(e),args.add(1),buf.as_mut_ptr()); if key.is_null() { return; }
         let item=dict_find(values(e),d,key,-1);
-        if item.is_null() { (values(e).string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),key); return; }
-        if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*item).flags,message,values(e).translate) || (values(e).readonly)((*item).flags,message,values(e).translate) { return; }
+        if item.is_null() { (crate::value::typval_retired::reovim_value_string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),key); return; }
+        if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*item).flags,message,values(e).translate) || (crate::value::typval_retired::reovim_value_readonly)((*item).flags,message,values(e).translate) { return; }
         ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ret,1); ptr::write(ptr::addr_of_mut!((*item).value),Value{kind:UNKNOWN,lock:0,data:Payload{number:0}});
         dict_item_remove(values(e),d,item);
         let head=ptr::addr_of_mut!((*d).watchers); if (*head).next!=head { tv_dict_watcher_notify(e,d,key,ptr::null_mut(),ret); }
@@ -1111,7 +1114,7 @@ expression!(f_remove, reovim_f_remove, (e: *const ExpressionHost, args: *mut Val
     unsafe {
         let message=c"remove() argument".as_ptr().cast();
         match (*args).kind { DICT=>tv_dict_remove(e,args,ret,message),BLOB=>blob_remove(values(e),args,ret,message),LIST=>tv_list_remove(e,args,ret,message),
-            _=>(values(e).string_error)(c"E896: Argument of %s must be a List, Dictionary or Blob".as_ptr().cast(),c"remove()".as_ptr().cast()) }
+            _=>(crate::value::typval_retired::reovim_value_string_error)(c"E896: Argument of %s must be a List, Dictionary or Blob".as_ptr().cast(),c"remove()".as_ptr().cast()) }
     }
 });
 expression!(list_join_inner, reovim_list_join_inner, (e: *const ExpressionHost, gap: *mut GArray, l: *mut List, sep: *const u8, joins: *mut GArray) -> i32, {
@@ -1122,14 +1125,14 @@ expression!(list_join_inner, reovim_list_join_inner, (e: *const ExpressionHost, 
             if *values(e).got_int { break; }
             let mut len=0; let string=crate::value::expression::evaluator::retired::hosts::encode_tv2echo(ptr::addr_of_mut!((*item).value),&mut len); if string.is_null() { return 0; }
             sum=sum.wrapping_add(len); let join=garray::reovim_ga_append_via_ptr(values(e).array,joins,size_of::<Join>()).cast::<Join>();
-            ptr::write(join,Join{string,len,tofree:string}); (values(e).breakcheck)(); item=(*item).next;
+            ptr::write(join,Join{string,len,tofree:string}); (crate::input::os::retired::fast_breakcheck)(); item=(*item).next;
         }
         let sep_len=garray::string_len(sep); if (*joins).len>=2 { sum=sum.wrapping_add(sep_len.wrapping_mul((*joins).len as usize-1)); }
         garray::grow(values(e).array,gap,(sum as i32).wrapping_add(2));
         for i in 0..(*joins).len as usize {
             if *values(e).got_int { break; }
             if i!=0 { garray::concat(values(e).array,gap,sep,sep_len); }
-            let join=(*joins).data.cast::<Join>().add(i); if !(*join).string.is_null() { garray::concat(values(e).array,gap,(*join).string,(*join).len); } (values(e).breakcheck)();
+            let join=(*joins).data.cast::<Join>().add(i); if !(*join).string.is_null() { garray::concat(values(e).array,gap,(*join).string,(*join).len); } (crate::input::os::retired::fast_breakcheck)();
         }
         1
     }
@@ -1147,7 +1150,7 @@ expression!(tv_list_join, reovim_tv_list_join, (e: *const ExpressionHost, gap: *
 expression!(f_join, reovim_f_join, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: checked separator survives until the joined string owns its independent growarray buffer.
     unsafe {
-        if (*args).kind!=LIST { (values(e).message)(c"E714: List required".as_ptr().cast()); return; }
+        if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_message)(c"E714: List required".as_ptr().cast()); return; }
         let mut buf=[0u8;65]; let sep=if (*args.add(1)).kind==UNKNOWN {c" ".as_ptr().cast()}else{value_string(values(e),args.add(1),buf.as_mut_ptr())};
         (*ret).kind=STRING;
         if sep.is_null() { (*ret).data.string=ptr::null_mut(); return; }
@@ -1372,7 +1375,11 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
         each_dict(values(e), d, |_, di| {
             if MODE == 1
                 && (value_check_lock(e, (*di).value.lock, message, values(e).translate)
-                    || (values(e).readonly)((*di).flags, message, values(e).translate))
+                    || (crate::value::typval_retired::reovim_value_readonly)(
+                        (*di).flags,
+                        message,
+                        values(e).translate,
+                    ))
             {
                 return false;
             }
@@ -1413,7 +1420,7 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
                 }
             } else if MODE == 0 && remove {
                 if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check((*di).flags, message, values(e).translate)
-                    || (values(e).readonly)((*di).flags, message, values(e).translate)
+                    || (crate::value::typval_retired::reovim_value_readonly)((*di).flags, message, values(e).translate)
                 {
                     return false;
                 }
@@ -1421,7 +1428,7 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
             }
             true
         });
-        (values(e).hash_unlock)(ptr::addr_of_mut!((*d).table));
+        (crate::foundations::hashtab_retired::entry_hash_unlock)(ptr::addr_of_mut!((*d).table));
         (*d).lock = prev;
     }
 }
@@ -1486,7 +1493,9 @@ unsafe fn filter_map_blob_mode<const MODE: i32>(
                 let newp = newtv.as_mut_ptr();
                 if !matches!((*newp).kind, NUMBER | BOOL) {
                     clear_value(values(e), newp);
-                    (values(e).message)(c"E978: Invalid operation for Blob".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(
+                        c"E978: Invalid operation for Blob".as_ptr().cast(),
+                    );
                     break;
                 }
                 if MODE != 0 {
@@ -1571,7 +1580,9 @@ unsafe fn filter_map_string_mode<const MODE: i32>(
                 if newtv.kind != STRING {
                     clear_value(values(e), &mut newtv);
                     clear_value(values(e), &mut tv);
-                    (values(e).message)(c"E928: String required".as_ptr().cast());
+                    (crate::value::typval_retired::reovim_value_message)(
+                        c"E928: String required".as_ptr().cast(),
+                    );
                     break;
                 }
                 newtv.data.string
@@ -1614,7 +1625,7 @@ expression!(filter_map, reovim_filter_map, (e: *const ExpressionHost, args: *mut
         let name=match mode {1=>c"map()",2=>c"mapnew()",0=>c"filter()",_=>c"foreach()"}.as_ptr().cast();
         let message=match mode {1=>c"map() argument",2=>c"mapnew() argument",0=>c"filter() argument",_=>c"foreach() argument"}.as_ptr().cast();
         if mode!=2 && (*args).kind!=STRING { copy_temporary(values(e),args,ret); }
-        if !matches!((*args).kind,BLOB|LIST|DICT|STRING) { (values(e).string_error)(c"E1250: Argument of %s must be a List, String, Dictionary or Blob".as_ptr().cast(),name); return; }
+        if !matches!((*args).kind,BLOB|LIST|DICT|STRING) { (crate::value::typval_retired::reovim_value_string_error)(c"E1250: Argument of %s must be a List, String, Dictionary or Blob".as_ptr().cast(),name); return; }
         let expr=args.add(1); if (*expr).kind==UNKNOWN { return; }
         let mut saved_val=core::mem::MaybeUninit::<Value>::uninit(); let mut saved_key=core::mem::MaybeUninit::<Value>::uninit();
         crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(1,saved_val.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(0,saved_key.as_mut_ptr()); let saved_error=*e.did_emsg; *e.did_emsg=0;
@@ -1686,7 +1697,7 @@ expression!(reduce_blob, reovim_reduce_blob, (e: *const ExpressionHost, args: *m
     unsafe {
         let b=(*args).data.blob; let before=*e.called_emsg; let mut index=0;
         if (*args.add(2)).kind==UNKNOWN {
-            if blob_len(b)==0 { (values(e).string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"Blob".as_ptr().cast()); return; }
+            if blob_len(b)==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"Blob".as_ptr().cast()); return; }
             let initial=Value{kind:NUMBER,lock:0,data:Payload{number:i64::from(*(*b).array.data)}}; copy_temporary(values(e),&initial,ret); index=1;
         } else { if tv_check_for_number_arg(e,args,2)==0 { return; } copy_temporary(values(e),args.add(2),ret); }
         while index<blob_len(b) {
@@ -1701,7 +1712,7 @@ expression!(reduce_list, reovim_reduce_list, (e: *const ExpressionHost, args: *m
     unsafe {
         let l=(*args).data.list; let before=*e.called_emsg; let mut item=first(l);
         if (*args.add(2)).kind==UNKNOWN {
-            if list_len(l)==0 { (values(e).string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"List".as_ptr().cast()); return; }
+            if list_len(l)==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"List".as_ptr().cast()); return; }
             copy_temporary(values(e),ptr::addr_of!((*item).value),ret); item=(*item).next;
         } else { copy_temporary(values(e),args.add(2),ret); }
         if l.is_null() { return; } let prev=(*l).lock; (*l).lock=2;
@@ -1719,7 +1730,7 @@ expression!(reduce_string, reovim_reduce_string, (e: *const ExpressionHost, args
     unsafe {
         let mut buf=[0u8;65]; let p=value_string(values(e),args,buf.as_mut_ptr()); let mut p=if p.is_null(){values(e).empty}else{p}; let before=*e.called_emsg;
         if (*args.add(2)).kind==UNKNOWN {
-            if *p==0 { (values(e).string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"String".as_ptr().cast()); return; }
+            if *p==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"String".as_ptr().cast()); return; }
             let len=cluster(e,p); ptr::write(ret,Value{kind:STRING,lock:0,data:Payload{string:duplicate(values(e),p,len)}}); p=p.add(len);
         } else { if tv_check_for_string_arg(e,args,2)==0 { return; } copy_temporary(values(e),args.add(2),ret); }
         while *p!=0 {
@@ -1733,10 +1744,10 @@ expression!(reduce_string, reovim_reduce_string, (e: *const ExpressionHost, args
 expression!(f_reduce, reovim_f_reduce, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: callback name validation and type dispatch retain the original argument conversion/error order.
     unsafe {
-        if !matches!((*args).kind,STRING|LIST|BLOB) { (values(e).message)(c"E1098: String, List or Blob required".as_ptr().cast()); return; }
+        if !matches!((*args).kind,STRING|LIST|BLOB) { (crate::value::typval_retired::reovim_value_message)(c"E1098: String, List or Blob required".as_ptr().cast()); return; }
         let expr=args.add(1); let mut buf=[0u8;65];
         let name=match (*expr).kind {FUNC=>(*expr).data.string,PARTIAL=>crate::value::expression::evaluator::retired::hosts::expression_partial_name((*expr).data.pointer),_=>{let s=value_string(values(e),expr,buf.as_mut_ptr());if s.is_null(){values(e).empty}else{s}}};
-        if name.is_null() || *name==0 { (values(e).message)(c"E1132: Missing function argument".as_ptr().cast()); return; }
+        if name.is_null() || *name==0 { (crate::value::typval_retired::reovim_value_message)(c"E1132: Missing function argument".as_ptr().cast()); return; }
         match (*args).kind {LIST=>reduce_list(e,args,expr,ret),STRING=>reduce_string(e,args,expr,ret),BLOB=>reduce_blob(e,args,expr,ret),_=>unreachable!()}
     }
 });

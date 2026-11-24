@@ -42,7 +42,7 @@ builtin!(reovim_builtin_serverstart, (h, args, ret), {
     let sh = lifecycle::server_host();
     let address = if (*args).kind != UNKNOWN {
         if (*args).kind != STRING {
-            (v.message)(h.invalid_argument());
+            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
             return;
         }
         duplicate(v, string(h, args))
@@ -68,9 +68,9 @@ builtin!(reovim_builtin_serverstop, (h, args, ret), {
     if crate::command::write_commands::reovim_write_secure(lifecycle::write_host()) {
         return;
     }
-    let v = &*h.values();
+    let _v = &*h.values();
     if (*args).kind != STRING {
-        (v.message)(h.invalid_argument());
+        (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
         return;
     }
     (*ret).kind = NUMBER;
@@ -235,7 +235,7 @@ builtin!(reovim_builtin_debugbreak, (h, args, ret), {
     (*ret).data.number = 0;
     let pid = reovim_tv_get_number_chk(h.values(), args, ptr::null_mut()) as i32;
     if pid == 0 {
-        ((*h.values()).message)(h.invalid_argument());
+        (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
         return;
     }
     if h.windows() {

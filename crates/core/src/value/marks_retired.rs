@@ -6,15 +6,12 @@ use crate::startup::globals_retired as globals;
 
 use crate::ffi::libc_ext::snprintf;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_cursor_host: crate::cursor::CursorHost;
-    fn msg(s: *const u8, hl_id: i32) -> bool;
-    fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
-}
+use crate::cursor::retired::reovim_cursor_host;
+use crate::ui::retired::msg::msg;
+use crate::ui::retired::msg::msg_outtrans;
 
 const IOSIZE: usize = 1025;
-const MAXPATHL: usize = 4096;
+pub(crate) const MAXPATHL: usize = 4096;
 
 static mut reovim_mark_did_title: bool = false;
 static mut reovim_position_mark: Mark = Mark {
@@ -59,7 +56,7 @@ pub(super) unsafe extern "C" fn reovim_mark_sentence(d: i32) -> bool {
     unsafe { crate::value::textobject_retired::findsent(d, 1) != 0 }
 }
 
-unsafe extern "C" fn reovim_mark_error(n: i32) -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_mark_error(n: i32) -> *const u8 {
     const ERRORS: [*const u8; 3] = [
         c"E78: Unknown mark".as_ptr().cast(),
         c"E20: Mark not set".as_ptr().cast(),
@@ -68,7 +65,12 @@ unsafe extern "C" fn reovim_mark_error(n: i32) -> *const u8 {
     ERRORS[n as usize]
 }
 
-unsafe extern "C" fn reovim_mark_row(kind: i32, indicator: i32, distance: i32, p: *mut Position) {
+pub(crate) unsafe extern "C" fn reovim_mark_row(
+    kind: i32,
+    indicator: i32,
+    distance: i32,
+    p: *mut Position,
+) {
     unsafe {
         let buf = (&raw mut globals::IObuff).cast::<u8>();
         if kind == 0 {
@@ -144,7 +146,7 @@ pub(super) unsafe extern "C" fn reovim_mark_qf(
     unsafe { crate::quickfix::retired::qf_mark_adjust(b, w, l1, l2, amount, after) }
 }
 
-unsafe extern "C" fn reovim_mark_directory(buf: *mut u8, len: usize) -> bool {
+pub(crate) unsafe extern "C" fn reovim_mark_directory(buf: *mut u8, len: usize) -> bool {
     unsafe { crate::filesystem::operations::reovim_os_dirname(buf, len) != 0 }
 }
 
@@ -169,37 +171,15 @@ pub static reovim_mark_host: MarkHost = MarkHost {
     listcmd_busy: (&raw mut globals::listcmd_busy).cast(),
     command_flags: (&raw const globals::cmdmod).cast(),
     jump_flags: (&raw const globals::jop_flags).cast(),
-    win_cursor: 136,
     win_jump: 4184,
     win_jump_len: 8984,
     win_jump_idx: 8988,
-    win_change_idx: 8992,
-    win_next: 112,
-    win_skipcol: 388,
-    win_topline: 364,
-    buf_last_change: 1544,
-    buf_op_end: 7728,
-    buf_number: 0,
-    buf_handle: 0,
-    buf_lines: 8,
-    buf_fullname: 160,
-    buf_changes: 1584,
-    buf_changes_len: 5584,
     first_win: (&raw mut globals::firstwin).cast(),
-    time: crate::os_time::entry_os_time,
-    name_cmp: crate::paths::retired::entry_path_fnamecmp,
-    error: reovim_mark_error,
     first_tab: (&raw const globals::first_tabpage).cast(),
     saved_cursor: (&raw mut globals::saved_cursor).cast(),
     columns: (&raw const globals::Columns).cast(),
     name_buffer: (&raw mut globals::NameBuff).cast(),
-    name_capacity: MAXPATHL,
     did_title: &raw mut reovim_mark_did_title,
-    win_buffer: 8,
-    win_topfill: 372,
-    tab_next: 8,
-    directory: reovim_mark_directory,
-    row: reovim_mark_row,
 };
 
 macro_rules! c_entry {

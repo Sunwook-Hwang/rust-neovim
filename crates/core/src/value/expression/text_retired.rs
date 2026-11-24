@@ -4,46 +4,56 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_plines_host: crate::cursor::plines::Host;
-    static reovim_expression_host: ExpressionHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static curbuf: *mut u8;
-    static dy_flags: u32;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    #[cfg(windows)]
-    static p_ssl: i32;
-
-    pub(super) fn skip_to_option_part(p: *const u8) -> *const u8;
-    pub(super) fn mb_tolower(c: i32) -> i32;
-    pub(super) fn mb_toupper(c: i32) -> i32;
-    pub(super) fn mb_islower(c: i32) -> bool;
-    pub(super) fn mb_isupper(c: i32) -> bool;
-    pub(super) fn utf_char2cells(c: i32) -> i32;
-    pub(super) fn utf_ptr2cells(p: *const u8) -> i32;
-    pub(super) fn path_has_wildcard(p: *const u8) -> bool;
-    pub(super) fn isspace(c: i32) -> i32;
-    pub(super) fn tv_get_bool_chk(value: *const Value, error: *mut bool) -> i64;
-    pub(super) fn tv_get_string(value: *const Value) -> *const u8;
-    pub(super) fn tv_get_string_chk(value: *const Value) -> *const u8;
-    pub(super) fn encode_tv2echo(value: *mut Value, len: *mut usize) -> *mut u8;
-    fn csh_like_shell() -> i32;
-    fn fish_like_shell() -> bool;
-    fn find_cmdline_var(src: *const u8, usedlen: *mut usize) -> isize;
-    fn get_fileformat(buf: *const c_void) -> i32;
-    fn get_cursor_line_ptr() -> *mut u8;
-    fn xmalloc(size: usize) -> *mut u8;
-    fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    // semsg moved to crate::message::semsg_fmt
-    #[cfg(target_os = "macos")]
-    fn __error() -> *mut i32;
-    #[cfg(target_os = "linux")]
-    fn __errno_location() -> *mut i32;
-    #[cfg(windows)]
-    fn _errno() -> *mut i32;
+use crate::cursor::plines::retired::reovim_plines_host;
+use crate::value::expression::reovim_expression_host;
+#[inline]
+fn reovim_option_host() -> *const crate::options::OptionHost {
+    (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
 }
+#[inline]
+fn curbuf() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::curbuf).cast()
+}
+#[inline]
+fn dy_flags() -> *mut u32 {
+    (&raw mut crate::startup::globals_retired::dy_flags).cast()
+}
+#[inline]
+fn p_arshape() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_arshape).cast()
+}
+#[inline]
+fn p_tbidi() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_tbidi).cast()
+}
+#[cfg(windows)]
+use crate::autocmd::retired::p_ssl;
+use crate::command::ex_docmd_retired::find_cmdline_var;
+use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+pub(super) use crate::ffi::libc_ext::isspace;
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
+use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
+use crate::options::option_retired::c_get_fileformat as get_fileformat;
+pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
+pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
+pub(super) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
+use crate::value::expression::evaluator::retired::hosts::xmalloc;
+pub(super) use crate::value::mbyte::retired::mb_islower;
+pub(super) use crate::value::mbyte::retired::mb_isupper;
+pub(super) use crate::value::mbyte::retired::mb_tolower;
+pub(super) use crate::value::mbyte::retired::mb_toupper;
+pub(super) use crate::value::mbyte::retired::utf_char2cells;
+pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
+pub(super) use crate::value::typval_retired::entry_tv_get_bool_chk as tv_get_bool_chk;
+pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
+pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 
 const BUF_B_CHARTAB: usize = 5592;
 const BUF_B_P_ISK: usize = 10448;
@@ -95,7 +105,7 @@ unsafe fn option_string(opt_idx: i32) -> *const u8 {
         let opt = crate::options::retired::get_option(opt_idx);
         let varp = *(opt
             .cast::<u8>()
-            .add(reovim_option_host.option_var)
+            .add((*reovim_option_host()).option_var)
             .cast::<*const *const u8>());
         *varp
     }
@@ -112,7 +122,7 @@ pub(super) unsafe extern "C" fn text_option(kind: i32) -> *const u8 {
 }
 
 pub(super) unsafe extern "C" fn text_uhex() -> bool {
-    unsafe { (dy_flags & K_OPT_DY_FLAG_UHEX) != 0 }
+    unsafe { ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0 }
 }
 
 pub(super) unsafe extern "C" fn text_buffer_table(buffer: *mut c_void) -> *mut u64 {
@@ -271,7 +281,7 @@ macro_rules! entry {
 }
 
 entry!("init_chartab", entry_init_chartab, () -> i32,
-    reovim_buf_init_chartab(HOST, curbuf.cast(), true));
+    reovim_buf_init_chartab(HOST, (*curbuf()).cast(), true));
 entry!("buf_init_chartab", entry_buf_init_chartab, (buf: *mut c_void, global: bool) -> i32,
     reovim_buf_init_chartab(HOST, buf, global));
 entry!("check_isopt", entry_check_isopt, (var: *mut u8) -> i32,
@@ -298,8 +308,8 @@ entry!("transchar", entry_transchar, (c: i32) -> *mut u8, {
         (&raw mut TRANSCHAR_CHARBUF).cast(),
         (&raw const G_CHARTAB).cast(),
         CHARTAB_INITIALIZED,
-        !curbuf.is_null() && decoded == CAR && get_fileformat(curbuf.cast()) == EOL_MAC,
-        (dy_flags & K_OPT_DY_FLAG_UHEX) != 0,
+        !(*curbuf()).is_null() && decoded == CAR && get_fileformat((*curbuf()).cast()) == EOL_MAC,
+        ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
     )
 });
 entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mut u8, {
@@ -310,11 +320,11 @@ entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mu
         (&raw const G_CHARTAB).cast(),
         CHARTAB_INITIALIZED,
         !buf.is_null() && decoded == CAR && get_fileformat(buf) == EOL_MAC,
-        (dy_flags & K_OPT_DY_FLAG_UHEX) != 0,
+        ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
     )
 });
 entry!("transchar_byte", entry_transchar_byte, (c: i32) -> *mut u8,
-    reovim_transchar_byte_buf(HOST, curbuf.cast(), c));
+    reovim_transchar_byte_buf(HOST, (*curbuf()).cast(), c));
 entry!("transchar_byte_buf", entry_transchar_byte_buf, (buf: *const c_void, c: i32) -> *mut u8,
     reovim_transchar_byte_buf(HOST, buf, c));
 entry!("transchar_nonprint", entry_transchar_nonprint,
@@ -323,7 +333,7 @@ crate::text::reovim_text_nonprint(
     charbuf,
     c,
     !buf.is_null() && c == CAR && get_fileformat(buf) == EOL_MAC,
-    (dy_flags & K_OPT_DY_FLAG_UHEX) != 0,
+    ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
 ));
 entry!("transchar_hex", entry_transchar_hex, (buf: *mut u8, c: i32) -> usize,
     crate::text::reovim_text_hexchar(buf, c));
@@ -343,7 +353,7 @@ entry!("vim_strsize", entry_vim_strsize, (s: *const u8) -> i32, {
         &raw const options,
         reovim_plines_host.property,
         utf8proc_grapheme_break_stateful,
-        p_arshape != 0 && p_tbidi == 0,
+        (*p_arshape()) != 0 && (*p_tbidi()) == 0,
     )
 });
 entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
@@ -354,7 +364,7 @@ entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
         &raw const options,
         reovim_plines_host.property,
         utf8proc_grapheme_break_stateful,
-        p_arshape != 0 && p_tbidi == 0,
+        (*p_arshape()) != 0 && (*p_tbidi()) == 0,
     )
 });
 entry!("vim_isIDc", entry_vim_is_idc, (c: i32) -> bool,
@@ -362,7 +372,7 @@ entry!("vim_isIDc", entry_vim_is_idc, (c: i32) -> bool,
 entry!("vim_iswordc", entry_vim_iswordc, (c: i32) -> bool,
 crate::unicode::reovim_isword(
     c,
-    curbuf.add(BUF_B_CHARTAB).cast(),
+    (*curbuf()).add(BUF_B_CHARTAB).cast(),
     reovim_plines_host.property,
 ));
 entry!("vim_iswordc_tab", entry_vim_iswordc_tab, (c: i32, chartab: *const u64) -> bool, {
@@ -378,7 +388,7 @@ crate::unicode::reovim_isword(
     reovim_plines_host.property,
 ));
 entry!("vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
-    reovim_vim_iswordp_buf(HOST, p, curbuf.cast()));
+    reovim_vim_iswordp_buf(HOST, p, (*curbuf()).cast()));
 entry!("vim_iswordp_buf", entry_vim_iswordp_buf, (p: *const u8, buf: *mut c_void) -> bool,
     reovim_vim_iswordp_buf(HOST, p, buf));
 entry!("vim_isfilec", entry_vim_isfilec, (c: i32) -> bool,

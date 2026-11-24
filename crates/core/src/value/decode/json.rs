@@ -87,7 +87,7 @@ unsafe fn pop_value(
         if container.value.kind == LIST {
             let list = container.value.data.list;
             if !list.is_null() && (*list).len != 0 && !object.comma {
-                (v.string_error)(
+                (crate::value::typval_retired::reovim_value_string_error)(
                     c"E474: Expected comma before list item: %s".as_ptr().cast(),
                     location,
                 );
@@ -98,7 +98,7 @@ unsafe fn pop_value(
             reovim_tv_list_append_owned_tv(v, list, object.value);
         } else if container.index == (*stack).size.wrapping_sub(2) {
             if !object.colon {
-                (v.string_error)(
+                (crate::value::typval_retired::reovim_value_string_error)(
                     c"E474: Expected colon before dictionary value: %s"
                         .as_ptr()
                         .cast(),
@@ -125,14 +125,17 @@ unsafe fn pop_value(
             }
         } else {
             if !object.special && object.value.kind != STRING {
-                (v.string_error)(c"E474: Expected string key: %s".as_ptr().cast(), *cursor);
+                (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E474: Expected string key: %s".as_ptr().cast(),
+                    *cursor,
+                );
                 (v.clear)(&mut object.value);
                 return 0;
             } else if !object.comma
                 && container.special.is_null()
                 && dictionary_len(container.value.data.dict) != 0
             {
-                (v.string_error)(
+                (crate::value::typval_retired::reovim_value_string_error)(
                     c"E474: Expected comma before dictionary key: %s"
                         .as_ptr()
                         .cast(),
@@ -715,7 +718,9 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
         let end = buffer.add(length);
         let mut p = skip_json_whitespace(buffer, end);
         if p == end {
-            (v.message)(c"E474: Attempt to decode a blank string".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E474: Attempt to decode a blank string".as_ptr().cast(),
+            );
             return 0;
         }
         let mut stack = NativeVec::<JsonValue> {

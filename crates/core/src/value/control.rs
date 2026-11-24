@@ -14,7 +14,7 @@ unsafe fn item_lock(h: &ControlHost, value: *mut Value, deep: i32, lock: bool, c
     unsafe {
         let v = &*h.values();
         if *h.depth() >= h.max_depth() {
-            (v.message)(h.nested_error());
+            (crate::value::typval_retired::reovim_value_message)(h.nested_error());
             return;
         }
         if deep == 0 {
@@ -136,7 +136,7 @@ unsafe fn parse_sort_args(h: &ControlHost, args: *mut Value, info: *mut SortInfo
             } else if (*arg).kind != NUMBER {
                 (*info).function = get_string(h, arg, false);
             } else if number != 0 {
-                (v.message)(h.invalid_argument());
+                (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
                 return 0;
             }
             let function = (*info).function;
@@ -171,7 +171,7 @@ unsafe fn parse_sort_args(h: &ControlHost, args: *mut Value, info: *mut SortInfo
             }
         }
         if (*args.add(2)).kind != UNKNOWN {
-            if (v.check_arg)(args, 2, DICT) == 0 {
+            if (crate::value::typval_retired::reovim_value_check_arg)(args, 2, DICT) == 0 {
                 return 0;
             }
             (*info).selfdict = (*args.add(2)).data.dict;
@@ -211,18 +211,12 @@ pub struct SortItem {
 }
 pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> i32;
 pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
-pub(super) use crate::ffi::libc_ext::fclose;
+#[cfg(unix)]
+pub(super) use crate::ffi::libc_ext::readlink;
+pub(super) use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-
-unsafe extern "C" {
-    fn strcoll(a: *const u8, b: *const u8) -> i32;
-    fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
-    pub(super) fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;
-    #[cfg(unix)]
-    pub(super) fn readlink(path: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
-}
 unsafe fn stable_result(
     a: *const SortItem,
     b: *const SortItem,
@@ -477,7 +471,9 @@ unsafe fn do_sort(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
                 reovim_tv_list_append(v, list, (*array.add(i)).item);
             }
         } else {
-            (v.message)(c"E702: Sort compare function failed".as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E702: Sort compare function failed".as_ptr().cast(),
+            );
         }
         (v.free)(array.cast());
     }
@@ -514,7 +510,9 @@ unsafe fn do_uniq(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
                 (*item).next
             };
             if (*info).error {
-                (v.message)(c"E882: Uniq compare function failed".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E882: Uniq compare function failed".as_ptr().cast(),
+                );
                 break;
             }
         }
@@ -524,7 +522,7 @@ unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort:
     unsafe {
         let v = &*h.values();
         if (*args).kind != LIST {
-            (v.string_error)(
+            (crate::value::typval_retired::reovim_value_string_error)(
                 h.list_error(),
                 if sort {
                     c"sort()".as_ptr().cast()
@@ -541,7 +539,7 @@ unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort:
         'operation: {
             let list = (*args).data.list;
             let locked = if list.is_null() { 2 } else { (*list).lock };
-            if (v.lock)(
+            if (crate::value::typval_retired::reovim_value_lock)(
                 locked,
                 if sort {
                     c"sort() argument".as_ptr().cast()
@@ -622,7 +620,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
                 return 1;
             }
         } else {
-            (v.func_unref)(function);
+            (crate::value::typval_retired::reovim_value_func_unref)(function);
             if function.cast_const() != h.empty_string() {
                 (v.free)(function.cast());
             }
@@ -634,7 +632,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
 /// # Safety
 /// Partial's dictionary and arguments have already been traversed using copy_id.
 pub unsafe extern "C" fn reovim_value_clear_func_end(
-    host: *const ControlHost,
+    _host: *const ControlHost,
     value: *mut Value,
     copy_id: i32,
 ) {
@@ -648,7 +646,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_end(
             (*partial).dict = ptr::null_mut();
             (*partial).argc = 0;
             assert!((*partial).refs <= 1);
-            ((&*(*host).values()).partial_unref)(partial.cast());
+            (crate::value::typval_retired::reovim_value_partial_unref)(partial.cast());
             (*value).data.pointer = ptr::null_mut();
             assert_eq!((*value).lock, 0);
         }

@@ -101,7 +101,7 @@ timer!(f_timer_info,reovim_f_timer_info,(args:*mut Value,ret:*mut Value)->(),{
 });
 timer!(f_timer_pause,reovim_f_timer_pause,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  let _=ret;let v=values();if (*args).kind!=NUMBER{(v.message)(c"E39: Number expected".as_ptr().cast());return;}
+  let _=ret;let v=values();if (*args).kind!=NUMBER{(crate::value::typval_retired::reovim_value_message)(c"E39: Number expected".as_ptr().cast());return;}
   let paused=crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut())!=0;let t=find_timer_by_nr(crate::value::reovim_tv_get_number_chk(v,args,ptr::null_mut()));
   if !t.is_null(){let old=*field::<bool>(t,PAUSED);if !old && paused{crate::event::watchers::entry_time_watcher_stop(field(t,WATCHER));}else if old && !paused{let timeout=*field::<i64>(t,TIMEOUT) as u64;crate::event::watchers::entry_time_watcher_start(field(t,WATCHER),hosts::reovim_timer_due_cb,timeout,timeout);}*field::<bool>(t,PAUSED)=paused;}
  }

@@ -40,10 +40,10 @@ const FAIL: i32 = 0;
 const OK: i32 = 1;
 
 unsafe fn cursor() -> *mut Position {
-    unsafe { field(retired::curwin, retired::W_CURSOR) }
+    unsafe { field(*retired::curwin(), retired::W_CURSOR) }
 }
 unsafe fn lines() -> i32 {
-    unsafe { load(retired::curbuf, retired::B_ML_LINE_COUNT) }
+    unsafe { load(*retired::curbuf(), retired::B_ML_LINE_COUNT) }
 }
 fn white(c: i32) -> bool {
     c == 32 || c == 9
@@ -137,7 +137,7 @@ unsafe fn findsent(dir: i32, mut count: i32) -> i32 {
 
                 // remember the line where the search started
                 let startlnum = pos.line;
-                let mut cpo = retired::p_cpo;
+                let mut cpo = *retired::p_cpo();
                 let mut cpo_j = false;
                 while *cpo != 0 {
                     if *cpo == b'J' {
@@ -347,8 +347,8 @@ unsafe fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
             return true;
         }
         *s == b'.'
-            && (inmacro(retired::p_sections, s.add(1))
-                || (para == 0 && inmacro(retired::p_para, s.add(1))))
+            && (inmacro(*retired::p_sections(), s.add(1))
+                || (para == 0 && inmacro(*retired::p_para(), s.add(1))))
     }
 }
 export!(reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
@@ -499,10 +499,10 @@ unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -
         retired::cls_bigword = bigword;
 
         // If adjusted cursor position previously, unadjust it.
-        if *retired::p_sel == b'e'
-            && retired::VIsual_active
-            && retired::VIsual_mode == i32::from(b'v')
-            && retired::VIsual_select_exclu_adj
+        if *(*retired::p_sel()) == b'e'
+            && (*retired::VIsual_active())
+            && (*retired::VIsual_mode()) == i32::from(b'v')
+            && (*retired::VIsual_select_exclu_adj())
         {
             retired::reovim_textobject_native_unadjust_for_sel();
         }
@@ -700,13 +700,16 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
         retired::cls_bigword = bigword;
 
         // Correct cursor when 'selection' is exclusive
-        if retired::VIsual_active && *retired::p_sel == b'e' && lt(retired::VIsual, *cursor()) {
+        if (*retired::VIsual_active())
+            && *(*retired::p_sel()) == b'e'
+            && lt(*retired::VIsual(), *cursor())
+        {
             retired::dec_cursor();
         }
 
         // When Visual mode is not active, or when the VIsual area is only one
         // character, select the word and/or white space under the cursor.
-        if !retired::VIsual_active || same(*cursor(), retired::VIsual) {
+        if !(*retired::VIsual_active()) || same(*cursor(), *retired::VIsual()) {
             // Go to start of current word or white space.
             back_in_line();
             start_pos = *cursor();
@@ -736,9 +739,9 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
                 }
             }
 
-            if retired::VIsual_active {
+            if *retired::VIsual_active() {
                 // should do something when inclusive == false !
-                retired::VIsual = start_pos;
+                (*retired::VIsual()) = start_pos;
                 retired::reovim_textobject_native_redraw_inverted(); // update the inversion
             } else {
                 *field::<Position>(oap, retired::OA_START) = start_pos;
@@ -750,7 +753,7 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
         // When count is still > 0, extend with more objects.
         while count > 0 {
             inclusive = true;
-            if retired::VIsual_active && lt(*cursor(), retired::VIsual) {
+            if (*retired::VIsual_active()) && lt(*cursor(), *retired::VIsual()) {
                 // In Visual mode, with cursor at start: move cursor back.
                 if retired::decl(cursor()) == -1 {
                     return FAIL;
@@ -799,8 +802,8 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
             if retired::oneleft() == OK {
                 back_in_line();
                 if cls() == 0 && (*cursor()).col > 0 {
-                    if retired::VIsual_active {
-                        retired::VIsual = *cursor();
+                    if *retired::VIsual_active() {
+                        (*retired::VIsual()) = *cursor();
                     } else {
                         *field::<Position>(oap, retired::OA_START) = *cursor();
                     }
@@ -809,13 +812,13 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
             *cursor() = pos; // put cursor back at end
         }
 
-        if retired::VIsual_active {
-            if *retired::p_sel == b'e' && inclusive && !lt(*cursor(), retired::VIsual) {
+        if *retired::VIsual_active() {
+            if *(*retired::p_sel()) == b'e' && inclusive && !lt(*cursor(), *retired::VIsual()) {
                 retired::inc_cursor();
             }
-            if retired::VIsual_mode == i32::from(b'V') {
-                retired::VIsual_mode = i32::from(b'v');
-                retired::redraw_cmdline = true; // show mode later
+            if (*retired::VIsual_mode()) == i32::from(b'V') {
+                (*retired::VIsual_mode()) = i32::from(b'v');
+                (*retired::redraw_cmdline()) = true; // show mode later
             }
         } else {
             *field::<bool>(oap, retired::OA_INCLUSIVE) = inclusive;
@@ -838,10 +841,10 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
         findsent(FORWARD, 1); // Find start of next sentence.
 
         // When the Visual area is bigger than one character: Extend it.
-        let mut extend = retired::VIsual_active && !same(start_pos, retired::VIsual);
+        let mut extend = (*retired::VIsual_active()) && !same(start_pos, *retired::VIsual());
         loop {
             if extend {
-                if lt(start_pos, retired::VIsual) {
+                if lt(start_pos, *retired::VIsual()) {
                     // Cursor at start of Visual area.
                     // Find out where we are:
                     // - in the white space before a sentence
@@ -918,7 +921,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                         count = count.wrapping_mul(2);
                     }
                     findsent_forward(count, at_start_sent);
-                    if *retired::p_sel == b'e' {
+                    if *(*retired::p_sel()) == b'e' {
                         (*cursor()).col += 1;
                     }
                 }
@@ -974,18 +977,18 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                 }
             }
 
-            if retired::VIsual_active {
+            if *retired::VIsual_active() {
                 // Avoid getting stuck with "is" on a single space before a sentence.
                 if same(start_pos, *cursor()) {
                     extend = true;
                     continue;
                 }
-                if *retired::p_sel == b'e' {
+                if *(*retired::p_sel()) == b'e' {
                     (*cursor()).col += 1;
                 }
-                retired::VIsual = start_pos;
-                retired::VIsual_mode = i32::from(b'v');
-                retired::redraw_cmdline = true; // show mode later
+                (*retired::VIsual()) = start_pos;
+                (*retired::VIsual_mode()) = i32::from(b'v');
+                (*retired::redraw_cmdline()) = true; // show mode later
                 retired::reovim_textobject_native_redraw_inverted(); // update the inversion
             } else {
                 // include a newline after the sentence, if there is one
@@ -1035,7 +1038,7 @@ unsafe fn current_block(
         let mut old_start = old_end;
 
         // If we start on '(', '{', ')', '}', etc., use the whole block inclusive.
-        if !retired::VIsual_active || same(retired::VIsual, *cursor()) {
+        if !(*retired::VIsual_active()) || same(*retired::VIsual(), *cursor()) {
             retired::setpcmark();
             if what == i32::from(b'{') {
                 // ignore indent
@@ -1049,18 +1052,18 @@ unsafe fn current_block(
                 // cursor on '(' or '{', move cursor just after it
                 (*cursor()).col += 1;
             }
-        } else if lt(retired::VIsual, *cursor()) {
-            old_start = retired::VIsual;
-            *cursor() = retired::VIsual; // cursor at low end of Visual
+        } else if lt(*retired::VIsual(), *cursor()) {
+            old_start = *retired::VIsual();
+            *cursor() = *retired::VIsual(); // cursor at low end of Visual
         } else {
-            old_end = retired::VIsual;
+            old_end = *retired::VIsual();
         }
 
         // Search backwards for unclosed '(', '{', etc..
         // Put this position in start_pos.
         // Ignore quotes here.  Keep the "M" flag in 'cpo', as that is what the
         // user wants.
-        let cpo = (&raw const retired::p_cpo).cast_mut();
+        let cpo = (&raw const (*retired::p_cpo())).cast_mut();
         let save_cpo = *cpo;
         *cpo = if option_has(save_cpo, b'M') {
             c"%M".as_ptr().cast()
@@ -1127,7 +1130,7 @@ unsafe fn current_block(
                 }
             }
 
-            if same(start_pos, *end_pos) && retired::VIsual_active {
+            if same(start_pos, *end_pos) && (*retired::VIsual_active()) {
                 *cursor() = old_pos;
                 return FAIL;
             }
@@ -1138,7 +1141,7 @@ unsafe fn current_block(
             if !lt(start_pos, old_start)
                 && !lt(old_end, *cursor())
                 && !same(start_pos, *cursor())
-                && retired::VIsual_active
+                && (*retired::VIsual_active())
             {
                 *cursor() = old_start;
                 retired::decl(cursor());
@@ -1160,15 +1163,15 @@ unsafe fn current_block(
             }
         }
 
-        if retired::VIsual_active {
-            if *retired::p_sel == b'e' {
+        if *retired::VIsual_active() {
+            if *(*retired::p_sel()) == b'e' {
                 retired::inc(cursor());
             }
             if sol && retired::gchar_cursor() != 0 {
                 retired::inc(cursor()); // include the line break
             }
-            retired::VIsual = start_pos;
-            retired::VIsual_mode = i32::from(b'v');
+            (*retired::VIsual()) = start_pos;
+            (*retired::VIsual_mode()) = i32::from(b'v');
             retired::reovim_textobject_native_redraw_inverted(); // update the inversion
             retired::reovim_textobject_native_showmode();
         } else {
@@ -1254,20 +1257,20 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
     unsafe {
         let mut count = count_arg;
         let mut do_include = include;
-        let save_p_ws = retired::p_ws;
+        let save_p_ws = *retired::p_ws();
         let mut is_inclusive = true;
 
-        retired::p_ws = 0;
+        (*retired::p_ws()) = 0;
 
         let old_pos = *cursor();
         let mut old_end = *cursor(); // remember where we started
         let mut old_start = old_end;
-        if !retired::VIsual_active || *retired::p_sel == b'e' {
+        if !(*retired::VIsual_active()) || *(*retired::p_sel()) == b'e' {
             retired::decl(&raw mut old_end); // old_end is inclusive
         }
 
         // If we start on "<aaa>" select that block.
-        if !retired::VIsual_active || same(retired::VIsual, *cursor()) {
+        if !(*retired::VIsual_active()) || same(*retired::VIsual(), *cursor()) {
             retired::setpcmark();
 
             // ignore indent
@@ -1294,11 +1297,11 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                 retired::dec_cursor();
                 old_end = *cursor();
             }
-        } else if lt(retired::VIsual, *cursor()) {
-            old_start = retired::VIsual;
-            *cursor() = retired::VIsual; // cursor at low end of Visual
+        } else if lt(*retired::VIsual(), *cursor()) {
+            old_start = *retired::VIsual();
+            *cursor() = *retired::VIsual(); // cursor at low end of Visual
         } else {
-            old_end = retired::VIsual;
+            old_end = *retired::VIsual();
         }
 
         let retval = 'theend: {
@@ -1374,7 +1377,7 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                     // Exclude the '<' of the end tag.
                     // If the closing tag is on new line, do not decrement cursor, but make
                     // operation exclusive, so that the linefeed will be selected
-                    if *c == b'<' && !retired::VIsual_active && (*cursor()).col == 0 {
+                    if *c == b'<' && !(*retired::VIsual_active()) && (*cursor()).col == 0 {
                         // do not decrement cursor
                         is_inclusive = false;
                     } else if *c == b'<' {
@@ -1402,7 +1405,7 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
 
                     // If we are in Visual mode and now have the same text as before set
                     // "do_include" and try again.
-                    if retired::VIsual_active
+                    if (*retired::VIsual_active())
                         && same(start_pos, old_start)
                         && same(end_pos, old_end)
                     {
@@ -1413,16 +1416,16 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                     }
                 }
 
-                if retired::VIsual_active {
+                if *retired::VIsual_active() {
                     // If the end is before the start there is no text between tags, select
                     // the char under the cursor.
                     if lt(end_pos, start_pos) {
                         *cursor() = start_pos;
-                    } else if *retired::p_sel == b'e' {
+                    } else if *(*retired::p_sel()) == b'e' {
                         retired::inc_cursor();
                     }
-                    retired::VIsual = start_pos;
-                    retired::VIsual_mode = i32::from(b'v');
+                    (*retired::VIsual()) = start_pos;
+                    (*retired::VIsual_mode()) = i32::from(b'v');
                     retired::reovim_textobject_native_redraw_inverted(); // update the inversion
                     retired::reovim_textobject_native_showmode();
                 } else {
@@ -1441,7 +1444,7 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
             }
         };
 
-        retired::p_ws = save_p_ws;
+        (*retired::p_ws()) = save_p_ws;
         retval
     }
 }
@@ -1464,10 +1467,10 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
         let mut start_lnum = (*cursor()).line;
 
         // When visual area is more than one line: extend it.
-        let mut extend = retired::VIsual_active && start_lnum != retired::VIsual.line;
+        let mut extend = (*retired::VIsual_active()) && start_lnum != (*retired::VIsual()).line;
         loop {
             if extend {
-                let dir = if start_lnum < retired::VIsual.line {
+                let dir = if start_lnum < (*retired::VIsual()).line {
                     BACKWARD
                 } else {
                     FORWARD
@@ -1589,18 +1592,18 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
                 }
             }
 
-            if retired::VIsual_active {
+            if *retired::VIsual_active() {
                 // Problem: when doing "Vipipip" crossing two paragraphs is not handled
                 // right.  Check for a second line of white space.
-                if retired::VIsual_mode == i32::from(b'V') && start_lnum == (*cursor()).line {
+                if (*retired::VIsual_mode()) == i32::from(b'V') && start_lnum == (*cursor()).line {
                     extend = true;
                     continue;
                 }
-                if retired::VIsual.line != start_lnum {
-                    retired::VIsual.line = start_lnum;
-                    retired::VIsual.col = 0;
+                if (*retired::VIsual()).line != start_lnum {
+                    (*retired::VIsual()).line = start_lnum;
+                    (*retired::VIsual()).col = 0;
                 }
-                retired::VIsual_mode = i32::from(b'V');
+                (*retired::VIsual_mode()) = i32::from(b'V');
                 retired::reovim_textobject_native_redraw_inverted(); // update the inversion
                 retired::reovim_textobject_native_showmode();
             } else {
@@ -1691,56 +1694,56 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
         let mut inside_quotes = false; // Looks like "i'" done before
         let mut selected_quote = false; // Has quote inside selection
         let mut i: i32;
-        let mut restore_vis_bef = false; // restore VIsual on abort
+        let mut restore_vis_bef = false; // restore (*VIsual()) on abort
 
         // When 'selection' is "exclusive" move the cursor to where it would be
         // with 'selection' "inclusive", so that the logic is the same for both.
         // The cursor then is moved forward after adjusting the area.
-        if retired::VIsual_active {
+        if *retired::VIsual_active() {
             // this only works within one line
-            if retired::VIsual.line != (*cursor()).line {
+            if (*retired::VIsual()).line != (*cursor()).line {
                 return false;
             }
 
-            vis_bef_curs = lt(retired::VIsual, *cursor());
-            vis_empty = same(retired::VIsual, *cursor());
-            if *retired::p_sel == b'e' {
+            vis_bef_curs = lt(*retired::VIsual(), *cursor());
+            vis_empty = same(*retired::VIsual(), *cursor());
+            if *(*retired::p_sel()) == b'e' {
                 if vis_bef_curs {
                     retired::dec_cursor();
                     did_exclusive_adj = true;
                 } else if !vis_empty {
-                    retired::dec(&raw mut retired::VIsual);
+                    retired::dec(&raw mut (*retired::VIsual()));
                     did_exclusive_adj = true;
                 }
-                vis_empty = same(retired::VIsual, *cursor());
+                vis_empty = same(*retired::VIsual(), *cursor());
                 if !vis_bef_curs && !vis_empty {
                     // VIsual needs to be start of Visual selection.
-                    core::ptr::swap(cursor(), (&raw mut retired::VIsual));
+                    core::ptr::swap(cursor(), (&raw mut (*retired::VIsual())));
                     vis_bef_curs = true;
                     restore_vis_bef = true;
                 }
             }
         }
 
-        let qe = load::<*mut u8>(retired::curbuf, retired::B_P_QE);
+        let qe = load::<*mut u8>(*retired::curbuf(), retired::B_P_QE);
         let found = 'search: {
             if !vis_empty {
                 // Check if the existing selection exactly spans the text inside
                 // quotes.
                 if vis_bef_curs {
-                    inside_quotes = retired::VIsual.col > 0
-                        && at(retired::VIsual.col - 1) == quotechar
+                    inside_quotes = (*retired::VIsual()).col > 0
+                        && at((*retired::VIsual()).col - 1) == quotechar
                         && at((*cursor()).col) != 0
                         && at((*cursor()).col + 1) == quotechar;
-                    i = retired::VIsual.col;
+                    i = (*retired::VIsual()).col;
                     col_end = (*cursor()).col;
                 } else {
                     inside_quotes = (*cursor()).col > 0
                         && at((*cursor()).col - 1) == quotechar
-                        && at(retired::VIsual.col) != 0
-                        && at(retired::VIsual.col + 1) == quotechar;
+                        && at((*retired::VIsual()).col) != 0
+                        && at((*retired::VIsual()).col + 1) == quotechar;
                     i = (*cursor()).col;
-                    col_end = retired::VIsual.col;
+                    col_end = (*retired::VIsual()).col;
                 }
 
                 // Find out if we have a quote in the selection.
@@ -1840,12 +1843,12 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
             true
         };
         if !found {
-            if retired::VIsual_active && *retired::p_sel == b'e' {
+            if (*retired::VIsual_active()) && *(*retired::p_sel()) == b'e' {
                 if did_exclusive_adj {
                     retired::inc_cursor();
                 }
                 if restore_vis_bef {
-                    core::ptr::swap(cursor(), (&raw mut retired::VIsual));
+                    core::ptr::swap(cursor(), (&raw mut (*retired::VIsual())));
                 }
             }
             return false;
@@ -1871,7 +1874,7 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
             col_start += 1;
         }
         (*cursor()).col = col_start;
-        if retired::VIsual_active {
+        if *retired::VIsual_active() {
             // Set the start of the Visual area when the Visual area was empty, we
             // were just inside quotes or the Visual area didn't start at a quote
             // and didn't include a quote.
@@ -1879,11 +1882,11 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                 || (vis_bef_curs
                     && !selected_quote
                     && (inside_quotes
-                        || (at(retired::VIsual.col) != quotechar
-                            && (retired::VIsual.col == 0
-                                || at(retired::VIsual.col - 1) != quotechar))))
+                        || (at((*retired::VIsual()).col) != quotechar
+                            && ((*retired::VIsual()).col == 0
+                                || at((*retired::VIsual()).col - 1) != quotechar))))
             {
-                retired::VIsual = *cursor();
+                (*retired::VIsual()) = *cursor();
                 retired::reovim_textobject_native_redraw_inverted();
             }
         } else {
@@ -1897,10 +1900,10 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
             // After vi" another i" must include the ".
             inclusive = true;
         }
-        if retired::VIsual_active {
+        if *retired::VIsual_active() {
             if vis_empty || vis_bef_curs {
                 // decrement cursor when 'selection' is not exclusive
-                if *retired::p_sel != b'e' {
+                if *(*retired::p_sel()) != b'e' {
                     retired::dec_cursor();
                 }
             } else {
@@ -1909,18 +1912,18 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                 // quote.
                 if inside_quotes
                     || (!selected_quote
-                        && at(retired::VIsual.col) != quotechar
-                        && (at(retired::VIsual.col) == 0
-                            || at(retired::VIsual.col + 1) != quotechar))
+                        && at((*retired::VIsual()).col) != quotechar
+                        && (at((*retired::VIsual()).col) == 0
+                            || at((*retired::VIsual()).col + 1) != quotechar))
                 {
                     retired::dec_cursor();
-                    retired::VIsual = *cursor();
+                    (*retired::VIsual()) = *cursor();
                 }
                 (*cursor()).col = col_start;
             }
-            if retired::VIsual_mode == i32::from(b'V') {
-                retired::VIsual_mode = i32::from(b'v');
-                retired::redraw_cmdline = true; // show mode later
+            if (*retired::VIsual_mode()) == i32::from(b'V') {
+                (*retired::VIsual_mode()) = i32::from(b'v');
+                (*retired::redraw_cmdline()) = true; // show mode later
             }
         } else {
             // Set inclusive and other oap's flags.

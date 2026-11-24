@@ -46,7 +46,10 @@ text_builtin!(f_setfperm, reovim_f_setfperm, {
             return;
         }
         if garray::string_len(mode) != 9 {
-            (v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), mode);
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E475: Invalid argument: %s".as_ptr().cast(),
+                mode,
+            );
             return;
         }
         let mut bits = 0;

@@ -29,29 +29,85 @@ pub(super) use crate::value::typval_retired::{
     entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
 };
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) static mut called_vim_beep: bool;
-    pub(super) static mut suppress_errthrow: bool;
-    pub(super) static mut emsg_silent: i32;
-    pub(super) static mut emsg_on_display: bool;
-    pub(super) static mut IObuff: [u8; IOSIZE];
-    pub(super) static mut trylevel: i32;
-    pub(super) static mut called_emsg: i32;
-    pub(super) static mut in_assert_fails: bool;
-    pub(super) static mut no_wait_return: i32;
-    pub(super) static mut did_emsg: i32;
-    pub(super) static mut got_int: bool;
-    pub(super) static mut msg_col: i32;
-    pub(super) static mut need_wait_return: bool;
-    pub(super) static mut lines_left: i32;
-    pub(super) static Rows: i32;
-    pub(super) static mut emsg_assert_fails_msg: *mut u8;
-    pub(super) static mut emsg_assert_fails_lnum: c_long;
-    pub(super) static mut emsg_assert_fails_context: *mut u8;
-    pub(super) static e_cant_read_file_str: u8;
-    pub(super) fn msg_reset_scroll();
+#[inline]
+pub(super) fn called_vim_beep() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::called_vim_beep).cast()
 }
+#[inline]
+pub(super) fn suppress_errthrow() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::suppress_errthrow).cast()
+}
+#[inline]
+pub(super) fn emsg_silent() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::emsg_silent).cast()
+}
+#[inline]
+pub(super) fn emsg_on_display() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::emsg_on_display).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn IObuff() -> *mut [u8; IOSIZE] {
+    (&raw mut crate::startup::globals_retired::IObuff).cast()
+}
+#[inline]
+pub(super) fn trylevel() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::trylevel).cast()
+}
+#[inline]
+pub(super) fn called_emsg() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::called_emsg).cast()
+}
+#[inline]
+pub(super) fn in_assert_fails() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::in_assert_fails).cast()
+}
+#[inline]
+pub(super) fn no_wait_return() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::no_wait_return).cast()
+}
+#[inline]
+pub(super) fn did_emsg() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::did_emsg).cast()
+}
+#[inline]
+pub(super) fn got_int() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::got_int).cast()
+}
+#[inline]
+pub(super) fn msg_col() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::msg_col).cast()
+}
+#[inline]
+pub(super) fn need_wait_return() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::need_wait_return).cast()
+}
+#[inline]
+pub(super) fn lines_left() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::lines_left).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn Rows() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::Rows).cast()
+}
+#[inline]
+pub(super) fn emsg_assert_fails_msg() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::emsg_assert_fails_msg).cast()
+}
+#[inline]
+pub(super) fn emsg_assert_fails_lnum() -> *mut c_long {
+    (&raw mut crate::startup::globals_retired::emsg_assert_fails_lnum).cast()
+}
+#[inline]
+pub(super) fn emsg_assert_fails_context() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::emsg_assert_fails_context).cast()
+}
+#[inline]
+pub(super) fn e_cant_read_file_str() -> *const u8 {
+    (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast()
+}
+pub(super) use crate::ui::retired::msg::msg_reset_scroll;
 
 /// `IOSIZE` (`1024 + 1`).
 pub(super) const IOSIZE: usize = 1025;
@@ -152,7 +208,7 @@ pub(super) unsafe fn reovim_testing_file_error(
         crate::message::format_to_buf_safelen(
             buffer,
             size,
-            &raw const e_cant_read_file_str,
+            &raw const (*e_cant_read_file_str()),
             &[crate::message::FormatArg::Str(name)],
         )
     }

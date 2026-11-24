@@ -55,7 +55,7 @@ pub unsafe extern "C" fn reovim_mapping_clear(
         let h = &*host;
         let local = CStr::from_ptr(argument.cast()).to_bytes() == b"<buffer>";
         if !local && *argument != 0 {
-            ((*(*(*h.options).windows).values).message)(h.invalid_argument);
+            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument);
             return;
         }
         let mode = reovim_get_map_mode(&mut command, force, h);

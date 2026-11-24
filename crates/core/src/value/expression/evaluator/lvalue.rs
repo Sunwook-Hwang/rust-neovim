@@ -123,7 +123,7 @@ lvalue!(get_lval,reovim_lvalue_get,(name:*mut u8,result:*mut Value,lp:*mut LValu
         if !start.is_null(){
             if unlet && !matches!(*cursor,b' '|b'\t'|b'['|b'.') && !e.ends_command(i32::from(*cursor)){hosts::reovim_lvalue_diagnostic(9,cursor,0);return ptr::null_mut();}
             (*lp).expanded=reovim_make_expanded_name(ev,name,start.cast_mut(),end.cast_mut(),cursor);(*lp).name=(*lp).expanded;
-            if (*lp).expanded.is_null(){if !(e.aborting)() && flags&2==0{*hosts::emsg_severe_ptr()=true;hosts::reovim_lvalue_diagnostic(10,name,0);return ptr::null_mut();}(*lp).len=0;}
+            if (*lp).expanded.is_null(){if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && flags&2==0{*hosts::emsg_severe_ptr()=true;hosts::reovim_lvalue_diagnostic(10,name,0);return ptr::null_mut();}(*lp).len=0;}
             else{(*lp).len=garray::string_len((*lp).name);}
         }else{(*lp).name=name;(*lp).len=cursor.offset_from(name) as usize;}
         if !matches!(*cursor,b'['|b'.') || (*lp).name.is_null(){return cursor;}
@@ -146,7 +146,7 @@ lvalue!(set_var_lval,reovim_lvalue_set,(lp:*mut LValue,end:*mut u8,result:*mut V
             let saved=*end;*end=0;
             if !(*lp).blob.is_null(){
                 if !op.is_null() && *op!=b'='{hosts::reovim_lvalue_diagnostic(13,op,0);return;}
-                if (v.lock)((*(*lp).blob).lock,(*lp).name,v.cstring){return;}
+                if (crate::value::typval_retired::reovim_value_lock)((*(*lp).blob).lock,(*lp).name,v.cstring){return;}
                 if (*lp).range && (*result).kind==BLOB{
                     if (*lp).empty_end{(*lp).last=(*(*lp).blob).array.len-1;}
                     if crate::value::reovim_tv_blob_set_range(v,(*lp).blob,i64::from((*lp).first),i64::from((*lp).last),result)==0{return;}
@@ -158,14 +158,14 @@ lvalue!(set_var_lval,reovim_lvalue_set,(lp:*mut LValue,end:*mut u8,result:*mut V
                 if constant{hosts::reovim_lvalue_diagnostic(14,(*lp).name,0);*end=saved;return;}
                 let mut item=ptr::null_mut();let mut value=core::mem::MaybeUninit::<Value>::uninit();
                 if reovim_eval_variable(ev,(*lp).name,(*lp).len as i32,value.as_mut_ptr(),&mut item,true,false)==1{
-                    if (item.is_null() || (!reovim_var_check_ro(ev,i32::from((*item).flags),(*lp).name,v.cstring) && !crate::value::expression::reovim_tv_check_lock(e.expression,ptr::addr_of!((*item).value),(*lp).name,v.cstring))) && (v.mod_op)(value.as_mut_ptr(),result,op)==1{e.set_var((*lp).name,(*lp).len,value.as_mut_ptr(),false);}
+                    if (item.is_null() || (!reovim_var_check_ro(ev,i32::from((*item).flags),(*lp).name,v.cstring) && !crate::value::expression::reovim_tv_check_lock(e.expression,ptr::addr_of!((*item).value),(*lp).name,v.cstring))) && (crate::value::expression::executor::entry_eexe_mod_op)(value.as_mut_ptr(),result,op)==1{e.set_var((*lp).name,(*lp).len,value.as_mut_ptr(),false);}
                     (v.clear)(value.as_mut_ptr());
                 }
             }else{hosts::set_var_const((*lp).name,(*lp).len,result,copy,constant);}
             *end=saved;return;
         }
         let lock=if (*lp).key.is_null(){(*(*lp).tv).lock}else{(*(*(*lp).tv).data.dict).lock};
-        if (v.lock)(lock,(*lp).name,v.cstring){return;}
+        if (crate::value::typval_retired::reovim_value_lock)(lock,(*lp).name,v.cstring){return;}
         if (*lp).range{
             if constant{hosts::reovim_lvalue_diagnostic(15,(*lp).name,0);return;}
             crate::value::reovim_tv_list_assign_range(v,(*lp).list,(*result).data.list,(*lp).first,(*lp).last,(*lp).empty_end,op,(*lp).name);return;
@@ -182,7 +182,7 @@ lvalue!(set_var_lval,reovim_lvalue_set,(lp:*mut LValue,end:*mut u8,result:*mut V
             if crate::value::reovim_tv_dict_add(v,target,item)==0{(v.free)(item.cast());return;}(*lp).tv=ptr::addr_of_mut!((*item).value);
         }else{
             if watched{crate::value::reovim_tv_copy(v,(*lp).tv,&mut old);}
-            if !op.is_null() && *op!=b'='{(v.mod_op)((*lp).tv,result,op);modify=true;}else{(v.clear)((*lp).tv);}
+            if !op.is_null() && *op!=b'='{(crate::value::expression::executor::entry_eexe_mod_op)((*lp).tv,result,op);modify=true;}else{(v.clear)((*lp).tv);}
         }
         if !modify{
             if copy{crate::value::reovim_tv_copy(v,result,(*lp).tv);}
@@ -201,10 +201,10 @@ lvalue!(f_islocked,reovim_f_islocked,(args:*mut Value,ret:*mut Value)->(),{
   let v=values();(*ret).data.number= -1;let mut buffer=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(v,args,buffer.as_mut_ptr());let name=if p.is_null(){v.empty.cast_mut()}else{p.cast_mut()};
   let mut lv=core::mem::MaybeUninit::<LValue>::uninit();let lp=lv.as_mut_ptr();let end=get_lval(name,ptr::null_mut(),lp,false,false,4|16,2);
   if !end.is_null() && !(*lp).name.is_null(){
-   if *end!=0{(v.string_error)(if (*lp).len==0{c"E475: Invalid argument: %s".as_ptr().cast()}else{c"E488: Trailing characters: %s".as_ptr().cast()},end);}
+   if *end!=0{(crate::value::typval_retired::reovim_value_string_error)(if (*lp).len==0{c"E475: Invalid argument: %s".as_ptr().cast()}else{c"E488: Trailing characters: %s".as_ptr().cast()},end);}
    else if (*lp).tv.is_null(){let di=reovim_find_var(ev,(*lp).name,(*lp).len,ptr::null_mut(),1);if !di.is_null(){(*ret).data.number=i64::from((*di).flags&8!=0 || crate::value::reovim_tv_islocked(v,ptr::addr_of!((*di).value)));}}
-   else if (*lp).range{(v.message)(c"E786: Range not allowed".as_ptr().cast());}
-   else if !(*lp).key.is_null(){(v.string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),(*lp).key);}
+   else if (*lp).range{(crate::value::typval_retired::reovim_value_message)(c"E786: Range not allowed".as_ptr().cast());}
+   else if !(*lp).key.is_null(){(crate::value::typval_retired::reovim_value_string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),(*lp).key);}
    else if !(*lp).list.is_null(){(*ret).data.number=i64::from(crate::value::reovim_tv_islocked(v,ptr::addr_of!((*(*lp).item).value)));}
    else{(*ret).data.number=i64::from(crate::value::reovim_tv_islocked(v,ptr::addr_of!((*(*lp).dict_item).value)));}
   }clear_lval(lp);

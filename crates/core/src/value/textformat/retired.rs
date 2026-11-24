@@ -65,35 +65,87 @@ pub(super) use crate::value::mbyte::retired::{
 pub(super) use crate::value::operators::retired::do_join;
 pub(super) use crate::value::window::retired::win_fdccol_count;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn msgmore(n: i32);
-    pub(super) fn startPS(lnum: i32, para: i32, both: bool) -> bool;
-    pub(super) fn was_set_insecurely(wp: *mut c_void, opt_idx: i32, opt_flags: i32) -> i32;
-}
+pub(super) use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
+pub(super) use crate::ui::retired::msg::msgmore;
+pub(super) use crate::value::textobject_retired::startPS;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static mut firstwin: *mut c_void;
-    pub(super) static mut cmdwin_buf: *mut c_void;
-    pub(super) static p_paste: i32;
-    pub(super) static mut State: i32;
-    pub(super) static got_int: bool;
-    pub(super) static Insstart: Position;
-    pub(super) static mut replace_offset: i32;
-    pub(super) static mut old_indent: i32;
-    pub(super) static mut did_ai: bool;
-    pub(super) static mut did_si: bool;
-    pub(super) static mut can_si: bool;
-    pub(super) static mut can_si_back: bool;
-    pub(super) static mut saved_cursor: Position;
-    /// `cmdmod`; `cmod_flags` is its first member (`offsetof(cmdmod_T, cmod_flags) == 0`).
-    pub(super) static cmdmod: i32;
-    pub(super) static mut p_smd: i32;
-    pub(super) static mut sandbox: i32;
-    pub(super) static mut current_sctx: u8;
+#[inline]
+pub(super) fn curbuf() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curbuf).cast()
+}
+#[inline]
+pub(super) fn curwin() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curwin).cast()
+}
+#[inline]
+pub(super) fn firstwin() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::firstwin).cast()
+}
+#[inline]
+pub(super) fn cmdwin_buf() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::cmdwin_buf).cast()
+}
+#[inline]
+pub(super) fn p_paste() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_paste).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn State() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::State).cast()
+}
+#[inline]
+pub(super) fn got_int() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::got_int).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn Insstart() -> *mut Position {
+    (&raw mut crate::startup::globals_retired::Insstart).cast()
+}
+#[inline]
+pub(super) fn replace_offset() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::replace_offset).cast()
+}
+#[inline]
+pub(super) fn old_indent() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::old_indent).cast()
+}
+#[inline]
+pub(super) fn did_ai() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::did_ai).cast()
+}
+#[inline]
+pub(super) fn did_si() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::did_si).cast()
+}
+#[inline]
+pub(super) fn can_si() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::can_si).cast()
+}
+#[inline]
+pub(super) fn can_si_back() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::can_si_back).cast()
+}
+#[inline]
+pub(super) fn saved_cursor() -> *mut Position {
+    (&raw mut crate::startup::globals_retired::saved_cursor).cast()
+}
+#[inline]
+pub(super) fn cmdmod() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::cmdmod).cast()
+}
+#[inline]
+pub(super) fn p_smd() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::p_smd).cast()
+}
+#[inline]
+pub(super) fn sandbox() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::sandbox).cast()
+}
+#[inline]
+pub(super) fn current_sctx() -> *mut u8 {
+    (&raw mut crate::startup::globals_retired::current_sctx).cast()
 }
 // File-scope state of the retired C file.
 /// auto_format() added an extra space under the cursor.
@@ -168,7 +220,7 @@ pub(super) const OA_END_ADJUSTED: usize = 18;
 // lists them so the retirement test can compare the host fields against them.
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_coladvance(col: i32) {
     unsafe {
-        coladvance(curwin, col);
+        coladvance(*curwin(), col);
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_dec() {
@@ -206,7 +258,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_set_indent(size: i32) {
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_redraw_valid() {
     unsafe {
-        update_topline(curwin);
+        update_topline(*curwin());
         redraw_curbuf_later(UPD_VALID);
     }
 }
@@ -232,10 +284,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_insertchar(
     unsafe { insertchar(0, flags, second_indent) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_check_cursor_col() {
-    unsafe { check_cursor_col(curwin) }
+    unsafe { check_cursor_col(*curwin()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_check_cursor() {
-    unsafe { check_cursor(curwin) }
+    unsafe { check_cursor(*curwin()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_replace_line(lnum: i32, line: *mut u8) {
     unsafe {
@@ -248,13 +300,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_textformat_del_char() {
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_fdccol() -> i32 {
-    unsafe { win_fdccol_count(curwin) }
+    unsafe { win_fdccol_count(*curwin()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_beginline() {
     unsafe { beginline(BL_WHITE_FIX) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_insecure() -> bool {
-    unsafe { was_set_insecurely(curwin, OPT_FORMATEXPR, OPT_LOCAL) != 0 }
+    unsafe { was_set_insecurely(*curwin(), OPT_FORMATEXPR, OPT_LOCAL) != 0 }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_textformat_fex_vars(
     lnum: i32,

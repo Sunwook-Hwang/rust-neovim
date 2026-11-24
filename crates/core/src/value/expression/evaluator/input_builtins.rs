@@ -41,7 +41,7 @@ input_builtin!(f_inputsecret,reovim_f_inputsecret,(h,args:*mut Value,ret:*mut Va
  unsafe{*h.stars+=1;*h.secret=true;f_input(h,args,ret);*h.stars-=1;*h.secret=false;}
 });
 input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);if (*args).kind!=LIST{(v.string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"inputlist()".as_ptr().cast());return;}
+ unsafe{let _v=values(h);if (*args).kind!=LIST{(crate::value::typval_retired::reovim_value_string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"inputlist()".as_ptr().cast());return;}
   funcs_retired::native::msg_ext_set_kind(c"confirm".as_ptr().cast());funcs_retired::native::msg_start();*h.row=*h.rows-1;*h.lines_left= *h.rows;*h.scroll=1;funcs_retired::native::msg_clr_eos();let list=(*args).data.list;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};while !item.is_null(){let mut buf=[0u8;65];funcs_retired::native::msg_puts(string(h,ptr::addr_of!((*item).value),buf.as_mut_ptr()));if !input_builtins_funcs_retired::reovim_evaluator_input_messages() || !(*item).next.is_null(){funcs_retired::native::msg_putchar(10);}item=(*item).next;}
   let mut mouse=false;let mut selected=funcs_retired::native::prompt_for_input(ptr::null_mut(),0,false,&mut mouse);if mouse{selected=if list.is_null(){0}else{(*list).len}-(*h.command_row-*h.mouse_row);}(*ret).data.number=i64::from(selected);
  }

@@ -80,7 +80,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                     let current = *h.current_win;
                     crate::screen::reovim_redraw_later(current, 10, screen);
                     scroll::reovim_cursor_correct(current, view.scroll);
-                    *field::<bool>(*h.current_win, h.win_redraw_status) = true;
+                    *field::<bool>(*h.current_win, 700_usize) = true;
                 }
                 if sync_h {
                     let mut context = core::mem::MaybeUninit::<

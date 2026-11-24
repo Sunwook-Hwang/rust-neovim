@@ -27,7 +27,7 @@ builtin!(rpcstart, (args, ret, _data), {
     let values = retired::values();
     let v = &*values;
     if (*args).kind != STRING || !matches!((*args.add(1)).kind, LIST | UNKNOWN) {
-        (v.message)(retired::invalid_argument());
+        (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
         return;
     }
     let mut list = ptr::null_mut();
@@ -50,7 +50,7 @@ builtin!(rpcstart, (args, ret, _data), {
     }
     let program = (*args).data.string;
     if program.is_null() || *program == 0 {
-        (v.message)(retired::spawn_failed());
+        (crate::value::typval_retired::reovim_value_message)(retired::spawn_failed());
         return;
     }
     let argv = (v.malloc)((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
@@ -83,9 +83,9 @@ builtin!(rpcstop, (args, ret, data), {
     if retired::check_secure() {
         return;
     }
-    let values = retired::values();
+    let _values = retired::values();
     if (*args).kind != NUMBER {
-        ((*values).message)(retired::invalid_argument());
+        (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
         return;
     }
     let id = (*args).data.number as u64;
@@ -95,7 +95,7 @@ builtin!(rpcstop, (args, ret, data), {
         let mut error = ptr::null();
         (*ret).data.number = i64::from(retired::native_close_rpc(id, &mut error));
         if (*ret).data.number == 0 {
-            ((*values).message)(error);
+            (crate::value::typval_retired::reovim_value_message)(error);
         }
     }
 });

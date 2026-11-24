@@ -2881,8 +2881,8 @@ unsafe fn findmatchlimit(
 export!(reovim_findmatchlimit,findmatchlimit,(oap:*mut c_void,init:i32,flags:i32,maxtravel:i64)->*mut crate::value::mbyte::Position);
 unsafe fn f_setcharsearch(h: &SearchHost, args: *mut crate::value::Value) {
     unsafe {
-        let v = &*h.values;
-        if (v.check_arg)(args, 0, 5) == 0 {
+        let _v = &*h.values;
+        if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, 5) == 0 {
             return;
         }
         let dict = (*args).data.dict;
@@ -3025,7 +3025,7 @@ impl SearchHost {
     #[inline]
     unsafe fn missing_pattern(&self, subst: bool) {
         unsafe {
-            ((*self.values).message)(
+            (crate::value::typval_retired::reovim_value_message)(
                 if subst {
                     c"E33: No previous substitute regular expression"
                 } else {
@@ -3208,7 +3208,12 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn invalid_count_pos(&self, arg: *const u8) {
-        unsafe { ((*self.values).string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), arg) }
+        unsafe {
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E475: Invalid argument: %s".as_ptr().cast(),
+                arg,
+            )
+        }
     }
     #[inline]
     unsafe fn time_limit(&self, msec: i64) -> u64 {
@@ -3272,24 +3277,34 @@ impl SearchHost {
     #[inline]
     unsafe fn search_error(&self, kind: i32, pattern: *const u8) {
         unsafe {
-            let v = &*self.values;
+            let _v = &*self.values;
             match kind {
-                0 => (v.string_error)(c"E383: Invalid search string: %s".as_ptr().cast(), pattern),
-                1 => (v.message)(c"Interrupted".as_ptr().cast()),
-                2 => (v.string_error)(c"E486: Pattern not found: %s".as_ptr().cast(), pattern),
-                3 => (v.string_error)(
+                0 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E383: Invalid search string: %s".as_ptr().cast(),
+                    pattern,
+                ),
+                1 => (crate::value::typval_retired::reovim_value_message)(
+                    c"Interrupted".as_ptr().cast(),
+                ),
+                2 => (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E486: Pattern not found: %s".as_ptr().cast(),
+                    pattern,
+                ),
+                3 => (crate::value::typval_retired::reovim_value_string_error)(
                     c"E384: Search hit TOP without match for: %s"
                         .as_ptr()
                         .cast(),
                     pattern,
                 ),
-                4 => (v.string_error)(
+                4 => (crate::value::typval_retired::reovim_value_string_error)(
                     c"E385: Search hit BOTTOM without match for: %s"
                         .as_ptr()
                         .cast(),
                     pattern,
                 ),
-                5 => (v.message)(c"E386: Expected '?' or '/'  after ';'".as_ptr().cast()),
+                5 => (crate::value::typval_retired::reovim_value_message)(
+                    c"E386: Expected '?' or '/'  after ';'".as_ptr().cast(),
+                ),
                 _ => {}
             }
         }

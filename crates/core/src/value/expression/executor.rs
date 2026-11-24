@@ -177,7 +177,7 @@ unsafe fn tv_op_float(
 expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (e: *const ExpressionHost, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
     unsafe {
         if matches!((*b).kind, FUNC | DICT) || (matches!((*b).kind, BOOL | SPECIAL) && *op == b'.') {
-            (values(e).string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); return 0;
+            (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); return 0;
         }
         let result = match (*a).kind {
             BLOB => tv_op_blob(e, a, b, op),
@@ -187,7 +187,7 @@ expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (e: *const Expr
             UNKNOWN => std::process::abort(),
             _ => 0,
         };
-        if result != 1 { (values(e).string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); }
+        if result != 1 { (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); }
         result
     }
 });

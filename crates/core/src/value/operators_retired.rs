@@ -23,29 +23,9 @@ use core::{
     ptr,
 };
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CharInfo {
-    value: i32,
-    len: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct StrCharInfo {
-    ptr: *mut u8,
-    chr: CharInfo,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CharSize {
-    width: i32,
-    head: i32,
-}
-
-#[repr(C, align(8))]
-struct CharsizeArg([u8; 256]);
+use crate::cursor::CharSize;
+use crate::input::edit::text::CharacterSizeContext as CharsizeArg;
+use crate::render::{CharInfo, StrCharInfo};
 const _: () = assert!(size_of::<CharsizeArg>() == 256);
 
 #[repr(C)]
@@ -64,249 +44,179 @@ const _: () = assert!(size_of::<Typval>() == 16);
 
 use crate::extmark::native::extmark_splice_cols;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    static mut restart_edit: i32;
-    static mut finish_op: bool;
-    static mut motion_force: i32;
-    static mut disable_fold_update: i32;
-    static e_invarg: u8;
-    static mut virtual_op: i32;
-    static got_int: bool;
-    static utf8len_tab: [u8; 256];
-    fn internal_error(where_: *const u8);
-    fn u_save(top: i32, bot: i32) -> i32;
-    fn get_cursor_line_ptr() -> *mut u8;
-    fn preprocs_left() -> bool;
-    fn beginline(flags: i32);
-    fn foldOpenCursor();
-    fn msg_keep(s: *const u8, hl_id: i32, keep_tabs: bool, multiline: bool) -> bool;
-    fn ml_get_len(lnum: i32) -> i32;
-    fn changed_lines(
-        buf: *mut c_void,
-        lnum: i32,
-        col: i32,
-        lnume: i32,
-        xtra: i32,
-        do_buf_event: bool,
-    );
-    fn get_indent() -> i32;
-    fn get_sw_value_indent(buf: *mut c_void, left: bool) -> i32;
-    fn get_cursor_line_len() -> i32;
-    fn utfc_ptr2len(p: *const u8) -> i32;
-    fn init_charsize_arg(
-        csarg: *mut CharsizeArg,
-        wp: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-    ) -> bool;
-    fn charsize_fast(csarg: *mut CharsizeArg, cur: *const u8, vcol: i32, chr: i32) -> CharSize;
-    fn charsize_regular(csarg: *mut CharsizeArg, cur: *const u8, vcol: i32, chr: i32) -> CharSize;
-    fn utf_ptr2CharInfo_impl(p: *const u8, len: usize) -> i32;
-    fn utfc_next_impl(cur: StrCharInfo) -> StrCharInfo;
-    fn tabstop_fromto(
-        start_col: i32,
-        end_col: i32,
-        ts_val: i32,
-        vts: *const i32,
-        ntabs: *mut i32,
-        nspcs: *mut i32,
-    );
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn ml_replace(lnum: i32, line: *mut u8, copy: bool) -> i32;
-    fn changed_bytes(lnum: i32, col: i32);
-    fn ml_get(lnum: i32) -> *mut u8;
-    fn utf_head_off(base: *const u8, p: *const u8) -> i32;
-    fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8;
-    fn ins_char(c: i32);
-    fn dec_cursor() -> i32;
-    fn dec(lp: *mut Position) -> i32;
-    fn inc(lp: *mut Position) -> i32;
-    fn ml_get_pos_len(pos: *mut Position) -> i32;
-    fn ml_get_pos(pos: *mut Position) -> *mut u8;
-    fn redraw_curbuf_later(type_: i32);
-    fn gchar_pos(pos: *mut Position) -> i32;
-    fn mb_islower(c: i32) -> bool;
-    fn mb_isupper(c: i32) -> bool;
-    fn mb_toupper(c: i32) -> i32;
-    fn mb_tolower(c: i32) -> i32;
-    fn del_bytes(count: i32, fixpos_arg: bool, use_delcombine: bool) -> i32;
-    fn utf_ptr2len(p: *const u8) -> i32;
-    fn get_cursor_pos_ptr() -> *mut u8;
-    fn gchar_cursor() -> i32;
-    fn prep_redo(regname: i32, num: i32, cmd1: i32, cmd2: i32, cmd3: i32, cmd4: i32, cmd5: i32);
-    fn prep_redo_num2(
-        regname: i32,
-        num1: i32,
-        cmd1: i32,
-        cmd2: i32,
-        num2: i32,
-        cmd3: i32,
-        cmd4: i32,
-        cmd5: i32,
-    );
-    fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
-    fn AppendToRedobuffLit(s: *const u8, len: i32);
-    fn AppendToRedobuff(s: *const u8);
-    fn AppendToRedobuffSpec(s: *const u8);
-    fn ResetRedobuff();
-    fn AppendNumberToRedobuff(n: i64);
-    fn validate_virtcol(wp: *mut c_void);
-    fn restore_visual_mode();
-    fn unadjust_for_sel() -> bool;
-    fn hasFolding(wp: *mut c_void, lnum: i32, firstp: *mut i32, lastp: *mut i32) -> bool;
-    fn check_pos(buf: *mut c_void, pos: *mut Position);
-    fn setmouse();
-    fn may_clear_cmdline();
-    fn vim_beep(val: u32);
-    fn CancelRedo();
-    fn op_yank(oap: *mut c_void, message: bool) -> i32;
-    fn use_indentexpr_for_lisp() -> bool;
-    fn op_reindent(oap: *mut c_void, how: unsafe extern "C-unwind" fn() -> i32);
-    fn get_expr_indent() -> i32;
-    fn get_lisp_indent() -> i32;
-    fn get_c_indent() -> i32;
-    fn op_formatexpr(oap: *mut c_void) -> i32;
-    fn op_format(oap: *mut c_void, keep_cursor: bool);
-    fn foldCreate(wp: *mut c_void, start: Position, end: Position);
-    fn opFoldRange(start: Position, end: Position, opening: bool, recurse: bool, had_visual: bool);
-    fn deleteFold(wp: *mut c_void, start: i32, end: i32, recursive: bool, had_visual: bool);
-    fn clearopbeep(oap: *mut c_void);
-    fn clearop(oap: *mut c_void);
-    fn emsg(s: *const u8) -> bool;
-    fn inindent(extra: i32) -> bool;
-    fn valid_yank_reg(regname: i32, writing: bool) -> bool;
-    fn beep_flush();
-    fn get_yank_register(regname: i32, mode: i32) -> *mut c_void;
-    fn op_yank_reg(oap: *mut c_void, message: bool, reg: *mut c_void, append: bool) -> i32;
-    fn shift_delete_registers(y_append: bool);
-    fn get_y_register(reg: i32) -> *mut c_void;
-    fn set_clipboard(regname: i32, reg: *mut c_void);
-    fn do_autocmd_textyankpost(oap: *mut c_void, reg: *mut c_void);
-    fn del_lines(nlines: i32, undo: bool) -> i32;
-    fn truncate_line(fixpos: bool);
-    fn u_clearline(buf: *mut c_void);
-    fn display_dollar(col: i32);
-    fn msgmore(n: i32);
-    fn utf_char2cells(c: i32) -> i32;
-    fn utf_char2len(c: i32) -> i32;
-    fn utf_char2bytes(c: i32, buf: *mut u8) -> i32;
-    fn ml_append(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32;
-    fn appended_lines_mark(lnum: i32, count: i32);
-    fn extmark_splice(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_row: i32,
-        old_col: i32,
-        old_byte: i64,
-        new_row: i32,
-        new_col: i32,
-        new_byte: i64,
-        undo: i32,
-    );
-    fn getviscol() -> i32;
-    fn getviscol2(col: i32, coladd: i32) -> i32;
-    fn coladvance_force(wcol: i32) -> i32;
-    fn update_screen();
-    fn getwhitecols_curline() -> i32;
-    fn edit(cmdchar: i32, startln: bool, count: i32) -> i32;
-    fn msg(s: *const u8, hl_id: i32) -> bool;
-    fn get_fileformat(buf: *mut c_void) -> i32;
-    fn getvcols(
-        wp: *mut c_void,
-        pos1: *mut Position,
-        pos2: *mut Position,
-        left: *mut i32,
-        right: *mut i32,
-    );
-    fn os_breakcheck();
-    fn bomb_size() -> i32;
-    fn col_print(buf: *mut u8, buflen: usize, col: i32, vcol: i32);
-    fn linetabsize_col(startcol: i32, s: *mut u8) -> i32;
-    fn msg_start();
-    fn tv_dict_add_nr(d: *mut c_void, key: *const u8, key_len: usize, nr: i64) -> i32;
-    fn has_format_option(x: i32) -> bool;
-    fn utf_ptr2char(p: *const u8) -> i32;
-    fn utf_eat_space(cc: i32) -> bool;
-    fn line_breakcheck();
-    fn mark_col_adjust(
-        lnum: i32,
-        mincol: i32,
-        lnum_amount: i32,
-        col_amount: i32,
-        spaces_removed: i32,
-    );
-    fn ml_replace_len(lnum: i32, line: *mut u8, len: usize, copy: bool) -> i32;
-    fn check_cursor_col(wp: *mut c_void);
-    fn del_char(fixpos: bool) -> i32;
-    fn vim_str2nr(
-        start: *const u8,
-        prep: *mut i32,
-        len: *mut i32,
-        what: i32,
-        nptr: *mut i64,
-        unptr: *mut u64,
-        maxlen: i32,
-        strict: bool,
-        overflow: *mut bool,
-    );
-    fn ins_str(s: *mut u8, slen: usize);
-    fn may_do_si() -> bool;
-    fn u_save_cursor() -> i32;
-    fn inc_cursor() -> i32;
-    fn getwhitecols(p: *const u8) -> i32;
-    fn fix_indent();
-    fn getvpos(wp: *mut c_void, pos: *mut Position, vcol: i32);
-    fn check_cursor(wp: *mut c_void);
-    fn xfree(ptr: *mut c_void);
-    fn auto_format(trailblank: bool, prev_line: bool);
-    fn decl(lp: *mut Position) -> i32;
-    fn callback_call(
-        cb: *mut Callback,
-        argcount: i32,
-        argv: *mut Typval,
-        rettv: *mut Typval,
-    ) -> bool;
-    fn tv_clear(tv: *mut Typval);
-    fn getvvcol(
-        wp: *mut c_void,
-        pos: *mut Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
-    fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    fn stuffcharReadbuff(c: i32);
-    fn stuffReadbuff(s: *const u8);
-    fn stuffnumReadbuff(n: i64);
-    fn get_equalprg() -> *const u8;
-    fn get_last_leader_offset(line: *mut u8, flags: *mut *mut u8) -> i32;
-    fn get_leader_len(
-        line: *mut u8,
-        flags: *mut *mut u8,
-        backward: bool,
-        include_space: bool,
-    ) -> i32;
-    fn option_set_callback_func(optval: *const u8, optcb: *mut Callback) -> i32;
-    fn callback_free(callback: *mut Callback);
-    fn set_ref_in_callback(
-        callback: *mut Callback,
-        copyID: i32,
-        ht_stack: *mut c_void,
-        list_stack: *mut c_void,
-    ) -> bool;
-    fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    fn getvcol(
-        wp: *mut c_void,
-        pos: *mut Position,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
-    fn change_indent(type_: i32, amount: i32, round: bool, call_changed_bytes: i32);
-    fn set_indent(size: i32, flags: i32);
+#[inline]
+fn restart_edit() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::restart_edit).cast()
 }
+#[inline]
+fn finish_op() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::finish_op).cast()
+}
+#[inline]
+fn motion_force() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::motion_force).cast()
+}
+#[inline]
+fn disable_fold_update() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::disable_fold_update).cast()
+}
+#[inline]
+fn e_invarg() -> *const u8 {
+    (&raw const crate::startup::globals_retired::e_invarg).cast()
+}
+#[inline]
+fn virtual_op() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::virtual_op).cast()
+}
+#[inline]
+fn got_int() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::got_int).cast()
+}
+use crate::cursor::mouse::retired::entry_setmouse as setmouse;
+use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
+use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;
+use crate::cursor::plines::retired::entry_getvcol as getvcol;
+use crate::cursor::plines::retired::entry_getvcols as getvcols;
+use crate::cursor::plines::retired::entry_getvvcol as getvvcol;
+use crate::cursor::plines::retired::entry_init_charsize_arg as init_charsize_arg;
+use crate::cursor::plines::retired::entry_linetabsize_col as linetabsize_col;
+use crate::cursor::retired::entry_check_cursor as check_cursor;
+use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
+use crate::cursor::retired::entry_check_pos as check_pos;
+use crate::cursor::retired::entry_coladvance as coladvance;
+use crate::cursor::retired::entry_coladvance_force as coladvance_force;
+use crate::cursor::retired::entry_dec_cursor as dec_cursor;
+use crate::cursor::retired::entry_gchar_cursor as gchar_cursor;
+use crate::cursor::retired::entry_get_cursor_line_len as get_cursor_line_len;
+use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
+use crate::cursor::retired::entry_get_cursor_pos_ptr as get_cursor_pos_ptr;
+use crate::cursor::retired::entry_getviscol as getviscol;
+use crate::cursor::retired::entry_getviscol2 as getviscol2;
+use crate::cursor::retired::entry_getvpos as getvpos;
+use crate::cursor::retired::entry_inc_cursor as inc_cursor;
+use crate::cursor::viewport::retired::entry_validate_virtcol as validate_virtcol;
+use crate::extmark::native::extmark_splice;
+use crate::fold::retired::entry_deleteFold as deleteFold;
+use crate::fold::retired::entry_foldCreate as foldCreate;
+use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
+use crate::fold::retired::entry_hasFolding as hasFolding;
+use crate::fold::retired::entry_opFoldRange as opFoldRange;
+use crate::foundations::memory_retired::xfree;
+use crate::foundations::memory_retired::xmalloc;
+use crate::input::buffer::retired::AppendNumberToRedobuff;
+use crate::input::buffer::retired::AppendToRedobuff;
+use crate::input::buffer::retired::AppendToRedobuffLit;
+use crate::input::buffer::retired::AppendToRedobuffSpec;
+use crate::input::buffer::retired::CancelRedo;
+use crate::input::buffer::retired::ResetRedobuff;
+use crate::input::buffer::retired::beep_flush;
+use crate::input::buffer::retired::stuffReadbuff;
+use crate::input::buffer::retired::stuffcharReadbuff;
+use crate::input::buffer::retired::stuffnumReadbuff;
+use crate::input::clipboard::set_clipboard;
+use crate::input::edit::retired::entry_beginline as beginline;
+use crate::input::edit::retired::entry_display_dollar as display_dollar;
+use crate::input::edit::retired::entry_edit as edit;
+use crate::input::os::retired::line_breakcheck;
+use crate::input::os::retired::os_breakcheck;
+use crate::input::register::retired::entry_do_autocmd_textyankpost as do_autocmd_textyankpost;
+use crate::input::register::retired::entry_get_y_register as get_y_register;
+use crate::input::register::retired::entry_get_yank_register as get_yank_register;
+use crate::input::register::retired::entry_op_yank as op_yank;
+use crate::input::register::retired::entry_op_yank_reg as op_yank_reg;
+use crate::input::register::retired::entry_shift_delete_registers as shift_delete_registers;
+use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
+use crate::options::option_retired::c_get_equalprg as get_equalprg;
+use crate::options::option_retired::c_get_fileformat as get_fileformat;
+use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
+use crate::screen::retired::redraw_curbuf_later;
+use crate::screen::retired::update_screen;
+use crate::storage::buffer_retired::col_print;
+use crate::storage::change::retired::appended_lines_mark;
+use crate::storage::change::retired::changed_bytes;
+use crate::storage::change::retired::changed_lines;
+use crate::storage::change::retired::del_bytes;
+use crate::storage::change::retired::del_char;
+use crate::storage::change::retired::del_lines;
+use crate::storage::change::retired::get_last_leader_offset;
+use crate::storage::change::retired::get_leader_len;
+use crate::storage::change::retired::ins_char;
+use crate::storage::change::retired::ins_str;
+use crate::storage::change::retired::truncate_line;
+use crate::storage::memline::native::dec;
+use crate::storage::memline::native::decl;
+use crate::storage::memline::native::gchar_pos;
+use crate::storage::memline::native::inc;
+use crate::storage::memline::native::ml_append;
+use crate::storage::memline::native::ml_get;
+use crate::storage::memline::native::ml_get_buf_len;
+use crate::storage::memline::native::ml_get_buf_mut;
+use crate::storage::memline::native::ml_get_len;
+use crate::storage::memline::native::ml_get_pos;
+use crate::storage::memline::native::ml_get_pos_len;
+use crate::storage::memline::native::ml_replace;
+use crate::storage::memline::native::ml_replace_len;
+use crate::storage::undo::retired::entry_u_clearline as u_clearline;
+use crate::storage::undo::retired::entry_u_save as u_save;
+use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;
+use crate::text_unicode::entry_vim_strchr as vim_strchr;
+use crate::ui::retired::msg::emsg;
+use crate::ui::retired::msg::internal_error;
+use crate::ui::retired::msg::msg;
+use crate::ui::retired::msg::msg_keep;
+use crate::ui::retired::msg::msg_start;
+use crate::ui::retired::msg::msgmore;
+use crate::ui::retired::vim_beep;
+use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
+use crate::value::expression::evaluator::retired::callback_call;
+use crate::value::expression::evaluator::retired::set_ref_in_callback;
+use crate::value::expression::text::retired::entry_getwhitecols as getwhitecols;
+use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
+use crate::value::expression::text::retired::entry_vim_str2nr as vim_str2nr;
+use crate::value::indent::retired::entry_change_indent as change_indent;
+use crate::value::indent::retired::entry_fix_indent as fix_indent;
+use crate::value::indent::retired::entry_get_expr_indent as get_expr_indent;
+use crate::value::indent::retired::entry_get_indent as get_indent;
+use crate::value::indent::retired::entry_get_lisp_indent as get_lisp_indent;
+use crate::value::indent::retired::entry_get_sw_value_indent as get_sw_value_indent;
+use crate::value::indent::retired::entry_inindent as inindent;
+use crate::value::indent::retired::entry_may_do_si as may_do_si;
+use crate::value::indent::retired::entry_op_reindent as op_reindent;
+use crate::value::indent::retired::entry_preprocs_left as preprocs_left;
+use crate::value::indent::retired::entry_set_indent as set_indent;
+use crate::value::indent::retired::entry_tabstop_fromto as tabstop_fromto;
+use crate::value::indent::retired::entry_use_indentexpr_for_lisp as use_indentexpr_for_lisp;
+use crate::value::marks::retired::entry_mark_col_adjust as mark_col_adjust;
+use crate::value::mbyte::retired::bomb_size;
+use crate::value::mbyte::retired::mb_islower;
+use crate::value::mbyte::retired::mb_isupper;
+use crate::value::mbyte::retired::mb_tolower;
+use crate::value::mbyte::retired::mb_toupper;
+use crate::value::mbyte::retired::utf_char2bytes;
+use crate::value::mbyte::retired::utf_char2cells;
+use crate::value::mbyte::retired::utf_char2len;
+use crate::value::mbyte::retired::utf_eat_space;
+use crate::value::mbyte::retired::utf_head_off;
+use crate::value::mbyte::retired::utf_ptr2CharInfo_impl;
+use crate::value::mbyte::retired::utf_ptr2char;
+use crate::value::mbyte::retired::utf_ptr2len;
+use crate::value::mbyte::retired::utf8len_tab;
+use crate::value::mbyte::retired::utfc_next_impl;
+use crate::value::mbyte::retired::utfc_ptr2len;
+use crate::value::normal_mode::retired::entry_clearop as clearop;
+use crate::value::normal_mode::retired::entry_clearopbeep as clearopbeep;
+use crate::value::normal_mode::retired::entry_may_clear_cmdline as may_clear_cmdline;
+use crate::value::normal_mode::retired::entry_prep_redo as prep_redo;
+use crate::value::normal_mode::retired::entry_prep_redo_num2 as prep_redo_num2;
+use crate::value::normal_mode::retired::entry_restore_visual_mode as restore_visual_mode;
+use crate::value::normal_mode::retired::entry_unadjust_for_sel as unadjust_for_sel;
+use crate::value::textformat::retired::entry_auto_format as auto_format;
+use crate::value::textformat::retired::entry_has_format_option as has_format_option;
+use crate::value::textformat::retired::entry_op_format as op_format;
+use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
+use crate::value::typval_retired::entry_callback_free as callback_free;
+use crate::value::typval_retired::entry_tv_clear as tv_clear;
+use crate::value::typval_retired::entry_tv_dict_add_nr as tv_dict_add_nr;
 
 // Verified offsets and constants (from C build headers).
 const WIN_BUFFER: usize = 8;
@@ -637,7 +547,7 @@ unsafe extern "C-unwind" fn reovim_ops_white_right(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             lnum,
             textstart,
-        );
+        ) != 0;
         let mut ci = utf_ptr2_str_char_info(textstart);
         while ascii_iswhite(ci.chr.value) {
             let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
@@ -666,7 +576,7 @@ unsafe extern "C-unwind" fn reovim_ops_white_left(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             lnum,
             textstart,
-        );
+        ) != 0;
         while ascii_iswhite(i32::from(*non_white)) {
             let incr = win_charsize(
                 cstype,
@@ -695,7 +605,7 @@ unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             0,
             textstart,
-        );
+        ) != 0;
         let mut ci = utf_ptr2_str_char_info(textstart);
         while *width < destination_col {
             let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
@@ -851,9 +761,9 @@ unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void) {
                     ptr::null_mut();
             }
         } else if cmdchar == K_LUA {
-            AppendNumberToRedobuff(i64::from(
+            AppendNumberToRedobuff(
                 *(&raw const crate::startup::globals_retired::repeat_luaref).cast::<i32>(),
-            ));
+            );
             AppendToRedobuff(s(c"\n"));
         }
     }
@@ -1050,7 +960,15 @@ unsafe extern "C-unwind" fn reovim_ops_fold_range(
     recurse: bool,
     had_visual: bool,
 ) {
-    unsafe { opFoldRange(*start, *end, opening, recurse, had_visual) };
+    unsafe {
+        opFoldRange(
+            *start,
+            *end,
+            i32::from(opening),
+            i32::from(recurse),
+            had_visual,
+        )
+    };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_fold_delete(
@@ -1064,7 +982,7 @@ unsafe extern "C-unwind" fn reovim_ops_fold_delete(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             start,
             end,
-            recursive,
+            i32::from(recursive),
             had_visual,
         )
     };
@@ -1118,7 +1036,7 @@ unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
     unsafe {
         let regname = *field::<i32>(p, OP_REGNAME);
         if regname != i32::from(b'_') {
-            let mut reg: *mut c_void = ptr::null_mut();
+            let mut reg = ptr::null_mut();
             let mut did_yank = false;
             let append = (i32::from(b'A')..=i32::from(b'Z')).contains(&regname);
             if regname != 0 {
@@ -1127,7 +1045,7 @@ unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
                     return false;
                 }
                 reg = get_yank_register(regname, YREG_YANK);
-                op_yank_reg(p, false, reg, append);
+                op_yank_reg(p.cast(), false, reg, append);
                 did_yank = true;
             }
             let motion_type = *field::<i32>(p, OP_MOTION_TYPE);
@@ -1136,12 +1054,12 @@ unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
             if motion_type == K_MT_LINE_WISE || line_count > 1 || use_reg_one {
                 shift_delete_registers(append);
                 reg = get_y_register(1);
-                op_yank_reg(p, false, reg, false);
+                op_yank_reg(p.cast(), false, reg, false);
                 did_yank = true;
             }
             if regname == 0 && motion_type != K_MT_LINE_WISE && line_count == 1 {
                 reg = get_yank_register(i32::from(b'-'), YREG_YANK);
-                op_yank_reg(p, false, reg, false);
+                op_yank_reg(p.cast(), false, reg, false);
                 did_yank = true;
             }
             if did_yank || regname == 0 {
@@ -1149,7 +1067,7 @@ unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
                     std::process::abort();
                 }
                 set_clipboard(regname, reg);
-                do_autocmd_textyankpost(p, reg);
+                do_autocmd_textyankpost(p.cast(), reg);
             }
         }
         true
@@ -1184,7 +1102,7 @@ unsafe extern "C-unwind" fn reovim_ops_beginline_for_change() {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_truncate_line(fixpos: bool) {
-    unsafe { truncate_line(fixpos) };
+    unsafe { truncate_line(i32::from(fixpos)) };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_u_clearline() {
@@ -1226,10 +1144,10 @@ unsafe extern "C-unwind" fn reovim_ops_extmark_splice(
             start_col,
             old_row,
             old_col,
-            old_byte,
+            old_byte as isize,
             new_row,
             new_col,
-            new_byte,
+            new_byte as isize,
             K_EXTMARK_UNDO,
         );
     }
@@ -1253,7 +1171,7 @@ unsafe extern "C-unwind" fn reovim_ops_coladvance_force_ve_all(vcol: i32) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_whitecols_curline() -> i32 {
-    unsafe { getwhitecols_curline() }
+    unsafe { getwhitecols_curline() as i32 }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_edit_count(count: i32) {
@@ -1313,11 +1231,11 @@ unsafe extern "C-unwind" fn reovim_ops_block_prep_virtual(
     lnum: i32,
 ) {
     unsafe {
-        virtual_op = i32::from(crate::value::mbyte::retired::virtual_active(
+        (*virtual_op()) = i32::from(crate::value::mbyte::retired::virtual_active(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
         ));
         block_prep(oap, bdp, lnum, false);
-        virtual_op = K_NONE;
+        (*virtual_op()) = K_NONE;
     }
 }
 
@@ -1484,11 +1402,11 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
     counts: *const i64,
 ) {
     unsafe {
-        tv_dict_add_nr(d, s(c"words"), 5, *counts);
-        tv_dict_add_nr(d, s(c"chars"), 5, *counts.add(1));
-        tv_dict_add_nr(d, s(c"bytes"), 5, *counts.add(2));
+        tv_dict_add_nr(d.cast(), s(c"words"), 5, *counts);
+        tv_dict_add_nr(d.cast(), s(c"chars"), 5, *counts.add(1));
+        tv_dict_add_nr(d.cast(), s(c"bytes"), 5, *counts.add(2));
         tv_dict_add_nr(
-            d,
+            d.cast(),
             if l_visual_active {
                 s(c"visual_bytes")
             } else {
@@ -1498,7 +1416,7 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
             *counts.add(3),
         );
         tv_dict_add_nr(
-            d,
+            d.cast(),
             if l_visual_active {
                 s(c"visual_chars")
             } else {
@@ -1508,7 +1426,7 @@ unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
             *counts.add(4),
         );
         tv_dict_add_nr(
-            d,
+            d.cast(),
             if l_visual_active {
                 s(c"visual_words")
             } else {
@@ -1533,10 +1451,10 @@ unsafe extern "C-unwind" fn reovim_ops_join_splice(
             sumsize,
             1,
             removed,
-            i64::from(removed) + 1,
+            removed as isize + 1,
             0,
             spaces,
-            i64::from(spaces),
+            spaces as isize,
             K_EXTMARK_UNDO,
         );
     }
@@ -1677,21 +1595,21 @@ unsafe extern "C-unwind" fn reovim_ops_coladvance_force_viscol() {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_whitecols(p: *const u8) -> i32 {
-    unsafe { getwhitecols(p) }
+    unsafe { getwhitecols(p) as i32 }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_edit_insert() -> i32 {
     unsafe {
-        let save_finish_op = finish_op;
-        finish_op = false;
+        let save_finish_op = *finish_op();
+        (*finish_op()) = false;
         let retval = edit(0, false, 1);
-        finish_op = save_finish_op;
-        retval
+        (*finish_op()) = save_finish_op;
+        i32::from(retval)
     }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_got_int() -> bool {
-    unsafe { got_int }
+    unsafe { *got_int() }
 }
 
 unsafe extern "C-unwind" fn reovim_ops_getvpos(pos: *mut Position, vcol: i32) {
@@ -1710,7 +1628,7 @@ unsafe extern "C-unwind" fn reovim_ops_check_cursor() {
     };
 }
 
-unsafe extern "C-unwind" fn reovim_ops_auto_format() {
+pub(crate) unsafe extern "C-unwind" fn reovim_ops_auto_format() {
     unsafe { auto_format(false, true) };
 }
 
@@ -1738,7 +1656,7 @@ unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             lnum,
             line,
-        );
+        ) != 0;
         let mut ci = utf_ptr2_str_char_info(line);
         let mut vcol = (*bdp).start_vcol;
         while vcol < target && *ci.ptr != 0 {
@@ -1776,7 +1694,7 @@ unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
             *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
             lnum,
             line,
-        );
+        ) != 0;
         let mut ci = utf_ptr2_str_char_info(pend);
         let mut vcol = *vcolp;
         while vcol <= target && *ci.ptr != 0 {
@@ -1817,16 +1735,21 @@ unsafe extern "C-unwind" fn reovim_ops_opfunc_call(motion_type: i32) {
                 vval: TypvalPayload { _raw: 0 },
             },
         ];
-        let save_virtual_op = virtual_op;
-        virtual_op = K_NONE;
-        let save_finish_op = finish_op;
-        finish_op = false;
+        let save_virtual_op = *virtual_op();
+        (*virtual_op()) = K_NONE;
+        let save_finish_op = *finish_op();
+        (*finish_op()) = false;
         let mut rettv = MaybeUninit::<Typval>::uninit();
-        if callback_call(&raw mut opfunc_cb, 1, argv.as_mut_ptr(), rettv.as_mut_ptr()) {
-            tv_clear(rettv.as_mut_ptr());
+        if callback_call(
+            (&raw mut opfunc_cb).cast(),
+            1,
+            argv.as_mut_ptr().cast(),
+            rettv.as_mut_ptr().cast(),
+        ) {
+            tv_clear(rettv.as_mut_ptr().cast());
         }
-        virtual_op = save_virtual_op;
-        finish_op = save_finish_op;
+        (*virtual_op()) = save_virtual_op;
+        (*finish_op()) = save_finish_op;
     }
 }
 
@@ -1864,7 +1787,7 @@ unsafe extern "C-unwind" fn reovim_ops_coladvance(vcol: i32) {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_stuffnum(n: i32) {
-    unsafe { stuffnumReadbuff(i64::from(n)) };
+    unsafe { stuffnumReadbuff(n) };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_has_folding(lnum: i32, lastp: *mut i32) -> bool {
@@ -1906,7 +1829,7 @@ unsafe extern "C-unwind" fn reovim_ops_is_command_key(c: i32) -> bool {
 unsafe extern "C-unwind" fn reovim_ops_opfunc_set() -> bool {
     unsafe {
         option_set_callback_func(
-            *(&raw const crate::startup::globals_retired::p_opfunc).cast::<*const u8>(),
+            *(&raw const crate::startup::globals_retired::p_opfunc).cast::<*mut u8>(),
             &raw mut opfunc_cb,
         ) != 0
     }
@@ -1919,7 +1842,7 @@ unsafe extern "C-unwind" fn reovim_ops_opfunc_free() {
 unsafe extern "C-unwind" fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {
     unsafe {
         set_ref_in_callback(
-            &raw mut opfunc_cb,
+            (&raw mut opfunc_cb).cast(),
             copy_id,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -1962,7 +1885,7 @@ unsafe extern "C-unwind" fn reovim_ops_cursor_vcol_width() -> i32 {
 }
 
 unsafe extern "C-unwind" fn reovim_ops_change_indent_set(amount: i32, call_changed_bytes: i32) {
-    unsafe { change_indent(INDENT_SET, amount, false, call_changed_bytes) };
+    unsafe { change_indent(INDENT_SET, amount, 0, call_changed_bytes != 0) };
 }
 
 unsafe extern "C-unwind" fn reovim_ops_set_indent(size: i32, changed: bool) {
@@ -1978,8 +1901,6 @@ pub static reovim_ops_host: OpsHost = OpsHost {
     resel_visual_vcol: (&raw mut crate::startup::globals_retired::resel_VIsual_vcol).cast::<i32>(),
     resel_visual_line_count: (&raw mut crate::startup::globals_retired::resel_VIsual_line_count)
         .cast::<i32>(),
-    inc,
-    auto_format: reovim_ops_auto_format,
 };
 
 impl OpsHost {
@@ -2197,7 +2118,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn restart_edit(&self) -> *mut i32 {
-        &raw mut restart_edit
+        &raw mut (*restart_edit())
     }
     #[inline(always)]
     pub(super) unsafe fn line_mut(&self, a0: i32) -> *mut u8 {
@@ -2325,7 +2246,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn finish_op(&self) -> *const bool {
-        (&raw mut finish_op).cast_const()
+        (&raw mut (*finish_op())).cast_const()
     }
     #[inline(always)]
     pub(super) fn visual_select(&self) -> *mut bool {
@@ -2357,7 +2278,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn motion_force(&self) -> *mut i32 {
-        &raw mut motion_force
+        &raw mut (*motion_force())
     }
     #[inline(always)]
     pub(super) unsafe fn is_lua_key(&self, a0: i32) -> bool {
@@ -2559,7 +2480,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) unsafe fn char2len(&self, a0: i32) -> i32 {
-        unsafe { utf_char2len(a0) }
+        utf_char2len(a0)
     }
     #[inline(always)]
     pub(super) unsafe fn char2bytes(&self, a0: i32, a1: *mut u8) -> i32 {
@@ -2692,7 +2613,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) unsafe fn eat_space(&self, a0: i32) -> bool {
-        unsafe { utf_eat_space(a0) }
+        utf_eat_space(a0)
     }
     #[inline(always)]
     pub(super) unsafe fn join_splice(&self, a0: i32, a1: i32, a2: i32, a3: i32) {
@@ -2775,7 +2696,7 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn disable_fold_update(&self) -> *mut i32 {
-        &raw mut disable_fold_update
+        &raw mut (*disable_fold_update())
     }
     #[inline(always)]
     pub(super) fn visual_active(&self) -> *mut bool {
@@ -2972,11 +2893,11 @@ impl OpsHost {
     }
     #[inline(always)]
     pub(super) fn e_invarg(&self) -> *const u8 {
-        &raw const e_invarg
+        &raw const (*e_invarg())
     }
     #[inline(always)]
     pub(super) fn virtual_op(&self) -> *mut i32 {
-        &raw mut virtual_op
+        &raw mut (*virtual_op())
     }
     #[inline(always)]
     pub(super) unsafe fn invalidate_cursor_cols(&self) {

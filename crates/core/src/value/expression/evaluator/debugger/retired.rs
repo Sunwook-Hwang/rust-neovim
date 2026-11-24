@@ -45,50 +45,131 @@ pub(super) unsafe fn vim_regfree(prog: *mut u8) {
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) static mut debug_backtrace_level: i32;
-    pub(super) static mut debug_break_level: i32;
-    pub(super) static ex_nesting_level: i32;
-    pub(super) static mut got_int: bool;
-    pub(super) static mut emsg_off: i32;
-    pub(super) static mut debug_tick: i32;
-    pub(super) static mut NameBuff: [u8; MAXPATHL];
-    static mut curbuf: *mut u8;
-    static mut curwin: *mut u8;
-    pub(super) static mut msg_scroll: i32;
-    pub(super) static mut State: i32;
-    pub(super) static mut did_emsg: i32;
-    pub(super) static mut msg_silent: i32;
-    pub(super) static mut emsg_silent: i32;
-    pub(super) static mut RedrawingDisabled: i32;
-    pub(super) static mut no_wait_return: i32;
-    pub(super) static mut ex_normal_busy: i32;
-    pub(super) static mut cmdline_row: i32;
-    pub(super) static mut msg_row: i32;
-    pub(super) static mut lines_left: i32;
-    pub(super) static mut Rows: i32;
-    pub(super) static mut cmd_silent: bool;
-    pub(super) static mut redir_off: bool;
-    pub(super) static mut debug_mode: bool;
-    pub(super) static mut debug_did_msg: bool;
-    pub(super) static mut need_wait_return: bool;
-    pub(super) static mut ignore_script: bool;
-    static e_invarg2: u8;
-    static e_noname: u8;
-
-    fn msg(text: *const u8, hl_id: i32) -> bool;
-    pub(super) fn expand_env_save(src: *mut u8) -> *mut u8;
-    fn file_pat_to_reg_pat(
-        pat: *const u8,
-        pat_end: *const u8,
-        allow_dirs: *mut u8,
-        no_bslash: i32,
-    ) -> *mut u8;
-    fn home_replace(buf: *mut c_void, src: *const u8, dst: *mut u8, len: usize, one: bool)
-    -> usize;
-    pub(super) fn msg_starthere();
+#[inline]
+pub(super) fn debug_backtrace_level() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::debug_backtrace_level).cast()
 }
+#[inline]
+pub(super) fn debug_break_level() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::debug_break_level).cast()
+}
+#[inline]
+pub(super) fn ex_nesting_level() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::ex_nesting_level).cast()
+}
+#[inline]
+pub(super) fn got_int() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::got_int).cast()
+}
+#[inline]
+pub(super) fn emsg_off() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::emsg_off).cast()
+}
+#[inline]
+pub(super) fn debug_tick() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::debug_tick).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
+    (&raw mut crate::startup::globals_retired::NameBuff).cast()
+}
+#[inline]
+fn curbuf() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::curbuf).cast()
+}
+#[inline]
+fn curwin() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::curwin).cast()
+}
+#[inline]
+pub(super) fn msg_scroll() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::msg_scroll).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn State() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::State).cast()
+}
+#[inline]
+pub(super) fn did_emsg() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::did_emsg).cast()
+}
+#[inline]
+pub(super) fn msg_silent() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::msg_silent).cast()
+}
+#[inline]
+pub(super) fn emsg_silent() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::emsg_silent).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn RedrawingDisabled() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast()
+}
+#[inline]
+pub(super) fn no_wait_return() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::no_wait_return).cast()
+}
+#[inline]
+pub(super) fn ex_normal_busy() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::ex_normal_busy).cast()
+}
+#[inline]
+pub(super) fn cmdline_row() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::cmdline_row).cast()
+}
+#[inline]
+pub(super) fn msg_row() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::msg_row).cast()
+}
+#[inline]
+pub(super) fn lines_left() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::lines_left).cast()
+}
+#[allow(non_snake_case)]
+#[inline]
+pub(super) fn Rows() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::Rows).cast()
+}
+#[inline]
+pub(super) fn cmd_silent() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::cmd_silent).cast()
+}
+#[inline]
+pub(super) fn redir_off() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redir_off).cast()
+}
+#[inline]
+pub(super) fn debug_mode() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::debug_mode).cast()
+}
+#[inline]
+pub(super) fn debug_did_msg() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::debug_did_msg).cast()
+}
+#[inline]
+pub(super) fn need_wait_return() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::need_wait_return).cast()
+}
+#[inline]
+pub(super) fn ignore_script() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::ignore_script).cast()
+}
+#[inline]
+fn e_invarg2() -> *const u8 {
+    (&raw const crate::startup::globals_retired::e_invarg2).cast()
+}
+#[inline]
+fn e_noname() -> *const u8 {
+    (&raw const crate::startup::globals_retired::e_noname).cast()
+}
+pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
+use crate::environment::home::home_replace_c as home_replace;
+use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
+use crate::ui::retired::msg::msg;
+pub(super) use crate::ui::retired::msg::msg_starthere;
 
 // MAXPATHL
 const MAXPATHL: usize = 4096;
@@ -201,10 +282,10 @@ pub unsafe extern "C" fn reovim_debugger_native_message(
                 );
             }
             7 => {
-                semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(first)]);
+                semsg_fmt(&raw const (*e_invarg2()), &[FormatArg::Str(first)]);
             }
             8 => {
-                emsg(&raw const e_noname);
+                emsg(&raw const (*e_noname()));
             }
             9 => {
                 semsg_fmt(
@@ -246,7 +327,7 @@ pub unsafe extern "C" fn reovim_debugger_native_message(
 /// `reovim_debug_file_name`: `curbuf->b_ffname`.
 pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
     unsafe {
-        *(&raw const curbuf)
+        *(&raw const (*curbuf()))
             .read()
             .add(BUFFER_FULLNAME)
             .cast::<*mut u8>()
@@ -254,7 +335,12 @@ pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
 }
 /// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
 pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
-    unsafe { *(&raw const curwin).read().add(WINDOW_CURSOR).cast::<i32>() }
+    unsafe {
+        *(&raw const (*curwin()))
+            .read()
+            .add(WINDOW_CURSOR)
+            .cast::<i32>()
+    }
 }
 /// `reovim_debug_pattern`: `file_pat_to_reg_pat(name, NULL, NULL, false)`.
 pub unsafe extern "C" fn reovim_debugger_native_pattern(name: *const u8) -> *mut u8 {
@@ -266,7 +352,7 @@ pub unsafe extern "C" fn reovim_debugger_native_home(name: *const u8) {
         home_replace(
             ptr::null_mut(),
             name,
-            (&raw mut NameBuff).cast(),
+            (&raw mut (*NameBuff())).cast(),
             MAXPATHL,
             true,
         );

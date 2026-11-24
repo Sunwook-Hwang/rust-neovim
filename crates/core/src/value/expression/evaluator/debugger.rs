@@ -83,14 +83,14 @@ pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
 /// Backtrace pointers and stack-name ownership follow the Native debugger contract.
 pub(crate) unsafe fn reovim_debug_check_backtrace() {
     unsafe {
-        if retired::debug_backtrace_level < 0 {
-            retired::debug_backtrace_level = 0;
+        if (*retired::debug_backtrace_level()) < 0 {
+            (*retired::debug_backtrace_level()) = 0;
             retired::reovim_debugger_native_message(0, 0, ptr::null(), ptr::null());
         } else {
             let name = retired::reovim_debugger_native_stack_name();
             let maximum = reovim_debug_max_backtrace(name);
-            if retired::debug_backtrace_level > maximum {
-                retired::debug_backtrace_level = maximum;
+            if (*retired::debug_backtrace_level()) > maximum {
+                (*retired::debug_backtrace_level()) = maximum;
                 retired::reovim_debugger_native_message(1, maximum, ptr::null(), ptr::null());
             }
             (values().free)(name.cast());
@@ -103,8 +103,8 @@ pub(crate) unsafe fn reovim_debug_check_backtrace() {
 pub(crate) unsafe fn reovim_debug_set_backtrace(arg: *const u8) {
     unsafe {
         let level = atoi(arg);
-        retired::debug_backtrace_level = if *arg == b'+' || level < 0 {
-            retired::debug_backtrace_level.wrapping_add(level)
+        (*retired::debug_backtrace_level()) = if *arg == b'+' || level < 0 {
+            (*retired::debug_backtrace_level()).wrapping_add(level)
         } else {
             level
         };
@@ -122,7 +122,7 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
             let mut index: i32 = 0;
             let mut current = name;
             loop {
-                if retired::got_int {
+                if *retired::got_int() {
                     break;
                 }
                 let next = separator(current);
@@ -130,7 +130,7 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
                     *next = 0;
                 }
                 retired::reovim_debugger_native_message(
-                    if index == maximum.wrapping_sub(retired::debug_backtrace_level) {
+                    if index == maximum.wrapping_sub(*retired::debug_backtrace_level()) {
                         2
                     } else {
                         3
@@ -162,10 +162,10 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
 /// Ex command storage and execution retain the Native nesting state.
 pub(crate) unsafe fn reovim_debug_command(command: *mut ExCommand) {
     unsafe {
-        let saved = retired::debug_break_level;
-        retired::debug_break_level = 9999;
+        let saved = *retired::debug_break_level();
+        (*retired::debug_break_level()) = 9999;
         retired::do_cmdline_cmd((*command).arg.cast());
-        retired::debug_break_level = saved;
+        (*retired::debug_break_level()) = saved;
     }
 }
 
@@ -196,10 +196,10 @@ pub(crate) unsafe fn reovim_debug_update_expression() {
 /// Expression evaluation can reenter, and Native message suppression is restored after return.
 pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
     unsafe {
-        retired::emsg_off = retired::emsg_off.wrapping_add(1);
+        (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_add(1);
         let result =
             parser::reovim_eval_expr_ext(evaluator(), (*entry).name, ptr::null_mut(), false);
-        retired::emsg_off = retired::emsg_off.wrapping_sub(1);
+        (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_sub(1);
         result
     }
 }
@@ -239,7 +239,7 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
                 retired::debug_skipped_name = name;
                 retired::debug_breakpoint_name = ptr::null_mut();
             }
-        } else if retired::ex_nesting_level <= retired::debug_break_level {
+        } else if (*retired::ex_nesting_level()) <= (*retired::debug_break_level()) {
             if (*command).skip == 0 {
                 reovim_debug_loop((*command).command);
             } else {
@@ -257,13 +257,13 @@ pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool
         if !retired::debug_skipped {
             return false;
         }
-        let interrupted = retired::got_int;
-        retired::got_int = false;
+        let interrupted = *retired::got_int();
+        (*retired::got_int()) = false;
         retired::debug_breakpoint_name = retired::debug_skipped_name;
         (*command).skip = 0;
         reovim_debug_check_breakpoint(command);
         (*command).skip = 1;
-        retired::got_int |= interrupted;
+        (*retired::got_int()) |= interrupted;
         true
     }
 }
@@ -304,15 +304,15 @@ pub(crate) unsafe fn reovim_debug_find(
                 && (array == &raw mut retired::prof_ga
                     || ((*entry).line > after && (line == 0 || (*entry).line < line)))
             {
-                let interrupted = retired::got_int;
-                retired::got_int = false;
+                let interrupted = *retired::got_int();
+                (*retired::got_int()) = false;
                 if retired::vim_regexec_prog(ptr::addr_of_mut!((*entry).program), false, name, 0) {
                     line = (*entry).line;
                     if !force.is_null() {
                         *force = (*entry).force != 0;
                     }
                 }
-                retired::got_int |= interrupted;
+                (*retired::got_int()) |= interrupted;
             } else if (*entry).kind == 3 {
                 let mut changed = false;
                 let current = reovim_debug_eval(entry);
@@ -521,7 +521,7 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
                 if (*command).index != CMD_PROFILE {
                     retired::last_breakp = retired::last_breakp.wrapping_add(1);
                     (*entry).number = retired::last_breakp;
-                    retired::debug_tick = retired::debug_tick.wrapping_add(1);
+                    (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
                 }
                 (*array).len = (*array).len.wrapping_add(1);
             }
@@ -529,7 +529,7 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
             (*array).len = (*array).len.wrapping_add(1);
             retired::last_breakp = retired::last_breakp.wrapping_add(1);
             (*entry).number = retired::last_breakp;
-            retired::debug_tick = retired::debug_tick.wrapping_add(1);
+            (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
             if array == &raw mut retired::dbg_breakp {
                 retired::has_expr_breakpoint = true;
             }
@@ -596,7 +596,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
                 ptr::copy(entry.add(1), entry, ((*array).len - remove) as usize);
             }
             if (*command).index == CMD_BREAKDEL {
-                retired::debug_tick = retired::debug_tick.wrapping_add(1);
+                (*retired::debug_tick()) = (*retired::debug_tick()).wrapping_add(1);
             }
             if !all {
                 break;
@@ -638,7 +638,7 @@ pub(crate) unsafe fn reovim_debug_list() {
                 if expression || (*entry).kind == 1 {
                     (*entry).name
                 } else {
-                    (&raw const retired::NameBuff).cast()
+                    (&raw const (*retired::NameBuff())).cast()
                 },
                 (*entry).line,
             );
@@ -663,28 +663,28 @@ unsafe fn source_message(command: *const u8) {
 /// State pointers, prompt ownership and typeahead storage obey the Native debugger loop.
 pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
     unsafe {
-        let saved_scroll = retired::msg_scroll;
-        let saved_state = retired::State;
-        let saved_error = retired::did_emsg;
-        let saved_silent_command = retired::cmd_silent;
-        let saved_silent_message = retired::msg_silent;
-        let saved_silent_error = retired::emsg_silent;
-        let saved_redirection = retired::redir_off;
+        let saved_scroll = *retired::msg_scroll();
+        let saved_state = *retired::State();
+        let saved_error = *retired::did_emsg();
+        let saved_silent_command = *retired::cmd_silent();
+        let saved_silent_message = *retired::msg_silent();
+        let saved_silent_error = *retired::emsg_silent();
+        let saved_redirection = *retired::redir_off();
         let mut typeahead =
             core::mem::MaybeUninit::<crate::input::buffer::SavedTypeahead>::uninit();
         let mut typeahead_saved = false;
         let mut saved_ignore = false;
         let mut line: *mut u8 = ptr::null_mut();
-        retired::RedrawingDisabled = retired::RedrawingDisabled.wrapping_add(1);
-        retired::no_wait_return = retired::no_wait_return.wrapping_add(1);
-        retired::did_emsg = 0;
-        retired::cmd_silent = false;
-        retired::msg_silent = 0;
-        retired::emsg_silent = 0;
-        retired::redir_off = true;
-        retired::State = MODE_NORMAL;
-        retired::debug_mode = true;
-        if !retired::debug_did_msg {
+        (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_add(1);
+        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
+        (*retired::did_emsg()) = 0;
+        (*retired::cmd_silent()) = false;
+        (*retired::msg_silent()) = 0;
+        (*retired::emsg_silent()) = 0;
+        (*retired::redir_off()) = true;
+        (*retired::State()) = MODE_NORMAL;
+        (*retired::debug_mode()) = true;
+        if !(*retired::debug_did_msg()) {
             retired::reovim_debugger_native_message(13, 0, ptr::null(), ptr::null());
         }
         if !retired::debug_oldval.is_null() {
@@ -704,30 +704,30 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (values().free)(name.cast());
         source_message(command);
         loop {
-            retired::msg_scroll = 1;
-            retired::need_wait_return = false;
-            let busy = retired::ex_normal_busy;
-            retired::ex_normal_busy = 0;
+            (*retired::msg_scroll()) = 1;
+            (*retired::need_wait_return()) = false;
+            let busy = *retired::ex_normal_busy();
+            (*retired::ex_normal_busy()) = 0;
             if !retired::debug_greedy {
                 crate::input::buffer::reovim_save_typeahead(typeahead.as_mut_ptr(), input_host());
                 typeahead_saved = true;
-                saved_ignore = retired::ignore_script;
-                retired::ignore_script = true;
+                saved_ignore = *retired::ignore_script();
+                (*retired::ignore_script()) = true;
             }
-            let level = retired::debug_break_level;
-            retired::debug_break_level = -1;
+            let level = *retired::debug_break_level();
+            (*retired::debug_break_level()) = -1;
             (values().free)(line.cast());
             line = retired::reovim_debugger_native_prompt();
-            retired::debug_break_level = level;
+            (*retired::debug_break_level()) = level;
             if typeahead_saved {
                 crate::input::buffer::reovim_restore_typeahead(
                     typeahead.as_mut_ptr(),
                     input_host(),
                 );
-                retired::ignore_script = saved_ignore;
+                (*retired::ignore_script()) = saved_ignore;
             }
-            retired::ex_normal_busy = busy;
-            retired::cmdline_row = retired::msg_row;
+            (*retired::ex_normal_busy()) = busy;
+            (*retired::cmdline_row()) = *retired::msg_row();
             retired::msg_starthere();
             if !line.is_null() {
                 let mut p = crate::text::reovim_text_skipwhite(line);
@@ -762,19 +762,20 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 }
                 if retired::reovim_debug_last_command != 0 {
                     match retired::reovim_debug_last_command {
-                        1 => retired::debug_break_level = -1,
-                        2 => retired::debug_break_level = retired::ex_nesting_level,
-                        3 => retired::debug_break_level = 9999,
+                        1 => (*retired::debug_break_level()) = -1,
+                        2 => (*retired::debug_break_level()) = *retired::ex_nesting_level(),
+                        3 => (*retired::debug_break_level()) = 9999,
                         4 => {
-                            retired::debug_break_level = retired::ex_nesting_level.wrapping_sub(1);
+                            (*retired::debug_break_level()) =
+                                (*retired::ex_nesting_level()).wrapping_sub(1);
                         }
                         5 => {
-                            retired::got_int = true;
-                            retired::debug_break_level = -1;
+                            (*retired::got_int()) = true;
+                            (*retired::debug_break_level()) = -1;
                         }
                         6 => {
-                            retired::got_int = true;
-                            retired::debug_break_level = 9999;
+                            (*retired::got_int()) = true;
+                            (*retired::debug_break_level()) = 9999;
                             retired::reovim_debug_last_command = 3;
                         }
                         7 => {
@@ -791,44 +792,44 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                             continue;
                         }
                         9 => {
-                            retired::debug_backtrace_level =
-                                retired::debug_backtrace_level.wrapping_add(1);
+                            (*retired::debug_backtrace_level()) =
+                                (*retired::debug_backtrace_level()).wrapping_add(1);
                             reovim_debug_check_backtrace();
                             continue;
                         }
                         10 => {
-                            retired::debug_backtrace_level =
-                                retired::debug_backtrace_level.wrapping_sub(1);
+                            (*retired::debug_backtrace_level()) =
+                                (*retired::debug_backtrace_level()).wrapping_sub(1);
                             reovim_debug_check_backtrace();
                             continue;
                         }
                         _ => {}
                     }
-                    retired::debug_backtrace_level = 0;
+                    (*retired::debug_backtrace_level()) = 0;
                     break;
                 }
-                let level = retired::debug_break_level;
-                retired::debug_break_level = -1;
+                let level = *retired::debug_break_level();
+                (*retired::debug_break_level()) = -1;
                 retired::reovim_debugger_native_execute_line(line, DOCMD_FLAGS);
-                retired::debug_break_level = level;
+                (*retired::debug_break_level()) = level;
             }
-            retired::lines_left = retired::Rows.wrapping_sub(1);
+            (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
         }
         (values().free)(line.cast());
-        retired::RedrawingDisabled = retired::RedrawingDisabled.wrapping_sub(1);
-        retired::no_wait_return = retired::no_wait_return.wrapping_sub(1);
+        (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_sub(1);
+        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
-        retired::need_wait_return = false;
-        retired::msg_scroll = saved_scroll;
-        retired::lines_left = retired::Rows.wrapping_sub(1);
-        retired::State = saved_state;
-        retired::debug_mode = false;
-        retired::did_emsg = saved_error;
-        retired::cmd_silent = saved_silent_command;
-        retired::msg_silent = saved_silent_message;
-        retired::emsg_silent = saved_silent_error;
-        retired::redir_off = saved_redirection;
-        retired::debug_did_msg = true;
+        (*retired::need_wait_return()) = false;
+        (*retired::msg_scroll()) = saved_scroll;
+        (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
+        (*retired::State()) = saved_state;
+        (*retired::debug_mode()) = false;
+        (*retired::did_emsg()) = saved_error;
+        (*retired::cmd_silent()) = saved_silent_command;
+        (*retired::msg_silent()) = saved_silent_message;
+        (*retired::emsg_silent()) = saved_silent_error;
+        (*retired::redir_off()) = saved_redirection;
+        (*retired::debug_did_msg()) = true;
     }
 }
 

@@ -45,7 +45,7 @@ impl NormalEvents {
             }
             let normal = &*self.normal;
             let win = *normal.current_win;
-            let cursor = *win.byte_add(normal.win_cursor).cast::<Position>();
+            let cursor = *win.byte_add(136_usize).cast::<Position>();
             let last = *self.last_cursor;
             if win != *self.last_window
                 || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
@@ -54,7 +54,7 @@ impl NormalEvents {
                 // The handler can switch windows or move the cursor again.
                 let win = *normal.current_win;
                 *self.last_window = win;
-                *self.last_cursor = *win.byte_add(normal.win_cursor).cast();
+                *self.last_cursor = *win.byte_add(136_usize).cast();
             }
         }
     }
