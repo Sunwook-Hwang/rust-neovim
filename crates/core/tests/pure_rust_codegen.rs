@@ -15,6 +15,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)]
+#[path = "../build_codegen/mod.rs"]
+mod build_codegen;
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -569,4 +573,322 @@ fn pure_rust_char_blob_discovers_upstream_builtin_modules_in_luamod_dev_order() 
     let (blobs, _) = generate_lua_module_blobs(&refs).expect("pack upstream lua modules");
     assert_eq!(blobs.len(), modules.len());
     assert!(blobs.iter().all(|b| b.bytes.last() == Some(&0)));
+}
+
+#[test]
+fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
+    let root = repo_root();
+    let lua_path = root.join("upstream/neovim/src/nvim/ex_cmds.lua");
+    let gen_path = root.join("build/baseline/src/nvim/auto/ex_cmds_defs.generated.h");
+    if !lua_path.exists() || !gen_path.exists() {
+        return;
+    }
+
+    let from_rust =
+        build_codegen::ex_cmds::parse_ex_cmds_lua(&fs::read_to_string(&lua_path).unwrap());
+    let gen_text = fs::read_to_string(&gen_path).unwrap();
+
+    // Parse baseline ex_cmds_defs.generated.h for exact parity verification.
+    let count_marker = "static const int command_count = ";
+    let count_start = gen_text.find(count_marker).unwrap() + count_marker.len();
+    let count_end = count_start + gen_text[count_start..].find(';').unwrap();
+    let gen_count: usize = gen_text[count_start..count_end].trim().parse().unwrap();
+    assert_eq!(from_rust.entries.len(), gen_count);
+
+    let table_start = gen_text.find("static CommandDefinition cmdnames[").unwrap();
+    let table_brace = table_start + gen_text[table_start..].find('{').unwrap() + 1;
+    let table_end = table_brace + gen_text[table_brace..].find("\n};").unwrap();
+    let mut rest = &gen_text[table_brace..table_end];
+    let mut gen_entries = Vec::with_capacity(gen_count);
+    while let Some(pos) = rest.find("[CMD_") {
+        let entry_start = pos + rest[pos..].find('{').unwrap() + 1;
+        let entry_end = entry_start + rest[entry_start..].find('}').unwrap();
+        let block = &rest[entry_start..entry_end];
+        rest = &rest[entry_end + 1..];
+
+        let mut name = String::new();
+        let mut func = String::new();
+        let mut preview = None;
+        let mut argt: u32 = 0;
+        let mut addr: i32 = 0;
+        for line in block.lines().map(str::trim) {
+            if let Some(v) = line.strip_prefix(".cmd_name = ") {
+                name = v.trim_end_matches(',').trim_matches('"').to_owned();
+            } else if let Some(v) = line.strip_prefix(".cmd_func = ") {
+                let f = v
+                    .trim_end_matches(',')
+                    .trim_start_matches("(ex_func_T)&")
+                    .trim_start_matches('&')
+                    .trim();
+                func = match f {
+                    "ex_spellrepall" => "reovim_spell_repall_direct",
+                    "ex_spellinfo" => "reovim_spell_info_direct",
+                    "ex_spelldump" => "reovim_spell_ex_dump_direct",
+                    other => other,
+                }
+                .to_owned();
+            } else if let Some(v) = line.strip_prefix(".cmd_preview_func = ") {
+                let p = v.trim_end_matches(',').trim();
+                if p != "NULL" {
+                    preview = Some(
+                        p.trim_start_matches("(ex_preview_func_T)&")
+                            .trim_start_matches('&')
+                            .trim()
+                            .to_owned(),
+                    );
+                }
+            } else if let Some(v) = line.strip_prefix(".cmd_argt = ") {
+                argt = v
+                    .trim_end_matches(',')
+                    .trim()
+                    .trim_end_matches(['L', 'U'])
+                    .parse()
+                    .unwrap();
+            } else if let Some(v) = line.strip_prefix(".cmd_addr_type = ") {
+                addr = build_codegen::ex_cmds::addr_type_value(v.trim_end_matches(',').trim());
+            }
+        }
+        gen_entries.push(build_codegen::ex_cmds::ExCmdEntry {
+            name,
+            func,
+            preview,
+            argt,
+            addr,
+        });
+    }
+    assert_eq!(from_rust.entries, gen_entries);
+
+    // Strip C comments to parse cmdidxs1 and cmdidxs2.
+    let strip_c = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len());
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if i + 1 < b.len() && b[i] == b'/' && b[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+            } else {
+                out.push(b[i] as char);
+                i += 1;
+            }
+        }
+        out
+    };
+    let idx1_start = gen_text
+        .find("static const uint16_t cmdidxs1[26] = {")
+        .unwrap();
+    let idx1_brace = idx1_start + gen_text[idx1_start..].find('{').unwrap() + 1;
+    let idx1_end = idx1_brace + gen_text[idx1_brace..].find("};").unwrap();
+    let gen_idx1: [u16; 26] = strip_c(&gen_text[idx1_brace..idx1_end])
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<u16>().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(from_rust.cmdidxs1, gen_idx1);
+
+    let idx2_start = gen_text
+        .find("static const uint8_t cmdidxs2[26][26] = {")
+        .unwrap();
+    let idx2_brace = idx2_start + gen_text[idx2_start..].find('{').unwrap() + 1;
+    let idx2_end = idx2_brace + gen_text[idx2_brace..].find("\n};").unwrap();
+    let idx2_clean = strip_c(&gen_text[idx2_brace..idx2_end]);
+    let mut gen_idx2 = [[0u8; 26]; 26];
+    let mut r2 = idx2_clean.as_str();
+    for row in &mut gen_idx2 {
+        let b = r2.find('{').unwrap();
+        let e = b + r2[b..].find('}').unwrap();
+        *row = r2[b + 1..e]
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<u8>().unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        r2 = &r2[e + 1..];
+    }
+    assert_eq!(from_rust.cmdidxs2, gen_idx2);
+}
+
+#[test]
+fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
+    use build_codegen::options::{
+        Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua,
+        render_options_rs, rust_cstr,
+    };
+
+    let root = repo_root();
+    let native = root.join("upstream/neovim/src/nvim");
+    let lua_path = native.join("options.lua");
+    let gen_path = root.join("build/baseline/src/nvim/auto/options.generated.h");
+    let enum_path = root.join("build/baseline/src/nvim/auto/options_enum.generated.h");
+    if !lua_path.exists() || !gen_path.exists() || !enum_path.exists() {
+        return;
+    }
+
+    let plat = TargetPlatform::from_env_or_host();
+    let (from_rust, _) =
+        generate_options_table_from_lua(&fs::read_to_string(&lua_path).unwrap(), &native, plat);
+
+    // Generate the reference output from baseline options.generated.h + options_enum.generated.h.
+    let (mut names, _) = OptionNames::load_native(&native, plat);
+    for line in fs::read_to_string(&enum_path).unwrap().lines() {
+        if let Some((member, value)) = line.trim().trim_end_matches(',').split_once(" = ")
+            && let Ok(value) = value.parse()
+        {
+            names.constants.insert(member.to_owned(), value);
+        }
+    }
+    let text = fs::read_to_string(&gen_path).unwrap();
+    let start = text.find("static vimoption_T options[] = {").unwrap();
+    let mut conditionals = Conditionals::default();
+    let mut entries: Vec<BTreeMap<String, String>> = Vec::new();
+    let (mut variables, mut functions) = (BTreeSet::new(), BTreeMap::new());
+    let mut scope = None;
+    for line in text[start..].lines().skip(1).map(str::trim) {
+        if line.starts_with('#') {
+            assert!(conditionals.directive(line, |n| plat.eval(n)));
+            continue;
+        }
+        if conditionals.active() == Some(false) || line.is_empty() {
+            continue;
+        }
+        if line == "};" {
+            break;
+        }
+        if let Some(index) = line.strip_prefix('[').and_then(|l| l.strip_suffix("]={")) {
+            assert_eq!(index.parse::<usize>().unwrap(), entries.len());
+            entries.push(Default::default());
+            continue;
+        }
+        let entry = entries.last_mut().unwrap();
+        if line == "}," || line == "}" {
+            scope = None;
+            continue;
+        }
+        if line == ".scope_idx={" {
+            scope = Some([String::new(), String::new(), String::new()]);
+            entry.insert("scope_idx".into(), String::new());
+            continue;
+        }
+        if let Some(slots) = scope.as_mut() {
+            let (slot, value) = line.trim_end_matches(',').split_once(" = ").unwrap();
+            let slot = names.number(slot.trim_start_matches('[').trim_end_matches(']'));
+            slots[slot as usize] = names.number(value).to_string();
+            if !line.ends_with(',') {
+                entry.insert("scope_idx".into(), format!("[{}]", slots.join(", ")));
+            }
+            continue;
+        }
+        let (field, value) = line
+            .strip_prefix('.')
+            .and_then(|l| l.strip_suffix(','))
+            .and_then(|l| l.split_once('='))
+            .unwrap();
+        let rust = match field {
+            "fullname" | "shortname" => rust_cstr(&names.string(value).0),
+            "type" | "flags" | "scope_flags" | "values_len" => names.number(value).to_string(),
+            "immutable" => value.to_owned(),
+            "values" | "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "values" => {
+                variables.insert(value.to_owned());
+                format!("(&raw mut {value}).cast()")
+            }
+            "flags_var" | "var" => {
+                let place = value.strip_prefix('&').unwrap();
+                if let Some(index) = place
+                    .strip_prefix("options[")
+                    .and_then(|p| p.strip_suffix("].def_val.data"))
+                {
+                    format!("unsafe {{ (&raw mut OPTIONS[{index}].def_val.data).cast() }}")
+                } else {
+                    variables.insert(place.to_owned());
+                    format!("(&raw mut {place}).cast()")
+                }
+            }
+            "opt_did_set_cb" | "opt_expand_cb" if value == "NULL" => "None".into(),
+            "opt_did_set_cb" | "opt_expand_cb" => {
+                functions.insert(value.to_owned(), field == "opt_did_set_cb");
+                format!("Some({value})")
+            }
+            "def_val" => {
+                let value = value
+                    .trim()
+                    .trim_start_matches('{')
+                    .trim_end_matches('}')
+                    .trim();
+                let (kind, data) = value.split_once(',').unwrap();
+                let kind = names.number(kind.trim().strip_prefix(".type = ").unwrap());
+                let data = data.trim();
+                if let Some(text) = data.strip_prefix(".data.string = { .data = ") {
+                    let (bytes, rest) = names.string(text);
+                    assert!(rest.starts_with(", .size = sizeof("));
+                    format!(
+                        "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
+                        rust_cstr(&bytes),
+                        bytes.len()
+                    )
+                } else {
+                    let (member, number) = data.split_once(" = ").unwrap();
+                    let number = match number.trim() {
+                        "true" => 1,
+                        "false" => 0,
+                        number => names.number(number),
+                    };
+                    let member = member.strip_prefix(".data.").unwrap();
+                    format!(
+                        "OptionValue {{ kind: {kind}, data: OptionData {{ {member}: {number} }} }}"
+                    )
+                }
+            }
+            other => panic!("unexpected field {other}"),
+        };
+        entry.insert(field.to_owned(), rust);
+    }
+    let from_baseline = render_options_rs(entries, &variables, &functions);
+
+    assert_eq!(
+        from_rust, from_baseline,
+        "pure-Rust options.lua codegen diverged from baseline options.generated.h"
+    );
+}
+
+#[test]
+fn pure_rust_lua_modules_matches_baseline_module_names_and_order_when_present() {
+    let root = repo_root();
+    let runtime_lua_vim = root.join("upstream/neovim/runtime/lua/vim");
+    let gen_path = root.join("build/baseline/src/nvim/auto/lua/vim_module.generated.h");
+    if !runtime_lua_vim.exists() || !gen_path.exists() {
+        return;
+    }
+
+    let (from_rust, _) = build_codegen::lua_modules::load_builtin_lua_modules(&runtime_lua_vim);
+    let rust_names: Vec<&str> = from_rust.iter().map(|(n, _)| n.as_str()).collect();
+
+    let gen_text = fs::read_to_string(&gen_path).unwrap();
+    let table = gen_text
+        .find("static ModuleDef builtin_modules[] = {")
+        .unwrap();
+    let index = &gen_text[table..];
+    let index = &index[index.find('{').unwrap() + 1..index.find("};").unwrap()];
+    let baseline_names: Vec<&str> = index
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let inner = l.strip_prefix('{').unwrap().strip_suffix("},").unwrap();
+            inner.split(',').next().unwrap().trim().trim_matches('"')
+        })
+        .collect();
+
+    assert_eq!(
+        rust_names, baseline_names,
+        "pure-Rust builtin Lua module list/order diverged from gen_char_blob.lua"
+    );
 }
