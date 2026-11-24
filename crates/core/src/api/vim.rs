@@ -144,7 +144,6 @@ pub struct Host {
     pub highlights: *const GroupHost,
     pub internal_call_mask: u64,
     pub invalid_channel: *const u8,
-    pub process_children: unsafe extern "C" fn(i32, *mut *mut i32, *mut usize) -> i32,
     pub process_info: unsafe extern "C" fn(i32, *mut Arena) -> Dict,
     pub windows_platform: bool,
     pub process_fallback_log: unsafe extern "C" fn(),
@@ -743,7 +742,7 @@ unsafe fn proc_children(h: &Host, pid: i64, arena: *mut Arena, err: *mut Error) 
             return out;
         }
         let mut n = 0;
-        let rv = (h.process_children)(pid as i32, &mut processes, &mut n);
+        let rv = os_proc_children(pid as i32, &mut processes, &mut n);
         if rv == 2 {
             (h.process_fallback_log)();
             let mut arg = integer(pid);
@@ -2795,7 +2794,6 @@ pub static reovim_api_vim_host: Host = Host {
     highlights: &raw const crate::highlight_group::retired::reovim_highlight_group_host,
     internal_call_mask: 1 << 63,
     invalid_channel: (&raw const crate::startup::globals_retired::e_invchan).cast(),
-    process_children: os_proc_children,
     process_info,
     windows_platform: cfg!(windows),
     process_fallback_log,
@@ -3087,7 +3085,6 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, highlights),
         mem::offset_of!(Host, internal_call_mask),
         mem::offset_of!(Host, invalid_channel),
-        mem::offset_of!(Host, process_children),
         mem::offset_of!(Host, process_info),
         mem::offset_of!(Host, windows_platform),
         mem::offset_of!(Host, process_fallback_log),

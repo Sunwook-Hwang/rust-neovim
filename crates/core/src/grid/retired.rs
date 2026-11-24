@@ -76,7 +76,7 @@ static mut grid_line_flags: i32 = 0;
 static mut reovim_grid_last_handle: i32 = DEFAULT_GRID_HANDLE;
 
 // `static` C callbacks of the retired file, ported one to one.
-unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32 {
+pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32 {
     // `set_put_idx(glyph, &glyph_cache, s, &status)`
     let mut status = 0;
     let key = ApiString {
@@ -92,16 +92,16 @@ unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32
         )
     }
 }
-unsafe extern "C" fn reovim_grid_glyph_at(idx: u32) -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_grid_glyph_at(idx: u32) -> *const u8 {
     unsafe {
         debug_assert!(idx < glyph_cache.hash.keys);
         glyph_cache.keys.add(idx as usize)
     }
 }
-unsafe extern "C" fn reovim_grid_glyph_count() -> usize {
+pub(super) unsafe extern "C" fn reovim_grid_glyph_count() -> usize {
     unsafe { glyph_cache.hash.keys as usize }
 }
-unsafe extern "C" fn reovim_grid_glyph_destroy() {
+pub(super) unsafe extern "C" fn reovim_grid_glyph_destroy() {
     unsafe {
         crate::maps::reovim_set_destroy(
             &raw mut glyph_cache,
@@ -109,7 +109,7 @@ unsafe extern "C" fn reovim_grid_glyph_destroy() {
         )
     }
 }
-unsafe extern "C" fn reovim_grid_glyph_clear() {
+pub(super) unsafe extern "C" fn reovim_grid_glyph_clear() {
     unsafe {
         crate::maps::reovim_mh_clear(
             &raw mut glyph_cache.hash,
@@ -163,10 +163,6 @@ pub static reovim_grid_host: Host = Host {
     inc_vcol: SLF_INC_VCOL,
     default: (&raw mut globals_retired::default_grid).cast(),
     allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    glyph_insert: reovim_grid_glyph_insert,
-    glyph_at: reovim_grid_glyph_at,
-    glyph_count: reovim_grid_glyph_count,
-    glyph_clear: reovim_grid_glyph_clear,
     scroll: ui_call_grid_scroll,
     arabic: (&raw const globals_retired::p_arshape).cast(),
     bidi: (&raw const globals_retired::p_tbidi).cast(),
@@ -184,7 +180,6 @@ pub static reovim_grid_host: Host = Host {
     resizing: (&raw const globals_retired::resizing_screen).cast(),
     resize: ui_call_grid_resize,
     message_grid: (&raw mut globals_retired::msg_grid).cast(),
-    glyph_destroy: reovim_grid_glyph_destroy,
     default_hl: (&raw mut globals_retired::hl_attr_active).cast(),
     border_hl: BORDER_HL,
     decoration: &raw const crate::decoration_retired::reovim_decoration_host,

@@ -34,10 +34,6 @@ pub struct Host {
     pub inc_vcol: i32,
     pub default: *mut Grid,
     pub allocation: *const crate::allocation::AllocationHost,
-    pub glyph_insert: unsafe extern "C" fn(*const u8, usize) -> u32,
-    pub glyph_at: unsafe extern "C" fn(u32) -> *const u8,
-    pub glyph_count: unsafe extern "C" fn() -> usize,
-    pub glyph_clear: unsafe extern "C" fn(),
     pub scroll: unsafe extern "C" fn(i64, i64, i64, i64, i64, i64, i64),
     pub arabic: *const i32,
     pub bidi: *const i32,
@@ -55,7 +51,6 @@ pub struct Host {
     pub resize: unsafe extern "C" fn(i64, i64, i64),
 
     pub message_grid: *mut Grid,
-    pub glyph_destroy: unsafe extern "C" fn(),
     pub default_hl: *mut *mut i32,
     pub border_hl: [i32; 2],
     pub decoration: *const crate::decoration::DecorationHost,
@@ -78,7 +73,7 @@ fn index(sc: u32) -> u32 {
         sc >> 8
     }
 }
-pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, h: &Host) -> u32 {
+pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, _h: &Host) -> u32 {
     unsafe {
         assert!(len < 32);
         if len <= 4 {
@@ -86,7 +81,7 @@ pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, h: &Host) -> u32
             ptr::copy_nonoverlapping(buf, (&mut sc as *mut u32).cast(), len);
             sc
         } else {
-            let idx = (h.glyph_insert)(buf, len);
+            let idx = super::retired::reovim_grid_glyph_insert(buf, len);
             assert!(idx < 0xffffff);
             if cfg!(target_endian = "big") {
                 idx + (255 << 24)
@@ -105,11 +100,11 @@ unsafe fn schar_from_str(p: *const u8, h: &Host) -> u32 {
         }
     }
 }
-pub(crate) unsafe fn schar_get_adv(out: *mut *mut u8, sc: u32, h: &Host) -> usize {
+pub(crate) unsafe fn schar_get_adv(out: *mut *mut u8, sc: u32, _h: &Host) -> usize {
     unsafe {
         let bytes = sc.to_ne_bytes();
         let p = if schar_high(sc) {
-            (h.glyph_at)(index(sc))
+            super::retired::reovim_grid_glyph_at(index(sc))
         } else {
             bytes.as_ptr()
         };
@@ -131,19 +126,19 @@ unsafe fn schar_get(out: *mut u8, sc: u32, h: &Host) -> usize {
         len
     }
 }
-pub(crate) unsafe fn schar_len(sc: u32, h: &Host) -> usize {
+pub(crate) unsafe fn schar_len(sc: u32, _h: &Host) -> usize {
     unsafe {
         if schar_high(sc) {
-            crate::garray::string_len((h.glyph_at)(index(sc)))
+            crate::garray::string_len(super::retired::reovim_grid_glyph_at(index(sc)))
         } else {
             sc.to_ne_bytes().iter().position(|b| *b == 0).unwrap_or(4)
         }
     }
 }
-unsafe fn schar_get_first_byte(sc: u32, h: &Host) -> i8 {
+unsafe fn schar_get_first_byte(sc: u32, _h: &Host) -> i8 {
     unsafe {
         if schar_high(sc) {
-            *(h.glyph_at)(index(sc)) as i8
+            *super::retired::reovim_grid_glyph_at(index(sc)) as i8
         } else {
             sc.to_ne_bytes()[0] as i8
         }
@@ -160,10 +155,10 @@ pub(crate) fn schar_get_ascii(sc: u32) -> i8 {
 unsafe fn schar_in_arabic_block(sc: u32, h: &Host) -> bool {
     unsafe { (schar_get_first_byte(sc, h) as u8 & 254) == 216 }
 }
-unsafe fn glyph_with<T>(sc: u32, h: &Host, f: impl FnOnce(*const u8) -> T) -> T {
+unsafe fn glyph_with<T>(sc: u32, _h: &Host, f: impl FnOnce(*const u8) -> T) -> T {
     unsafe {
         if schar_high(sc) {
-            f((h.glyph_at)(index(sc)))
+            f(super::retired::reovim_grid_glyph_at(index(sc)))
         } else {
             let mut bytes = [0; 8];
             bytes[..4].copy_from_slice(&sc.to_ne_bytes());
@@ -200,7 +195,7 @@ pub(crate) unsafe fn schar_from_char(mut c: i32, h: &Host) -> u32 {
 unsafe fn schar_cache_clear(h: &Host) {
     unsafe {
         crate::decoration::reovim_decor_check_invalid_glyphs(h.decoration);
-        (h.glyph_clear)();
+        super::retired::reovim_grid_glyph_clear();
         if !crate::options::reovim_check_chars_options(h.options).is_null() {
             abort();
         }
@@ -208,7 +203,7 @@ unsafe fn schar_cache_clear(h: &Host) {
 }
 unsafe fn schar_cache_clear_if_full(h: &Host) -> bool {
     unsafe {
-        if (h.glyph_count)() > 1 << 21 {
+        if super::retired::reovim_grid_glyph_count() > 1 << 21 {
             schar_cache_clear(h);
             true
         } else {
@@ -1032,7 +1027,7 @@ unsafe fn grid_free_all_mem(h: &Host) {
         free(h, (*h.attrs).cast());
         free(h, (*h.vcols).cast());
         free(h, *h.scratch);
-        (h.glyph_destroy)();
+        super::retired::reovim_grid_glyph_destroy();
     }
 }
 unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &Host) -> i32 {

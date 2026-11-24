@@ -111,7 +111,7 @@ unsafe extern "C" fn reovim_init_termios(term: *mut c_void) {
 unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
     unsafe {
         let h = &reovim_unix_pty_spawn;
-        let ph = proc_host::native_host();
+        let _ph = proc_host::native_host();
         let uv = libuv_proc_host::native_host();
         // Only touch process-local state in the child of forkpty.
         setsid();
@@ -131,7 +131,7 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
                 _exit(122);
             }
         }
-        let argv = read::<*mut *mut u8>(p, ph.argv);
+        let argv = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
         let program = read::<*const u8>(p, uv.proc_exepath);
         let program = if program.is_null() { *argv } else { program };
         *(h.environment)() = (uv.to_env)(read(p, uv.proc_env));
@@ -217,7 +217,7 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
             );
             return Err(-err);
         }
-        for offset in [ph.input, ph.out] {
+        for offset in [crate::event::proc_host::INPUT, crate::event::proc_host::OUT] {
             let s = p.byte_add(offset);
             if !read::<bool>(s, stream.closed) {
                 let code = reovim_set_duplicating_descriptor(fd, s.byte_add(stream.uv));
@@ -234,12 +234,12 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
     unsafe {
         let c = &reovim_unix_pty;
         let h = &reovim_unix_pty_spawn;
-        let ph = proc_host::native_host();
+        let _ph = proc_host::native_host();
         let run = runtime::native_host();
         if flags(h.defaults, 2) == 0 {
             reovim_init_termios(h.defaults);
         }
-        let loop_ = read::<*mut c_void>(p, ph.loop_);
+        let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         runtime::uv_signal_start(
             loop_.byte_add(run.children_watcher),
             reovim_chld_handler,
@@ -267,12 +267,12 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         }
         if let Err(err) = attach_master(p, fd) {
             close(fd);
-            kill(pid, ph.kill_signal);
+            kill(pid, crate::event::proc_host::KILL_SIGNAL);
             waitpid(pid, ptr::null_mut(), 0);
             return err;
         }
         write(p, c.fd, fd);
-        write(p, ph.pid, pid);
+        write(p, crate::event::proc_host::PID, pid);
         0
     }
 }
@@ -289,7 +289,7 @@ unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
             let children = read::<*mut *mut c_void>(loop_, run.children_items);
             let p = *children.add(i);
             i += 1;
-            let child = read(p, ph.pid);
+            let child = read(p, crate::event::proc_host::PID);
             let pid = loop {
                 let result = waitpid(child, &mut status, h.wait_flags);
                 if result >= 0 || *(h.error_number)() != reovim_unix_pty.interrupted {
@@ -302,14 +302,15 @@ unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
             let stopped = (h.wstopped)(status) != 0;
             if stopped || (h.wcontinued)(status) != 0 {
                 let cb: unsafe extern "C" fn(*mut c_void, bool, *mut c_void) = read(p, h.state_cb);
-                cb(p, stopped, read(p, ph.data));
+                cb(p, stopped, read(p, crate::event::proc_host::DATA));
             } else {
                 if (h.wexited)(status) != 0 {
                     write(p, ph.status, (h.wexitstatus)(status));
                 } else if (h.wsignaled)(status) != 0 {
                     write(p, ph.status, 128 + (h.wtermsig)(status));
                 }
-                let cb: unsafe extern "C" fn(*mut c_void) = read(p, ph.internal_exit_cb);
+                let cb: unsafe extern "C" fn(*mut c_void) =
+                    read(p, crate::event::proc_host::INTERNAL_EXIT_CB);
                 cb(p);
             }
         }

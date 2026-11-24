@@ -206,7 +206,11 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
             for name in [io.original.filename, io.new.filename, io.output.filename] {
                 xfree(name.cast());
             }
-            (*field::<Position>(*windows.current_win, (*tabs.view).win_valid_cursor)).line = 0;
+            (*field::<Position>(
+                *windows.current_win,
+                crate::cursor::viewport::W_VALID_CURSOR,
+            ))
+            .line = 0;
         }
         if had_diffs || !(*h.first()).is_null() {
             diff_redraw(true);

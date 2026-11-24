@@ -380,7 +380,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
             *err = h.errors[2];
             return false;
         }
-        let ph = &*h.proc;
+        let _ph = &*h.proc;
         let sh = &*(*h.rstream).stream;
         match read::<i32>(ch, KIND) {
             1 => {
@@ -396,15 +396,22 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
             0 => {
                 let p = ch.byte_add(PROCESS);
                 if part == 0 || main {
-                    stream::may_close(p.byte_add(ph.input), sh);
+                    stream::may_close(p.byte_add(crate::event::proc_host::INPUT), sh);
                 }
                 if part == 1 || main {
-                    rstream::reovim_event_rstream_rstream_may_close(p.byte_add(ph.out), h.rstream);
+                    rstream::reovim_event_rstream_rstream_may_close(
+                        p.byte_add(crate::event::proc_host::OUT),
+                        h.rstream,
+                    );
                 }
                 if matches!(part, 2 | 4) {
-                    rstream::reovim_event_rstream_rstream_may_close(p.byte_add(ph.err), h.rstream);
+                    rstream::reovim_event_rstream_rstream_may_close(
+                        p.byte_add(crate::event::proc_host::ERR),
+                        h.rstream,
+                    );
                 }
-                if read::<i32>(p, proc_host::KIND) == ph.pty_kind && part == 4 {
+                if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND && part == 4
+                {
                     retired::pty_proc_close_master(p);
                 }
             }
@@ -521,10 +528,10 @@ unsafe fn close_callback(_s: *mut c_void, ch: Channel, h: &Host) {
         decref(ch, h);
     }
 }
-unsafe fn instream(ch: Channel, h: &Host) -> *mut c_void {
+unsafe fn instream(ch: Channel, _h: &Host) -> *mut c_void {
     unsafe {
         ch.byte_add(match read::<i32>(ch, KIND) {
-            0 => PROCESS + (*h.proc).input,
+            0 => PROCESS + crate::event::proc_host::INPUT,
             1 => SOCKET_OFFSET,
             2 => STDIO_OUT,
             _ => std::process::abort(),
@@ -835,7 +842,7 @@ unsafe fn terminal_alloc(buf: *mut c_void, ch: Channel, h: &Host) {
 }
 unsafe fn term_pause(pause: bool, ch: Channel, h: &Host) {
     unsafe {
-        let output = ch.byte_add(PROCESS + (*h.proc).out);
+        let output = ch.byte_add(PROCESS + crate::event::proc_host::OUT);
         if read::<bool>(output, (*(*h.rstream).stream).closed) {
             return;
         }
@@ -848,7 +855,7 @@ unsafe fn term_pause(pause: bool, ch: Channel, h: &Host) {
 }
 unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, h: &Host) {
     unsafe {
-        let input = ch.byte_add(PROCESS + (*h.proc).input);
+        let input = ch.byte_add(PROCESS + crate::event::proc_host::INPUT);
         if read::<bool>(input, (*(*h.rstream).stream).closed) {
             retired::reovim_channel_log(1, 0);
             return;
@@ -878,9 +885,15 @@ unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
     unsafe {
         let ch = *argv;
         let p = ch.byte_add(PROCESS);
-        let ph = &*h.proc;
-        if read::<usize>(p.byte_add(ph.input), stream_host::PENDING_REQS) != 0
-            || read::<usize>(p.byte_add(ph.out), stream_host::PENDING_REQS) != 0
+        let _ph = &*h.proc;
+        if read::<usize>(
+            p.byte_add(crate::event::proc_host::INPUT),
+            stream_host::PENDING_REQS,
+        ) != 0
+            || read::<usize>(
+                p.byte_add(crate::event::proc_host::OUT),
+                stream_host::PENDING_REQS,
+            ) != 0
         {
             enqueue(
                 read(ch, EVENTS_OFFSET),
@@ -990,7 +1003,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
         let desc = match read::<i32>(ch, KIND) {
             0 => {
                 let p = ch.byte_add(PROCESS);
-                if read::<i32>(p, proc_host::KIND) == (*h.proc).pty_kind {
+                if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
                     let name = retired::pty_proc_tty_name(p);
                     let value = string(name);
                     let copied = if value.data.string.size == 0 {
@@ -1004,7 +1017,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
                     };
                     add(&mut d, c"pty", string(copied));
                 }
-                let args = read::<*mut *mut u8>(p, (*h.proc).argv);
+                let args = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
                 let mut n = 0;
                 if !args.is_null() {
                     while !(*args.add(n)).is_null() {
@@ -1174,7 +1187,7 @@ unsafe fn job_start(
             libuv_proc::reovim_event_libuv_proc_init(p, h.loop_, ch, h.libuv);
         }
         let ph = &*h.proc;
-        write(p, ph.argv, argv);
+        write(p, crate::event::proc_host::ARGV, argv);
         write(p, PROCESS_EXEPATH, exepath);
         write(
             p,
@@ -1186,7 +1199,11 @@ unsafe fn job_start(
             PROCESS_STATE_CB,
             Some(proc_state_native as unsafe extern "C" fn(*mut c_void, bool, Channel)),
         );
-        write(p, ph.events, read::<*mut q::Queue>(ch, EVENTS_OFFSET));
+        write(
+            p,
+            crate::event::proc_host::EVENTS,
+            read::<*mut q::Queue>(ch, EVENTS_OFFSET),
+        );
         write(p, proc_host::DETACH, detach);
         write(p, PROCESS_CWD, cwd);
         write(p, PROCESS_ENV, env);
@@ -1199,7 +1216,7 @@ unsafe fn job_start(
         let cmd = reovim_xstrdup(path, h.allocation);
         let has_out;
         let mut has_err;
-        if read::<i32>(p, proc_host::KIND) == ph.pty_kind {
+        if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
             has_out = true;
             has_err = false;
         } else {
@@ -1238,17 +1255,24 @@ unsafe fn job_start(
             value::reovim_tv_dict_free(h.values, env);
         }
         if has_in {
-            wstream::reovim_event_wstream_wstream_init(p.byte_add(ph.input), 0, h.wstream);
+            wstream::reovim_event_wstream_wstream_init(
+                p.byte_add(crate::event::proc_host::INPUT),
+                0,
+                h.wstream,
+            );
         }
         if has_out {
-            rstream::reovim_event_rstream_rstream_init(p.byte_add(ph.out), h.rstream);
+            rstream::reovim_event_rstream_rstream_init(
+                p.byte_add(crate::event::proc_host::OUT),
+                h.rstream,
+            );
         }
         if rpc_mode {
             rpc::reovim_rpc_channel_rpc_start(ch, h.rpc);
         } else if has_out {
             reader_start(reader(ch, DATA_READER), c"stdout".as_ptr().cast(), h);
             rstream::reovim_event_rstream_rstream_start(
-                p.byte_add(ph.out),
+                p.byte_add(crate::event::proc_host::OUT),
                 Some(data_native),
                 ch,
                 h.rstream,
@@ -1256,9 +1280,12 @@ unsafe fn job_start(
         }
         if has_err {
             reader_start(reader(ch, ERR_READER), c"stderr".as_ptr().cast(), h);
-            rstream::reovim_event_rstream_rstream_init(p.byte_add(ph.err), h.rstream);
+            rstream::reovim_event_rstream_rstream_init(
+                p.byte_add(crate::event::proc_host::ERR),
+                h.rstream,
+            );
             rstream::reovim_event_rstream_rstream_start(
-                p.byte_add(ph.err),
+                p.byte_add(crate::event::proc_host::ERR),
                 Some(stderr_native),
                 ch,
                 h.rstream,

@@ -78,7 +78,7 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
         let r = &*sh.runtime;
         let options = p.byte_add(libuv_proc_host::OPTIONS);
         let exepath = read::<*mut c_void>(p, h.proc_exepath);
-        let argv = read::<*mut *mut c_void>(p, ph.argv);
+        let argv = read::<*mut *mut c_void>(p, crate::event::proc_host::ARGV);
         write(
             options,
             libuv_proc_host::OPTION_FILE,
@@ -146,9 +146,9 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
         let overlapped = read::<bool>(p, libuv_proc_host::OVERLAPPED);
         let noinherit = read::<bool>(p, libuv_proc_host::NOINHERIT);
         for (index, offset, readable, create) in [
-            (0, ph.input, true, noinherit),
-            (1, ph.out, false, true),
-            (2, ph.err, false, noinherit),
+            (0, crate::event::proc_host::INPUT, true, noinherit),
+            (1, crate::event::proc_host::OUT, false, true),
+            (2, crate::event::proc_host::ERR, false, noinherit),
         ] {
             let s = p.byte_add(offset);
             if !read::<bool>(s, sh.closed) {
@@ -172,7 +172,7 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
                 write(slot, libuv_proc_host::STDIO_DATA, 2i32);
             }
         }
-        let loop_ = read::<*mut c_void>(p, ph.loop_);
+        let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         let status = libuv_proc_host::uv_spawn(loop_.byte_add(r.loop_uv), handle, options);
         if status != 0 {
             (h.log_failure)(p, status);
@@ -181,7 +181,11 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
                 reovim_os_free_fullenv(env.cast());
             }
         } else {
-            write(p, ph.pid, read::<i32>(handle, libuv_proc_host::HANDLE_PID));
+            write(
+                p,
+                crate::event::proc_host::PID,
+                read::<i32>(handle, libuv_proc_host::HANDLE_PID),
+            );
         }
         for fd in to_close {
             if fd >= 0 {
@@ -200,9 +204,10 @@ unsafe fn close_callback(handle: *mut c_void, h: &Host) {
     unsafe {
         let ph = &*h.proc;
         let p = read::<*mut c_void>(handle, (*(*(*ph.read).stream).runtime).handle_data);
-        if let Some(callback) =
-            read::<Option<unsafe extern "C" fn(*mut c_void)>>(p, ph.internal_close_cb)
-        {
+        if let Some(callback) = read::<Option<unsafe extern "C" fn(*mut c_void)>>(
+            p,
+            crate::event::proc_host::INTERNAL_CLOSE_CB,
+        ) {
             callback(p);
         }
         let env = read::<*mut c_void>(
@@ -219,7 +224,7 @@ unsafe fn exit_callback(handle: *mut c_void, status: i64, mut signal: i32, h: &H
         let ph = &*h.proc;
         let p = read::<*mut c_void>(handle, (*(*(*ph.read).stream).runtime).handle_data);
         if ph.windows {
-            signal = read::<u8>(p, ph.exit_signal) as i32;
+            signal = read::<u8>(p, crate::event::proc_host::EXIT_SIGNAL) as i32;
         }
         write(
             p,
@@ -230,7 +235,8 @@ unsafe fn exit_callback(handle: *mut c_void, status: i64, mut signal: i32, h: &H
                 status as i32
             },
         );
-        let callback = read::<unsafe extern "C" fn(*mut c_void)>(p, ph.internal_exit_cb);
+        let callback =
+            read::<unsafe extern "C" fn(*mut c_void)>(p, crate::event::proc_host::INTERNAL_EXIT_CB);
         callback(p);
     }
 }
@@ -246,11 +252,11 @@ pub(crate) unsafe fn init_proc_object(
         let sh = &*(*ph.read).stream;
         ptr::write_bytes(out.cast::<u8>(), 0, size);
         write(out, proc_host::KIND, kind);
-        write(out, ph.data, data);
-        write(out, ph.loop_, loop_);
+        write(out, crate::event::proc_host::DATA, data);
+        write(out, crate::event::proc_host::LOOP, loop_);
         write(out, ph.status, -1i32);
-        write(out.byte_add(ph.out), sh.fd, 1i32);
-        write(out.byte_add(ph.err), sh.fd, 2i32);
+        write(out.byte_add(crate::event::proc_host::OUT), sh.fd, 1i32);
+        write(out.byte_add(crate::event::proc_host::ERR), sh.fd, 2i32);
     }
 }
 unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {

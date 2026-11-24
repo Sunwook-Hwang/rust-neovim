@@ -634,20 +634,9 @@ pub static reovim_wstream_host: wstream::Host = wstream::Host {
 
 #[unsafe(export_name = "reovim_proc_host")]
 pub static reovim_proc_host: proc_host::Host = proc_host::Host {
-    read: &raw const reovim_rstream_host,
-    loop_: 8,
-    data: 16,
-    pid: 24,
     status: 28,
-    exit_signal: 36,
     stopped_time: 40,
-    argv: 56,
-    input: 80,
-    out: 480,
-    err: 944,
-    internal_exit_cb: 1424,
-    internal_close_cb: 1432,
-    events: 1448,
+    read: &raw const reovim_rstream_host,
     tearing_down: &raw mut REOVIM_PROC_IS_TEARING_DOWN,
     exit_delay: &raw mut REOVIM_EXIT_NEED_DELAY,
     got_int: (&raw mut globals::got_int).cast(),
@@ -665,8 +654,6 @@ pub static reovim_proc_host: proc_host::Host = proc_host::Host {
     log: reovim_proc_log,
     os_exit: reovim_proc_os_exit,
     preserve_exit: reovim_proc_preserve_exit,
-    pty_kind: 1,
-    kill_signal: 9,
     windows: cfg!(windows),
 };
 

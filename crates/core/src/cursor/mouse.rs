@@ -437,7 +437,7 @@ unsafe fn mouse_position(s: &Host, p: *mut Position) -> i32 {
         let wc = col;
         let past = compose(h, w, &mut row, &mut col, &mut (*p).line);
         if !past
-            && *load::<*mut u8>(w, h.win_statuscolumn) != 0
+            && *load::<*mut u8>(w, crate::cursor::viewport::W_P_STC) != 0
             && (if load::<i32>(w, (*h.screen).win_rightleft) != 0 {
                 wc >= load::<i32>(w, wh.win_view_width) - col_off(h, w)
             } else {

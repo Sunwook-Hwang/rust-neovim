@@ -108,7 +108,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             && !(*st).status
             && !(*st).separator
             && !(*st).winbar
-            && *load::<*mut u8>(wp, v.win_statuscolumn) != 0
+            && *load::<*mut u8>(wp, crate::cursor::viewport::W_P_STC) != 0
             && (if load::<i32>(wp, (*v.screen).win_rightleft) != 0 {
                 col >= load::<i32>(wp, wh.win_view_width) - col_off(v, wp)
             } else {

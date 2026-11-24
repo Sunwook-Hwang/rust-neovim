@@ -33,6 +33,8 @@ pub struct MemFile {
     pub page_size: u32,
     pub dirty: i32,
 }
+const MEMFILE_HOST_BUFFER_LINES: usize = 8;
+const MEMFILE_HOST_BUFFER_MAY_SWAP: usize = 11168;
 #[repr(C)]
 pub struct Host {
     pub arrays: *const ArrayHost,
@@ -43,15 +45,12 @@ pub struct Host {
     pub first_buffer: *mut *mut c_void,
     pub buffer_next: usize,
     pub buffer_memfile: usize,
-    pub buffer_lines: usize,
-    pub buffer_may_swap: usize,
     pub flags: [i32; 5],
     pub block_size: unsafe extern "C" fn(i32) -> u64,
     pub seek: unsafe extern "C" fn(i32, i64, i32) -> i64,
     pub read: unsafe extern "C" fn(i32, *mut c_void, usize) -> isize,
     pub write: unsafe extern "C" fn(i32, *mut c_void, usize) -> isize,
     pub close: unsafe extern "C" fn(i32) -> i32,
-    pub remove: unsafe extern "C" fn(*const u8) -> i32,
     pub open: unsafe extern "C" fn(*const u8, i32, i32) -> i32,
     pub cloexec: unsafe extern "C" fn(i32),
     pub link_exists: unsafe extern "C" fn(*const u8) -> bool,
@@ -192,7 +191,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool, h
             (h.error)(0);
         }
         if delete && !(*m).name.is_null() {
-            (h.remove)((*m).name);
+            os_remove((*m).name);
         }
         let mut i = 0;
         while i < (*m).blocks.set.hash.keys {
@@ -224,7 +223,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_close_file(
         }
         if getlines {
             let mut line = 1;
-            while line <= *field::<i32>(buf, h.buffer_lines) {
+            while line <= *field::<i32>(buf, MEMFILE_HOST_BUFFER_LINES) {
                 (h.get_line)(buf, line);
                 line += 1;
             }
@@ -234,7 +233,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_close_file(
         }
         (*m).fd = -1;
         if !(*m).name.is_null() {
-            (h.remove)((*m).name);
+            os_remove((*m).name);
             reovim_mf_free_names(m, h);
         }
     }
@@ -454,7 +453,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_release_all(host: *const Host) -> bool
         while !buf.is_null() {
             let m = *field::<*mut MemFile>(buf, h.buffer_memfile);
             if !m.is_null() {
-                if (*m).fd < 0 && *field::<bool>(buf, h.buffer_may_swap) {
+                if (*m).fd < 0 && *field::<bool>(buf, MEMFILE_HOST_BUFFER_MAY_SWAP) {
                     (h.open_swap)(buf);
                 }
                 if (*m).fd >= 0 {
@@ -799,15 +798,12 @@ crate::foundations::layout!(
         first_buffer,
         buffer_next,
         buffer_memfile,
-        buffer_lines,
-        buffer_may_swap,
         flags,
         block_size,
         seek,
         read,
         write,
         close,
-        remove,
         open,
         cloexec,
         link_exists,
@@ -936,15 +932,12 @@ pub static reovim_memfile_host: Host = Host {
     // offsetof(buf_T, b_next / b_ml.ml_mfp / b_ml.ml_line_count / b_may_swap).
     buffer_next: 120,
     buffer_memfile: 16,
-    buffer_lines: 8,
-    buffer_may_swap: 11168,
     flags: OPEN_FLAGS,
     block_size,
     seek: lseek,
     read: read_eintr,
     write: write_eintr,
     close,
-    remove: os_remove,
     open: os_open,
     cloexec,
     link_exists,

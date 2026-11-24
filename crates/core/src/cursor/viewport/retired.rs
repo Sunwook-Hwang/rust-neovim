@@ -28,18 +28,6 @@ use crate::diff::retired::diff_get_corresponding_line;
 use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
 
 // `win_T` field offsets of the original initializers still exposed on `Host` / `ScrollHost`.
-const W_P_STC: usize = 1072;
-const W_VALID: usize = 540;
-const W_VALID_CURSOR: usize = 544;
-const W_VALID_LEFTCOL: usize = 556;
-const W_VALID_SKIPCOL: usize = 560;
-const W_VIEWPORT_INVALID: usize = 564;
-const W_P_SMS: usize = 1032;
-const W_CLINE_HEIGHT: usize = 584;
-const W_CLINE_FOLDED: usize = 588;
-const W_CLINE_ROW: usize = 592;
-const W_EMPTY_ROWS: usize = 612;
-const W_FILLER_ROWS: usize = 616;
 const W_BOTFILL: usize = 380;
 
 // File-scope state of the retired C file: the window and cursor position
@@ -98,6 +86,9 @@ unsafe impl Sync for Host {}
 unsafe impl Sync for ScrollHost {}
 #[unsafe(no_mangle)]
 pub static reovim_viewport_host: Host = Host {
+    win_valid: 540,
+    win_cline_folded: 588,
+    win_empty_rows: 612,
     windows: (&raw const crate::value::window::reovim_window_host).cast(),
     cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
     text: &raw const plines::retired::reovim_plines_host,
@@ -107,18 +98,6 @@ pub static reovim_viewport_host: Host = Host {
             .cast(),
     scrolljump: (&raw const globals_retired::p_sj).cast(),
     scroll: &raw const reovim_scroll_host,
-    win_statuscolumn: W_P_STC,
-    win_valid: W_VALID,
-    win_valid_cursor: W_VALID_CURSOR,
-    win_valid_leftcol: W_VALID_LEFTCOL,
-    win_valid_skipcol: W_VALID_SKIPCOL,
-    win_viewport_invalid: W_VIEWPORT_INVALID,
-    win_smoothscroll: W_P_SMS,
-    win_cline_height: W_CLINE_HEIGHT,
-    win_cline_folded: W_CLINE_FOLDED,
-    win_cline_row: W_CLINE_ROW,
-    win_empty_rows: W_EMPTY_ROWS,
-    win_filler_rows: W_FILLER_ROWS,
 };
 #[unsafe(no_mangle)]
 pub static reovim_scroll_host: ScrollHost = ScrollHost {

@@ -122,7 +122,7 @@ unsafe fn top_offset(h: &Host, w: *mut c_void) -> bool {
 unsafe fn correct_sms(h: &Host, w: *mut c_void) {
     unsafe {
         let wh = &*h.windows;
-        if load::<i32>(w, h.win_smoothscroll) == 0
+        if load::<i32>(w, super::W_P_SMS) == 0
             || load::<i32>(w, wh.win_wrap) == 0
             || (*position(h, w)).line != load::<i32>(w, wh.win_topline)
         {
@@ -380,9 +380,9 @@ unsafe fn correct(s: &ScrollHost, w: *mut c_void) {
         {
             return;
         }
-        if load::<i32>(w, h.win_smoothscroll) != 0
+        if load::<i32>(w, super::W_P_SMS) != 0
             && load::<i32>(w, wh.win_wrap) == 0
-            && load::<i32>(w, h.win_cline_height) == load::<i32>(w, wh.win_view_height)
+            && load::<i32>(w, super::W_CLINE_HEIGHT) == load::<i32>(w, wh.win_view_height)
         {
             reset_skip(h, w);
             return;
@@ -393,7 +393,7 @@ unsafe fn correct(s: &ScrollHost, w: *mut c_void) {
         );
         let (mut above, mut below) = (
             load::<i32>(w, wh.win_topfill),
-            load::<i32>(w, h.win_filler_rows),
+            load::<i32>(w, super::W_FILLER_ROWS),
         );
         while (i64::from(above) < above_wanted || i64::from(below) < below_wanted) && top < bot {
             if i64::from(below) < below_wanted
@@ -441,7 +441,7 @@ unsafe fn correct(s: &ScrollHost, w: *mut c_void) {
         }
         check_moved(h, w);
         *flags(h, w) |= 128;
-        *field::<bool>(w, h.win_viewport_invalid) = true;
+        *field::<bool>(w, super::W_VIEWPORT_INVALID) = true;
     }
 }
 unsafe fn down(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool {
@@ -450,7 +450,7 @@ unsafe fn down(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool
         let wh = &*h.windows;
         let mut done = 0;
         let (mut width1, mut width2) = (0, 0);
-        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, h.win_smoothscroll) != 0;
+        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, super::W_P_SMS) != 0;
         if sms {
             width1 = load::<i32>(w, wh.win_view_width) - col_off(h, w);
             width2 = width1 + col_off2(h, w);
@@ -546,16 +546,16 @@ unsafe fn down(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool
             );
         }
         *field::<i32>(w, wh.win_wrow) += done;
-        *field::<i32>(w, h.win_cline_row) += done;
+        *field::<i32>(w, super::W_CLINE_ROW) += done;
         if (*position(h, w)).line == load::<i32>(w, wh.win_topline) {
-            *field::<i32>(w, h.win_cline_row) = 0;
+            *field::<i32>(w, super::W_CLINE_ROW) = 0;
         }
         reovim_check_topfill(w, true, h);
         let mut row = load::<i32>(w, wh.win_wrow);
         if load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, wh.win_view_width) != 0 {
             validate_vcol(h, w);
             validate_height(h, w);
-            row += load::<i32>(w, h.win_cline_height)
+            row += load::<i32>(w, super::W_CLINE_HEIGHT)
                 - 1
                 - load::<i32>(w, (*h.cursor).win_virtcol) / load::<i32>(w, wh.win_view_width);
         }
@@ -592,7 +592,7 @@ unsafe fn up(s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool {
         let wh = &*h.windows;
         let old_top = load::<i32>(w, wh.win_topline);
         let old_bot = load::<i32>(w, wh.win_botline);
-        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, h.win_smoothscroll) != 0;
+        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, super::W_P_SMS) != 0;
         if sms
             || (byfold
                 && crate::decoration_lifecycle::reovim_win_lines_concealed(
@@ -713,7 +713,7 @@ unsafe fn down_clamp(s: &ScrollHost) {
         {
             validate_height(h, current());
             validate_vcol(h, current());
-            row += load::<i32>(current(), h.win_cline_height)
+            row += load::<i32>(current(), super::W_CLINE_HEIGHT)
                 - 1
                 - load::<i32>(current(), (*h.cursor).win_virtcol)
                     / load::<i32>(current(), wh.win_view_width);
@@ -890,7 +890,7 @@ unsafe fn scroll_redraw(s: &ScrollHost, forward: bool, count: i32) {
             }
         }
         if moved {
-            *field::<bool>(current(), h.win_viewport_invalid) = true;
+            *field::<bool>(current(), super::W_VIEWPORT_INVALID) = true;
         }
         correct_sms(h, current());
         if (*position(h, current())).line != line {
@@ -924,7 +924,7 @@ unsafe fn overlap(s: &ScrollHost, dir: i32) -> i32 {
         };
         lo.filler = plines::reovim_win_get_fill(current(), lo.line + i32::from(dir == -1), h.text)
             - if dir == 1 {
-                load::<i32>(current(), h.win_filler_rows)
+                load::<i32>(current(), super::W_FILLER_ROWS)
             } else {
                 load::<i32>(current(), wh.win_topfill)
             };
@@ -973,11 +973,11 @@ unsafe fn smooth(s: &ScrollHost, dir: i32, mut count: i32, curscount: *mut i32) 
         let h = &*s.viewport;
         let wh = &*h.windows;
         let current = || *wh.current_win;
-        let sms = load::<i32>(current(), h.win_smoothscroll);
+        let sms = load::<i32>(current(), super::W_P_SMS);
         let skip = load::<i32>(current(), wh.win_skipcol);
         let top = load::<i32>(current(), wh.win_topline);
         let fill = load::<i32>(current(), wh.win_topfill);
-        *field::<i32>(current(), h.win_smoothscroll) = 1;
+        *field::<i32>(current(), super::W_P_SMS) = 1;
         scroll_redraw(s, dir == 1, count);
         if sms == 0 && load::<i32>(current(), wh.win_skipcol) > 0 {
             let mut fixdir = dir;
@@ -1003,7 +1003,7 @@ unsafe fn smooth(s: &ScrollHost, dir: i32, mut count: i32, curscount: *mut i32) 
             scroll_redraw(s, fixdir == 1, count);
             *curscount += count * if fixdir == dir { 1 } else { -1 };
         }
-        *field::<i32>(current(), h.win_smoothscroll) = sms;
+        *field::<i32>(current(), super::W_P_SMS) = sms;
         load::<i32>(current(), wh.win_topline) != top
             || load::<i32>(current(), wh.win_topfill) != fill
             || load::<i32>(current(), wh.win_skipcol) != skip
@@ -1031,7 +1031,7 @@ unsafe fn halfway(s: &ScrollHost, w: *mut c_void, atend: bool, prefer_above: boo
         let mut used = plines::reovim_plines_win_nofill(w, lo.line, true, h.text);
         let mut top = lo.line;
         let mut skip = 0;
-        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, h.win_smoothscroll) != 0;
+        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, super::W_P_SMS) != 0;
         let mut want = 0;
         if sms {
             if atend {
@@ -1147,7 +1147,7 @@ unsafe fn cursor_top(s: &ScrollHost, w: *mut c_void, min_scroll: i32, always: bo
         }
         validate_height(h, w);
         let mut scrolled = 0;
-        let mut used = load::<i32>(w, h.win_cline_height);
+        let mut used = load::<i32>(w, super::W_CLINE_HEIGHT);
         if (*position(h, w)).line < load::<i32>(w, wh.win_topline) {
             scrolled = used;
         }
@@ -1223,7 +1223,7 @@ unsafe fn cursor_top(s: &ScrollHost, w: *mut c_void, min_scroll: i32, always: bo
                 *flags(h, w) &= !(1 | 16 | 32 | 64);
             }
             *flags(h, w) |= 128;
-            *field::<bool>(w, h.win_viewport_invalid) = true;
+            *field::<bool>(w, super::W_VIEWPORT_INVALID) = true;
         }
     }
 }
@@ -1340,7 +1340,7 @@ unsafe fn page(
             || old_line != (*position(h, current())).line;
         if !moved {
             (wh.beep)();
-        } else if load::<i32>(current(), h.win_smoothscroll) == 0 {
+        } else if load::<i32>(current(), super::W_P_SMS) == 0 {
             crate::input::edit::motion::reovim_beginline(2 | 4, s.motion);
         } else if *wh.start_of_line != 0 {
             (s.normal_home)(command);
@@ -1358,9 +1358,9 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
         let old_fill = load::<i32>(w, wh.win_topfill);
         let old_bot = load::<i32>(w, wh.win_botline);
         let old_valid = *flags(h, w);
-        let old_empty = load::<i32>(w, h.win_empty_rows);
+        let old_empty = load::<i32>(w, super::W_EMPTY_ROWS);
         let cln = (*position(h, w)).line;
-        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, h.win_smoothscroll) != 0;
+        let sms = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, super::W_P_SMS) != 0;
         let mut lo = LineOffset {
             line: 0,
             filler: 0,
@@ -1413,7 +1413,7 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
         if cln >= load::<i32>(w, wh.win_botline) {
             scrolled = used;
             if cln == load::<i32>(w, wh.win_botline) {
-                scrolled -= load::<i32>(w, h.win_empty_rows);
+                scrolled -= load::<i32>(w, super::W_EMPTY_ROWS);
             }
             if sms {
                 let mut top_rows =
@@ -1446,7 +1446,7 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
         lo.filler = 0;
         bo.filler = 0;
         let fill_below = plines::reovim_win_get_fill(w, load(w, wh.win_botline), h.text)
-            - load::<i32>(w, h.win_filler_rows);
+            - load::<i32>(w, super::W_FILLER_ROWS);
         let mut extra = 0;
         let so = crate::options::reovim_get_scrolloff_value(w, h.options);
         let wanted = || {
@@ -1481,7 +1481,7 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
                 if lo.line == load::<i32>(w, wh.win_botline)
                     && previous > load::<i32>(*wh.current_win, wh.win_botline)
                 {
-                    scrolled -= load::<i32>(w, h.win_empty_rows);
+                    scrolled -= load::<i32>(w, super::W_EMPTY_ROWS);
                 }
             }
             if bo.line < load::<i32>(buffer(h, w), (*h.cursor).buf_lines) {
@@ -1495,13 +1495,13 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
                     extra += bo.height;
                     if bo.line >= load::<i32>(w, wh.win_botline)
                         || (bo.line + 1 == load::<i32>(w, wh.win_botline)
-                            && bo.filler > load::<i32>(w, h.win_filler_rows))
+                            && bo.filler > load::<i32>(w, super::W_FILLER_ROWS))
                     {
                         scrolled += bo.height;
                         if bo.line >= load::<i32>(*wh.current_win, wh.win_botline)
                             && previous < load::<i32>(*wh.current_win, wh.win_botline)
                         {
-                            scrolled -= load::<i32>(w, h.win_empty_rows);
+                            scrolled -= load::<i32>(w, super::W_EMPTY_ROWS);
                         }
                     }
                 }
@@ -1533,11 +1533,11 @@ unsafe fn cursor_bot(s: &ScrollHost, w: *mut c_void, min_scroll: i32, set_topbot
             && set_topbot
         {
             *field::<i32>(w, wh.win_botline) = old_bot;
-            *field::<i32>(w, h.win_empty_rows) = old_empty;
+            *field::<i32>(w, super::W_EMPTY_ROWS) = old_empty;
             *flags(h, w) = old_valid;
         }
         *flags(h, w) |= 128;
-        *field::<bool>(w, h.win_viewport_invalid) = true;
+        *field::<bool>(w, super::W_VIEWPORT_INVALID) = true;
         if set_topbot {
             correct_sms(h, w);
         }
@@ -1563,7 +1563,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
             crate::cursor::reovim_check_cursor_lnum(w, h.cursor);
             *field::<i32>(w, wh.win_topline) = (*position(h, w)).line;
             *field::<i32>(w, wh.win_botline) = load(w, wh.win_topline);
-            *field::<bool>(w, h.win_viewport_invalid) = true;
+            *field::<bool>(w, super::W_VIEWPORT_INVALID) = true;
             *field::<i32>(w, wh.win_scbind_pos) = 1;
             return;
         }
@@ -1587,7 +1587,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
             *field::<i32>(w, wh.win_botline) = 2;
             *field::<i32>(w, wh.win_skipcol) = 0;
             *flags(h, w) |= 32 | 64;
-            *field::<bool>(w, h.win_viewport_invalid) = true;
+            *field::<bool>(w, super::W_VIEWPORT_INVALID) = true;
             *field::<i32>(w, wh.win_scbind_pos) = 1;
         } else {
             let mut check_top = false;
@@ -1673,14 +1673,14 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                             (*h.screen).lifecycle,
                         )
                     {
-                        let mut n = load::<i32>(w, h.win_empty_rows);
+                        let mut n = load::<i32>(w, super::W_EMPTY_ROWS);
                         let mut lo = LineOffset {
                             line: (*position(h, w)).line,
                             filler: 0,
                             height: 0,
                         };
                         (wh.folding)(w, lo.line, ptr::null_mut(), &mut lo.line);
-                        n += load::<i32>(w, h.win_filler_rows);
+                        n += load::<i32>(w, super::W_FILLER_ROWS);
                         while lo.line < load::<i32>(w, wh.win_botline)
                             && (lo.line + 1 < load::<i32>(w, wh.win_botline) || lo.filler == 0)
                         {
@@ -1733,12 +1733,12 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
             }
         }
         *flags(h, w) |= 128;
-        *field::<bool>(w, h.win_viewport_invalid) = true;
+        *field::<bool>(w, super::W_VIEWPORT_INVALID) = true;
         anchored(h, w);
         if load::<i32>(w, wh.win_topline) != old_top || load::<i32>(w, wh.win_topfill) != old_fill {
             *s.dollar_column = -1;
             redraw(h, w, 10);
-            if load::<i32>(w, h.win_smoothscroll) == 0 {
+            if load::<i32>(w, super::W_P_SMS) == 0 {
                 reset_skip(h, w);
             } else if load::<i32>(w, wh.win_skipcol) != 0 {
                 redraw(h, w, 35);
@@ -1760,7 +1760,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
             cursor_rows(h, w);
         }
         let (mut start, mut end) = (0, 0);
-        if load::<bool>(w, h.win_cline_folded) {
+        if load::<bool>(w, super::W_CLINE_FOLDED) {
             start = load(w, wh.win_leftcol);
             *field::<i32>(w, (*h.cursor).win_virtcol) = start;
             end = start;
@@ -1780,7 +1780,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
         let mut extra = col_off(h, w);
         *field::<i32>(w, wh.win_wcol) = load::<i32>(w, (*h.cursor).win_virtcol) + extra;
         end += extra;
-        *field::<i32>(w, wh.win_wrow) = load(w, h.win_cline_row);
+        *field::<i32>(w, wh.win_wrow) = load(w, super::W_CLINE_ROW);
         let width1 = load::<i32>(w, wh.win_view_width) - extra;
         let mut width2 = 0;
         let mut did_sub = false;
@@ -1791,7 +1791,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
                 - if load::<i32>(w, wh.win_wrap) != 0 {
                     0
                 } else {
-                    load::<i32>(w, h.win_empty_rows)
+                    load::<i32>(w, super::W_EMPTY_ROWS)
                 };
         } else if load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, wh.win_view_width) != 0 {
             width2 = width1 + col_off2(h, w);
@@ -1813,7 +1813,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
                 *field::<i32>(w, wh.win_wcol) -= n * width2;
                 *field::<i32>(w, wh.win_wrow) += n;
             }
-        } else if may_scroll && !load::<bool>(w, h.win_cline_folded) {
+        } else if may_scroll && !load::<bool>(w, super::W_CLINE_FOLDED) {
             let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(w, s.options);
             let left = i64::from(start - load::<i32>(w, wh.win_leftcol)) - siso;
             let right = i64::from(end - load::<i32>(w, wh.win_leftcol))
@@ -1938,15 +1938,15 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
             {
                 screen::reovim_win_scroll_lines(w, 0, extra, h.screen);
             }
-        } else if load::<i32>(w, h.win_smoothscroll) == 0 {
+        } else if load::<i32>(w, super::W_P_SMS) == 0 {
             *field::<i32>(w, wh.win_skipcol) = 0;
         }
         if previous != load::<i32>(w, wh.win_skipcol) {
             redraw(h, w, 35);
         }
         redraw_column(h, w);
-        *field::<i32>(w, h.win_valid_leftcol) = load(w, wh.win_leftcol);
-        *field::<i32>(w, h.win_valid_skipcol) = load(w, wh.win_skipcol);
+        *field::<i32>(w, super::W_VALID_LEFTCOL) = load(w, wh.win_leftcol);
+        *field::<i32>(w, super::W_VALID_SKIPCOL) = load(w, wh.win_skipcol);
         *flags(h, w) |= 2 | 1 | 4;
     }
 }

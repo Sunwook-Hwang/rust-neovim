@@ -34,7 +34,14 @@ pub(crate) unsafe extern "C" fn reovim_pty_proc_init(
     unsafe {
         let c = &reovim_unix_pty;
         let proc = proc_host::native_host();
-        init_proc_object(p, loop_, data, c.size, proc.pty_kind, proc);
+        init_proc_object(
+            p,
+            loop_,
+            data,
+            c.size,
+            crate::event::proc_host::PTY_KIND,
+            proc,
+        );
         write(p, c.width, 80u16);
         write(p, c.height, 24u16);
         write(p, c.fd, -1i32);
@@ -55,7 +62,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_resize(p: *mut c_void, width: u1
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_resume(p: *mut c_void) {
     unsafe {
-        killpg(read(p, proc_host::native_host().pid), reovim_unix_pty.cont);
+        killpg(read(p, crate::event::proc_host::PID), reovim_unix_pty.cont);
     }
 }
 #[unsafe(no_mangle)]
@@ -100,7 +107,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
         reovim_pty_proc_close_master(p);
         if let Some(cb) = read::<Option<unsafe extern "C" fn(*mut c_void)>>(
             p,
-            proc_host::native_host().internal_close_cb,
+            crate::event::proc_host::INTERNAL_CLOSE_CB,
         ) {
             cb(p);
         }

@@ -106,7 +106,6 @@ pub struct Host {
     pub packed: *const u8,
     pub metadata: *mut Object,
     pub metadata_memory: *mut *mut c_void,
-    pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *mut c_void) -> i32,
     pub scratch: *mut u8,
 }
 
@@ -1674,7 +1673,6 @@ crate::foundations::layout!(
         packed,
         metadata,
         metadata_memory,
-        format,
         scratch
     }
 );
@@ -1694,15 +1692,6 @@ unsafe extern "C" {
     static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
     fn script_is_lua(sid: i32) -> bool;
     fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
-}
-/// Formats one `va_list` passed by address; kept for the shared C Host layout.
-unsafe extern "C" fn format_va_list(
-    out: *mut u8,
-    size: usize,
-    format: *const u8,
-    args: *mut c_void,
-) -> i32 {
-    unsafe { vsnprintf(out, size, format, args.cast::<VaList<'_>>().read()) }
 }
 unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
@@ -1748,7 +1737,6 @@ pub static reovim_api_helpers_host: Host = Host {
     packed: PACKED_API_METADATA.as_ptr(),
     metadata: &raw mut API_METADATA,
     metadata_memory: &raw mut API_METADATA_MEMORY,
-    format: format_va_list,
     scratch: (&raw mut crate::startup::globals_retired::IObuff).cast(),
 };
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

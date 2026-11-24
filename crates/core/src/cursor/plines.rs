@@ -10,12 +10,7 @@ pub struct Host {
     pub text: *const crate::value::expression::text::TextHost,
     pub width_options: unsafe extern "C" fn() -> crate::unicode::WidthOptions,
     pub property: crate::unicode::Property,
-    pub showbreak: unsafe extern "C" fn(*mut c_void) -> *mut u8,
-    pub breakindent: unsafe extern "C" fn(*mut c_void, *mut u8) -> i32,
     pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub printable: unsafe extern "C" fn(i32) -> bool,
-    pub diff_filler: unsafe extern "C" fn() -> bool,
-    pub diff_fill: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32, bool) -> bool,
     pub breakat: *const bool,
     pub win_list: usize,
@@ -121,7 +116,7 @@ pub(crate) unsafe fn init(
             || (load::<i32>(w, (*h.windows).win_wrap) != 0
                 && (load::<i32>(w, h.win_linebreak) != 0
                     || load::<i32>(w, h.win_breakindent) != 0
-                    || *(h.showbreak)(w) != 0)))
+                    || *self::retired::get_showbreak_value(w) != 0)))
     }
 }
 pub(crate) unsafe fn border(h: &Host, w: *mut c_void, col: i32) -> bool {
@@ -211,7 +206,7 @@ unsafe fn indent(h: &Host, ctx: *mut Context, sbr: *mut u8) -> i32 {
                 ) as i32;
             }
             if load::<i32>(w, h.win_breakindent) != 0 {
-                width += (h.breakindent)(w, (*ctx).line);
+                width += self::retired::get_breakindent_win(w, (*ctx).line);
             }
             (*ctx).indent_width = width;
         }
@@ -317,7 +312,7 @@ unsafe fn regular_impl<const DECODED: bool>(
         }
         let mut head = mb_added;
         if size > 0 && load::<i32>(w, wh.win_wrap) != 0 {
-            let sbr = (h.showbreak)(w);
+            let sbr = self::retired::get_showbreak_value(w);
             if *sbr != 0 || load::<i32>(w, h.win_breakindent) != 0 {
                 let view = load::<i32>(w, wh.win_view_width);
                 let (mut prev_off, off2) =
@@ -663,7 +658,7 @@ pub(crate) unsafe fn vvcol(
         {
             let p = text.add((*pos).col as usize);
             let c = crate::utf8::reovim_utf_ptr2char(p);
-            if c != 9 && (h.printable)(c) {
+            if c != 9 && self::retired::vim_isprintc(c) {
                 endadd = cells(h, p) - 1;
                 if add > endadd {
                     endadd = 0;
@@ -695,8 +690,8 @@ unsafe fn fill(h: &Host, w: *mut c_void, n: i32) -> i32 {
             true,
             h.decorations,
         );
-        if (h.diff_filler)() {
-            let diff = (h.diff_fill)(w, n);
+        if self::retired::diffopt_filler() {
+            let diff = self::retired::diff_check_fill(w, n);
             if diff > 0 {
                 return count + diff;
             }
@@ -812,7 +807,7 @@ export!(reovim_getvcols,(w:*mut c_void,p1:*mut Position,p2:*mut Position,left:*m
     *left=from1.min(from2);*right=if to2>to1 {if **(*h.cursor).selection==b'e'&&from2>to1 {from2-1} else {to2}} else {to1};
 });
 export!(reovim_win_may_fill,(w:*mut c_void)->bool,h,{
-    (load::<i32>(w,(*h.windows).win_diff)!=0&&(h.diff_filler)())||(*field::<crate::marktree::Tree>(buffer(h,w),(*h.decorations).buf_marktree)).meta[1]!=0
+    (load::<i32>(w,(*h.windows).win_diff)!=0&&self::retired::diffopt_filler())||(*field::<crate::marktree::Tree>(buffer(h,w),(*h.decorations).buf_marktree)).meta[1]!=0
 });
 export!(reovim_win_get_fill,(w:*mut c_void,n:i32)->i32,h,{fill(h,w,n)});
 export!(reovim_plines_win,(w:*mut c_void,n:i32,limit:bool)->i32,h,{nofill(h,w,n,limit)+fill(h,w,n)});
@@ -825,7 +820,7 @@ export!(reovim_plines_m_win,(w:*mut c_void,first:i32,last:i32,maximum:i32)->i32,
 });
 export!(reovim_plines_m_win_fill,(w:*mut c_void,first:i32,last:i32)->i32,h,{
     let mut count=last-first+1+crate::decoration::reovim_decor_virt_lines(w,first-1,last,ptr::null_mut(),ptr::null_mut(),false,h.decorations);
-    if (h.diff_filler)() {for n in first..=last {count+=(h.diff_fill)(w,n).max(0);}}count.max(0)
+    if self::retired::diffopt_filler() {for n in first..=last {count+=self::retired::diff_check_fill(w,n).max(0);}}count.max(0)
 });
 export!(reovim_plines_win_col,(w:*mut c_void,n:i32,column:isize)->i32,h,{
     let mut column=column;let mut lines=fill(h,w,n);let wh=&*h.windows;
@@ -868,12 +863,7 @@ pub unsafe extern "C" fn reovim_plines_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(Host, text),
         core::mem::offset_of!(Host, width_options),
         core::mem::offset_of!(Host, property),
-        core::mem::offset_of!(Host, showbreak),
-        core::mem::offset_of!(Host, breakindent),
         core::mem::offset_of!(Host, virtual_active),
-        core::mem::offset_of!(Host, printable),
-        core::mem::offset_of!(Host, diff_filler),
-        core::mem::offset_of!(Host, diff_fill),
         core::mem::offset_of!(Host, fold),
         core::mem::offset_of!(Host, breakat),
         core::mem::offset_of!(Host, win_list),

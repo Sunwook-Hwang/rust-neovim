@@ -1,32 +1,34 @@
 //! Process layout and external backend services.
 use super::rstream_host;
 use core::ffi::c_void;
-pub(super) const UV_PROCESS: usize = 1456;
-pub(super) const KIND: usize = 0;
-pub(super) const REFCOUNT: usize = 32;
-pub(super) const CB: usize = 1408;
-pub(super) const CLOSED: usize = 1440;
-pub(super) const DETACH: usize = 1441;
-pub(super) const FWD_ERR: usize = 1443;
-pub(super) const UV_KIND: i32 = 0;
-pub(super) const TERM_SIGNAL: i32 = 15;
-pub(super) const HUP_SIGNAL: i32 = 1;
+pub(crate) const UV_PROCESS: usize = 1456;
+pub(crate) const KIND: usize = 0;
+pub(crate) const REFCOUNT: usize = 32;
+pub(crate) const CB: usize = 1408;
+pub(crate) const CLOSED: usize = 1440;
+pub(crate) const DETACH: usize = 1441;
+pub(crate) const FWD_ERR: usize = 1443;
+pub(crate) const UV_KIND: i32 = 0;
+pub(crate) const TERM_SIGNAL: i32 = 15;
+pub(crate) const HUP_SIGNAL: i32 = 1;
+pub(crate) const LOOP: usize = 8;
+pub(crate) const DATA: usize = 16;
+pub(crate) const PID: usize = 24;
+pub(crate) const EXIT_SIGNAL: usize = 36;
+pub(crate) const ARGV: usize = 56;
+pub(crate) const INPUT: usize = 80;
+pub(crate) const OUT: usize = 480;
+pub(crate) const ERR: usize = 944;
+pub(crate) const INTERNAL_EXIT_CB: usize = 1424;
+pub(crate) const INTERNAL_CLOSE_CB: usize = 1432;
+pub(crate) const EVENTS: usize = 1448;
+pub(crate) const PTY_KIND: i32 = 1;
+pub(crate) const KILL_SIGNAL: i32 = 9;
 #[repr(C)]
 pub struct Host {
     pub read: *const rstream_host::Host,
-    pub loop_: usize,
-    pub data: usize,
-    pub pid: usize,
     pub status: usize,
-    pub exit_signal: usize,
     pub stopped_time: usize,
-    pub argv: usize,
-    pub input: usize,
-    pub out: usize,
-    pub err: usize,
-    pub internal_exit_cb: usize,
-    pub internal_close_cb: usize,
-    pub events: usize,
     pub tearing_down: *mut bool,
     pub exit_delay: *mut i32,
     pub got_int: *mut bool,
@@ -44,8 +46,6 @@ pub struct Host {
     pub log: unsafe extern "C" fn(*mut c_void, i32),
     pub os_exit: unsafe extern "C" fn(i32),
     pub preserve_exit: unsafe extern "C" fn(),
-    pub pty_kind: i32,
-    pub kill_signal: i32,
     pub windows: bool,
 }
 unsafe extern "C" {
@@ -60,19 +60,6 @@ crate::foundations::layout!(
     reovim_event_proc_layout,
     Host {
         read,
-        loop_,
-        data,
-        pid,
-        status,
-        exit_signal,
-        stopped_time,
-        argv,
-        input,
-        out,
-        err,
-        internal_exit_cb,
-        internal_close_cb,
-        events,
         tearing_down,
         exit_delay,
         got_int,
@@ -90,8 +77,6 @@ crate::foundations::layout!(
         log,
         os_exit,
         preserve_exit,
-        pty_kind,
-        kill_signal,
         windows
     }
 );

@@ -10,11 +10,11 @@ use crate::startup::globals_retired;
 // with other pointee types or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn get_showbreak_value(window: *mut c_void) -> *mut u8;
+    pub(super) fn get_showbreak_value(window: *mut c_void) -> *mut u8;
 }
-use crate::diff::retired::{diff_check_fill, diffopt_filler};
-use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
+pub(super) use crate::diff::retired::{diff_check_fill, diffopt_filler};
+pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
+pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
 use crate::value::mbyte::retired::{reovim_unicode_property, reovim_width_options};
 
 // `win_T` and `buf_T` field offsets of the original initializer.
@@ -58,12 +58,7 @@ pub static reovim_plines_host: Host = Host {
     text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
     width_options: reovim_width_options,
     property: reovim_unicode_property,
-    showbreak: get_showbreak_value,
-    breakindent: get_breakindent_win,
     virtual_active: crate::foundations::state_retired::entry_virtual_active,
-    printable: vim_isprintc,
-    diff_filler: diffopt_filler,
-    diff_fill: diff_check_fill,
     fold: reovim_plines_native_fold,
     breakat: (&raw const globals_retired::breakat_flags).cast(),
     win_list: W_P_LIST,

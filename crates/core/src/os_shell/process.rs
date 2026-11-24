@@ -64,7 +64,7 @@ unsafe fn start_streams(
 ) -> bool {
     unsafe {
         let h = proc_host::native_host();
-        let input = proc.byte_add(h.input);
+        let input = proc.byte_add(crate::event::proc_host::INPUT);
         let w = &crate::event::libuv_proc::retired::reovim_wstream_host;
         if has_input {
             wstream::reovim_event_wstream_wstream_init(input, 0, w);
@@ -76,7 +76,7 @@ unsafe fn start_streams(
         } else {
             None
         };
-        for offset in [h.out, h.err] {
+        for offset in [crate::event::proc_host::OUT, crate::event::proc_host::ERR] {
             let stream = proc.byte_add(offset);
             rstream::reovim_event_rstream_rstream_init(stream, h.read);
             rstream::reovim_event_rstream_rstream_start(stream, cb, buf.cast(), h.read);
@@ -166,10 +166,12 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
             .byte_add(runtime.loop_events)
             .cast::<*mut q::Queue>();
         let events = q::reovim_multiqueue_new_child(queue, runtime.allocation);
-        proc.byte_add(h.events)
+        proc.byte_add(crate::event::proc_host::EVENTS)
             .cast::<*mut q::Queue>()
             .write(events);
-        proc.byte_add(h.argv).cast::<*mut *mut u8>().write(r.argv);
+        proc.byte_add(crate::event::proc_host::ARGV)
+            .cast::<*mut *mut u8>()
+            .write(r.argv);
         let status = child::reovim_event_proc_proc_spawn(proc, has_input, true, true, h);
         let code = if status != 0 {
             loop_state::reovim_event_loop_loop_poll_events(h.main_loop, 0, runtime);
