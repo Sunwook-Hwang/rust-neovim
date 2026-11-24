@@ -112,8 +112,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *con
                 if reovim_put_line(file,c"let s:so_save = &g:so | let s:siso_save = &g:siso | setg so=0 siso=0 | setl so=-1 siso=-1".as_ptr().cast())==0 {failed=true;}
                 if command() == session {
                     let directory =
-                        reovim_xmalloc(paths.path_capacity, paths.allocation).cast::<u8>();
-                    if (h.dirname)(directory, paths.path_capacity) == 0 || (h.chdir)(directory) != 0
+                        reovim_xmalloc(super::path::MAXPATHL, paths.allocation).cast::<u8>();
+                    if (h.dirname)(directory, super::path::MAXPATHL) == 0
+                        || (h.chdir)(directory) != 0
                     {
                         *directory = 0;
                     }
@@ -179,8 +180,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *con
             if failed {
                 (h.error)(1);
             } else if command() == session {
-                let full = reovim_xmalloc(paths.path_capacity, paths.allocation).cast::<u8>();
-                if (paths.full_name)(filename, full, paths.path_capacity, false) == 1 {
+                let full = reovim_xmalloc(super::path::MAXPATHL, paths.allocation).cast::<u8>();
+                if (paths.full_name)(filename, full, super::path::MAXPATHL, false) == 1 {
                     (h.set_session)(full);
                 }
                 ((*paths.allocation).free)(full.cast());

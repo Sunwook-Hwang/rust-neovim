@@ -62,16 +62,6 @@ unsafe extern "C-unwind" {
     static mut window_handles: Map;
 }
 
-/// `offsetof(buf_T, b_vars)`, `offsetof(win_T, w_vars)`, `offsetof(tabpage_T, tp_vars)`.
-const BUFFER_VARS: usize = 11160;
-const WINDOW_VARS: usize = 4152;
-const TAB_VARS: usize = 216;
-/// `offsetof(buf_T, b_ml.ml_mfp)`, `offsetof(buf_T, b_ml.ml_line_count)`.
-const BUFFER_FILE: usize = 16;
-const BUFFER_LINES: usize = 8;
-/// `sizeof(cmdmod)`, `offsetof(cmdmod_T, cmod_flags)`.
-const COMMAND_SIZE: usize = 248;
-const FLAGS_OFFSET: usize = 0;
 /// `CMOD_SANDBOX`, `CMOD_SILENT`, `CMOD_ERRSILENT`, `CMOD_UNSILENT`, `CMOD_NOAUTOCMD`,
 /// `CMOD_HIDE`, `CMOD_KEEPALT`, `CMOD_KEEPMARKS`, `CMOD_KEEPJUMPS`, `CMOD_LOCKMARKS`,
 /// `CMOD_KEEPPATTERNS` (ex_cmds_defs.h).
@@ -232,9 +222,6 @@ pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost {
     global_dict: get_globvar_dict,
     vim_dict: get_vimvar_dict,
     find_scope: reovim_api_indirect_reovim_lua_find_scope,
-    buffer_vars: BUFFER_VARS,
-    window_vars: WINDOW_VARS,
-    tab_vars: TAB_VARS,
     push_error: reovim_lua_std_push_error,
     clear_error: reovim_api_direct_api_clear_error,
     writable: reovim_api_direct_dict_check_writable,
@@ -247,16 +234,12 @@ pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost {
     regcomp: reovim_lua_std_regcomp,
     buffer: reovim_lua_std_buffer,
     current_buffer: &raw mut curbuf,
-    buffer_file: BUFFER_FILE,
-    buffer_lines: BUFFER_LINES,
     line: ml_get_buf,
     line_length: ml_get_buf_len,
     window: reovim_lua_std_window,
     fold: foldUpdate,
     mbyte: &raw const reovim_mbyte_host,
     command_modifiers: (&raw mut cmdmod).cast(),
-    command_size: COMMAND_SIZE,
-    flags_offset: FLAGS_OFFSET,
     minimum_log_level: &raw mut g_min_log_level,
     modifier_flags: MODIFIER_FLAGS,
     apply_modifiers: apply_cmdmod,

@@ -3,6 +3,17 @@ use crate::allocation::{AllocationHost, reovim_xmalloc};
 use crate::garray::GArray;
 use crate::options::{OptionHost, bytes};
 use core::{ffi::c_void, ptr};
+/// `sizeof(aentry_T)`
+const AENTRY_SIZE: usize = 16;
+/// `MAXPATHL`
+pub(super) const MAXPATHL: usize = 4096;
+#[cfg(unix)]
+const PATH_FLAGS: u32 = 1;
+#[cfg(windows)]
+const PATH_FLAGS: u32 = 2 | 4;
+#[cfg(not(any(unix, windows)))]
+const PATH_FLAGS: u32 = 0;
+
 #[repr(C)]
 pub struct PathHost {
     pub allocation: *const AllocationHost,
@@ -13,9 +24,6 @@ pub struct PathHost {
     pub current_buffer: *const *const c_void,
     pub view_directory: *const *const u8,
     pub offsets: *const usize,
-    pub entry_size: usize,
-    pub path_capacity: usize,
-    pub path_flags: u32,
     pub home: unsafe extern "C-unwind" fn(*const u8) -> *mut u8,
     pub cluster: unsafe extern "C" fn(*const u8) -> i32,
     pub entry_name: unsafe extern "C" fn(*mut c_void) -> *mut u8,
@@ -147,12 +155,12 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
         }
         let mut index = 0;
         while index < (*array).len {
-            let entry = (*array).data.add(index as usize * h.entry_size).cast();
+            let entry = (*array).data.add(index as usize * AENTRY_SIZE).cast();
             let mut name = (h.entry_name)(entry);
             if !name.is_null() {
                 if full {
-                    buffer = reovim_xmalloc(h.path_capacity, h.allocation).cast();
-                    (h.full_name)(name, buffer, h.path_capacity, false);
+                    buffer = reovim_xmalloc(MAXPATHL, h.allocation).cast();
+                    (h.full_name)(name, buffer, MAXPATHL, false);
                     name = buffer;
                 }
                 let escaped = reovim_ses_escape_fname(name, flags, host);
@@ -218,7 +226,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
         }
         let home = (h.home)(full);
         let name = bytes(home);
-        let flags = h.path_flags;
+        let flags = PATH_FLAGS;
         let unix = flags & 1 != 0;
         let extra = if unix {
             name.iter()
@@ -244,7 +252,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
             && crate::paths::reovim_path_after_separator(
                 result,
                 result.add(dir_length),
-                h.path_flags,
+                PATH_FLAGS,
             ) == 0;
         let added = (h.add_separator)(result) && needs_separator;
         let mut output = result.add(dir_length + usize::from(added));
@@ -286,9 +294,6 @@ crate::foundations::layout!(
         current_buffer,
         view_directory,
         offsets,
-        entry_size,
-        path_capacity,
-        path_flags,
         home,
         cluster,
         entry_name,

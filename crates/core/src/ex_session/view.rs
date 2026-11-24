@@ -9,6 +9,9 @@ use super::{
 };
 use crate::garray::GArray;
 use core::ffi::c_void;
+/// `sizeof(taggy_T)`
+const TAGGY_SIZE: usize = 64;
+
 #[repr(C)]
 pub struct ViewHost {
     pub session: *const SessionHost,
@@ -19,7 +22,6 @@ pub struct ViewHost {
     pub current_buffer: *mut *mut c_void,
     pub did_lcd: *mut i32,
     pub offsets: *const usize,
-    pub tag_size: usize,
     pub find_buffer: unsafe extern "C" fn(i32) -> *const c_void,
     pub mappings: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> i32,
     pub options: unsafe extern "C-unwind" fn(*mut c_void, i32, bool) -> i32,
@@ -114,7 +116,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
                 if index > 0 && index <= read::<i32>(window, 7, h) {
                     tag = read(
                         address(window, 8, h)
-                            .add((index as usize - 1) * h.tag_size)
+                            .add((index as usize - 1) * TAGGY_SIZE)
                             .cast(),
                         9,
                         h,
@@ -263,7 +265,6 @@ crate::foundations::layout!(
         current_buffer,
         did_lcd,
         offsets,
-        tag_size,
         find_buffer,
         mappings,
         options,

@@ -1,16 +1,18 @@
 //! Decoder value construction shares Native list/dictionary and byte ownership.
 use super::*;
+/// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
+pub(crate) const MP_INTEGER: i32 = 2;
+pub(crate) const MP_MAP: i32 = 6;
+pub(crate) const MP_EXT: i32 = 7;
+
 #[repr(C)]
 pub struct DecodeHost {
     pub(crate) values: *const ValueHost,
     pub(crate) types: *const *const List,
-    map_kind: i32,
-    integer_kind: i32,
     expression: *const expression::ExpressionHost,
     realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
     sized_error: unsafe extern "C" fn(*const u8, i32, *const u8),
     evaluator: *const expression::evaluator::EvaluatorHost,
-    extension_kind: i32,
     conversion_error: unsafe extern "C" fn(bool, i32, *const u8, usize, usize),
 }
 /// # Safety
@@ -63,7 +65,7 @@ pub unsafe extern "C" fn reovim_decode_map(
         reovim_decode_special(
             h,
             output,
-            h.map_kind,
+            MP_MAP,
             Value {
                 kind: LIST,
                 lock: 0,
@@ -125,13 +127,10 @@ crate::foundations::layout!(
     DecodeHost {
         values,
         types,
-        map_kind,
-        integer_kind,
         expression,
         realloc,
         sized_error,
         evaluator,
-        extension_kind,
         conversion_error
     }
 );

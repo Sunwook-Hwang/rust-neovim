@@ -214,7 +214,7 @@ pub unsafe extern "C" fn reovim_decode_positive(
             reovim_decode_special(
                 h,
                 output,
-                h.integer_kind,
+                MP_INTEGER,
                 Value {
                     kind: LIST,
                     lock: 0,

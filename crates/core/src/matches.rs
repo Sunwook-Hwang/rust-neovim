@@ -20,6 +20,12 @@ pub mod abi;
 pub mod builtins;
 pub mod retired;
 const MAXCOL: i32 = i32::MAX;
+/// `HLF_L` and `HLF_LC` (highlight_defs.h).
+const HLF_L: i32 = 8;
+const HLF_LC: i32 = 9;
+/// `UPD_SOME_VALID` and `UPD_VALID` (drawscreen.h).
+const UPD_SOME_VALID: i32 = 35;
+const UPD_VALID: i32 = 10;
 #[repr(C)]
 pub struct Search {
     pub regexp: MultiMatch,
@@ -76,10 +82,6 @@ pub struct Host {
     pub last_line: *const i32,
     pub cursor_line: *mut i32,
     pub compatibility: *const *const u8,
-    pub search_attr: i32,
-    pub cursor_attr: i32,
-    pub redraw_some: i32,
-    pub redraw_valid: i32,
     pub clock: unsafe extern "C" fn() -> u64,
     pub folding: unsafe extern "C" fn(*mut c_void, i32) -> bool,
     pub error_texts: *const *const u8,
@@ -182,10 +184,10 @@ pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool, h: &Host) -> i
         }
         free_program((*item).regexp.prog, h);
         allocation::reovim_xfree((*item).pattern.cast(), h.allocation);
-        let mut redraw = h.redraw_some;
+        let mut redraw = UPD_SOME_VALID;
         if (*item).top != 0 {
             screen::reovim_redraw_win_range_later(w, (*item).top, (*item).bottom, h.screen);
-            redraw = h.redraw_valid
+            redraw = UPD_VALID
         }
         allocation::reovim_xfree((*item).positions.cast(), h.allocation);
         allocation::reovim_xfree(item.cast(), h.allocation);
@@ -206,7 +208,7 @@ pub unsafe fn clear_matches(w: *mut c_void, h: &Host) {
             allocation::reovim_xfree(item.cast(), h.allocation);
             *field::<*mut Item>(w, 0, h) = next;
         }
-        screen::reovim_redraw_later(w, h.redraw_some, h.screen)
+        screen::reovim_redraw_later(w, UPD_SOME_VALID, h.screen)
     }
 }
 /// # Safety
@@ -234,7 +236,7 @@ pub unsafe fn init_search_hl(w: *mut c_void, search: *mut Search, h: &Host) {
         (*search).buffer = *field(w, 2, h);
         (*search).line = 0;
         (*search).first = 0;
-        (*search).attr = window_attr(w, h.search_attr, h);
+        (*search).attr = window_attr(w, HLF_L, h);
     }
 }
 /// # Safety
@@ -580,7 +582,7 @@ pub unsafe fn update_search_hl(
                         (*s).end = next
                     }
                     if s == global && (*s).cursor {
-                        (*s).current = window_attr(w, h.cursor_attr, h);
+                        (*s).current = window_attr(w, HLF_LC, h);
                         if (*s).current != (*s).attr {
                             *h.cursor_line = n
                         }
@@ -798,7 +800,7 @@ pub unsafe fn match_add(
         } else {
             crate::utf8::reovim_utf_ptr2char(conceal)
         };
-        let mut redraw = h.redraw_some;
+        let mut redraw = UPD_SOME_VALID;
         let mut failed = false;
         if !positions.is_null() {
             let (mut top, mut bottom, mut i, mut index) = (0, 0, 0usize, 0i64);
@@ -902,7 +904,7 @@ pub unsafe fn match_add(
                 screen::reovim_redraw_win_range_later(w, top, bottom, h.screen);
                 (*item).top = top;
                 (*item).bottom = bottom;
-                redraw = h.redraw_valid
+                redraw = UPD_VALID
             }
         }
         if failed {

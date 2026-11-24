@@ -45,12 +45,6 @@ unsafe extern "C" {
     fn hasFolding(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool;
 }
 
-/// `HLF_L` and `HLF_LC` (highlight_defs.h).
-const HLF_L: i32 = 8;
-const HLF_LC: i32 = 9;
-/// `UPD_SOME_VALID` and `UPD_VALID` (drawscreen.h).
-const UPD_SOME_VALID: i32 = 35;
-const UPD_VALID: i32 = 10;
 /// `NUMBUFLEN` (vim_defs.h).
 const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.
@@ -172,10 +166,6 @@ pub static reovim_match_host: Host = Host {
     last_line: &raw const search_last_line,
     cursor_line: &raw mut search_hl_has_cursor_lnum,
     compatibility: &raw const p_cpo,
-    search_attr: HLF_L,
-    cursor_attr: HLF_LC,
-    redraw_some: UPD_SOME_VALID,
-    redraw_valid: UPD_VALID,
     clock: uv_hrtime,
     folding: reovim_match_folding,
     error_texts: (&raw const reovim_match_error_texts).cast(),

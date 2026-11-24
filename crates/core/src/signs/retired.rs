@@ -110,21 +110,13 @@ pub static reovim_sign_host: Host = Host {
     options: (&raw const reovim_option_host).cast(),
     regex: (&raw const reovim_regex_host).cast(),
     values: (&raw const reovim_value_host).cast(),
-    // offsetof(buf_T, b_marktree)
-    buffer_tree: 12504,
     first_break: utf8proc_grapheme_break,
     error_texts: (&raw const ERROR_TEXTS).cast(),
     number_scratch: (&raw mut NUMBER_SCRATCH).cast(),
-    // UPD_NOT_VALID
-    redraw_invalid: 40,
     extmarks: (&raw const reovim_extmark_host).cast(),
     namespace_ids: &raw mut SIGN_NS,
     create_namespace: reovim_api_create_namespace_native,
     first_buffer: &raw const firstbuf,
-    // offsetof(buf_T, b_next), offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, b_fnum)
-    buffer_next: 120,
-    buffer_lines: 8,
-    buffer_number: 0,
     describe_namespace: reovim_api_describe_ns_native,
     expression: (&raw const reovim_expression_host).cast(),
     builtin_buffers: (&raw const reovim_buffer_builtin_host).cast(),
@@ -132,8 +124,6 @@ pub static reovim_sign_host: Host = Host {
     cursor: (&raw const reovim_cursor_host).cast(),
     motion: (&raw const reovim_insert_motion_host).cast(),
     services: (&raw const reovim_ex_service_host).cast(),
-    // offsetof(buf_T, b_fname)
-    buffer_name: 176,
     fold_open: foldOpenCursor,
     text: (&raw const reovim_text_host).cast(),
     expand_state: &raw mut EXPAND_WHAT,
@@ -142,8 +132,6 @@ pub static reovim_sign_host: Host = Host {
     // EXPAND_SIGN, EXPAND_NOTHING, EXPAND_HIGHLIGHT, EXPAND_FILES, EXPAND_BUFFERS
     expand_contexts: [34, 0, 13, 2, 9],
     message_formats: (&raw const MESSAGE_FORMATS).cast(),
-    // HLF_D
-    display_highlight: 5,
 };
 
 const HOST: &Host = &reovim_sign_host;

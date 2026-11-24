@@ -12,6 +12,17 @@ pub struct Match {
     column: i32,
     ignore_case: bool,
 }
+/// `offsetof(buf_T, b_vars)`, `offsetof(win_T, w_vars)`, `offsetof(tabpage_T, tp_vars)`.
+const BUFFER_VARS: usize = 11160;
+const WINDOW_VARS: usize = 4152;
+const TAB_VARS: usize = 216;
+/// `offsetof(buf_T, b_ml.ml_mfp)`, `offsetof(buf_T, b_ml.ml_line_count)`.
+const BUFFER_FILE: usize = 16;
+const BUFFER_LINES: usize = 8;
+/// `sizeof(cmdmod)`, `offsetof(cmdmod_T, cmod_flags)`.
+const COMMAND_SIZE: usize = 248;
+const FLAGS_OFFSET: usize = 0;
+
 #[repr(C)]
 pub struct StdlibHost {
     pub window_owner: *const crate::value::window::WindowHost,
@@ -20,9 +31,6 @@ pub struct StdlibHost {
     global_dict: unsafe extern "C-unwind" fn() -> *mut Dict,
     vim_dict: unsafe extern "C-unwind" fn() -> *mut Dict,
     find_scope: unsafe extern "C-unwind" fn(i32, i32, *mut ApiError) -> *mut c_void,
-    buffer_vars: usize,
-    window_vars: usize,
-    tab_vars: usize,
     push_error: unsafe extern "C-unwind" fn(*mut State, *const u8, *const u8),
     clear_error: unsafe extern "C-unwind" fn(*mut ApiError),
     writable:
@@ -43,16 +51,12 @@ pub struct StdlibHost {
     regcomp: unsafe extern "C-unwind" fn(*const u8, *mut ApiError) -> *mut c_void,
     buffer: unsafe extern "C-unwind" fn(i32) -> *mut c_void,
     current_buffer: *mut *mut c_void,
-    buffer_file: usize,
-    buffer_lines: usize,
     line: unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8,
     line_length: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
     window: unsafe extern "C-unwind" fn(i32) -> *mut c_void,
     fold: unsafe extern "C-unwind" fn(*mut c_void, i32, i32),
     mbyte: *const crate::value::mbyte::MbyteHost,
     command_modifiers: *mut c_void,
-    command_size: usize,
-    flags_offset: usize,
     minimum_log_level: *mut i32,
     modifier_flags: [i32; 11],
     apply_modifiers: unsafe extern "C-unwind" fn(*mut c_void),
@@ -163,9 +167,9 @@ unsafe fn scope(state: *mut State, h: &StdlibHost) -> *mut Dict {
                     ptr::null_mut()
                 } else {
                     let offset = match index {
-                        0 => h.buffer_vars,
-                        1 => h.window_vars,
-                        _ => h.tab_vars,
+                        0 => BUFFER_VARS,
+                        1 => WINDOW_VARS,
+                        _ => TAB_VARS,
                     };
                     *object.byte_add(offset).cast::<*mut Dict>()
                 }
@@ -347,10 +351,10 @@ stdlib!(reovim_lua_std_regex_line,(h,state:*mut State)->i32,{
     } else {
         (h.buffer)(handle)
     };
-    if buffer.is_null() || (*buffer.byte_add(h.buffer_file).cast::<*mut c_void>()).is_null() {
+    if buffer.is_null() || (*buffer.byte_add(BUFFER_FILE).cast::<*mut c_void>()).is_null() {
         return luaL_error(state, c"invalid buffer".as_ptr().cast());
     }
-    if row >= *buffer.byte_add(h.buffer_lines).cast::<i32>() {
+    if row >= *buffer.byte_add(BUFFER_LINES).cast::<i32>() {
         return luaL_error(state, c"invalid row".as_ptr().cast());
     }
     let line = (h.line)(buffer, row.wrapping_add(1));
@@ -605,10 +609,10 @@ stdlib!(reovim_lua_std_with,(h,state:*mut State)->i32,{
     ptr::copy_nonoverlapping(
         h.command_modifiers.cast::<u8>(),
         saved.0.as_mut_ptr().cast(),
-        h.command_size,
+        COMMAND_SIZE,
     );
-    ptr::write_bytes(h.command_modifiers.cast::<u8>(), 0, h.command_size);
-    *h.command_modifiers.byte_add(h.flags_offset).cast::<i32>() = flags;
+    ptr::write_bytes(h.command_modifiers.cast::<u8>(), 0, COMMAND_SIZE);
+    *h.command_modifiers.byte_add(FLAGS_OFFSET).cast::<i32>() = flags;
     (h.apply_modifiers)(h.command_modifiers);
     let mut error = ApiError {
         kind: (*h.converter).no_error,
@@ -644,7 +648,7 @@ stdlib!(reovim_lua_std_with,(h,state:*mut State)->i32,{
     ptr::copy_nonoverlapping(
         saved.0.as_ptr().cast::<u8>(),
         h.command_modifiers.cast(),
-        h.command_size,
+        COMMAND_SIZE,
     );
     if log_level >= 0 {
         *h.minimum_log_level = saved_log;
@@ -735,9 +739,6 @@ crate::foundations::layout!(
         global_dict,
         vim_dict,
         find_scope,
-        buffer_vars,
-        window_vars,
-        tab_vars,
         push_error,
         clear_error,
         writable,
@@ -750,16 +751,12 @@ crate::foundations::layout!(
         regcomp,
         buffer,
         current_buffer,
-        buffer_file,
-        buffer_lines,
         line,
         line_length,
         window,
         fold,
         mbyte,
         command_modifiers,
-        command_size,
-        flags_offset,
         minimum_log_level,
         modifier_flags,
         apply_modifiers,

@@ -19,11 +19,6 @@ unsafe extern "C" {
     fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
 }
 
-/// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
-const MP_INTEGER: i32 = 2;
-const MP_MAP: i32 = 6;
-const MP_EXT: i32 = 7;
-
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 unsafe extern "C" fn reovim_json_sized_error(format: *const u8, length: i32, text: *const u8) {
@@ -84,13 +79,10 @@ unsafe impl Sync for DecodeHost {}
 pub static reovim_decode_host: DecodeHost = DecodeHost {
     values: &raw const reovim_value_host,
     types: (&raw const eval_msgpack_type_lists).cast(),
-    map_kind: MP_MAP,
-    integer_kind: MP_INTEGER,
     expression: &raw const reovim_expression_host,
     realloc: xrealloc,
     sized_error: reovim_json_sized_error,
     evaluator: &raw const reovim_evaluator_host,
-    extension_kind: MP_EXT,
     conversion_error: reovim_json_conversion_error,
 };
 

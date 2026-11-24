@@ -31,6 +31,19 @@ pub struct Definition {
     pub number: i32,
     pub priority: i32,
 }
+/// `offsetof(buf_T, b_marktree)`
+const BUFFER_TREE: usize = 12504;
+/// `UPD_NOT_VALID`
+const REDRAW_INVALID: i32 = 40;
+/// `offsetof(buf_T, b_next)`, `offsetof(buf_T, b_ml.ml_line_count)`, `offsetof(buf_T, b_fnum)`
+pub(super) const BUFFER_NEXT: usize = 120;
+const BUFFER_LINES: usize = 8;
+const BUFFER_NUMBER: usize = 0;
+/// `offsetof(buf_T, b_fname)`
+pub(super) const BUFFER_NAME: usize = 176;
+/// `HLF_D`
+const DISPLAY_HIGHLIGHT: i32 = 5;
+
 #[repr(C)]
 pub struct Host {
     pub allocation: *const AllocationHost,
@@ -43,18 +56,13 @@ pub struct Host {
     pub options: *const OptionHost,
     pub regex: *const RegexHost,
     pub values: *const ValueHost,
-    pub buffer_tree: usize,
     pub first_break: unsafe extern "C" fn(i32, i32) -> bool,
     pub error_texts: *const *const u8,
     pub number_scratch: *mut u8,
-    pub redraw_invalid: i32,
     pub extmarks: *const crate::extmark::Host,
     pub namespace_ids: *mut NativeVec<i64>,
     pub create_namespace: unsafe extern "C" fn(ApiString) -> i64,
     pub first_buffer: *const *mut c_void,
-    pub buffer_next: usize,
-    pub buffer_lines: usize,
-    pub buffer_number: usize,
     pub describe_namespace: unsafe extern "C" fn(i32, *const u8) -> *const u8,
     pub expression: *const value::expression::ExpressionHost,
     pub builtin_buffers: *const value::expression::evaluator::buffer_builtins::BufferBuiltinHost,
@@ -62,14 +70,12 @@ pub struct Host {
     pub cursor: *const crate::cursor::CursorHost,
     pub motion: *const crate::input::edit::motion::MotionHost,
     pub services: *const crate::command::services::ServiceHost,
-    pub buffer_name: usize,
     pub fold_open: unsafe extern "C" fn(),
     pub text: *const value::expression::text::TextHost,
     pub expand_state: *mut i32,
     pub expand_offsets: [usize; 2],
     pub expand_contexts: [i32; 5],
     pub message_formats: *const *const u8,
-    pub display_highlight: i32,
 }
 struct Scratch<T> {
     data: NativeVec<T>,
@@ -181,11 +187,11 @@ unsafe fn sign_get_name(sign: *const SignHighlight, h: &Host) -> *const u8 {
         }
     }
 }
-unsafe fn buf_has_signs(buffer: *mut c_void, h: &Host) -> bool {
+unsafe fn buf_has_signs(buffer: *mut c_void, _h: &Host) -> bool {
     unsafe {
         let tree = buffer
             .cast::<u8>()
-            .add(h.buffer_tree)
+            .add(BUFFER_TREE)
             .cast::<crate::marktree::Tree>();
         (*tree).meta[2].wrapping_add((*tree).meta[3]) != 0
     }
@@ -376,7 +382,7 @@ unsafe fn sign_define_by_name(
                             let buffer =
                                 *w.cast::<u8>().add(windows.win_buffer).cast::<*mut c_void>();
                             if buf_has_signs(buffer, h) {
-                                screen::reovim_redraw_buf_later(buffer, h.redraw_invalid, h.screen);
+                                screen::reovim_redraw_buf_later(buffer, REDRAW_INVALID, h.screen);
                             }
                             w = *w.cast::<u8>().add(windows.win_next).cast::<*mut c_void>();
                         }
@@ -577,8 +583,8 @@ unsafe fn sign_undefine_multiple(list: *const List, out: *mut List, h: &Host) {
         }
     }
 }
-unsafe fn tree(buffer: *mut c_void, h: &Host) -> *mut crate::marktree::Tree {
-    unsafe { buffer.cast::<u8>().add(h.buffer_tree).cast() }
+unsafe fn tree(buffer: *mut c_void, _h: &Host) -> *mut crate::marktree::Tree {
+    unsafe { buffer.cast::<u8>().add(BUFFER_TREE).cast() }
 }
 unsafe fn mark_decor(mark: crate::marktree::Key) -> crate::decoration::InlineDecoration {
     unsafe {
@@ -659,7 +665,7 @@ unsafe fn buf_set_sign(
             } else {
                 0
             };
-        let count = *buffer.cast::<u8>().add(h.buffer_lines).cast::<i32>();
+        let count = *buffer.cast::<u8>().add(BUFFER_LINES).cast::<i32>();
         crate::extmark::extmark_set(
             buffer,
             ns,
@@ -892,10 +898,7 @@ unsafe fn sign_unplace(
             if sign_unplace_inner(current, id, group, atline, h) == 0 {
                 result = 0;
             }
-            current = *current
-                .cast::<u8>()
-                .add(h.buffer_next)
-                .cast::<*mut c_void>();
+            current = *current.cast::<u8>().add(BUFFER_NEXT).cast::<*mut c_void>();
         }
         result
     }
@@ -969,7 +972,7 @@ unsafe fn sign_get_placed_in_buf(
         use crate::marktree::iterator::*;
         let dict = value::reovim_tv_dict_alloc(h.values);
         value::reovim_tv_list_append_dict(h.values, out, dict);
-        let nr = *buffer.cast::<u8>().add(h.buffer_number).cast::<i32>();
+        let nr = *buffer.cast::<u8>().add(BUFFER_NUMBER).cast::<i32>();
         value::reovim_tv_dict_add_nr(h.values, dict, c"bufnr".as_ptr().cast(), 5, nr as i64);
         let list = value::reovim_tv_list_alloc(h.values, -3);
         value::reovim_tv_dict_add_list(h.values, dict, c"signs".as_ptr().cast(), 5, list);
@@ -1021,7 +1024,7 @@ unsafe fn sign_get_placed(
                 if buf_has_signs(b, h) {
                     sign_get_placed_in_buf(b, 0, id, group, out, h);
                 }
-                b = *b.cast::<u8>().add(h.buffer_next).cast::<*mut c_void>();
+                b = *b.cast::<u8>().add(BUFFER_NEXT).cast::<*mut c_void>();
             }
         }
     }
@@ -1059,7 +1062,7 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
             crate::cursor::reovim_check_cursor_lnum(window, h.cursor);
             crate::input::edit::motion::reovim_beginline(1, h.motion);
         } else {
-            let name = *buffer.cast::<u8>().add(h.buffer_name).cast::<*const u8>();
+            let name = *buffer.cast::<u8>().add(BUFFER_NAME).cast::<*const u8>();
             if name.is_null() {
                 report_sign_error(6, ptr::null(), h);
                 return -1;
@@ -1164,7 +1167,7 @@ unsafe fn show_message(
                     &mut [message_string(text), MESSAGE_END],
                     m,
                 );
-                crate::message::reovim_msg_puts_hl(buffer.as_ptr(), h.display_highlight, false, m);
+                crate::message::reovim_msg_puts_hl(buffer.as_ptr(), DISPLAY_HIGHLIGHT, false, m);
             }
             3 => {
                 let mut buffer = [0u8; 480];

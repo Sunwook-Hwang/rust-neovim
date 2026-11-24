@@ -78,14 +78,8 @@ unsafe extern "C" {
     ) -> bool;
 }
 
-/// `sizeof(aentry_T)`
-const AENTRY_SIZE: usize = 16;
-/// `MAXPATHL`
-const MAXPATHL: usize = 4096;
 /// `DOSO_NONE`
 const DOSO_NONE: i32 = 0;
-/// `sizeof(taggy_T)`
-const TAGGY_SIZE: usize = 64;
 /// `kCdCauseOther`
 const CD_CAUSE_OTHER: i32 = -1;
 /// `VV_THIS_SESSION`
@@ -94,13 +88,6 @@ const VV_THIS_SESSION: i32 = 7;
 const EVENT_SESSIONWRITEPOST: i32 = 99;
 /// `offsetof(exarg_T, arg)`
 const EXARG_ARG_OFFSET: usize = 0;
-
-#[cfg(unix)]
-const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-const PATH_FLAGS: u32 = 2 | 4;
-#[cfg(not(any(unix, windows)))]
-const PATH_FLAGS: u32 = 0;
 
 /// Whether `:lcd` or `:tcd` was produced for a session (`static int did_lcd`).
 static mut did_lcd: i32 = 0;
@@ -269,9 +256,6 @@ pub static reovim_session_path_host: PathHost = PathHost {
     current_buffer: (&raw const curbuf).cast(),
     view_directory: (&raw const p_vdir).cast(),
     offsets: (&raw const reovim_session_path_offsets).cast(),
-    entry_size: AENTRY_SIZE,
-    path_capacity: MAXPATHL,
-    path_flags: PATH_FLAGS,
     home: reovim_session_home,
     cluster: utfc_ptr2len,
     entry_name: reovim_session_entry,
@@ -299,7 +283,6 @@ pub static reovim_session_view_host: ViewHost = ViewHost {
     current_buffer: &raw mut curbuf,
     did_lcd: &raw mut did_lcd,
     offsets: (&raw const reovim_view_offsets).cast(),
-    tag_size: TAGGY_SIZE,
     find_buffer: reovim_view_find_buffer,
     mappings: reovim_view_mappings,
     options: reovim_view_options,

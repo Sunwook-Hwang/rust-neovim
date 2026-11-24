@@ -140,53 +140,53 @@ const UPD_NOT_VALID: i32 = 40;
 const FO_Q_COMS: i32 = b'q' as i32;
 
 // `win_T`, `buf_T`, `oparg_T` and `exarg_T` field offsets of the original initializers.
-const W_BUFFER: usize = 8;
+pub(super) const W_BUFFER: usize = 8;
 pub(crate) const W_CURSOR: usize = 136;
-const W_CURSWANT: usize = 148;
-const W_SET_CURSWANT: usize = 152;
-const W_LCS_TAB: usize = 220;
-const W_VIEW_WIDTH: usize = 504;
-const W_VIRTCOL: usize = 596;
-const W_P_BRIOPT: usize = 816;
-const W_P_LIST: usize = 948;
-const W_BRIOPT_MIN: usize = 4100;
-const W_BRIOPT_SHIFT: usize = 4104;
-const W_BRIOPT_SBR: usize = 4108;
-const W_BRIOPT_LIST: usize = 4112;
-const W_BRIOPT_VCOL: usize = 4116;
-const B_FNUM: usize = 0;
-const B_ML_LINE_COUNT: usize = 8;
-const B_ML_LINE_PTR: usize = 56;
+pub(super) const W_CURSWANT: usize = 148;
+pub(super) const W_SET_CURSWANT: usize = 152;
+pub(super) const W_LCS_TAB: usize = 220;
+pub(super) const W_VIEW_WIDTH: usize = 504;
+pub(super) const W_VIRTCOL: usize = 596;
+pub(super) const W_P_BRIOPT: usize = 816;
+pub(super) const W_P_LIST: usize = 948;
+pub(super) const W_BRIOPT_MIN: usize = 4100;
+pub(super) const W_BRIOPT_SHIFT: usize = 4104;
+pub(super) const W_BRIOPT_SBR: usize = 4108;
+pub(super) const W_BRIOPT_LIST: usize = 4112;
+pub(super) const W_BRIOPT_VCOL: usize = 4116;
+pub(super) const B_FNUM: usize = 0;
+pub(super) const B_ML_LINE_COUNT: usize = 8;
+pub(super) const B_ML_LINE_PTR: usize = 56;
 /// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
 const B_CHANGEDTICK: usize = 224;
-const B_OP_START: usize = 7704;
-const B_OP_END: usize = 7728;
+pub(super) const B_OP_START: usize = 7704;
+pub(super) const B_OP_END: usize = 7728;
 /// `b_p_script_ctx[kBufOptIndentexpr]`.
-const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
-const B_P_AI: usize = 10108;
+pub(super) const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
+pub(super) const B_P_AI: usize = 10108;
 pub(crate) const B_P_CIN: usize = 10184;
-const B_P_ET: usize = 10388;
-const B_P_FLP: usize = 10432;
+pub(super) const B_P_ET: usize = 10388;
+pub(super) const B_P_FLP: usize = 10432;
 pub(crate) const B_P_INDE: usize = 10488;
 pub(crate) const B_P_LISP: usize = 10544;
 pub(crate) const B_P_LOP: usize = 10552;
 const B_P_MA: usize = 10584;
-const B_P_PI: usize = 10600;
+pub(super) const B_P_PI: usize = 10600;
 pub(crate) const B_P_SW: usize = 10624;
 pub(crate) const B_P_SI: usize = 10640;
 pub(crate) const B_P_STS: usize = 10648;
 pub(crate) const B_P_TS: usize = 10696;
 pub(crate) const B_P_VTS_ARRAY: usize = 10784;
-const B_P_LW: usize = 10944;
+pub(super) const B_P_LW: usize = 10944;
 pub(crate) const B_IND_HASH_COMMENT: usize = 11080;
-const OP_START: usize = 20;
-const OP_END: usize = 32;
-const OP_LINE_COUNT: usize = 56;
-const OP_IS_VISUAL: usize = 61;
-const EX_ARG: usize = 0;
-const EX_FORCEIT: usize = 76;
-const EX_LINE1: usize = 84;
-const EX_LINE2: usize = 88;
+pub(super) const OP_START: usize = 20;
+pub(super) const OP_END: usize = 32;
+pub(super) const OP_LINE_COUNT: usize = 56;
+pub(super) const OP_IS_VISUAL: usize = 61;
+pub(super) const EX_ARG: usize = 0;
+pub(super) const EX_FORCEIT: usize = 76;
+pub(super) const EX_LINE1: usize = 84;
+pub(super) const EX_LINE2: usize = 88;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =
@@ -499,25 +499,12 @@ pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     paste: &raw const p_paste,
     did_ai: &raw mut did_ai,
     lispwords: &raw const p_lispwords,
-    win_cursor: W_CURSOR,
-    win_buffer: W_BUFFER,
-    win_view_width: W_VIEW_WIDTH,
-    win_list: W_P_LIST,
-    win_lcs_tab: W_LCS_TAB,
-    win_briopt: W_P_BRIOPT,
-    win_bri_shift: W_BRIOPT_SHIFT,
-    win_bri_min: W_BRIOPT_MIN,
-    win_bri_sbr: W_BRIOPT_SBR,
-    win_bri_list: W_BRIOPT_LIST,
-    win_bri_vcol: W_BRIOPT_VCOL,
     buf_lines: B_ML_LINE_COUNT,
-    buf_number: B_FNUM,
     buf_ts: B_P_TS,
     buf_vts: B_P_VTS_ARRAY,
-    buf_flp: B_P_FLP,
     buf_lisp: B_P_LISP,
     buf_ai: B_P_AI,
-    buf_lispwords: B_P_LW,
+    buf_preserveindent: B_P_PI,
     script_context: &raw mut current_sctx,
     sandbox: &raw mut sandbox,
     textlock: &raw mut textlock,
@@ -529,32 +516,14 @@ pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     can_si: &raw mut can_si,
     can_si_back: &raw mut can_si_back,
     debug: &raw const p_debug,
-    win_curswant: W_CURSWANT,
-    win_set_curswant: W_SET_CURSWANT,
-    buf_indentexpr: B_P_INDE,
-    buf_expandtab: B_P_ET,
-    buf_indent_context: B_P_SCRIPT_CTX_INDENTEXPR,
     findmatch: native_edit_findmatch,
-    buf_preserveindent: B_P_PI,
     saved_cursor: &raw mut saved_cursor,
     got_int: &raw const got_int,
     report: &raw const p_report,
     cmd_flags: &raw const cmdmod,
-    op_lines: OP_LINE_COUNT,
-    op_visual: OP_IS_VISUAL,
-    op_start: OP_START,
-    op_end: OP_END,
-    buf_op_start: B_OP_START,
-    buf_op_end: B_OP_END,
     insstart: &raw mut Insstart,
     splice_pending: &raw mut curbuf_splice_pending,
-    win_virtcol: W_VIRTCOL,
     tabstops: &raw const reovim_indent_host,
-    ex_arg: EX_ARG,
-    ex_force: EX_FORCEIT,
-    ex_first: EX_LINE1,
-    ex_last: EX_LINE2,
-    buf_ml_line: B_ML_LINE_PTR,
 };
 
 // C entry points of the retired file.

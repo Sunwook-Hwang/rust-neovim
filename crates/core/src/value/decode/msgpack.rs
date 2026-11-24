@@ -215,7 +215,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                 reovim_decode_special(
                     h,
                     result,
-                    h.extension_kind,
+                    MP_EXT,
                     Value {
                         kind: LIST,
                         lock: 0,

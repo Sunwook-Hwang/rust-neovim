@@ -80,7 +80,10 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
         while !buffer.is_null() && !*(*h.screen).interrupted {
             if buf_has_signs(buffer, h) {
                 message(1, ptr::null(), h);
-                let name = *buffer.cast::<u8>().add(h.buffer_name).cast::<*const u8>();
+                let name = *buffer
+                    .cast::<u8>()
+                    .add(super::BUFFER_NAME)
+                    .cast::<*const u8>();
                 message(2, name, h);
             }
             if ns >= 0 {
@@ -136,7 +139,10 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
             if !requested.is_null() {
                 return;
             }
-            buffer = *buffer.cast::<u8>().add(h.buffer_next).cast::<*mut c_void>();
+            buffer = *buffer
+                .cast::<u8>()
+                .add(super::BUFFER_NEXT)
+                .cast::<*mut c_void>();
         }
     }
 }
