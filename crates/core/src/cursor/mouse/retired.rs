@@ -15,20 +15,9 @@ use crate::{
 };
 use core::ffi::c_void;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn clearopbeep(oap: *mut c_void);
-    pub(super) fn clearop(oap: *mut c_void);
-    pub(super) fn prep_redo(
-        regname: i32,
-        num: i32,
-        cmd1: i32,
-        cmd2: i32,
-        cmd3: i32,
-        cmd4: i32,
-        cmd5: i32,
-    );
-}
+pub(super) use crate::value::normal_mode::retired::{
+    entry_clearop as clearop, entry_clearopbeep as clearopbeep, entry_prep_redo as prep_redo,
+};
 
 // File-scope state of the retired file.
 pub(super) static mut orig_topline: i32 = 0;

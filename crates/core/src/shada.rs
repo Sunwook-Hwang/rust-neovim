@@ -90,24 +90,33 @@ pub(crate) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
 const P_VERBOSE: *const i64 = (&raw const crate::startup::globals_retired::p_verbose).cast();
 /// `&curbuf`
 const CURBUF: *const Native = (&raw const crate::startup::globals_retired::curbuf).cast();
-// Generated keyset lookups (`keysets_defs.generated.h`), not Rust items.
-unsafe extern "C" {
-    fn KeyDict__shada_search_pat_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> *mut crate::event::unpacker::Field;
-    fn KeyDict__shada_mark_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> *mut crate::event::unpacker::Field;
-    fn KeyDict__shada_register_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> *mut crate::event::unpacker::Field;
-    fn KeyDict__shada_buflist_item_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> *mut crate::event::unpacker::Field;
+#[allow(non_snake_case)]
+unsafe extern "C" fn KeyDict__shada_search_pat_get_field(
+    str_: *const u8,
+    len: usize,
+) -> *mut crate::event::unpacker::Field {
+    unsafe { crate::api::dispatch_retired::KeyDict__shada_search_pat_get_field(str_, len).cast() }
+}
+#[allow(non_snake_case)]
+unsafe extern "C" fn KeyDict__shada_mark_get_field(
+    str_: *const u8,
+    len: usize,
+) -> *mut crate::event::unpacker::Field {
+    unsafe { crate::api::dispatch_retired::KeyDict__shada_mark_get_field(str_, len).cast() }
+}
+#[allow(non_snake_case)]
+unsafe extern "C" fn KeyDict__shada_register_get_field(
+    str_: *const u8,
+    len: usize,
+) -> *mut crate::event::unpacker::Field {
+    unsafe { crate::api::dispatch_retired::KeyDict__shada_register_get_field(str_, len).cast() }
+}
+#[allow(non_snake_case)]
+unsafe extern "C" fn KeyDict__shada_buflist_item_get_field(
+    str_: *const u8,
+    len: usize,
+) -> *mut crate::event::unpacker::Field {
+    unsafe { crate::api::dispatch_retired::KeyDict__shada_buflist_item_get_field(str_, len).cast() }
 }
 use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 unsafe fn msg(id: Message) -> *const c_char {

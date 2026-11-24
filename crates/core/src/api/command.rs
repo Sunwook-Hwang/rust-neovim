@@ -1529,11 +1529,9 @@ unsafe fn execute(
 
 // `api/command.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
 // points live here.
-unsafe extern "C" {
-    fn KeyDict_cmd_magic_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
-    fn KeyDict_cmd_mods_filter_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
-    fn KeyDict_cmd_mods_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
-}
+use crate::api::dispatch_retired::{
+    KeyDict_cmd_magic_get_field, KeyDict_cmd_mods_filter_get_field, KeyDict_cmd_mods_get_field,
+};
 use crate::completion::user_context::usercmd_retired;
 use crate::ex_eval::retired::reovim_ex_exception_host;
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

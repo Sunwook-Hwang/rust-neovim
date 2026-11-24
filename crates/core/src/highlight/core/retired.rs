@@ -16,11 +16,9 @@ use crate::api::{helpers, incoming, ui};
 // C globals and host tables the original initializers named, and the generated C
 // functions the static callbacks called; other modules spell some of them with other
 // pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn KeyDict_highlight_get_field(text: *const u8, len: usize) -> *mut helpers::Key;
-    fn KeyDict_highlight_cterm_get_field(text: *const u8, len: usize) -> *mut helpers::Key;
-}
+use crate::api::dispatch_retired::{
+    KeyDict_highlight_cterm_get_field, KeyDict_highlight_get_field,
+};
 use crate::ui::retired::ui_call_hl_attr_define;
 
 /// `HLF_COUNT` and `MAX_TYPENR` (highlight_defs.h, vim_defs.h).

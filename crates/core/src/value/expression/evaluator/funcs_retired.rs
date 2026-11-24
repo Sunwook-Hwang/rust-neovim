@@ -630,17 +630,8 @@ pub(crate) mod native {
     ) {
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
-    #[allow(clashing_extern_declarations)]
-    unsafe extern "C" {
-        // Defined in the private `input::prompt::retired` (Pass B owner).
-        pub(crate) fn prompt_for_input(
-            prompt: *mut u8,
-            hl_id: i32,
-            one_key: bool,
-            mouse_used: *mut bool,
-        ) -> i32;
-    }
     pub(crate) use crate::decoration_provider::reovim_message_core_host;
+    pub(crate) use crate::input::prompt::retired::prompt_for_input;
     pub(crate) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
     #[cfg(unix)]
     pub(crate) use crate::os_pty::pty_proc_resize;

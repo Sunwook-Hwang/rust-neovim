@@ -11,7 +11,7 @@ use super::{
     reovim_rpc_channel_rpc_write_raw, reovim_rpc_channel_serialize_response,
 };
 use crate::{
-    allocation::{AllocationHost, Arena, Block},
+    allocation::{AllocationHost, Block},
     decoration::{ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object},
     event::{multiqueue as q, unpacker, wstream},
 };
@@ -26,27 +26,9 @@ use crate::input::os::retired::input_blocking;
 use crate::startup::globals_retired::{main_loop, resize_events};
 use crate::ui_client::retired::{ui_client_attach_to_restarted_server, ui_client_event_raw_line};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn handle_nvim_get_mode(
-        channel_id: u64,
-        args: Array,
-        arena: *mut Arena,
-        err: *mut Error,
-    ) -> Object;
-    fn handle_nvim_ui_try_resize(
-        channel_id: u64,
-        args: Array,
-        arena: *mut Arena,
-        err: *mut Error,
-    ) -> Object;
-    fn handle_nvim_paste(
-        channel_id: u64,
-        args: Array,
-        arena: *mut Arena,
-        err: *mut Error,
-    ) -> Object;
-}
+use crate::api::dispatch_retired::{
+    handle_nvim_get_mode, handle_nvim_paste, handle_nvim_ui_try_resize,
+};
 
 /// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.
 const LOOP_EVENTS: usize = 1072;

@@ -5,11 +5,8 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn get_showbreak_value(window: *mut c_void) -> *mut u8;
-}
 pub(super) use crate::diff::retired::{diff_check_fill, diffopt_filler};
+pub(super) use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
 

@@ -10,11 +10,9 @@ use core::{
     mem::MaybeUninit,
 };
 
-unsafe extern "C" {
-    pub(crate) fn get_ve_flags(window: *mut c_void) -> u32;
-}
 use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
 pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
+pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use crate::screen::retired::redraw_later;
 
 /// `CharsizeArg` scratch the C entry points kept on their stack.
