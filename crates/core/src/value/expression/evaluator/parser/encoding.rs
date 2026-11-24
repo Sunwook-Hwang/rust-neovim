@@ -509,7 +509,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                             return false;
                         }
                         let mut slot = data.slot;
-                        while (*slot).key.is_null() || (*slot).key == self.values.removed {
+                        while (*slot).key.is_null() || (*slot).key == self.values.removed() {
                             slot = slot.add(1);
                         }
                         let item = dict_slot_item(slot);
@@ -678,7 +678,7 @@ unsafe fn walk<const FORMAT: i32>(
 ) -> i32 {
     unsafe {
         let values = &crate::value::typval_retired::reovim_value_host;
-        let _array = &*values.array;
+        let _array = &*values.array();
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);

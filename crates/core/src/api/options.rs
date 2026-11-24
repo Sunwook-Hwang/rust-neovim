@@ -241,7 +241,7 @@ unsafe fn wipe(b: *mut c_void) {
         if window::reovim_bufref_valid(
             (&mut reference as *mut buffer::Reference).cast(),
             vim::vim_hf::windows(),
-        ) && b != *w.current_buf
+        ) && b != *w.current_buf()
             && *field::<i32>(b, crate::value::window::BUF_WINDOWS) == 0
         {
             window::reovim_wipe_buffer(b, false, vim::vim_hf::windows());
@@ -372,8 +372,8 @@ unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) ->
             return mem::zeroed();
         }
         let w = windows();
-        let b = if scope == 2 { from } else { *w.current_buf };
-        let win = if scope == 1 { from } else { *w.current_win };
+        let b = if scope == 2 { from } else { *w.current_buf() };
+        let win = if scope == 1 { from } else { *w.current_win() };
         options::reovim_get_vimoption(
             OptionString {
                 data: name.data,

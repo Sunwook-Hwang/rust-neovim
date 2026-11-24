@@ -193,7 +193,7 @@ unsafe fn refresh(h: &UiHost) {
                 );
                 let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                     .cast::<crate::value::window::WindowHost>();
-                let mut tab = *w.first_tab;
+                let mut tab = *w.first_tab();
                 while !tab.is_null() {
                     *field::<i64>(tab, TAB_CMDHEIGHT_OFFSET) = i64::from(had_messages);
                     tab = load(tab, crate::value::window::TAB_NEXT);
@@ -340,7 +340,7 @@ unsafe fn mouse_has(mode: i32) -> bool {
                         && load::<bool>(
                             *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                                 .cast::<crate::value::window::WindowHost>())
-                            .current_buf,
+                            .current_buf(),
                             crate::value::window::BUFFER_HELP,
                         )
                     {
@@ -417,7 +417,7 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
         }
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
-        let window = *w.current_win;
+        let window = *w.current_win();
         let row = load::<i32>(window, crate::value::window::WIN_ROW)
             + load::<i32>(window, crate::value::window::WIN_ROW_OFFSET)
             + load::<i32>(window, crate::value::window::WIN_WROW);
@@ -822,7 +822,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
         }
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
-        let win = *w.current_win;
+        let win = *w.current_win();
         if (*(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8) == 0
             && load::<bool>(win, crate::value::window::WIN_FLOATING)
             && load::<bool>(win, crate::value::window::WIN_HIDE)
@@ -1089,7 +1089,7 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
         }
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
-        let mut win = *w.first_win;
+        let mut win = *w.first_win();
         while !win.is_null() {
             if load::<i32>(win, crate::value::window::WIN_GRID) == handle {
                 break;

@@ -82,7 +82,7 @@ macro_rules! viewport {
  };
 }
 pub(super) unsafe fn position(_h: &Host, w: *mut c_void) -> *mut Position {
-    unsafe { field(w, (*windows_host()).win_cursor) }
+    unsafe { field(w, (*windows_host()).win_cursor()) }
 }
 pub(super) unsafe fn buffer(_h: &Host, w: *mut c_void) -> *mut c_void {
     unsafe { load(w, crate::value::window::WIN_BUFFER) }
@@ -101,7 +101,7 @@ pub(crate) unsafe fn col_off(_h: &Host, w: *mut c_void) -> i32 {
             screen::reovim_number_width(w, screen_host()) + i32::from(*status == 0)
         } else {
             0
-        }) + i32::from(w == *wh.command_win)
+        }) + i32::from(w == *wh.command_win())
             + crate::value::window::reovim_win_fdccol_count(w, wh)
             + load::<i32>(w, W_SCWIDTH) * 2
     }
@@ -139,7 +139,7 @@ pub(crate) unsafe fn col_offsets(h: &Host, w: *mut c_void) -> (i32, i32) {
             0
         };
         let first = number
-            + i32::from(w == *wh.command_win)
+            + i32::from(w == *wh.command_win())
             + (i32::from(fold) - i32::from(b'0'))
             + load::<i32>(w, W_SCWIDTH) * 2;
         let continuation = if number != 0
@@ -159,7 +159,7 @@ pub(crate) unsafe fn col_offsets(h: &Host, w: *mut c_void) -> (i32, i32) {
 unsafe fn redraw_column(h: &Host, w: *mut c_void) {
     unsafe {
         let wh = &*windows_host();
-        if w == *wh.current_win
+        if w == *wh.current_win()
             && load::<i32>(w, crate::value::window::WIN_CONCEAL) > 0
             && screen::reovim_conceal_cursor_line(w, screen_host())
         {
@@ -203,7 +203,7 @@ pub(crate) unsafe fn check_moved(h: &Host, w: *mut c_void) {
         let wh = &*windows_host();
         if (*p).line != (*old).line {
             *flags(h, w) &= !(1 | 2 | 4 | 8 | 16 | 128);
-            if w == *wh.current_win
+            if w == *wh.current_win()
                 && (*old).line > 0
                 && load::<i32>(w, crate::value::window::WIN_CONCEAL) >= 2
                 && !screen::reovim_conceal_cursor_line(w, screen_host())
@@ -403,7 +403,7 @@ unsafe fn marker(h: &Host, w: *mut c_void, mut extra: i32) -> i32 {
 unsafe fn adjust_skip(h: &Host) {
     unsafe {
         let wh = &*windows_host();
-        let current = || *wh.current_win;
+        let current = || *wh.current_win();
         if load::<i32>(current(), crate::value::window::WIN_WRAP) == 0
             || load::<i32>(current(), W_P_SMS) == 0
             || (*position(h, current())).line
@@ -594,15 +594,15 @@ unsafe fn cursor_rows(h: &Host, w: *mut c_void) {
 viewport!(reovim_win_col_off,(w:*mut c_void)->i32,h,{col_off(h,w)});
 viewport!(reovim_win_col_off2,(w:*mut c_void)->i32,h,{col_off2(h,w)});
 viewport!(reovim_set_valid_virtcol,(w:*mut c_void,col:i32)->(),h,{*field::<i32>(w,crate::cursor::WIN_VIRTCOL)=col;redraw_column(h,w);*flags(h,w)|=4;});
-viewport!(reovim_update_curswant,()->(),h,{if load::<bool>(*(*windows_host()).current_win,crate::value::window::WIN_SET_CURSWANT){reovim_update_curswant_force(h);}});
-viewport!(reovim_update_curswant_force,()->(),h,{let wh=&*windows_host();validate_vcol(h,*wh.current_win);*field::<i32>(*wh.current_win,crate::value::window::WIN_CURSWANT)=load(*wh.current_win,crate::cursor::WIN_VIRTCOL);*field::<bool>(*wh.current_win,crate::value::window::WIN_SET_CURSWANT)=false;});
+viewport!(reovim_update_curswant,()->(),h,{if load::<bool>(*(*windows_host()).current_win(),crate::value::window::WIN_SET_CURSWANT){reovim_update_curswant_force(h);}});
+viewport!(reovim_update_curswant_force,()->(),h,{let wh=&*windows_host();validate_vcol(h,*wh.current_win());*field::<i32>(*wh.current_win(),crate::value::window::WIN_CURSWANT)=load(*wh.current_win(),crate::cursor::WIN_VIRTCOL);*field::<bool>(*wh.current_win(),crate::value::window::WIN_SET_CURSWANT)=false;});
 viewport!(reovim_check_cursor_moved,(w:*mut c_void)->(),h,{check_moved(h,w)});
 viewport!(reovim_changed_window_setting,(w:*mut c_void)->(),h,{changed(h,w)});
 viewport!(reovim_changed_window_setting_all,()->(),h,{
- let wh=&*windows_host();let mut tab=*wh.first_tab;while !tab.is_null(){let mut w=if tab==*wh.current_tab{*wh.first_win}else{load::<*mut c_void>(tab,crate::value::window::TAB_FIRST)};while !w.is_null(){changed(h,w);w=load(w,crate::value::window::WIN_NEXT);}tab=load(tab,crate::value::window::TAB_NEXT);}
+ let wh=&*windows_host();let mut tab=*wh.first_tab();while !tab.is_null(){let mut w=if tab==*wh.current_tab(){*wh.first_win()}else{load::<*mut c_void>(tab,crate::value::window::TAB_FIRST)};while !w.is_null(){changed(h,w);w=load(w,crate::value::window::WIN_NEXT);}tab=load(tab,crate::value::window::TAB_NEXT);}
 });
 viewport!(reovim_changed_cline_bef_curs,(w:*mut c_void)->(),h,{*flags(h,w)&=!(1|2|4|16|8|128);});
-viewport!(reovim_changed_line_abv_curs,()->(),h,{*flags(h,*(*windows_host()).current_win)&=!(1|2|4|16|8|128);});
+viewport!(reovim_changed_line_abv_curs,()->(),h,{*flags(h,*(*windows_host()).current_win())&=!(1|2|4|16|8|128);});
 viewport!(reovim_changed_line_abv_curs_win,(w:*mut c_void)->(),h,{*flags(h,w)&=!(1|2|4|16|8|128);});
 viewport!(reovim_invalidate_botline_win,(w:*mut c_void)->(),h,{*flags(h,w)&=!(32|64);});
 viewport!(reovim_approximate_botline_win,(w:*mut c_void)->(),h,{*flags(h,w)&=!32;});

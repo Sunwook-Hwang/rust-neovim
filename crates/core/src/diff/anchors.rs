@@ -30,11 +30,11 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
         if *text == 0 {
             text = *h.global;
         }
-        let saved_win = *windows.current_win;
-        let saved_buf = *windows.current_buf;
+        let saved_win = *windows.current_win();
+        let saved_buf = *windows.current_buf();
         let mut win = saved_win;
         if !check_only {
-            win = *windows.first_win;
+            win = *windows.first_win();
             while !win.is_null()
                 && (load::<*mut c_void>(win, crate::value::window::WIN_BUFFER) != buf
                     || load::<i32>(win, crate::value::window::WIN_DIFF) == 0)
@@ -51,8 +51,8 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
             if *text == b',' {
                 return 0;
             }
-            *windows.current_buf = buf;
-            *windows.current_win = win;
+            *windows.current_buf() = buf;
+            *windows.current_win() = win;
             let mut error = ptr::null();
             let line = reovim_get_address(
                 ptr::null_mut(),
@@ -64,8 +64,8 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
                 1,
                 &mut error,
             );
-            *windows.current_buf = saved_buf;
-            *windows.current_win = saved_win;
+            *windows.current_buf() = saved_buf;
+            *windows.current_win() = saved_win;
             if !error.is_null() {
                 crate::message::emsg(error);
             }
@@ -106,15 +106,15 @@ pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32
         let windows = tabs.windows();
         let result = reovim_parse_diffanchors(
             true,
-            *windows.current_buf,
+            *windows.current_buf(),
             ptr::null_mut(),
             ptr::null_mut(),
             h,
         );
         if result != 0 && *tabs.flags & ANCHOR != 0 {
-            let mut tab = *windows.first_tab;
+            let mut tab = *windows.first_tab();
             while !tab.is_null() {
-                if !local || tabs.slot(tab, *windows.current_buf).is_some() {
+                if !local || tabs.slot(tab, *windows.current_buf()).is_some() {
                     *field::<i32>(tab, tabs.invalid) = 1;
                 }
                 tab = load(tab, crate::value::window::TAB_NEXT);

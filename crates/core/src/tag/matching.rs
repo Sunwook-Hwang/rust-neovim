@@ -222,7 +222,10 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
                 }
                 index += 1;
             }
-            crate::garray::clear((*r.values()).array, ptr::addr_of_mut!((*s).arrays[bucket]));
+            crate::garray::clear(
+                (*r.values()).array(),
+                ptr::addr_of_mut!((*s).arrays[bucket]),
+            );
             crate::hashtab::reovim_hash_clear(
                 ptr::addr_of_mut!((*s).tables[bucket]),
                 super::retired::hash_host() as *const _,

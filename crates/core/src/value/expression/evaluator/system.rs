@@ -29,7 +29,7 @@ unsafe fn string(tv: *const Value, buf: *mut u8, checked: bool) -> *const u8 {
     unsafe {
         let text = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
         if !checked && text.is_null() {
-            values().empty
+            values().empty()
         } else {
             text
         }
@@ -121,7 +121,7 @@ if (*stderr).buffered && (*stderr).callback.kind==0{(*stderr).dict=options;}(*op
 system!(find_job,reovim_system_find_job,(id:u64,show:bool)->*mut u8,{
  unsafe{
   let channels = (&raw mut hosts::channels).cast::<crate::maps::Map>();
-  let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(channels,ptr::addr_of!(id).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast(),values().array);let channel=*slot.cast::<*mut u8>();
+  let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(channels,ptr::addr_of!(id).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast(),values().array());let channel=*slot.cast::<*mut u8>();
   if channel.is_null() || *channel.add(CHANNEL_TYPE).cast::<i32>()!=PROCESS_TYPE || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast()){
    if show{hosts::reovim_system_diagnostic(if !channel.is_null() && *channel.add(CHANNEL_TYPE).cast::<i32>()!=PROCESS_TYPE{3}else{4},ptr::null());}ptr::null_mut()
   }else{channel}

@@ -37,14 +37,14 @@ impl Update {
     unsafe fn first(&self) -> *mut *mut Block {
         unsafe {
             let tabs = &*(*self.files).tabs;
-            field(*tabs.windows().current_tab, tabs.first)
+            field(*tabs.windows().current_tab(), tabs.first)
         }
     }
 
     unsafe fn buffers(&self) -> Buffers {
         unsafe {
             let tabs = &*(*self.files).tabs;
-            load(*tabs.windows().current_tab, tabs.buffers)
+            load(*tabs.windows().current_tab(), tabs.buffers)
         }
     }
 
@@ -191,7 +191,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
         let windows = tabs.windows();
         let had_diffs = !(*h.first()).is_null();
         reovim_diff_clear(h.first());
-        *field::<i32>(*windows.current_tab, tabs.invalid) = 0;
+        *field::<i32>(*windows.current_tab(), tabs.invalid) = 0;
 
         let buffers = h.buffers();
         let mut active = super::active_slots(&buffers);
@@ -204,7 +204,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
                 xfree(name.cast());
             }
             (*field::<Position>(
-                *windows.current_win,
+                *windows.current_win(),
                 crate::cursor::viewport::W_VALID_CURSOR,
             ))
             .line = 0;
@@ -216,7 +216,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *windows.current_buf,
+                *windows.current_buf(),
                 &raw const reovim_autocmd_dispatch_host,
             );
         }

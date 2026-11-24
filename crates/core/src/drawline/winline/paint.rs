@@ -83,7 +83,7 @@ pub(super) unsafe fn kernel_paint(
         crate::drawline::advance_color(line, column);
         out.saved_column_attribute = -1;
         if !in_visual && search == 0 && area == 0 && line.filler_todo <= 0 {
-            let cursor = *field::<Position>(w, windows.win_cursor);
+            let cursor = *field::<Position>(w, windows.win_cursor());
             let highlight = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
                 && column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
                 && line.line != cursor.line

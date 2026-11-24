@@ -11,7 +11,7 @@ unsafe fn unchecked_string(tv: *const Value, h: &Host) -> *const u8 {
     unsafe {
         let text = get_string(tv, h);
         if text.is_null() {
-            (*h.values()).empty
+            (*h.values()).empty()
         } else {
             text
         }

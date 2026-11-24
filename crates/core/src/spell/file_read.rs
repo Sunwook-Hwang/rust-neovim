@@ -70,7 +70,7 @@ unsafe fn free<T>(p: *mut T) {
     unsafe { allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
 }
 unsafe fn array() -> *const garray::ArrayHost {
-    reovim_value_host.array
+    reovim_value_host.array()
 }
 unsafe fn cluster(p: &mut *const u8) -> i32 {
     unsafe {

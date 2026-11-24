@@ -795,7 +795,7 @@ impl CompleteHost {
         unsafe {
             let owner = (*(*crate::input::input_hf::messages()).screen()).windows();
             crate::value::window::reovim_tabpage_win_valid(
-                *(*owner).current_tab,
+                *(*owner).current_tab(),
                 window.cast_mut(),
                 owner,
             )
@@ -1571,7 +1571,7 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
         if h.is_lower(character) {*wide.add(index)=crate::value::mbyte::reovim_mb_tolower(*wide.add(index),(*h.options()).mbyte());}
         else if h.is_upper(character) {*wide.add(index)=crate::value::mbyte::reovim_mb_toupper(*wide.add(index),(*h.options()).mbyte());}
     }
-    let arrays=(*h.values()).array;
+    let arrays=(*h.values()).array();
     let mut array=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:500,data:ptr::null_mut()};
     let mut output=h.io_buffer();let mut index=0;
     while index<character_count as usize {

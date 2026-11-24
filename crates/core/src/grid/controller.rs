@@ -1100,7 +1100,7 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
 pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &Host) -> *mut c_void {
     unsafe {
         let wh = &*h.windows();
-        let mut w = *wh.first_win;
+        let mut w = *wh.first_win();
         while !w.is_null() {
             if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
                 return w;

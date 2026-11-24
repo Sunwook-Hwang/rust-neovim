@@ -137,7 +137,7 @@ unsafe fn lua_call(
 ) -> ApiObject {
     unsafe {
         let w = &*h.window();
-        let saved = *field::<Position>(*w.current_win, w.win_cursor);
+        let saved = *field::<Position>(*w.current_win(), w.win_cursor());
         *h.textlock() += 1;
         let result = executor::reovim_lua_call_ref(
             reference,
@@ -149,7 +149,7 @@ unsafe fn lua_call(
             h.lua(),
         );
         *h.textlock() -= 1;
-        field::<Position>(*w.current_win, w.win_cursor).write(saved);
+        field::<Position>(*w.current_win(), w.win_cursor()).write(saved);
         result
     }
 }

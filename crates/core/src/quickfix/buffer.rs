@@ -30,19 +30,19 @@ unsafe fn set_title(l: *const List) {
 unsafe fn goto(w: *mut c_void, n: i32) {
     unsafe {
         let wh = retired::window_host();
-        let old = *wh.current_win;
-        *wh.current_win = w;
-        *wh.current_buf = *field(w, crate::value::window::WIN_BUFFER);
-        let pos = field::<Position>(*wh.current_win, wh.win_cursor);
+        let old = *wh.current_win();
+        *wh.current_win() = w;
+        *wh.current_buf() = *field(w, crate::value::window::WIN_BUFFER);
+        let pos = field::<Position>(*wh.current_win(), wh.win_cursor());
         (*pos).line = n;
         (*pos).col = 0;
         (*pos).extra = 0;
-        *field::<i32>(*wh.current_win, crate::value::window::WIN_CURSWANT) = 0;
-        crate::cursor::viewport::scroll::update_topline(*wh.current_win);
-        crate::screen::redraw_later(*wh.current_win, 10);
-        *field::<bool>(*wh.current_win, crate::value::window::WIN_REDR_STATUS) = true;
-        *wh.current_win = old;
-        *wh.current_buf = *field(*wh.current_win, crate::value::window::WIN_BUFFER);
+        *field::<i32>(*wh.current_win(), crate::value::window::WIN_CURSWANT) = 0;
+        crate::cursor::viewport::scroll::update_topline(*wh.current_win());
+        crate::screen::redraw_later(*wh.current_win(), 10);
+        *field::<bool>(*wh.current_win(), crate::value::window::WIN_REDR_STATUS) = true;
+        *wh.current_win() = old;
+        *wh.current_buf() = *field(*wh.current_win(), crate::value::window::WIN_BUFFER);
     }
 }
 unsafe fn position(s: *mut Stack, old: i32) -> bool {
@@ -64,24 +64,24 @@ unsafe fn titles(s: *mut Stack) {
     unsafe {
         let l = current_list(s);
         let wh = retired::window_host();
-        let saved = *wh.current_win;
-        let mut tab = *wh.first_tab;
+        let saved = *wh.current_win();
+        let mut tab = *wh.first_tab();
         while !tab.is_null() {
-            let mut w = if tab == *wh.current_tab {
-                *wh.first_win
+            let mut w = if tab == *wh.current_tab() {
+                *wh.first_win()
             } else {
                 *field(tab, crate::value::window::TAB_FIRST)
             };
             while !w.is_null() {
                 if properties::reovim_qf_is_window(w, s) != 0 {
-                    *wh.current_win = w;
+                    *wh.current_win() = w;
                     set_title(l);
                 }
                 w = *field(w, crate::value::window::WIN_NEXT);
             }
             tab = *field(tab, crate::value::window::TAB_NEXT);
         }
-        *wh.current_win = saved;
+        *wh.current_win() = saved;
     }
 }
 unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
@@ -90,25 +90,26 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
         let ml = retired::memline_host() as *const _;
         let key = *retired::key_typed_ptr();
         if old.is_null() {
-            if b != *wh.current_buf {
+            if b != *wh.current_buf() {
                 retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
                 return;
             }
-            while (*lines(*wh.current_buf)).flags & 1 == 0 {
+            while (*lines(*wh.current_buf())).flags & 1 == 0 {
                 if crate::storage::memline::reovim_ml_delete_current(1, 0, ml) == 0 {
                     retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
                     return;
                 }
             }
-            let mut tab = *wh.first_tab;
+            let mut tab = *wh.first_tab();
             while !tab.is_null() {
-                let mut w = if tab == *wh.current_tab {
-                    *wh.first_win
+                let mut w = if tab == *wh.current_tab() {
+                    *wh.first_win()
                 } else {
                     *field(tab, crate::value::window::TAB_FIRST)
                 };
                 while !w.is_null() {
-                    if *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER) == *wh.current_buf
+                    if *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
+                        == *wh.current_buf()
                     {
                         *field::<i32>(w, crate::value::window::WIN_SKIPCOL) = 0;
                     }
@@ -116,7 +117,7 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
                 }
                 tab = *field(tab, crate::value::window::TAB_NEXT);
             }
-            retired::u_clearallandblockfree(*wh.current_buf);
+            retired::u_clearallandblockfree(*wh.current_buf());
         }
         if !l.is_null() && !(*l).first.is_null() {
             let mut directory = [0u8; 4096];
@@ -177,14 +178,14 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
         }
         retired::check_lnums(true);
         if old.is_null() {
-            *field::<i32>(*wh.current_buf, BUF_RO_LOCKED) += 1;
+            *field::<i32>(*wh.current_buf(), BUF_RO_LOCKED) += 1;
             retired::reovim_qf_buffer_filetype();
-            *field::<i32>(*wh.current_buf, BUF_MODIFIABLE) = 0;
-            *field::<bool>(*wh.current_buf, BUF_KEEP_FILETYPE) = true;
-            retired::reovim_qf_buffer_autocmd(0, *wh.current_buf);
-            retired::reovim_qf_buffer_autocmd(1, *wh.current_buf);
-            *field::<bool>(*wh.current_buf, BUF_KEEP_FILETYPE) = false;
-            *field::<i32>(*wh.current_buf, BUF_RO_LOCKED) -= 1;
+            *field::<i32>(*wh.current_buf(), BUF_MODIFIABLE) = 0;
+            *field::<bool>(*wh.current_buf(), BUF_KEEP_FILETYPE) = true;
+            retired::reovim_qf_buffer_autocmd(0, *wh.current_buf());
+            retired::reovim_qf_buffer_autocmd(1, *wh.current_buf());
+            *field::<bool>(*wh.current_buf(), BUF_KEEP_FILETYPE) = false;
+            *field::<i32>(*wh.current_buf(), BUF_RO_LOCKED) -= 1;
             retired::redraw_curbuf_later(40);
         }
         *retired::key_typed_ptr() = key;
@@ -204,8 +205,8 @@ unsafe fn update(s: *mut Stack, old: *mut Entry) {
         let mut winid = 0;
         let owner = &retired::reovim_quickfix_host;
         if (*s).kind == 1 {
-            let w = if *field::<*mut Stack>(*wh.current_win, crate::quickfix::OFF_WIN_LL) == s {
-                *wh.current_win
+            let w = if *field::<*mut Stack>(*wh.current_win(), crate::quickfix::OFF_WIN_LL) == s {
+                *wh.current_win()
             } else {
                 let mut w = properties::reovim_qf_find_file_window(s);
                 if w.is_null() {

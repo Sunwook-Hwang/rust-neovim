@@ -711,7 +711,10 @@ unsafe extern "C" fn cursor_line() -> i32 {
     unsafe {
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<value::window::WindowHost>();
-        (*w.current_win).byte_add(w.win_cursor).cast::<i32>().read()
+        (*w.current_win())
+            .byte_add(w.win_cursor())
+            .cast::<i32>()
+            .read()
     }
 }
 macro_rules! api_entry {($name:literal,$fn:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

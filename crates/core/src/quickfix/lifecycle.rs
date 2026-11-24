@@ -177,10 +177,10 @@ unsafe fn mark(id: i32) -> bool {
             return true;
         }
         let windows = retired::window_host();
-        let mut tab = *windows.first_tab;
+        let mut tab = *windows.first_tab();
         while !tab.is_null() {
-            let mut w = if tab == *windows.current_tab {
-                *windows.first_win
+            let mut w = if tab == *windows.current_tab() {
+                *windows.first_win()
             } else {
                 *field(tab, crate::value::window::TAB_FIRST)
             };

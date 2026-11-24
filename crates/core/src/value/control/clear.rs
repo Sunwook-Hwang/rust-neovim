@@ -222,7 +222,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                         continue;
                     }
                     let mut slot = data.slot;
-                    while (*slot).key.is_null() || (*slot).key == (*h.values()).removed {
+                    while (*slot).key.is_null() || (*slot).key == (*h.values()).removed() {
                         slot = slot.add(1);
                     }
                     let item = dict_slot_item(slot);

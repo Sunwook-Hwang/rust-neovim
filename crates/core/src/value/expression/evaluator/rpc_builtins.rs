@@ -23,7 +23,7 @@ unsafe fn string(value: *const Value, buffer: *mut u8) -> *const u8 {
     unsafe {
         let v = values();
         let text = crate::value::reovim_tv_get_string_buf_chk(v, value, buffer);
-        if text.is_null() { (*v).empty } else { text }
+        if text.is_null() { (*v).empty() } else { text }
     }
 }
 unsafe fn convert_arguments(
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             buffer_number = *super::retired::hosts::autocmd_bufnr_ptr();
             userfunc::reovim_user_save_funccal(user, entry.as_mut_ptr());
             *current_script = (*scope).script;
-            garray::reovim_ga_grow((*values()).array, stack, 1);
+            garray::reovim_ga_grow((*values()).array(), stack, 1);
             *(*stack)
                 .data
                 .cast::<provider::StackEntry>()

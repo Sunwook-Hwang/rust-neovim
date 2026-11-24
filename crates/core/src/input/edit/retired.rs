@@ -131,7 +131,7 @@ pub(super) unsafe fn ins_at_eol() -> *mut bool {
     unsafe { (*host_tables::normal_mode()).ins_at_eol() }
 }
 pub(super) unsafe fn p_sol() -> *const i32 {
-    unsafe { (*host_tables::window()).start_of_line }
+    unsafe { (*host_tables::window()).start_of_line() }
 }
 pub(super) unsafe fn did_cursorhold() -> *mut bool {
     crate::input::os::os_hf::hold_triggered()
@@ -143,7 +143,7 @@ pub(super) unsafe fn reg_recording() -> *const i32 {
     crate::input::buffer::buffer_hf::recording_register()
 }
 pub(super) unsafe fn p_ch() -> *const i64 {
-    unsafe { (*host_tables::window()).command_height }
+    unsafe { (*host_tables::window()).command_height() }
 }
 pub(super) unsafe fn mapping_reader() -> *const crate::input::reader::MappingReaderHost {
     crate::input::reader::rh_hf::mapping()
@@ -158,10 +158,10 @@ pub(super) unsafe fn p_ari() -> *const i32 {
     unsafe { (*host_tables::option()).cmdline_allow_reverse() }
 }
 pub(super) unsafe fn cmdwin_type() -> *const i32 {
-    unsafe { (*host_tables::window()).cmdwin_type }
+    unsafe { (*host_tables::window()).cmdwin_type() }
 }
 pub(super) unsafe fn cmdwin_result() -> *mut i32 {
-    unsafe { (*host_tables::window()).cmdwin_result }
+    unsafe { (*host_tables::window()).cmdwin_result() }
 }
 pub(super) unsafe fn edit_submode_extra() -> *mut *mut u8 {
     crate::input::complete::retired::reovim_complete_host.extra_submode()

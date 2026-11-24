@@ -129,7 +129,7 @@ pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void, host: *
             key: *b"changedtick\0",
         });
         reovim_tv_dict_add(
-            w.values,
+            w.values(),
             *field::<*mut Dict>(b, crate::value::window::BUFFER_VARS),
             item.cast::<DictItem>(),
         );
@@ -154,8 +154,8 @@ pub(crate) unsafe fn is_empty(b: *mut c_void) -> bool {
 pub unsafe extern "C" fn reovim_buffer_alt_position(win: *mut c_void, host: *const Host) {
     unsafe {
         let w = &*(*host).window();
-        let p = field::<Position>(win, w.win_cursor);
-        reovim_buflist_setfpos(*w.current_buf, win, (*p).line, (*p).col, true, w);
+        let p = field::<Position>(win, w.win_cursor());
+        reovim_buflist_setfpos(*w.current_buf(), win, (*p).line, (*p).col, true, w);
     }
 }
 /// # Safety
@@ -233,7 +233,7 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(
 pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8, host: *const Host) -> bool {
     unsafe {
         let w = &*(*host).window();
-        reovim_otherfile_buf(*w.current_buf, name, ptr::null_mut(), false, w)
+        reovim_otherfile_buf(*w.current_buf(), name, ptr::null_mut(), false, w)
     }
 }
 /// # Safety
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn reovim_buffer_reset_title(_host: *const Host) {
 /// # Safety
 /// Native current buffer is live and follows no_write_message's error contract.
 pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write(host: *const Host) {
-    unsafe { reovim_buffer_no_write(*(*(*host).window()).current_buf, true, host) }
+    unsafe { reovim_buffer_no_write(*(*(*host).window()).current_buf(), true, host) }
 }
 
 pub(crate) unsafe fn bt_quickfix(b: *mut c_void) -> bool {

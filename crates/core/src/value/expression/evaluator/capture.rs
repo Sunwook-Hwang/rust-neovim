@@ -44,7 +44,7 @@ pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value
             *MESSAGE_SILENT += 1;
         }
         let mut local = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(v.array, local.as_mut_ptr(), 1, 80);
+        garray::reovim_ga_init(v.array(), local.as_mut_ptr(), 1, 80);
         *CAPTURE = local.as_mut_ptr();
         *REDIRECT_OFF = false;
         if !echo {
@@ -55,7 +55,7 @@ pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value
             let mut buf = [0u8; 65];
             let command = crate::value::reovim_tv_get_string_buf_chk(v, input, buf.as_mut_ptr());
             capture_funcs_retired::reovim_capture_command(if command.is_null() {
-                v.empty
+                v.empty()
             } else {
                 command
             });
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value
         *ERROR_NO_REDIRECT = saved_no_redirect;
         *REDIRECT_OFF = saved_redirect;
         *COLUMN = if echo { 0 } else { saved_column };
-        garray::reovim_ga_append(v.array, *CAPTURE, 0);
+        garray::reovim_ga_append(v.array(), *CAPTURE, 0);
         (*ret).kind = STRING;
         (*ret).data.string = (**CAPTURE).data;
         *CAPTURE = saved_capture;

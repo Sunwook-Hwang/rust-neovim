@@ -181,7 +181,7 @@ pub(crate) unsafe fn highlight_group() -> *const crate::highlight_group::GroupHo
 }
 
 pub(crate) unsafe fn mouse() -> *const crate::cursor::mouse::Host {
-    unsafe { (*window()).mouse }
+    unsafe { (*window()).mouse() }
 }
 
 pub(crate) unsafe fn mouse_control() -> *const crate::cursor::mouse::control::Host {

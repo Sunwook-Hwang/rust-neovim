@@ -449,7 +449,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 reovim_ml_delete_current((*lines(*m.current(), m)).count, 0, m);
             }
             *field::<i32>(*m.current(), lifecycle::B_FLAGS) |= 1i32;
-            native::check_cursor(*(*l.window()).current_win);
+            native::check_cursor(*(*l.window()).current_win());
             let got_int = *(&raw const crate::startup::globals_retired::got_int).cast::<bool>();
             *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() =
                 !got_int;

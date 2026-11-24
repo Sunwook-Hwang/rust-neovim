@@ -378,7 +378,12 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn digits_int(&self, s: *mut *const u8) -> i32 {
         unsafe {
-            crate::value::expression::text::reovim_getdigits_int(self.text_host, s.cast(), true, 0)
+            crate::value::expression::text::reovim_getdigits_int(
+                self.text_host(),
+                s.cast(),
+                true,
+                0,
+            )
         }
     }
     #[inline]
@@ -931,7 +936,7 @@ impl WindowHost {
                 ptr::null(),
                 ptr::null(),
                 false,
-                *self.current_buf,
+                *self.current_buf(),
             );
         }
     }
@@ -955,7 +960,7 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *self.current_buf,
+                *self.current_buf(),
                 status,
                 &raw const super::reovim_autocmd_dispatch_host,
             );
@@ -1251,36 +1256,36 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn set_jumpmark(&self) {
         unsafe {
-            crate::value::marks::reovim_setmark(b'\'' as i32, self.marks_host);
+            crate::value::marks::reovim_setmark(b'\'' as i32, self.marks_host());
         }
     }
     #[inline]
     pub(crate) unsafe fn copy_jumps(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::value::marks::reovim_copy_jumplist(old, new, self.marks_host) }
+        unsafe { crate::value::marks::reovim_copy_jumplist(old, new, self.marks_host()) }
     }
     #[inline]
     pub(crate) unsafe fn free_jumps(&self, w: *mut c_void) {
-        unsafe { crate::value::marks::reovim_free_jumplist(w, self.marks_host) }
+        unsafe { crate::value::marks::reovim_free_jumplist(w, self.marks_host()) }
     }
     #[inline]
     pub(crate) unsafe fn restore_mark_view(&self, m: *mut c_void) {
-        unsafe { crate::value::marks::reovim_mark_view_restore(m.cast(), self.marks_host) }
+        unsafe { crate::value::marks::reovim_mark_view_restore(m.cast(), self.marks_host()) }
     }
     #[inline]
     pub(crate) unsafe fn check_mark_names(&self, b: *mut c_void) {
-        unsafe { crate::value::marks::reovim_fmarks_check_names(b, self.marks_host) }
+        unsafe { crate::value::marks::reovim_fmarks_check_names(b, self.marks_host()) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_mark(&self, m: *mut c_void) {
-        unsafe { crate::value::marks::reovim_clear_fmark(m.cast(), 0, self.marks_host) }
+        unsafe { crate::value::marks::reovim_clear_fmark(m.cast(), 0, self.marks_host()) }
     }
     #[inline]
     pub(crate) unsafe fn clear_all_buffer_marks(&self, b: *mut c_void) {
-        unsafe { crate::value::marks::reovim_clrallmarks(b, 0, self.marks_host) }
+        unsafe { crate::value::marks::reovim_clrallmarks(b, 0, self.marks_host()) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_set_last_cursor(&self, w: *mut c_void) {
-        unsafe { crate::value::marks::reovim_set_last_cursor(w, self.marks_host) }
+        unsafe { crate::value::marks::reovim_set_last_cursor(w, self.marks_host()) }
     }
 
     // --- Diff ---
@@ -1876,8 +1881,10 @@ impl WindowHost {
         unsafe {
             match kind {
                 0 => {
-                    let bt =
-                        load::<*const u8>(*self.current_buf, crate::value::window::CLEANUP_B_P_BT);
+                    let bt = load::<*const u8>(
+                        *self.current_buf(),
+                        crate::value::window::CLEANUP_B_P_BT,
+                    );
                     let s = if bt.is_null() {
                         ""
                     } else {
@@ -2455,7 +2462,7 @@ impl WindowHost {
     pub(crate) unsafe fn split_clear_message(&self) {
         unsafe {
             let m = msg_host();
-            let rows = *self.rows;
+            let rows = *self.rows();
             *(*m).message_row() = rows - 1;
             *(*m).column() = *(*m).ruler_column();
             crate::message::reovim_msg_clr_eos_force(m);

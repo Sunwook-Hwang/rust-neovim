@@ -67,7 +67,7 @@ builtin!(rpcstart, (args, ret, _data), {
                 ptr::addr_of!((*item).value),
                 buffer.as_mut_ptr(),
             );
-            *argv.add(index) = duplicate(v, if text.is_null() { v.empty } else { text });
+            *argv.add(index) = duplicate(v, if text.is_null() { v.empty() } else { text });
             index += 1;
             item = (*item).next;
         }

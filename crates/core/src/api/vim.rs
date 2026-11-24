@@ -535,13 +535,13 @@ unsafe fn list_buffers(h: &Host, arena: *mut Arena) -> Array {
     unsafe {
         let w = &*vim_hf::windows();
         let mut n = 0;
-        let mut b = *w.first_buffer;
+        let mut b = *w.first_buffer();
         while !b.is_null() {
             n += 1;
             b = read(b, crate::value::window::BUFFER_NEXT);
         }
         let mut out = helpers::reovim_api_arena_array(vim_hf::helpers(), arena, n);
-        b = *w.first_buffer;
+        b = *w.first_buffer();
         while !b.is_null() {
             append(
                 &mut out,
@@ -559,8 +559,8 @@ unsafe fn list_buffers(h: &Host, arena: *mut Arena) -> Array {
 }
 unsafe fn first_window(w: &WindowHost, tab: *mut c_void) -> *mut c_void {
     unsafe {
-        if tab == *w.current_tab {
-            *w.first_win
+        if tab == *w.current_tab() {
+            *w.first_win()
         } else {
             read(tab, crate::value::window::TAB_FIRST)
         }
@@ -570,7 +570,7 @@ unsafe fn list_windows(h: &Host, arena: *mut Arena) -> Array {
     unsafe {
         let w = &*vim_hf::windows();
         let mut n = 0;
-        let mut tab = *w.first_tab;
+        let mut tab = *w.first_tab();
         while !tab.is_null() {
             let mut win = first_window(w, tab);
             while !win.is_null() {
@@ -580,7 +580,7 @@ unsafe fn list_windows(h: &Host, arena: *mut Arena) -> Array {
             tab = read(tab, crate::value::window::TAB_NEXT);
         }
         let mut out = helpers::reovim_api_arena_array(vim_hf::helpers(), arena, n);
-        tab = *w.first_tab;
+        tab = *w.first_tab();
         while !tab.is_null() {
             let mut win = first_window(w, tab);
             while !win.is_null() {
@@ -604,13 +604,13 @@ unsafe fn list_tabs(h: &Host, arena: *mut Arena) -> Array {
     unsafe {
         let w = &*vim_hf::windows();
         let mut n = 0;
-        let mut tab = *w.first_tab;
+        let mut tab = *w.first_tab();
         while !tab.is_null() {
             n += 1;
             tab = read(tab, crate::value::window::TAB_NEXT);
         }
         let mut out = helpers::reovim_api_arena_array(vim_hf::helpers(), arena, n);
-        tab = *w.first_tab;
+        tab = *w.first_tab();
         while !tab.is_null() {
             append(
                 &mut out,
@@ -627,12 +627,12 @@ unsafe fn list_tabs(h: &Host, arena: *mut Arena) -> Array {
     }
 }
 unsafe fn get_current_buffer(h: &Host) -> i32 {
-    unsafe { read(*(*vim_hf::windows()).current_buf, BUF_HANDLE) }
+    unsafe { read(*(*vim_hf::windows()).current_buf(), BUF_HANDLE) }
 }
 unsafe fn get_current_window(h: &Host) -> i32 {
     unsafe {
         read(
-            *(*vim_hf::windows()).current_win,
+            *(*vim_hf::windows()).current_win(),
             crate::value::window::WIN_HANDLE,
         )
     }
@@ -640,7 +640,7 @@ unsafe fn get_current_window(h: &Host) -> i32 {
 unsafe fn get_current_tab(h: &Host) -> i32 {
     unsafe {
         read(
-            *(*vim_hf::windows()).current_tab,
+            *(*vim_hf::windows()).current_tab(),
             crate::value::window::TAB_HANDLE,
         )
     }
@@ -1459,7 +1459,7 @@ unsafe fn set_current_window(h: &Host, id: i32, err: *mut Error) {
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(vim_hf::helpers(), &mut saved);
         if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
-            != *(*vim_hf::windows()).current_buf
+            != *(*vim_hf::windows()).current_buf()
         {
             // This is the existing input owner service, not the original API body.
             crate::value::window::eval_retired::reset_VIsual_and_resel();
@@ -1486,8 +1486,8 @@ unsafe fn current_line(h: &Host) -> (i32, i64) {
         (
             get_current_buffer(h),
             read::<crate::value::mbyte::Position>(
-                *(*vim_hf::windows()).current_win,
-                (*vim_hf::windows()).win_cursor,
+                *(*vim_hf::windows()).current_win(),
+                (*vim_hf::windows()).win_cursor(),
             )
             .line as i64
                 - 1,
@@ -1925,7 +1925,7 @@ unsafe fn paste(
         }
         if phase == -1 || phase == 1 {
             *vim_hf::paste_cancelled() = false;
-            let term = read::<*mut c_void>(*(*vim_hf::windows()).current_buf, BUF_TERMINAL);
+            let term = read::<*mut c_void>(*(*vim_hf::windows()).current_buf(), BUF_TERMINAL);
             if !term.is_null() {
                 crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
             }
@@ -1962,7 +1962,7 @@ unsafe fn paste(
             *vim_hf::paste_cancelled() = true;
         }
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
-        let term = read::<*mut c_void>(*(*vim_hf::windows()).current_buf, BUF_TERMINAL);
+        let term = read::<*mut c_void>(*(*vim_hf::windows()).current_buf(), BUF_TERMINAL);
         if (phase == -1 || phase == 3 || *vim_hf::paste_cancelled()) && !term.is_null() {
             crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
         }
@@ -2039,7 +2039,7 @@ unsafe fn put_text(
         register::reovim_finish_yankreg_from_object(&mut reg, false, vim_hf::registers());
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(vim_hf::helpers(), &mut saved);
-        let visual = *(*vim_hf::windows()).visual_active;
+        let visual = *(*vim_hf::windows()).visual_active();
         let silent = (*crate::input::input_hf::messages()).silent();
         *silent += 1;
         register::put::reovim_do_put(
@@ -2051,7 +2051,7 @@ unsafe fn put_text(
             crate::input::register::reg_hf::put_host(),
         );
         *silent -= 1;
-        *(*vim_hf::windows()).visual_active = visual;
+        *(*vim_hf::windows()).visual_active() = visual;
         helpers::reovim_api_try_leave(vim_hf::helpers(), &saved, err);
     }
 }
@@ -2380,7 +2380,7 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
             } else if !buf.is_null() {
                 buf
             } else {
-                *w.current_buf
+                *w.current_buf()
             };
             let count = read::<i32>(rbuf, crate::value::window::BUF_LINES);
             let begin = begin_raw.min(count as i64) as i32;
@@ -2403,7 +2403,7 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         let mut flush_ui = (*opts).flush;
         if (*opts).tabline {
             if *s.redraw_tabline()
-                && read::<i32>(*w.first_win, crate::value::window::WIN_LINES_VALID) == 0
+                && read::<i32>(*w.first_win(), crate::value::window::WIN_LINES_VALID) == 0
             {
                 (*opts).flush = true;
             } else {
@@ -2417,7 +2417,7 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         *s.lazyredraw().cast_mut() = 0;
         if (*opts).statuscolumn || (*opts).statusline || (*opts).winbar {
             if win.is_null() {
-                let mut wp = first_window(w, *w.current_tab);
+                let mut wp = first_window(w, *w.current_tab());
                 while !wp.is_null() {
                     if buf.is_null()
                         || read::<*mut c_void>(wp, crate::value::window::WIN_BUFFER) == buf
@@ -2431,7 +2431,7 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
             }
             flush_ui = true;
         }
-        let cwin = if win.is_null() { *w.current_win } else { win };
+        let cwin = if win.is_null() { *w.current_win() } else { win };
         let view = &*cwin
             .byte_add(crate::value::window::WIN_GRIDVIEW)
             .cast::<crate::grid::controller::View>();
@@ -2439,8 +2439,8 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
             (*opts).flush = true;
         }
         if (*opts).flush && !*vim_hf::command_preview() {
-            s.validate_cursor(*w.current_win);
-            s.update_topline(*w.current_win);
+            s.validate_cursor(*w.current_win());
+            s.update_topline(*w.current_win());
             screen::reovim_update_screen(vim_hf::screen());
         }
         if (*opts).cursor {
@@ -2667,7 +2667,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         ch.byte_add(channel::INTERNAL_CLOSED)
             .cast::<bool>()
             .write(false);
-        let win = *w.current_win;
+        let win = *w.current_win();
         let mut options = ptr::read(vim_hf::terminal_callbacks());
         options.data = ch;
         options.width = (read::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
@@ -2792,7 +2792,7 @@ unsafe fn eval_statusline(
         }
         let mut bools = i32::from(opts.winbar) + i32::from(opts.tabline);
         let win = if opts.tabline {
-            *w.current_win
+            *w.current_win()
         } else {
             helpers::reovim_api_find_window_by_handle(vim_hf::helpers(), opts.win, err)
         };
@@ -2865,7 +2865,7 @@ unsafe fn eval_statusline(
             } else if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines()) {
                 vim_hf::statusline_groups()[2]
             } else if read::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0 {
-                if line < read::<crate::value::mbyte::Position>(win, w.win_cursor).line {
+                if line < read::<crate::value::mbyte::Position>(win, w.win_cursor()).line {
                     vim_hf::statusline_groups()[3]
                 } else {
                     vim_hf::statusline_groups()[4]
@@ -2908,7 +2908,7 @@ unsafe fn eval_statusline(
         } else if opts.tabline
             || (!opts.winbar && window::reovim_global_stl_height(vim_hf::windows()) > 0)
         {
-            *w.columns
+            *w.columns()
         } else {
             read(win, crate::value::window::WIN_WIDTH)
         };

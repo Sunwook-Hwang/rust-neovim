@@ -57,10 +57,10 @@ pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
         };
         adjust_list(h.global, adjust);
         let w = &*h.windows;
-        let mut tab = *w.first_tab;
+        let mut tab = *w.first_tab();
         while !tab.is_null() {
-            let mut win: *mut c_void = if tab == *w.current_tab {
-                *w.first_win
+            let mut win: *mut c_void = if tab == *w.current_tab() {
+                *w.first_win()
             } else {
                 load(tab, crate::value::window::TAB_FIRST)
             };

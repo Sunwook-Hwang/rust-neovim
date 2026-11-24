@@ -50,7 +50,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
         let select = h.visual_select().replace(false);
         let active = h.visual_active().replace(false);
 
-        let mut win = *windows.first_win;
+        let mut win = *windows.first_win();
         while !win.is_null() {
             *h.current_win() = win;
             *h.current_buf() = load(win, crate::value::window::WIN_BUFFER);

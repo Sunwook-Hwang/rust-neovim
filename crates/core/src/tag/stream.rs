@@ -125,7 +125,7 @@ pub(crate) unsafe fn reovim_tag_state_init(
         (*s).stop = false;
         for i in 0..16 {
             crate::garray::reovim_ga_init(
-                (*r.values()).array,
+                (*r.values()).array(),
                 ptr::addr_of_mut!((*s).arrays[i]),
                 mem::size_of::<*mut u8>() as i32,
                 100,

@@ -13,7 +13,7 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *mut u8 {
     unsafe {
         let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
         if p.is_null() {
-            values().empty.cast_mut()
+            values().empty().cast_mut()
         } else {
             p.cast_mut()
         }

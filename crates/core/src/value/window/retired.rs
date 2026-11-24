@@ -106,12 +106,8 @@ pub(super) unsafe extern "C" fn reovim_window_frame_trace(
     }
 }
 
-unsafe impl Sync for ControlHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_window_control_host: ControlHost = ControlHost {
-    windows: &raw const REOVIM_WINDOW_HOST.0,
-};
+pub static reovim_window_control_host: ControlHost = ControlHost(0);
 
 // 20 `reovim_window_*` helpers exported by `window.c` for `reovim_window_host` (in `eval/window.c`).
 pub unsafe extern "C" fn reovim_window_frame_lock() -> *mut i32 {

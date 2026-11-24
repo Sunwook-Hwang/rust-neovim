@@ -43,7 +43,7 @@ pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     unsafe {
         let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<window::WindowHost>();
-        let buf = *win.current_buf;
+        let buf = *win.current_buf();
         window::reovim_read_buffer_into(
             buf,
             buf.byte_add(crate::storage::undo::retired::B_OP_START)
@@ -61,7 +61,7 @@ unsafe fn cursor() -> *mut i32 {
     unsafe {
         let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<window::WindowHost>();
-        (*win.current_win).byte_add(win.win_cursor).cast()
+        (*win.current_win()).byte_add(win.win_cursor()).cast()
     }
 }
 unsafe fn append(data: *mut u8, len: i32) {
@@ -89,7 +89,7 @@ pub(super) unsafe extern "C" fn reovim_write_output(
         }
         let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<window::WindowHost>();
-        let current = win.current_buf;
+        let current = win.current_buf();
         let mut start = 0;
         let mut at = 0;
         while at < size {

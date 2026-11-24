@@ -233,7 +233,7 @@ unsafe fn diff_anchors() -> &'static Anchors {
     ANCHORS.get_or_init(|| unsafe {
         let curbuf = *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<WindowHost>())
-        .current_buf as usize;
+        .current_buf() as usize;
         let dia_ptr =
             option_variable(&*crate::host_tables::option(), K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
         let global = option_variable(

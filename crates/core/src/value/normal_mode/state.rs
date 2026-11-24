@@ -491,15 +491,15 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             update_normal_cursor(h);
             crate::value::normal_events::reovim_normal_check_change_events(h.change_events());
             normal_check_safe_state(h, s);
-            if load::<i32>(*w.current_tab, 164_usize) != 0
-                || load::<i32>(*w.current_tab, crate::value::window::TAB_DIFF_INVALID) != 0
+            if load::<i32>(*w.current_tab(), 164_usize) != 0
+                || load::<i32>(*w.current_tab(), crate::value::window::TAB_DIFF_INVALID) != 0
             {
                 crate::value::normal_mode::retired::callbacks::update_diffs();
-                *field::<i32>(*w.current_tab, 164_usize) = 0;
+                *field::<i32>(*w.current_tab(), 164_usize) = 0;
             }
-            if *w.diff_scrollbind {
+            if *w.diff_scrollbind() {
                 scrollbind::check_scrollbind(h, 0, 0);
-                *w.diff_scrollbind = false;
+                *w.diff_scrollbind() = false;
             }
             normal_check_folds(h, s);
             normal_redraw(h, s);

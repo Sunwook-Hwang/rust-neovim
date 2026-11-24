@@ -182,7 +182,7 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
                 block = (*block).next;
             }
         }
-        if tab == *h.windows().current_tab {
+        if tab == *h.windows().current_tab() {
             *(&raw mut crate::startup::globals_retired::need_diff_redraw).cast::<bool>() = true;
             *(&raw mut crate::startup::globals_retired::diff_need_scrollbind).cast::<bool>() = true;
         }
@@ -199,7 +199,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_mark_adjust(
     unsafe {
         let tabs = diff_tabs();
         let windows = tabs.windows();
-        let mut tab = *windows.first_tab;
+        let mut tab = *windows.first_tab();
         while !tab.is_null() {
             if let Some(slot) = tabs.slot(tab, buf) {
                 diff_mark_adjust_tp(tab, slot, Edit::new(first, last, amount, after), tabs);

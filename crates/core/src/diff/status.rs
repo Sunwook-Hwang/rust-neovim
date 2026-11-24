@@ -47,7 +47,7 @@ pub(super) unsafe fn reovim_diff_update_line(line: i32) {
             return;
         }
         let w = tabs.windows();
-        if let Some(slot) = tabs.slot(*w.current_tab, *w.current_buf) {
+        if let Some(slot) = tabs.slot(*w.current_tab(), *w.current_buf()) {
             let block = find_block(tabs.current_head().cast_mut(), slot, line);
             if !block.is_null() {
                 (*block).has_changes = false;
@@ -125,7 +125,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
         if !result.is_null() {
             *result = 0;
         }
-        if load::<i32>(*w.current_tab, tabs.invalid) != 0 {
+        if load::<i32>(*w.current_tab(), tabs.invalid) != 0 {
             reovim_ex_diffupdate(false);
         }
         if tabs.current_head().is_null()
@@ -135,7 +135,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
         {
             return 0;
         }
-        let Some(slot) = tabs.slot(*w.current_tab, buf) else {
+        let Some(slot) = tabs.slot(*w.current_tab(), buf) else {
             return 0;
         };
         if fold::reovim_fold_has(
@@ -152,7 +152,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
         ) {
             return 0;
         }
-        let tab = *w.current_tab;
+        let tab = *w.current_tab();
         let first = field::<*mut Block>(tab, tabs.first);
         let mut block = find_block(*first, slot, line);
         if block.is_null() || line < (*block).line[slot] {
@@ -206,11 +206,11 @@ pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32
     unsafe {
         let tabs = diff_tabs();
         let windows = tabs.windows();
-        let mut win = *windows.first_win;
+        let mut win = *windows.first_win();
         while !win.is_null() {
             for i in 0..SLOTS {
                 if i as i32 != skip
-                    && (*field::<Buffers>(*windows.current_tab, tabs.buffers))[i]
+                    && (*field::<Buffers>(*windows.current_tab(), tabs.buffers))[i]
                         == load::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
                 {
                     fold::reovim_fold_update(
@@ -233,13 +233,13 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
         let mut other = ptr::null_mut();
         let (mut max_current, mut max_other) = (false, false);
         *(&raw mut crate::startup::globals_retired::need_diff_redraw).cast::<bool>() = false;
-        let mut win = *windows.first_win;
+        let mut win = *windows.first_win();
         while !win.is_null() {
             if load::<i32>(win, crate::value::window::WIN_DIFF) != 0
                 && reovim_buf_valid(load(win, crate::value::window::WIN_BUFFER), windows)
             {
                 reovim_redraw_later(win, 35, crate::host_tables::screen());
-                if win != *windows.current_win {
+                if win != *windows.current_win() {
                     other = win;
                 }
                 if folds && fold::reovim_fold_method_diff(win, &raw const reovim_fold_host) {
@@ -248,12 +248,12 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
                 let fill =
                     reovim_diff_check_fill(win, load(win, crate::value::window::WIN_TOPLINE));
                 let top = field::<i32>(win, crate::value::window::WIN_TOPFILL);
-                if (win != *windows.current_win && *top > 0) || fill > 0 {
+                if (win != *windows.current_win() && *top > 0) || fill > 0 {
                     if *top > fill {
                         *top = fill.max(0);
                     } else if fill > 0 && fill > *top {
                         *top = fill;
-                        if win == *windows.current_win {
+                        if win == *windows.current_win() {
                             max_current = true;
                         } else if !other.is_null() {
                             max_other = true;
@@ -264,7 +264,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
             }
             win = load(win, crate::value::window::WIN_NEXT);
         }
-        let current = *windows.current_win;
+        let current = *windows.current_win();
         if !other.is_null() && load::<i32>(current, crate::value::window::WIN_SCROLLBIND) != 0 {
             if max_current {
                 reovim_diff_set_topline(other, current, tabs);

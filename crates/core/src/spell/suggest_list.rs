@@ -337,7 +337,7 @@ pub(super) unsafe fn add(
 
         if !found {
             // Add a suggestion.
-            garray::reovim_ga_grow(reovim_value_host.array, gap, 1);
+            garray::reovim_ga_grow(reovim_value_host.array(), gap, 1);
             let stp = (*gap).data.cast::<Suggest>().add((*gap).len as usize);
             (*gap).len += 1;
             (*stp).word = allocation::xmemdupz(goodword.cast(), goodlen as usize);
@@ -446,7 +446,7 @@ pub(super) unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
 /// Free the info put in `su` by the search.
 pub(super) unsafe fn find_cleanup(su: *mut SugInfo) {
     unsafe {
-        let array = reovim_value_host.array;
+        let array = reovim_value_host.array();
         for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
             if !(*gap).data.is_null() {
                 for item in items(gap) {
@@ -465,7 +465,7 @@ pub(super) unsafe fn score_comp_sal(su: *mut SugInfo) {
     unsafe {
         let mut badsound = [0u8; MAXWLEN];
         let sga = ptr::addr_of_mut!((*su).sga);
-        garray::reovim_ga_grow(reovim_value_host.array, sga, (*su).ga.len);
+        garray::reovim_ga_grow(reovim_value_host.array(), sga, (*su).ga.len);
         // Use the sound-folding of the first language that supports it.
         let slang = first_sal_lang();
         if slang.is_null() {
@@ -499,7 +499,7 @@ pub(super) unsafe fn score_comp_sal(su: *mut SugInfo) {
 /// list, alternating between them.
 pub(super) unsafe fn score_combine(su: *mut SugInfo) {
     unsafe {
-        let array = reovim_value_host.array;
+        let array = reovim_value_host.array();
         let mut badsound = [0u8; MAXWLEN];
         let ga_p = ptr::addr_of_mut!((*su).ga);
         let sga_p = ptr::addr_of_mut!((*su).sga);

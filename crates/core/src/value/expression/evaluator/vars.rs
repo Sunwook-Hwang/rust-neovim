@@ -1042,7 +1042,7 @@ variable!(reovim_vars_list_table,(h,table:*mut HashTable,prefix:*const u8,empty:
     let v = &crate::value::typval_retired::reovim_value_host;
     let mut remaining = (*table).used as i32;
     let mut slot = (*table).array;
-    while remaining > 0 && !*v.got_int {
+    while remaining > 0 && !*v.got_int() {
         let key = (*slot).key;
         slot = slot.add(1);
         if key.is_null() || key == (*h.hash()).removed {
@@ -1282,7 +1282,7 @@ unsafe fn list_arguments(
         let e = &*h.evaluator();
         let v = &crate::value::typval_retired::reovim_value_host;
         let mut error = false;
-        while !e.ends_command(i32::from(*arg)) && !*v.got_int {
+        while !e.ends_command(i32::from(*arg)) && !*v.got_int() {
             if error || (*command).skip != 0 {
                 arg = reovim_find_name_end(h.evaluator(), arg, ptr::null_mut(), ptr::null_mut(), 3);
                 if !matches!(*arg, b' ' | b'\t') && !e.ends_command(i32::from(*arg)) {
@@ -1876,7 +1876,7 @@ impl VarRuntimeHost {
     #[inline]
     pub(crate) unsafe fn completion_table(&self, a0: i32) -> *mut HashTable {
         unsafe {
-            let w = &*(*self.window_control()).windows;
+            let w = &*(*self.window_control()).windows();
             let dict = if a0 == 1 || a0 == 2 {
                 let window =
                     crate::value::window::control::reovim_prevwin_curwin(self.window_control());
@@ -1895,7 +1895,7 @@ impl VarRuntimeHost {
                         .cast::<*mut Dict>()
                 }
             } else {
-                *(*w.current_tab)
+                *(*w.current_tab())
                     .cast::<u8>()
                     .add(crate::value::window::TAB_VARS)
                     .cast::<*mut Dict>()

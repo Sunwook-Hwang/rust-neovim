@@ -228,25 +228,56 @@ pub(crate) unsafe extern "C" fn reovim_value_hash_add(
     unsafe { hash_add(table, key.cast_mut()) }
 }
 
-unsafe impl Sync for ValueHost {}
 unsafe impl Sync for ControlHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_value_host: ValueHost = ValueHost {
-    array: &raw const reovim_array_host,
-    num_errors: (&raw const NUM_ERRORS).cast(),
-    str_errors: (&raw const STR_ERRORS).cast(),
-    intern_error: c"E685: Internal error: %s".as_ptr().cast(),
-    list_index_error: c"E684: List index out of range: %lld".as_ptr().cast(),
-    empty: c"".as_ptr().cast(),
-    gc_list: &raw mut GC_FIRST_LIST,
-    gc_dict: &raw mut GC_FIRST_DICT,
-    in_free: &raw const tv_in_free_unref_items,
-    got_int: (&raw const crate::startup::globals_retired::got_int).cast(),
-    removed: &raw const hash_removed,
-};
+pub static reovim_value_host: ValueHost = ValueHost(0);
 
 impl ValueHost {
+    #[inline(always)]
+    pub(crate) fn array(&self) -> *const ArrayHost {
+        &raw const reovim_array_host
+    }
+    #[inline(always)]
+    pub(crate) fn num_errors(&self) -> *const *const u8 {
+        (&raw const NUM_ERRORS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn str_errors(&self) -> *const *const u8 {
+        (&raw const STR_ERRORS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn intern_error(&self) -> *const u8 {
+        c"E685: Internal error: %s".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn list_index_error(&self) -> *const u8 {
+        c"E684: List index out of range: %lld".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty(&self) -> *const u8 {
+        c"".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn gc_list(&self) -> *mut *mut List {
+        &raw mut GC_FIRST_LIST
+    }
+    #[inline(always)]
+    pub(crate) fn gc_dict(&self) -> *mut *mut Dict {
+        &raw mut GC_FIRST_DICT
+    }
+    #[inline(always)]
+    pub(crate) fn in_free(&self) -> *const bool {
+        &raw const tv_in_free_unref_items
+    }
+    #[inline(always)]
+    pub(crate) fn got_int(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn removed(&self) -> *const u8 {
+        &raw const hash_removed
+    }
     #[inline(always)]
     pub(crate) fn blob_index_error(&self) -> *const u8 {
         c"E979: Blob index out of range: %lld".as_ptr().cast()

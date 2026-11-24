@@ -203,7 +203,7 @@ unsafe fn nearby(e: *mut Exarg) {
         }
         let w = retired::window_host();
         let flags = if command_in(&*e, 22..26) { 1 } else { 2 };
-        if *field::<i32>(*w.current_buf, BUFFER_FLAGS) & flags == 0 {
+        if *field::<i32>(*w.current_buf(), BUFFER_FLAGS) & flags == 0 {
             navigation_error(0);
             return;
         }
@@ -221,11 +221,11 @@ unsafe fn nearby(e: *mut Exarg) {
         } else {
             -1
         };
-        let mut p = *field::<Position>(*w.current_win, w.win_cursor);
+        let mut p = *field::<Position>(*w.current_win(), w.win_cursor());
         p.col += 1;
         let index = adjacent::reovim_qf_adjacent(
             l,
-            *field::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER),
+            *field::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER),
             &mut p,
             if (*e).addr_count > 0 { (*e).line2 } else { 0 },
             direction,
@@ -244,8 +244,8 @@ unsafe fn view(split: bool) {
         let owner = &retired::reovim_quickfix_host;
         let mut s = *owner.global();
         assert!(!s.is_null());
-        if properties::ll_window(*w.current_win) {
-            s = *field(*w.current_win, crate::quickfix::OFF_WIN_LL_REF);
+        if properties::ll_window(*w.current_win()) {
+            s = *field(*w.current_win(), crate::quickfix::OFF_WIN_LL_REF);
         }
         if (*current(s)).count <= 0 {
             navigation_error(0);
@@ -256,7 +256,7 @@ unsafe fn view(split: bool) {
             jump::reovim_qf_jump_new(
                 s,
                 0,
-                (*field::<Position>(*w.current_win, w.win_cursor)).line,
+                (*field::<Position>(*w.current_win(), w.win_cursor())).line,
                 0,
                 true,
             );
@@ -267,7 +267,7 @@ unsafe fn view(split: bool) {
             return;
         }
         crate::command::services::reovim_do_cmdline_cmd(
-            if properties::ll_window(*w.current_win) {
+            if properties::ll_window(*w.current_win()) {
                 c".ll".as_ptr().cast()
             } else {
                 c".cc".as_ptr().cast()

@@ -58,7 +58,7 @@ unsafe fn alloc(lang: *mut u8) -> *mut Slang {
         if !lang.is_null() {
             (*p).sl_name = allocation::reovim_xstrdup(lang, &raw const reovim_allocation_host);
         }
-        let array = reovim_value_host.array;
+        let array = reovim_value_host.array();
         garray::reovim_ga_init(array, &mut (*p).sl_rep, mem::size_of::<FromTo>() as i32, 10);
         garray::reovim_ga_init(
             array,
@@ -97,7 +97,7 @@ unsafe fn clear_deep<T, F: FnMut(*mut T)>(g: *mut GArray, mut free: F) {
                 i += 1;
             }
         }
-        garray::reovim_ga_clear(reovim_value_host.array, g);
+        garray::reovim_ga_clear(reovim_value_host.array(), g);
     }
 }
 unsafe fn close_buffer(b: *mut c_void) {
@@ -155,8 +155,8 @@ unsafe fn clear(p: *mut Slang) {
         free_slot(&mut (*p).sl_compstartflags);
         free_slot(&mut (*p).sl_compallflags);
         free_slot(&mut (*p).sl_syllable);
-        garray::reovim_ga_clear(reovim_value_host.array, &mut (*p).sl_syl_items);
-        garray::reovim_ga_clear_strings(reovim_value_host.array, &mut (*p).sl_comppat);
+        garray::reovim_ga_clear(reovim_value_host.array(), &mut (*p).sl_syl_items);
+        garray::reovim_ga_clear_strings(reovim_value_host.array(), &mut (*p).sl_comppat);
         hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, hash_host() as *const _);
         hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
         hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, hash_host() as *const _);
@@ -223,7 +223,7 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
 unsafe fn init_syllables(p: *mut Slang) -> i32 {
     unsafe {
         garray::reovim_ga_init(
-            reovim_value_host.array,
+            reovim_value_host.array(),
             &mut (*p).sl_syl_items,
             mem::size_of::<Syllable>() as i32,
             4,
@@ -245,7 +245,7 @@ unsafe fn init_syllables(p: *mut Slang) -> i32 {
                 return -2;
             }
             let a = &mut (*p).sl_syl_items;
-            garray::reovim_ga_grow(reovim_value_host.array, a, 1);
+            garray::reovim_ga_grow(reovim_value_host.array(), a, 1);
             let syl = a.data.cast::<Syllable>().add(a.len as usize);
             a.len += 1;
             ptr::copy_nonoverlapping(start, (*syl).sy_chars.as_mut_ptr(), len);
@@ -539,7 +539,7 @@ unsafe fn free_all() {
     unsafe {
         let mut b = *firstbuf_ptr();
         while !b.is_null() {
-            garray::reovim_ga_clear(reovim_value_host.array, field(b, OFF_BUF_LANGP));
+            garray::reovim_ga_clear(reovim_value_host.array(), field(b, OFF_BUF_LANGP));
             b = *field(b, OFF_B_NEXT);
         }
         while !first_lang.is_null() {

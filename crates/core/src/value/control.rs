@@ -58,7 +58,7 @@ unsafe fn item_lock(h: &ControlHost, value: *mut Value, deep: i32, lock: bool, c
                         let mut item = (*table).array;
                         while remaining != 0 {
                             let key = (*item).key;
-                            if !key.is_null() && key != v.removed {
+                            if !key.is_null() && key != v.removed() {
                                 remaining -= 1;
                                 let entry = key
                                     .byte_sub(core::mem::offset_of!(DictItem, key))
@@ -747,7 +747,7 @@ unsafe fn get_string(h: &ControlHost, value: *const Value, checked: bool) -> *co
             },
         );
         if !checked && text.is_null() {
-            (&*h.values()).empty
+            (&*h.values()).empty()
         } else {
             text
         }
@@ -856,7 +856,7 @@ support!(reovim_value_string_checked,(h,value:*const Value)->*const u8,{
 support!(reovim_value_string_buffer,(h,value:*const Value,buffer:*mut u8)->*const u8,{
     let result = reovim_tv_get_string_buf_chk(h.values(), value, buffer);
     if result.is_null() {
-        (&*h.values()).empty
+        (&*h.values()).empty()
     } else {
         result
     }

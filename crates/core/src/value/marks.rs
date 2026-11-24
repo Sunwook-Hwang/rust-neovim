@@ -1379,7 +1379,7 @@ unsafe fn show_one_mark(
             }
             return;
         }
-        if *(*h.values()).got_int || (!arg.is_null() && !contains(arg, c)) || (*p).line == 0 {
+        if *(*h.values()).got_int() || (!arg.is_null() && !contains(arg, c)) || (*p).line == 0 {
             return;
         }
         let mustfree = name_arg.is_null() && current != 0;
@@ -1399,7 +1399,7 @@ unsafe fn show_one_mark(
                 *h.did_title() = true;
             }
             crate::message::reovim_msg_putchar(10, &raw const reovim_message_core_host);
-            if !*(*h.values()).got_int {
+            if !*(*h.values()).got_int() {
                 crate::value::marks::retired::reovim_mark_row(0, c, 0, p);
                 if !name.is_null() {
                     crate::message::reovim_msg_outtrans(
@@ -1661,7 +1661,7 @@ unsafe fn ex_jumps(h: &MarkHost, _eap: *mut c_void) {
             &raw const reovim_message_core_host,
         );
         let mut i = 0;
-        while i < load::<i32>(*h.current_win(), WIN_JUMP_LEN) && !*(*h.values()).got_int {
+        while i < load::<i32>(*h.current_win(), WIN_JUMP_LEN) && !*(*h.values()).got_int() {
             let m = field::<ExtendedMark>(*h.current_win(), WIN_JUMP).add(i as usize);
             if (*m).mark.position.line != 0 {
                 let mut name = fm_getname(h, &raw mut (*m).mark, 16);
@@ -1679,7 +1679,7 @@ unsafe fn ex_jumps(h: &MarkHost, _eap: *mut c_void) {
                     continue;
                 }
                 crate::message::reovim_msg_putchar(10, &raw const reovim_message_core_host);
-                if *(*h.values()).got_int {
+                if *(*h.values()).got_int() {
                     crate::allocation::xfree(name.cast());
                     break;
                 }
@@ -1729,12 +1729,12 @@ unsafe fn ex_changes(h: &MarkHost, _eap: *mut c_void) {
             &raw const reovim_message_core_host,
         );
         let mut i = 0;
-        while i < load::<i32>(*h.current_buf(), 5584_usize) && !*(*h.values()).got_int {
+        while i < load::<i32>(*h.current_buf(), 5584_usize) && !*(*h.values()).got_int() {
             let p =
                 &raw mut (*field::<Mark>(*h.current_buf(), 1584_usize).add(i as usize)).position;
             if (*p).line != 0 {
                 crate::message::reovim_msg_putchar(10, &raw const reovim_message_core_host);
-                if *(*h.values()).got_int {
+                if *(*h.values()).got_int() {
                     break;
                 }
                 let idx = load::<i32>(*h.current_win(), 8992_usize);

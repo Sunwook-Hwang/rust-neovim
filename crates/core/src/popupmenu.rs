@@ -376,7 +376,7 @@ unsafe fn border_width() -> i32 {
 unsafe fn window_attribute(kind: i32) -> i32 {
     unsafe {
         let core = &*(*grid_host()).highlight();
-        let window = *(*(*grid_host()).windows()).current_win;
+        let window = *(*(*grid_host()).windows()).current_win();
         let local = load::<*mut i32>(window, core.window_offsets()[2]);
         let attrs = if !local.is_null() && *core.ns_fast() < 0 {
             local
@@ -811,7 +811,7 @@ unsafe fn event_info(dictionary: *mut crate::value::Dict) {
             row = (*s).row as f64;
             col = (*s).col as f64;
         }
-        let values = (*(*grid_host()).windows()).values;
+        let values = (*(*grid_host()).windows()).values();
         crate::value::reovim_tv_dict_add_float(
             values,
             dictionary,
@@ -935,14 +935,14 @@ unsafe fn display(
                     && *(*ui_host()).extensions().add(3));
         }
         (*state).rightleft = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE == 0
-            && load::<i32>(*w.current_win, crate::screen::WIN_RIGHTLEFT) != 0;
+            && load::<i32>(*w.current_win(), crate::screen::WIN_RIGHTLEFT) != 0;
         let border = border_width();
         let mut repeat = 0;
         loop {
             (*state).visible = true;
             (*state).drawn = true;
-            validate_column(*w.current_win);
-            let current = *w.current_win;
+            validate_column(*w.current_win());
+            let current = *w.current_win();
             let command = *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0;
             let mut above = 0;
             let mut below = (*(&raw const globals_retired::cmdline_row).cast::<i32>()).max(
@@ -1031,13 +1031,13 @@ unsafe fn display(
                 }
             }
             // Read tab/window links after UI callbacks, which may reenter the editor.
-            let mut preview = *w.first_win;
+            let mut preview = *w.first_win();
             while !preview.is_null() && load::<i32>(preview, crate::value::window::WIN_PREVIEW) == 0
             {
                 preview = load(preview, crate::value::window::WIN_NEXT);
             }
             if !preview.is_null() {
-                let current = *w.current_win;
+                let current = *w.current_win();
                 let preview_row = load::<i32>(preview, crate::value::window::WIN_ROW);
                 let current_row = load::<i32>(current, crate::value::window::WIN_ROW);
                 if preview_row < current_row {
@@ -1091,7 +1091,7 @@ unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
             width2: 0,
             tabstop: load(buffer, PREVIEW_WIDTH_OFFSETS[0]),
             vartabs: load(buffer, PREVIEW_WIDTH_OFFSETS[1]),
-            chartab: (*w.text_host).chartab(),
+            chartab: (*w.text_host()).chartab(),
         };
         crate::render::reovim_linesize_unicode(
             text,
@@ -1215,7 +1215,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         }
         let w = &*(*grid_host()).windows();
         crate::autocmd::retired::block_autocmds();
-        *w.redrawing_disabled += 1;
+        *w.redrawing_disabled() += 1;
         *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
         let mut window = crate::value::window::reovim_win_float_find_preview(w);
         if window.is_null() {
@@ -1239,7 +1239,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         let mut width = 0;
         preview_text(window, info, &mut line, &mut width);
         *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
-        *w.redrawing_disabled -= 1;
+        *w.redrawing_disabled() -= 1;
         crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID, screen_host());
         if !adjust_info(window, width, scratch) {
             window = ptr::null_mut();
@@ -1318,7 +1318,7 @@ unsafe fn show_menu(
         (*state).scrollbar = 0;
         (*state).height = (*state).size;
         let w = &*(*grid_host()).windows();
-        (*state).rightleft = load::<i32>(*w.current_win, crate::screen::WIN_RIGHTLEFT) != 0;
+        (*state).rightleft = load::<i32>(*w.current_win(), crate::screen::WIN_RIGHTLEFT) != 0;
         position_at_mouse(20);
         (*state).selected = -1;
         (*state).first = 0;
@@ -1330,7 +1330,7 @@ unsafe fn show_menu(
             (*state).drawn = true;
             (*pum_grid()).zindex = POPUP_ZINDEX[1];
             redraw(config);
-            crate::screen::reovim_setcursor_mayforce(*w.current_win, true, screen_host());
+            crate::screen::reovim_setcursor_mayforce(*w.current_win(), true, screen_host());
             let key = crate::input::buffer::reovim_vgetc((*complete_host()).buffers());
             if key == 27 || key == 3 || (*state).array.is_null() {
                 break;
@@ -1389,7 +1389,7 @@ unsafe fn make_popup(
     unsafe {
         let w = &*(*grid_host()).windows();
         if mouse == 0 {
-            let window = *w.current_win;
+            let window = *w.current_win();
             let view = window
                 .cast::<u8>()
                 .add(crate::value::window::WIN_GRIDVIEW)
@@ -1448,7 +1448,7 @@ unsafe fn enter_window(window: *mut c_void, undo: bool) {
 unsafe fn valid_window(window: *mut c_void) -> bool {
     unsafe {
         let w = &*(*grid_host()).windows();
-        crate::value::window::reovim_tabpage_win_valid(*w.current_tab, window, w)
+        crate::value::window::reovim_tabpage_win_valid(*w.current_tab(), window, w)
     }
 }
 unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool {
@@ -1511,10 +1511,10 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                 && *(&raw const globals_retired::Rows).cast::<i32>() > 10
                 && repeat <= 1
                 && flags & (PREVIEW_FLAGS[0] | PREVIEW_FLAGS[1]) != 0
-                && !(flags & PREVIEW_FLAGS[0] != 0 && *w.cmdwin_type != 0)
+                && !(flags & PREVIEW_FLAGS[0] != 0 && *w.cmdwin_type() != 0)
             {
-                let saved_window = *w.current_win;
-                let saved_tab = *w.current_tab;
+                let saved_window = *w.current_win();
+                let saved_tab = *w.current_tab();
                 if floating {
                     crate::autocmd::retired::block_autocmds();
                 }
@@ -1526,7 +1526,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                     *(&raw mut globals_retired::g_do_tagpreview).cast::<i32>() =
                         *(&raw const globals_retired::p_pvh).cast::<i64>() as i32;
                 }
-                *w.redrawing_disabled += 1;
+                *w.redrawing_disabled() += 1;
                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
                 if !floating {
                     resized = crate::command::printing::reovim_tag_prepare_preview(
@@ -1544,13 +1544,13 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                     }
                 }
                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
-                *w.redrawing_disabled -= 1;
+                *w.redrawing_disabled() -= 1;
                 *(&raw mut globals_retired::g_do_tagpreview).cast::<i32>() = 0;
-                if load::<i32>(*w.current_win, crate::value::window::WIN_PREVIEW) != 0
-                    || load::<bool>(*w.current_win, crate::value::window::WIN_FLOAT_INFO)
+                if load::<i32>(*w.current_win(), crate::value::window::WIN_PREVIEW) != 0
+                    || load::<bool>(*w.current_win(), crate::value::window::WIN_FLOAT_INFO)
                 {
                     let mut result = 1;
-                    let buffer = *w.current_buf;
+                    let buffer = *w.current_buf();
                     if !resized
                         && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 1
                         && load::<*mut u8>(buffer, crate::value::window::BUF_FNAME).is_null()
@@ -1612,7 +1612,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                         let mut line = 0;
                         let mut width = 0;
                         preview_text(
-                            *w.current_win,
+                            *w.current_win(),
                             (*(*s).array.add((*s).selected as usize)).info,
                             &mut line,
                             &mut width,
@@ -1620,17 +1620,18 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                         if repeat == 0 && !floating {
                             line =
                                 line.min(*(&raw const globals_retired::p_pvh).cast::<i64>() as i32);
-                            if load::<i32>(*w.current_win, crate::value::window::WIN_HEIGHT) < line
+                            if load::<i32>(*w.current_win(), crate::value::window::WIN_HEIGHT)
+                                < line
                             {
                                 crate::value::window::reovim_win_setheight_win(
                                     line,
-                                    *w.current_win,
+                                    *w.current_win(),
                                     w,
                                 );
                                 resized = true;
                             }
                         }
-                        let buffer = *w.current_buf;
+                        let buffer = *w.current_buf();
                         buffer
                             .cast::<u8>()
                             .add(crate::value::window::BUFFER_CHANGED_FLAG)
@@ -1641,7 +1642,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             .add(PREVIEW_BUFFER[0])
                             .cast::<i32>()
                             .write(0);
-                        let window = *w.current_win;
+                        let window = *w.current_win();
                         let top = window
                             .cast::<u8>()
                             .add(crate::value::window::WIN_TOPLINE)
@@ -1654,21 +1655,21 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                         }
                         let cursor = window
                             .cast::<u8>()
-                            .add(w.win_cursor)
+                            .add(w.win_cursor())
                             .cast::<crate::value::mbyte::Position>();
                         (*cursor).line = 1;
                         (*cursor).col = 0;
                         if floating
-                            && !adjust_info(*w.current_win, width, scratch)
+                            && !adjust_info(*w.current_win(), width, scratch)
                             && valid_window(saved_window)
                         {
                             enter_window(saved_window, false);
                         }
-                        if (*w.current_win != saved_window && valid_window(saved_window))
-                            || (*w.current_tab != saved_tab
+                        if (*w.current_win() != saved_window && valid_window(saved_window))
+                            || (*w.current_tab() != saved_tab
                                 && crate::value::window::reovim_valid_tabpage(saved_tab, w))
                         {
-                            if *w.current_tab != saved_tab
+                            if *w.current_tab() != saved_tab
                                 && crate::value::window::reovim_valid_tabpage(saved_tab, w)
                             {
                                 crate::value::window::reovim_goto_tabpage_tp(
@@ -1678,18 +1679,18 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             if crate::input::complete::tail::reovim_ins_compl_active(complete_host())
                                 && !resized
                             {
-                                (*w.current_win)
+                                (*w.current_win())
                                     .cast::<u8>()
                                     .add(crate::value::window::WIN_REDR_STATUS)
                                     .cast::<bool>()
                                     .write(false);
                             }
                             crate::cursor::viewport::reovim_validate_cursor(
-                                *w.current_win,
+                                *w.current_win(),
                                 (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                             );
                             crate::screen::reovim_redraw_later(
-                                *w.current_win,
+                                *w.current_win(),
                                 REDRAW_SOME_VALID,
                                 screen_host(),
                             );
@@ -1697,7 +1698,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
                                 enter_window(saved_window, true);
                                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
-                                (*screen_host()).update_topline(*w.current_win);
+                                (*screen_host()).update_topline(*w.current_win());
                             }
                             (*s).visible = false;
                             crate::screen::reovim_update_screen(screen_host());
@@ -1742,7 +1743,7 @@ unsafe fn pointer_cells(text: *const u8, utf_only: bool) -> i32 {
             return if utf_only {
                 1
             } else {
-                (*(*(*grid_host()).windows()).text_host)
+                (*(*(*grid_host()).windows()).text_host())
                     .chartab()
                     .add(*text as usize)
                     .read() as i32
@@ -1781,7 +1782,7 @@ unsafe fn redraw(config: *mut c_void) {
         let highlights = RENDER_HIGHLIGHTS;
         let attr_scroll = window_attribute(highlights[0]);
         let attr_thumb = window_attribute(highlights[1]);
-        let trunc = load::<u32>(*w.current_win, TRUNCATION[usize::from((*s).rightleft)]);
+        let trunc = load::<u32>(*w.current_win(), TRUNCATION[usize::from((*s).rightleft)]);
         let mut row = 0;
         let mut thumb_pos = 0;
         let mut thumb_height = 1;
@@ -1790,8 +1791,8 @@ unsafe fn redraw(config: *mut c_void) {
         let mut extra_space = false;
         if (*s).rightleft {
             col_off = (*s).width - 1;
-            let end = load::<i32>(*w.current_win, crate::value::window::WIN_COL)
-                + load::<i32>(*w.current_win, crate::value::window::WIN_WIDTH);
+            let end = load::<i32>(*w.current_win(), crate::value::window::WIN_COL)
+                + load::<i32>(*w.current_win(), crate::value::window::WIN_WIDTH);
             if (*s).col < end - 1 {
                 grid_width += 1;
                 extra_space = true;
@@ -2046,7 +2047,7 @@ unsafe fn redraw(config: *mut c_void) {
                             *text = 0;
                         }
                         let translated = crate::value::expression::text::reovim_transstr(
-                            w.text_host,
+                            w.text_host(),
                             segment,
                             true,
                         );

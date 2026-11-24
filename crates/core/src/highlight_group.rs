@@ -932,7 +932,7 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
         let pattern = crate::allocation::reovim_xmalloc(length + 12, (*h.messages()).allocation())
             .cast::<u8>();
         let w = &*h.windows();
-        let buffer = *w.current_buf;
+        let buffer = *w.current_buf();
         let file = *buffer.cast::<u8>().add(h.buffer_name()).cast::<*mut u8>();
         h.colors_autocmd(true, name, file, buffer);
         // Preserve snprintf truncation if a callback changes the caller's name bytes.
@@ -949,7 +949,7 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
         let result = h.source_colors(pattern);
         crate::allocation::reovim_xfree(pattern.cast(), (*h.messages()).allocation());
         if result == 1 {
-            let buffer = *w.current_buf;
+            let buffer = *w.current_buf();
             let file = *buffer.cast::<u8>().add(h.buffer_name()).cast::<*mut u8>();
             h.colors_autocmd(false, name, file, buffer);
         }
@@ -1560,7 +1560,7 @@ unsafe fn group_dict(
 unsafe fn current_final_id(h: &GroupHost, mut id: i32) -> i32 {
     unsafe {
         let w = &*h.windows();
-        let mut ns = *(*w.current_win)
+        let mut ns = *(*w.current_win())
             .cast::<u8>()
             .add(h.active_namespace())
             .cast::<i32>();

@@ -104,7 +104,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
             if !literal {
                 if *key == 11 && ((*h.commands().add((*s).idx as usize)).flags & 8 != 0 || g) {
                     let w = &*(*m.screen()).windows();
-                    if !core::ffi::CStr::from_ptr((*w.buffer_cpoptions).cast())
+                    if !core::ffi::CStr::from_ptr((*w.buffer_cpoptions()).cast())
                         .to_bytes()
                         .contains(&b'D')
                     {
@@ -230,7 +230,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         {
             showcmd::clear_showcmd(h);
         }
-        crate::value::marks::reovim_checkpcmark(w.marks_host);
+        crate::value::marks::reovim_checkpcmark(w.marks_host());
         crate::allocation::reovim_xfree((*s).ca.search.cast(), m.allocation());
         crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win(), m.mbyte());
         if (*s).toplevel && load::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) != 0

@@ -465,7 +465,7 @@ pub(super) unsafe fn reovim_testing_fill(
                 let mut item = (*left).table.array;
                 while todo > 0 {
                     let key = (*item).key;
-                    if !key.is_null() && key != retired::reovim_value_host.removed {
+                    if !key.is_null() && key != retired::reovim_value_host.removed() {
                         let other = reovim_tv_dict_find(
                             (&raw const retired::reovim_value_host),
                             right,
@@ -512,7 +512,7 @@ pub(super) unsafe fn reovim_testing_fill(
                 let mut item = (*right).table.array;
                 while todo > 0 {
                     let key = (*item).key;
-                    if !key.is_null() && key != retired::reovim_value_host.removed {
+                    if !key.is_null() && key != retired::reovim_value_host.removed() {
                         if reovim_tv_dict_find(
                             (&raw const retired::reovim_value_host),
                             left,

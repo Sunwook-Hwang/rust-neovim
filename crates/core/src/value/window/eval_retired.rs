@@ -317,7 +317,7 @@ pub(crate) unsafe extern "C" fn reovim_window_clear_command_area() {
             msg_grid_validate();
             grid = (&raw mut msg_grid_adj).cast();
         }
-        grid_clear(grid, *h.cmdline_row, *h.rows, 0, *h.columns, 0);
+        grid_clear(grid, *h.cmdline_row(), *h.rows(), 0, *h.columns(), 0);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -1276,78 +1276,299 @@ pub(crate) unsafe extern "C" fn vim_tempname() -> *mut u8 {
 }
 
 #[unsafe(export_name = "reovim_window_host")]
-pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
-    values: (&raw const reovim_value_host).cast(),
-    mouse: (&raw const reovim_mouse_host).cast(),
-    current_win: (&raw mut curwin).cast(),
-    first_win: (&raw mut firstwin).cast(),
-    last_win: (&raw mut lastwin).cast(),
-    prev_win: (&raw mut prevwin).cast(),
-    current_tab: (&raw mut curtab).cast(),
-    first_tab: (&raw mut first_tabpage).cast(),
-    current_buf: (&raw mut curbuf).cast(),
-    command_win: (&raw mut cmdwin_win).cast(),
-    visual_active: (&raw mut VIsual_active).cast(),
-    win_cursor: 136, // offsetof(win_T, w_cursor)
-    acd: (&raw const p_acd).cast(),
-    visual: (&raw mut VIsual).cast(),
-    cmdwin_type: (&raw const cmdwin_type).cast(),
-    topframe: (&raw mut topframe).cast(),
-    min_height: (&raw const p_wmh).cast(),
-    command_height: (&raw const p_ch).cast(),
-    last_status: (&raw const p_ls).cast(),
-    rows: (&raw const Rows).cast(),
-    winbar: (&raw const p_wbr).cast(),
-    columns: (&raw const Columns).cast(),
-    cmdline_row: (&raw mut cmdline_row).cast(),
-    redraw_cmdline: (&raw mut redraw_cmdline).cast(),
-    split_below: (&raw const p_sb).cast(),
-    split_right: (&raw const p_spr).cast(),
-    lastused_tab: (&raw mut lastused_tabpage).cast(),
-    tab_move_disallowed: (&raw const tabpage_move_disallowed).cast(),
-    redraw_tabline: (&raw mut redraw_tabline).cast(),
-    skip_cursor_fix: (&raw const skip_win_fix_cursor).cast(),
-    skip_update_topline: (&raw mut skip_update_topline).cast(),
-    msg_scrolled: (&raw const msg_scrolled).cast(),
-    tab_max: (&raw const p_tpm).cast(),
-    restart_edit: (&raw mut restart_edit).cast(),
-    mode_displayed: (&raw const mode_displayed).cast(),
-    diff_scrollbind: (&raw mut diff_need_scrollbind).cast(),
-    cmdline_win: (&raw mut cmdline_win).cast(),
-    window_option: (&raw mut p_window).cast(),
-    equal_always: (&raw const p_ea).cast(),
-    split_modifiers: (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast(),
-    first_buffer: (&raw mut firstbuf).cast(),
-    cmdwin_old_win: (&raw mut cmdwin_old_curwin).cast(),
-    cmdwin_result: (&raw mut cmdwin_result).cast(),
-    switchbuf_flags: (&raw const swb_flags).cast(),
-    tab_modifier: (&raw mut cmdmod).wrapping_byte_add(CMOD_TAB).cast(),
-    redrawing_disabled: (&raw mut RedrawingDisabled).cast(),
-    cmdwin_buffer: (&raw mut cmdwin_buf).cast(),
-    autocmd_busy: (&raw const autocmd_busy).cast(),
-    message_row: (&raw mut msg_row).cast(),
-    ruler: (&raw const p_ru).cast(),
-    empty_option: (&raw mut empty_string_option).cast(),
-    tag_preview: (&raw mut g_do_tagpreview).cast(),
-    postponed_split: (&raw mut postponed_split).cast(),
-    mouse_row: (&raw const mouse_row).cast(),
-    mouse_col: (&raw const mouse_col).cast(),
-    start_of_line: (&raw const p_sol).cast(),
-    readonly_mode: (&raw const readonlymode).cast(),
-    text_host: (&raw const reovim_text_host).cast(),
-    message_scroll: (&raw mut msg_scroll).cast(),
-    message_silent: (&raw mut msg_silent).cast(),
-    file_ignore_case: (&raw const p_fic).cast(),
-    need_fileinfo: (&raw mut need_fileinfo).cast(),
-    visual_reselect: (&raw mut VIsual_reselect).cast(),
-    swap_action: (&raw mut swap_exists_action).cast(),
-    buffer_interrupt: (&raw const got_int).cast(),
-    buffer_cpoptions: (&raw mut p_cpo).cast(),
-    no_wait_return: (&raw mut no_wait_return).cast(),
-    marks_host: (&raw const reovim_mark_host).cast(),
-    buffer_no_enter: (&raw mut autocmd_no_enter).cast(),
-    buffer_no_leave: (&raw mut autocmd_no_leave).cast(),
-    message_wait_return: (&raw const need_wait_return).cast(),
-    message_column: (&raw const msg_col).cast(),
-    ex_no_reprint: (&raw mut ex_no_reprint).cast(),
-});
+pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost(0));
+
+impl WindowHost {
+    #[inline(always)]
+    pub(crate) const fn win_cursor(&self) -> usize {
+        crate::value::window::WIN_CURSOR
+    }
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const crate::value::ValueHost {
+        (&raw const reovim_value_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mouse(&self) -> *const crate::cursor::mouse::Host {
+        (&raw const reovim_mouse_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_win(&self) -> *mut *mut c_void {
+        (&raw mut curwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn first_win(&self) -> *mut *mut c_void {
+        (&raw mut firstwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn last_win(&self) -> *mut *mut c_void {
+        (&raw mut lastwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn prev_win(&self) -> *mut *mut c_void {
+        (&raw mut prevwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_tab(&self) -> *mut *mut c_void {
+        (&raw mut curtab).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn first_tab(&self) -> *mut *mut c_void {
+        (&raw mut first_tabpage).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
+        (&raw mut curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_win(&self) -> *mut *mut c_void {
+        (&raw mut cmdwin_win).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_active(&self) -> *mut bool {
+        (&raw mut VIsual_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn acd(&self) -> *const i32 {
+        (&raw const p_acd).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual(&self) -> *mut crate::value::mbyte::Position {
+        (&raw mut VIsual).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_type(&self) -> *const i32 {
+        (&raw const cmdwin_type).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn topframe(&self) -> *mut *mut c_void {
+        (&raw mut topframe).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn min_height(&self) -> *const i64 {
+        (&raw const p_wmh).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_height(&self) -> *const i64 {
+        (&raw const p_ch).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn last_status(&self) -> *const i64 {
+        (&raw const p_ls).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn rows(&self) -> *const i32 {
+        (&raw const Rows).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn winbar(&self) -> *const *mut u8 {
+        (&raw const p_wbr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn columns(&self) -> *const i32 {
+        (&raw const Columns).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_row(&self) -> *mut i32 {
+        (&raw mut cmdline_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_cmdline(&self) -> *mut bool {
+        (&raw mut redraw_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn split_below(&self) -> *const i32 {
+        (&raw const p_sb).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn split_right(&self) -> *const i32 {
+        (&raw const p_spr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn lastused_tab(&self) -> *mut *mut c_void {
+        (&raw mut lastused_tabpage).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tab_move_disallowed(&self) -> *const i32 {
+        (&raw const tabpage_move_disallowed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_tabline(&self) -> *mut bool {
+        (&raw mut redraw_tabline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn skip_cursor_fix(&self) -> *const bool {
+        (&raw const skip_win_fix_cursor).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn skip_update_topline(&self) -> *mut bool {
+        (&raw mut skip_update_topline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn msg_scrolled(&self) -> *const i32 {
+        (&raw const msg_scrolled).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tab_max(&self) -> *const i64 {
+        (&raw const p_tpm).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_edit(&self) -> *mut i32 {
+        (&raw mut restart_edit).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mode_displayed(&self) -> *const bool {
+        (&raw const mode_displayed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn diff_scrollbind(&self) -> *mut bool {
+        (&raw mut diff_need_scrollbind).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdline_win(&self) -> *mut *mut c_void {
+        (&raw mut cmdline_win).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn window_option(&self) -> *mut i64 {
+        (&raw mut p_window).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn equal_always(&self) -> *const i32 {
+        (&raw const p_ea).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn split_modifiers(&self) -> *const i32 {
+        (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn first_buffer(&self) -> *mut *mut c_void {
+        (&raw mut firstbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_old_win(&self) -> *mut *mut c_void {
+        (&raw mut cmdwin_old_curwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_result(&self) -> *mut i32 {
+        (&raw mut cmdwin_result).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn switchbuf_flags(&self) -> *const u32 {
+        (&raw const swb_flags).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tab_modifier(&self) -> *mut i32 {
+        (&raw mut cmdmod).wrapping_byte_add(CMOD_TAB).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redrawing_disabled(&self) -> *mut i32 {
+        (&raw mut RedrawingDisabled).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_buffer(&self) -> *mut *mut c_void {
+        (&raw mut cmdwin_buf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn autocmd_busy(&self) -> *const bool {
+        (&raw const autocmd_busy).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_row(&self) -> *mut i32 {
+        (&raw mut msg_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ruler(&self) -> *const i32 {
+        (&raw const p_ru).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty_option(&self) -> *mut u8 {
+        (&raw mut empty_string_option).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tag_preview(&self) -> *mut i32 {
+        (&raw mut g_do_tagpreview).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn postponed_split(&self) -> *mut i32 {
+        (&raw mut postponed_split).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_row(&self) -> *const i32 {
+        (&raw const mouse_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_col(&self) -> *const i32 {
+        (&raw const mouse_col).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn start_of_line(&self) -> *const i32 {
+        (&raw const p_sol).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn readonly_mode(&self) -> *const bool {
+        (&raw const readonlymode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn text_host(&self) -> *const crate::value::expression::text::TextHost {
+        (&raw const reovim_text_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_scroll(&self) -> *mut i32 {
+        (&raw mut msg_scroll).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_silent(&self) -> *mut i32 {
+        (&raw mut msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn file_ignore_case(&self) -> *const i32 {
+        (&raw const p_fic).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn need_fileinfo(&self) -> *mut bool {
+        (&raw mut need_fileinfo).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_reselect(&self) -> *mut i32 {
+        (&raw mut VIsual_reselect).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn swap_action(&self) -> *mut i32 {
+        (&raw mut swap_exists_action).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_interrupt(&self) -> *const bool {
+        (&raw const got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_cpoptions(&self) -> *mut *mut u8 {
+        (&raw mut p_cpo).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_wait_return(&self) -> *mut i32 {
+        (&raw mut no_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn marks_host(&self) -> *const crate::value::marks::MarkHost {
+        (&raw const reovim_mark_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_no_enter(&self) -> *mut i32 {
+        (&raw mut autocmd_no_enter).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_no_leave(&self) -> *mut i32 {
+        (&raw mut autocmd_no_leave).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_wait_return(&self) -> *const bool {
+        (&raw const need_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_column(&self) -> *const i32 {
+        (&raw const msg_col).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ex_no_reprint(&self) -> *mut bool {
+        (&raw mut ex_no_reprint).cast()
+    }
+}

@@ -42,7 +42,7 @@ prompt!(prompt_get_input,reovim_prompt_input,(b:*mut u8)->*mut u8,{
    // original scan for a negative offset rather than assuming byte ownership.
    used=if column>=0{used-column as usize}else{garray::string_len(text)};
   }
-  let allocator=&*values().array;
+  let allocator=&*values().array();
   let mut capacity=used+1;
   let mut full=crate::allocation::xmalloc(capacity).cast::<u8>();
   ptr::copy_nonoverlapping(text,full,used+1);
@@ -84,7 +84,7 @@ prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,()->bool,{
  unsafe{
   let curbuf = hosts::curbuf().cast::<u8>();
   let cb=field::<Callback>(curbuf,INTERRUPT);if (*cb).kind==0{return false;}
-  let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*values().got_int.cast_mut()=false;
+  let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*values().got_int().cast_mut()=false;
   let result=reovim_callback_call(crate::host_tables::evaluator(),cb,0,&mut argv,ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());result
  }
 });

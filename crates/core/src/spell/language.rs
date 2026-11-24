@@ -264,7 +264,7 @@ unsafe fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
 }
 unsafe fn append(array: *mut GArray, lang: *mut Slang, region: i32, explicit: bool) {
     unsafe {
-        garray::reovim_ga_grow(reovim_value_host.array, array, 1);
+        garray::reovim_ga_grow(reovim_value_host.array(), array, 1);
         let p = (*array).data.cast::<Language>().add((*array).len as usize);
         (*array).len += 1;
         (*p).lp_slang = lang;
@@ -289,7 +289,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
         reovim_spell_language_recursive = true;
         let mut array: GArray = mem::zeroed();
         garray::reovim_ga_init(
-            reovim_value_host.array,
+            reovim_value_host.array(),
             &mut array,
             mem::size_of::<Language>() as i32,
             2,
@@ -504,7 +504,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 }
             }
             let target = field::<GArray>(syntax(w), OFF_B_LANGP);
-            garray::reovim_ga_clear(reovim_value_host.array, target);
+            garray::reovim_ga_clear(reovim_value_host.array(), target);
             // Native transfers ownership while retaining a local metadata view.
             ptr::copy_nonoverlapping(&array, field::<GArray>(syntax(w), OFF_B_LANGP), 1);
             let mut i = 0;

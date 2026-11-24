@@ -53,7 +53,7 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
         let mut s = *o.global();
         assert!(!s.is_null());
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
-            let w = *retired::window_host().current_win;
+            let w = *retired::window_host().current_win();
             s = *field(
                 w,
                 if properties::ll_window(w) {
@@ -77,8 +77,8 @@ unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
         let mut s = *owner().global();
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
             let wh = retired::window_host();
-            s = lifecycle::reovim_qf_location(*wh.current_win);
-            *w = *wh.current_win;
+            s = lifecycle::reovim_qf_location(*wh.current_win());
+            *w = *wh.current_win();
         }
         s
     }
@@ -317,7 +317,7 @@ unsafe fn initialize(
             s,
             (*s).current,
             file,
-            *retired::window_host().current_buf,
+            *retired::window_host().current_buf(),
             ptr::null_mut(),
             format,
             new != 0,
@@ -359,7 +359,7 @@ unsafe fn bottom(e: *mut Exarg) {
                 crate::storage::memline::LINES_OFFSET,
             ))
             .count;
-            if (*field::<value::mbyte::Position>(w, wh.win_cursor)).line != n {
+            if (*field::<value::mbyte::Position>(w, wh.win_cursor())).line != n {
                 buffer::reovim_qf_buffer_goto(w, n);
             }
         }

@@ -489,7 +489,7 @@ unsafe fn get_buffer_info_windows(
             d,
             b"name".as_ptr(),
             4,
-            if name.is_null() { v.empty } else { name },
+            if name.is_null() { v.empty() } else { name },
             -1,
         );
         nr(

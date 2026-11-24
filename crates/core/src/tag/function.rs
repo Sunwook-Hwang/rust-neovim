@@ -259,7 +259,7 @@ pub(crate) unsafe fn reovim_tag_function(
                     });
                 }
             }
-            crate::garray::reovim_ga_grow(v.array, ga, 1);
+            crate::garray::reovim_ga_grow(v.array(), ga, 1);
             *(*ga).data.cast::<*mut u8>().add((*ga).len as usize) = record;
             (*ga).len += 1;
             total += 1;

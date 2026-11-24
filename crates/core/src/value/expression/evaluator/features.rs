@@ -33,7 +33,7 @@ pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
         let v = &crate::value::typval_retired::reovim_value_host;
         let mut buf = [0u8; 65];
         let p = crate::value::reovim_tv_get_string_buf_chk(v, args, buf.as_mut_ptr());
-        let name = if p.is_null() { v.empty } else { p };
+        let name = if p.is_null() { v.empty() } else { p };
         let mut known = true;
         let mut found = false;
         if features_funcs_retired::reovim_feature_prefix(name, c"patch".as_ptr().cast(), 5) == 0 {

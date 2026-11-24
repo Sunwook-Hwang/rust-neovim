@@ -27,7 +27,7 @@ pub(super) unsafe fn report(
     unsafe {
         let messages = &reovim_message_core_host;
         let windows = &*(*messages.options()).windows();
-        let current = *windows.current_buf;
+        let current = *windows.current_buf();
         let buffer = messages.io_buffer();
         let capacity = messages.io_capacity();
         file_messages::quoted(buffer, capacity, current, short);
@@ -94,7 +94,7 @@ pub(super) unsafe fn report(
             shown = reovim_msg_trunc(buffer, false, 0, messages);
         }
         if internal
-            || *windows.restart_edit != 0
+            || *windows.restart_edit() != 0
             || (*messages.scrolled() != 0 && !*messages.wait_return())
         {
             reovim_set_keep_msg(shown, 0, messages);

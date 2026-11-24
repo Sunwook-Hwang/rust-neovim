@@ -63,10 +63,10 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
 pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
     unsafe {
         let w = &*h.windows;
-        let mut tp = *w.first_tab;
+        let mut tp = *w.first_tab();
         while !tp.is_null() {
-            let mut win: *mut c_void = if tp == *w.current_tab {
-                *w.first_win
+            let mut win: *mut c_void = if tp == *w.current_tab() {
+                *w.first_win()
             } else {
                 load(tp, crate::value::window::TAB_FIRST)
             };
@@ -109,7 +109,7 @@ pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
                 reovim_xfree(second.cast(), h.allocation);
                 if duplicate {
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX);
+                    let index = field::<i32>(*w.current_win(), crate::value::window::WIN_ARG_INDEX);
                     if *index == j {
                         *index = i;
                     } else if *index > j {

@@ -915,10 +915,10 @@ unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
 unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
     unsafe {
         let wh = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let mut tab = *wh.first_tab;
+        let mut tab = *wh.first_tab();
         while !tab.is_null() {
-            let mut win = if tab == *wh.current_tab {
-                *wh.first_win
+            let mut win = if tab == *wh.current_tab() {
+                *wh.first_win()
             } else {
                 *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };

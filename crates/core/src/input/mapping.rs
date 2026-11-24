@@ -1450,7 +1450,7 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     put_pair(&mut dict,c"mode",api_text(mode));put_pair(&mut dict,c"abbr",api_number(i64::from(abbreviation)));put_pair(&mut dict,c"mode_bits",api_number((*entry).mode as i64));dict
 });
 export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let _values=(*(*h.options()).windows()).values;
+    let _values=(*(*h.options()).windows()).values();
     let name=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
     let mode=if (*arguments.add(1)).kind==0 {c"nvo".as_ptr().cast()} else {
         let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),false);
@@ -1460,7 +1460,7 @@ export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::H
     (*result).data.number=i64::from(reovim_map_to_exists(name,mode,abbreviation,h));
 });
 export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->(),h,{
-    let values=(*(*h.options()).windows()).values;(*result).kind=2;(*result).data.string=ptr::null_mut();
+    let values=(*(*h.options()).windows()).values();(*result).kind=2;(*result).data.string=ptr::null_mut();
     let keys=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false).cast_mut();if *keys==0 {return;}
     let mut buffer=[0u8;65];let mut abbreviation=false;let mut dictionary=false;
     let mode=if (*arguments.add(1)).kind!=0 {
@@ -1493,7 +1493,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
 export!(reovim_f_maparg,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,1,h)});
 export!(reovim_f_mapcheck,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,0,h)});
 export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let values=(*(*h.options()).windows()).values;let abbreviation=(*arguments).kind!=0 && h.boolean(arguments)!=0;
+    let values=(*(*h.options()).windows()).values();let abbreviation=(*arguments).kind!=0 && h.boolean(arguments)!=0;
     crate::value::reovim_tv_list_alloc_ret(values,result,-1);
     for local in 0..=1 {
         for hash in 0..if abbreviation {1} else {256} {
@@ -1557,7 +1557,7 @@ export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
 
 export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
     if (*h.input()).check_secure() {return;}
-    let values=(*(*h.options()).windows()).values;let mut number_buffer=[0u8;65];
+    let values=(*(*h.options()).windows()).values();let mut number_buffer=[0u8;65];
     let dictionary;let abbreviation;
     let mode_text=if (*arguments).kind==5 {
         dictionary=(*arguments).data.dict;

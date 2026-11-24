@@ -1352,7 +1352,7 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
 });
 
 export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concatenate:bool)->*mut u8,h,{
-    let arrays=(*crate::input::state::state_hf::values()).array;
+    let arrays=(*crate::input::state::state_hf::values()).array();
     let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
     let mut character= -1;let mut modifiers=0;let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while character!=0 && !aborted {
@@ -1416,7 +1416,7 @@ export!(reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
     while *text!=0 {h.show_character(*text as i32);text=text.add(1);}
 });
 export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
-    let arrays=(*crate::input::state::state_hf::values()).array;let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
+    let arrays=(*crate::input::state::state_hf::values()).array();let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
     let mut character= -1;let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while character!=0 && !aborted {
         crate::garray::reovim_ga_grow(arrays,&mut line,32);character=super::reader::reovim_vgetorpeek(true,buffer_hf::reader());
@@ -1453,7 +1453,7 @@ export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiStr
     }
 });
 export!(reovim_paste_repeat,(count:i32)->(),h,{
-    let arrays=(*crate::input::state::state_hf::values()).array;let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
+    let arrays=(*crate::input::state::state_hf::values()).array();let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
     let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while !aborted {
         crate::garray::reovim_ga_grow(arrays,&mut line,32);let mut byte=super::reader::reovim_vgetorpeek(true,buffer_hf::reader()) as u8;

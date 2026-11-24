@@ -424,7 +424,7 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
     unsafe {
         let mut text = arg;
         let mut here = false;
-        crate::garray::reovim_ga_grow(values().array, array, 1);
+        crate::garray::reovim_ga_grow(values().array(), array, 1);
         let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
         if begins(text, b"func") {
             (*entry).kind = 1;
@@ -603,7 +603,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
             }
         }
         if (*array).len == 0 {
-            crate::garray::reovim_ga_clear(values().array, array);
+            crate::garray::reovim_ga_clear(values().array(), array);
         }
         if array == &raw mut retired::dbg_breakp {
             reovim_debug_update_expression();

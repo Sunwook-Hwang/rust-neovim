@@ -19,7 +19,7 @@ unsafe fn get() -> *mut GArray {
         let array = (&raw mut retired::qfga).cast::<GArray>();
         if !retired::reovim_qf_render_initialized {
             retired::reovim_qf_render_initialized = true;
-            garray::reovim_ga_init(values().array, array, 1, 256);
+            garray::reovim_ga_init(values().array(), array, 1, 256);
         }
         (*array).len = 0;
         array
@@ -29,7 +29,7 @@ unsafe fn clear() {
     unsafe {
         let array = (&raw mut retired::qfga).cast::<GArray>();
         if (*array).maxlen > 1000 {
-            garray::reovim_ga_clear(values().array, array);
+            garray::reovim_ga_clear(values().array(), array);
         } else {
             (*array).len = 0;
         }
@@ -37,7 +37,7 @@ unsafe fn clear() {
 }
 unsafe fn format(gap: *mut GArray, mut text: *const u8) {
     unsafe {
-        let arrays = values().array;
+        let arrays = values().array();
         let end = text.add(crate::text::length(text));
         while text < end {
             // Grow at the same boundaries as appending one byte at a time.
@@ -111,7 +111,7 @@ unsafe fn range(gap: *mut GArray, e: *const Entry) {
         // Native IOSIZE is larger than the maximum four i32 fields plus separators.
         ptr::copy_nonoverlapping(output.as_ptr(), io, len);
         *io.add(len) = 0;
-        garray::reovim_ga_concat_len(values().array, gap, io, len);
+        garray::reovim_ga_concat_len(values().array(), gap, io, len);
     }
 }
 unsafe fn types(c: i32, n: i32) -> *mut u8 {
@@ -161,7 +161,7 @@ unsafe fn line(
 ) -> i32 {
     unsafe {
         let gap = get();
-        let arrays = values().array;
+        let arrays = values().array();
         if !custom.is_null() && *custom != 0 {
             garray::reovim_ga_concat(arrays, gap, custom);
         } else {

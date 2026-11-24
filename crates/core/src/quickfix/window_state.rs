@@ -22,7 +22,7 @@ unsafe fn sync_reference(p: *mut c_void) {
             return;
         }
         let windows = retired::window_host();
-        let mut w = *windows.first_win;
+        let mut w = *windows.first_win();
         while !w.is_null() {
             if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
                 && crate::storage::buffer::reovim_buffer_type(
@@ -48,10 +48,10 @@ unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
             }
             (*s).buffer = 0
         }
-        let mut tab = *windows.first_tab;
+        let mut tab = *windows.first_tab();
         while !tab.is_null() {
-            let mut w = if tab == *windows.current_tab {
-                *windows.first_win
+            let mut w = if tab == *windows.current_tab() {
+                *windows.first_win()
             } else {
                 *field(tab, crate::value::window::TAB_FIRST)
             };
@@ -83,7 +83,7 @@ unsafe fn valid(w: *mut c_void, id: u32) -> bool {
         let mut s = *owner.global();
         if !w.is_null() {
             let windows = retired::window_host();
-            if !window::reovim_tabpage_win_valid(*windows.current_tab, w, windows) {
+            if !window::reovim_tabpage_win_valid(*windows.current_tab(), w, windows) {
                 return false;
             }
             s = *field(

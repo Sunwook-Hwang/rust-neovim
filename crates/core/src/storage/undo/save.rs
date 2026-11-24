@@ -124,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).cursor = *cursor(u);
             (*header).cursor_column =
                 if crate::value::window::eval_retired::reovim_window_virtual_active(
-                    *(*u.window()).current_win,
+                    *(*u.window()).current_win(),
                 ) && (*cursor(u)).extra > 0
                 {
                     crate::cursor::retired::entry_getviscol()

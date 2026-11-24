@@ -87,7 +87,7 @@ pub(super) unsafe fn save_view(window: *mut c_void, state: *mut c_void, _h: &Opt
 internal_boundary!(reovim_save_viewstate,(window:*mut c_void,state:*mut c_void)->(),s,h,{let _=s;save_view(window,state,h)});
 internal_boundary!(reovim_restore_viewstate,(window:*mut c_void,state:*mut c_void)->(),s,h,{let _=s;let offsets=crate::completion::ex_getln_retired::c_reovim_search_view_fields();for i in 0..7 {field::<i32>(window,*offsets.add(i*2)).write(load(state,*offsets.add(i*2+1)));}});
 internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(),s,h,{
-    let _=s;let w=&*h.windows();let window=*w.current_win;let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();let cursor=load::<Position>(window,w.win_cursor);
+    let _=s;let w=&*h.windows();let window=*w.current_win();let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();let cursor=load::<Position>(window,w.win_cursor());
     *field::<i32>(state,*offsets.add(9))=load(window,crate::value::window::WIN_HANDLE);
     for i in [0,1,6] {field::<Position>(state,*offsets.add(i)).write(cursor);}
     for i in [2,5] {*field::<bool>(state,*offsets.add(i))=false;}
@@ -95,7 +95,7 @@ internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(),s,h,{
     field::<Position>(state,*offsets.add(7)).write(Position{line:0,col:0,extra:0});
     save_view(window,field::<c_void>(state,*offsets.add(8)),h);save_view(window,field::<c_void>(state,*offsets.add(3)),h);
 });
-internal_boundary!(reovim_trigger_cmd_autocmd,(character:i32,event:i32)->(),s,h,{let mut name=[character as u8,0];apply_autocmds(event,name.as_mut_ptr(),name.as_mut_ptr(),false,*(*h.windows()).current_buf);});
+internal_boundary!(reovim_trigger_cmd_autocmd,(character:i32,event:i32)->(),s,h,{let mut name=[character as u8,0];apply_autocmds(event,name.as_mut_ptr(),name.as_mut_ptr(),false,*(*h.windows()).current_buf());});
 internal_boundary!(reovim_ui_ext_cmdline_hide,(abort:bool)->(),s,h,{if crate::options::retired::cmdline_external_ui() {*(&raw mut globals_retired::cmdline_was_last_drawn).cast::<bool>()=false;*command_field::<i32>(h,ccline(),22)=0;ui_call_cmdline_hide(command_load::<i32>(h,ccline(),18) as i64,abort);}});
 internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(),s,h,{let slot=ex_getln_retired::c_reovim_cmdline_block();crate::api::incoming::reovim_api_direct_api_free_array(slot.read());slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
 internal_boundary!(reovim_f_getcmdcomplpat,(ret:*mut Value)->(),s,h,{let _=s;(*ret).kind=2;(*ret).data.string=reovim_get_cmdline_completion_pattern(h)});

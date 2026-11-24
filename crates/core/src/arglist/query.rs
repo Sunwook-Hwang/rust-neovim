@@ -40,7 +40,7 @@ pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, h: &Host) {
     unsafe {
         let w = &*h.windows;
         (*result).data.number = i64::from(load::<i32>(
-            *w.current_win,
+            *w.current_win(),
             crate::value::window::WIN_ARG_INDEX,
         ));
     }
@@ -63,7 +63,7 @@ unsafe extern "C" fn reovim_arglist_as_list(
     h: &Host,
 ) {
     unsafe {
-        let v = (*h.windows).values;
+        let v = (*h.windows).values();
         let list = reovim_tv_list_alloc_ret(v, result, count as isize);
         if !items.is_null() {
             for i in 0..count {
@@ -93,7 +93,7 @@ pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h
         };
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
-        let index = reovim_tv_get_number_chk((*h.windows).values, args, ptr::null_mut()) as i32;
+        let index = reovim_tv_get_number_chk((*h.windows).values(), args, ptr::null_mut()) as i32;
         if !items.is_null() && (0..count).contains(&index) {
             let name = reovim_arglist_name(items.add(index as usize), h);
             (*result).data.string = reovim_xstrdup(name, h.allocation);

@@ -125,7 +125,7 @@ unsafe fn current(h: &ChangeHost) -> *mut c_void {
 unsafe fn cursor(h: &ChangeHost) -> *mut Position {
     unsafe {
         let w = &*h.window();
-        field(*w.current_win, w.win_cursor)
+        field(*w.current_win(), w.win_cursor())
     }
 }
 unsafe fn lines(b: *mut c_void, _h: &ChangeHost) -> *mut Lines {
@@ -137,7 +137,7 @@ unsafe fn differing(a: *const u8, b: *const u8) -> bool {
 unsafe fn visual(h: &ChangeHost) {
     unsafe {
         if crate::value::window::eval_retired::reovim_window_virtual_active(
-            *(*h.window()).current_win,
+            *(*h.window()).current_win(),
         ) && (*cursor(h)).extra > 0
         {
             retired::coladvance_force(retired::getviscol());
@@ -453,7 +453,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             if col > 0
                 && fix
                 && *h.restart() == 0
-                && retired::get_ve_flags(*(*h.window()).current_win) & VE_ONEMORE == 0
+                && retired::get_ve_flags(*(*h.window()).current_win()) & VE_ONEMORE == 0
             {
                 (*cursor(h)).col -= 1;
                 (*cursor(h)).extra = 0;
@@ -577,7 +577,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
             }
         }
         (*cursor(h)).col = 0;
-        self::retired::check_cursor_lnum(*(*h.window()).current_win);
+        self::retired::check_cursor_lnum(*(*h.window()).current_win());
         reovim_change_line_marks(first, n, true, h);
     }
 }
@@ -601,22 +601,23 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         let mut new_len = char_len;
         if *h.state() & MODE_REPLACE_FLAG != 0 {
             if *h.state() & MODE_VREPLACE_FLAG != 0 {
-                let old_list = *field::<i32>(*w.current_win, W_P_LIST);
+                let old_list = *field::<i32>(*w.current_win(), W_P_LIST);
                 if old_list != 0 && !CStr::from_ptr((*h.cpo()).cast()).to_bytes().contains(&b'L') {
-                    *field::<i32>(*w.current_win, W_P_LIST) = 0;
+                    *field::<i32>(*w.current_win(), W_P_LIST) = 0;
                 }
                 let mut column = 0;
                 retired::getvcol(
-                    *w.current_win,
+                    *w.current_win(),
                     cursor(h),
                     ptr::null_mut(),
                     &mut column,
                     ptr::null_mut(),
                 );
-                let target = column + self::retired::win_chartabsize(*w.current_win, text, column);
+                let target =
+                    column + self::retired::win_chartabsize(*w.current_win(), text, column);
                 while *old.add(col + old_len) != 0 && column < target {
                     column += self::retired::win_chartabsize(
-                        *w.current_win,
+                        *w.current_win(),
                         old.add(col + old_len),
                         column,
                     );
@@ -631,7 +632,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                         new_len += (column - target) as usize;
                     }
                 }
-                *field::<i32>(*w.current_win, W_P_LIST) = old_list;
+                *field::<i32>(*w.current_win(), W_P_LIST) = old_list;
             } else if *old.add(col) != 0 {
                 old_len =
                     crate::grapheme::reovim_utfc_ptr2len(old.add(col), retired::utf_composinglike)

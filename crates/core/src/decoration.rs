@@ -1134,7 +1134,7 @@ unsafe fn redraw_sign(
         }
         if sh.flags & 128 != 0 {
             let w = &*h.windows();
-            let mut window = *w.first_win;
+            let mut window = *w.first_win();
             while !window.is_null() {
                 if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
                     h.changed_window(window);
@@ -1217,10 +1217,10 @@ pub unsafe extern "C" fn reovim_decor_redraw(
 unsafe fn recompute_number_width(h: &DecorationHost, buffer: *mut c_void, unplace: bool) {
     unsafe {
         let w = &*h.windows();
-        let mut tab = *w.first_tab;
+        let mut tab = *w.first_tab();
         while !tab.is_null() {
-            let mut window = if tab == *w.current_tab {
-                *w.first_win
+            let mut window = if tab == *w.current_tab() {
+                *w.first_win()
             } else {
                 load::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };
@@ -2293,8 +2293,8 @@ unsafe fn conceal_line(
         if row < 0
             || load::<i64>(window, h.win_conceallevel()) < 2
             || (!check_cursor
-                && window == *w.current_win
-                && row + 1 == load::<i32>(window, w.win_cursor)
+                && window == *w.current_win()
+                && row + 1 == load::<i32>(window, w.win_cursor())
                 && !crate::screen::reovim_conceal_cursor_line(window, h.screen()))
         {
             return false;

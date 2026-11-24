@@ -511,7 +511,7 @@ pub(super) unsafe fn bt_regexec_both(
     timed_out: *mut i32,
 ) -> i32 {
     unsafe {
-        let array_host = (*h.values()).array;
+        let array_host = (*h.values()).array();
         for (array, size, initial) in [(h.regstack(), 1, 2048), (h.backpos(), h.backpos_size(), 64)]
         {
             if (*array).data.is_null() {

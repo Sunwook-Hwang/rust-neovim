@@ -678,7 +678,7 @@ unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
             return combine(window_attribute(win, CURSOR_NUMBER_HIGHLIGHT), attr);
         }
         if load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0 {
-            let cursor = load::<i32>(win, w.win_cursor);
+            let cursor = load::<i32>(win, w.win_cursor());
             if (*line).line < cursor {
                 return combine(window_attribute(win, ABOVE_NUMBER_HIGHLIGHT), attr);
             }

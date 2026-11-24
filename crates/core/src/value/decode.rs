@@ -98,7 +98,12 @@ pub unsafe extern "C" fn reovim_decode_string(
                 (*b).array.len = length as i32;
                 (*b).array.maxlen = length as i32;
             } else {
-                garray::reovim_ga_concat_len(v.array, ptr::addr_of_mut!((*b).array), text, length);
+                garray::reovim_ga_concat_len(
+                    v.array(),
+                    ptr::addr_of_mut!((*b).array),
+                    text,
+                    length,
+                );
             }
             result
         } else {

@@ -74,7 +74,7 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
     unsafe {
         let w = retired::windows();
         retired::paths().cwd(dir, retired::MAXPATHL);
-        let mut buf = *w.first_buffer;
+        let mut buf = *w.first_buffer();
         while !buf.is_null() {
             shorten(buf, dir, force);
             reovim_mf_fullname(
@@ -84,7 +84,7 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
             buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
         }
         reovim_status_redraw_all(retired::screen());
-        *w.redraw_tabline = true;
+        *w.redraw_tabline() = true;
     }
 }
 

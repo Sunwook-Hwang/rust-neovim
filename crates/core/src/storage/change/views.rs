@@ -78,19 +78,19 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
     unsafe {
         let h = &*host;
         let w = &*(*h.change()).window();
-        if (*field::<Position>(win, w.win_cursor)).line <= line {
+        if (*field::<Position>(win, w.win_cursor())).line <= line {
             let index = super::retired::find_wl_entry(win, line);
             if index >= 0
-                && (*field::<Position>(win, w.win_cursor)).line
+                && (*field::<Position>(win, w.win_cursor())).line
                     > (*cached(win, index as usize, w)).line
             {
                 super::retired::changed_line_abv_curs_win(win);
             }
         }
-        if (*field::<Position>(win, w.win_cursor)).line > line {
+        if (*field::<Position>(win, w.win_cursor())).line > line {
             super::retired::changed_line_abv_curs_win(win);
-        } else if (*field::<Position>(win, w.win_cursor)).line == line
-            && (*field::<Position>(win, w.win_cursor)).col >= col
+        } else if (*field::<Position>(win, w.win_cursor())).line == line
+            && (*field::<Position>(win, w.win_cursor())).col >= col
         {
             super::retired::changed_cline_bef_curs(win);
         }
@@ -148,10 +148,10 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
     unsafe {
         let h = &*host;
         let w = &*(*h.change()).window();
-        let mut tab = *w.first_tab;
+        let mut tab = *w.first_tab();
         while !tab.is_null() {
-            let mut win = if tab == *w.current_tab {
-                *w.first_win
+            let mut win = if tab == *w.current_tab() {
+                *w.first_win()
             } else {
                 *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };
@@ -168,9 +168,9 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
     unsafe {
         let w = &*(*h.change()).window();
-        let mut win = *w.first_win;
+        let mut win = *w.first_win();
         while !win.is_null() {
-            if *field::<i32>(win, crate::value::window::WIN_DIFF) != 0 && win != *w.current_win {
+            if *field::<i32>(win, crate::value::window::WIN_DIFF) != 0 && win != *w.current_win() {
                 super::retired::redraw_later(win, UPD_VALID);
                 let translated = super::retired::diff_lnum_win(line, win);
                 if translated > 0 {
@@ -203,8 +203,8 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
         let w = &*(*h.change()).window();
         reovim_change_redraw_range(b, line, end, extra, h);
         if extra == 0
-            && *field::<i32>(*w.current_win, crate::value::window::WIN_DIFF) != 0
-            && *field::<*mut c_void>(*w.current_win, crate::value::window::WIN_BUFFER) == b
+            && *field::<i32>(*w.current_win(), crate::value::window::WIN_DIFF) != 0
+            && *field::<*mut c_void>(*w.current_win(), crate::value::window::WIN_BUFFER) == b
             && super::retired::diff_internal() == 0
         {
             diff_redraw(line, end, h);
@@ -230,14 +230,17 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *
         let w = &*c.window();
         reovim_change_redraw_range(current(c), line, line + 1, 0, h);
         super::retired::changed_common(current(c), line, col, line + 1, 0);
-        if super::retired::spell_check_window(*w.current_win)
+        if super::retired::spell_check_window(*w.current_win())
             && line < (*lines(current(c), c)).count
             && !CStr::from_ptr((*c.cpo()).cast()).to_bytes().contains(&b'$')
         {
-            crate::value::window::eval_retired::reovim_window_redraw_line(*w.current_win, line + 1);
+            crate::value::window::eval_retired::reovim_window_redraw_line(
+                *w.current_win(),
+                line + 1,
+            );
         }
         updates::reovim_update_changes(current(c), line, 1, 1, h.updates());
-        if *field::<i32>(*w.current_win, crate::value::window::WIN_DIFF) != 0 {
+        if *field::<i32>(*w.current_win(), crate::value::window::WIN_DIFF) != 0 {
             diff_redraw(line, line + 1, h);
         }
     }

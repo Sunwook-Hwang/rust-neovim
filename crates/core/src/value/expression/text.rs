@@ -1138,15 +1138,15 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
             }
             if error {
                 (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), from);
-                garray::clear(e.values().array, &mut array);
+                garray::clear(e.values().array(), &mut array);
                 return;
             }
-            garray::grow(e.values().array, &mut array, copy_len as i32);
+            garray::grow(e.values().array(), &mut array, copy_len as i32);
             ptr::copy(copy, array.data.add(array.len as usize), copy_len);
             array.len += copy_len as i32;
             source = source.add(n);
         }
-        garray::grow(e.values().array, &mut array, 1);
+        garray::grow(e.values().array(), &mut array, 1);
         *array.data.add(array.len as usize) = 0;
         array.len += 1;
         (*ret).data.string = array.data;
@@ -1625,7 +1625,7 @@ text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, c
         let allocated = buffer.is_null();
         let mut out = buffer;
         if allocated {
-            garray::grow(e.values().array, &mut array, len + 1);
+            garray::grow(e.values().array(), &mut array, len + 1);
             out = array.data;
             array.len = len;
         } else if len >= capacity {
@@ -1645,7 +1645,7 @@ text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, c
                 if old != new {
                     if new > old {
                         if allocated {
-                            garray::grow(e.values().array, &mut array, new - old + 1);
+                            garray::grow(e.values().array(), &mut array, new - old + 1);
                             out = array.data;
                         } else if len + new - old >= capacity {
                             lower = c;

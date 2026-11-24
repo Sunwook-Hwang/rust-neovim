@@ -101,14 +101,14 @@ impl ReadHost {
     pub(super) unsafe extern "C-unwind" fn set_name(&self, name: *mut u8, short: *mut u8) -> i32 {
         unsafe {
             let w = self.windows();
-            let orig = *w.current_buf;
+            let orig = *w.current_buf();
             let apply = |event| {
                 reovim_autocmd_apply(
                     event,
                     ptr::null_mut(),
                     ptr::null_mut(),
                     false,
-                    *w.current_buf,
+                    *w.current_buf(),
                     self.dispatch(),
                 );
             };
@@ -119,22 +119,22 @@ impl ReadHost {
             if reovim_aborting(self.exceptions()) {
                 return 0;
             }
-            if *w.current_buf != orig {
+            if *w.current_buf() != orig {
                 super::retired::read_changed_error();
                 return 0;
             }
-            if reovim_setfname(*w.current_buf, name, short, false, w) != 0 {
-                *field::<i32>(*w.current_buf, crate::value::window::BUFFER_FLAGS) |=
+            if reovim_setfname(*w.current_buf(), name, short, false, w) != 0 {
+                *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_FLAGS) |=
                     super::retired::BF_NOTEDITED;
             }
             apply(self.events()[2]);
-            if *field::<i32>(*w.current_buf, crate::value::window::BUF_LISTED) != 0 {
+            if *field::<i32>(*w.current_buf(), crate::value::window::BUF_LISTED) != 0 {
                 apply(self.events()[3]);
             }
             if reovim_aborting(self.exceptions()) {
                 return 0;
             }
-            if **field::<*mut u8>(*w.current_buf, crate::value::window::BUFFER_FILETYPE) == 0 {
+            if **field::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FILETYPE) == 0 {
                 if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
                     // Group parsing can temporarily terminate the input.
                     let mut args = *b"filetypedetect BufRead\0";
@@ -152,8 +152,8 @@ impl ReadHost {
     ) -> i32 {
         unsafe {
             let w = self.windows();
-            let saved = *w.current_buf;
-            *w.current_buf = to;
+            let saved = *w.current_buf();
+            *w.current_buf() = to;
             let mut n = 1;
             let mut ok = 1;
             while n <= *field::<i32>(from, crate::value::window::BUF_LINES) {
@@ -170,7 +170,7 @@ impl ReadHost {
                 n += 1;
             }
             if ok != 0 {
-                *w.current_buf = from;
+                *w.current_buf() = from;
                 let mut n = *field::<i32>(from, crate::value::window::BUF_LINES);
                 while n > 0 {
                     if reovim_ml_delete_current(n, 0, self.lines()) == 0 {
@@ -180,7 +180,7 @@ impl ReadHost {
                     n -= 1;
                 }
             }
-            *w.current_buf = saved;
+            *w.current_buf() = saved;
             ok
         }
     }

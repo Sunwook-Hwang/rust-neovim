@@ -114,7 +114,7 @@ unsafe fn internal(cmd: i32) -> i32 {
             return 0;
         }
         let w = retired::window_host();
-        let local = *field::<*mut u8>(*w.current_buf, LOCAL_GREP);
+        let local = *field::<*mut u8>(*w.current_buf(), LOCAL_GREP);
         let p = if *local == 0 {
             *retired::p_gp_ptr()
         } else {
@@ -133,7 +133,7 @@ unsafe fn run(e: *mut Exarg) {
     unsafe {
         let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
-        let local = *field::<*mut u8>(*w.current_buf, intake::BUFFER_ENCODING);
+        let local = *field::<*mut u8>(*w.current_buf(), intake::BUFFER_ENCODING);
         let encoding = if *local != 0 {
             local
         } else {
@@ -145,7 +145,7 @@ unsafe fn run(e: *mut Exarg) {
         }
         let au = name((*e).cmdidx);
         let event = |post: bool| {
-            let b = *w.current_buf;
+            let b = *w.current_buf();
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 au,
@@ -162,7 +162,7 @@ unsafe fn run(e: *mut Exarg) {
             (*e).cmdidx,
             &raw const retired::reovim_ex_lookup_host,
         ) {
-            *w.current_win
+            *w.current_win()
         } else {
             ptr::null_mut()
         };
@@ -178,7 +178,7 @@ unsafe fn run(e: *mut Exarg) {
         let format = if IDS[..2].contains(&(*e).cmdidx) {
             *retired::p_efm_ptr()
         } else {
-            let local = *field::<*mut u8>(*w.current_buf, LOCAL_GREPFORMAT);
+            let local = *field::<*mut u8>(*w.current_buf(), LOCAL_GREPFORMAT);
             if *local != 0 {
                 local
             } else {

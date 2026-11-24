@@ -144,8 +144,8 @@ pub(super) unsafe fn reovim_winline_visual(
         let windows = &*windows_host();
         let _cursor = &*cursor_host();
         let n = (*line).line;
-        let current = *windows.current_win;
-        let current_cursor = field::<Position>(current, windows.win_cursor);
+        let current = *windows.current_win();
+        let current_cursor = field::<Position>(current, windows.win_cursor());
         if *((&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>())
             && *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
                 == *field::<*mut c_void>(current, crate::value::window::WIN_BUFFER)
@@ -237,14 +237,14 @@ pub(super) unsafe fn reovim_winline_visual(
                 (*out).attr = attribute(w, VISUAL_ATTR);
             }
         } else if *(&raw const globals::highlight_match).cast::<bool>()
-            && w == *windows.current_win
+            && w == *windows.current_win()
             && !foldtext
-            && n >= (*field::<Position>(*windows.current_win, windows.win_cursor)).line
-            && n <= (*field::<Position>(*windows.current_win, windows.win_cursor)).line
+            && n >= (*field::<Position>(*windows.current_win(), windows.win_cursor())).line
+            && n <= (*field::<Position>(*windows.current_win(), windows.win_cursor())).line
                 + *(&raw const globals::search_match_lines).cast::<i32>()
         {
-            let current = *windows.current_win;
-            let p = field::<Position>(current, windows.win_cursor);
+            let current = *windows.current_win();
+            let p = field::<Position>(current, windows.win_cursor());
             if n == (*p).line {
                 columns(
                     current,
@@ -257,7 +257,7 @@ pub(super) unsafe fn reovim_winline_visual(
                 (*line).from_column = 0;
             }
             // getvcol may update Native state. Re-read the current cursor at the original boundary.
-            if n == (*field::<Position>(*windows.current_win, windows.win_cursor)).line
+            if n == (*field::<Position>(*windows.current_win(), windows.win_cursor())).line
                 + *(&raw const globals::search_match_lines).cast::<i32>()
             {
                 let mut p = Position {
@@ -266,7 +266,7 @@ pub(super) unsafe fn reovim_winline_visual(
                     extra: 0,
                 };
                 columns(
-                    *windows.current_win,
+                    *windows.current_win(),
                     &mut p,
                     &mut (*line).to_column,
                     ptr::null_mut(),
@@ -641,7 +641,7 @@ pub(super) unsafe fn reovim_winline_viewport(
                         .cast::<bool>()
                         && *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
                             == *field::<*mut c_void>(
-                                *windows.current_win,
+                                *windows.current_win(),
                                 crate::value::window::WIN_BUFFER,
                             ))
                     || folded)
@@ -665,7 +665,7 @@ pub(super) unsafe fn reovim_winline_viewport(
             }
             if spell {
                 let column = (*out).position.offset_from(text) as i32;
-                let p = field::<Position>(w, windows.win_cursor);
+                let p = field::<Position>(w, windows.win_cursor());
                 let saved = *p;
                 (*p).line = (*line).line;
                 (*p).col = column;
@@ -743,7 +743,7 @@ pub(super) unsafe fn reovim_winline_highlights(
         if *field::<i32>(w, crate::value::window::WIN_CURSORLINE) != 0
             && flags != CURSORLINE_NUMBER_FLAG
             && n == *field::<i32>(w, crate::screen::WIN_CURSORLINE_ROW)
-            && !(w == *windows.current_win
+            && !(w == *windows.current_win()
                 && *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>())
         {
             (*out).cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
@@ -877,7 +877,7 @@ pub(super) unsafe fn reovim_winline_margins(
         if w == *(&raw const globals::cmdwin_win).cast::<*mut c_void>() {
             super::reovim_draw_col_fill(
                 line,
-                super::ascii_cell(*windows.cmdwin_type as u8),
+                super::ascii_cell(*windows.cmdwin_type() as u8),
                 1,
                 attribute(w, ATTENTION_HIGHLIGHT),
             );
@@ -1447,7 +1447,7 @@ pub(super) unsafe fn kernel_character(
         if out.length > 1 && out.code < 128 {
             out.first_byte = out.code;
         }
-        let chartab = (*(*windows_host()).text_host).chartab();
+        let chartab = (*(*windows_host()).text_host()).chartab();
         if (out.length == 1 && out.first_byte >= 128)
             || (out.length >= 1 && out.code == 0)
             || (out.length > 1 && !crate::unicode::reovim_isprint(out.code, chartab))
@@ -1547,8 +1547,8 @@ pub(super) unsafe fn kernel_conceal(
         let screen = screen_host();
         let level = *field::<i64>(w, WINDOW_CONCEAL_LEVEL);
         if level > 0
-            && (w != *windows.current_win
-                || line.line != (*field::<Position>(w, windows.win_cursor)).line
+            && (w != *windows.current_win()
+                || line.line != (*field::<Position>(w, windows.win_cursor())).line
                 || crate::screen::reovim_conceal_cursor_line(w, screen))
             && (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
             && !(in_visual_area

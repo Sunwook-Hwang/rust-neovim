@@ -222,10 +222,10 @@ pub(super) unsafe fn sign_unplace_cmd(
             return;
         }
         if id == -1 {
-            let w = *(*h.windows()).current_win;
+            let w = *(*h.windows()).current_win();
             line = (*w
                 .cast::<u8>()
-                .add((*h.windows()).win_cursor)
+                .add((*h.windows()).win_cursor())
                 .cast::<value::mbyte::Position>())
             .line;
             buffer = *w
@@ -344,7 +344,7 @@ pub(super) unsafe fn parse_sign_cmd_args(
             return 0;
         }
         if filename.is_null() && ((cmd == 3 && has_line) || cmd == 5) {
-            let w = *(*h.windows()).current_win;
+            let w = *(*h.windows()).current_win();
             *buffer = *w
                 .cast::<u8>()
                 .add(crate::value::window::WIN_BUFFER)

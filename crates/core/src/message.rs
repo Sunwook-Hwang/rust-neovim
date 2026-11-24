@@ -1143,7 +1143,7 @@ unsafe fn grid_highlight(h: &Host) -> i32 {
 unsafe fn position_event(row: i32, scrolled: bool, h: &Host) {
     unsafe {
         let g = (*h.grids()).message_grid();
-        let window = *(*(*h.grids()).windows()).current_win;
+        let window = *(*(*h.grids()).windows()).current_win();
         let separator = window
             .cast::<u8>()
             .add(retired::OFF_WIN_MSGSEP)
@@ -2572,7 +2572,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             crate::ui::reovim_ui_refresh(h.ui());
         } else if !*h.skip_redraw() && (redraw == 1 || (*h.scrolled() != 0 && redraw != -1)) {
             crate::screen::reovim_redraw_later(
-                *(*(*h.grids()).windows()).current_win,
+                *(*(*h.grids()).windows()).current_win(),
                 retired::REDRAW_KINDS[0],
                 h.screen(),
             );
@@ -3655,7 +3655,7 @@ export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,
 
 unsafe fn list_chars(h: &Host) -> *const crate::options::ListChars {
     unsafe {
-        (*(*(*h.grids()).windows()).current_win)
+        (*(*(*h.grids()).windows()).current_win())
             .cast::<u8>()
             .add(retired::LIST_OFFSETS[1])
             .cast()
@@ -3676,7 +3676,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
         let mut spaces = false;
         let mut space_position = 0;
         let mut trail = ptr::null::<u8>();
-        let window = *(*(*h.grids()).windows()).current_win;
+        let window = *(*(*h.grids()).windows()).current_win();
         if window
             .cast::<u8>()
             .add(retired::LIST_OFFSETS[0])
@@ -3772,7 +3772,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                 }
                 let chars = &*list_chars(h);
                 if code == b'\t' && (!list || chars.tab1 != 0) {
-                    let buffer = *(*(*h.grids()).windows()).current_buf;
+                    let buffer = *(*(*h.grids()).windows()).current_buf();
                     let ts = buffer
                         .cast::<u8>()
                         .add(retired::LIST_OFFSETS[2])

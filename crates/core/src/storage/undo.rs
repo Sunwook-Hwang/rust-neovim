@@ -135,7 +135,7 @@ unsafe fn state(b: *mut c_void, _h: &UndoHost) -> *mut Lines {
     unsafe { field(b, super::memline::LINES_OFFSET) }
 }
 unsafe fn cursor(h: &UndoHost) -> *mut Position {
-    unsafe { field(*(*h.window()).current_win, (*h.window()).win_cursor) }
+    unsafe { field(*(*h.window()).current_win(), (*h.window()).win_cursor()) }
 }
 /// # Safety
 /// Buffer option fields and the Native global undolevel are initialized.
@@ -379,15 +379,16 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_line(
         }
         reovim_undo_clear_line(b, h);
         *field::<i32>(b, B_U_LINE_LNUM) = line;
-        *field::<i32>(b, B_U_LINE_COLNR) =
-            if *field::<*mut c_void>(*(*h.window()).current_win, crate::value::window::WIN_BUFFER)
-                == b
-                && (*cursor(h)).line == line
-            {
-                (*cursor(h)).col
-            } else {
-                0
-            };
+        *field::<i32>(b, B_U_LINE_COLNR) = if *field::<*mut c_void>(
+            *(*h.window()).current_win(),
+            crate::value::window::WIN_BUFFER,
+        ) == b
+            && (*cursor(h)).line == line
+        {
+            (*cursor(h)).col
+        } else {
+            0
+        };
         *field::<*mut u8>(b, B_U_LINE_PTR) = reovim_undo_copy_line(b, line, h);
     }
 }
@@ -585,7 +586,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(
 pub unsafe extern "C-unwind" fn reovim_undo_any_changed(host: *const UndoHost) -> bool {
     unsafe {
         let h = &*host;
-        let mut b = *(*h.window()).first_buffer;
+        let mut b = *(*h.window()).first_buffer();
         while !b.is_null() {
             if reovim_undo_buffer_changed(b, h) {
                 return true;
@@ -680,7 +681,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
         }
         (*cursor(h)).col = col;
         (*cursor(h)).line = *field(current(h), B_U_LINE_LNUM);
-        (*h.window()).check_cursor_col(*(*h.window()).current_win);
+        (*h.window()).check_cursor_col(*(*h.window()).current_win());
     }
 }
 /// # Safety

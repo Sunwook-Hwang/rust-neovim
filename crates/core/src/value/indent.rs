@@ -352,7 +352,7 @@ unsafe fn briopt_check(h: &IndentEditHost, briopt: *mut u8, w: *mut c_void) -> b
         } else if !w.is_null() {
             load(w, retired::W_P_BRIOPT)
         } else {
-            (*h.values()).empty.cast_mut()
+            (*h.values()).empty().cast_mut()
         };
         while *p != 0 {
             if prefix(p, b"shift:")

@@ -7,7 +7,7 @@ unsafe fn values() -> &'static ValueHost {
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
-        if p.is_null() { values().empty } else { p }
+        if p.is_null() { values().empty() } else { p }
     }
 }
 macro_rules! text_builtin {
@@ -134,7 +134,7 @@ text_builtin!(f_gettext, reovim_f_gettext, {
 text_builtin!(f_interrupt, reovim_f_interrupt, {
     |args: *mut Value, ret: *mut Value| unsafe {
         let _ = (args, ret);
-        *values().got_int.cast_mut() = true;
+        *values().got_int().cast_mut() = true;
     }
 });
 

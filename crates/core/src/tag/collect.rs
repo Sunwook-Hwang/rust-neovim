@@ -181,7 +181,7 @@ unsafe fn add(
             if (*item).key.is_null() || (*item).key == (*hash_host).removed {
                 crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash, hash_host);
                 let array = ptr::addr_of_mut!((*s).arrays[bucket]);
-                crate::garray::reovim_ga_grow((*r.values()).array, array, 1);
+                crate::garray::reovim_ga_grow((*r.values()).array(), array, 1);
                 *(*array).data.cast::<*mut u8>().add((*array).len as usize) = record;
                 (*array).len += 1;
                 (*s).count += 1;

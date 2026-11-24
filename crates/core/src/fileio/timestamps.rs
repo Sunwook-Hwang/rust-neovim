@@ -71,18 +71,18 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         if !reovim_stuff_empty(input)
             || *m.global_busy() != 0
             || reovim_typebuf_typed(input) == 0
-            || *w.autocmd_busy
-            || *field::<i32>(*w.current_buf, retired::ro_locked_offset()) > 0
+            || *w.autocmd_busy()
+            || *field::<i32>(*w.current_buf(), retired::ro_locked_offset()) > 0
             || *retired::allbuf_lock_ptr() > 0
         {
             *retired::need_check_timestamps_ptr() = true;
             return 0;
         }
-        *w.no_wait_return += 1;
+        *w.no_wait_return() += 1;
         *retired::did_check_timestamps_ptr() = true;
         *retired::already_warned_ptr() = false;
         let mut did = 0;
-        let mut b = *w.first_buffer;
+        let mut b = *w.first_buffer();
         while !b.is_null() {
             if *field::<i32>(b, crate::value::window::BUF_WINDOWS) > 0 {
                 let mut saved = MaybeUninit::<BufferRef>::uninit();
@@ -94,12 +94,12 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
                 let result = buffer(b);
                 did = did.max(result);
                 if result > 0 && !window::reovim_bufref_valid(saved.as_mut_ptr(), w) {
-                    b = *w.first_buffer;
+                    b = *w.first_buffer();
                 }
             }
             b = *field::<*mut c_void>(b, crate::value::window::BUFFER_NEXT);
         }
-        *w.no_wait_return -= 1;
+        *w.no_wait_return() -= 1;
         *retired::need_check_timestamps_ptr() = false;
         if *m.wait_return() && did == 2 {
             message::reovim_msg_puts(c"\n".as_ptr().cast(), m);
@@ -162,7 +162,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
             message::reovim_emsg(out, m);
             error = true;
         } else {
-            if !*w.autocmd_busy {
+            if !*w.autocmd_busy() {
                 message::reovim_msg_start(m);
                 message::reovim_msg_puts_hl(out, m.error_highlight(), true, m);
                 if *details != 0 {
@@ -175,7 +175,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
                     && !ui::reovim_ui_has(retired::K_UI_MESSAGES, m.ui())
                 {
                     message::reovim_msg_delay(1004, true, m);
-                    *w.redraw_cmdline = false;
+                    *w.redraw_cmdline() = false;
                 }
             }
             *retired::already_warned_ptr() = true;

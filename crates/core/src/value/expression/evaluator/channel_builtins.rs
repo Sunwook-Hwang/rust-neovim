@@ -23,7 +23,7 @@ unsafe fn values() -> &'static ValueHost {
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
-        if p.is_null() { values().empty } else { p }
+        if p.is_null() { values().empty() } else { p }
     }
 }
 unsafe fn find(id: u64) -> *mut u8 {
@@ -36,7 +36,7 @@ unsafe fn find(id: u64) -> *mut u8 {
             1,
             core::mem::size_of::<*mut u8>(),
             ptr::addr_of!(empty).cast(),
-            values().array,
+            values().array(),
         );
         *slot.cast::<*mut u8>()
     }

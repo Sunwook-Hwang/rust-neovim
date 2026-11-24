@@ -11,7 +11,7 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let s = value::reovim_tv_get_string_buf_chk(values_host(), tv, buf);
         if s.is_null() {
-            (*values_host()).empty
+            (*values_host()).empty()
         } else {
             s
         }

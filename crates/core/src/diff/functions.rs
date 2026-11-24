@@ -58,7 +58,7 @@ pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
     unsafe {
         let line = reovim_tv_get_lnum((*crate::host_tables::evaluator()).expression(), args);
         (*ret).data.number =
-            i64::from(reovim_diff_check_fill(*diff_tabs().windows().current_win, line).max(0));
+            i64::from(reovim_diff_check_fill(*diff_tabs().windows().current_win(), line).max(0));
     }
 }
 
@@ -77,17 +77,17 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         let c = &raw mut CACHE;
         if !cached
             || line != (*c).line
-            || tick(*w.current_buf) != (*c).tick
-            || load::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER) != (*c).buffer
+            || tick(*w.current_buf()) != (*c).tick
+            || load::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER) != (*c).buffer
             || *tabs.flags != (*c).flags
         {
             let mut status = 0;
-            reovim_diff_check_with_linestatus(*w.current_win, line, &mut status);
+            reovim_diff_check_with_linestatus(*w.current_win(), line, &mut status);
             (*c).id = match status {
                 -1 => {
                     (*c).start = i32::MAX;
                     (*c).end = -1;
-                    if reovim_diff_find_change(*w.current_win, line, &mut result, simple) {
+                    if reovim_diff_find_change(*w.current_win(), line, &mut result, simple) {
                         hl.added
                     } else {
                         if cached && result.count > 0 {
@@ -102,8 +102,8 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
             };
             if cached {
                 (*c).line = line;
-                (*c).tick = tick(*w.current_buf);
-                (*c).buffer = load(*w.current_buf, crate::value::window::BUF_NUMBER);
+                (*c).tick = tick(*w.current_buf());
+                (*c).buffer = load(*w.current_buf(), crate::value::window::BUF_NUMBER);
                 (*c).flags = *tabs.flags;
             }
         }

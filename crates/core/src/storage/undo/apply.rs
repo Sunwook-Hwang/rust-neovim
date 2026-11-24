@@ -100,7 +100,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             } else {
                 ptr::null_mut()
             };
-            retired::check_cursor_lnum(*(*u.window()).current_win);
+            retired::check_cursor_lnum(*(*u.window()).current_win());
             if new_size != 0 {
                 for i in 0..new_size {
                     let text = *(*entry).lines.add(i as usize);
@@ -139,10 +139,10 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     event,
                     c.views(),
                 );
-                if crate::spell::retired::entry_spell_check_window(*(*u.window()).current_win)
+                if crate::spell::retired::entry_spell_check_window(*(*u.window()).current_win())
                     && bottom <= (*state(current(u), u)).count
                 {
-                    retired::redrawWinline(*(*u.window()).current_win, bottom);
+                    retired::redrawWinline(*(*u.window()).current_win(), bottom);
                 }
             }
             (*operator(current(u), retired::B_OP_START)).line =
@@ -187,7 +187,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             updates::reovim_update_unload(current(u), true, v.updates());
         }
         *cursor(u) = new_cursor;
-        retired::check_cursor_lnum(*(*u.window()).current_win);
+        retired::check_cursor_lnum(*(*u.window()).current_win());
         (*header).entry = new_list;
         (*header).flags = new_flags;
         if old_flags & 2 != 0 && buffer::reovim_buffer_empty(current(u), u.buffer()) {
@@ -224,11 +224,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             if (*header).cursor.line == (*cursor(u)).line {
                 (*cursor(u)).col = (*header).cursor.col;
                 if crate::value::window::eval_retired::reovim_window_virtual_active(
-                    *(*u.window()).current_win,
+                    *(*u.window()).current_win(),
                 ) && (*header).cursor_column >= 0
                 {
                     crate::storage::memline::native::coladvance(
-                        *(*u.window()).current_win,
+                        *(*u.window()).current_win(),
                         (*header).cursor_column,
                     );
                 } else {
@@ -242,7 +242,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             (*cursor(u)).extra = 0;
         }
         crate::cursor::reovim_check_cursor(
-            *(*u.window()).current_win,
+            *(*u.window()).current_win(),
             crate::host_tables::cursor(),
         );
         *field::<i32>(current(u), save::B_U_SEQ_CUR) = (*header).sequence;

@@ -75,7 +75,7 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
         if n.is_null() {
             return false;
         }
-        let b = *retired::window_host().current_buf;
+        let b = *retired::window_host().current_buf();
         dispatch::reovim_autocmd_apply(
             EVENTS[usize::from(post)],
             n,
@@ -125,7 +125,7 @@ unsafe fn file(e: *mut Exarg) {
                 retired::option_host() as *const _,
             );
         }
-        let local = *field::<*mut u8>(*w.current_buf, BUFFER_ENCODING);
+        let local = *field::<*mut u8>(*w.current_buf(), BUFFER_ENCODING);
         let encoding = if *local != 0 {
             local
         } else {
@@ -135,7 +135,7 @@ unsafe fn file(e: *mut Exarg) {
             (*e).cmdidx,
             &raw const retired::reovim_ex_lookup_host,
         ) {
-            *w.current_win
+            *w.current_win()
         } else {
             ptr::null_mut()
         };
@@ -183,7 +183,7 @@ unsafe fn buffer_args(
         let w = retired::window_host();
         let mut b = ptr::null_mut();
         if *(*e).arg == 0 {
-            b = *w.current_buf;
+            b = *w.current_buf();
         } else if *text::reovim_text_skipwhite(text::reovim_text_skipdigits((*e).arg)) == 0 {
             b = window::reovim_buflist_findnr(atoi((*e).arg), w);
         }
@@ -260,10 +260,10 @@ unsafe fn buffer(e: *mut Exarg) {
             super::reovim_qf_changed(current(s));
         }
         let id = (*current(s)).id;
-        let previous = *w.current_buf;
+        let previous = *w.current_buf();
         if !name((*e).cmdidx, 1).is_null() {
             apply((*e).cmdidx, 1, true, true);
-            if *w.current_buf != previous {
+            if *w.current_buf() != previous {
                 result = 0;
             }
         }

@@ -138,7 +138,7 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
         };
         while todo > 0 {
             let key = (*slot).key;
-            if !key.is_null() && key != reovim_value_host.removed {
+            if !key.is_null() && key != reovim_value_host.removed() {
                 todo -= 1;
                 let length = garray::string_len(key);
                 let lambda = length >= 8 && core::slice::from_raw_parts(key, 8) == b"<lambda>";

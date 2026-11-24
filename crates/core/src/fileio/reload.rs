@@ -36,8 +36,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         let w = read.windows();
         let m = &*read.messages();
         let o = &*m.options();
-        let current = w.current_buf;
-        let win = w.current_win;
+        let current = w.current_buf();
+        let win = w.current_win();
         let old_ro = *field::<i32>(buf, crate::value::window::BUFFER_READONLY);
         let mut context = MaybeUninit::<AutoCommandSave>::uninit();
         context::reovim_autocmd_prepare(
@@ -56,7 +56,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 m.allocation(),
             );
         }
-        let old_cursor = *field::<Position>(*win, w.win_cursor);
+        let old_cursor = *field::<Position>(*win, w.win_cursor());
         let old_top = *field::<i32>(*win, crate::value::window::WIN_TOPLINE);
         let mut saved = 1;
         let mut flags = 1; // READ_NEW
@@ -165,14 +165,14 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         }
         diff::reovim_diff_invalidate(*current, diff::diff_tabs());
         *field::<i32>(*win, crate::value::window::WIN_TOPLINE) = old_top.min(lines(*current));
-        *field::<Position>(*win, w.win_cursor) = old_cursor;
+        *field::<Position>(*win, w.win_cursor()) = old_cursor;
         cursor::reovim_check_cursor(*win, &raw const reovim_cursor_host);
         scroll::reovim_update_topline(*win, &raw const reovim_scroll_host);
         *field::<bool>(*current, retired::keep_filetype_offset()) = false;
-        let mut tab = *w.first_tab;
+        let mut tab = *w.first_tab();
         while !tab.is_null() {
-            let mut window = if tab == *w.current_tab {
-                *w.first_win
+            let mut window = if tab == *w.current_tab() {
+                *w.first_win()
             } else {
                 *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
             };

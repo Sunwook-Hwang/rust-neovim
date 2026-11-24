@@ -99,7 +99,7 @@ unsafe fn diff_find_change_simple(
         } else {
             ptr::null_mut()
         };
-        let buffers = &*field::<Buffers>(*w.current_tab, tabs.buffers);
+        let buffers = &*field::<Buffers>(*w.current_tab(), tabs.buffers);
         let offset = line - block.line[slot];
         let mut added = true;
         for i in active_slots(buffers).filter(|&i| i != slot && offset < block.count[i]) {
@@ -128,7 +128,7 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
     unsafe {
         let tabs = diff_tabs();
         let w = tabs.windows();
-        let buffers = &*field::<Buffers>(*w.current_tab, tabs.buffers);
+        let buffers = &*field::<Buffers>(*w.current_tab(), tabs.buffers);
         let Some(slot) = super::buffer_slot(buffers, load(win, crate::value::window::WIN_BUFFER))
         else {
             return false;
@@ -185,7 +185,7 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
             slot: slot as i32,
             offset: off,
         });
-        let buffers = &*field::<[*mut c_void; SLOTS]>(*w.current_tab, tabs.buffers);
+        let buffers = &*field::<[*mut c_void; SLOTS]>(*w.current_tab(), tabs.buffers);
         count == 1
             && at == array.len
             && active_slots(buffers).all(|i| {

@@ -22,7 +22,7 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
   let ev = crate::host_tables::evaluator();
   let e=&*ev;let v=values();let mut arg=(*command).arg;let mut start=true;let mut clear=true;let before=*hosts::did_emsg_ptr();let called=hosts::called_emsg();
   let mut context=EvalArg::parsing();reovim_fill_evalarg_from_eap(ev,&mut context,command.cast(),(*command).skip!=0);if (*command).skip!=0{*e.emsg_skip()+=1;}
-  while !matches!(*arg,0|b'|'|b'\n') && !*v.got_int{
+  while !matches!(*arg,0|b'|'|b'\n') && !*v.got_int(){
    *e.need_clear_eos()=true;let previous=arg;let mut ret=core::mem::MaybeUninit::<Value>::uninit();
    if reovim_eval1(ev,&mut arg,ret.as_mut_ptr(),&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(e.invexpr(),previous);}*e.need_clear_eos()=false;break;}*e.need_clear_eos()=false;
    if (*command).skip==0{
@@ -45,10 +45,10 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
   while !matches!(*arg,0|b'|'|b'\n'){
    let mut ret=core::mem::MaybeUninit::<Value>::uninit();result=reovim_eval1_emsg(ev,&mut arg,ret.as_mut_ptr(),command.cast());if result==0{break;}
    if (*command).skip==0{
-    let mut buffer=[0u8;65];let text=if (*command).index==COMMANDS[2]{let s=crate::value::reovim_tv_get_string_buf_chk(v,ret.as_ptr(),buffer.as_mut_ptr());if s.is_null(){v.empty}else{s}}
+    let mut buffer=[0u8;65];let text=if (*command).index==COMMANDS[2]{let s=crate::value::reovim_tv_get_string_buf_chk(v,ret.as_ptr(),buffer.as_mut_ptr());if s.is_null(){v.empty()}else{s}}
     else if (*ret.as_ptr()).kind==STRING{parser::reovim_encode_tv2echo(ev,ret.as_mut_ptr(),ptr::null_mut())}
     else{parser::reovim_encode_tv2string(ev,ret.as_mut_ptr(),ptr::null_mut())};
-    let len=garray::string_len(text);crate::garray::reovim_ga_grow(v.array,&mut array,len as i32+2);
+    let len=garray::string_len(text);crate::garray::reovim_ga_grow(v.array(),&mut array,len as i32+2);
     if array.len!=0{*array.data.add(array.len as usize)=b' ';array.len+=1;}ptr::copy_nonoverlapping(text,array.data.add(array.len as usize),len+1);if (*command).index!=COMMANDS[2]{crate::allocation::xfree(text.cast_mut().cast());}array.len+=len as i32;
    }
    crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
@@ -58,7 +58,7 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
    else if (*command).index==COMMANDS[4]{let saved=*hosts::did_emsg_ptr();hosts::reovim_message_error(array.data);if !hosts::force_abort(){*hosts::did_emsg_ptr()=saved;}}
    else if (*command).index==COMMANDS[2]{hosts::reovim_message_execute_line(array.data,command.cast());}
   }
-  crate::garray::reovim_ga_clear(v.array,&mut array);if (*command).skip!=0{*e.emsg_skip()-=1;}(*command).next=e.next_command(arg);
+  crate::garray::reovim_ga_clear(v.array(),&mut array);if (*command).skip!=0{*e.emsg_skip()-=1;}(*command).next=e.next_command(arg);
  }
 });
 message!(ex_echohl,reovim_message_highlight,(command:*mut ExCommand)->(),{unsafe{hosts::echo_hl_id=crate::highlight_group::retired::syn_name2id((*command).arg)}});

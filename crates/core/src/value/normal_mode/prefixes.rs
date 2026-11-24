@@ -509,7 +509,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
             if fold::reovim_fold_method_diff(win(), tree)
                 && load::<i32>(win(), crate::value::window::WIN_SCROLLBIND) != 0
             {
-                let mut other = *w.first_win;
+                let mut other = *w.first_win();
                 while !other.is_null() {
                     if other != win()
                         && fold::reovim_fold_method_diff(other, tree)

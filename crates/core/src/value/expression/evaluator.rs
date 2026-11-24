@@ -809,7 +809,7 @@ evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut
                                 .as_ptr()
                                 .cast(),
                         );
-                        garray::reovim_ga_clear(e.values().array, ptr::addr_of_mut!((*blob).array));
+                        garray::reovim_ga_clear(e.values().array(), ptr::addr_of_mut!((*blob).array));
                         crate::allocation::xfree(blob.cast());
                     }
                     return 0;
@@ -823,7 +823,7 @@ evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut
                         }
                     };
                     garray::reovim_ga_append(
-                        e.values().array,
+                        e.values().array(),
                         ptr::addr_of_mut!((*blob).array),
                         (hex(*p) << 4) + hex(*p.add(1)),
                     );
@@ -901,16 +901,16 @@ evaluation!(typval2string, reovim_typval2string, (e: *const EvaluatorHost, tv: *
     unsafe {
         if join && (*tv).kind == LIST {
             let mut ga = core::mem::MaybeUninit::<GArray>::uninit();
-            garray::reovim_ga_init(e.values().array, ga.as_mut_ptr(), 1, 80);
+            garray::reovim_ga_init(e.values().array(), ga.as_mut_ptr(), 1, 80);
             let mut ga = ga.assume_init();
             let list = (*tv).data.list;
             if !list.is_null() {
                 tv_list_join(&e.expression, &mut ga, list, c"\n".as_ptr().cast());
                 if list_len(list) > 0 {
-                    garray::reovim_ga_append(e.values().array, &mut ga, b'\n');
+                    garray::reovim_ga_append(e.values().array(), &mut ga, b'\n');
                 }
             }
-            garray::reovim_ga_append(e.values().array, &mut ga, 0);
+            garray::reovim_ga_append(e.values().array(), &mut ga, 0);
             ga.data
         } else if matches!((*tv).kind, LIST | DICT) {
             e.encode_string(tv, ptr::null_mut())
@@ -919,8 +919,8 @@ evaluation!(typval2string, reovim_typval2string, (e: *const EvaluatorHost, tv: *
             let s = value_string(e.values(), tv, buf.as_mut_ptr());
             duplicate(
                 e.values(),
-                if s.is_null() { e.values().empty } else { s },
-                garray::string_len(if s.is_null() { e.values().empty } else { s }),
+                if s.is_null() { e.values().empty() } else { s },
+                garray::string_len(if s.is_null() { e.values().empty() } else { s }),
             )
         }
     }
@@ -1239,7 +1239,7 @@ evaluation!(eval_interp_string, reovim_eval_interp_string, (e: *const EvaluatorH
     // SAFETY: segments own strings until appended; preserve C's final OK even after a segment diagnostic.
     unsafe {
         let mut ga = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(e.values().array, ga.as_mut_ptr(), 1, 80);
+        garray::reovim_ga_init(e.values().array(), ga.as_mut_ptr(), 1, 80);
         let mut ga = ga.assume_init();
         *arg = (*arg).add(1);
         let quote = **arg;
@@ -1257,7 +1257,7 @@ evaluation!(eval_interp_string, reovim_eval_interp_string, (e: *const EvaluatorH
             }
             if evaluate {
                 let s = (*tv.as_ptr()).data.string;
-                garray::concat(e.values().array, &mut ga, s, garray::string_len(s));
+                garray::concat(e.values().array(), &mut ga, s, garray::string_len(s));
                 clear_value(e.values(), tv.as_mut_ptr());
             }
             if **arg != b'{' {
@@ -1273,7 +1273,7 @@ evaluation!(eval_interp_string, reovim_eval_interp_string, (e: *const EvaluatorH
         }
         (*ret).kind = STRING;
         if result != 0 && evaluate {
-            garray::reovim_ga_append(e.values().array, &mut ga, 0);
+            garray::reovim_ga_append(e.values().array(), &mut ga, 0);
         }
         (*ret).data.string = ga.data;
         1
@@ -1460,7 +1460,7 @@ evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e: *const Evaluato
         } else {
             let mut buf = [0u8; 65];
             let p = value_string(e.values(), ret.as_ptr(), buf.as_mut_ptr());
-            let p = if p.is_null() { e.values().empty } else { p };
+            let p = if p.is_null() { e.values().empty() } else { p };
             let s = duplicate(e.values(), p, garray::string_len(p));
             clear_value(e.values(), ret.as_mut_ptr());
             s
@@ -1483,7 +1483,7 @@ evaluation!(partial_name, reovim_partial_name, (e: *const EvaluatorHost, partial
                 return e.function_name((*partial).func);
             }
         }
-        e.values().empty.cast_mut()
+        e.values().empty().cast_mut()
     }
 });
 evaluation!(partial_free, reovim_partial_free, (e: *const EvaluatorHost, partial: *mut Partial) -> (), {
@@ -1604,8 +1604,8 @@ evaluation!(typval_compare, reovim_typval_compare, (e: *const EvaluatorHost, a: 
             let mut bb = [0u8; 65];
             let sa = value_string(e.values(), a, ba.as_mut_ptr());
             let sb = value_string(e.values(), b, bb.as_mut_ptr());
-            let sa = if sa.is_null() { e.values().empty } else { sa };
-            let sb = if sb.is_null() { e.values().empty } else { sb };
+            let sa = if sa.is_null() { e.values().empty() } else { sa };
+            let sb = if sb.is_null() { e.values().empty() } else { sb };
             n = if matches!(kind, 7 | 8) {
                 let matches = pattern_match(e, sb, sa, ic) != 0;
                 if kind == 8 { !matches } else { matches }
@@ -1714,14 +1714,14 @@ unsafe fn lookup(
             (*table).mask,
             key,
             len,
-            e.values().removed,
+            e.values().removed(),
         )
     }
 }
 #[inline]
 unsafe fn empty_slot(e: &EvaluatorFrame<'_>, item: *const HashItem) -> bool {
     // SAFETY: live hash slot, including the original removed-key sentinel.
-    unsafe { (*item).key.is_null() || (*item).key == e.values().removed }
+    unsafe { (*item).key.is_null() || (*item).key == e.values().removed() }
 }
 evaluation!(find_var_ht_dict, reovim_find_var_ht_dict, (e: *const EvaluatorHost, name: *const u8, len: usize, varname: *mut *const u8, dict: *mut *mut Dict) -> *mut HashTable, {
     // SAFETY: scope resolution borrows current C dictionaries; script setup may update the current SID.
@@ -2133,7 +2133,7 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e: *const EvaluatorHost, n
                 if copy || (*tv).kind != STRING {
                     let mut buf = [0u8; 65];
                     let s = value_string(e.values(), tv, buf.as_mut_ptr());
-                    let s = if s.is_null() { e.values().empty } else { s };
+                    let s = if s.is_null() { e.values().empty() } else { s };
                     if (*target).data.string.is_null() {
                         (*target).data.string = duplicate(e.values(), s, garray::string_len(s));
                     }
@@ -2649,7 +2649,7 @@ evaluation!(call_func_rettv, reovim_call_func_rettv, (e: *const EvaluatorHost, a
                 }
             }
         } else {
-            name = e.values().empty;
+            name = e.values().empty();
         }
         let line = e.cursor_line();
         let mut call = FuncExec {
@@ -2794,7 +2794,7 @@ unsafe fn unchecked_string(e: &EvaluatorFrame<'_>, tv: *const Value, buf: *mut u
     // SAFETY: C's unchecked getter turns conversion failure into the immutable empty string.
     unsafe {
         let s = value_string(e.values(), tv, buf);
-        if s.is_null() { e.values().empty } else { s }
+        if s.is_null() { e.values().empty() } else { s }
     }
 }
 evaluation!(f_char2nr, reovim_f_char2nr, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
@@ -3428,7 +3428,7 @@ evaluation!(tv_to_optval, reovim_tv_to_optval, (e: *const EvaluatorHost, tv: *mu
                     e.two_string_error(
                         c"E521: Number required: &%s = '%s'".as_ptr().cast(),
                         option,
-                        if s.is_null() { e.values().empty } else { s },
+                        if s.is_null() { e.values().empty() } else { s },
                     );
                 }
             }
@@ -3785,7 +3785,7 @@ evaluation!(f_json_decode, reovim_f_json_decode, (e: *const EvaluatorHost, args:
             }
             text = if free.is_null() {
                 debug_assert_eq!(len, 0);
-                e.values().empty
+                e.values().empty()
             } else {
                 free
             };
@@ -4470,7 +4470,7 @@ evaluation!(get_matches_in_str, reovim_get_matches_in_str, (e: *const EvaluatorH
                 dict_add_list(e.values(), dict, c"submatches".as_ptr().cast(), 10, list);
                 for i in 1..10 {
                     if (*reg).end[i].is_null() {
-                        list_append_string(e.values(), list, e.values().empty, 0);
+                        list_append_string(e.values(), list, e.values().empty(), 0);
                     } else {
                         list_append_string(
                             e.values(),
@@ -4623,7 +4623,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e: *const EvaluatorHost, a
             }
             4 => {
                 let list = list_alloc_ret(e.values(), ret, 4);
-                list_append_string(e.values(), list, e.values().empty, 0);
+                list_append_string(e.values(), list, e.values().empty(), 0);
                 for _ in 0..3 {
                     list_append_number(e.values(), list, -1);
                 }
@@ -4981,7 +4981,7 @@ impl EvaluatorHost {
     pub(crate) unsafe fn cursor_line(&self) -> i32 {
         unsafe {
             (*(*self.current_window())
-                .byte_add((*self.window_owner()).win_cursor)
+                .byte_add((*self.window_owner()).win_cursor())
                 .cast::<crate::value::mbyte::Position>())
             .line
         }

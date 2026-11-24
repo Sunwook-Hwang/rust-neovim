@@ -77,10 +77,10 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
         let h = diff_window_host();
         let tabs = diff_tabs();
         let w = tabs.windows();
-        let old = *w.current_win;
-        *w.current_win = win;
-        *w.current_buf = load(win, crate::value::window::WIN_BUFFER);
-        *field::<i32>(*w.current_buf, h.lock) += 1;
+        let old = *w.current_win();
+        *w.current_win() = win;
+        *w.current_buf() = load(win, crate::value::window::WIN_BUFFER);
+        *field::<i32>(*w.current_buf(), h.lock) += 1;
         options::reovim_set_option_value_give_err(
             h.diff_option,
             OptionValue {
@@ -92,9 +92,9 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
             2,
             crate::host_tables::option(),
         );
-        *field::<i32>(*w.current_buf, h.lock) -= 1;
-        *w.current_win = old;
-        *w.current_buf = load(old, crate::value::window::WIN_BUFFER);
+        *field::<i32>(*w.current_buf(), h.lock) -= 1;
+        *w.current_win() = old;
+        *w.current_buf() = load(old, crate::value::window::WIN_BUFFER);
     }
 }
 
@@ -127,10 +127,10 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         let w = tabs.windows();
         let h = diff_window_host();
         let folds = &reovim_fold_host;
-        let old = *w.current_win;
-        *w.current_win = win;
+        let old = *w.current_win();
+        *w.current_win() = win;
         fold::reovim_fold_new_level(&raw const reovim_fold_query_host);
-        *w.current_win = old;
+        *w.current_win() = old;
 
         for (current, saved) in [
             (crate::value::window::WIN_SCROLLBIND, h.scroll),
@@ -196,7 +196,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
 
 pub(super) unsafe fn reovim_ex_diffthis() {
     unsafe {
-        reovim_diff_win_options(*diff_tabs().windows().current_win, true);
+        reovim_diff_win_options(*diff_tabs().windows().current_win(), true);
     }
 }
 
@@ -241,12 +241,12 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
         let tabs = diff_tabs();
         let w = tabs.windows();
         let mut any = false;
-        let mut win = *w.first_win;
+        let mut win = *w.first_win();
         while !win.is_null() {
             if if force {
                 load::<i32>(win, crate::value::window::WIN_DIFF) != 0
             } else {
-                win == *w.current_win
+                win == *w.current_win()
             } {
                 reovim_set_diff_option(win, false);
                 if load::<i32>(win, diff_window_host().saved) != 0 {
@@ -266,7 +266,7 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
         }
         if !any {
             *diff_update_host().pending = false;
-            let tab = *w.current_tab;
+            let tab = *w.current_tab();
             *field::<i32>(tab, tabs.invalid) = 0;
             *field::<i32>(tab, tabs.update) = 0;
             reovim_diff_clear(field(tab, tabs.first));
@@ -291,41 +291,41 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
     unsafe {
         let tabs = diff_tabs();
         let w = tabs.windows();
-        let old = *w.current_win;
+        let old = *w.current_win();
         let mut reference = MaybeUninit::<buffer::Reference>::uninit();
         buffer::reovim_buffer_reference(
             reference.as_mut_ptr(),
-            *w.current_buf,
+            *w.current_buf(),
             (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
         );
         viewport::reovim_validate_cursor(old, tabs.view);
-        window::reovim_set_fraction(*w.current_win, w);
+        window::reovim_set_fraction(*w.current_win(), w);
         if !split_window() {
             return;
         }
         (*e).cmdidx = diff_window_host().split_command;
-        *field::<i32>(*w.current_win, crate::value::window::WIN_DIFF) = 1;
+        *field::<i32>(*w.current_win(), crate::value::window::WIN_DIFF) = 1;
         editing::reovim_do_exedit(e, old);
-        if *w.current_win == old {
+        if *w.current_win() == old {
             return;
         }
-        reovim_diff_win_options(*w.current_win, true);
+        reovim_diff_win_options(*w.current_win(), true);
         if window::control::reovim_win_valid(
             old,
             &raw const crate::value::window::retired::reovim_window_control_host,
         ) {
             reovim_diff_win_options(old, true);
             if window::reovim_bufref_valid(reference.as_mut_ptr().cast(), w) {
-                let line = load::<i32>(old, w.win_cursor);
+                let line = load::<i32>(old, w.win_cursor());
                 let mapped = super::reovim_diff_get_corresponding_line(
                     (*reference.as_ptr()).buffer,
                     line,
                     tabs,
                 );
-                *field::<i32>(*w.current_win, w.win_cursor) = mapped;
+                *field::<i32>(*w.current_win(), w.win_cursor()) = mapped;
             }
         }
-        let current = *w.current_win;
+        let current = *w.current_win();
         window::reovim_scroll_to_fraction(
             current,
             load(current, crate::value::window::WIN_HEIGHT),
@@ -343,7 +343,7 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
         (*e).arg = path;
         editing::reovim_do_exedit(e, old);
         let w = diff_tabs().windows();
-        if *w.current_win == old
+        if *w.current_win() == old
             || !window::control::reovim_win_valid(
                 old,
                 &raw const crate::value::window::retired::reovim_window_control_host,
@@ -351,7 +351,7 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
         {
             return false;
         }
-        reovim_diff_win_options(*w.current_win, true);
+        reovim_diff_win_options(*w.current_win(), true);
         reovim_diff_win_options(old, true);
         true
     }

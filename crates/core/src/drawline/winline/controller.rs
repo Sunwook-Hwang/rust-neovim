@@ -43,8 +43,8 @@ pub(crate) unsafe fn reovim_win_line(
         let screen = &*screen_host();
         let width = *field::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
         let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
-        let current = w == *windows.current_win
-            && n == (*field::<Position>(*windows.current_win, windows.win_cursor)).line;
+        let current = w == *windows.current_win()
+            && n == (*field::<Position>(*windows.current_win(), windows.win_cursor())).line;
         let folded = info.level != 0 && info.lines > 0;
         let foldtext = folded && **field::<*const u8>(w, crate::screen::WINDOW_FOLD_TEXT) != 0;
         let wrapped = *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 && !folded;

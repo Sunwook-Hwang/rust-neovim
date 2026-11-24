@@ -56,12 +56,12 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
         let statuscol = load::<*mut u8>(window, crate::value::window::WIN_STATUSCOLUMN);
         if !statuscol.is_null() && *statuscol != 0 {
             h.free_string_option(statuscol);
-            *field::<*mut u8>(window, crate::value::window::WIN_STATUSCOLUMN) = h.empty_option;
+            *field::<*mut u8>(window, crate::value::window::WIN_STATUSCOLUMN) = h.empty_option();
         }
         let status = load::<*mut u8>(window, crate::value::window::WIN_STATUSLINE);
         if load::<bool>(window, crate::value::window::WIN_FLOATING) && !status.is_null() && *status != 0 {
             h.free_string_option(status);
-            *field::<*mut u8>(window, crate::value::window::WIN_STATUSLINE) = h.empty_option;
+            *field::<*mut u8>(window, crate::value::window::WIN_STATUSLINE) = h.empty_option();
             if load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) > 0 {
                 configure_float_copy(h, window, field(window, crate::value::window::WIN_CONFIG));
             }
@@ -81,7 +81,7 @@ pub(crate) unsafe fn configure_float_copy(h: &WindowHost, window: *mut c_void, s
 unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_void) {
     unsafe {
         let status = load::<*mut u8>(window, crate::value::window::WIN_STATUSLINE);
-        let show_status = *status != 0 && (*h.last_status == 1 || *h.last_status == 2);
+        let show_status = *status != 0 && (*h.last_status() == 1 || *h.last_status() == 2);
         if load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) != 0 && !show_status {
             win_remove_status_line(h, window, false);
         } else if load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) == 0 && show_status {
@@ -91,16 +91,16 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         *field::<i32>(window, crate::value::window::WIN_HEIGHT) = load::<i32>(config, crate::value::window::CONFIG_HEIGHT).max(1);
         let relative = load::<i32>(config, super::CONFIG_RELATIVE);
         if relative == super::RELATIVE_CURSOR {
-            crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (&raw const crate::cursor::viewport::retired::reovim_viewport_host));
+            crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), (&raw const crate::cursor::viewport::retired::reovim_viewport_host));
             *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
             *field::<f64>(config, crate::value::window::CONFIG_ROW) +=
-                f64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WROW));
+                f64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WROW));
             *field::<f64>(config, crate::value::window::CONFIG_COL) +=
-                f64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WCOL));
-            *field::<i32>(config, super::CONFIG_WINDOW) = load(*h.current_win, crate::value::window::WIN_HANDLE);
+                f64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WCOL));
+            *field::<i32>(config, super::CONFIG_WINDOW) = load(*h.current_win(), crate::value::window::WIN_HANDLE);
         } else if relative == super::RELATIVE_MOUSE {
-            let (mut grid, mut row, mut col) = (*super::MOUSE_GRID, *h.mouse_row, *h.mouse_col);
-            let mouse = crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut col, h.mouse);
+            let (mut grid, mut row, mut col) = (*super::MOUSE_GRID, *h.mouse_row(), *h.mouse_col());
+            let mouse = crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut col, h.mouse());
             if !mouse.is_null() {
                 *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
                 *field::<f64>(config, crate::value::window::CONFIG_ROW) += f64::from(row);
@@ -140,14 +140,14 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         }
         if !h.multigrid() {
             let above = if load::<i32>(destination, super::CONFIG_ZINDEX) < super::MESSAGES_ZINDEX {
-                *h.command_height as i32
+                *h.command_height() as i32
             } else {
                 0
             };
             *field::<i32>(window, crate::value::window::WIN_HEIGHT) =
-                load::<i32>(window, crate::value::window::WIN_HEIGHT).min(*h.rows - *adjust - *adjust.add(2) - above);
+                load::<i32>(window, crate::value::window::WIN_HEIGHT).min(*h.rows() - *adjust - *adjust.add(2) - above);
             *field::<i32>(window, crate::value::window::WIN_WIDTH) =
-                load::<i32>(window, crate::value::window::WIN_WIDTH).min(*h.columns - *adjust.add(1) - *adjust.add(3));
+                load::<i32>(window, crate::value::window::WIN_WIDTH).min(*h.columns() - *adjust.add(1) - *adjust.add(3));
         }
         crate::value::window::frame::reovim_win_set_inner_size(window, true, h);
         h.must_redraw(super::UPDATE_VALID);
@@ -211,7 +211,7 @@ unsafe fn float_zindex_cmp(_h: &WindowHost, a: *const c_void, b: *const c_void) 
 unsafe fn win_float_remove(h: &WindowHost, bang: bool, mut count: i32) {
     unsafe {
         let mut windows = Vec::<*mut c_void>::new();
-        let mut window = *h.last_win;
+        let mut window = *h.last_win();
         while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
             windows.push(window);
             window = load(window, crate::value::window::WIN_PREV);
@@ -221,7 +221,7 @@ unsafe fn win_float_remove(h: &WindowHost, bang: bool, mut count: i32) {
             h.sort_floats(windows.as_mut_ptr(), windows.len());
         }
         for window in windows {
-            if tabpage_win_valid(h, *h.current_tab, window)
+            if tabpage_win_valid(h, *h.current_tab(), window)
                 && win_close(h, window, false, false) == 0
             {
                 break;
@@ -239,7 +239,7 @@ export!(entry "win_float_remove", entry_win_float_remove, win_float_remove, (ban
 unsafe fn win_check_anchored_floats(h: &WindowHost, anchor: *mut c_void) {
     unsafe {
         let handle = load::<i32>(anchor, crate::value::window::WIN_HANDLE);
-        let mut window = *h.last_win;
+        let mut window = *h.last_win();
         while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
             let config = field::<c_void>(window, crate::value::window::WIN_CONFIG);
             if load::<i32>(config, super::CONFIG_RELATIVE) == super::RELATIVE_WINDOW
@@ -254,10 +254,10 @@ unsafe fn win_check_anchored_floats(h: &WindowHost, anchor: *mut c_void) {
 export!(entry "win_check_anchored_floats", entry_win_check_anchored_floats, reovim_win_check_anchored_floats, win_check_anchored_floats, (anchor: *mut c_void) -> ());
 unsafe fn win_float_update_statusline(h: &WindowHost) {
     unsafe {
-        let mut window = *h.last_win;
+        let mut window = *h.last_win();
         while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
             let show = *load::<*mut u8>(window, crate::value::window::WIN_STATUSLINE) != 0
-                && (*h.last_status == 1 || *h.last_status == 2);
+                && (*h.last_status() == 1 || *h.last_status() == 2);
             if show != (load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) > 0) {
                 configure_float_copy(h, window, field(window, crate::value::window::WIN_CONFIG));
             }
@@ -268,7 +268,7 @@ unsafe fn win_float_update_statusline(h: &WindowHost) {
 export!(entry "win_float_update_statusline", entry_win_float_update_statusline, reovim_win_float_update_statusline, win_float_update_statusline, () -> ());
 unsafe fn win_float_anchor_laststatus(h: &WindowHost) {
     unsafe {
-        let mut window = first(h, *h.current_tab);
+        let mut window = first(h, *h.current_tab());
         while !window.is_null() {
             if load::<i32>(field::<c_void>(window, crate::value::window::WIN_CONFIG), super::CONFIG_RELATIVE)
                 == super::RELATIVE_LASTSTATUS
@@ -282,7 +282,7 @@ unsafe fn win_float_anchor_laststatus(h: &WindowHost) {
 export!(entry "win_float_anchor_laststatus", entry_win_float_anchor_laststatus, win_float_anchor_laststatus, () -> ());
 unsafe fn win_reconfig_floats(h: &WindowHost) {
     unsafe {
-        let mut window = *h.last_win;
+        let mut window = *h.last_win();
         while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
             configure_float_copy(h, window, field(window, crate::value::window::WIN_CONFIG));
             window = load(window, crate::value::window::WIN_PREV);
@@ -291,11 +291,11 @@ unsafe fn win_reconfig_floats(h: &WindowHost) {
 }
 export!(entry "win_reconfig_floats", entry_win_reconfig_floats, win_reconfig_floats, () -> ());
 unsafe fn win_float_valid(h: &WindowHost, window: *mut c_void) -> bool {
-    unsafe { tabpage_win_valid(h, *h.current_tab, window) && load::<bool>(window, crate::value::window::WIN_FLOATING) }
+    unsafe { tabpage_win_valid(h, *h.current_tab(), window) && load::<bool>(window, crate::value::window::WIN_FLOATING) }
 }
 unsafe fn win_float_find_preview(h: &WindowHost) -> *mut c_void {
     unsafe {
-        let mut window = *h.last_win;
+        let mut window = *h.last_win();
         while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
             if load::<bool>(window, crate::value::window::WIN_FLOAT_INFO) {
                 return window;
@@ -313,9 +313,9 @@ unsafe fn win_float_find_altwin(
 ) -> *mut c_void {
     unsafe {
         let (alternate, fallback) = if tab.is_null() {
-            (*h.prev_win, *h.first_win)
+            (*h.prev_win(), *h.first_win())
         } else {
-            debug_assert_ne!(tab, *h.current_tab);
+            debug_assert_ne!(tab, *h.current_tab());
             let first = load(tab, crate::value::window::TAB_FIRST);
             let previous = load(tab, crate::value::window::TAB_PREV);
             (
@@ -329,7 +329,7 @@ unsafe fn win_float_find_altwin(
         };
         if tabpage_win_valid(
             h,
-            if tab.is_null() { *h.current_tab } else { tab },
+            if tab.is_null() { *h.current_tab() } else { tab },
             alternate,
         ) && alternate != window
             && load::<bool>(alternate, crate::value::window::WIN_FOCUSABLE)
@@ -364,8 +364,8 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
         let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
         let config = storage.as_mut_ptr().cast::<c_void>();
         crate::value::window::eval_retired::reovim_window_init_config(config);
-        *field::<f64>(config, crate::value::window::CONFIG_COL) = f64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WCOL));
-        *field::<f64>(config, crate::value::window::CONFIG_ROW) = f64::from(load::<i32>(*h.current_win, crate::value::window::WIN_WROW));
+        *field::<f64>(config, crate::value::window::CONFIG_COL) = f64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WCOL));
+        *field::<f64>(config, crate::value::window::CONFIG_ROW) = f64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WROW));
         *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_EDITOR;
         *field::<bool>(config, super::CONFIG_FOCUSABLE) = false;
         *field::<bool>(config, crate::value::window::CONFIG_MOUSE) = true;

@@ -38,7 +38,7 @@ macro_rules! timer {
  };
 }
 timer!(find_timer_by_nr,reovim_timer_find,(number:i64)->*mut u8,{
- unsafe{let key=number as u64;let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(timer_map(),ptr::addr_of!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast(),values().array);*slot.cast::<*mut u8>()}
+ unsafe{let key=number as u64;let empty=ptr::null_mut::<u8>();let slot=crate::maps::reovim_map_get(timer_map(),ptr::addr_of!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(empty).cast(),values().array());*slot.cast::<*mut u8>()}
 });
 timer!(add_timer_info,reovim_timer_info,(ret:*mut Value,t:*mut u8)->(),{
  unsafe{
@@ -59,13 +59,13 @@ timer!(timer_stop,reovim_timer_stop,(t:*mut u8)->(),{
  unsafe{if *field::<bool>(t,STOPPED){return;}*field::<bool>(t,STOPPED)=true;let w=field::<c_void>(t,WATCHER);crate::event::watchers::entry_time_watcher_stop(w);crate::event::watchers::entry_time_watcher_close(w,Some(super::retired::timer_close_cb));}
 });
 timer!(timer_close_cb,reovim_timer_closed,(watcher:*mut c_void,data:*mut c_void)->(),{
- unsafe{let _=watcher;let ev = crate::host_tables::evaluator();let t=data.cast::<u8>();let w=field::<u8>(t,WATCHER);crate::event::multiqueue::entry_multiqueue_free((*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()).cast());crate::value::expression::reovim_callback_free((*ev).expression(),field(t,CALLBACK));let mut key=*field::<i32>(t,ID) as u64;let mut removed=core::mem::MaybeUninit::<*mut u8>::uninit();crate::maps::reovim_map_del(timer_map(),ptr::addr_of_mut!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),removed.as_mut_ptr().cast(),ptr::null_mut(),values().array);timer_decref(t);}
+ unsafe{let _=watcher;let ev = crate::host_tables::evaluator();let t=data.cast::<u8>();let w=field::<u8>(t,WATCHER);crate::event::multiqueue::entry_multiqueue_free((*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()).cast());crate::value::expression::reovim_callback_free((*ev).expression(),field(t,CALLBACK));let mut key=*field::<i32>(t,ID) as u64;let mut removed=core::mem::MaybeUninit::<*mut u8>::uninit();crate::maps::reovim_map_del(timer_map(),ptr::addr_of_mut!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),removed.as_mut_ptr().cast(),ptr::null_mut(),values().array());timer_decref(t);}
 });
 timer!(timer_start,reovim_timer_start,(timeout:i64,repeat:i32,callback:*const Callback)->u64,{
  unsafe{
   let t=crate::allocation::xmalloc(TIMER_SIZE).cast::<u8>();*field::<i32>(t,REFS)=1;*field::<bool>(t,STOPPED)=false;*field::<bool>(t,PAUSED)=false;*field::<i32>(t,ERRORS)=0;*field::<i32>(t,REPEAT)=repeat;*field::<i64>(t,TIMEOUT)=timeout;*field::<i32>(t,ID)=hosts::last_timer_id as i32;hosts::last_timer_id=hosts::last_timer_id.wrapping_add(1);*field::<Callback>(t,CALLBACK)= *callback;
   let w=field::<u8>(t,WATCHER);hosts::reovim_timer_initialize(w.cast(),t.cast());*w.add(WATCHER_OFFSETS[0]).cast::<*mut c_void>()=hosts::reovim_timer_new_queue();*w.add(WATCHER_OFFSETS[1]).cast::<bool>()=true;crate::event::watchers::entry_time_watcher_start(w.cast(),hosts::reovim_timer_due_cb,timeout as u64,timeout as u64);
-  let key=*field::<i32>(t,ID) as u64;let slot=crate::maps::reovim_map_put_ref(timer_map(),ptr::addr_of!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(t).cast(),ptr::null_mut(),ptr::null_mut(),values().array);*slot.cast::<*mut u8>()=t;key
+  let key=*field::<i32>(t,ID) as u64;let slot=crate::maps::reovim_map_put_ref(timer_map(),ptr::addr_of!(key).cast(),8,1,core::mem::size_of::<*mut u8>(),ptr::addr_of!(t).cast(),ptr::null_mut(),ptr::null_mut(),values().array());*slot.cast::<*mut u8>()=t;key
  }
 });
 timer!(timer_due_cb,reovim_timer_due,(watcher:*mut c_void,data:*mut c_void)->(),{

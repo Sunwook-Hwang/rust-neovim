@@ -22,7 +22,7 @@ unsafe fn tv_op_blob(
         }
         let n = (*src).array.len;
         if n > 0 {
-            garray::grow(values(e).array, &raw mut (*dest).array, n);
+            garray::grow(values(e).array(), &raw mut (*dest).array, n);
             ptr::copy(
                 (*src).array.data.cast::<u8>(),
                 (*dest)
@@ -113,13 +113,21 @@ unsafe fn tv_op_string(
         }
         let mut buf = [0u8; 65];
         let rhs = value_string(values(e), b, buf.as_mut_ptr());
-        let rhs = if rhs.is_null() { values(e).empty } else { rhs };
+        let rhs = if rhs.is_null() {
+            values(e).empty()
+        } else {
+            rhs
+        };
         if grow_string_tv(e, a, rhs) == 1 {
             return 1;
         }
         let mut left_buf = [0u8; 65];
         let lhs = value_string(values(e), a, left_buf.as_mut_ptr());
-        let lhs = if lhs.is_null() { values(e).empty } else { lhs };
+        let lhs = if lhs.is_null() {
+            values(e).empty()
+        } else {
+            lhs
+        };
         let n1 = garray::string_len(lhs);
         let n2 = garray::string_len(rhs);
         let dest = crate::allocation::xmalloc(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();

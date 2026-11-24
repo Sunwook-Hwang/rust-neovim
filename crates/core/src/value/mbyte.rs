@@ -750,7 +750,11 @@ unsafe fn string_convert_ext(
 unsafe fn as_string(h: &MbyteHost, value: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let s = value_string(&*h.values(), value, buf);
-        if s.is_null() { (*h.values()).empty } else { s }
+        if s.is_null() {
+            (*h.values()).empty()
+        } else {
+            s
+        }
     }
 }
 unsafe fn f_iconv(h: &MbyteHost, args: *mut Value, ret: *mut Value, _data: *mut c_void) {

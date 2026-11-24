@@ -89,7 +89,7 @@ unsafe fn string(h: &Host, value: *const Value, buffer: *mut u8) -> *const u8 {
     unsafe {
         let v = value_host(h);
         let text = crate::value::reovim_tv_get_string_buf_chk(v, value, buffer);
-        if text.is_null() { (*v).empty } else { text }
+        if text.is_null() { (*v).empty() } else { text }
     }
 }
 /// # Safety

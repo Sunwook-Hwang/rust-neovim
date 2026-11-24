@@ -169,7 +169,7 @@ pub(super) unsafe fn kernel_check(
                 debug_assert!(length <= i32::MAX as usize);
                 let length = length as i32;
                 state.word_end = v + length;
-                let position = field::<crate::value::mbyte::Position>(w, windows.win_cursor);
+                let position = field::<crate::value::mbyte::Position>(w, windows.win_cursor());
                 if kind != SPELL_COUNT
                     && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 0x10
                         != 0

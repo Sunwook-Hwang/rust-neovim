@@ -744,7 +744,7 @@ filesystem!(reovim_fs_read_blob,(h,file:*mut c_void,result:*mut Value,offset:i64
         return 1;
     }
     garray::reovim_ga_grow(
-        retired::reovim_value_host.array,
+        retired::reovim_value_host.array(),
         ptr::addr_of_mut!((*blob).array),
         size as i32,
     );
@@ -848,7 +848,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                     ptr::copy_nonoverlapping(buffer.as_ptr().offset(start), text, len as usize);
                     *text.offset(len) = 0;
                 } else {
-                    text = (*v.array).realloc(previous.cast(), (previous_len + len + 1) as usize)
+                    text = (*v.array()).realloc(previous.cast(), (previous_len + len + 1) as usize)
                         .cast::<u8>();
                     ptr::copy_nonoverlapping(
                         buffer.as_ptr().offset(start),
@@ -932,7 +932,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                 } else {
                     ((previous_size * 3) / 2).max(fragment * 2 + previous_len)
                 };
-                previous = (*v.array).realloc(previous.cast(), previous_size as usize).cast();
+                previous = (*v.array()).realloc(previous.cast(), previous_size as usize).cast();
             }
             ptr::copy_nonoverlapping(
                 buffer.as_ptr().offset(start),
@@ -1031,7 +1031,7 @@ filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
             );
         }
     }
-    garray::reovim_ga_clear_strings(v.array, array);
+    garray::reovim_ga_clear_strings(v.array(), array);
 });
 #[repr(C, align(16))]
 struct ExpandStorage([core::mem::MaybeUninit<u8>; 1024]);
@@ -1113,7 +1113,7 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
     }
     let mut array = core::mem::MaybeUninit::<GArray>::uninit();
     garray::reovim_ga_init(
-        v.array,
+        v.array(),
         array.as_mut_ptr(),
         core::mem::size_of::<*mut u8>() as i32,
         10,
@@ -1128,7 +1128,7 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
     );
     if (*result).kind == STRING {
         (*result).data.string =
-            garray::reovim_ga_concat_strings(v.array, array, c"\n".as_ptr().cast());
+            garray::reovim_ga_concat_strings(v.array(), array, c"\n".as_ptr().cast());
     } else {
         list_alloc_ret(v, result, (*array).len as isize);
         for index in 0..(*array).len as usize {
@@ -1140,7 +1140,7 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
             );
         }
     }
-    garray::reovim_ga_clear_strings(v.array, array);
+    garray::reovim_ga_clear_strings(v.array(), array);
 });
 filesystem!(reovim_fs_glob2regpat,(h,args:*mut Value,result:*mut Value)->(),{
     let pattern = control::reovim_value_string_checked((&raw const retired::reovim_value_control_host), args);
@@ -1539,7 +1539,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                 if component > path && !h.absolute_path(buffer) {
                     let old_length = garray::string_len(path);
                     let buffer_length = garray::string_len(buffer);
-                    path = (*v.array).realloc(path.cast(), old_length + buffer_length + 1).cast();
+                    path = (*v.array()).realloc(path.cast(), old_length + buffer_length + 1).cast();
                     ptr::copy_nonoverlapping(buffer, h.path_tail(path), buffer_length + 1);
                 } else {
                     crate::allocation::xfree(path.cast());
@@ -1645,7 +1645,7 @@ impl Fs {
     unsafe fn window_directory(&self) -> *const u8 {
         unsafe {
             let w = &retired::reovim_window_host;
-            *(*w.current_win)
+            *(*w.current_win())
                 .cast::<u8>()
                 .add(crate::value::window::WIN_LOCALDIR)
                 .cast::<*const u8>()
@@ -1655,7 +1655,7 @@ impl Fs {
     unsafe fn tab_directory(&self) -> *const u8 {
         unsafe {
             let w = &retired::reovim_window_host;
-            *(*w.current_tab)
+            *(*w.current_tab())
                 .cast::<u8>()
                 .add(crate::value::window::TAB_LOCALDIR)
                 .cast::<*const u8>()
@@ -1711,11 +1711,11 @@ impl Fs {
     }
     #[inline]
     unsafe fn current_tab(&self) -> *mut c_void {
-        unsafe { *retired::reovim_window_host.current_tab }
+        unsafe { *retired::reovim_window_host.current_tab() }
     }
     #[inline]
     unsafe fn current_window(&self) -> *mut c_void {
-        unsafe { *retired::reovim_window_host.current_win }
+        unsafe { *retired::reovim_window_host.current_win() }
     }
     #[inline]
     unsafe fn find_window(&self, arg: *mut Value, tab: *mut c_void) -> *mut c_void {
@@ -1748,7 +1748,7 @@ impl Fs {
     unsafe fn suffixes(&self) -> *const u8 {
         unsafe {
             let w = &retired::reovim_window_host;
-            *(*w.current_buf)
+            *(*w.current_buf())
                 .cast::<u8>()
                 .add(crate::value::window::CLEANUP_B_P_SUA)
                 .cast::<*const u8>()

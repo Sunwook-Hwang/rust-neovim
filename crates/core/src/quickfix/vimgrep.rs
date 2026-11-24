@@ -166,7 +166,7 @@ unsafe fn matches(
             if flags & FLAGS[0] == 0 {
                 while regex::reovim_vim_regexec_multi(
                     m,
-                    *w.current_win,
+                    *w.current_win(),
                     b,
                     line,
                     col,
@@ -290,12 +290,12 @@ unsafe fn jump_match(
 ) {
     unsafe {
         let w = retired::window_host();
-        let before = *w.current_buf;
+        let before = *w.current_buf();
         jump::reovim_qf_jump(s, 0, 0, force);
-        if before != *w.current_buf {
+        if before != *w.current_buf() {
             *redraw = false;
         }
-        if *w.current_buf == first && !dir.is_null() {
+        if *w.current_buf() == first && !dir.is_null() {
             let mut e: Exarg = mem::zeroed();
             e.arg = dir;
             e.cmdidx = dummy::IDS[1];
@@ -468,7 +468,7 @@ unsafe fn execute(e: *mut Exarg) {
         }
         let name = name((*e).cmdidx);
         let event = |post: bool| {
-            let b = *w.current_buf;
+            let b = *w.current_buf();
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 name,
@@ -523,7 +523,7 @@ unsafe fn execute(e: *mut Exarg) {
                 super::reovim_qf_decrement_busy(owner);
                 if valid && redraw {
                     fold::reovim_fold_update_all(
-                        *w.current_win,
+                        *w.current_win(),
                         &raw const crate::fold::retired::reovim_fold_mutation_host,
                     );
                 }

@@ -458,7 +458,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(
     unsafe {
         let h = &*host;
         let w = &*h.window();
-        let mut b = *w.first_buffer;
+        let mut b = *w.first_buffer();
         while !b.is_null() {
             match mode {
                 0 => {
@@ -577,7 +577,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
     unsafe {
         let h = &*host;
         let w = &*h.window();
-        let mut b = *w.first_buffer;
+        let mut b = *w.first_buffer();
         while !b.is_null() {
             let m = (*line_state(b, h)).file;
             if !m.is_null() && !(*m).name.is_null() {
@@ -655,21 +655,21 @@ pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *cons
             offset -= 1;
         }
         let n = reovim_ml_find_offset(*(*h.lines()).current(), 0, &mut offset, false, h.lines());
-        let win = *w.current_win;
+        let win = *w.current_win();
         if n < 1 {
-            (*field::<Position>(win, w.win_cursor)).line =
+            (*field::<Position>(win, w.win_cursor())).line =
                 (*line_state(*(*h.lines()).current(), h)).count;
             *field::<i32>(win, crate::value::window::WIN_CURSWANT) = i32::MAX;
             super::native::coladvance(win, i32::MAX);
         } else {
-            field::<Position>(win, w.win_cursor).write(Position {
+            field::<Position>(win, w.win_cursor()).write(Position {
                 line: n,
                 col: offset,
                 extra: 0,
             });
             *field::<i32>(win, crate::value::window::WIN_SET_CURSWANT) = 1;
         }
-        crate::cursor::reovim_check_cursor(*w.current_win, crate::host_tables::cursor());
+        crate::cursor::reovim_check_cursor(*w.current_win(), crate::host_tables::cursor());
         super::native::mb_adjust_cursor();
     }
 }

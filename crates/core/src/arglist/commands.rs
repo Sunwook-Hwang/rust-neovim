@@ -20,7 +20,7 @@ pub(super) struct CommandHost;
 unsafe fn index(h: &Host) -> *mut i32 {
     unsafe {
         field(
-            *(*h.windows).current_win,
+            *(*h.windows).current_win(),
             crate::value::window::WIN_ARG_INDEX,
         )
     }
@@ -47,28 +47,28 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         }
         if !split
             && (*entry(current_list(h), arg)).number
-                != load::<i32>(*w.current_buf, crate::value::window::BUF_NUMBER)
+                != load::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER)
             && !reovim_check_can_set_curbuf_forceit((*e).forceit, w)
         {
             return;
         }
-        reovim_setpcmark(w.marks_host);
-        if split || *w.tab_modifier != 0 {
+        reovim_setpcmark(w.marks_host());
+        if split || *w.tab_modifier() != 0 {
             if reovim_win_split(0, 0, w) == 0 {
                 return;
             }
-            *field::<i32>(*w.current_win, crate::value::window::WIN_SCROLLBIND) = 0;
-            *field::<i32>(*w.current_win, crate::value::window::WIN_CURSORBIND) = 0;
+            *field::<i32>(*w.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
+            *field::<i32>(*w.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
         } else {
             let mut other = true;
-            if reovim_buf_hide(*w.current_buf, w) {
+            if reovim_buf_hide(*w.current_buf(), w) {
                 let p = (*h.paths).fix_name(reovim_arglist_name(entry(current_list(h), arg), h));
-                other = reovim_otherfile_buf(*w.current_buf, p, ptr::null_mut(), false, w);
+                other = reovim_otherfile_buf(*w.current_buf(), p, ptr::null_mut(), false, w);
                 reovim_xfree(p.cast(), h.allocation);
             }
-            if (!reovim_buf_hide(*w.current_buf, w) || !other)
+            if (!reovim_buf_hide(*w.current_buf(), w) || !other)
                 && reovim_cmd_check_changed(
-                    *w.current_buf,
+                    *w.current_buf(),
                     1 | 16 | if other { 0 } else { 2 } | if (*e).forceit != 0 { 4 } else { 0 },
                     c.buffers(),
                 )
@@ -80,7 +80,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         if arg == count(h) - 1 && current_list(h) == h.global {
             *h.had_last = true;
         }
-        let win = *w.current_win;
+        let win = *w.current_win();
         let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);
         let flags = i32::from(reovim_buf_hide(
             load(win, crate::value::window::WIN_BUFFER),
@@ -89,7 +89,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win) == 0 {
             *index(h) = saved;
         } else if (*e).cmdidx != c.argdo() {
-            reovim_setmark(i32::from(b'\''), w.marks_host);
+            reovim_setmark(i32::from(b'\''), w.marks_host());
         }
     }
 }
@@ -134,9 +134,9 @@ pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) {
         let h = &*c.state();
         let w = &*h.windows;
         let flags = 1 | 16 | if (*e).forceit != 0 { 4 } else { 0 };
-        if !reovim_buf_hide(*w.current_buf, w)
+        if !reovim_buf_hide(*w.current_buf(), w)
             && (*e).cmdidx != c.snext()
-            && reovim_cmd_check_changed(*w.current_buf, flags, c.buffers())
+            && reovim_cmd_check_changed(*w.current_buf(), flags, c.buffers())
         {
             return;
         }
@@ -162,7 +162,7 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
             }
             super::reovim_arglist_unlink(current_list(h), h);
             if (*e).cmdidx == c.global() {
-                *field(*w.current_win, crate::value::window::WIN_ALIST) = h.global;
+                *field(*w.current_win(), crate::value::window::WIN_ALIST) = h.global;
             } else {
                 super::reovim_arglist_new(h);
             }
@@ -189,7 +189,7 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
             c.columns(items, count(h), *index(h));
             reovim_xfree(items.cast(), h.allocation);
         } else if (*e).cmdidx == c.local() {
-            let dest = list_of(*w.current_win, h);
+            let dest = list_of(*w.current_win(), h);
             crate::garray::grow(h.arrays, &raw mut (*dest).entries, (*h.global).entries.len);
             for i in 0..(*h.global).entries.len {
                 let item = entry(h.global, i);
@@ -224,8 +224,8 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
         }
         reovim_maketitle(w);
         if *index(h) == 0
-            && load::<i32>(*w.current_buf, c.memline_flags()) & 1 != 0
-            && (load::<*mut u8>(*w.current_buf, crate::value::window::BUFFER_FULL_NAME).is_null()
+            && load::<i32>(*w.current_buf(), c.memline_flags()) & 1 != 0
+            && (load::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null()
                 || reusable)
         {
             target = 0;

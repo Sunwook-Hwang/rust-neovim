@@ -58,7 +58,7 @@ unsafe fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
 }
 
 unsafe fn current_list(h: &Host) -> *mut ArgList {
-    unsafe { list_of(*(*h.windows).current_win, h) }
+    unsafe { list_of(*(*h.windows).current_win(), h) }
 }
 
 unsafe fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
@@ -114,7 +114,7 @@ unsafe extern "C" fn reovim_arglist_unlink(list: *mut ArgList, h: &Host) {
 
 unsafe extern "C" fn reovim_arglist_new(h: &Host) {
     unsafe {
-        let win = *(*h.windows).current_win;
+        let win = *(*h.windows).current_win();
         let list = reovim_xmalloc(size_of::<ArgList>(), h.allocation).cast::<ArgList>();
         *field(win, crate::value::window::WIN_ALIST) = list;
         (*list).refs = 1;
@@ -141,7 +141,7 @@ unsafe extern "C" fn reovim_arglist_add(
     h: &Host,
 ) {
     unsafe {
-        let win = *(*h.windows).current_win;
+        let win = *(*h.windows).current_win();
         if name.is_null() || reovim_arglist_check_locked(h) == 0 {
             return;
         }
@@ -211,7 +211,7 @@ unsafe extern "C" fn reovim_arglist_add_list(
         if reovim_arglist_check_locked(h) == 0 {
             return;
         }
-        let win = *windows.current_win;
+        let win = *windows.current_win();
         let list = list_of(win, h);
         grow(h.arrays, &raw mut (*list).entries, count);
         let current = current_list(h);

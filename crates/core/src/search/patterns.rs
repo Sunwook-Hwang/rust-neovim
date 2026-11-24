@@ -2913,7 +2913,7 @@ impl SearchHost {
         unsafe {
             let mut column = 0;
             crate::cursor::plines::reovim_getvcol(
-                *(*crate::host_tables::window()).current_win,
+                *(*crate::host_tables::window()).current_win(),
                 a0,
                 core::ptr::null_mut(),
                 &mut column,

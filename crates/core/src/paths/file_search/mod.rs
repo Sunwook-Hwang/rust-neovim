@@ -184,7 +184,7 @@ unsafe extern "C" fn fs_fileid(path: *const u8, id: *mut FileId) -> bool {
 unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
     unsafe {
         let win = &crate::value::window::reovim_window_host;
-        *(*win.current_buf)
+        *(*win.current_buf())
             .cast::<u8>()
             .add(crate::value::window::BUFFER_FULL_NAME)
             .cast::<*mut u8>()
@@ -194,9 +194,9 @@ unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
 unsafe extern "C" fn fs_column() -> i32 {
     unsafe {
         let win = &crate::value::window::reovim_window_host;
-        (*(*win.current_win)
+        (*(*win.current_win())
             .cast::<u8>()
-            .add(win.win_cursor)
+            .add(win.win_cursor())
             .cast::<crate::value::mbyte::Position>())
         .col
     }
@@ -217,7 +217,7 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::expression::evaluator::pa
 {
     unsafe {
         let win = &crate::value::window::reovim_window_host;
-        *(*win.current_buf)
+        *(*win.current_buf())
             .cast::<u8>()
             .add(crate::options::BUFFER_SCRIPT_CONTEXTS)
             .cast::<crate::value::expression::evaluator::parser::ScriptContext>()
@@ -228,7 +228,7 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::expression::evaluator::pa
 unsafe extern "C" fn fs_insecure() -> bool {
     unsafe {
         let win = &crate::value::window::reovim_window_host;
-        was_set_insecurely(*win.current_win, K_OPT_INCLUDEEXPR, OPT_LOCAL) != 0
+        was_set_insecurely(*win.current_win(), K_OPT_INCLUDEEXPR, OPT_LOCAL) != 0
     }
 }
 
@@ -261,7 +261,7 @@ unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory:
             pattern.cast(),
             directory.cast(),
             false,
-            *win.current_buf,
+            *win.current_buf(),
         );
     }
 }

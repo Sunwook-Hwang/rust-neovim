@@ -503,7 +503,7 @@ unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let cur = crate::host_tables::cursor();
-        let p = field::<Position>(win, w.win_cursor);
+        let p = field::<Position>(win, w.win_cursor());
         if (*p).line >= lo {
             if (*p).line >= hi {
                 (*p).line += extra;
@@ -583,7 +583,7 @@ unsafe fn fix_columns(
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let cur = crate::host_tables::cursor();
-        let mode = if win == *w.current_win
+        let mode = if win == *w.current_win()
             && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 16i32 != 0
         {
             0
@@ -592,7 +592,7 @@ unsafe fn fix_columns(
         };
         fix_position(
             read(win, crate::value::window::WIN_BUFFER),
-            field(win, w.win_cursor),
+            field(win, w.win_cursor()),
             sr,
             sc,
             er,
@@ -796,7 +796,7 @@ unsafe fn set_lines(
                 let visual = (&raw mut crate::startup::globals_retired::VIsual)
                     .cast::<crate::value::mbyte::Position>();
                 if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-                    && b == *w.current_buf
+                    && b == *w.current_buf()
                     && (*visual).line >= start as i32
                 {
                     if (*visual).line >= end as i32 {
@@ -826,11 +826,11 @@ unsafe fn set_lines(
                     (&raw const reovim_storage_view_host)
                         .cast::<crate::storage::change::views::ViewHost>(),
                 );
-                let mut tab = *w.first_tab;
+                let mut tab = *w.first_tab();
                 while !tab.is_null() {
                     // The active tab's window list lives in firstwin, not tp_firstwin.
-                    let mut win = if tab == *w.current_tab {
-                        *w.first_win
+                    let mut win = if tab == *w.current_tab() {
+                        *w.first_win()
                     } else {
                         read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                     };
@@ -1071,7 +1071,7 @@ unsafe fn set_text(
                 (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
             );
             if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
-                && b == *w.current_buf
+                && b == *w.current_buf()
                 && *(&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>() != 22
             {
                 fix_position(
@@ -1110,17 +1110,17 @@ unsafe fn set_text(
                 (&raw const reovim_storage_view_host)
                     .cast::<crate::storage::change::views::ViewHost>(),
             );
-            let mut tab = *w.first_tab;
+            let mut tab = *w.first_tab();
             while !tab.is_null() {
                 // The active tab's window list lives in firstwin, not tp_firstwin.
-                let mut win = if tab == *w.current_tab {
-                    *w.first_win
+                let mut win = if tab == *w.current_tab() {
+                    *w.first_win()
                 } else {
                     read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
                 };
                 while !win.is_null() {
                     if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b {
-                        let pos = read::<Position>(win, w.win_cursor);
+                        let pos = read::<Position>(win, w.win_cursor());
                         if pos.line >= sr as i32 && pos.line <= er as i32 {
                             fix_columns(
                                 win,
@@ -1301,19 +1301,19 @@ unsafe fn set_name(id: i32, name: String, e: *mut Error, scratch: *mut c_void) {
             &mut saved,
         );
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let is_current = b == *w.current_buf;
-        let acd = *w.acd;
+        let is_current = b == *w.current_buf();
+        let acd = *w.acd();
         if !is_current {
-            *w.redrawing_disabled += 1;
-            *w.acd.cast_mut() = 0;
+            *w.redrawing_disabled() += 1;
+            *w.acd().cast_mut() = 0;
         }
         aucmd_prepbuf(scratch.cast(), b);
         let ret =
             write_commands::reovim_write_rename(name.data, (&raw const reovim_write_host).cast());
         aucmd_restbuf(scratch.cast());
         if !is_current {
-            *w.redrawing_disabled -= 1;
-            *w.acd.cast_mut() = acd;
+            *w.redrawing_disabled() -= 1;
+            *w.acd().cast_mut() = acd;
         }
         helpers::reovim_api_try_leave(
             &raw const crate::api::helpers::reovim_api_helpers_host,
@@ -1399,7 +1399,7 @@ unsafe fn find_mark(b: *mut c_void, name: String, e: *mut Error) -> *mut value::
     unsafe {
         let mark = value::marks::reovim_mark_get(
             b,
-            *(*(&raw const reovim_window_host).cast::<WindowHost>()).current_win,
+            *(*(&raw const reovim_window_host).cast::<WindowHost>()).current_win(),
             ptr::null_mut(),
             2i32,
             *name.data as i32,

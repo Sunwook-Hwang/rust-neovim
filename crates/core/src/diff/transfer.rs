@@ -64,19 +64,19 @@ impl Region {
             let w = tabs.windows();
             let h = &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0;
             let mut empty = buffer::reovim_buffer_empty(
-                *w.current_buf,
+                *w.current_buf(),
                 (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
             );
             let mut added = 0;
             for _ in 0..self.delete {
-                empty = load::<i32>(*w.current_buf, crate::value::window::BUF_LINES) == 1;
+                empty = load::<i32>(*w.current_buf(), crate::value::window::BUF_LINES) == 1;
                 if memline::reovim_ml_delete_current(self.first, 0, h) == 1 {
                     added -= 1;
                 }
             }
             let mut i = 0;
             while i < (*block).count[from] - self.skip_start - self.skip_end {
-                let source = load::<Buffers>(*w.current_tab, tabs.buffers)[from];
+                let source = load::<Buffers>(*w.current_tab(), tabs.buffers)[from];
                 let nr = (*block).line[from] + self.skip_start + i;
                 if nr > load(source, crate::value::window::BUF_LINES) {
                     break;
@@ -85,7 +85,7 @@ impl Region {
                 memline::reovim_ml_append_current(self.first + i - 1, line, 0, 0, h);
                 xfree(line.cast());
                 added += 1;
-                if empty && load::<i32>(*w.current_buf, crate::value::window::BUF_LINES) == 2 {
+                if empty && load::<i32>(*w.current_buf(), crate::value::window::BUF_LINES) == 2 {
                     empty = false;
                     memline::reovim_ml_delete_current(2, 0, h);
                 }
@@ -108,18 +108,18 @@ impl Region {
                     0,
                     &raw const crate::value::marks::retired::reovim_mark_host,
                 );
-                let cursor = field::<i32>(*w.current_win, w.win_cursor);
+                let cursor = field::<i32>(*w.current_win(), w.win_cursor());
                 if *cursor >= self.first {
                     if *cursor >= end {
                         *cursor = (*cursor + added)
-                            .min(load(*w.current_buf, crate::value::window::BUF_LINES));
+                            .min(load(*w.current_buf(), crate::value::window::BUF_LINES));
                     } else if added < 0 {
                         *cursor = self.first;
                     }
                 }
             }
             extmark::abi::reovim_em_extmark_adjust(
-                *w.current_buf,
+                *w.current_buf(),
                 self.first,
                 end - 1,
                 i32::MAX,
@@ -127,7 +127,7 @@ impl Region {
                 1,
             );
             views::reovim_change_lines(
-                *w.current_buf,
+                *w.current_buf(),
                 self.first,
                 0,
                 end,
@@ -188,13 +188,13 @@ pub(super) unsafe extern "C" fn reovim_diffgetput(
                     && (0..super::SLOTS).all(|i| {
                         i == from
                             || i == to
-                            || load::<Buffers>(*w.current_tab, tabs.buffers)[i].is_null()
+                            || load::<Buffers>(*w.current_tab(), tabs.buffers)[i].is_null()
                             || reovim_diff_equal_entry(&*block, from, i, tabs)
                     })
                 {
                     // The fold update uses the saved line/count arrays after unlinking this block.
                     removed = Some(ptr::read(block));
-                    block = reovim_diff_free(field(*w.current_tab, tabs.first), prev, block);
+                    block = reovim_diff_free(field(*w.current_tab(), tabs.first), prev, block);
                 }
                 region.changed(added, tabs);
                 if let Some(saved) = &removed {

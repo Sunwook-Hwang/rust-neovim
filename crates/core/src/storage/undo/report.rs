@@ -72,7 +72,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         if !header.is_null() {
             format_time(text.as_mut_ptr(), text.len(), (*header).time);
         }
-        let mut win = *w.first_win;
+        let mut win = *w.first_win();
         while !win.is_null() {
             if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == current(u)
                 && *field::<i64>(win, crate::value::window::WIN_CONCEAL) > 0
@@ -81,8 +81,8 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             }
             win = *field(win, crate::value::window::WIN_NEXT);
         }
-        if *w.visual_active {
-            retired::check_pos(current(u), w.visual);
+        if *w.visual_active() {
+            retired::check_pos(current(u), w.visual());
         }
         retired::reovim_undo_native_summary(
             kind,

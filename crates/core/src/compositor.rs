@@ -480,7 +480,7 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         let mut index = (*h.layers()).size;
         while index > 0 && (*layer(h, index - 1)).zindex > (*grid).zindex { index -= 1; }
         let w = &*h.windows();
-        let win = *w.current_win;
+        let win = *w.current_win();
         if !win.is_null() && layer(h, index - 1) == win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>() && (*layer(h, index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
         retired::reovim_compositor_reserve((*h.layers()).size + 1);
         (*h.layers()).size += 1;
@@ -531,7 +531,7 @@ internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
     }
     if crate::ui::reovim_ui_has(6, h.ui()) {
         let w = &*h.windows();
-        let mut win = *w.first_win;
+        let mut win = *w.first_win();
         while !win.is_null() {
             let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
             if (*grid).mouse_enabled && contains(grid, row, col, load(win, crate::value::window::WIN_ROW), load(win, crate::value::window::WIN_COL)) { return grid; }
@@ -546,7 +546,7 @@ internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h
         if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) { return grid; }
     }
     let w = &*h.windows();
-    let mut win = *w.first_win;
+    let mut win = *w.first_win();
     while !win.is_null() {
         let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
         if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !load::<bool>(win, crate::value::window::WIN_HIDE) { return grid; }

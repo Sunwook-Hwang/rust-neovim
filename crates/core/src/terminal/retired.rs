@@ -494,7 +494,7 @@ pub(super) fn mouse() -> &'static Mouse {
 
 pub(super) fn cells() -> &'static Cells {
     CELLS.get_or_init(|| unsafe {
-        let cur = *reovim_window_host.current_buf;
+        let cur = *reovim_window_host.current_buf();
         let scbk_ptr = option_variable(&REOVIM_OPTION_HOST.0, K_OPT_SCROLLBACK, OPT_LOCAL);
         let opt = (scbk_ptr as usize).wrapping_sub(cur as usize);
         Cells {
@@ -577,7 +577,7 @@ pub(super) fn refresh_host() -> &'static Refresh {
             view_width: crate::value::window::WIN_VIEW_WIDTH,
             leftcol: crate::value::window::WIN_LEFTCOL,
             topline: crate::value::window::WIN_TOPLINE,
-            cursor: reovim_window_host.win_cursor,
+            cursor: reovim_window_host.win_cursor(),
             win_rl: crate::options::RIGHTLEFT_WINDOW,
             timer: timer_ptr,
             timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
@@ -622,7 +622,7 @@ pub(super) fn owner() -> &'static Owner {
             win_buf: crate::value::window::WIN_BUFFER,
             win_next: crate::value::window::WIN_NEXT,
             status: crate::value::window::WIN_REDR_STATUS,
-            cursor: reovim_window_host.win_cursor,
+            cursor: reovim_window_host.win_cursor(),
             scb: crate::value::window::WIN_SCROLLBIND,
             crb: crate::value::window::WIN_CURSORBIND,
             screen_cbs: (&raw mut VTERM_SCREEN_CALLBACKS).cast(),

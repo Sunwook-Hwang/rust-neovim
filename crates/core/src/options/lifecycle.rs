@@ -60,12 +60,12 @@ lifecycle!(reovim_is_option_hidden,(index:i32)->bool,h,{
     load::<bool>(option,super::OPTION_IMMUTABLE) && load::<*mut c_void>(option,super::OPTION_VAR)==ptr::addr_of_mut!((*field::<OptionValue>(option,super::OPTION_DEFAULT)).data).cast()
 });
 lifecycle!(reovim_get_option_varp_scope_from,(index:i32,flags:i32,buffer:*mut c_void,window:*mut c_void)->*mut c_void,h,{reovim_get_varp_scope_from(reovim_get_option(index),flags,buffer,window,h)});
-lifecycle!(reovim_get_varp,(option:*mut c_void)->*mut c_void,h,{let w=&*h.windows();reovim_get_varp_from(option,*w.current_buf,*w.current_win,h)});
-lifecycle!(reovim_get_varp_scope,(option:*mut c_void,flags:i32)->*mut c_void,h,{let w=&*h.windows();reovim_get_varp_scope_from(option,flags,*w.current_buf,*w.current_win,h)});
+lifecycle!(reovim_get_varp,(option:*mut c_void)->*mut c_void,h,{let w=&*h.windows();reovim_get_varp_from(option,*w.current_buf(),*w.current_win(),h)});
+lifecycle!(reovim_get_varp_scope,(option:*mut c_void,flags:i32)->*mut c_void,h,{let w=&*h.windows();reovim_get_varp_scope_from(option,flags,*w.current_buf(),*w.current_win(),h)});
 lifecycle!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,h,{let value=load(buffer,super::BUFFER_BACKUP_FLAGS);if value!=0 {value} else {*(&raw const crate::startup::globals_retired::bkc_flags).cast::<u32>()}});
 lifecycle!(reovim_get_ve_flags,(window:*mut c_void)->u32,h,{let value=load(window,super::WINDOW_VIRTUAL_FLAGS);(if value!=0 {value} else {*(&raw const crate::startup::globals_retired::ve_flags).cast::<u32>()}) & !VIRTUAL_MASK});
 lifecycle!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,h,{let _=h;let value=load(window,WINDOW_SIDE_SCROLL);if value<0 {*(&raw const crate::startup::globals_retired::p_siso).cast::<i64>()} else {value}});
-lifecycle!(reovim_check_redraw,(flags:u32)->(),h,{let w=&*h.windows();reovim_check_redraw_for(*w.current_buf,*w.current_win,flags,h)});
+lifecycle!(reovim_check_redraw,(flags:u32)->(),h,{let w=&*h.windows();reovim_check_redraw_for(*w.current_buf(),*w.current_win(),flags,h)});
 lifecycle!(reovim_redraw_titles,()->(),h,{*super::NEED_TITLE=true;*h.tabline_redraw()=true});
 lifecycle!(reovim_check_blending,(window:*mut c_void)->(),h,{let _=h;*field::<bool>(window,WINDOW_BLENDING)=load::<i64>(window,WINDOW_BLEND)>0 || (load::<bool>(window,WINDOW_FLOATING)&&load::<bool>(window,WINDOW_SHADOW))});
 lifecycle!(reovim_check_win_options,(window:*mut c_void)->(),h,{reovim_check_winopt(field::<c_void>(window,WINDOW_OPTIONS),h);reovim_check_winopt(field::<c_void>(window,WINDOW_ALL_OPTIONS),h)});
@@ -89,7 +89,7 @@ lifecycle!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(
 lifecycle!(reovim_set_init_tablocal,()->(),h,{*(&raw mut crate::startup::globals_retired::p_ch).cast::<i64>()=(*field::<OptionValue>(reovim_get_option(COMMAND_HEIGHT_INDEX),super::OPTION_DEFAULT)).data.number});
 lifecycle!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),h,{*h.insert_mode_global()=load(buffer,super::BUFFER_INSERT_MODE)});
 lifecycle!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),h,{*h.search_mode_global()=load(buffer,super::BUFFER_SEARCH_MODE)});
-lifecycle!(reovim_reset_modifiable,()->(),h,{*field::<i32>(*(*h.windows()).current_buf,super::BUFFER_MODIFIABLE)=0;*super::MODIFIABLE_GLOBAL.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
+lifecycle!(reovim_reset_modifiable,()->(),h,{*field::<i32>(*(*h.windows()).current_buf(),super::BUFFER_MODIFIABLE)=0;*super::MODIFIABLE_GLOBAL.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
 lifecycle!(reovim_set_title_defaults,()->(),h,{let _=h;for (index,variable) in [(TITLE_INDEX,(&raw mut crate::startup::globals_retired::p_title).cast::<i32>()),(ICON_INDEX,(&raw mut crate::startup::globals_retired::p_icon).cast::<i32>())] {if !reovim_option_was_set(index) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}});*variable=0;}}});
 
 pub(crate) unsafe fn set_init_tablocal() {

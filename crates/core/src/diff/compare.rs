@@ -137,7 +137,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
 ) -> bool {
     unsafe {
         let windows = tabs.windows();
-        let buffers = &*field::<Buffers>(*windows.current_tab, tabs.buffers);
+        let buffers = &*field::<Buffers>(*windows.current_tab(), tabs.buffers);
         if block.count[a] != block.count[b]
             || !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES)
         {

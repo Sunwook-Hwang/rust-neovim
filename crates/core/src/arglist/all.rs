@@ -50,10 +50,10 @@ struct State {
 
 unsafe fn starting_window(w: &WindowHost) -> *mut c_void {
     unsafe {
-        if load::<bool>(*w.last_win, crate::value::window::WIN_FLOATING) {
-            *w.last_win
+        if load::<bool>(*w.last_win(), crate::value::window::WIN_FLOATING) {
+            *w.last_win()
         } else {
-            *w.first_win
+            *w.first_win()
         }
     }
 }
@@ -65,7 +65,7 @@ unsafe fn next_window(win: *mut c_void, w: &WindowHost) -> *mut c_void {
             if load::<bool>(prev, crate::value::window::WIN_FLOATING) {
                 prev
             } else {
-                *w.first_win
+                *w.first_win()
             }
         } else {
             let next = load::<*mut c_void>(win, crate::value::window::WIN_NEXT);
@@ -92,7 +92,7 @@ unsafe fn mark_window(
         if name.is_null()
             || (!s.keep_tabs
                 && (load::<i32>(b, crate::value::window::BUF_WINDOWS) > 1
-                    || load::<i32>(win, crate::value::window::WIN_WIDTH) != *w.columns
+                    || load::<i32>(win, crate::value::window::WIN_WIDTH) != *w.columns()
                     || (load::<bool>(win, crate::value::window::WIN_FLOATING)
                         && !reovim_autocmd_is_window(win, a.autocmd))))
         {
@@ -114,7 +114,7 @@ unsafe fn mark_window(
                         *field(s.new_win, crate::value::window::WIN_ARG_INDEX) = s.len;
                     }
                     s.new_win = win;
-                    s.new_tab = *w.current_tab;
+                    s.new_tab = *w.current_tab();
                 }
             } else if s.keep_tabs {
                 index = s.len;
@@ -135,21 +135,22 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
         let c = &*a.commands;
         let h = &*c.state();
         let w = &*h.windows;
-        let original_win = *w.current_win;
-        let original_tab = *w.current_tab;
+        let original_win = *w.current_win();
+        let original_tab = *w.current_tab();
         if s.tab > 0 {
-            reovim_goto_tabpage_tp(*w.first_tab, true, true, w);
+            reovim_goto_tabpage_tp(*w.first_tab(), true, true, w);
         }
-        *w.tab_move_disallowed.cast_mut() += 1;
+        *w.tab_move_disallowed().cast_mut() += 1;
         loop {
-            let mut next_tab = load::<*mut c_void>(*w.current_tab, crate::value::window::TAB_NEXT);
+            let mut next_tab =
+                load::<*mut c_void>(*w.current_tab(), crate::value::window::TAB_NEXT);
             let mut win = starting_window(w);
             while !win.is_null() {
                 let mut next = next_window(win, w);
                 let buf = load(win, crate::value::window::WIN_BUFFER);
                 let weight = 1
-                    + u8::from(*w.current_tab == original_tab)
-                    + u8::from(*w.current_tab == original_tab && win == original_win);
+                    + u8::from(*w.current_tab() == original_tab)
+                    + u8::from(*w.current_tab() == original_tab && win == original_win);
                 let index = mark_window(s, win, buf, weight, h, a);
                 *field(win, crate::value::window::WIN_ARG_INDEX) = index;
                 if index == s.len
@@ -173,8 +174,8 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                             continue;
                         }
                     }
-                    if *w.first_win == *w.last_win
-                        && (load::<*mut c_void>(*w.first_tab, crate::value::window::TAB_NEXT)
+                    if *w.first_win() == *w.last_win()
+                        && (load::<*mut c_void>(*w.first_tab(), crate::value::window::TAB_NEXT)
                             .is_null()
                             || s.tab == 0)
                     {
@@ -197,25 +198,25 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                 break;
             }
             if !reovim_valid_tabpage(next_tab, w) {
-                next_tab = *w.first_tab;
+                next_tab = *w.first_tab();
             }
             reovim_goto_tabpage_tp(next_tab, true, true, w);
         }
-        *w.tab_move_disallowed.cast_mut() -= 1;
+        *w.tab_move_disallowed().cast_mut() -= 1;
     }
 }
 
 unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllCfg) -> bool {
     unsafe {
-        if load::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX) == i {
+        if load::<i32>(*w.current_win(), crate::value::window::WIN_ARG_INDEX) == i {
             return true;
         }
-        let mut win = *w.first_win;
+        let mut win = *w.first_win();
         while !win.is_null() {
             if load::<i32>(win, crate::value::window::WIN_ARG_INDEX) == i {
                 if s.keep_tabs {
                     s.new_win = win;
-                    s.new_tab = *w.current_tab;
+                    s.new_tab = *w.current_tab();
                 } else if !load::<bool>(win, crate::value::window::WIN_FLOATING) {
                     let parent = |win| {
                         load::<*mut c_void>(
@@ -223,11 +224,11 @@ unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllCfg) -> bool {
                             crate::value::window::FRAME_PARENT,
                         )
                     };
-                    if parent(win) != parent(*w.current_win) {
+                    if parent(win) != parent(*w.current_win()) {
                         (a.command_error)(false);
                         return false;
                     }
-                    reovim_win_move_after(win, *w.current_win, w);
+                    reovim_win_move_after(win, *w.current_win(), w);
                 }
                 break;
             }
@@ -242,7 +243,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
         let c = &*a.commands;
         let h = &*c.state();
         let w = &*h.windows;
-        let buf = *w.current_buf;
+        let buf = *w.current_buf();
         let tab_drop_empty = s.keep_tabs
             && reovim_buffer_empty(buf, a.buffers)
             && load::<i32>(buf, crate::value::window::BUF_WINDOWS) == 1
@@ -264,26 +265,26 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                 stop = !move_open(s, i, w, a);
             } else if split_ok {
                 if tab_drop_empty && i == count - 1 {
-                    *w.buffer_no_enter -= 1;
+                    *w.buffer_no_enter() -= 1;
                 }
                 if !s.use_firstwin {
-                    let equal = *w.equal_always != 0;
-                    *w.equal_always.cast_mut() = 1;
+                    let equal = *w.equal_always() != 0;
+                    *w.equal_always().cast_mut() = 1;
                     split_ok = reovim_win_split(0, 0x41, w) != 0;
-                    *w.equal_always.cast_mut() = i32::from(equal);
+                    *w.equal_always().cast_mut() = i32::from(equal);
                     if !split_ok {
                         continue;
                     }
                 } else {
-                    *w.buffer_no_leave -= 1;
+                    *w.buffer_no_leave() -= 1;
                 }
-                *field(*w.current_win, crate::value::window::WIN_ARG_INDEX) = i;
+                *field(*w.current_win(), crate::value::window::WIN_ARG_INDEX) = i;
                 if i == 0 {
-                    s.new_win = *w.current_win;
-                    s.new_tab = *w.current_tab;
+                    s.new_win = *w.current_win();
+                    s.new_tab = *w.current_tab();
                 }
                 let name = reovim_arglist_name(entry(s.list, i), h);
-                let buf = load(*w.current_win, crate::value::window::WIN_BUFFER);
+                let buf = load(*w.current_win(), crate::value::window::WIN_BUFFER);
                 let hide = reovim_buf_hide(buf, w)
                     || crate::value::window::eval_retired::reovim_window_buffer_changed(buf);
                 reovim_do_ecmd(
@@ -293,19 +294,19 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                     ptr::null_mut(),
                     1,
                     4 | i32::from(hide),
-                    *w.current_win,
+                    *w.current_win(),
                 );
                 if tab_drop_empty && i == count - 1 {
-                    *w.buffer_no_enter += 1;
+                    *w.buffer_no_enter() += 1;
                 }
                 if s.use_firstwin {
-                    *w.buffer_no_leave += 1;
+                    *w.buffer_no_leave() += 1;
                 }
                 s.use_firstwin = false;
             }
             reovim_os_breakcheck(h.input);
-            if s.tab > 0 && i64::from(reovim_tabpage_index(ptr::null_mut(), w)) <= *w.tab_max {
-                *w.tab_modifier = 9999;
+            if s.tab > 0 && i64::from(reovim_tabpage_index(ptr::null_mut(), w)) <= *w.tab_max() {
+                *w.tab_modifier() = 9999;
             }
             if stop {
                 break;
@@ -320,18 +321,18 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         let h = &*c.state();
         let w = &*h.windows;
         let locked = *h.locked;
-        if *w.cmdwin_type != 0 {
+        if *w.cmdwin_type() != 0 {
             (a.command_error)(true);
             return;
         }
         if (*current_list(h)).entries.len <= 0 {
             return;
         }
-        reovim_setpcmark(w.marks_host);
+        reovim_setpcmark(w.marks_host());
         let len = (*current_list(h)).entries.len;
         let mut s = State {
             list: ptr::null_mut(),
-            tab: *w.tab_modifier,
+            tab: *w.tab_modifier(),
             keep_tabs: keep != 0,
             force: force != 0,
             use_firstwin: false,
@@ -343,7 +344,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         s.list = current_list(h);
         (*s.list).refs += 1;
         *h.locked = true;
-        let original_tab = *w.current_tab;
+        let original_tab = *w.current_tab();
         reovim_reset_VIsual_and_resel(a.normal);
         reovim_arglist_close_unused(&mut s, a);
         let count = if count > len || count <= 0 {
@@ -351,10 +352,10 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         } else {
             count
         };
-        *w.buffer_no_enter += 1;
-        *w.buffer_no_leave += 1;
-        let last_win = *w.current_win;
-        let last_tab = *w.current_tab;
+        *w.buffer_no_enter() += 1;
+        *w.buffer_no_leave() += 1;
+        let last_win = *w.current_win();
+        let last_tab = *w.current_tab();
         reovim_win_enter(
             reovim_lastwin_nofloating(ptr::null_mut(), w),
             false,
@@ -363,7 +364,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         reovim_arglist_open_windows(&mut s, count, a);
         reovim_arglist_unlink(s.list, h);
         *h.locked = locked;
-        *w.buffer_no_enter -= 1;
+        *w.buffer_no_enter() -= 1;
         if last_tab != s.new_tab {
             if reovim_valid_tabpage(last_tab, w) {
                 reovim_goto_tabpage_tp(last_tab, true, true, w);
@@ -376,12 +377,12 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
             reovim_goto_tabpage_tp(s.new_tab, true, true, w);
         }
         if reovim_valid_tabpage(original_tab, w) {
-            *w.lastused_tab = original_tab;
+            *w.lastused_tab() = original_tab;
         }
         if reovim_win_valid(s.new_win, a.control) {
             reovim_win_enter(s.new_win, false, a.control);
         }
-        *w.buffer_no_leave -= 1;
+        *w.buffer_no_leave() -= 1;
         reovim_xfree(s.opened.cast(), h.allocation);
     }
 }

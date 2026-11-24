@@ -65,7 +65,7 @@ unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
     }
 }
 unsafe fn first_window() -> *mut c_void {
-    unsafe { *retired::window_host().first_win }
+    unsafe { *retired::window_host().first_win() }
 }
 unsafe fn find_window(s: *const Stack) -> *mut c_void {
     unsafe {

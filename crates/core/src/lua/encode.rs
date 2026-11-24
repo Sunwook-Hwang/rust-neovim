@@ -357,7 +357,7 @@ unsafe fn encode(state: *mut State, h: &ConverterHost, input: Value) -> bool {
                 if frame.remaining != (*dict).table.used {
                     lua_rawset(state, -3);
                 }
-                while (*frame.hash).key.is_null() || (*frame.hash).key == values.removed {
+                while (*frame.hash).key.is_null() || (*frame.hash).key == values.removed() {
                     frame.hash = frame.hash.add(1);
                 }
                 let key = (*frame.hash).key;

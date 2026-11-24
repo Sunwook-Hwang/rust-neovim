@@ -16,7 +16,7 @@ unsafe fn current_tab_index() -> i32 {
         crate::value::window::reovim_tabpage_index(
             *crate::value::window::eval_retired::REOVIM_WINDOW_HOST
                 .0
-                .current_tab,
+                .current_tab(),
             window_owner,
         )
     }

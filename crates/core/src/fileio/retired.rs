@@ -1029,7 +1029,7 @@ pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usi
 #[unsafe(export_name = "write_lnum_adjust")]
 pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
     unsafe {
-        let curbuf = *reovim_window_host.current_buf;
+        let curbuf = *reovim_window_host.current_buf();
         super::reovim_fileio_adjust_write_line(
             curbuf
                 .byte_add(crate::value::window::BUFFER_NOEOL_LINE)

@@ -89,7 +89,7 @@ unsafe fn state_char(h: &BuiltinHost, array: *mut GArray, include: *const u8, ch
         if include.is_null()
             || !crate::text_unicode::reovim_text_strchr(include, i32::from(character)).is_null()
         {
-            garray::reovim_ga_append((*h.values()).array, array, character);
+            garray::reovim_ga_append((*h.values()).array(), array, character);
         }
     }
 }
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn reovim_builtin_state_char(
 }
 builtin!(reovim_builtin_state, (h, args, ret), {
     let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-    garray::reovim_ga_init((*h.values()).array, array.as_mut_ptr(), 1, 20);
+    garray::reovim_ga_init((*h.values()).array(), array.as_mut_ptr(), 1, 20);
     let array = array.as_mut_ptr();
     let include = if (*args).kind != UNKNOWN {
         string(h, args)

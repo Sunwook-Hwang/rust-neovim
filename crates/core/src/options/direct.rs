@@ -980,8 +980,8 @@ impl OptionHost {
     pub(crate) unsafe fn init_chartab(&self) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_buf_init_chartab(
-                (*self.windows()).text_host,
-                *(*self.windows()).current_buf,
+                (*self.windows()).text_host(),
+                *(*self.windows()).current_buf(),
                 true,
             )
         }
@@ -990,7 +990,7 @@ impl OptionHost {
     pub(crate) unsafe fn buffer_chartab(&self, buf: *mut c_void, global: bool) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_buf_init_chartab(
-                (*self.windows()).text_host,
+                (*self.windows()).text_host(),
                 buf,
                 global,
             )
@@ -1000,7 +1000,7 @@ impl OptionHost {
     pub(crate) unsafe fn check_keyword(&self, var: *mut u8) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_parse_isopt(
-                (*self.windows()).text_host,
+                (*self.windows()).text_host(),
                 var,
                 ptr::null_mut(),
                 true,
@@ -1009,13 +1009,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn char_cells(&self, c: i32) -> i32 {
-        unsafe { crate::value::expression::text::reovim_char2cells((*self.windows()).text_host, c) }
+        unsafe {
+            crate::value::expression::text::reovim_char2cells((*self.windows()).text_host(), c)
+        }
     }
     #[inline]
     pub(crate) unsafe fn digits_int(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
         unsafe {
             crate::value::expression::text::reovim_getdigits_int(
-                (*self.windows()).text_host,
+                (*self.windows()).text_host(),
                 pp,
                 strict,
                 def,
@@ -1026,8 +1028,8 @@ impl OptionHost {
     pub(crate) unsafe fn completion_translate_byte(&self, c: i32) -> *mut u8 {
         unsafe {
             crate::value::expression::text::reovim_transchar_byte_buf(
-                (*self.windows()).text_host,
-                *(*self.windows()).current_buf,
+                (*self.windows()).text_host(),
+                *(*self.windows()).current_buf(),
                 c,
             )
         }

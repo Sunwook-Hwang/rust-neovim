@@ -71,7 +71,7 @@ marking!(set_ref_in_ht,reovim_gc_hash,(table:*mut HashTable,id:i32,list:*mut *mu
   let v=values();let mut hash=ptr::null_mut::<HashStack>();let mut table=table;let mut abort=false;
   loop{
    if !abort{let mut todo=(*table).used;let mut slot=(*table).array;
-    while todo>0{if !(*slot).key.is_null() && (*slot).key!=v.removed{todo-=1;abort=abort || set_ref_in_item(ptr::addr_of_mut!((*crate::value::dict_slot_item(slot)).value),id,&mut hash,list);}slot=slot.add(1);}
+    while todo>0{if !(*slot).key.is_null() && (*slot).key!=v.removed(){todo-=1;abort=abort || set_ref_in_item(ptr::addr_of_mut!((*crate::value::dict_slot_item(slot)).value),id,&mut hash,list);}slot=slot.add(1);}
    }
    if hash.is_null(){break;}table=(*hash).table;let old=hash;hash=(*hash).previous;crate::allocation::xfree(old.cast());
   }abort
@@ -125,16 +125,16 @@ marking!(free_unref_items,reovim_gc_free_unref,(id:i32)->i32,{
   let v=values();let mut freed=false;
   // This native global is mutable; ValueHost exposes read access to ordinary
   // free kernels while this collector alone owns the two-pass transition.
-  *v.in_free.cast_mut()=true;
-  let mut dict=*v.gc_dict;
+  *v.in_free().cast_mut()=true;
+  let mut dict=*v.gc_dict();
   while !dict.is_null(){if (*dict).copy_id & !1 != id & !1{crate::value::reovim_tv_dict_free_contents(v,dict);freed=true;}dict=(*dict).used_next;}
-  let mut list=*v.gc_list;
+  let mut list=*v.gc_list();
   while !list.is_null(){if (*list).copy_id & !1 != id & !1 && (*list).watch.is_null(){crate::value::reovim_tv_list_free_contents(v,list);freed=true;}list=(*list).used_next;}
-  let mut dict=*v.gc_dict;
+  let mut dict=*v.gc_dict();
   while !dict.is_null(){let next=(*dict).used_next;if (*dict).copy_id & !1 != id & !1{crate::value::reovim_tv_dict_free_dict(v,dict);}dict=next;}
-  let mut list=*v.gc_list;
+  let mut list=*v.gc_list();
   while !list.is_null(){let next=(*list).used_next;if (*list).copy_id & !1 != id & !1 && (*list).watch.is_null(){crate::value::reovim_tv_list_free_list(v,list);}list=next;}
-  *v.in_free.cast_mut()=false;i32::from(freed)
+  *v.in_free().cast_mut()=false;i32::from(freed)
  }
 });
 
@@ -168,7 +168,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
    let growth=((*stack).len/2).max((*stack).growsize);
    if (*stack).len+growth<(*stack).maxlen{
     let bytes=(*stack).itemsize as usize*((*stack).len+growth) as usize;
-    let resized=(*values().array).realloc((*stack).data.cast(),bytes);
+    let resized=(*values().array()).realloc((*stack).data.cast(),bytes);
     (*stack).maxlen=(*stack).len+growth;(*stack).data=resized.cast();
    }
   }

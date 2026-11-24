@@ -111,19 +111,7 @@ pub(crate) const TV_CSTRING: usize = (-2isize) as usize;
 pub(crate) const TV_TRANSLATE: usize = (-1isize) as usize;
 /// Host services operate on C allocations; kernels retain no Rust references across callbacks.
 #[repr(C)]
-pub struct ValueHost {
-    pub array: *const ArrayHost,
-    pub num_errors: *const *const u8,
-    pub str_errors: *const *const u8,
-    pub intern_error: *const u8,
-    pub list_index_error: *const u8,
-    pub empty: *const u8,
-    pub gc_list: *mut *mut List,
-    pub gc_dict: *mut *mut Dict,
-    pub in_free: *const bool,
-    pub got_int: *const bool,
-    pub removed: *const u8,
-}
+pub struct ValueHost(pub u8);
 impl ValueHost {
     #[inline]
     pub(crate) unsafe fn deep_copy(
@@ -353,11 +341,11 @@ kernel!(list_alloc, reovim_tv_list_alloc, (host: *const ValueHost, len: isize) -
     // SAFETY: allocation initializes every field; GC list links are host-owned.
     unsafe {
         let l = crate::allocation::xcalloc(1, size_of::<List>()).cast::<List>();
-        let head = *host.gc_list;
+        let head = *host.gc_list();
         if !head.is_null() { (*head).used_prev = l; }
         (*l).used_prev = ptr::null_mut();
         (*l).used_next = head;
-        *host.gc_list = l;
+        *host.gc_list() = l;
         (*l).lua_ref = crate::value::typval_retired::LUA_NOREF;
         l
     }
@@ -396,7 +384,7 @@ kernel!(list_free_contents, reovim_tv_list_free_contents, (host: *const ValueHos
 kernel!(list_free_list, reovim_tv_list_free_list, (host: *const ValueHost, l: *mut List) -> (), {
     // SAFETY: unlink the list before releasing its Lua reference and allocation.
     unsafe {
-        if (*l).used_prev.is_null() { *host.gc_list = (*l).used_next; }
+        if (*l).used_prev.is_null() { *host.gc_list() = (*l).used_next; }
         else { (*(*l).used_prev).used_next = (*l).used_next; }
         if !(*l).used_next.is_null() { (*(*l).used_next).used_prev = (*l).used_prev; }
         (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*l).lua_ref));
@@ -406,7 +394,7 @@ kernel!(list_free_list, reovim_tv_list_free_list, (host: *const ValueHost, l: *m
 kernel!(list_free, reovim_tv_list_free, (host: *const ValueHost, l: *mut List) -> (), {
     // SAFETY: GC's free-unreferenced-items guard prevents premature recursive freeing.
     unsafe {
-        if *host.in_free { return; }
+        if *host.in_free() { return; }
         list_free_contents(host, l); list_free_list(host, l);
     }
 });
@@ -586,7 +574,7 @@ kernel!(value_copy, reovim_tv_copy, (host: *const ValueHost, from: *const Value,
             BLOB => { let b = (*to).data.blob; if !b.is_null() { (*b).refs += 1; } }
             LIST => { let l = (*to).data.list; if !l.is_null() { (*l).refs += 1; } }
             DICT => { let d = (*to).data.dict; if !d.is_null() { (*d).refs += 1; } }
-            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(host.intern_error, c"tv_copy(UNKNOWN)".as_ptr().cast()); }
+            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_copy(UNKNOWN)".as_ptr().cast()); }
             _ => {}
         }
     }
@@ -644,7 +632,7 @@ kernel!(value_number, reovim_tv_get_number_chk, (host: *const ValueHost, tv: *co
     // SAFETY: only the active union member is read; successful reads leave error untouched.
     unsafe {
         match (*tv).kind {
-            FUNC | PARTIAL | LIST | DICT | BLOB | FLOAT => { (crate::value::typval_retired::reovim_value_message)(*host.num_errors.add((*tv).kind as usize)); }
+            FUNC | PARTIAL | LIST | DICT | BLOB | FLOAT => { (crate::value::typval_retired::reovim_value_message)(*host.num_errors().add((*tv).kind as usize)); }
             NUMBER => return (*tv).data.number,
             STRING => {
                 let mut n = 0;
@@ -655,7 +643,7 @@ kernel!(value_number, reovim_tv_get_number_chk, (host: *const ValueHost, tv: *co
             }
             BOOL => return i64::from((*tv).data.small == 1),
             SPECIAL => return 0,
-            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(host.intern_error, c"tv_get_number(UNKNOWN)".as_ptr().cast()); }
+            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_get_number(UNKNOWN)".as_ptr().cast()); }
             _ => {}
         }
         if error.is_null() { -1 } else { *error = true; 0 }
@@ -675,7 +663,7 @@ kernel!(value_float, reovim_tv_get_float, (host: *const ValueHost, tv: *const Va
             SPECIAL => c"E907: Using a special value as a Float",
             BLOB => c"E975: Using a Blob as a Float",
             UNKNOWN => {
-                (crate::value::typval_retired::reovim_value_string_error)(host.intern_error, c"tv_get_float(UNKNOWN)".as_ptr().cast());
+                (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_get_float(UNKNOWN)".as_ptr().cast());
                 return 0.0;
             }
             _ => return 0.0,
@@ -713,14 +701,14 @@ kernel!(value_string, reovim_tv_get_string_buf_chk, (host: *const ValueHost, tv:
         match (*tv).kind {
             NUMBER => { write_number(buf, (*tv).data.number); buf }
             FLOAT => { (crate::value::typval_retired::reovim_value_format_float)(buf, (*tv).data.float); buf }
-            STRING => { if (*tv).data.string.is_null() { host.empty } else { (*tv).data.string } }
+            STRING => { if (*tv).data.string.is_null() { host.empty() } else { (*tv).data.string } }
             BOOL | SPECIAL => {
                 let table = if (*tv).kind == BOOL { host.bool_names() } else { host.special_names() };
                 let s = *table.add((*tv).data.small as usize);
                 ptr::copy_nonoverlapping(s, buf, garray::string_len(s) + 1); buf
             }
             PARTIAL | FUNC | LIST | DICT | BLOB | UNKNOWN => {
-                (crate::value::typval_retired::reovim_value_message)(*host.str_errors.add((*tv).kind as usize)); ptr::null()
+                (crate::value::typval_retired::reovim_value_message)(*host.str_errors().add((*tv).kind as usize)); ptr::null()
             }
             _ => ptr::null(),
         }
@@ -739,7 +727,7 @@ kernel!(list_find_str, reovim_tv_list_find_str, (host: *const ValueHost, l: *mut
     unsafe {
         let item = list_find(host, l, n);
         if item.is_null() {
-            (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error, i64::from(n));
+            (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(n));
             return ptr::null();
         }
         crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*item).value), ptr::null_mut(), false)
@@ -766,7 +754,7 @@ unsafe fn list_copy_mode<const DEEP: bool>(
         }
         let mut item = (*orig).first;
         while !item.is_null() {
-            if *host.got_int {
+            if *host.got_int() {
                 break;
             }
             let ni = item_alloc(host);
@@ -853,7 +841,7 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (host: *const ValueHost
         if n1 < 0 { n1 = len.wrapping_add(n1); }
         if n1 < 0 || n1 >= len {
             if !range {
-                if verbose { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error, n1_arg); }
+                if verbose { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), n1_arg); }
                 return 0;
             }
             n1 = len;
@@ -878,7 +866,7 @@ kernel!(list_range_one, reovim_tv_list_check_range_index_one, (host: *const Valu
     // SAFETY: normalizes writable lower index and emits no diagnostic for quiet calls.
     unsafe {
         let item = list_find_index(host, l, n1);
-        if item.is_null() && !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error, i64::from(*n1)); }
+        if item.is_null() && !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(*n1)); }
         item
     }
 });
@@ -888,14 +876,14 @@ kernel!(list_range_two, reovim_tv_list_check_range_index_two, (host: *const Valu
         if *n2 < 0 {
             let ni = list_find(host, l, *n2);
             if ni.is_null() {
-                if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error, i64::from(*n2)); }
+                if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(*n2)); }
                 return 0;
             }
             *n2 = list_idx(host, l, ni);
         }
         if *n1 < 0 { *n1 = list_idx(host, l, li1); }
         if *n2 < *n1 {
-            if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error, i64::from(*n2)); }
+            if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(*n2)); }
             return 0;
         }
         1
@@ -944,7 +932,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (host: *const ValueHost, l: *mut L
         let mut item = if first_item.is_null() { (*l).first } else { first_item }; let mut done = 0i32;
         while !item.is_null() && i64::from(done) < maxitems {
             let next = (*item).next;
-            (crate::input::os::retired::fast_breakcheck)(); if *host.got_int { return; }
+            (crate::input::os::retired::fast_breakcheck)(); if *host.got_int() { return; }
             if (*item).value.kind == LIST {
                 let inner = (*item).value.data.list;
                 list_drop(host, l, item, item); list_extend(host, l, inner, next);
@@ -989,7 +977,7 @@ pub(crate) unsafe fn each_dict(
         let mut todo = (*d).table.used;
         let mut slot = (*d).table.array;
         while todo > 0 {
-            if !(*slot).key.is_null() && (*slot).key != host.removed {
+            if !(*slot).key.is_null() && (*slot).key != host.removed() {
                 todo -= 1;
                 if !f(slot, dict_slot_item(slot)) {
                     break;
@@ -1025,9 +1013,9 @@ kernel!(dict_alloc, reovim_tv_dict_alloc, (host: *const ValueHost) -> *mut Dict,
     // SAFETY: zeroed C-owned allocation, published to GC before caller can create cycles.
     unsafe {
         let d = crate::allocation::xcalloc(1, size_of::<Dict>()).cast::<Dict>();
-        let head = *host.gc_dict;
+        let head = *host.gc_dict();
         if !head.is_null() { (*head).used_prev = d; }
-        (*d).used_next = head; (*d).used_prev = ptr::null_mut(); *host.gc_dict = d;
+        (*d).used_next = head; (*d).used_prev = ptr::null_mut(); *host.gc_dict() = d;
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*d).table));
         let q = ptr::addr_of_mut!((*d).watchers); (*q).next = q; (*q).prev = q;
         (*d).lua_ref = crate::value::typval_retired::LUA_NOREF; d
@@ -1036,7 +1024,7 @@ kernel!(dict_alloc, reovim_tv_dict_alloc, (host: *const ValueHost) -> *mut Dict,
 kernel!(dict_free_dict, reovim_tv_dict_free_dict, (host: *const ValueHost, d: *mut Dict) -> (), {
     // SAFETY: unlink GC links before invoking Lua cleanup and releasing allocation.
     unsafe {
-        if (*d).used_prev.is_null() { *host.gc_dict = (*d).used_next; }
+        if (*d).used_prev.is_null() { *host.gc_dict() = (*d).used_next; }
         else { (*(*d).used_prev).used_next = (*d).used_next; }
         if !(*d).used_next.is_null() { (*(*d).used_next).used_prev = (*d).used_prev; }
         (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*d).lua_ref)); crate::allocation::xfree(d.cast());
@@ -1063,7 +1051,7 @@ kernel!(dict_free_contents, reovim_tv_dict_free_contents, (host: *const ValueHos
 });
 kernel!(dict_free, reovim_tv_dict_free, (host: *const ValueHost, d: *mut Dict) -> (), {
     // SAFETY: preserves GC's free-unreferenced-items guard.
-    unsafe { if *host.in_free { return; } dict_free_contents(host, d); dict_free_dict(host, d); }
+    unsafe { if *host.in_free() { return; } dict_free_contents(host, d); dict_free_dict(host, d); }
 });
 kernel_abi!(dict_unref, reovim_tv_dict_unref, (host: *const ValueHost, d: *mut Dict) -> (), {
     // SAFETY: nullable dictionary; decrement occurs before the free guard is evaluated.
@@ -1074,11 +1062,11 @@ kernel!(dict_find, reovim_tv_dict_find, (host: *const ValueHost, d: *const Dict,
     unsafe {
         if d.is_null() { return ptr::null_mut(); }
         let slot = if len < 0 {
-            crate::hashtab::reovim_hash_find((*d).table.array, (*d).table.mask, key, host.removed)
+            crate::hashtab::reovim_hash_find((*d).table.array, (*d).table.mask, key, host.removed())
         } else {
-            crate::hashtab::reovim_hash_find_len((*d).table.array, (*d).table.mask, key, len as usize, host.removed)
+            crate::hashtab::reovim_hash_find_len((*d).table.array, (*d).table.mask, key, len as usize, host.removed())
         };
-        if (*slot).key.is_null() || (*slot).key == host.removed { ptr::null_mut() }
+        if (*slot).key.is_null() || (*slot).key == host.removed() { ptr::null_mut() }
         else { dict_slot_item(slot) }
     }
 });
@@ -1086,9 +1074,9 @@ kernel!(dict_item_remove, reovim_tv_dict_item_remove, (host: *const ValueHost, d
     // SAFETY: slot removal does not free item; value/storage cleanup occurs exactly once afterward.
     unsafe {
         let key = dict_key(item); let table = ptr::addr_of_mut!((*d).table);
-        let hi = crate::hashtab::reovim_hash_find((*table).array, (*table).mask, key, host.removed);
-        if (*hi).key.is_null() || (*hi).key == host.removed {
-            (crate::value::typval_retired::reovim_value_string_error)(host.intern_error, c"tv_dict_item_remove()".as_ptr().cast());
+        let hi = crate::hashtab::reovim_hash_find((*table).array, (*table).mask, key, host.removed());
+        if (*hi).key.is_null() || (*hi).key == host.removed() {
+            (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_dict_item_remove()".as_ptr().cast());
         } else { crate::foundations::hashtab_retired::entry_hash_remove(table, hi); }
         dict_item_free(host, item);
     }
@@ -1118,9 +1106,9 @@ pub(crate) unsafe fn dict_find_known(
             key,
             len,
             hash,
-            host.removed,
+            host.removed(),
         );
-        if (*slot).key.is_null() || (*slot).key == host.removed {
+        if (*slot).key.is_null() || (*slot).key == host.removed() {
             ptr::null_mut()
         } else {
             dict_slot_item(slot)
@@ -1160,7 +1148,7 @@ pub(crate) unsafe fn dict_owned_string_known(
             return ptr::null_mut();
         }
         let s = value_string(host, ptr::addr_of!((*di).value), buf);
-        let s = if s.is_null() { host.empty } else { s };
+        let s = if s.is_null() { host.empty() } else { s };
         duplicate(host, s, garray::string_len(s))
     }
 }
@@ -1183,7 +1171,7 @@ kernel!(dict_get_string_buf, reovim_tv_dict_get_string_buf, (host: *const ValueH
     unsafe {
         let di = dict_find(host, d, key, -1); if di.is_null() { return ptr::null(); }
         let s = value_string(host, ptr::addr_of!((*di).value), buf);
-        if s.is_null() { host.empty } else { s }
+        if s.is_null() { host.empty() } else { s }
     }
 });
 kernel!(dict_get_string_checked, reovim_tv_dict_get_string_buf_chk, (host: *const ValueHost, d: *const Dict, key: *const u8, len: isize, buf: *mut u8, default: *const u8) -> *const u8, {
@@ -1336,12 +1324,12 @@ kernel!(blob_alloc, reovim_tv_blob_alloc, (host: *const ValueHost) -> *mut Blob,
     // SAFETY: zeroed host allocation, byte-sized growarray initialized before return.
     unsafe {
         let b = crate::allocation::xcalloc(1, size_of::<Blob>()).cast::<Blob>();
-        garray::reovim_ga_init(host.array, ptr::addr_of_mut!((*b).array), 1, 100); b
+        garray::reovim_ga_init(host.array(), ptr::addr_of_mut!((*b).array), 1, 100); b
     }
 });
 kernel!(blob_free, reovim_tv_blob_free, (host: *const ValueHost, b: *mut Blob) -> (), {
     // SAFETY: owned byte buffer is released before the blob object.
-    unsafe { garray::clear(host.array, ptr::addr_of_mut!((*b).array)); crate::allocation::xfree(b.cast()); }
+    unsafe { garray::clear(host.array(), ptr::addr_of_mut!((*b).array)); crate::allocation::xfree(b.cast()); }
 });
 kernel_abi!(blob_unref, reovim_tv_blob_unref, (host: *const ValueHost, b: *mut Blob) -> (), {
     // SAFETY: nullable blob; unlike list/dict this does not use the GC free guard.
@@ -1399,7 +1387,7 @@ kernel!(blob_slice, reovim_tv_blob_slice, (host: *const ValueHost, blob: *const 
             clear_value(host, tv); (*tv).kind = BLOB; (*tv).data.blob = ptr::null_mut();
         } else {
             let new_blob = blob_alloc(host); let count = (n2 - n1 + 1) as i32;
-            garray::grow(host.array, ptr::addr_of_mut!((*new_blob).array), count);
+            garray::grow(host.array(), ptr::addr_of_mut!((*new_blob).array), count);
             (*new_blob).array.len = count;
             let source = (*(*tv).data.blob).array.data;
             ptr::copy_nonoverlapping(source.add(n1 as usize), (*new_blob).array.data, count as usize);
@@ -1452,7 +1440,7 @@ kernel!(blob_set_append, reovim_tv_blob_set_append, (host: *const ValueHost, b: 
     unsafe {
         let gap = ptr::addr_of_mut!((*b).array);
         if idx <= (*gap).len {
-            if idx == (*gap).len { garray::grow(host.array, gap, 1); (*gap).len += 1; }
+            if idx == (*gap).len { garray::grow(host.array(), gap, 1); (*gap).len += 1; }
             *(*gap).data.offset(idx as isize) = byte;
         }
     }
@@ -1477,7 +1465,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (host: *const ValueHost, args: *mut 
             if end >= i64::from(len) || idx > end { (crate::value::typval_retired::reovim_value_number_error)(host.blob_index_error(), end); return; }
             let copy = blob_alloc(host); let count = (end - idx + 1) as i32;
             (*copy).array.len = count;
-            garray::grow(host.array, ptr::addr_of_mut!((*copy).array), count);
+            garray::grow(host.array(), ptr::addr_of_mut!((*copy).array), count);
             ptr::copy_nonoverlapping(p.add(idx as usize), (*copy).array.data, count as usize);
             blob_set_ret(tv, copy);
             if i64::from(len) - end - 1 > 0 { ptr::copy(p.add(end as usize + 1), p.add(idx as usize), (i64::from(len) - end - 1) as usize); }
@@ -1505,9 +1493,9 @@ kernel!(list_to_blob, reovim_f_list2blob, (host: *const ValueHost, args: *mut Va
             let mut error = false; let n = value_number(host, ptr::addr_of!((*item).value), &mut error);
             if error || !(0..=255).contains(&n) {
                 if !error { (host.invalid_blob())(n as i32); }
-                garray::clear(host.array, ptr::addr_of_mut!((*b).array)); return;
+                garray::clear(host.array(), ptr::addr_of_mut!((*b).array)); return;
             }
-            garray::reovim_ga_append(host.array, ptr::addr_of_mut!((*b).array), n as u8);
+            garray::reovim_ga_append(host.array(), ptr::addr_of_mut!((*b).array), n as u8);
             item = (*item).next;
         }
     }
@@ -1617,7 +1605,7 @@ unsafe fn dict_copy_mode<const DEEP: bool>(
             (*orig).copy_dict = copy;
         }
         each_dict(host, orig, |_, di| {
-            if *host.got_int {
+            if *host.got_int() {
                 return false;
             }
             let key = dict_key(di);
@@ -1661,7 +1649,7 @@ unsafe fn dict_copy_mode<const DEEP: bool>(
             true
         });
         (*copy).refs += 1;
-        if *host.got_int {
+        if *host.got_int() {
             dict_unref(host, copy);
             ptr::null_mut()
         } else {
@@ -1732,8 +1720,8 @@ kernel!(value_equal, reovim_tv_equal, (host: *const ValueHost, tv1: *mut Value, 
             NUMBER => (*tv1).data.number == (*tv2).data.number,
             FLOAT => (*tv1).data.float == (*tv2).data.float,
             STRING => {
-                let s1 = if (*tv1).data.string.is_null() { host.empty } else { (*tv1).data.string };
-                let s2 = if (*tv2).data.string.is_null() { host.empty } else { (*tv2).data.string };
+                let s1 = if (*tv1).data.string.is_null() { host.empty() } else { (*tv1).data.string };
+                let s2 = if (*tv2).data.string.is_null() { host.empty() } else { (*tv2).data.string };
                 (host.compare_string())(ic, s1, s2) == 0
             }
             BOOL | SPECIAL => (*tv1).data.small == (*tv2).data.small,

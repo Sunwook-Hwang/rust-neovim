@@ -278,7 +278,7 @@ pub(super) unsafe fn decode(
 ) -> bool {
     unsafe {
         let w = h.windows();
-        let buffer = *w.current_buf;
+        let buffer = *w.current_buf();
         let reader = Decoder {
             mbyte: &*(*h.messages()).mbyte(),
             allocation: (*h.messages()).allocation(),

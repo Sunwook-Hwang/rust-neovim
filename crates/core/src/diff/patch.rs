@@ -128,13 +128,13 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
 pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
     unsafe {
         let w = diff_tabs().windows();
-        let old = *w.current_win;
+        let old = *w.current_win();
         let orig = TempFile(vim_tempname());
         let new = TempFile(vim_tempname());
         if orig.0.is_null() || new.0.is_null() {
             return;
         }
-        let buf = *w.current_buf;
+        let buf = *w.current_buf();
         if window::reovim_buf_write(
             buf,
             orig.0,
@@ -156,7 +156,7 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             error(6);
             return;
         }
-        let fname = load::<*const u8>(*w.current_buf, crate::value::window::BUF_FNAME);
+        let fname = load::<*const u8>(*w.current_buf(), crate::value::window::BUF_FNAME);
         let name = (!fname.is_null()).then(|| [bytes(fname), b".new\0"].concat());
         if windows::open_patch(e, old, new.0)
             && let Some(mut name) = name

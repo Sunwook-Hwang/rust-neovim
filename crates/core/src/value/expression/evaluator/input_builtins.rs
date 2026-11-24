@@ -30,7 +30,7 @@ unsafe fn values() -> &'static ValueHost {
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
-        if p.is_null() { values().empty } else { p }
+        if p.is_null() { values().empty() } else { p }
     }
 }
 input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,false,*SECRET,OPTIONS)}});
@@ -45,7 +45,7 @@ input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)
  }
 });
 input_builtin!(f_inputsave,reovim_f_inputsave,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=(args,ret);let p=garray::reovim_ga_append_via_ptr(values().array,SAVED,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();buffer::reovim_save_typeahead(p,BUFFER);}
+ unsafe{let _=(args,ret);let p=garray::reovim_ga_append_via_ptr(values().array(),SAVED,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();buffer::reovim_save_typeahead(p,BUFFER);}
 });
 input_builtin!(f_inputrestore,reovim_f_inputrestore,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=args;if (*SAVED).len!=0{(*SAVED).len-=1;buffer::reovim_restore_typeahead((*SAVED).data.cast::<SavedTypeahead>().offset((*SAVED).len as isize),BUFFER);}else if *VERBOSE>1{funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}

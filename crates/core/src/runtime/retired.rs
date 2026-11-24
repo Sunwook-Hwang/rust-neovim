@@ -288,7 +288,7 @@ unsafe extern "C" fn runtime_path_message(
 unsafe extern "C-unwind" fn source_range_is_lua(eap: *const c_void) -> bool {
     unsafe {
         let e = &*eap.cast::<Exarg>();
-        let curbuf = *reovim_window_host.current_buf;
+        let curbuf = *reovim_window_host.current_buf();
         let handle = *curbuf
             .byte_add(crate::value::window::BUF_NUMBER)
             .cast::<i32>();

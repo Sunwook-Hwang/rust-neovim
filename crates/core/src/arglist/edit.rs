@@ -14,7 +14,7 @@ unsafe extern "C" fn reovim_arglist_one(mut source: *mut u8, h: &Host) -> *mut u
         let mut dest = source;
         let mut backtick = false;
         while *source != 0 {
-            if reovim_rem_backslash((*h.windows).text_host, source) {
+            if reovim_rem_backslash((*h.windows).text_host(), source) {
                 *dest = *source;
                 dest = dest.add(1);
                 source = source.add(1);
@@ -85,7 +85,7 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
         let w = &*h.windows;
         let options = &*h.options;
         let mut m: Match = core::mem::zeroed();
-        m.ic = *w.file_ignore_case != 0;
+        m.ic = *w.file_ignore_case() != 0;
         let mut i = 0;
         while i < (*gap).len && !h.interrupted.read_volatile() {
             let name = *(*gap).data.cast::<*mut u8>().add(i as usize);
@@ -115,7 +115,7 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
                 ) {
                     found = true;
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(*w.current_win, crate::value::window::WIN_ARG_INDEX);
+                    let index = field::<i32>(*w.current_win(), crate::value::window::WIN_ARG_INDEX);
                     if *index > j {
                         *index -= 1;
                     }
@@ -152,10 +152,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
         let mut escaped = true;
         if action == ADD && *text == 0 {
             let w = &*h.windows;
-            if load::<*mut u8>(*w.current_buf, crate::value::window::BUFFER_FULL_NAME).is_null() {
+            if load::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null() {
                 return 0;
             }
-            text = load(*w.current_buf, crate::value::window::BUF_FNAME);
+            text = load(*w.current_buf(), crate::value::window::BUF_FNAME);
             escaped = false;
         }
         let mut g = MaybeUninit::uninit();

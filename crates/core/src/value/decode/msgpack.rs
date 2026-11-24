@@ -254,7 +254,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                             let mut slot = (*table).array;
                             while remaining != 0 {
                                 let key = (*slot).key;
-                                if !key.is_null() && key != v.removed {
+                                if !key.is_null() && key != v.removed() {
                                     remaining -= 1;
                                     let entry = key
                                         .byte_sub(offset_of!(DictItem, key))

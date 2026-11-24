@@ -198,7 +198,7 @@ lvalue!(set_var_lval,reovim_lvalue_set,(lp:*mut LValue,end:*mut u8,result:*mut V
 lvalue!(f_islocked,reovim_f_islocked,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{
   let ev = crate::host_tables::evaluator();
-  let v=values();(*ret).data.number= -1;let mut buffer=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(v,args,buffer.as_mut_ptr());let name=if p.is_null(){v.empty.cast_mut()}else{p.cast_mut()};
+  let v=values();(*ret).data.number= -1;let mut buffer=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(v,args,buffer.as_mut_ptr());let name=if p.is_null(){v.empty().cast_mut()}else{p.cast_mut()};
   let mut lv=core::mem::MaybeUninit::<LValue>::uninit();let lp=lv.as_mut_ptr();let end=get_lval(name,ptr::null_mut(),lp,false,false,4|16,2);
   if !end.is_null() && !(*lp).name.is_null(){
    if *end!=0{(crate::value::typval_retired::reovim_value_string_error)(if (*lp).len==0{c"E475: Invalid argument: %s".as_ptr().cast()}else{c"E488: Trailing characters: %s".as_ptr().cast()},end);}

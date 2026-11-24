@@ -71,7 +71,7 @@ pub(crate) unsafe fn reovim_tag_free_all() {
     unsafe {
         let r = &super::retired::reovim_regex_host;
         crate::garray::reovim_ga_clear_strings(
-            (*r.values()).array,
+            (*r.values()).array(),
             &raw mut super::retired::tag_fnames,
         );
         if !(*super::retired::curwin_ptr()).is_null() {

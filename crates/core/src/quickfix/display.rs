@@ -219,7 +219,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         let m = messages();
         let a = render::reovim_qf_render_get();
         if *(*m).scrolled() == 0 {
-            crate::cursor::viewport::scroll::update_topline(*w.current_win);
+            crate::cursor::viewport::scroll::update_topline(*w.current_win());
             if *retired::must_redraw_ptr() != 0 {
                 crate::screen::update_screen();
             }
@@ -245,8 +245,9 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
         append(a, 0);
         let scroll = *(*m).scroll();
-        if *w.current_buf == old
-            && (*field::<crate::value::mbyte::Position>(*w.current_win, w.win_cursor)).line == line
+        if *w.current_buf() == old
+            && (*field::<crate::value::mbyte::Position>(*w.current_win(), w.win_cursor())).line
+                == line
         {
             *(*m).scroll() = 1;
         } else if (*(*m).scrolled() == 0 || (*(*m).command_height() == 0 && *(*m).scrolled() == 1))

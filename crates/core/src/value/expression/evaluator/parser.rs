@@ -188,7 +188,7 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
         let mut result = get_func_tv(e, owned, len, ret, arg, context, &mut call);
         crate::allocation::xfree(owned.cast());
         if (*ret).kind == UNKNOWN && !evaluate && **arg == b'(' {
-            (*ret).data.string = e.values().empty.cast_mut();
+            (*ret).data.string = e.values().empty().cast_mut();
             (*ret).kind = FUNC;
         }
         if evaluate && crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
@@ -1028,7 +1028,7 @@ parser!(typval_tostring, (e, tv: *mut Value, quotes: bool) -> *mut u8, {
             duplicate(e.values(), s, 16)
         } else if !quotes && (*tv).kind == STRING {
             let s = if (*tv).data.string.is_null() {
-                e.values().empty
+                e.values().empty()
             } else {
                 (*tv).data.string
             };
@@ -1058,7 +1058,7 @@ fn variables<'a>(_e: &'a EvaluatorFrame<'_>) -> &'a VariableHost {
 unsafe fn string_value(e: &EvaluatorFrame<'_>, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
     unsafe {
         let s = value_string(e.values(), tv, buf.as_mut_ptr());
-        if s.is_null() { e.values().empty } else { s }
+        if s.is_null() { e.values().empty() } else { s }
     }
 }
 #[inline]
@@ -1067,7 +1067,7 @@ unsafe fn append(e: &EvaluatorFrame<'_>, array: *mut GArray, source: *const u8, 
         if len == 0 {
             return;
         }
-        garray::grow(e.values().array, array, len as i32);
+        garray::grow(e.values().array(), array, len as i32);
         ptr::copy(source, (*array).data.add((*array).len as usize), len);
         (*array).len += len as i32;
     }
@@ -1131,7 +1131,7 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
                 p = p.add(1);
             } else if *p == b'}' {
                 (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly(), source);
-                garray::clear(e.values().array, &mut array);
+                garray::clear(e.values().array(), &mut array);
                 return ptr::null_mut();
             }
             append(e, &mut array, start, p.offset_from(start) as usize);
@@ -1144,7 +1144,7 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
             }
             p = eval_one_expr_in_str(e, p, &mut array, true);
             if p.is_null() {
-                garray::clear(e.values().array, &mut array);
+                garray::clear(e.values().array(), &mut array);
                 return ptr::null_mut();
             }
         }
@@ -1363,12 +1363,12 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                 (*table).array,
                 (*table).mask,
                 varname,
-                e.values().removed,
+                e.values().removed(),
             );
-            if (*slot).key.is_null() || (*slot).key == e.values().removed {
+            if (*slot).key.is_null() || (*slot).key == e.values().removed() {
                 slot = userfunc::reovim_user_find_hi_in_scoped_ht(gc::user_host(), name, &mut table);
             }
-            if !slot.is_null() && !(*slot).key.is_null() && (*slot).key != e.values().removed {
+            if !slot.is_null() && !(*slot).key.is_null() && (*slot).key != e.values().removed() {
                 let item = dict_slot_item(slot);
                 if var_check_fixed(e, i32::from((*item).flags), name, usize::MAX)
                     || var_check_ro(e, i32::from((*item).flags), name, usize::MAX)
@@ -1523,7 +1523,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             kind: STRING,
             lock: 0,
             data: Payload {
-                string: e.values().empty.cast_mut(),
+                string: e.values().empty().cast_mut(),
             },
         };
         lvalue::reovim_lvalue_set(
@@ -1751,7 +1751,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 let name = (*tv).data.string;
                 if name.is_null() {
                     *length = 0;
-                    e.values().empty.cast_mut()
+                    e.values().empty().cast_mut()
                 } else {
                     *length = garray::string_len(name) as i32;
                     name
@@ -1761,7 +1761,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 let p = (*tv).data.pointer.cast::<Partial>();
                 if p.is_null() {
                     *length = 0;
-                    return e.values().empty.cast_mut();
+                    return e.values().empty().cast_mut();
                 }
                 if !partial.is_null() {
                     *partial = p;
@@ -1884,7 +1884,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
                     );
                 }
                 for i in 0..argc {
-                    garray::grow(e.values().array, array, 1);
+                    garray::grow(e.values().array(), array, 1);
                     *(*array)
                         .data
                         .cast::<*mut Value>()
@@ -2193,7 +2193,7 @@ unsafe fn encode_result<const KIND: i32>(
             );
             if KIND == 2 {
                 if result == 0 {
-                    garray::clear(e.values().array, &mut array);
+                    garray::clear(e.values().array(), &mut array);
                 }
             } else {
                 debug_assert_eq!(result, 1);
@@ -2310,7 +2310,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             }
         }
         append(e, array, c"\"".as_ptr().cast(), 1);
-        garray::grow(e.values().array, array, size as i32);
+        garray::grow(e.values().array(), array, size as i32);
         i = 0;
         let mut span_start = 0;
         while i < len {
@@ -2458,7 +2458,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                 array.data
             },
         );
-        garray::clear(e.values().array, &mut array);
+        garray::clear(e.values().array(), &mut array);
         0
     }
 });
@@ -2614,12 +2614,12 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                 let sublen =
                     crate::regex::reovim_vim_regsub(ptr::addr_of_mut!(reg).cast(), replacement, expression, tail, 0, 2, lifecycle::regex_host());
                 if sublen <= 0 {
-                    garray::clear(e.values().array, &mut array);
+                    garray::clear(e.values().array(), &mut array);
                     break;
                 }
                 let space =
                     end.offset_from(tail) + sublen as isize - reg.end[0].offset_from(reg.start[0]);
-                garray::grow(e.values().array, &mut array, space as i32);
+                garray::grow(e.values().array(), &mut array, space as i32);
                 let prefix = reg.start[0].offset_from(tail) as i32;
                 ptr::copy(tail, array.data.add(array.len as usize), prefix as usize);
                 crate::regex::reovim_vim_regsub(
@@ -2657,7 +2657,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
         let prefix = garray::string_len(copy).min(len);
         ptr::copy_nonoverlapping(copy, out, prefix);
         ptr::write_bytes(out.add(prefix), 0, len + 1 - prefix);
-        garray::clear(e.values().array, &mut array);
+        garray::clear(e.values().array(), &mut array);
         if *e.cpoptions() == e.empty_option() {
             *e.cpoptions() = saved;
         } else {
@@ -2820,7 +2820,7 @@ pub unsafe extern "C" fn reovim_encode_blob_write(
     unsafe {
         let value = &crate::value::typval_retired::reovim_value_host;
         crate::garray::reovim_ga_concat_len(
-            value.array,
+            value.array(),
             ptr::addr_of_mut!((*data.cast::<Blob>()).array),
             buffer,
             length,

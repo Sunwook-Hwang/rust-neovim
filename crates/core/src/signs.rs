@@ -466,7 +466,7 @@ unsafe fn sign_define_by_name(
                     (*sh).cursorline_highlight = (*sp).cursorline;
                     if !redrawn {
                         let windows = &*(*h.screen()).windows();
-                        let mut w = *windows.first_win;
+                        let mut w = *windows.first_win();
                         while !w.is_null() {
                             let buffer = *w
                                 .cast::<u8>()
@@ -1153,10 +1153,10 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
             return -1;
         }
         if !value::window::reovim_buf_jump_open_win(buffer, h.windows()).is_null() {
-            let window = *(*h.windows()).current_win;
+            let window = *(*h.windows()).current_win();
             (*window
                 .cast::<u8>()
-                .add((*h.windows()).win_cursor)
+                .add((*h.windows()).win_cursor())
                 .cast::<value::mbyte::Position>())
             .line = line;
             crate::cursor::reovim_check_cursor_lnum(window, h.cursor());
