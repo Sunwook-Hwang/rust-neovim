@@ -96,8 +96,6 @@ pub unsafe extern "C" fn reovim_hash_unlock(table: *mut HashTable) {
     unsafe { (*table).locked -= 1 }
 }
 
-use crate::ffi::libc_ext::strncmp;
-
 /// Find a key or the upstream-selected slot for inserting it.
 ///
 /// # Safety
@@ -129,6 +127,20 @@ unsafe fn lookup(
     // SAFETY: the caller supplies the array, live strings and tombstone.
     // Use raw pointers throughout; the table's ownership remains in C.
     unsafe {
+        // `strncmp(item_key, key, len) == 0` without the libc call: equal up to `len` bytes or
+        // up to a shared NUL. Keys are short identifiers, so an inline byte loop wins.
+        let same_prefix = |item_key: *const u8| {
+            for i in 0..len {
+                let c = *item_key.add(i);
+                if c != *key.add(i) {
+                    return false;
+                }
+                if c == 0 {
+                    return true;
+                }
+            }
+            true
+        };
         let mut index = hash & mask;
         let mut item = array.add(index);
         if (*item).key.is_null() {
@@ -138,10 +150,7 @@ unsafe fn lookup(
         let mut free_item = std::ptr::null_mut();
         if (*item).key == removed {
             free_item = item;
-        } else if (*item).hash == hash
-            && strncmp((*item).key.cast(), key.cast(), len) == 0
-            && *(*item).key.add(len) == 0
-        {
+        } else if (*item).hash == hash && same_prefix((*item).key) && *(*item).key.add(len) == 0 {
             return item;
         }
 
@@ -154,7 +163,7 @@ unsafe fn lookup(
             }
             if (*item).hash == hash
                 && (*item).key != removed
-                && strncmp((*item).key.cast(), key.cast(), len) == 0
+                && same_prefix((*item).key)
                 && *(*item).key.add(len) == 0
             {
                 return item;
@@ -445,4 +454,85 @@ pub(crate) unsafe fn debug_results() {
 /// Host is the native hash host with its stable tombstone address.
 pub unsafe extern "C" fn reovim_hash_key_removed(host: *const HashHost) -> *const u8 {
     unsafe { (*host).removed() }
+}
+
+#[cfg(test)]
+mod inline_compare_tests {
+    use super::*;
+    use crate::ffi::libc_ext::strncmp;
+
+    /// Lookups match libc `strncmp(item, key, len) == 0 && item[len] == NUL` for keys that differ
+    /// in length, share a prefix, or carry a NUL inside the probed `len` bytes.
+    #[test]
+    fn lookup_matches_strncmp_semantics() {
+        // Item keys are NUL-terminated and padded, so reading `item[len]` stays in bounds.
+        let keys: [&[u8; 8]; 6] = [
+            b"abc\0\0\0\0\0",
+            b"abcd\0\0\0\0",
+            b"ab\0\0\0\0\0\0",
+            b"abd\0\0\0\0\0",
+            b"a\0\0\0\0\0\0\0",
+            b"abcdef\0\0",
+        ];
+        let tombstone = [0u8; 1];
+        let removed = tombstone.as_ptr();
+        let hash = 7usize;
+        let mut array: Vec<HashItem> = (0..16)
+            .map(|_| HashItem {
+                hash: 0,
+                key: std::ptr::null(),
+            })
+            .collect();
+        // Same hash everywhere: every lookup walks the probe chain and compares every key.
+        let mut slot = hash & 15;
+        let mut perturb = hash;
+        let mut placed = 0;
+        let mut tombstone_placed = false;
+        while placed < keys.len() {
+            if !array[slot].key.is_null() {
+                // The probe sequence can revisit a slot; keep the first occupant.
+            } else if !tombstone_placed && placed == 2 {
+                array[slot] = HashItem { hash, key: removed };
+                tombstone_placed = true;
+            } else {
+                array[slot] = HashItem {
+                    hash,
+                    key: keys[placed].as_ptr(),
+                };
+                placed += 1;
+            }
+            slot = (slot * 5 + perturb + 1) & 15;
+            perturb >>= 5;
+        }
+        let lookups: [(&[u8], usize); 12] = [
+            (b"abc\0", 3),
+            (b"abcd\0", 4),
+            (b"ab\0", 2),
+            (b"abd\0", 3),
+            (b"a\0", 1),
+            (b"abcdef\0", 6),
+            (b"abc\0", 2),
+            (b"abcde\0", 5),
+            (b"ab\0d\0", 4),
+            (b"a\0bc\0", 3),
+            (b"abx\0", 3),
+            (b"zzzz\0", 4),
+        ];
+        for (key, len) in lookups {
+            let expected = keys.iter().position(|item| unsafe {
+                strncmp(item.as_ptr().cast(), key.as_ptr().cast(), len) == 0 && item[len] == 0
+            });
+            let found = unsafe {
+                reovim_hash_lookup(array.as_mut_ptr(), 15, key.as_ptr(), len, hash, removed)
+            };
+            let found_key = unsafe { (*found).key };
+            match expected {
+                Some(index) => assert_eq!(found_key, keys[index].as_ptr(), "{key:?} len {len}"),
+                None => assert!(
+                    found_key.is_null() || found_key == removed,
+                    "{key:?} len {len} must miss"
+                ),
+            }
+        }
+    }
 }
