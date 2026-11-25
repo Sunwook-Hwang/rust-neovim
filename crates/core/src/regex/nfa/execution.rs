@@ -1,5 +1,6 @@
 //! Ordered NFA thread execution, including recursive and postponed assertions.
 use super::*;
+use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 
 #[inline]
 unsafe fn negative(state: *const State) -> bool {
@@ -116,6 +117,41 @@ unsafe fn interrupted(h: &RegexHost) -> bool {
     }
 }
 
+/// Thread buffers of the two state lists, kept between `nfa_regmatch` calls instead of
+/// allocating and freeing both on every call (upstream allocates them per call).
+///
+/// A nested call (recursive assertion) finds a slot already taken and allocates its own buffer.
+/// `len` is only the list capacity, so a larger spare buffer is used as is.
+struct SpareList {
+    threads: AtomicPtr<Thread>,
+    len: AtomicI32,
+}
+/// Larger buffers (patterns of roughly 690+ states) are freed rather than kept.
+const SPARE_MAX_BYTES: usize = 512 * 1024;
+static SPARE_LISTS: [SpareList; 2] = [const {
+    SpareList {
+        threads: AtomicPtr::new(ptr::null_mut()),
+        len: AtomicI32::new(0),
+    }
+}; 2];
+impl SpareList {
+    /// Takes the kept buffer and its capacity (null when empty or in use by an outer call).
+    fn take(&self) -> (*mut Thread, i32) {
+        let threads = self.threads.swap(ptr::null_mut(), Ordering::Relaxed);
+        (threads, self.len.load(Ordering::Relaxed))
+    }
+    /// Keeps `threads` for the next call and returns the buffer to free instead (the previous
+    /// one when a nested call refilled the slot, or `threads` itself when it is too large).
+    fn keep(&self, threads: *mut Thread, len: i32) -> *mut Thread {
+        if len as usize * size_of::<Thread>() > SPARE_MAX_BYTES {
+            return threads;
+        }
+        let previous = self.threads.swap(threads, Ordering::Relaxed);
+        self.len.store(len, Ordering::Relaxed);
+        previous
+    }
+}
+
 pub(super) unsafe fn nfa_regmatch(
     h: &RegexHost,
     prog: *mut NfaProg,
@@ -130,10 +166,15 @@ pub(super) unsafe fn nfa_regmatch(
         }
         *h.matched() = 0;
         let len = (*prog).states + 1;
-        let bytes = len as usize * size_of::<Thread>();
         let mut lists: [StateList; 2] = core::mem::zeroed();
-        for list in &mut lists {
-            list.threads = h.alloc(bytes).cast();
+        for (list, spare) in lists.iter_mut().zip(&SPARE_LISTS) {
+            let (threads, capacity) = spare.take();
+            if !threads.is_null() && capacity >= len {
+                (list.threads, list.len) = (threads, capacity);
+                continue;
+            }
+            h.free(threads.cast());
+            list.threads = h.alloc(len as usize * size_of::<Thread>()).cast();
             list.len = len;
         }
         lists[0].id = (*h.rex()).listid + 1;
@@ -854,8 +895,9 @@ pub(super) unsafe fn nfa_regmatch(
                 }
             }
         }
-        h.free(lists[0].threads.cast());
-        h.free(lists[1].threads.cast());
+        for (list, spare) in lists.iter().zip(&SPARE_LISTS) {
+            h.free(spare.keep(list.threads, list.len).cast());
+        }
         h.free(ids.cast());
         *h.matched()
     }
@@ -871,4 +913,33 @@ pub unsafe extern "C" fn reovim_nfa_regmatch(
     host: *const RegexHost,
 ) -> i32 {
     unsafe { nfa_regmatch(&*host, prog, start, submatch, m) }
+}
+
+#[cfg(test)]
+mod spare_list_tests {
+    use super::*;
+
+    #[test]
+    fn take_keep_reuses_and_hands_back_buffers() {
+        let spare = SpareList {
+            threads: AtomicPtr::new(ptr::null_mut()),
+            len: AtomicI32::new(0),
+        };
+        let mut storage = [0u64; 4];
+        let outer = storage.as_mut_ptr().cast::<Thread>();
+        let nested = storage[2..].as_mut_ptr().cast::<Thread>();
+        assert!(spare.take().0.is_null());
+        // A nested call refills the empty slot; the outer call then replaces it.
+        assert!(spare.keep(nested, 10).is_null());
+        assert_eq!(spare.keep(outer, 20), nested);
+        assert_eq!(spare.take(), (outer, 20));
+        assert!(
+            spare.take().0.is_null(),
+            "a taken buffer is not handed out twice"
+        );
+        // Buffers above the cap are returned to be freed, not kept.
+        let too_many = (SPARE_MAX_BYTES / size_of::<Thread>() + 1) as i32;
+        assert_eq!(spare.keep(outer, too_many), outer);
+        assert!(spare.take().0.is_null());
+    }
 }
