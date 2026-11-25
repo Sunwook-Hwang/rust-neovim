@@ -4,7 +4,78 @@ use crate::{
     decoration::{NativeVec, VirtChunk, VirtLine},
     screen::{FoldInfo, SpellVars},
 };
-use core::{mem, ptr};
+use core::{cell::RefCell, mem, ptr};
+
+static ZERO_TERMINAL_ATTRS: [i32; 1024] = [0; 1024];
+
+std::thread_local! {
+    static WINLINE_TERMINAL_ATTRS: RefCell<Option<Box<[i32; 1024]>>> = const { RefCell::new(None) };
+    static WINLINE_SPELL_NEXTLINE: RefCell<Option<Box<[u8; 300]>>> = const { RefCell::new(None) };
+}
+
+struct WinlineTerminalScratch(Option<Box<[i32; 1024]>>);
+
+impl WinlineTerminalScratch {
+    fn acquire() -> Self {
+        let mut buf = WINLINE_TERMINAL_ATTRS
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(|| Box::new([0; 1024]));
+        buf.fill(0);
+        Self(Some(buf))
+    }
+
+    fn as_ptr(&self) -> *const i32 {
+        self.0.as_ref().expect("active scratch").as_ptr()
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut i32 {
+        self.0.as_mut().expect("active scratch").as_mut_ptr()
+    }
+}
+
+impl Drop for WinlineTerminalScratch {
+    fn drop(&mut self) {
+        let Some(buf) = self.0.take() else {
+            return;
+        };
+        let _ = WINLINE_TERMINAL_ATTRS.try_with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.is_none() {
+                *guard = Some(buf);
+            }
+        });
+    }
+}
+
+struct WinlineByteScratch(Option<Box<[u8; 300]>>);
+
+impl WinlineByteScratch {
+    fn acquire() -> Self {
+        let mut buf = WINLINE_SPELL_NEXTLINE
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(|| Box::new([0; 300]));
+        buf.fill(0);
+        Self(Some(buf))
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.0.as_mut().expect("active scratch").as_mut_ptr()
+    }
+}
+
+impl Drop for WinlineByteScratch {
+    fn drop(&mut self) {
+        let Some(buf) = self.0.take() else {
+            return;
+        };
+        let _ = WINLINE_SPELL_NEXTLINE.try_with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.is_none() {
+                *guard = Some(buf);
+            }
+        });
+    }
+}
 
 unsafe fn completion(w: *mut c_void, n: i32, current: bool) -> bool {
     unsafe {
@@ -106,16 +177,22 @@ pub(crate) unsafe fn reovim_win_line(
         visual.area = highlights.area;
         let saved_line = (*line).line_attribute;
         let saved_low = (*line).low_priority_attribute;
-        let mut nextline = [0u8; 300];
         let mut spell_preparation = SpellPreparation {
             checked: 0,
             next_column: 0,
             next_index: 0,
         };
-        if (*spell).has_spell && column_rows == 0 && draw_text {
+        let mut spell_nextline_guard = if (*spell).has_spell && column_rows == 0 && draw_text {
+            let mut buf = WinlineByteScratch::acquire();
             preparation.extra = true;
-            reovim_winline_spell(w, n, spell, nextline.as_mut_ptr(), &mut spell_preparation);
-        }
+            reovim_winline_spell(w, n, spell, buf.as_mut_ptr(), &mut spell_preparation);
+            Some(buf)
+        } else {
+            None
+        };
+        let nextline_ptr = spell_nextline_guard
+            .as_mut()
+            .map_or(ptr::null_mut(), WinlineByteScratch::as_mut_ptr);
         let mut text = if draw_text {
             reload(w, n, 0).0
         } else {
@@ -203,15 +280,21 @@ pub(crate) unsafe fn reovim_win_line(
         let mut draw_columns = true;
         let mut left_width = 0;
         let mut column_offset = 0;
-        let mut terminal_attrs = [0i32; 1024];
         let terminal = *field::<*mut c_void>(
             *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
             crate::value::window::BUF_TERMINAL,
         );
-        if !terminal.is_null() {
-            retired::terminal_get_line_attributes(terminal, w, n, terminal_attrs.as_mut_ptr());
+        let terminal_attrs_guard = if !terminal.is_null() {
+            let mut buf = WinlineTerminalScratch::acquire();
+            retired::terminal_get_line_attributes(terminal, w, n, buf.as_mut_ptr());
             preparation.extra = true;
-        }
+            Some(buf)
+        } else {
+            None
+        };
+        let terminal_attrs_ptr = terminal_attrs_guard
+            .as_ref()
+            .map_or(ZERO_TERMINAL_ATTRS.as_ptr(), WinlineTerminalScratch::as_ptr);
         let tree = field::<crate::marktree::Tree>(
             *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
             BUFFER_MARKTREE,
@@ -528,13 +611,13 @@ pub(crate) unsafe fn reovim_win_line(
                             spell,
                             has_decor,
                             area.extmark,
-                            nextline.as_mut_ptr(),
+                            nextline_ptr,
                             spell_preparation.next_column,
                             spell_preparation.next_index,
                             whitespace.leading,
                             whitespace.trailing,
                             width,
-                            terminal_attrs.as_ptr(),
+                            terminal_attrs_ptr,
                             check_size,
                             &mut check,
                         );
@@ -659,7 +742,7 @@ pub(crate) unsafe fn reovim_win_line(
                         has_decor,
                         eol_pending,
                         eol_offset,
-                        terminal_attrs.as_ptr(),
+                        terminal_attrs_ptr,
                         fold_virtual,
                         current,
                         folded,

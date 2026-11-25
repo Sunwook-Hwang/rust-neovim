@@ -1482,7 +1482,10 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         } else {
             -1
         };
-        let mut buffer = vec![0u8; status.name_capacity()];
+        let capacity = status.name_capacity();
+        let mut scratch = StatusColScratch::acquire(capacity);
+        let (buffer, translated) = scratch.buffers_mut();
+        buffer[0] = 0;
         if load::<i32>(win, crate::screen::WIN_STATUSCOL_LINE_COUNT)
             != load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT)
         {
@@ -1555,7 +1558,6 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             return;
         }
         let mut pointer = buffer.as_ptr();
-        let mut translated = vec![0u8; status.name_capacity()];
         let mut fold_columns = ptr::null();
         let length = buffer
             .iter()
@@ -1757,6 +1759,47 @@ pub(crate) unsafe fn reovim_attr_has_line_deco(
     unsafe {
         let a = crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(attr, host);
         a.rgb_ae_attr & mask != 0 || a.cterm_ae_attr & mask != 0
+    }
+}
+
+std::thread_local! {
+    static STATUSCOL_SCRATCH: core::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+struct StatusColScratch(Option<(Vec<u8>, Vec<u8>)>);
+
+impl StatusColScratch {
+    fn acquire(capacity: usize) -> Self {
+        let mut pair = STATUSCOL_SCRATCH
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(|| (Vec::new(), Vec::new()));
+        if pair.0.len() < capacity {
+            pair.0.resize(capacity, 0);
+        }
+        if pair.1.len() < capacity {
+            pair.1.resize(capacity, 0);
+        }
+        Self(Some(pair))
+    }
+
+    fn buffers_mut(&mut self) -> (&mut [u8], &mut [u8]) {
+        let (buf, trans) = self.0.as_mut().expect("active scratch");
+        (buf.as_mut_slice(), trans.as_mut_slice())
+    }
+}
+
+impl Drop for StatusColScratch {
+    fn drop(&mut self) {
+        let Some(pair) = self.0.take() else {
+            return;
+        };
+        let _ = STATUSCOL_SCRATCH.try_with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.is_none() {
+                *guard = Some(pair);
+            }
+        });
     }
 }
 
