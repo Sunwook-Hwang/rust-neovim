@@ -2,8 +2,8 @@
 use super::vterm::{
     pen::{COLOR_DEFAULT_BG, COLOR_DEFAULT_FG, Color},
     screen::{
-        Attrs, BLINK, BOLD, CONCEAL, DIM, ITALIC, OVERLINE, REVERSE, STRIKE, ScreenCell as Cell,
-        UNDERLINE,
+        Attrs, BLINK, BOLD, CONCEAL, DIM, ITALIC, OVERLINE, REVERSE, STRIKE, Screen,
+        ScreenCell as Cell, UNDERLINE,
     },
     state::{Pos, State},
 };
@@ -262,16 +262,18 @@ unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col
                 col += i32::from(cell.width);
             }
         } else {
-            // One emulator read for the whole row. While the emulator is in
-            // use every cell reads as blank, so the row stays empty.
+            // One emulator read and one row slice for the whole row. While the
+            // emulator is in use every cell reads as blank, so the row stays empty.
             emulator::get(term, |vt| {
+                let Some(cells) = vt.screen.row_cells(row) else {
+                    return;
+                };
+                let limit = (end_col.max(0) as usize).min(cells.len());
                 let mut col = 0;
-                while col < end_col {
-                    let Some((schar, width)) = vt.screen.char_at(Pos { row, col }) else {
-                        break;
-                    };
+                while col < limit {
+                    let (schar, width) = Screen::row_char_at(cells, col);
                     put(schar);
-                    col += i32::from(width);
+                    col += width;
                 }
             });
         }
@@ -306,6 +308,23 @@ unsafe extern "C" fn reovim_terminal_get_underline_hl_flag(underline: u32) -> i3
         _ => f[8],
     }
 }
+#[derive(Clone, Copy)]
+struct ResolvedTermPen {
+    flags: i32,
+    fg: i32,
+    bg: i32,
+    fg_index: i16,
+    bg_index: i16,
+    fg_default: bool,
+    bg_default: bool,
+    uri: i32,
+}
+
+std::thread_local! {
+    static TERM_ATTR_RUNS: core::cell::RefCell<Vec<(usize, ResolvedTermPen)>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
 pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
     term: Terminal,
     _win: Terminal,
@@ -314,35 +333,23 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
 ) {
     unsafe {
         let h = retired::cells();
-        // Nothing to report while the emulator is in use.
-        let Some((height, width)) = emulator::size(term) else {
-            return;
-        };
         debug_assert_ne!(line, 0);
         let row = reovim_terminal_linenr_to_row(term, line);
-        if row >= height {
-            return;
-        }
         let custom = term.byte_add(h.colors).cast::<bool>();
-        // Neighbouring cells usually share a pen, and the id depends only on
-        // the pen fields below, so the last one is reused.
-        let mut last = None;
-        for col in 0..width.min(h.max_attrs) {
-            let mut cell = Cell::default();
-            let valid = reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
-            let key = (valid, cell.attrs, cell.fg, cell.bg, cell.uri);
-            if let Some((k, id)) = last
-                && k == key
-            {
-                *attrs.add(col as usize) = id;
-                continue;
-            }
+
+        let resolve_pen = |state: &State,
+                           valid: bool,
+                           pen_attrs: Attrs,
+                           pen_fg: &Color,
+                           pen_bg: &Color,
+                           uri: i32|
+         -> ResolvedTermPen {
             let color = |c: &Color, def: u8| {
                 let default = !valid || c.type_ & def != 0;
                 let rgb = if default {
                     -1
                 } else {
-                    emulator::get(term, |vt| reovim_terminal_get_rgb(&vt.state, c)).unwrap_or(-1)
+                    reovim_terminal_get_rgb(state, c)
                 };
                 let indexed = c.is_indexed();
                 let index = if indexed && !default {
@@ -353,9 +360,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
                 let changed = index > 0 && index <= 16 && *custom.add(index as usize - 1);
                 (default, rgb, index, indexed && !changed)
             };
-            let (fg_default, fg, fg_index, fg_indexed) = color(&cell.fg, COLOR_DEFAULT_FG);
-            let (bg_default, bg, bg_index, bg_indexed) = color(&cell.bg, COLOR_DEFAULT_BG);
-            let bits = term_attr_bits(cell.attrs);
+            let (fg_default, fg, fg_index, fg_indexed) = color(pen_fg, COLOR_DEFAULT_FG);
+            let (bg_default, bg, bg_index, bg_indexed) = color(pen_bg, COLOR_DEFAULT_BG);
+            let bits = term_attr_bits(pen_attrs);
             let mut flags = 0;
             for (bit, flag) in h.highlight[..8].iter().enumerate() {
                 if bits & (1 << bit) != 0 {
@@ -369,27 +376,105 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
             if bg_indexed {
                 flags |= h.highlight[12];
             }
-            let mut id = 0;
-            if flags != 0 || !fg_default || !bg_default {
-                let mut a = HlAttrs {
-                    cterm_ae_attr: flags,
-                    cterm_fg_color: fg_index,
-                    cterm_bg_color: bg_index,
-                    rgb_ae_attr: flags,
-                    rgb_fg_color: fg,
-                    rgb_bg_color: bg,
-                    rgb_sp_color: -1,
-                    hl_blend: -1,
-                    url: -1,
+            ResolvedTermPen {
+                flags,
+                fg,
+                bg,
+                fg_index,
+                bg_index,
+                fg_default,
+                bg_default,
+                uri,
+            }
+        };
+
+        // Hoist emulator access and RGB conversion to one read per row, then
+        // resolve Neovim highlight IDs after releasing the emulator guard.
+        let mut runs = TERM_ATTR_RUNS.with(|slot| core::mem::take(&mut *slot.borrow_mut()));
+        runs.clear();
+        let collected = emulator::get(term, |vt| {
+            let height = vt.screen.rows;
+            if row >= height {
+                return false;
+            }
+            let limit = vt.screen.cols.min(h.max_attrs).max(0) as usize;
+            if row >= 0 {
+                let Some(cells) = vt.screen.row_cells(row) else {
+                    return true;
                 };
-                id = hl_get_term_attr(&raw mut a);
+                let limit = limit.min(cells.len());
+                let mut col = 0;
+                while col < limit {
+                    let pen = cells[col].pen;
+                    let mut next = col + 1;
+                    while next < limit && cells[next].pen == pen {
+                        next += 1;
+                    }
+                    let resolved = resolve_pen(
+                        &vt.state,
+                        true,
+                        vt.screen.export_attrs(pen.attrs),
+                        &pen.fg,
+                        &pen.bg,
+                        pen.uri,
+                    );
+                    runs.push((next, resolved));
+                    col = next;
+                }
+            } else {
+                let mut last_key = None;
+                for col in 0..limit {
+                    let mut cell = Cell::default();
+                    let valid = reovim_terminal_fetch_cell(term, row, col as i32, &raw mut cell);
+                    let key = (valid, cell.attrs, cell.fg, cell.bg, cell.uri);
+                    if last_key == Some(key) {
+                        if let Some(last_run) = runs.last_mut() {
+                            last_run.0 = col + 1;
+                        }
+                        continue;
+                    }
+                    last_key = Some(key);
+                    let resolved =
+                        resolve_pen(&vt.state, valid, cell.attrs, &cell.fg, &cell.bg, cell.uri);
+                    runs.push((col + 1, resolved));
+                }
             }
-            if cell.uri > 0 {
-                id = hl_combine_attr(id, cell.uri);
+            true
+        });
+
+        if collected == Some(true) {
+            let mut start = 0usize;
+            for &(end, spec) in &runs {
+                let mut id = 0;
+                if spec.flags != 0 || !spec.fg_default || !spec.bg_default {
+                    let mut a = HlAttrs {
+                        cterm_ae_attr: spec.flags,
+                        cterm_fg_color: spec.fg_index,
+                        cterm_bg_color: spec.bg_index,
+                        rgb_ae_attr: spec.flags,
+                        rgb_fg_color: spec.fg,
+                        rgb_bg_color: spec.bg,
+                        rgb_sp_color: -1,
+                        hl_blend: -1,
+                        url: -1,
+                    };
+                    id = hl_get_term_attr(&raw mut a);
+                }
+                if spec.uri > 0 {
+                    id = hl_combine_attr(id, spec.uri);
+                }
+                core::slice::from_raw_parts_mut(attrs.add(start), end - start).fill(id);
+                start = end;
             }
-            last = Some((key, id));
-            *attrs.add(col as usize) = id;
         }
+
+        runs.clear();
+        let _ = TERM_ATTR_RUNS.try_with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.capacity() < runs.capacity() {
+                *guard = runs;
+            }
+        });
     }
 }
 unsafe fn adjust_marks(buf: Terminal, count: i32) {
