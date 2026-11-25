@@ -940,6 +940,8 @@ pub unsafe extern "C" fn utfc_ptrlen2schar(p: *const u8, len: i32, firstc: *mut 
     }
 }
 
+// Exported for plugin `ffi.cdef` callers (plenary.nvim).
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_ptr2len(p_in: *const u8) -> i32 {
     unsafe {
         let b0 = *p_in;

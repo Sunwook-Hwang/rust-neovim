@@ -221,6 +221,8 @@ pub unsafe extern "C" fn channel_free_all_mem() {
     unsafe { super::reovim_channel_channel_free_all_mem(host()) }
 }
 
+// Exported for plugin `ffi.cdef` callers (fzf-lua).
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
     unsafe { reovim_channel_channel_close(id, part, error, host()) }
 }

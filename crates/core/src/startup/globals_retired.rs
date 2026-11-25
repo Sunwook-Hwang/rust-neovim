@@ -251,6 +251,8 @@ pub static mut diff_foldcolumn: Align8<4> = Align8([2, 0, 0, 0]);
 pub static mut diff_need_scrollbind: Align8<1> = Align8([0; 1]);
 #[unsafe(no_mangle)]
 pub static mut disable_fold_update: Align8<4> = Align8([0; 4]);
+// The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
+#[unsafe(no_mangle)]
 pub static mut display_tick: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
 pub static mut do_profiling: Align8<4> = Align8([0; 4]);
@@ -1415,6 +1417,8 @@ pub static mut need_start_insertmode: Align8<7> = Align8([0; 7]);
 pub static mut need_wait_return: Align8<1> = Align8([0; 1]);
 #[unsafe(no_mangle)]
 pub static mut new_last_cmdline: Align8<8> = Align8([0; 8]);
+// The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
+#[unsafe(no_mangle)]
 pub static mut next_namespace_id: Align8<4> = Align8([1, 0, 0, 0]);
 pub static mut nlua_disable_preload: Align8<8> = Align8([0; 8]);
 #[unsafe(no_mangle)]
