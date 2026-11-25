@@ -70,6 +70,7 @@ unsafe extern "C-unwind" {
     pub(crate) fn lua_tolstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
     pub(crate) fn lua_tonumber(state: *mut State, index: i32) -> f64;
     pub(crate) fn lua_toboolean(state: *mut State, index: i32) -> i32;
+    pub(crate) fn lua_rawget(state: *mut State, index: i32);
     pub(crate) fn lua_rawgeti(state: *mut State, index: i32, key: i32);
     pub(crate) fn lua_getmetatable(state: *mut State, index: i32) -> i32;
     pub(crate) fn lua_rawequal(state: *mut State, left: i32, right: i32) -> i32;

@@ -10,8 +10,9 @@ use crate::api::incoming::{
 use crate::ffi::luajit::{
     lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
     lua_gettable, lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata,
-    lua_pcall, lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfenv,
-    lua_setfield, lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata, luaL_callmeta,
+    lua_pcall, lua_pushcclosure, lua_pushlightuserdata, lua_rawget, lua_remove, lua_replace,
+    lua_setfenv, lua_setfield, lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata,
+    luaL_callmeta,
     luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_error,
     luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref,
     luaL_where,
@@ -20,6 +21,9 @@ use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
+const LUA_NOREF: i32 = -2;
+static VIM_TABLE_REF: AtomicI32 = AtomicI32::new(LUA_NOREF);
+static ON_KEY_KEY_REF: AtomicI32 = AtomicI32::new(LUA_NOREF);
 #[repr(C)]
 pub struct RefState {
     nil: i32,
@@ -1385,8 +1389,26 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     let length = retired::special_to_buf(key, *(&raw const crate::startup::globals_retired::mod_mask).cast::<i32>(), false, buffer.as_mut_ptr()) as usize;
     retired::vim_unescape_ks(typed);
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
-    lua_getfield(state, GLOBALS, c"vim".as_ptr().cast());
-    lua_getfield(state, -1, c"_on_key".as_ptr().cast());
+    let vim_ref = VIM_TABLE_REF.load(Ordering::Relaxed);
+    let key_ref = ON_KEY_KEY_REF.load(Ordering::Relaxed);
+    if vim_ref > 0 && key_ref > 0 {
+        lua_rawgeti(state, REGISTRY, vim_ref);
+        lua_rawgeti(state, REGISTRY, key_ref);
+        lua_rawget(state, -2);
+        if lua_type(state, -1) != 6 {
+            pop(state, 1);
+            lua_getfield(state, -1, c"_on_key".as_ptr().cast());
+        }
+        lua_remove(state, -2);
+    } else {
+        lua_getfield(state, GLOBALS, c"vim".as_ptr().cast());
+        lua_pushvalue(state, -1);
+        VIM_TABLE_REF.store(luaL_ref(state, REGISTRY), Ordering::Relaxed);
+        lua_pushstring(state, c"_on_key".as_ptr().cast());
+        ON_KEY_KEY_REF.store(luaL_ref(state, REGISTRY), Ordering::Relaxed);
+        lua_getfield(state, -1, c"_on_key".as_ptr().cast());
+        lua_remove(state, -2);
+    }
     luaL_checktype(state, -1, 6);
     lua_pushlstring(state, buffer.as_ptr(), length);
     lua_pushstring(state, typed);
@@ -1406,7 +1428,6 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
         pop(state, 1);
     }
     *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() |= interrupted;
-    pop(state, 1);
     *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() = false;
     discard
 });
@@ -1677,6 +1698,8 @@ runtime!(reovim_lua_free_all_mem,(h)->(),{
     if (*(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>()).is_null() {
         return;
     }
+    VIM_TABLE_REF.store(LUA_NOREF, Ordering::Relaxed);
+    ON_KEY_KEY_REF.store(LUA_NOREF, Ordering::Relaxed);
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     reovim_lua_unref_global(state, *(&raw mut crate::lua::converter::executor::retired::require_ref).cast::<i32>(), h);
     reovim_lua_common_free_all_mem(state, h);

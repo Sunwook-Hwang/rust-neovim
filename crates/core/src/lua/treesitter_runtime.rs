@@ -43,7 +43,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_parser(state: *mut State) -> i32 
             let name = luaL_checklstring(state, 1, ptr::null_mut());
             return luaL_error(state, c"Failed to load language : %s".as_ptr().cast(), name);
         }
-        lua_getfield(state, -10000, c"treesitter_parser".as_ptr().cast());
+        push_meta(state, TsMeta::Parser, c"treesitter_parser".as_ptr().cast());
         lua_setmetatable(state, -2);
         1
     }
@@ -76,7 +76,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parse_query(state: *mut State) -> i32 
         }
         let userdata = lua_newuserdata(state, size_of::<*mut c_void>()).cast::<*mut c_void>();
         *userdata = query;
-        lua_getfield(state, -10000, c"treesitter_query".as_ptr().cast());
+        push_meta(state, TsMeta::Query, c"treesitter_query".as_ptr().cast());
         lua_setmetatable(state, -2);
         1
     }
@@ -101,8 +101,11 @@ pub unsafe extern "C-unwind" fn reovim_ts_build_meta(
 /// Metadata arrays and allocator functions are immutable for this Native library.
 pub unsafe extern "C-unwind" fn reovim_ts_initialize(state: *mut State) {
     unsafe {
-        for m in retired::metas() {
+        for (idx, m) in retired::metas().iter().enumerate() {
             reovim_ts_build_meta(state, m.name, m.functions);
+            lua_getfield(state, -10000, m.name);
+            let reference = luaL_ref(state, -10000);
+            set_meta_ref(state, idx, reference);
         }
         ts_set_allocator(
             retired::xmalloc,

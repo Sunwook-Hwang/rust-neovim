@@ -700,6 +700,7 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
 /// # Safety
 /// Called during Neovim shutdown.
 pub unsafe extern "C" fn nlua_treesitter_free() {
+    super::clear_meta_refs();
     reaper_drain(true);
 }
 
