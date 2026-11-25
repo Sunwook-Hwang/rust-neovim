@@ -55,10 +55,53 @@ pub struct Parser {
     tokens: TokenBuffer,
     items: [Node; 33],
 }
-use crate::ffi::mpack::{
-    mpack_parse, mpack_parser_init, mpack_unpack_boolean, mpack_unpack_float_fast,
-    mpack_unpack_sint, mpack_unpack_uint,
-};
+#[inline]
+unsafe fn mpack_unpack_boolean(token: Token) -> bool {
+    // SAFETY: `Token` and `crate::mpack::Token` have identical `#[repr(C)]` layouts.
+    crate::mpack::unpack_boolean(unsafe {
+        core::mem::transmute::<Token, crate::mpack::Token>(token)
+    })
+}
+#[inline]
+unsafe fn mpack_unpack_uint(token: Token) -> u64 {
+    crate::mpack::unpack_uint(unsafe { core::mem::transmute::<Token, crate::mpack::Token>(token) })
+}
+#[inline]
+unsafe fn mpack_unpack_sint(token: Token) -> i64 {
+    crate::mpack::unpack_sint(unsafe { core::mem::transmute::<Token, crate::mpack::Token>(token) })
+}
+#[inline]
+unsafe fn mpack_unpack_float_fast(token: Token) -> f64 {
+    crate::mpack::unpack_float_fast(unsafe {
+        core::mem::transmute::<Token, crate::mpack::Token>(token)
+    })
+}
+#[inline]
+unsafe fn mpack_parser_init(parser: *mut Parser, capacity: u32) {
+    unsafe { crate::mpack::parser_init(parser.cast(), capacity) }
+}
+#[inline]
+unsafe fn mpack_parse(
+    parser: *mut Parser,
+    data: *mut *const u8,
+    size: *mut usize,
+    enter: unsafe extern "C" fn(*mut Parser, *mut Node),
+    exit: unsafe extern "C" fn(*mut Parser, *mut Node),
+) -> i32 {
+    unsafe {
+        crate::mpack::parse(
+            parser.cast(),
+            data,
+            size,
+            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
+                enter,
+            ),
+            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
+                exit,
+            ),
+        )
+    }
+}
 unsafe fn allocate_zero_end(_h: &DecodeHost, size: usize) -> *mut u8 {
     unsafe {
         let bytes = crate::allocation::xmalloc(size + 1).cast::<u8>();

@@ -14,7 +14,6 @@ use super::unpacker::{
 use crate::allocation::Arena;
 use crate::decoration::{ApiError as Error, ApiObject as Object, ApiString as String};
 use crate::startup::globals_retired;
-use crate::value::decode::msgpack::{Node as DecodeNode, Parser as DecodeParser};
 use core::ffi::c_void;
 use core::mem::transmute;
 
@@ -49,11 +48,29 @@ pub(super) unsafe fn ui_client_get_redraw_handler(
 
 pub(super) use crate::grid::retired::reovim_grid_host;
 
-use crate::ffi::mpack::{mpack_parse, mpack_parser_init};
-pub(super) use crate::ffi::mpack::{mpack_read, mpack_rtoken, mpack_tokbuf_init};
+pub(super) unsafe fn mpack_tokbuf_init(reader: *mut super::unpacker::Reader) {
+    unsafe { crate::mpack::tokbuf_init(reader.cast()) }
+}
+
+pub(super) unsafe fn mpack_read(
+    reader: *mut super::unpacker::Reader,
+    data: *mut *const u8,
+    size: *mut usize,
+    token: *mut super::unpacker::Token,
+) -> i32 {
+    unsafe { crate::mpack::read(reader.cast(), data, size, token.cast()) }
+}
+
+pub(super) unsafe fn mpack_rtoken(
+    data: *mut *const u8,
+    size: *mut usize,
+    token: *mut super::unpacker::Token,
+) -> i32 {
+    unsafe { crate::mpack::rtoken(data, size, token.cast()) }
+}
 
 pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
-    unsafe { mpack_parser_init(parser.cast(), capacity) }
+    unsafe { crate::mpack::parser_init(parser.cast(), capacity) }
 }
 
 pub(super) unsafe fn parse(
@@ -64,12 +81,12 @@ pub(super) unsafe fn parse(
     exit: Walk,
 ) -> i32 {
     unsafe {
-        mpack_parse(
+        crate::mpack::parse(
             parser.cast(),
             data,
             size,
-            transmute::<Walk, unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode)>(enter),
-            transmute::<Walk, unsafe extern "C" fn(*mut DecodeParser, *mut DecodeNode)>(exit),
+            transmute::<Walk, crate::mpack::Walk>(enter),
+            transmute::<Walk, crate::mpack::Walk>(exit),
         )
     }
 }

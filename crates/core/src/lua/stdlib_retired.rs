@@ -103,7 +103,8 @@ pub(super) unsafe extern "C-unwind" fn aucmd_restbuf(saved: *mut c_void) {
 pub(super) unsafe extern "C-unwind" fn strcasecmp(left: *const u8, right: *const u8) -> i32 {
     unsafe { crate::ffi::libc_ext::strcasecmp(left, right) }
 }
-pub(super) use crate::ffi::luajit::{lua_cjson_new, lua_pushvfstring, luaopen_lpeg, luaopen_mpack};
+pub(super) use crate::ffi::luajit::{lua_cjson_new, lua_pushvfstring, luaopen_lpeg};
+pub(super) use crate::mpack::lua::luaopen_mpack;
 
 /// `CMOD_SANDBOX`, `CMOD_SILENT`, `CMOD_ERRSILENT`, `CMOD_UNSILENT`, `CMOD_NOAUTOCMD`,
 /// `CMOD_HIDE`, `CMOD_KEEPALT`, `CMOD_KEEPMARKS`, `CMOD_KEEPJUMPS`, `CMOD_LOCKMARKS`,

@@ -35,6 +35,7 @@ pub mod maps;
 pub mod marktree;
 pub mod matches;
 pub mod menu;
+pub mod mpack;
 pub mod options;
 mod os_libcall;
 mod os_proc;

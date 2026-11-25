@@ -43,7 +43,7 @@ use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf;
 /// `mpack_parser_init()` over the evaluator's parser view.
 pub(crate) unsafe extern "C" fn mpack_parser_init(parser: *mut MpackParser, flags: u32) {
-    unsafe { crate::ffi::mpack::mpack_parser_init(parser.cast(), flags) }
+    unsafe { crate::mpack::parser_init(parser.cast(), flags) }
 }
 
 #[repr(transparent)]

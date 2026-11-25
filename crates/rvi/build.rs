@@ -1,9 +1,9 @@
 //! Build script for the standalone `rvi` binary crate.
 //!
 //! Discovers and links ONLY:
-//! 1. The 25 in-tree vendored C library objects (`vterm`, `termkey`, `xdiff`,
-//!    `mpack`, `cjson`) — reusing prebuilt `.c.o` objects from `build/reovim`
-//!    when present, or compiling the 25 vendored `.c` files directly via `cc`
+//! 1. The 20 in-tree vendored C library objects (`vterm`, `termkey`, `xdiff`,
+//!    `cjson`) — reusing prebuilt `.c.o` objects from `build/reovim`
+//!    when present, or compiling the 20 vendored `.c` files directly via `cc`
 //!    when prebuilt objects are absent (never any Neovim core `.c` files).
 //! 2. The external C libraries (`luajit-5.1`, `uv`, `luv`, `tree-sitter`,
 //!    `unibilium`, `utf8proc`, `lpeg`, `iconv`, and platform system libs).
@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-/// Exact allowlist of the 25 vendored C library object files (zero Neovim core `.c` files).
+/// Exact allowlist of the 20 vendored C library object files (zero Neovim core `.c` files).
 const VENDORED_OBJECTS: &[&str] = &[
     // libtermkey fork (3)
     "tui/termkey/driver-csi.c.o",
@@ -33,12 +33,6 @@ const VENDORED_OBJECTS: &[&str] = &[
     "__/cjson/fpconv.c.o",
     "__/cjson/lua_cjson.c.o",
     "__/cjson/strbuf.c.o",
-    // libmpack + lmpack (5)
-    "__/mpack/conv.c.o",
-    "__/mpack/lmpack.c.o",
-    "__/mpack/mpack_core.c.o",
-    "__/mpack/object.c.o",
-    "__/mpack/rpc.c.o",
     // git xdiff (6)
     "__/xdiff/xdiffi.c.o",
     "__/xdiff/xemit.c.o",
