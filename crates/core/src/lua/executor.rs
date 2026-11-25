@@ -9,14 +9,15 @@ use crate::api::incoming::{
 };
 use crate::ffi::luajit::{
     lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
-    lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata, lua_pcall,
-    lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfield,
-    lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata, luaL_callmeta,
+    lua_gettable, lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata,
+    lua_pcall, lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfenv,
+    lua_setfield, lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata, luaL_callmeta,
     luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_error,
     luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref,
     luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
+use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 #[repr(C)]
@@ -201,6 +202,77 @@ unsafe fn push_values(state: *mut State, args: *mut Value, count: i32, special: 
         }
     }
 }
+/// Compiled-chunk cache for `luaeval()` and `v:lua` (see docs/optimization/t2-vlua-chunk-cache.md).
+///
+/// Registry reference of a plain table mapping chunk text to the function `luaL_loadbuffer`
+/// produced for it, or 0 before the first use. Only the main Lua state uses it.
+static CHUNK_CACHE: AtomicI32 = AtomicI32::new(0);
+/// Number of entries in the `CHUNK_CACHE` table.
+static CHUNK_CACHE_LEN: AtomicU32 = AtomicU32::new(0);
+/// Entry bound: on overflow the whole table is replaced by an empty one.
+pub(crate) const CHUNK_CACHE_MAX_ENTRIES: u32 = 256;
+/// Longer chunks are compiled every time and never cached.
+pub(crate) const CHUNK_CACHE_MAX_BYTES: usize = 1024;
+/// `luaL_loadbuffer`, reusing a previous compile of the same `text` when `cache` is set.
+///
+/// Leaves the function (status 0) or the error message (nonzero status) on the stack, like
+/// `luaL_loadbuffer`. A chunk's compile depends only on its bytes and chunk name. The two
+/// callers use fixed chunk names and disjoint text shapes (`luaeval()` chunks start with
+/// `local _A=`, `v:lua` chunks with `return `), so the text alone is the key. Failed compiles are never
+/// cached, so the error is reported again on every call. A fresh load gets the current globals
+/// as its environment; a cached function gets them again before each call, which undoes any
+/// `setfenv(1, ...)` from an earlier run.
+unsafe fn load_chunk(
+    state: *mut State,
+    text: *const u8,
+    length: usize,
+    name: *const u8,
+    cache: bool,
+) -> i32 {
+    unsafe {
+        if !cache || length > CHUNK_CACHE_MAX_BYTES {
+            return luaL_loadbuffer(state, text, length, name);
+        }
+        let mut table = CHUNK_CACHE.load(Ordering::Relaxed);
+        if table == 0 {
+            lua_createtable(state, 0, 0);
+            table = luaL_ref(state, REGISTRY);
+            CHUNK_CACHE.store(table, Ordering::Relaxed);
+            CHUNK_CACHE_LEN.store(0, Ordering::Relaxed);
+        }
+        lua_rawgeti(state, REGISTRY, table); // [cache]
+        lua_pushlstring(state, text, length); // [cache key]
+        // The cache table has no metatable, so this is a raw lookup.
+        lua_gettable(state, -2); // [cache value]
+        if lua_type(state, -1) == 6 {
+            // LUA_TFUNCTION
+            lua_remove(state, -2); // [function]
+            lua_pushvalue(state, GLOBALS);
+            lua_setfenv(state, -2);
+            return 0;
+        }
+        pop(state, 1); // [cache]
+        let status = luaL_loadbuffer(state, text, length, name); // [cache function|error]
+        if status != 0 {
+            lua_remove(state, -2);
+            return status;
+        }
+        if CHUNK_CACHE_LEN.load(Ordering::Relaxed) >= CHUNK_CACHE_MAX_ENTRIES {
+            lua_remove(state, -2); // [function]
+            lua_createtable(state, 0, 0); // [function cache]
+            lua_pushvalue(state, -1);
+            lua_rawseti(state, REGISTRY, table);
+            lua_insert(state, -2); // [cache function]
+            CHUNK_CACHE_LEN.store(0, Ordering::Relaxed);
+        }
+        lua_pushlstring(state, text, length); // [cache function key]
+        lua_pushvalue(state, -2); // [cache function key function]
+        lua_rawset(state, -4); // [cache function]
+        CHUNK_CACHE_LEN.fetch_add(1, Ordering::Relaxed);
+        lua_remove(state, -2); // [function]
+        0
+    }
+}
 #[allow(clippy::too_many_arguments)]
 unsafe fn exec_values(
     text: *const u8,
@@ -210,6 +282,7 @@ unsafe fn exec_values(
     count: i32,
     special: bool,
     result: *mut Value,
+    cache: bool,
 ) {
     unsafe {
         if retired::check_secure() {
@@ -221,7 +294,7 @@ unsafe fn exec_values(
         }
         let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate)
             .cast::<*mut crate::lua::converter::State>();
-        if luaL_loadbuffer(state, text, length, name) != 0 {
+        if load_chunk(state, text, length, name, cache) != 0 {
             report(
                 state,
                 retired::reovim_lua_translate(c"E5107: Lua: %.*s".as_ptr().cast()),
@@ -524,7 +597,7 @@ runtime!(reovim_lua_nil_index,(h,state:*mut State)->i32,{
     luaL_error(state, c"attempt to index vim.NIL".as_ptr().cast())
 });
 runtime!(reovim_lua_typval_exec,(_h,text:*const u8,length:usize,name:*const u8,args:*mut Value,count:i32,special:bool,result:*mut Value)->(),{
-    exec_values(text, length, name, args, count, special, result)
+    exec_values(text, length, name, args, count, special, result, false)
 });
 runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Value)->(),{
     let (output, length) = command(
@@ -541,6 +614,7 @@ runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Va
         1,
         true,
         result,
+        true,
     );
     if output != (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>() {
         (*super::allocator_host()).free(output.cast());
@@ -556,6 +630,7 @@ runtime!(reovim_lua_typval_call,(_h,text:*const u8,length:usize,args:*mut Value,
         count,
         false,
         result,
+        true,
     );
     if output != (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>() {
         (*super::allocator_host()).free(output.cast());
