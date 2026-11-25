@@ -171,19 +171,34 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
     }
 }
 
+/// Trees with at least this many visible nodes (about 10k lines of code) are deleted on
+/// the calling thread instead of the reaper.
+#[cfg(not(test))]
+const SYNC_DELETE_MIN_NODES: u32 = 100_000;
+
 pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
     if tree.is_null() {
         return;
     }
     #[cfg(not(test))]
     {
+        // A large tree's last owner frees its nodes here, on the main thread, like
+        // `lua/treesitter.c`. Freed from the reaper thread, those blocks are not reused by
+        // the parse that follows on the main thread and the footprint keeps growing
+        // (perf v3 `open_large`). Shared copies (`tree:edit()`, `tree:copy()`) count every
+        // node but only drop references, so they stay cheap.
+        let large = unsafe {
+            crate::ffi::treesitter::ts_node_descendant_count(
+                crate::ffi::treesitter::ts_tree_root_node(tree),
+            ) >= SYNC_DELETE_MIN_NODES
+        };
         let uses_default_free = unsafe {
             ptr::eq(
                 crate::foundations::memory_retired::mem_free as *const (),
                 crate::ffi::libc_ext::free as *const (),
             )
         };
-        if uses_default_free {
+        if uses_default_free && !large {
             let mut guard = match TREE_REAPER.state.lock() {
                 Ok(g) => g,
                 Err(e) => e.into_inner(),

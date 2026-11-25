@@ -26,6 +26,7 @@ unsafe extern "C-unwind" {
     pub(crate) fn ts_node_child(node: Node, index: u32) -> Node;
     pub(crate) fn ts_node_child_count(node: Node) -> u32;
     pub(crate) fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
+    pub(crate) fn ts_node_descendant_count(node: Node) -> u32;
     pub(crate) fn ts_node_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
     pub(crate) fn ts_node_end_byte(node: Node) -> u32;
     pub(crate) fn ts_node_end_point(node: Node) -> Point;
