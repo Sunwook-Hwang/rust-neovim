@@ -3207,8 +3207,79 @@ export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), h, 
         _ => {},
     }
 });
+/// Reads an option of a window or buffer that is not current without switching to it.
+///
+/// `reovim_get_option_value_for` used to enter the target first (`switch_win_noblock` for a
+/// window, the full `aucmd_prepbuf`/`aucmd_restbuf` round trip for a buffer) and then read
+/// `curbuf`/`curwin`. The value comes from the same option slot either way, so this resolves the
+/// slot against the target directly. Returns `None` where the switch decides the answer and the
+/// slow path must run:
+/// - the target is already current (no switch happens anyway);
+/// - buffer scope with an option that has a window-local slot, or a buffer option kept in the
+///   window's syntax block ('spell*', owner 3): `aucmd_prepbuf` chooses which window is read;
+/// - 'modified': only the current buffer's value goes through `buffer_is_changed()`;
+/// - a buffer target whose switch would allocate the autocmd window (first use only): that takes
+///   a window handle, and later handles must match.
+///
+/// See docs/optimization/t2-option-get-direct.md.
+unsafe fn get_option_value_direct(
+    h: &OptionHost,
+    index: i32,
+    flags: i32,
+    scope: i32,
+    from: *mut c_void,
+) -> Option<OptionValue> {
+    unsafe {
+        if index == -1 || from.is_null() {
+            return None;
+        }
+        let w = &*h.windows();
+        let option = option_ptr(h, index);
+        let (buffer, window) = match scope {
+            1 => {
+                if from == *w.current_win() {
+                    return None;
+                }
+                (
+                    load::<*mut c_void>(from, crate::value::window::WIN_BUFFER),
+                    from,
+                )
+            }
+            2 => {
+                if from == *w.current_buf() {
+                    return None;
+                }
+                let scopes = load::<u8>(option, OPTION_SCOPES);
+                if scopes != 1 {
+                    let owner = |table: *const LocalOptionField| (*table.add(index as usize)).owner;
+                    if scopes & 2 != 0
+                        || owner(LOCAL_OPTION_FIELDS) != 1
+                        || (!scopes.is_power_of_two() && owner(FORCED_LOCAL_OPTION_FIELDS) != 1)
+                    {
+                        return None;
+                    }
+                }
+                // Allocating the autocmd window takes a window handle: let the switching path do
+                // it at the same moment as before, so later handles stay the same.
+                if crate::autocmd::context::autocmd_window_needed(from) {
+                    return None;
+                }
+                (from, ptr::null_mut())
+            }
+            _ => return None,
+        };
+        let variable = option_scope_variable(h, option, flags, buffer, window, Some(index));
+        if variable == field::<c_void>(buffer, BUFFER_CHANGED) {
+            return None;
+        }
+        Some(reovim_optval_copy(
+            reovim_optval_from_varp(index, variable, h),
+            h,
+        ))
+    }
+}
 export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::decoration::ApiError) -> OptionValue, h, {
-
+    if let Some(value) = get_option_value_direct(h,index,flags,scope,from) { return value; }
     let mut storage = core::mem::MaybeUninit::<[usize;16]>::uninit();
     let state = if scope == 0 { ptr::null_mut() } else { storage.as_mut_ptr().cast() };
     let switched = reovim_switch_option_context(state,scope,from,error,h);

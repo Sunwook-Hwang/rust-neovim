@@ -57,6 +57,35 @@ unsafe fn is_window(win: *mut c_void) -> bool {
         false
     }
 }
+/// First window in the current tab page that shows `buf`, or null (the `aucmd_prepbuf` search).
+unsafe fn window_showing(buf: *mut c_void) -> *mut c_void {
+    unsafe {
+        let mut candidate = *crate::autocmd::engine::FIRST_WINDOW;
+        while !candidate.is_null() {
+            if *field::<*mut c_void>(candidate, crate::autocmd::engine::WINDOW[0]) == buf {
+                return candidate;
+            }
+            candidate = *field::<*mut c_void>(candidate, crate::autocmd::engine::WINDOW[2]);
+        }
+        ptr::null_mut()
+    }
+}
+/// Whether entering `buf` with `aucmd_prepbuf` would allocate a new autocmd window (which takes
+/// a window handle). Option reads that skip the context switch take the switching path in that
+/// case, so the window is created exactly when it would have been and handles handed out later
+/// stay the same.
+pub(crate) unsafe fn autocmd_window_needed(buf: *mut c_void) -> bool {
+    unsafe {
+        if buf == *super::CURRENT_BUFFER.cast_mut() || !window_showing(buf).is_null() {
+            return false;
+        }
+        let mut index = 0;
+        while index < (*WINDOWS).size && (*(*WINDOWS).items.add(index)).used {
+            index += 1;
+        }
+        index == (*WINDOWS).size || (*(*WINDOWS).items.add(index)).window.is_null()
+    }
+}
 unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void) {
     unsafe {
         let arrays = crate::autocmd::registry::ARRAYS;
@@ -66,14 +95,7 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
         let mut append = true;
         let mut win = if same { *current } else { ptr::null_mut() };
         if !same {
-            let mut candidate = *crate::autocmd::engine::FIRST_WINDOW;
-            while !candidate.is_null() {
-                if *field::<*mut c_void>(candidate, crate::autocmd::engine::WINDOW[0]) == buf {
-                    win = candidate;
-                    break;
-                }
-                candidate = *field::<*mut c_void>(candidate, crate::autocmd::engine::WINDOW[2]);
-            }
+            win = window_showing(buf);
         }
         let mut temporary = ptr::null_mut();
         let mut index = (*WINDOWS).size;
