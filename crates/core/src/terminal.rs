@@ -10,6 +10,7 @@ pub(crate) use refresh::{
 };
 mod requests;
 pub(crate) mod retired;
+mod vterm;
 use crate::cursor::shape_retired::shape_table;
 use crate::{
     allocation::xrealloc,
