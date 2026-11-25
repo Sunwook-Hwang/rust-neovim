@@ -117,6 +117,8 @@ fn link_external_c_libraries(target_os: &str) {
         println!("cargo:rustc-link-lib={kind}={lib}");
     }
 
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
+
     match target_os {
         "macos" => {
             println!("cargo:rustc-link-lib=dylib=iconv");
@@ -124,10 +126,17 @@ fn link_external_c_libraries(target_os: &str) {
             println!("cargo:rustc-link-lib=dylib=util");
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=framework=CoreServices");
-            // Export global symbols so LuaJIT FFI (`ffi.C`) and C plugins resolve them,
-            // while stripping unreachable code and (unless profiling symbols are requested)
-            // non-global local symbols.
+            // Keep all C-named symbols exported for LuaJIT FFI (`ffi.C`) and C plugins,
+            // while hiding Rust-mangled (`_R*` / Mach-O `__R*`) symbols so `-dead_strip`
+            // can reclaim unused Rust code and shrink __LINKEDIT.
+            let macos_unexported = out_dir.join("reovim_unexported_macos.txt");
+            std::fs::write(&macos_unexported, "__R*\n")
+                .expect("failed to write macOS unexported symbol list");
             println!("cargo:rustc-link-arg=-Wl,-export_dynamic");
+            println!(
+                "cargo:rustc-link-arg=-Wl,-unexported_symbols_list,{}",
+                macos_unexported.display()
+            );
             println!("cargo:rustc-link-arg=-Wl,-dead_strip");
             let keep_local_symbols = env::var("REOVIM_PROFILE_SYMBOLS")
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
@@ -141,7 +150,17 @@ fn link_external_c_libraries(target_os: &str) {
             println!("cargo:rustc-link-lib=dylib=util");
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=dylib=pthread");
+            let linux_version_script = out_dir.join("reovim_exports_linux.ver");
+            std::fs::write(
+                &linux_version_script,
+                "{\n  global: *;\n  local: _R*;\n};\n",
+            )
+            .expect("failed to write Linux version script");
             println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
+            println!(
+                "cargo:rustc-link-arg=-Wl,--version-script={}",
+                linux_version_script.display()
+            );
             println!("cargo:rustc-link-arg=-Wl,--gc-sections");
         }
         _ => {
