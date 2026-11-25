@@ -1,7 +1,98 @@
 //! Intrusive parent/child event queues, synchronized by the caller.
 //! Counters retain the Native convention (including child registration).
 use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
-use core::{ffi::c_void, mem, ptr};
+use core::{cell::Cell, ffi::c_void, mem, ptr};
+
+const ITEM_FREELIST_CAP: usize = 64;
+
+struct ItemFreelist {
+    head: Cell<*mut Node>,
+    len: Cell<usize>,
+}
+
+impl ItemFreelist {
+    const fn new() -> Self {
+        Self {
+            head: Cell::new(ptr::null_mut()),
+            len: Cell::new(0),
+        }
+    }
+
+    #[inline]
+    unsafe fn pop(&self) -> Option<*mut Item> {
+        let node = self.head.get();
+        if node.is_null() {
+            return None;
+        }
+        unsafe {
+            self.head.set((*node).next);
+            self.len.set(self.len.get() - 1);
+            Some(node.byte_sub(mem::offset_of!(Item, node)).cast())
+        }
+    }
+
+    #[inline]
+    unsafe fn push(&self, item: *mut Item) -> bool {
+        let len = self.len.get();
+        if len >= ITEM_FREELIST_CAP {
+            return false;
+        }
+        unsafe {
+            let node = ptr::addr_of_mut!((*item).node);
+            (*node).next = self.head.get();
+            self.head.set(node);
+            self.len.set(len + 1);
+        }
+        true
+    }
+
+    unsafe fn drain_with(&self, h: *const AllocationHost) {
+        let mut node = self.head.replace(ptr::null_mut());
+        self.len.set(0);
+        while !node.is_null() {
+            unsafe {
+                let next = (*node).next;
+                let item: *mut Item = node.byte_sub(mem::offset_of!(Item, node)).cast();
+                reovim_xfree(item.cast(), h);
+                node = next;
+            }
+        }
+    }
+}
+
+impl Drop for ItemFreelist {
+    fn drop(&mut self) {
+        unsafe {
+            self.drain_with(&raw const reovim_allocation_host);
+        }
+    }
+}
+
+std::thread_local! {
+    static ITEM_FREELIST: ItemFreelist = const { ItemFreelist::new() };
+}
+
+#[inline]
+unsafe fn alloc_item(h: *const AllocationHost) -> *mut Item {
+    if let Ok(Some(item)) = ITEM_FREELIST.try_with(|fl| unsafe { fl.pop() }) {
+        return item;
+    }
+    unsafe { reovim_xmalloc(mem::size_of::<Item>(), h).cast::<Item>() }
+}
+
+#[inline]
+unsafe fn free_item(item: *mut Item, h: *const AllocationHost) {
+    if let Ok(true) = ITEM_FREELIST.try_with(|fl| unsafe { fl.push(item) }) {
+        return;
+    }
+    unsafe { reovim_xfree(item.cast(), h) }
+}
+
+/// Release all cached `Item` nodes on the current thread's intrusive freelist.
+/// Called during `reovim_event_teardown` (and automatically on thread exit via `Drop`).
+pub(crate) unsafe fn drain_item_freelist(h: *const AllocationHost) {
+    let _ = ITEM_FREELIST.try_with(|fl| unsafe { fl.drain_with(h) });
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -112,10 +203,10 @@ unsafe fn free(q: *mut Queue, h: *const AllocationHost) {
             if !(*q).parent.is_null() {
                 let parent = (*item).data.item.parent_item;
                 unlink(ptr::addr_of_mut!((*parent).node));
-                reovim_xfree(parent.cast(), h);
+                free_item(parent, h);
             }
             unlink(node);
-            reovim_xfree(item.cast(), h);
+            free_item(item, h);
             node = next;
         }
         reovim_xfree(q.cast(), h);
@@ -137,14 +228,14 @@ unsafe fn item_event(item: *mut Item, remove: bool, h: *const AllocationHost) ->
             let event = (*child).data.item.event;
             if remove {
                 unlink(ptr::addr_of_mut!((*child).node));
-                reovim_xfree(child.cast(), h);
+                free_item(child, h);
             }
             event
         } else {
             let parent = (*item).data.item.parent_item;
             if remove && !parent.is_null() {
                 unlink(ptr::addr_of_mut!((*parent).node));
-                reovim_xfree(parent.cast(), h);
+                free_item(parent, h);
                 (*item).data.item.parent_item = ptr::null_mut();
             }
             (*item).data.item.event
@@ -160,7 +251,7 @@ unsafe fn remove(q: *mut Queue, h: *const AllocationHost) -> Event {
         assert!(!(*item).link || (*q).parent.is_null());
         let event = item_event(item, true, h);
         (*q).size = (*q).size.wrapping_sub(1);
-        reovim_xfree(item.cast(), h);
+        free_item(item, h);
         event
     }
 }
@@ -169,7 +260,7 @@ unsafe fn get(q: *mut Queue, h: *const AllocationHost) -> Event {
 }
 unsafe fn push(q: *mut Queue, event: Event, h: *const AllocationHost) {
     unsafe {
-        let item = reovim_xmalloc(mem::size_of::<Item>(), h).cast::<Item>();
+        let item = alloc_item(h);
         ptr::addr_of_mut!((*item).link).write(false);
         ptr::addr_of_mut!((*item).data).write(Data {
             item: ItemData {
@@ -183,7 +274,7 @@ unsafe fn push(q: *mut Queue, event: Event, h: *const AllocationHost) {
         );
         let parent = (*q).parent;
         if !parent.is_null() {
-            let link = reovim_xmalloc(mem::size_of::<Item>(), h).cast::<Item>();
+            let link = alloc_item(h);
             ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
             ptr::addr_of_mut!((*link).link).write(true);
             ptr::addr_of_mut!((*link).data).write(Data { queue: q });
@@ -275,12 +366,12 @@ unsafe fn move_linked_events(
             let parent = (*destination).parent;
             if parent.is_null() {
                 if !link.is_null() {
-                    reovim_xfree(link.cast(), h);
+                    free_item(link, h);
                     link = ptr::null_mut();
                 }
             } else {
                 if link.is_null() {
-                    link = reovim_xmalloc(mem::size_of::<Item>(), h).cast();
+                    link = alloc_item(h);
                     ptr::addr_of_mut!((*link).link).write(true);
                 }
                 ptr::addr_of_mut!((*link).data).write(Data { queue: destination });
@@ -427,3 +518,54 @@ crate::foundations::layout!(
         allocation
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn freelist_len() -> usize {
+        ITEM_FREELIST.with(|fl| fl.len.get())
+    }
+
+    #[test]
+    fn item_freelist_reuses_caps_and_drains_cleanly() {
+        let h = &raw const reovim_allocation_host;
+        unsafe {
+            drain_item_freelist(h);
+            assert_eq!(freelist_len(), 0);
+
+            let root = reovim_multiqueue_new(None, ptr::null_mut(), h);
+            let child = reovim_multiqueue_new_child(root, h);
+
+            // 1. Push and pop repeatedly: freelist caches both item + link and reuses them.
+            for i in 1usize..=256 {
+                let mut ev = NIL;
+                ev.argv[0] = i as *mut c_void;
+                reovim_multiqueue_put_event(child, ev, h);
+                let out = reovim_multiqueue_get(root, h);
+                assert_eq!(out.argv[0] as usize, i);
+                assert_eq!(freelist_len(), 2);
+            }
+
+            // 2. Burst > ITEM_FREELIST_CAP: FIFO ordering holds and freelist stays capped.
+            let burst = ITEM_FREELIST_CAP + 32;
+            for i in 1usize..=burst {
+                let mut ev = NIL;
+                ev.argv[0] = i as *mut c_void;
+                reovim_multiqueue_put_event(child, ev, h);
+            }
+            for i in 1usize..=burst {
+                let out = reovim_multiqueue_get(root, h);
+                assert_eq!(out.argv[0] as usize, i);
+            }
+            assert_eq!(freelist_len(), ITEM_FREELIST_CAP);
+
+            reovim_multiqueue_free(child, h);
+            reovim_multiqueue_free(root, h);
+
+            // 3. Teardown drain releases all cached items back to the allocator.
+            drain_item_freelist(h);
+            assert_eq!(freelist_len(), 0);
+        }
+    }
+}

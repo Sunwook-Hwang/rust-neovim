@@ -66,6 +66,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     unsafe {
         if events.is_null() {
             os_input::stop();
+            multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
             return true;
         }
         let host = runtime::native_host();
@@ -81,7 +82,9 @@ pub unsafe extern "C" fn reovim_event_teardown(
         timer_teardown();
         reovim_signal_teardown();
         reovim_terminal_teardown();
-        loop_state::reovim_event_loop_loop_close(main_loop, true, host)
+        let closed = loop_state::reovim_event_loop_loop_close(main_loop, true, host);
+        multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
+        closed
     }
 }
 
