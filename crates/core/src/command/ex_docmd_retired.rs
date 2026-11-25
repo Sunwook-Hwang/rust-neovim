@@ -668,15 +668,14 @@ pub(crate) use crate::value::window::retired::tabpage_move;
 pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
 pub(crate) use crate::value::window::retired::win_enter;
 pub(crate) use crate::value::window::retired::win_goto;
-#[inline]
-unsafe extern "C-unwind" fn getexline(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    unsafe { crate::completion::ex_getln_retired::c_getexline(c, cookie, indent, do_concat) }
-}
+/// The one `getexline` identity. `do_cmdline` and friends compare line getters by
+/// address (Neovim's `getline_equal(..., getexline)`), and normal mode passes
+/// `c_getexline` itself, so this must be the same function, not a wrapper.
+const getexline: Getter = unsafe {
+    core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, Getter>(
+        crate::completion::ex_getln_retired::c_getexline,
+    )
+};
 #[inline]
 unsafe extern "C-unwind" fn win_split(size: i32, flags: i32) -> i32 {
     unsafe { crate::value::window::retired::win_split(size, flags) }

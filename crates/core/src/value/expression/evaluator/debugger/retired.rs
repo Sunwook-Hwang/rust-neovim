@@ -404,14 +404,12 @@ pub unsafe extern "C" fn reovim_debugger_native_prompt() -> *mut u8 {
         )
     }
 }
-unsafe extern "C-unwind" fn debug_getexline(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    unsafe { getexline(c, cookie, indent, do_concat) }
-}
+/// Same address as `getexline`: `do_cmdline` recognizes typed Ex lines by getter identity.
+const debug_getexline: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8 = unsafe {
+    core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, _>(
+        getexline,
+    )
+};
 /// `reovim_debug_execute_line`: `do_cmdline((char *)line, getexline, NULL, flags)`.
 pub unsafe extern "C" fn reovim_debugger_native_execute_line(line: *const u8, flags: i32) -> i32 {
     unsafe {
