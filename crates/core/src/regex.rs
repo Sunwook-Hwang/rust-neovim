@@ -4173,6 +4173,56 @@ unsafe fn literal_fold(h: &RegexHost, c: i32) -> i32 {
         unsafe { h.fold(c) }
     }
 }
+/// Ranges up to this width are checked by folding every member, as Neovim does.
+const RANGE_FOLD_SCAN_LIMIT: i64 = 256;
+/// Every code point whose fold differs from itself, as `(fold, code point)`
+/// sorted by fold. Folding is the identity outside 0..=0x10FFFF.
+static FOLD_PREIMAGES: std::sync::OnceLock<Box<[(i32, i32)]>> = std::sync::OnceLock::new();
+fn fold_preimages(fold: impl Fn(i32) -> i32, universe: core::ops::Range<i32>) -> Box<[(i32, i32)]> {
+    let mut table: Vec<(i32, i32)> = universe
+        .filter_map(|c| {
+            let f = fold(c);
+            (f != c).then_some((f, c))
+        })
+        .collect();
+    table.sort_unstable();
+    table.into_boxed_slice()
+}
+/// Whether some `c` in `low..=high` has `fold(c) == fold(current)`. Wide ranges
+/// answer from the preimage table instead of folding every member.
+fn range_contains_fold<'a>(
+    fold: impl Fn(i32) -> i32,
+    preimages: impl FnOnce() -> &'a [(i32, i32)],
+    low: i32,
+    high: i32,
+    current: i32,
+) -> bool {
+    let target = fold(current);
+    if i64::from(high) - i64::from(low) < RANGE_FOLD_SCAN_LIMIT {
+        return (low..=high).any(|c| fold(c) == target);
+    }
+    // Members that fold to themselves can only be `target` itself.
+    if (low..=high).contains(&target) && fold(target) == target {
+        return true;
+    }
+    let table = preimages();
+    let start = table.partition_point(|&(f, _)| f < target);
+    table[start..]
+        .iter()
+        .take_while(|&&(f, _)| f == target)
+        .any(|&(_, c)| (low..=high).contains(&c))
+}
+/// The `ignorecase` branch of a collection range (`[a-z]`, `[가-힣]`, ...).
+unsafe fn range_contains_folded(h: &RegexHost, low: i32, high: i32, current: i32) -> bool {
+    let fold = |c| unsafe { literal_fold(h, c) };
+    range_contains_fold(
+        fold,
+        || FOLD_PREIMAGES.get_or_init(|| fold_preimages(fold, 0..0x11_0000)),
+        low,
+        high,
+        current,
+    )
+}
 #[inline]
 unsafe fn complete_literal_tail(text: *const u8, len: usize) -> bool {
     // Equal bytes imply equal decoded characters unless the pattern ends
@@ -5124,6 +5174,54 @@ mod literal_boundary_tests {
         ] {
             // SAFETY: the helper reads only the supplied prefix, bounded by its length.
             assert!(!unsafe { complete_literal_tail(prefix.as_ptr(), prefix.len()) });
+        }
+    }
+}
+
+#[cfg(test)]
+mod range_fold_tests {
+    use super::{RANGE_FOLD_SCAN_LIMIT, fold_preimages, range_contains_fold};
+
+    /// Synthetic fold with ASCII lowering, many-to-one targets, a fold chain
+    /// (not idempotent) and a target that lies outside its preimages' block.
+    fn fold(c: i32) -> i32 {
+        match c {
+            65..=90 => c + 32,
+            0x17f => 's' as i32,
+            0x212a => 'k' as i32,
+            0x400..=0x40f => c + 0x50,
+            0x1000 => 0x1001,
+            0x1001 => 0x1002,
+            0x2000..=0x20ff if c % 3 == 0 => c + 1,
+            0x3000..=0x30ff => 0x5555,
+            _ => c,
+        }
+    }
+
+    #[test]
+    fn wide_range_fold_matches_member_scan() {
+        let table = fold_preimages(fold, 0..0x6000);
+        let wide = RANGE_FOLD_SCAN_LIMIT as i32;
+        let ranges = [
+            (0x41, 0x41 + wide - 1), // scan path
+            (0x41, 0x41 + wide),     // first table path width
+            (0x100, 0x2200),
+            (0x0, 0x5fff),
+            (0x1001, 0x1001 + wide),
+            (0x1002, 0x1002 + wide),
+            (0x3080, 0x3080 + wide),
+            (0x5000, 0x5600),
+            (0x5556, 0x5556 + wide),
+            (10, 5),
+        ];
+        for &(low, high) in &ranges {
+            // The member scan's answer for every input: folds reachable from the range.
+            let folds: std::collections::HashSet<i32> = (low..=high).map(fold).collect();
+            for c in 0..0x6000 {
+                let expected = folds.contains(&fold(c));
+                let actual = range_contains_fold(fold, || &table, low, high, c);
+                assert_eq!(actual, expected, "range {low:#x}-{high:#x} char {c:#x}");
+            }
         }
     }
 }

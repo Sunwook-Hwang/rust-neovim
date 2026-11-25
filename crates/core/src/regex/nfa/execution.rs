@@ -475,22 +475,13 @@ pub(super) unsafe fn nfa_regmatch(
                                     break;
                                 }
                                 let found = if (*item).c == NFA_RANGE_MIN {
-                                    let mut low = (*item).val;
+                                    let low = (*item).val;
                                     item = (*item).out;
                                     let high = (*item).val;
                                     if (low..=high).contains(&current) {
                                         true
                                     } else if (*h.rex()).ic {
-                                        let fold = literal_fold(h, current);
-                                        let mut found = false;
-                                        while low <= high {
-                                            if literal_fold(h, low) == fold {
-                                                found = true;
-                                                break;
-                                            }
-                                            low = low.wrapping_add(1);
-                                        }
-                                        found
+                                        range_contains_folded(h, low, high, current)
                                     } else {
                                         false
                                     }
