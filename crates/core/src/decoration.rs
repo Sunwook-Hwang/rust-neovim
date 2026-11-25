@@ -397,6 +397,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(
     host: *const ProviderHost,
 ) {
     unsafe {
+        let trace_t0 = crate::key_trace::enter_stage();
         let h = &*host;
         *h.running() = true;
         let mut i = 0;
@@ -423,6 +424,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(
             i += 1;
         }
         *h.running() = false;
+        crate::key_trace::record_decor_line(trace_t0);
     }
 }
 /// # Safety

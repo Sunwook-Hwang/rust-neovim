@@ -595,6 +595,7 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
         if (old_byte == 0 && new_byte == 0) || !reovim_updates_active(b, h) {
             return;
         }
+        let t0 = crate::key_trace::enter_stage();
         notify::<1>(
             b,
             &[
@@ -611,6 +612,7 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
             true,
             h,
         );
+        crate::key_trace::record_on_bytes(t0);
     }
 }
 /// # Safety
@@ -691,7 +693,9 @@ pub unsafe extern "C-unwind" fn buf_updates_send_changes(
     added: i64,
     removed: i64,
 ) {
-    unsafe { reovim_update_changes(b, line, added, removed, H) }
+    let t0 = crate::key_trace::enter_stage();
+    unsafe { reovim_update_changes(b, line, added, removed, H) };
+    crate::key_trace::record_on_bytes(t0);
 }
 /// # Safety
 /// b is a live buffer.

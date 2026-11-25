@@ -820,6 +820,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
         if *h.count() == 0 {
             return;
         }
+        let trace_t0 = crate::key_trace::enter_stage();
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
         let win = *w.current_win();
@@ -909,6 +910,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
                 i32::from(*(&raw mut crate::ui::retired::has_mouse).cast::<bool>());
         }
         retired::ui_call_flush();
+        crate::key_trace::record_ui_flush(trace_t0);
         if *(&raw const crate::startup::globals_retired::p_wd).cast::<i64>() != 0
             && (*(&raw const crate::startup::globals_retired::rdb_flags).cast::<u32>()
                 & OPT_RDB_FLAG_FLUSH)

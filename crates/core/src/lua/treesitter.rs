@@ -1306,7 +1306,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
                     encoding: 0,
                     decode: None,
                 };
-                if lua_type(state, 5) != NIL {
+                let t0 = crate::key_trace::enter_stage();
+                let tree = if lua_type(state, 5) != NIL {
                     let timeout = lua_tointeger(state, 5) as u64;
                     let mut payload = [crate::os_time::reovim_os_hrtime(), timeout];
                     let options = ParseOptions {
@@ -1316,7 +1317,9 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
                     ts_parser_parse_with_options(p, old_tree, input, options)
                 } else {
                     ts_parser_parse(p, old_tree, input)
-                }
+                };
+                crate::key_trace::record_ts_parse(t0);
+                tree
             }
             _ => {
                 return luaL_argerror(

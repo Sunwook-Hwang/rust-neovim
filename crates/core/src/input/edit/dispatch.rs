@@ -313,6 +313,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
     _host: *const DispatchHost,
 ) -> i32 {
     unsafe {
+        let trace_t0 = crate::key_trace::enter_edit();
         let t = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
             .cast::<crate::input::edit::text::InsertTextHost>();
         let c = &crate::input::edit::retired::reovim_insert_controller_host;
@@ -708,6 +709,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
             _ => normal(s),
         }
         super::controller::reovim_insert_handle_key_post(s, c);
+        crate::key_trace::record_edit(trace_t0);
         1
     }
 }

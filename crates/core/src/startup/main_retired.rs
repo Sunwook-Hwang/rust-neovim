@@ -736,6 +736,7 @@ pub unsafe extern "C" fn event_init() {
 
 pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
     unsafe {
+        crate::key_trace::init();
         early::early_init(!paramp.is_null() && (*paramp).clean, argv0_storage);
     }
 }
@@ -756,6 +757,7 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
     unsafe {
+        crate::key_trace::flush();
         let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
         std::process::exit(code)
     }

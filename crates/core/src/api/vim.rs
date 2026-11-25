@@ -1243,6 +1243,7 @@ unsafe fn feedkeys(h: &Host, keys: String, mode: String, escape: bool) {
 }
 unsafe fn input(h: &Host, id: u64, keys: String) -> i64 {
     unsafe {
+        crate::key_trace::on_enqueue();
         crate::api::ui::may_trigger_vim_suspend_resume(false);
         os::reovim_input_enqueue(id, keys, vim_hf::input()) as i64
     }
