@@ -176,15 +176,51 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
         let l = lines(b, h);
         // The existing cache is valid only after the original range/file checks.
         // Read hits perform no callback, flush, ownership change or retained lookup.
-        if !change
-            && !(*l).file.is_null()
-            && n <= (*l).count
-            && (*l).number == n.max(1)
-            && (!h.allocate_lines() || (*l).flags & (2 | 16) != 0)
-        {
+        if !change && read_cache_hit(l, n, h) {
             return (*l).text;
         }
         ml_get_impl_slow(b, n, change, h)
+    }
+}
+
+#[inline(always)]
+unsafe fn read_cache_hit(l: *mut Lines, n: i32, h: &Host) -> bool {
+    unsafe {
+        !(*l).file.is_null()
+            && n <= (*l).count
+            && (*l).number == n.max(1)
+            && (!h.allocate_lines() || (*l).flags & (2 | 16) != 0)
+    }
+}
+
+/// `reovim_ml_get_impl(b, n, false)` followed by `reovim_ml_get_length(b, n)`.
+/// When the second lookup would be a read-cache hit (the usual case) its result
+/// is read from the cache directly instead of walking the lookup again; every
+/// other case runs the original two calls, so results and side effects match.
+///
+/// # Safety
+/// Same contract as `reovim_ml_get_impl` / `reovim_ml_get_length`.
+#[inline]
+pub(crate) unsafe fn ml_get_with_length(
+    b: *mut c_void,
+    n: i32,
+    host: *const Host,
+) -> (*mut u8, i32) {
+    unsafe {
+        let h = &*host;
+        let text = reovim_ml_get_impl(b, n, false, h);
+        let l = lines(b, h);
+        if !read_cache_hit(l, n, h) {
+            return (text, reovim_ml_get_length(b, n, h));
+        }
+        // Mirrors reovim_ml_get_length, whose own ml_get_impl would return (*l).text.
+        let len = if *(*l).text == 0 {
+            0
+        } else {
+            assert!((*l).text_length > 0);
+            (*l).text_length - 1
+        };
+        (text, len)
     }
 }
 

@@ -336,6 +336,16 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(
         }
     }
 }
+/// Length `string_len` reports for a freshly spliced line `head ++ text ++ tail`.
+/// `head` and `tail` come from a cached memline line, which holds no NUL before its
+/// terminator (NUL is stored as NL), so only the inserted `text` needs scanning.
+/// This replaces a full-line `string_len` in the per-key insert paths.
+fn spliced_len(head: usize, text: &[u8], tail: usize) -> usize {
+    match text.iter().position(|&c| c == 0) {
+        Some(k) => head + k,
+        None => head + text.len() + tail,
+    }
+}
 /// # Safety
 /// Input is a terminated string valid across the ordered character insertion callbacks.
 pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(
@@ -373,8 +383,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(
         let line = (*cursor(h)).line;
         visual(h);
         let col = (*cursor(h)).col;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
-        let old_len = memline::reovim_ml_get_length(current(h), line, h.memline());
+        let (old, old_len) = memline::ml_get_with_length(current(h), line, h.memline());
         let new =
             allocation::reovim_xmalloc(old_len as usize + len + 1, h.allocation()).cast::<u8>();
         if col > 0 {
@@ -388,7 +397,11 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(
             new.add(col as usize + len),
             bytes as usize,
         );
-        memline::reovim_ml_replace_current(line, new, false, h.memline());
+        // `text` was just copied from for `len` bytes; reading it again is in bounds.
+        let inserted = core::slice::from_raw_parts(text, len);
+        let new_len = spliced_len(col as usize, inserted, (bytes as usize).saturating_sub(1));
+        debug_assert_eq!(new_len, string_len(new));
+        memline::reovim_ml_replace_current_len(line, new, new_len, false, h.memline());
         reovim_change_inserted(line, col, 0, len as i32, h);
         (*cursor(h)).col += len as i32;
     }
@@ -595,8 +608,8 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         visual(h);
         let col = (*cursor(h)).col as usize;
         let line = (*cursor(h)).line;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
-        let line_len = memline::reovim_ml_get_length(current(h), line, h.memline()) as usize + 1;
+        let (old, line_len) = memline::ml_get_with_length(current(h), line, h.memline());
+        let line_len = line_len as usize + 1;
         let mut old_len = 0usize;
         let mut new_len = char_len;
         if *h.state() & MODE_REPLACE_FLAG != 0 {
@@ -658,7 +671,12 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         for i in char_len..new_len {
             *p.add(i) = b' ';
         }
-        memline::reovim_ml_replace_current(line, new, false, h.memline());
+        // Spaces padding the character are part of the NUL-free tail.
+        let tail = new_len - char_len + line_len.saturating_sub(col + old_len + 1);
+        // `text` was just copied from for `char_len` bytes; reading it again is in bounds.
+        let spliced = spliced_len(col, core::slice::from_raw_parts(text, char_len), tail);
+        debug_assert_eq!(spliced, string_len(new));
+        memline::reovim_ml_replace_current_len(line, new, spliced, false, h.memline());
         reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32, h);
         if *h.showmatch() != 0
             && *h.state() & MODE_INSERT != 0
@@ -691,4 +709,48 @@ pub(crate) unsafe fn appended_lines_buf(b: *mut c_void, line: i32, count: i32) {
 
 pub(crate) unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
     unsafe { reovim_change_deleted(b, line, count, crate::host_tables::storage_change()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spliced_len;
+    use crate::garray::string_len;
+
+    /// Builds `head ++ text ++ tail ++ NUL` the way the insert paths do and checks that
+    /// `spliced_len` equals the `string_len` it replaces.
+    fn check(head: &[u8], text: &[u8], tail: &[u8]) {
+        let mut line = Vec::new();
+        line.extend_from_slice(head);
+        line.extend_from_slice(text);
+        line.extend_from_slice(tail);
+        line.push(0);
+        let got = spliced_len(head.len(), text, tail.len());
+        let want = unsafe { string_len(line.as_ptr()) };
+        assert_eq!(got, want, "head={head:?} text={text:?} tail={tail:?}");
+    }
+
+    #[test]
+    fn spliced_len_matches_string_len() {
+        let long_1k = vec![b'a'; 1_000];
+        let long_10k = "日本語x".repeat(2_500).into_bytes();
+        let heads: [&[u8]; 4] = [b"", b"ab", &long_1k, &long_10k];
+        let texts: [&[u8]; 8] = [
+            b"",
+            b"x",
+            "é".as_bytes(),
+            "😀".as_bytes(),
+            b"\t",
+            b"\0",
+            b"ab\0cd",
+            b"abc\0",
+        ];
+        let tails: [&[u8]; 4] = [b"", b"  ", b"tail", &long_1k];
+        for head in heads {
+            for text in texts {
+                for tail in tails {
+                    check(head, text, tail);
+                }
+            }
+        }
+    }
 }
