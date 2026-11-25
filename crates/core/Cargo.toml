@@ -13,6 +13,9 @@ exitfree = []
 # C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
 # while keeping standalone C ABI test drivers free of duplicate `main` symbols.
 nvim-main = []
+# Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
+# `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
+alloc-hooks = []
 
 [dependencies]
 xdiff = { path = "../xdiff" }

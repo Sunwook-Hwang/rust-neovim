@@ -192,12 +192,15 @@ pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
                 crate::ffi::treesitter::ts_tree_root_node(tree),
             ) >= SYNC_DELETE_MIN_NODES
         };
+        #[cfg(feature = "alloc-hooks")]
         let uses_default_free = unsafe {
             ptr::eq(
                 crate::foundations::memory_retired::mem_free as *const (),
                 crate::ffi::libc_ext::free as *const (),
             )
         };
+        #[cfg(not(feature = "alloc-hooks"))]
+        let uses_default_free = true;
         if uses_default_free && !large {
             let mut guard = match TREE_REAPER.state.lock() {
                 Ok(g) => g,

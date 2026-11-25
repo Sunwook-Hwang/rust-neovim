@@ -23,22 +23,50 @@ pub struct AllocationHost(pub u8);
 impl AllocationHost {
     #[inline(always)]
     pub(crate) unsafe fn malloc(&self, n: usize) -> *mut c_void {
-        unsafe { (crate::foundations::memory_retired::mem_malloc)(n) }
+        #[cfg(feature = "alloc-hooks")]
+        unsafe {
+            (crate::foundations::memory_retired::mem_malloc)(n)
+        }
+        #[cfg(not(feature = "alloc-hooks"))]
+        unsafe {
+            crate::ffi::libc_ext::malloc(n)
+        }
     }
 
     #[inline(always)]
     pub(crate) unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
-        unsafe { (crate::foundations::memory_retired::mem_calloc)(n, size) }
+        #[cfg(feature = "alloc-hooks")]
+        unsafe {
+            (crate::foundations::memory_retired::mem_calloc)(n, size)
+        }
+        #[cfg(not(feature = "alloc-hooks"))]
+        unsafe {
+            crate::ffi::libc_ext::calloc(n, size)
+        }
     }
 
     #[inline(always)]
     pub(crate) unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
-        unsafe { (crate::foundations::memory_retired::mem_realloc)(p, n) }
+        #[cfg(feature = "alloc-hooks")]
+        unsafe {
+            (crate::foundations::memory_retired::mem_realloc)(p, n)
+        }
+        #[cfg(not(feature = "alloc-hooks"))]
+        unsafe {
+            crate::ffi::libc_ext::realloc(p, n)
+        }
     }
 
     #[inline(always)]
     pub(crate) unsafe fn free(&self, p: *mut c_void) {
-        unsafe { (crate::foundations::memory_retired::mem_free)(p) }
+        #[cfg(feature = "alloc-hooks")]
+        unsafe {
+            (crate::foundations::memory_retired::mem_free)(p)
+        }
+        #[cfg(not(feature = "alloc-hooks"))]
+        unsafe {
+            crate::ffi::libc_ext::free(p)
+        }
     }
 
     #[inline(always)]
