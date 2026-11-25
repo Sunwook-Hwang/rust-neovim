@@ -8,7 +8,12 @@ use std::{env, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    for var in ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"] {
+    for var in [
+        "PREFIX_PATH",
+        "DEPS_PREFIX",
+        "HOMEBREW_PREFIX",
+        "REOVIM_PROFILE_SYMBOLS",
+    ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
 
@@ -121,10 +126,16 @@ fn link_external_c_libraries(target_os: &str) {
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=framework=CoreServices");
             // Export global symbols so LuaJIT FFI (`ffi.C`) and C plugins resolve them,
-            // while stripping unreachable code and non-global local symbols.
+            // while stripping unreachable code and (unless profiling symbols are requested)
+            // non-global local symbols.
             println!("cargo:rustc-link-arg=-Wl,-export_dynamic");
             println!("cargo:rustc-link-arg=-Wl,-dead_strip");
-            println!("cargo:rustc-link-arg=-Wl,-x");
+            let keep_local_symbols = env::var("REOVIM_PROFILE_SYMBOLS")
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+                .unwrap_or(false);
+            if !keep_local_symbols {
+                println!("cargo:rustc-link-arg=-Wl,-x");
+            }
         }
         "linux" => {
             println!("cargo:rustc-link-lib=dylib=m");
