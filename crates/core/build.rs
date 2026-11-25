@@ -58,6 +58,11 @@ fn main() {
     for var in [
         "REOVIM_API_METADATA",
         "REOVIM_LUA_MODULES",
+        "REOVIM_COMPILE_LUA",
+        "REOVIM_LUAJIT",
+        "DEPS_PREFIX",
+        "PREFIX_PATH",
+        "HOMEBREW_PREFIX",
         "REOVIM_EX_CMDS_DEFS",
         "REOVIM_KEYSETS_DEFS",
         "REOVIM_API_DISPATCH_WRAPPERS",

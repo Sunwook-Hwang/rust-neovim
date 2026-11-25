@@ -893,6 +893,52 @@ fn pure_rust_lua_modules_matches_baseline_module_names_and_order_when_present() 
     );
 }
 
+#[test]
+fn builtin_lua_modules_compile_to_luajit_bytecode_with_chunk_names() {
+    let root = repo_root();
+    let runtime_lua_vim = root.join("upstream/neovim/runtime/lua/vim");
+    let Some(luajit) = build_codegen::lua_modules::find_luajit() else {
+        return;
+    };
+    if !runtime_lua_vim.is_dir() {
+        return;
+    }
+
+    let discovered = build_codegen::lua_modules::discover_builtin_lua_modules(&runtime_lua_vim);
+    let compiled =
+        build_codegen::lua_modules::compile_lua_modules_with_luajit(&luajit, &discovered)
+            .expect("compile builtin Lua modules to LuaJIT bytecode");
+    assert_eq!(compiled.len(), discovered.len());
+
+    let mut total_src = 0usize;
+    let mut total_bc = 0usize;
+    let ignorelist = ["vim._core.editor", "vim._core.options", "vim.keymap"];
+    for ((name, bc), (_, src_path)) in compiled.iter().zip(&discovered) {
+        let src = fs::read(src_path).expect("read source");
+        total_src += src.len() + 1;
+        total_bc += bc.len();
+        assert!(
+            bc.starts_with(b"\x1bLJ"),
+            "{name} should start with LuaJIT bytecode magic"
+        );
+        assert_eq!(bc.last(), Some(&0), "{name} should keep trailing NUL byte");
+        let expected_chunk = if ignorelist.contains(&name.as_str()) {
+            name.replace('.', "/")
+        } else {
+            format!("@{}", name.replace('.', "/"))
+        };
+        assert!(
+            bc.windows(expected_chunk.len())
+                .any(|w| w == expected_chunk.as_bytes()),
+            "{name} bytecode missing expected chunk name {expected_chunk:?}"
+        );
+    }
+    assert!(
+        total_bc < total_src,
+        "expected bytecode ({total_bc} B) to be smaller than source ({total_src} B)"
+    );
+}
+
 // ============================================================================
 // 4. Phase 4D: Pure-Rust `gen_api_dispatch.lua`, `gen_eval.lua`, `gen_api_metadata.lua`
 // ============================================================================
