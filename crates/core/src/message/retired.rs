@@ -143,12 +143,12 @@ use crate::event::loop_state::entry_loop_schedule_deferred;
 use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
 use crate::ex_eval::retired::reovim_ex_pending_host;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
-#[cfg(not(test))]
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::foundations::garray_retired::reovim_array_host;
 #[cfg(not(test))]
 use crate::foundations::memory_retired::reovim_allocation_host;
+#[cfg(not(test))]
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::grid::retired::reovim_grid_host;
 use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::input::register::retired::reovim_register_host;

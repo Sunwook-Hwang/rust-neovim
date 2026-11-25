@@ -31,7 +31,7 @@ use crate::ffi::libc_ext::__error;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_errno;
 pub(super) use crate::ffi::libc_ext::isspace;
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;

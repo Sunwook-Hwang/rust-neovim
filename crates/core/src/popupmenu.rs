@@ -153,7 +153,7 @@ unsafe fn string_width_with_options(text: *const u8, widths: &crate::unicode::Wi
             i32::MAX,
             widths,
             options.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
@@ -491,7 +491,7 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
                 position,
                 0,
                 false,
-                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                crate::grapheme::utf8proc_grapheme_break_stateful,
                 *grid.arabic() != 0 && *grid.bidi() == 0,
             ) as usize);
             character_position = character_position.wrapping_add(1);
@@ -519,7 +519,7 @@ unsafe fn grid_puts_with_attrs(
                 position,
                 0,
                 false,
-                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                crate::grapheme::utf8proc_grapheme_break_stateful,
                 *grid.arabic() != 0 && *grid.bidi() == 0,
             );
             let index = if (*pum_state()).rightleft {
@@ -1100,7 +1100,7 @@ unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
             &line,
             &widths,
             options.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *g.arabic() != 0 && *g.bidi() == 0,
         )
     }
@@ -1732,7 +1732,7 @@ unsafe fn advance(text: *const u8) -> usize {
             text,
             0,
             false,
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *g.arabic() != 0 && *g.bidi() == 0,
         ) as usize
     }
@@ -1767,7 +1767,7 @@ unsafe fn utf_string_cells(text: *const u8) -> i32 {
             false,
             &widths,
             options.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *g.arabic() != 0 && *g.bidi() == 0,
         ) as i32
     }
@@ -2066,7 +2066,7 @@ unsafe fn redraw(config: *mut c_void) {
                         if (*s).rightleft {
                             let reversed = crate::text_unicode::reovim_text_reverse_clusters(
                                 translated,
-                                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                                crate::grapheme::utf8proc_grapheme_break_stateful,
                                 *g.arabic() != 0 && *g.bidi() == 0,
                                 text_alloc(),
                             );

@@ -18,7 +18,7 @@ use core::{ffi::c_void, ptr};
 mod table;
 pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 
-pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break;
+pub(super) use crate::grapheme::utf8proc_grapheme_break;
 
 #[inline]
 pub(super) fn p_dg_ptr() -> *const i32 {

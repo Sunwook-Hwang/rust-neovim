@@ -73,7 +73,7 @@ pub(super) unsafe fn kernel_special(
                     showbreak,
                     0,
                     false,
-                    crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                    crate::grapheme::utf8proc_grapheme_break_stateful,
                     crate::value::mbyte::MbyteHost::arabic_shaping(),
                 );
             }

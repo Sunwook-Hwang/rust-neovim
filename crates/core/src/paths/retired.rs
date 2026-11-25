@@ -28,7 +28,7 @@ pub(super) unsafe fn expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usiz
 
 pub(super) use crate::ffi::libc_ext::isalpha;
 use crate::ffi::libc_ext::qsort;
-pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 pub(super) use crate::fileio::retired::reovim_file_pattern_host;

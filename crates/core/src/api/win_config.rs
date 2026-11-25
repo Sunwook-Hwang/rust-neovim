@@ -184,7 +184,7 @@ unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
             bounded,
             &widths,
             o.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *g.arabic() != 0 && *g.bidi() == 0,
         ) as i32
     }

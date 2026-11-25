@@ -113,8 +113,8 @@ pub(crate) unsafe fn free_findfile() {
 use crate::autocmd::apply_autocmds;
 use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
 use crate::ffi::libc_ext::{isalpha, strtol};
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::input::os::retired::os_breakcheck;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::paths::retired::{

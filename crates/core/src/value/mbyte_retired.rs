@@ -48,13 +48,11 @@ use crate::ffi::libc_ext::__error;
 use crate::ffi::libc_ext::_errno;
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
-use crate::ffi::{
-    libc_ext::{
-        iconv, iconv_close, iconv_open, isalnum, setlocale, strcmp, tolower, toupper, towlower,
-        towupper,
-    },
-    utf8proc::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful},
+use crate::ffi::libc_ext::{
+    iconv, iconv_close, iconv_open, isalnum, setlocale, strcmp, tolower, toupper, towlower,
+    towupper,
 };
+use crate::grapheme::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful};
 use crate::input::buffer::retired::beep_flush;
 use crate::screen::retired::redraw_all_later;
 use crate::storage::memline::native::ml_get_buf;

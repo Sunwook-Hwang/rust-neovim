@@ -8,6 +8,9 @@
 
 use crate::grapheme;
 
+mod grapheme_break;
+pub use grapheme_break::{grapheme_break, grapheme_break_stateful};
+
 /// Unicode general category constants matching `utf8proc_category_t`.
 #[allow(dead_code)]
 pub const CATEGORY_CN: u8 = 0;

@@ -12,7 +12,7 @@ use super::*;
 use crate::completion::{CommandContextRule, CommandKeyRule};
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::decoration_provider::SyncWrap;
-pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 

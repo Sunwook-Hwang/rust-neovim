@@ -1760,7 +1760,7 @@ unsafe fn text_width(p: *const u8) -> usize {
             false,
             &widths,
             o.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *g.arabic() != 0 && *g.bidi() == 0,
         )
     }

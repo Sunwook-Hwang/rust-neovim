@@ -22,7 +22,7 @@ const CASEFOLD: i32 = 1 << 10;
 
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::tolower;
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 pub(super) unsafe fn cluster(p: *const u8) -> i32 {

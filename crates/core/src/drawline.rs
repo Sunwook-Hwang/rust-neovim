@@ -215,7 +215,7 @@ unsafe fn cluster_length(p: *const u8) -> i32 {
             p,
             0,
             false,
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
@@ -236,13 +236,13 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
             p,
             length,
             &mut first,
-            |c| !crate::ffi::utf8proc::utf8proc_grapheme_break(32, c),
+            |c| !crate::grapheme::utf8proc_grapheme_break(32, c),
             |a, b, state| {
                 crate::grapheme::composes(
                     a,
                     b,
                     state,
-                    crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                    crate::grapheme::utf8proc_grapheme_break_stateful,
                     *grid.arabic() != 0 && *grid.bidi() == 0,
                 )
             },
@@ -263,7 +263,7 @@ unsafe fn character_count(p: *const u8) -> i32 {
             p,
             0,
             false,
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }
@@ -279,7 +279,7 @@ unsafe fn string_cells(p: *const u8) -> usize {
             false,
             &widths,
             options.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *grid.arabic() != 0 && *grid.bidi() == 0,
         )
     }

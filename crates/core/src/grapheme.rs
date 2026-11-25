@@ -115,6 +115,24 @@ pub unsafe extern "C" fn reovim_utfc_ptr2len_len(
 /// utf8proc's stateful break predicate. The state pointer may be null.
 pub type Break = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
 
+/// Pure-Rust `utf8proc_grapheme_break_stateful` (2.11.3) behind the [`Break`] callback ABI.
+///
+/// # Safety
+/// `state` is null or points to a writable `int32_t` grapheme state, as in utf8proc.
+pub(crate) unsafe extern "C" fn utf8proc_grapheme_break_stateful(
+    c1: i32,
+    c2: i32,
+    state: *mut i32,
+) -> bool {
+    // SAFETY: the caller passes null or a valid exclusive state pointer (utf8proc contract).
+    crate::utf8proc::grapheme_break_stateful(c1, c2, unsafe { state.as_mut() })
+}
+
+/// Pure-Rust `utf8proc_grapheme_break` (2.11.3) for callback slots taking a pair predicate.
+pub(crate) extern "C" fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool {
+    crate::utf8proc::grapheme_break(c1, c2)
+}
+
 #[inline(always)]
 fn maycombine(two: i32, arabic: bool) -> bool {
     arabic && matches!(two, 0x0622 | 0x0623 | 0x0625 | 0x0627)

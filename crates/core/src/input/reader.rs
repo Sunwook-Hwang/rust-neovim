@@ -684,7 +684,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                         } else {
                             crate::render::reovim_utfc_next_direct(
                                 info,
-                                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                                crate::grapheme::utf8proc_grapheme_break_stateful,
                                 crate::value::mbyte::MbyteHost::arabic_shaping(),
                             )
                         };

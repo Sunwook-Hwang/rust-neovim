@@ -89,8 +89,8 @@ pub(in crate::completion) unsafe fn nlua_do_ucmd(
 }
 pub(in crate::completion) use crate::command::commandline::do_cmdline;
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
-pub(in crate::completion) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::foundations::garray_retired::reovim_array_host;
+pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::options::retired::last_set_msg;
 pub(in crate::completion) use crate::runtime::retired::exestack;
 pub(in crate::completion) use crate::value::expression::evaluator::retired::hosts::{

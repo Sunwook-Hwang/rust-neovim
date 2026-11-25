@@ -15,8 +15,8 @@ pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
 }
 
 use crate::ffi::libc_ext::snprintf;
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired::{p_arshape, p_tbidi};
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::expression::text::retired::{

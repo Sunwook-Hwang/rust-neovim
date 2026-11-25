@@ -32,8 +32,8 @@ use crate::value::{
 };
 
 use crate::ffi::libc_ext::{atoi, snprintf, strchr, strncmp, strnlen, strstr, strtol};
-pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::foundations::garray_retired::reovim_array_host;
+pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 impl RegexHost {

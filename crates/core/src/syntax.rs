@@ -2466,8 +2466,8 @@ unsafe fn syn_compare_stub(_h: &SyntaxHost, a: *const c_void, b: *const c_void) 
 }
 export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
 use crate::ffi::libc_ext::{qsort, snprintf, strcmp};
-use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::foundations::garray_retired::reovim_array_host;
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 

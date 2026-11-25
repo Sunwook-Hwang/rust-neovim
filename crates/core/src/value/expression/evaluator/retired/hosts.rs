@@ -22,7 +22,7 @@ unsafe impl<T> Sync for Shared<T> {}
 
 pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::ffi::libc_ext::{abort, snprintf};
-pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::emsg;
 pub(crate) use crate::text::case_compare::strncasecmp;
 

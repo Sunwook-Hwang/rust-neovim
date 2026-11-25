@@ -923,7 +923,7 @@ unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &Host) -> i32 {
             p,
             len,
             bounded,
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *h.arabic() != 0 && *h.bidi() == 0,
         )
     }
@@ -950,13 +950,13 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
                 p,
                 blen,
                 &mut first,
-                |c| !crate::ffi::utf8proc::utf8proc_grapheme_break(32, c),
+                |c| !crate::grapheme::utf8proc_grapheme_break(32, c),
                 |a, b, state| {
                     crate::grapheme::composes(
                         a,
                         b,
                         state,
-                        crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                        crate::grapheme::utf8proc_grapheme_break_stateful,
                         *h.arabic() != 0 && *h.bidi() == 0,
                     )
                 },
@@ -1171,7 +1171,7 @@ unsafe fn string_cells(p: *const u8, h: &Host) -> i32 {
             false,
             &w,
             o.unicode_property(),
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             *h.arabic() != 0 && *h.bidi() == 0,
         ) as i32
     }

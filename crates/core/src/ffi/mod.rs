@@ -1,7 +1,7 @@
 //! Centralized external C library FFI isolation layer.
 //!
 //! Direct `extern "C"` / `extern "C-unwind"` declarations for external C
-//! dependencies (`libc`/`iconv`, `libuv`, `LuaJIT`, `luv`, `Tree-sitter`, `utf8proc`)
+//! dependencies (`libc`/`iconv`, `libuv`, `LuaJIT`, `luv`, `Tree-sitter`)
 //! live here so non-FFI modules import typed `pub(crate)` bindings
 //! instead of scattering local `extern` blocks.
 
@@ -11,5 +11,4 @@ pub(crate) mod luajit;
 pub(crate) mod luv;
 pub(crate) mod treesitter;
 pub(crate) mod unibilium;
-pub(crate) mod utf8proc;
 pub(crate) mod win32;

@@ -110,7 +110,7 @@ unsafe fn next(_h: &Host, ci: crate::render::StrCharInfo) -> crate::render::StrC
         }
         crate::render::reovim_utfc_next_direct(
             ci,
-            crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+            crate::grapheme::utf8proc_grapheme_break_stateful,
             crate::value::mbyte::MbyteHost::arabic_shaping(),
         )
     }
@@ -240,7 +240,7 @@ unsafe fn indent(_h: &Host, ctx: *mut Context, sbr: *mut u8) -> i32 {
                     false,
                     &width_options(),
                     crate::value::mbyte::retired::reovim_unicode_property,
-                    crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                    crate::grapheme::utf8proc_grapheme_break_stateful,
                     crate::value::mbyte::MbyteHost::arabic_shaping(),
                 ) as i32;
             }
@@ -564,7 +564,7 @@ unsafe fn linesize(
                 &options,
                 &wopts,
                 crate::value::mbyte::retired::reovim_unicode_property,
-                crate::ffi::utf8proc::utf8proc_grapheme_break_stateful,
+                crate::grapheme::utf8proc_grapheme_break_stateful,
                 crate::value::mbyte::MbyteHost::arabic_shaping(),
             );
         }
