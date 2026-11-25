@@ -74,7 +74,8 @@ unsafe extern "C" fn reovim_tui_final_column_wrap(tui: Tui) {
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, attr: i32) {
+#[inline(always)]
+unsafe fn print_cell_bytes(tui: Tui, bytes: &[u8], attr: i32) {
     unsafe {
         let h = super::retired::render_host();
         let immediate = read::<bool>(tui, h.immediate_wrap_after_last_column);
@@ -82,11 +83,16 @@ pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, 
             reovim_tui_final_column_wrap(tui);
         }
         (h.attrs)(tui, attr);
-        out(tui, CStr::from_ptr(buf.cast()).to_bytes());
+        out(tui, bytes);
         (*grid(tui)).col += 1;
         if immediate {
             reovim_tui_final_column_wrap(tui);
         }
+    }
+}
+pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, attr: i32) {
+    unsafe {
+        print_cell_bytes(tui, CStr::from_ptr(buf.cast()).to_bytes(), attr);
     }
 }
 unsafe extern "C" fn reovim_tui_cheap_to_print(tui: Tui, row: i32, col: i32, next: i32) -> bool {
@@ -190,16 +196,19 @@ unsafe extern "C" fn reovim_tui_print_cell_at_pos(
 ) {
     unsafe {
         let g = grid(tui);
-        if (*g).row == -1 && (*cell).data == 0 {
+        let data = (*cell).data;
+        if (*g).row == -1 && data == 0 {
             return;
         }
         reovim_tui_cursor_goto(tui, row, col);
+        let ascii = controller::schar_get_ascii(data);
+        if !double && ascii != 0 {
+            let byte = [ascii as u8];
+            print_cell_bytes(tui, &byte, (*cell).attr);
+            return;
+        }
         let mut buf = [0u8; 32];
-        reovim_grid_schar_get(
-            buf.as_mut_ptr(),
-            (*cell).data,
-            unpacker::unpacker_hf::grid(),
-        );
+        reovim_grid_schar_get(buf.as_mut_ptr(), data, unpacker::unpacker_hf::grid());
         let c = reovim_utf_ptr2char(buf.as_ptr());
         let mut ambiguous = reovim_utf_ambiguous(buf.as_ptr(), reovim_input_unicode_property);
         if double && (ambiguous || utf_char2cells(c) == 1) {
@@ -402,6 +411,22 @@ mod tests {
                 c"#\xef\xb8\x8f".as_ptr().cast(),
                 mock_property
             ));
+
+            // Every single-byte ASCII schar (1..=127) is non-ambiguous and width 1,
+            // matching the ASCII fast path in `reovim_tui_print_cell_at_pos`.
+            for b in 1u8..=127 {
+                let data = u32::from_ne_bytes([b, 0, 0, 0]);
+                assert_eq!(super::controller::schar_get_ascii(data), b as i8);
+                let nul_terminated = [b, 0];
+                assert_eq!(
+                    super::reovim_utf_ptr2char(nul_terminated.as_ptr()),
+                    i32::from(b)
+                );
+                assert!(!super::reovim_utf_ambiguous(
+                    nul_terminated.as_ptr(),
+                    mock_property
+                ));
+            }
         }
     }
 }

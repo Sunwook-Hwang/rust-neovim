@@ -147,11 +147,58 @@ pub(super) unsafe extern "C" fn reovim_tui_out_len(tui: Tui, data: *const u8) {
         }
     }
 }
+struct StackOut<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+    overflow: Option<Vec<u8>>,
+}
+
+impl<const N: usize> StackOut<N> {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
+            overflow: None,
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        match &self.overflow {
+            Some(v) => v.as_slice(),
+            None => &self.buf[..self.len],
+        }
+    }
+}
+
+impl<const N: usize> core::fmt::Write for StackOut<N> {
+    #[inline]
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let bytes = s.as_bytes();
+        if let Some(v) = &mut self.overflow {
+            v.extend_from_slice(bytes);
+            return Ok(());
+        }
+        if self.len + bytes.len() <= N {
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            let mut v = Vec::with_capacity(self.len + bytes.len());
+            v.extend_from_slice(&self.buf[..self.len]);
+            v.extend_from_slice(bytes);
+            self.overflow = Some(v);
+        }
+        Ok(())
+    }
+}
+
 pub(in crate::tui) unsafe fn out_fmt(tui: Tui, args: core::fmt::Arguments<'_>) {
-    let mut s = String::new();
-    let _ = core::fmt::Write::write_fmt(&mut s, args);
+    let mut buf = StackOut::<128>::new();
+    let _ = core::fmt::Write::write_fmt(&mut buf, args);
+    let bytes = buf.as_slice();
     unsafe {
-        reovim_tui_out(tui, s.as_ptr(), s.len());
+        reovim_tui_out(tui, bytes.as_ptr(), bytes.len());
     }
 }
 
