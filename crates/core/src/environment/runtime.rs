@@ -94,6 +94,28 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
             return candidate;
         }
         xfree(candidate.cast());
+        if !use_help {
+            // Fallback for staged snapshots (`<prefix>/bin/nvim` + `<prefix>/runtime`) so the
+            // native binary can run directly without a `/bin/sh` wrapper exporting `VIMRUNTIME`.
+            let mut prefix = vec![0; MAXPATHL];
+            reovim_vim_get_prefix_from_exepath(prefix.as_mut_ptr());
+            let fallback = reovim_vim_runtime_dir(prefix.as_mut_ptr());
+            if !fallback.is_null() {
+                if runtime {
+                    return fallback;
+                }
+                xfree(fallback.cast());
+                let mut end = path_tail(prefix.as_mut_ptr());
+                if end > prefix.as_mut_ptr() && after_pathsep(prefix.as_mut_ptr(), end) {
+                    end = end.sub(1);
+                }
+                return xmemdupz(
+                    prefix.as_ptr().cast(),
+                    end.offset_from_unsigned(prefix.as_ptr()),
+                )
+                .cast();
+            }
+        }
         ptr::null_mut()
     }
 }
