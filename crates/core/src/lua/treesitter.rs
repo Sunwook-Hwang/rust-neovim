@@ -18,10 +18,10 @@ pub struct Point {
 use crate::ffi::{
     libc_ext::{abort, isalnum, snprintf},
     luajit::{
-        lua_concat, lua_error, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen, lua_pcall,
-        lua_pushcclosure, lua_setfenv, lua_setfield, lua_tointeger, lua_touserdata, luaL_argerror,
-        luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checkudata, luaL_error,
-        luaL_ref, luaL_unref,
+        lua_concat, lua_error, lua_gc, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen,
+        lua_pcall, lua_pushcclosure, lua_setfenv, lua_setfield, lua_tointeger, lua_touserdata,
+        luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checkudata,
+        luaL_error, luaL_ref, luaL_unref,
     },
     treesitter::{
         ts_node_child, ts_node_child_count, ts_node_child_with_descendant,
@@ -1230,7 +1230,34 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
         reovim_ts_push_tree(state, new_tree);
         reovim_ts_push_ranges(state, changed, length as usize, bytes);
         xfree(changed.cast());
+        if old_tree.is_null() {
+            step_gc_for_large_tree(state, new_tree);
+        }
         2
+    }
+}
+
+const LUA_GCSTEP: i32 = 5;
+/// Bytes of `heap` per visible node of a parsed tree (about 116 measured on the 60k-line Lua
+/// file, rounded down).
+const TREE_BYTES_PER_NODE: u32 = 112;
+/// Upper bound of the GC step debt in KiB. `LUA_GCSTEP` stops early when a cycle ends.
+const GC_STEP_MAX_KIB: u32 = 64 * 1024;
+
+/// LuaJIT sees a tree as an 8-byte userdata, so a dead 60k-line tree (~67 MiB) waits for a GC
+/// cycle that the small Lua heap reaches only every few opens. After a fresh parse of a large
+/// tree, pay a GC debt sized like the tree so the dead ones finalize before the next open.
+/// Incremental parses (`old_tree` set) share nodes and are skipped. The new tree and the
+/// arguments are on the stack, so finalizers that run here cannot free them.
+unsafe fn step_gc_for_large_tree(state: *mut State, tree: *const c_void) {
+    unsafe {
+        let nodes = crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(tree));
+        if nodes < retired::SYNC_DELETE_MIN_NODES {
+            return;
+        }
+        let kib = (u64::from(nodes) * u64::from(TREE_BYTES_PER_NODE) / 1024)
+            .min(u64::from(GC_STEP_MAX_KIB)) as i32;
+        lua_gc(state, LUA_GCSTEP, kib);
     }
 }
 binding!(reovim_ts_push_querycursor, (s), {

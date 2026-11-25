@@ -60,6 +60,7 @@ unsafe extern "C-unwind" {
     ) -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32>;
     pub(crate) fn lua_tointeger(state: *mut State, index: i32) -> isize;
     pub(crate) fn lua_touserdata(state: *mut State, index: i32) -> *mut c_void;
+    pub(crate) fn lua_gc(state: *mut State, what: i32, data: i32) -> i32;
     pub(crate) fn lua_gettop(state: *mut State) -> i32;
     pub(crate) fn lua_settop(state: *mut State, index: i32);
     pub(crate) fn lua_checkstack(state: *mut State, extra: i32) -> i32;

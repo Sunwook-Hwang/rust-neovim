@@ -172,9 +172,9 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
 }
 
 /// Trees with at least this many visible nodes (about 10k lines of code) are deleted on
-/// the calling thread instead of the reaper.
-#[cfg(not(test))]
-const SYNC_DELETE_MIN_NODES: u32 = 100_000;
+/// the calling thread instead of the reaper. A fresh parse of this size also pays the
+/// Lua GC ahead (`reovim_ts_parser_parse`).
+pub(super) const SYNC_DELETE_MIN_NODES: u32 = 100_000;
 
 pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
     if tree.is_null() {
