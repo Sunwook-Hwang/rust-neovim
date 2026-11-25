@@ -94,6 +94,59 @@ unsafe fn raise_lua_error(state: *mut State, msg: &str) -> ! {
 // Pure-Rust number formatting (exact C `%.16g` / `fpconv_g_fmt` parity)
 // ============================================================================
 
+struct StackFmt<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackFmt<N> {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl<const N: usize> core::fmt::Write for StackFmt<N> {
+    #[inline]
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let bytes = s.as_bytes();
+        let avail = N.saturating_sub(self.len);
+        let n = bytes.len().min(avail);
+        self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+#[inline]
+fn push_i64_ascii(n: i64, out: &mut Vec<u8>) {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    let neg = n < 0;
+    let mut u = n.unsigned_abs();
+    loop {
+        pos -= 1;
+        digits[pos] = b'0' + (u % 10) as u8;
+        u /= 10;
+        if u == 0 {
+            break;
+        }
+    }
+    if neg {
+        pos -= 1;
+        digits[pos] = b'-';
+    }
+    out.extend_from_slice(&digits[pos..]);
+}
+
 /// Format `num` with C `%.16g` semantics (16 significant digits, locale-independent `.`).
 pub(crate) fn format_g16(num: f64, out: &mut Vec<u8>) {
     if num == 0.0 {
@@ -108,15 +161,13 @@ pub(crate) fn format_g16(num: f64, out: &mut Vec<u8>) {
     // Fast path for exact integers with <= 16 decimal digits:
     // `%.16g` prints integers in [-(10^16 - 1), 10^16 - 1] without scientific notation.
     if num.fract() == 0.0 && num.abs() < 1e16 {
-        let mut s = String::new();
-        let _ = write!(s, "{}", num as i64);
-        out.extend_from_slice(s.as_bytes());
+        push_i64_ascii(num as i64, out);
         return;
     }
 
     // Format with 16 significant digits in scientific notation: `[-]d.ddddddddddddddde±exp`.
     // Rust's `{:.15e}` uses round-half-to-even (matching glibc/Apple libc printf).
-    let mut raw = String::with_capacity(32);
+    let mut raw = StackFmt::<32>::new();
     let _ = write!(raw, "{:.15e}", num);
     let bytes = raw.as_bytes();
 
@@ -185,10 +236,13 @@ pub(crate) fn format_g16(num: f64, out: &mut Vec<u8>) {
         if abs_exp < 10 {
             out.push(b'0');
             out.push(b'0' + abs_exp as u8);
+        } else if abs_exp < 100 {
+            out.push(b'0' + (abs_exp / 10) as u8);
+            out.push(b'0' + (abs_exp % 10) as u8);
         } else {
-            let mut exp_buf = String::with_capacity(4);
-            let _ = write!(exp_buf, "{abs_exp}");
-            out.extend_from_slice(exp_buf.as_bytes());
+            out.push(b'0' + (abs_exp / 100) as u8);
+            out.push(b'0' + ((abs_exp / 10) % 10) as u8);
+            out.push(b'0' + (abs_exp % 10) as u8);
         }
     }
 }
@@ -517,11 +571,46 @@ fn parse_c_strtod(rest: &[u8]) -> Option<(f64, usize)> {
     Some((val, i))
 }
 
+/// Find the index of the next `0x00`, `b'"'`, or `b'\\'` byte using 8-byte SWAR.
+#[inline]
+fn find_string_special(slice: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const QUOTE: u64 = 0x2222_2222_2222_2222;
+    const SLASH: u64 = 0x5C5C_5C5C_5C5C_5C5C;
+
+    let mut i = 0;
+    let (chunks, rem) = slice.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        let has_zero = word.wrapping_sub(LO) & !word & HI;
+        let xq = word ^ QUOTE;
+        let has_quote = xq.wrapping_sub(LO) & !xq & HI;
+        let xs = word ^ SLASH;
+        let has_slash = xs.wrapping_sub(LO) & !xs & HI;
+        if (has_zero | has_quote | has_slash) != 0 {
+            for (j, &b) in chunk.iter().enumerate() {
+                if b == b'"' || b == b'\\' || b == 0 {
+                    return Some(i + j);
+                }
+            }
+        }
+        i += 8;
+    }
+    for (j, &b) in rem.iter().enumerate() {
+        if b == b'"' || b == b'\\' || b == 0 {
+            return Some(i + j);
+        }
+    }
+    None
+}
+
 struct JsonLexer<'a> {
     data: &'a [u8],
     pos: usize,
     skip_comments: bool,
     tmp: Vec<u8>,
+    str_slice: Option<(usize, usize)>,
 }
 
 impl<'a> JsonLexer<'a> {
@@ -531,6 +620,15 @@ impl<'a> JsonLexer<'a> {
             pos: 0,
             skip_comments,
             tmp: Vec::new(),
+            str_slice: None,
+        }
+    }
+
+    #[inline]
+    fn current_string(&self) -> &[u8] {
+        match self.str_slice {
+            Some((start, end)) => &self.data[start..end],
+            None => &self.tmp,
         }
     }
 
@@ -656,13 +754,17 @@ impl<'a> JsonLexer<'a> {
     fn next_string_token(&mut self) -> Token {
         let token_start = self.pos;
         self.pos += 1; // skip opening '"'
-        self.tmp.clear();
+        self.str_slice = None;
 
         let mut chunk_start = self.pos;
-        while self.pos < self.data.len() {
+        let mut escaped = false;
+        while let Some(offset) = find_string_special(&self.data[self.pos..]) {
+            self.pos += offset;
             let b = self.data[self.pos];
             if b == b'"' {
-                if chunk_start < self.pos {
+                if !escaped {
+                    self.str_slice = Some((chunk_start, self.pos));
+                } else if chunk_start < self.pos {
                     self.tmp
                         .extend_from_slice(&self.data[chunk_start..self.pos]);
                 }
@@ -672,64 +774,65 @@ impl<'a> JsonLexer<'a> {
             if b == 0 {
                 return Token::error(self.pos, "unexpected end of string");
             }
-            if b == b'\\' {
-                if chunk_start < self.pos {
-                    self.tmp
-                        .extend_from_slice(&self.data[chunk_start..self.pos]);
-                }
-                let esc = if self.pos + 1 < self.data.len() {
-                    self.data[self.pos + 1]
-                } else {
-                    0
-                };
-                match esc {
-                    b'"' => {
-                        self.tmp.push(b'"');
-                        self.pos += 2;
-                    }
-                    b'\\' => {
-                        self.tmp.push(b'\\');
-                        self.pos += 2;
-                    }
-                    b'/' => {
-                        self.tmp.push(b'/');
-                        self.pos += 2;
-                    }
-                    b'b' => {
-                        self.tmp.push(0x08);
-                        self.pos += 2;
-                    }
-                    b't' => {
-                        self.tmp.push(b'\t');
-                        self.pos += 2;
-                    }
-                    b'n' => {
-                        self.tmp.push(b'\n');
-                        self.pos += 2;
-                    }
-                    b'f' => {
-                        self.tmp.push(0x0c);
-                        self.pos += 2;
-                    }
-                    b'r' => {
-                        self.tmp.push(b'\r');
-                        self.pos += 2;
-                    }
-                    b'u' => {
-                        if !self.append_unicode_escape() {
-                            return Token::error(self.pos, "invalid unicode escape code");
-                        }
-                    }
-                    _ => {
-                        return Token::error(self.pos, "invalid escape code");
-                    }
-                }
-                chunk_start = self.pos;
-                continue;
+            if !escaped {
+                self.tmp.clear();
+                escaped = true;
             }
-            self.pos += 1;
+            if chunk_start < self.pos {
+                self.tmp
+                    .extend_from_slice(&self.data[chunk_start..self.pos]);
+            }
+            let esc = if self.pos + 1 < self.data.len() {
+                self.data[self.pos + 1]
+            } else {
+                0
+            };
+            match esc {
+                b'"' => {
+                    self.tmp.push(b'"');
+                    self.pos += 2;
+                }
+                b'\\' => {
+                    self.tmp.push(b'\\');
+                    self.pos += 2;
+                }
+                b'/' => {
+                    self.tmp.push(b'/');
+                    self.pos += 2;
+                }
+                b'b' => {
+                    self.tmp.push(0x08);
+                    self.pos += 2;
+                }
+                b't' => {
+                    self.tmp.push(b'\t');
+                    self.pos += 2;
+                }
+                b'n' => {
+                    self.tmp.push(b'\n');
+                    self.pos += 2;
+                }
+                b'f' => {
+                    self.tmp.push(0x0c);
+                    self.pos += 2;
+                }
+                b'r' => {
+                    self.tmp.push(b'\r');
+                    self.pos += 2;
+                }
+                b'u' => {
+                    if !self.append_unicode_escape() {
+                        return Token::error(self.pos, "invalid unicode escape code");
+                    }
+                }
+                _ => {
+                    return Token::error(self.pos, "invalid escape code");
+                }
+            }
+            chunk_start = self.pos;
         }
 
+        self.pos = self.data.len();
         Token::error(self.pos, "unexpected end of string")
     }
 
@@ -1316,7 +1419,8 @@ unsafe fn decode_object(
         if token.kind != TokenKind::String {
             return Err(format_parse_error("object key string", &token));
         }
-        unsafe { lua_pushlstring(state, lexer.tmp.as_ptr(), lexer.tmp.len()) };
+        let s = lexer.current_string();
+        unsafe { lua_pushlstring(state, s.as_ptr(), s.len()) };
 
         token = lexer.next_token();
         if token.kind != TokenKind::Colon {
@@ -1386,7 +1490,8 @@ unsafe fn decode_value(
 ) -> Result<(), String> {
     match token.kind {
         TokenKind::String => {
-            unsafe { lua_pushlstring(state, lexer.tmp.as_ptr(), lexer.tmp.len()) };
+            let s = lexer.current_string();
+            unsafe { lua_pushlstring(state, s.as_ptr(), s.len()) };
             Ok(())
         }
         TokenKind::Number => {
@@ -1564,5 +1669,43 @@ mod tests {
         assert_eq!(tok1.kind, TokenKind::Error);
         assert_eq!(tok1.err_msg, "invalid token");
         assert_eq!(tok1.index, 1);
+    }
+
+    #[test]
+    fn lexer_swar_zero_copy_unescaped_and_escaped_strings() {
+        // Test unescaped strings across all 8-byte SWAR alignment offsets (0..=24 bytes).
+        for len in 0..=24 {
+            let mut input = Vec::with_capacity(len + 2);
+            input.push(b'"');
+            for i in 0..len {
+                input.push(b'a' + (i as u8 % 26));
+            }
+            input.push(b'"');
+            let mut lex = JsonLexer::new(&input, false);
+            let tok = lex.next_token();
+            assert_eq!(tok.kind, TokenKind::String);
+            assert!(lex.str_slice.is_some(), "expected zero-copy for len={len}");
+            assert!(lex.tmp.is_empty(), "tmp should stay unused for len={len}");
+            assert_eq!(lex.current_string(), &input[1..=len]);
+        }
+
+        // Test embedded NUL rejection at each offset in an 8-byte word.
+        for nul_pos in 0..16 {
+            let mut input = vec![b'"'];
+            input.extend(core::iter::repeat_n(b'x', nul_pos));
+            input.push(0);
+            input.push(b'"');
+            let mut lex = JsonLexer::new(&input, false);
+            let tok = lex.next_token();
+            assert_eq!(tok.kind, TokenKind::Error);
+            assert_eq!(tok.err_msg, "unexpected end of string");
+        }
+
+        // Test escaped string spanning multiple 8-byte chunks.
+        let mut lex = JsonLexer::new(br#""0123456789abcdef\n0123456789\"end""#, false);
+        let tok = lex.next_token();
+        assert_eq!(tok.kind, TokenKind::String);
+        assert!(lex.str_slice.is_none());
+        assert_eq!(lex.current_string(), b"0123456789abcdef\n0123456789\"end");
     }
 }

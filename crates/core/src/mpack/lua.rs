@@ -37,10 +37,10 @@ use crate::ffi::luajit::{
     lua_call, lua_createtable, lua_getfield, lua_getmetatable, lua_gettable, lua_gettop,
     lua_insert, lua_isnumber, lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pushboolean,
     lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber,
-    lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_remove, lua_replace,
-    lua_setfield, lua_setmetatable, lua_settable, lua_settop, lua_toboolean, lua_tolstring,
-    lua_tonumber, lua_type, luaL_argerror, luaL_checklstring, luaL_checknumber, luaL_checkudata,
-    luaL_error, luaL_newmetatable, luaL_ref, luaL_register, luaL_unref,
+    lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_remove,
+    lua_replace, lua_setfield, lua_setmetatable, lua_settable, lua_settop, lua_toboolean,
+    lua_tolstring, lua_tonumber, lua_type, luaL_argerror, luaL_checklstring, luaL_checknumber,
+    luaL_checkudata, luaL_error, luaL_newmetatable, luaL_ref, luaL_register, luaL_unref,
 };
 use crate::lua::converter::State;
 use core::{
@@ -106,6 +106,7 @@ struct UnpackerState {
     mtdict: i32,
     unpacking: bool,
     string_buf: Vec<u8>,
+    direct_chunk: Option<(*const u8, usize)>,
 }
 
 struct PackerState {
@@ -338,23 +339,40 @@ unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize) {
                 lua_pushnumber(l, unpack_number(tok));
             }
             MPACK_TOKEN_CHUNK => {
-                let chunk = core::slice::from_raw_parts(tok.data.chunk_ptr, tok.length as usize);
-                if u.string_buf.try_reserve(chunk.len()).is_err() {
-                    luaL_error(l, c"out of memory".as_ptr().cast());
+                let len = tok.length as usize;
+                let single_chunk = u.string_buf.is_empty()
+                    && u.direct_chunk.is_none()
+                    && idx > 0
+                    && tok.length == u.stack[idx - 1].tok.length;
+                if single_chunk {
+                    u.direct_chunk = Some((tok.data.chunk_ptr, len));
+                } else {
+                    if let Some((prev_ptr, prev_len)) = u.direct_chunk.take() {
+                        let prev = core::slice::from_raw_parts(prev_ptr, prev_len);
+                        if u.string_buf.try_reserve(prev_len + len).is_err() {
+                            luaL_error(l, c"out of memory".as_ptr().cast());
+                        }
+                        u.string_buf.extend_from_slice(prev);
+                    }
+                    let chunk = core::slice::from_raw_parts(tok.data.chunk_ptr, len);
+                    if u.string_buf.try_reserve(chunk.len()).is_err() {
+                        luaL_error(l, c"out of memory".as_ptr().cast());
+                    }
+                    u.string_buf.extend_from_slice(chunk);
                 }
-                u.string_buf.extend_from_slice(chunk);
             }
             MPACK_TOKEN_BIN | MPACK_TOKEN_STR | MPACK_TOKEN_EXT => {
+                u.direct_chunk = None;
                 u.string_buf.clear();
-                if u.string_buf
-                    .try_reserve((tok.length as usize).min(64 * 1024))
-                    .is_err()
-                {
-                    luaL_error(l, c"out of memory".as_ptr().cast());
-                }
             }
-            MPACK_TOKEN_ARRAY | MPACK_TOKEN_MAP => {
-                lua_newtable(l);
+            MPACK_TOKEN_ARRAY => {
+                let narr = (tok.length as usize).min(65_536) as i32;
+                lua_createtable(l, narr, 0);
+                u.stack[idx].ref0 = lmpack_ref(l, u.reg);
+            }
+            MPACK_TOKEN_MAP => {
+                let nrec = (tok.length as usize).min(65_536) as i32;
+                lua_createtable(l, 0, nrec);
                 u.stack[idx].ref0 = lmpack_ref(l, u.reg);
             }
             _ => {}
@@ -367,8 +385,12 @@ unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
         let tok = node.tok;
         match tok.kind {
             MPACK_TOKEN_BIN | MPACK_TOKEN_STR | MPACK_TOKEN_EXT => {
-                lua_pushlstring(l, u.string_buf.as_ptr(), u.string_buf.len());
-                u.string_buf.clear();
+                if let Some((ptr, len)) = u.direct_chunk.take() {
+                    lua_pushlstring(l, ptr, len);
+                } else {
+                    lua_pushlstring(l, u.string_buf.as_ptr(), u.string_buf.len());
+                    u.string_buf.clear();
+                }
                 if tok.kind == MPACK_TOKEN_EXT && u.ext != LUA_NOREF {
                     let ext_type = tok.data.ext_type;
                     lmpack_geti(l, u.reg, u.ext);
@@ -400,9 +422,14 @@ unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
         {
             lmpack_geti(l, u.reg, parent.ref0);
             if parent.tok.kind == MPACK_TOKEN_ARRAY {
-                lua_pushnumber(l, parent.pos as f64);
-                lua_pushvalue(l, -3);
-                lua_settable(l, -3);
+                if parent.pos <= i32::MAX as usize {
+                    lua_pushvalue(l, -2);
+                    lua_rawseti(l, -2, parent.pos as i32);
+                } else {
+                    lua_pushnumber(l, parent.pos as f64);
+                    lua_pushvalue(l, -3);
+                    lua_settable(l, -3);
+                }
             } else if parent.key_visited {
                 lua_pushvalue(l, -2);
                 parent.ref1 = lmpack_ref(l, u.reg);
@@ -410,7 +437,7 @@ unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
                 lmpack_geti(l, u.reg, parent.ref1);
                 lmpack_unref(l, u.reg, parent.ref1);
                 lua_pushvalue(l, -3);
-                lua_settable(l, -3);
+                lua_rawset(l, -3);
             }
             lua_pop(l, 2);
         }
@@ -726,6 +753,7 @@ unsafe extern "C-unwind" fn lmpack_unpacker_new(l: *mut State) -> i32 {
             mtdict,
             unpacking: false,
             string_buf: Vec::new(),
+            direct_chunk: None,
         });
         (*ud).inner = Box::into_raw(state);
         lua_getfield(l, LUA_REGISTRYINDEX, UNPACKER_META_NAME.as_ptr().cast());
@@ -1135,6 +1163,7 @@ unsafe extern "C-unwind" fn lmpack_unpack(l: *mut State) -> i32 {
             mtdict,
             unpacking: false,
             string_buf: Vec::new(),
+            direct_chunk: None,
         };
         let (result, consumed) = unpacker_parse_slice(l, &mut u, slice);
         luaL_unref(l, LUA_REGISTRYINDEX, reg);
