@@ -190,7 +190,8 @@ unsafe fn home_replace(
     unsafe { home_replace_c(buf.cast_const(), src, dst, len, one) }
 }
 
-pub(super) use crate::ffi::utf8proc::{utf8proc_decompose_char, utf8proc_grapheme_break_stateful};
+pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+pub(super) use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 pub(super) use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 unsafe fn strerror(errnum: c_int) -> *const c_char {

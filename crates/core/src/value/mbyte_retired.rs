@@ -15,9 +15,9 @@ use crate::{
         CharBounds, reovim_text_allow_break, reovim_text_bom_size, reovim_text_break_after,
         reovim_text_break_before, reovim_text_char_adv, reovim_text_charlen,
         reovim_text_cluster_adv, reovim_text_clusters, reovim_text_copy_char,
-        reovim_text_cp_bounds, reovim_text_encoding_skip, reovim_text_fold,
-        reovim_text_mb_unescape, reovim_text_remove_bom, reovim_text_utf_compare,
-        reovim_text_utf_index, reovim_text_utflen, reovim_text_valid,
+        reovim_text_cp_bounds, reovim_text_encoding_skip, reovim_text_mb_unescape,
+        reovim_text_remove_bom, reovim_text_utf_compare, reovim_text_utf_index, reovim_text_utflen,
+        reovim_text_valid,
     },
     unicode::{
         CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
@@ -53,10 +53,7 @@ use crate::ffi::{
         iconv, iconv_close, iconv_open, isalnum, setlocale, strcmp, tolower, toupper, towlower,
         towupper,
     },
-    utf8proc::{
-        utf8proc_decompose_char, utf8proc_grapheme_break, utf8proc_grapheme_break_stateful,
-        utf8proc_tolower, utf8proc_toupper,
-    },
+    utf8proc::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful},
 };
 use crate::input::buffer::retired::beep_flush;
 use crate::screen::retired::redraw_all_later;
@@ -575,11 +572,11 @@ impl MbyteHost {
     }
     #[inline(always)]
     pub(crate) unsafe fn unicode_upper(&self, a0: i32) -> i32 {
-        unsafe { utf8proc_toupper(a0) }
+        crate::utf8proc::toupper(a0)
     }
     #[inline(always)]
     pub(crate) unsafe fn unicode_lower(&self, a0: i32) -> i32 {
-        unsafe { utf8proc_tolower(a0) }
+        crate::utf8proc::tolower(a0)
     }
     #[inline(always)]
     pub(crate) unsafe fn store(&self, a0: *const u8, a1: usize) -> u32 {
@@ -1047,7 +1044,7 @@ pub unsafe extern "C" fn utf_ambiguous_width(p: *const u8) -> bool {
 }
 
 pub unsafe extern "C" fn utf_fold(a: i32) -> i32 {
-    unsafe { reovim_text_fold(a, UTF8PROC_CASEFOLD, utf8proc_decompose_char) }
+    crate::utf8proc::fold_single(a)
 }
 
 pub unsafe extern "C" fn mb_toupper(a: i32) -> i32 {
@@ -1071,7 +1068,16 @@ pub unsafe extern "C" fn mb_isalpha(a: i32) -> bool {
 }
 
 pub unsafe extern "C" fn utf_strnicmp(s1: *const u8, s2: *const u8, n1: usize, n2: usize) -> i32 {
-    unsafe { reovim_text_utf_compare(s1, s2, n1, n2, UTF8PROC_CASEFOLD, utf8proc_decompose_char) }
+    unsafe {
+        reovim_text_utf_compare(
+            s1,
+            s2,
+            n1,
+            n2,
+            UTF8PROC_CASEFOLD,
+            crate::text_unicode::reovim_utf8proc_decompose_casefold,
+        )
+    }
 }
 
 pub unsafe extern "C" fn mb_utflen(
@@ -1096,7 +1102,16 @@ pub unsafe extern "C" fn mb_utf_index_to_bytes(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) -> i32 {
-    unsafe { reovim_text_utf_compare(s1, s2, nn, nn, UTF8PROC_CASEFOLD, utf8proc_decompose_char) }
+    unsafe {
+        reovim_text_utf_compare(
+            s1,
+            s2,
+            nn,
+            nn,
+            UTF8PROC_CASEFOLD,
+            crate::text_unicode::reovim_utf8proc_decompose_casefold,
+        )
+    }
 }
 
 pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
@@ -1107,7 +1122,7 @@ pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
             MAXCOL as usize,
             MAXCOL as usize,
             UTF8PROC_CASEFOLD,
-            utf8proc_decompose_char,
+            crate::text_unicode::reovim_utf8proc_decompose_casefold,
         )
     }
 }
@@ -1369,7 +1384,7 @@ pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) ->
             s1,
             s2,
             UTF8PROC_CASEFOLD,
-            utf8proc_decompose_char,
+            crate::text_unicode::reovim_utf8proc_decompose_casefold,
             strcmp,
         )
     }

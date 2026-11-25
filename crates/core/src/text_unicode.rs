@@ -7,8 +7,26 @@ use std::ptr;
 
 // Borrow the platform's optimized, page-safe byte search for ASCII needles.
 use crate::ffi::libc_ext::{strchr, strnlen, strstr};
-#[cfg(windows)]
-use crate::ffi::utf8proc::utf8proc_decompose_char;
+
+/// Pure-Rust `Decompose` callback replacing `utf8proc_decompose_char(..., UTF8PROC_CASEFOLD, NULL)`.
+///
+/// # Safety
+/// If `bufsize > 0` and `!dst.is_null()`, `dst` must be writable for `bufsize as usize` `i32`s.
+pub(crate) unsafe extern "C" fn reovim_utf8proc_decompose_casefold(
+    codepoint: i32,
+    dst: *mut i32,
+    bufsize: isize,
+    _options: i32,
+    _last_boundclass: *mut i32,
+) -> isize {
+    let slice = if bufsize > 0 && !dst.is_null() {
+        // SAFETY: Caller guarantees `dst` is valid for `bufsize` writable `i32`s.
+        unsafe { core::slice::from_raw_parts_mut(dst, bufsize as usize) }
+    } else {
+        &mut []
+    };
+    crate::utf8proc::casefold_into(codepoint, slice)
+}
 
 #[inline(always)]
 unsafe fn copy_cluster(src: *const u8, dst: *mut u8, n: usize) {
@@ -1062,7 +1080,7 @@ pub(crate) unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) 
             len,
             len,
             UTF8PROC_CASEFOLD,
-            utf8proc_decompose_char,
+            reovim_utf8proc_decompose_casefold,
         )
     }
 }

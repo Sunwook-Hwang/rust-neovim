@@ -455,7 +455,7 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
                         leader_length,
                         leader_length,
                         CASE_FOLD,
-                        crate::ffi::utf8proc::utf8proc_decompose_char,
+                        crate::text_unicode::reovim_utf8proc_decompose_casefold,
                     ) == 0
                 {
                     matched_length = leader_length as i32;

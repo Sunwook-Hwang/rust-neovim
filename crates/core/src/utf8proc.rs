@@ -247,7 +247,6 @@ pub fn unicode_property_bits(c: i32) -> u32 {
 }
 
 /// Binary-search lookup in `CASE_RECORDS` for U3 (`tolower`, `toupper`, `casefold`).
-#[allow(dead_code)]
 #[inline]
 pub(crate) fn case_record(c: i32) -> Option<CaseRecord> {
     let cp = u32::try_from(c).ok()?;
@@ -256,12 +255,110 @@ pub(crate) fn case_record(c: i32) -> Option<CaseRecord> {
 }
 
 /// Returns the multi-codepoint casefold sequence slice when `casefold_packed` has bit 31 set.
-#[allow(dead_code)]
 #[inline]
 pub(crate) fn casefold_seq(packed: u32) -> &'static [u32] {
     let len = ((packed >> 24) & 0x7f) as usize;
     let offset = (packed & 0x00ff_ffff) as usize;
     &CASEFOLD_SEQS[offset..offset + len]
+}
+
+/// `UTF8PROC_ERROR_NOTASSIGNED` returned by `utf8proc_decompose_char` for out-of-range codepoints.
+pub const ERROR_NOTASSIGNED: isize = -4;
+
+/// Pure-Rust replacement for `utf8proc_tolower(c)` (v2.11.3 / Unicode 17.0.0).
+#[inline]
+pub fn tolower(c: i32) -> i32 {
+    if (0..128).contains(&c) {
+        return if (b'A' as i32..=b'Z' as i32).contains(&c) {
+            c + 32
+        } else {
+            c
+        };
+    }
+    if !(0..=0x10_FFFF).contains(&c) {
+        return c;
+    }
+    case_record(c).map_or(c, |r| r.tolower as i32)
+}
+
+/// Pure-Rust replacement for `utf8proc_toupper(c)` (v2.11.3 / Unicode 17.0.0).
+#[inline]
+pub fn toupper(c: i32) -> i32 {
+    if (0..128).contains(&c) {
+        return if (b'a' as i32..=b'z' as i32).contains(&c) {
+            c - 32
+        } else {
+            c
+        };
+    }
+    if !(0..=0x10_FFFF).contains(&c) {
+        return c;
+    }
+    case_record(c).map_or(c, |r| r.toupper as i32)
+}
+
+/// Pure-Rust replacement for `utf8proc_decompose_char(c, dst, bufsize, UTF8PROC_CASEFOLD, NULL)`.
+///
+/// Writes up to `dst.len()` casefolded codepoints into `dst` and returns the full
+/// decomposed length (or `ERROR_NOTASSIGNED` if `c` is outside `0..=0x10FFFF`).
+#[inline]
+pub fn casefold_into(c: i32, dst: &mut [i32]) -> isize {
+    if !(0..=0x10_FFFF).contains(&c) {
+        return ERROR_NOTASSIGNED;
+    }
+    if c < 128 {
+        let folded = if (b'A' as i32..=b'Z' as i32).contains(&c) {
+            c + 32
+        } else {
+            c
+        };
+        if let Some(slot) = dst.first_mut() {
+            *slot = folded;
+        }
+        return 1;
+    }
+    match case_record(c) {
+        None => {
+            if let Some(slot) = dst.first_mut() {
+                *slot = c;
+            }
+            1
+        }
+        Some(rec) => {
+            if (rec.casefold_packed & 0x8000_0000) == 0 {
+                if let Some(slot) = dst.first_mut() {
+                    *slot = rec.casefold_packed as i32;
+                }
+                1
+            } else {
+                let seq = casefold_seq(rec.casefold_packed);
+                for (slot, &cp) in dst.iter_mut().zip(seq.iter()) {
+                    *slot = cp as i32;
+                }
+                seq.len() as isize
+            }
+        }
+    }
+}
+
+/// Fast single-codepoint casefold matching Neovim's `utf_fold(a)`:
+/// ASCII folds `A..=Z -> a..=z`, `U+00DF`/`U+0130` and multi-codepoint folds stay unchanged.
+#[inline]
+pub fn fold_single(c: i32) -> i32 {
+    if c < 128 {
+        return if (b'A' as i32..=b'Z' as i32).contains(&c) {
+            c + 32
+        } else {
+            c
+        };
+    }
+    if c > 0x10_FFFF || matches!(c, 0x00DF | 0x0130) {
+        return c;
+    }
+    match case_record(c) {
+        Some(rec) if (rec.casefold_packed & 0x8000_0000) == 0 => rec.casefold_packed as i32,
+        _ => c,
+    }
 }
 
 #[cfg(test)]
@@ -370,6 +467,56 @@ mod tests {
             assert_eq!(*expected_rec, rec);
         }
         assert_eq!(pos + seq_len * 4, data.len());
+
+        // Exhaustively verify tolower, toupper, casefold_into, and fold_single over all 0..=0x10FFFF.
+        let mut rec_idx = 0usize;
+        let mut dst = [0i32; 8];
+        for cp in 0..=0x10_FFFFi32 {
+            let u = cp as u32;
+            if rec_idx < CASE_RECORDS.len() && CASE_RECORDS[rec_idx].cp == u {
+                let rec = CASE_RECORDS[rec_idx];
+                rec_idx += 1;
+                assert_eq!(tolower(cp), rec.tolower as i32, "tolower at U+{cp:04X}");
+                assert_eq!(toupper(cp), rec.toupper as i32, "toupper at U+{cp:04X}");
+                let n = casefold_into(cp, &mut dst);
+                if (rec.casefold_packed & 0x8000_0000) == 0 {
+                    assert_eq!(n, 1, "casefold len at U+{cp:04X}");
+                    assert_eq!(dst[0], rec.casefold_packed as i32, "casefold at U+{cp:04X}");
+                    let expected_fold = if matches!(cp, 0x00DF | 0x0130) {
+                        cp
+                    } else {
+                        rec.casefold_packed as i32
+                    };
+                    assert_eq!(fold_single(cp), expected_fold, "fold_single at U+{cp:04X}");
+                } else {
+                    let seq = casefold_seq(rec.casefold_packed);
+                    assert_eq!(n, seq.len() as isize, "casefold multi len at U+{cp:04X}");
+                    for (i, &expected_cp) in seq.iter().enumerate() {
+                        assert_eq!(dst[i], expected_cp as i32, "casefold[{i}] at U+{cp:04X}");
+                    }
+                    assert_eq!(fold_single(cp), cp, "fold_single multi at U+{cp:04X}");
+                }
+            } else {
+                assert_eq!(tolower(cp), cp, "identity tolower at U+{cp:04X}");
+                assert_eq!(toupper(cp), cp, "identity toupper at U+{cp:04X}");
+                assert_eq!(
+                    casefold_into(cp, &mut dst),
+                    1,
+                    "identity casefold len at U+{cp:04X}"
+                );
+                assert_eq!(dst[0], cp, "identity casefold at U+{cp:04X}");
+                assert_eq!(fold_single(cp), cp, "identity fold_single at U+{cp:04X}");
+            }
+        }
+        assert_eq!(rec_idx, CASE_RECORDS.len());
+
+        // Verify out-of-range codepoints.
+        for oob in [-1, -100, i32::MIN, 0x11_0000, i32::MAX] {
+            assert_eq!(tolower(oob), oob);
+            assert_eq!(toupper(oob), oob);
+            assert_eq!(casefold_into(oob, &mut dst), ERROR_NOTASSIGNED);
+            assert_eq!(fold_single(oob), oob);
+        }
     }
 
     #[test]

@@ -2006,11 +2006,11 @@ export_abi!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut c
 use crate::ffi::libc_ext::snprintf;
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
-use crate::ffi::utf8proc::utf8proc_decompose_char;
 use crate::ffi::utf8proc::utf8proc_grapheme_break;
 use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
+use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 #[cfg(all(unix, not(target_vendor = "apple")))]
 use crate::ffi::libc_ext::__errno_location;

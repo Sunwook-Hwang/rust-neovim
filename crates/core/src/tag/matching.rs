@@ -6,7 +6,7 @@ use super::{
 use core::{mem, ptr};
 const FOLD_FLAGS: i32 = 1024;
 use crate::ffi::libc_ext::strncmp;
-use crate::ffi::utf8proc::utf8proc_decompose_char;
+use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 #[inline]
 unsafe fn literal(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { strncmp(a.cast(), b.cast(), n) }
