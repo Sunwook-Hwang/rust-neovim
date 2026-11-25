@@ -397,7 +397,8 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(
             new.add(col as usize + len),
             bytes as usize,
         );
-        // `text` was just copied from for `len` bytes; reading it again is in bounds.
+        // SAFETY: `text` was just copied from for `len` bytes above, so it is valid for
+        // reads of `len` bytes, and nothing writes to it while the slice lives.
         let inserted = core::slice::from_raw_parts(text, len);
         let new_len = spliced_len(col as usize, inserted, (bytes as usize).saturating_sub(1));
         debug_assert_eq!(new_len, string_len(new));
@@ -673,7 +674,8 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         }
         // Spaces padding the character are part of the NUL-free tail.
         let tail = new_len - char_len + line_len.saturating_sub(col + old_len + 1);
-        // `text` was just copied from for `char_len` bytes; reading it again is in bounds.
+        // SAFETY: `text` was just copied from for `char_len` bytes above, so it is valid
+        // for reads of `char_len` bytes, and nothing writes to it while the slice lives.
         let spliced = spliced_len(col, core::slice::from_raw_parts(text, char_len), tail);
         debug_assert_eq!(spliced, string_len(new));
         memline::reovim_ml_replace_current_len(line, new, spliced, false, h.memline());
@@ -714,10 +716,12 @@ pub(crate) unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
 #[cfg(test)]
 mod tests {
     use super::spliced_len;
-    use crate::garray::string_len;
+    use core::ffi::CStr;
 
     /// Builds `head ++ text ++ tail ++ NUL` the way the insert paths do and checks that
-    /// `spliced_len` equals the `string_len` it replaces.
+    /// `spliced_len` equals the `string_len` it replaces. `string_len` is
+    /// `CStr::from_ptr(..).count_bytes()`; the safe `from_bytes_until_nul` gives the same
+    /// count on this owned, NUL-terminated buffer.
     fn check(head: &[u8], text: &[u8], tail: &[u8]) {
         let mut line = Vec::new();
         line.extend_from_slice(head);
@@ -725,7 +729,7 @@ mod tests {
         line.extend_from_slice(tail);
         line.push(0);
         let got = spliced_len(head.len(), text, tail.len());
-        let want = unsafe { string_len(line.as_ptr()) };
+        let want = CStr::from_bytes_until_nul(&line).unwrap().count_bytes();
         assert_eq!(got, want, "head={head:?} text={text:?} tail={tail:?}");
     }
 

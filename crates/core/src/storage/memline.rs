@@ -176,21 +176,21 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
         let l = lines(b, h);
         // The existing cache is valid only after the original range/file checks.
         // Read hits perform no callback, flush, ownership change or retained lookup.
-        if !change && read_cache_hit(l, n, h) {
+        // SAFETY: `l` points into the live buffer `b`; the reference ends with this check.
+        if !change && read_cache_hit(&*l, n, h) {
             return (*l).text;
         }
         ml_get_impl_slow(b, n, change, h)
     }
 }
 
+/// Whether `reovim_ml_get_impl(.., n, false, ..)` would return the cached line as is.
 #[inline(always)]
-unsafe fn read_cache_hit(l: *mut Lines, n: i32, h: &Host) -> bool {
-    unsafe {
-        !(*l).file.is_null()
-            && n <= (*l).count
-            && (*l).number == n.max(1)
-            && (!h.allocate_lines() || (*l).flags & (2 | 16) != 0)
-    }
+fn read_cache_hit(l: &Lines, n: i32, h: &Host) -> bool {
+    !l.file.is_null()
+        && n <= l.count
+        && l.number == n.max(1)
+        && (!h.allocate_lines() || l.flags & (2 | 16) != 0)
 }
 
 /// `reovim_ml_get_impl(b, n, false)` followed by `reovim_ml_get_length(b, n)`.
@@ -206,14 +206,18 @@ pub(crate) unsafe fn ml_get_with_length(
     n: i32,
     host: *const Host,
 ) -> (*mut u8, i32) {
+    // SAFETY: the caller upholds the contract of the two calls this replaces: `b` is a
+    // live buffer and `host` a live memline host for the whole call.
     unsafe {
         let h = &*host;
         let text = reovim_ml_get_impl(b, n, false, h);
         let l = lines(b, h);
-        if !read_cache_hit(l, n, h) {
+        if !read_cache_hit(&*l, n, h) {
             return (text, reovim_ml_get_length(b, n, h));
         }
         // Mirrors reovim_ml_get_length, whose own ml_get_impl would return (*l).text.
+        // A cache hit means `(*l).text` is the terminated cached line `n`, so its first
+        // byte is readable.
         let len = if *(*l).text == 0 {
             0
         } else {
@@ -1996,6 +2000,50 @@ mod tests {
 
     fn mock_mbyte_host(_arabic: &i32, _bidi: &i32) -> MbyteHost {
         MbyteHost(0)
+    }
+
+    fn cached_lines(count: i32, number: i32, file: *mut super::MemFile) -> super::Lines {
+        super::Lines {
+            count,
+            file,
+            stack: core::ptr::null_mut(),
+            top: 0,
+            capacity: 0,
+            flags: 0,
+            text_length: 1,
+            number,
+            text: core::ptr::null_mut(),
+            byte_offset: 0,
+            fileformat: 0,
+            locked: core::ptr::null_mut(),
+            low: 0,
+            high: 0,
+            added: 0,
+            chunks: core::ptr::null_mut(),
+            chunk_capacity: 0,
+            chunk_count: 0,
+        }
+    }
+
+    #[test]
+    fn read_cache_hit_matches_ml_get_fast_path_conditions() {
+        let h = super::Host(0);
+        // Never dereferenced: read_cache_hit only checks it for null.
+        let file = core::ptr::NonNull::<super::MemFile>::dangling().as_ptr();
+        // Hit: file open, line in range, cached line is the requested one.
+        assert!(super::read_cache_hit(&cached_lines(10, 5, file), 5, &h));
+        assert!(super::read_cache_hit(&cached_lines(10, 10, file), 10, &h));
+        // Line 0 is looked up as line 1.
+        assert!(super::read_cache_hit(&cached_lines(10, 1, file), 0, &h));
+        // Misses: no memfile, past the last line, a different cached line.
+        assert!(!super::read_cache_hit(
+            &cached_lines(10, 5, core::ptr::null_mut()),
+            5,
+            &h
+        ));
+        assert!(!super::read_cache_hit(&cached_lines(10, 11, file), 11, &h));
+        assert!(!super::read_cache_hit(&cached_lines(10, 4, file), 5, &h));
+        assert!(!super::read_cache_hit(&cached_lines(10, 0, file), 0, &h));
     }
 
     #[test]
