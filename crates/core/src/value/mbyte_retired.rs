@@ -54,8 +54,8 @@ use crate::ffi::{
         towupper,
     },
     utf8proc::{
-        utf8proc_decompose_char, utf8proc_get_property, utf8proc_grapheme_break,
-        utf8proc_grapheme_break_stateful, utf8proc_tolower, utf8proc_toupper,
+        utf8proc_decompose_char, utf8proc_grapheme_break, utf8proc_grapheme_break_stateful,
+        utf8proc_tolower, utf8proc_toupper,
     },
 };
 use crate::input::buffer::retired::beep_flush;
@@ -383,16 +383,6 @@ unsafe fn arabic_shape() -> bool {
     }
 }
 
-#[inline]
-unsafe fn prop_boundclass(prop: *const u8) -> i32 {
-    unsafe { (*prop.add(21) & 0x3f) as i32 }
-}
-
-#[inline]
-unsafe fn prop_is_emojilike(prop: *const u8) -> bool {
-    unsafe { grapheme::reovim_prop_is_emojilike(prop_boundclass(prop)) }
-}
-
 unsafe extern "C" fn reovim_mbyte_ascii_upper(c: i32) -> i32 {
     unsafe { toupper(c) }
 }
@@ -409,14 +399,8 @@ unsafe extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
     unsafe { towlower(c as u32) as i32 }
 }
 
-#[cfg(not(test))]
 pub(crate) unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
-    unsafe { prop_boundclass(utf8proc_get_property(c)) }
-}
-
-#[cfg(test)]
-pub(crate) unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
-    if c == 0x0301 { 6 } else { 0 }
+    crate::utf8proc::boundclass(c)
 }
 
 unsafe extern "C" fn reovim_mbyte_codeset() -> *const u8 {
@@ -761,27 +745,12 @@ pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> 
 }
 
 pub unsafe extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
-    unsafe {
-        let p = utf8proc_get_property(c);
-        let b20 = *p.add(20);
-        let b21 = *p.add(21);
-        let charwidth = ((b20 >> 4) & 3) as u32;
-        let ambiguous = if (b20 & 0x40) != 0 { 4u32 } else { 0u32 };
-        let boundclass = (b21 & 0x3f) as u32;
-        charwidth | ambiguous | (boundclass << 8)
-    }
+    crate::utf8proc::raw_property_bits(c)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unicode_property(c: i32) -> u32 {
-    unsafe {
-        let p = utf8proc_get_property(c);
-        let b20 = *p.add(20);
-        let charwidth = ((b20 >> 4) & 3) as u32;
-        let ambiguous = if (b20 & 0x40) != 0 { 4u32 } else { 0u32 };
-        let emoji = if prop_is_emojilike(p) { 8u32 } else { 0u32 };
-        charwidth | ambiguous | emoji
-    }
+    crate::utf8proc::unicode_property_bits(c)
 }
 
 pub unsafe extern "C" fn utf_char2cells(c: i32) -> i32 {
@@ -795,7 +764,7 @@ pub unsafe extern "C" fn utf_char2cells(c: i32) -> i32 {
 }
 
 pub unsafe extern "C" fn reovim_emoji_like(c: i32) -> bool {
-    unsafe { prop_is_emojilike(utf8proc_get_property(c)) }
+    grapheme::reovim_prop_is_emojilike(crate::utf8proc::boundclass(c))
 }
 
 pub unsafe extern "C" fn utf_ptr2cells(p_in: *const u8) -> i32 {
@@ -1053,10 +1022,7 @@ pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
 }
 
 pub unsafe extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
-    unsafe {
-        let category = *utf8proc_get_property(c).cast::<i16>() as i32;
-        grapheme::reovim_utf_iscomposing_legacy(category)
-    }
+    grapheme::reovim_utf_iscomposing_legacy(crate::utf8proc::category(c))
 }
 
 pub extern "C" fn utf_printable(c: i32) -> bool {

@@ -63,6 +63,7 @@ pub mod text;
 pub mod text_unicode;
 pub mod unicode;
 pub mod utf8;
+pub mod utf8proc;
 mod version;
 
 /// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.

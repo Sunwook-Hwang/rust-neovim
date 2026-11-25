@@ -3,9 +3,8 @@
 pub mod retired;
 
 use super::*;
-use crate::ffi::utf8proc::utf8proc_category;
 use crate::value::expression::text::retired::reovim_text_host;
-use crate::{grapheme, unicode, utf8};
+use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
 pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
     unsafe {
@@ -22,7 +21,7 @@ pub(crate) unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
 }
 #[inline]
 pub(crate) unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
-    unsafe { grapheme::reovim_utf_iscomposing_legacy(utf8proc_category(c)) }
+    grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
 #[repr(C)]
 pub struct Encoding {
