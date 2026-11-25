@@ -67,7 +67,7 @@ pub fn find_luajit() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    for var in ["DEPS_PREFIX", "PREFIX_PATH", "HOMEBREW_PREFIX"] {
+    for var in ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"] {
         if let Some(prefix) = env::var_os(var)
             && !prefix.is_empty()
         {
@@ -224,6 +224,7 @@ pub fn load_builtin_lua_modules(runtime_lua_vim: &Path) -> (Vec<(String, Vec<u8>
     }
 
     if let Some(luajit) = find_luajit() {
+        watched.push(luajit.clone());
         let entries =
             compile_lua_modules_with_luajit(&luajit, &discovered).unwrap_or_else(|e| panic!("{e}"));
         return (entries, watched);
