@@ -115,6 +115,30 @@ pub(super) unsafe fn apply(
             if (*NO_ENTER != 0 && flags & ENTER != 0) || (*NO_LEAVE != 0 && flags & LEAVE != 0) {
                 break 'run;
             }
+            let target_buf = if buf.is_null() {
+                0
+            } else {
+                *field::<i32>(buf, super::BUFFER_NUMBER)
+            };
+            let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
+            let mut has_candidate = false;
+            for i in 0..(*commands).size {
+                let pat = (*(*commands).items.add(i)).pattern;
+                if pat.is_null() {
+                    continue;
+                }
+                if group != -3 && group != (*pat).group {
+                    continue;
+                }
+                if (*pat).buffer == 0 || (*pat).buffer == target_buf {
+                    has_candidate = true;
+                    break;
+                }
+            }
+            if !has_candidate {
+                registry::cleanup();
+                break 'run;
+            }
             let saved_fname = *FILENAME;
             let saved_full = *FILENAME_FULL;
             let saved_number = *crate::autocmd::execution::NUMBER;
