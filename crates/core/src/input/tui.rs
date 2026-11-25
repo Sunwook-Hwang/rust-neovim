@@ -1,21 +1,19 @@
-//! Translate libtermkey keyboard and mouse events into Neovim input notation.
+//! Translate terminal keyboard and mouse events into Neovim input notation.
 pub(crate) mod stream;
+pub(crate) mod termkey;
 
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 use std::io::Write;
+use termkey::TermKey;
 
 #[repr(C)]
 pub(crate) struct Key {
-    kind: i32,
-    code: i32,
-    modifiers: i32,
-    event: i32,
-    utf8: [u8; 7],
+    pub(crate) kind: i32,
+    pub(crate) code: i32,
+    pub(crate) modifiers: i32,
+    pub(crate) event: i32,
+    pub(crate) utf8: [u8; 7],
 }
-use crate::ffi::termkey::termkey_strfkey;
 
 // Ascending Kitty keyboard protocol PUA codepoints (see tui/input_defs.h).
 const KITTY_KEYS: &[(i32, &[u8])] = &[
@@ -144,46 +142,44 @@ fn simple_utf8(buf: &mut [u8; 64], utf8: &[u8]) -> usize {
 }
 
 unsafe fn reovim_tui_key_bytes(
-    tk: *mut c_void,
-    key: *mut Key,
+    tk: &TermKey,
+    key: &mut Key,
     modified: bool,
     buf: &mut [u8; 64],
 ) -> usize {
-    unsafe {
-        let (code, bits, kind) = ((*key).code, (*key).modifiers, (*key).kind);
-        if kind == UNICODE
-            && (0xe000..=0xf8ff).contains(&code)
-            && let Ok(index) = KITTY_KEYS.binary_search_by_key(&code, |&(k, _)| k)
-        {
-            return kitty_key(buf, KITTY_KEYS[index].1, bits);
-        }
-        if !modified {
-            let utf8 = CStr::from_ptr((&raw const (*key).utf8).cast()).to_bytes();
-            return simple_utf8(buf, utf8);
-        }
-        let len = if kind == KEYSYM && code == SUSPEND {
-            buf[..5].copy_from_slice(b"<C-Z>");
-            5
-        } else {
-            termkey_strfkey(tk, buf.as_mut_ptr(), buf.len(), key, VIM_FORMAT)
-        };
-        let mut prefix = [0; 6];
-        let mut n = modifiers(&mut prefix, bits, EXTRA);
-        // libtermkey omits Shift for uppercase Ctrl keys. Vim folds the case of
-        // Ctrl chords and needs the explicit S- to retain the distinction.
-        if kind == UNICODE
-            && bits & (CTRL | SHIFT) == CTRL
-            && (i32::from(b'A')..=i32::from(b'Z')).contains(&code)
-        {
-            prefix[n..n + 2].copy_from_slice(b"S-");
-            n += 2;
-        }
-        if n != 0 {
-            buf.copy_within(1..len, 1 + n);
-            buf[1..1 + n].copy_from_slice(&prefix[..n]);
-        }
-        len + n
+    let (code, bits, kind) = (key.code, key.modifiers, key.kind);
+    if kind == UNICODE
+        && (0xe000..=0xf8ff).contains(&code)
+        && let Ok(index) = KITTY_KEYS.binary_search_by_key(&code, |&(k, _)| k)
+    {
+        return kitty_key(buf, KITTY_KEYS[index].1, bits);
     }
+    if !modified {
+        let utf8 = unsafe { CStr::from_ptr((&raw const key.utf8).cast()).to_bytes() };
+        return simple_utf8(buf, utf8);
+    }
+    let len = if kind == KEYSYM && code == SUSPEND {
+        buf[..5].copy_from_slice(b"<C-Z>");
+        5
+    } else {
+        tk.strfkey(buf, key, VIM_FORMAT)
+    };
+    let mut prefix = [0; 6];
+    let mut n = modifiers(&mut prefix, bits, EXTRA);
+    // libtermkey omits Shift for uppercase Ctrl keys. Vim folds the case of
+    // Ctrl chords and needs the explicit S- to retain the distinction.
+    if kind == UNICODE
+        && bits & (CTRL | SHIFT) == CTRL
+        && (i32::from(b'A')..=i32::from(b'Z')).contains(&code)
+    {
+        prefix[n..n + 2].copy_from_slice(b"S-");
+        n += 2;
+    }
+    if n != 0 {
+        buf.copy_within(1..len, 1 + n);
+        buf[1..1 + n].copy_from_slice(&prefix[..n]);
+    }
+    len + n
 }
 
 unsafe fn reovim_tui_mouse_bytes(

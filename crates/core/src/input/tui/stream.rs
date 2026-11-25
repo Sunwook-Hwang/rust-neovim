@@ -38,10 +38,15 @@ struct Layout {
     ttm_opt: *const i64,
 }
 
-use crate::ffi::termkey::{
-    termkey_get_buffer_remaining, termkey_get_buffer_size, termkey_push_bytes,
-    termkey_set_buffer_size,
-};
+use super::termkey::TermKey;
+
+#[inline]
+unsafe fn tk_mut(input: Input) -> &'static mut TermKey {
+    unsafe {
+        let ptr: *mut TermKey = read(input, tinput_layout().tk);
+        &mut *ptr
+    }
+}
 
 #[inline]
 unsafe fn tinput_layout() -> &'static Layout {
@@ -167,8 +172,8 @@ unsafe fn bracketed_paste(input: Input, data: &[u8]) -> PasteMarker {
     PasteMarker::Consumed
 }
 
-unsafe fn resize(tk: *mut c_void, size: usize) {
-    if unsafe { termkey_set_buffer_size(tk, size) } == 0 {
+fn resize(tk: &mut TermKey, size: usize) {
+    if !tk.set_buffer_size(size) {
         std::process::abort();
     }
 }
@@ -209,13 +214,13 @@ unsafe fn reovim_tinput_raw(input: Input, force: bool, data: *const u8, size: us
                     reovim_tinput_enqueue(input, bytes.as_ptr(), count);
                     offset += count;
                 } else {
-                    let tk = read(input, h.tk);
-                    let remaining = termkey_get_buffer_remaining(tk);
+                    let tk = tk_mut(input);
+                    let remaining = tk.get_buffer_remaining();
                     if count > remaining {
-                        let old = termkey_get_buffer_size(tk);
+                        let old = tk.get_buffer_size();
                         resize(tk, (old + (count - remaining)).max(old * 2));
                     }
-                    offset += termkey_push_bytes(tk, bytes.as_ptr(), count);
+                    offset += tk.push_bytes(&bytes[..count]);
                     controller::getkeys(input, false);
                 }
             }
@@ -223,10 +228,10 @@ unsafe fn reovim_tinput_raw(input: Input, force: bool, data: *const u8, size: us
                 break;
             }
         }
-        let tk = read(input, h.tk);
-        let capacity = termkey_get_buffer_size(tk);
+        let tk = tk_mut(input);
+        let capacity = tk.get_buffer_size();
         if capacity > h.initial_buffer_size
-            && capacity - termkey_get_buffer_remaining(tk) < h.initial_buffer_size
+            && capacity - tk.get_buffer_remaining() < h.initial_buffer_size
         {
             resize(tk, h.initial_buffer_size);
         }

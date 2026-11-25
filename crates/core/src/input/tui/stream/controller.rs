@@ -5,10 +5,8 @@ use crate::event::{loop_state, multiqueue::Event, rstream as rs, rstream_host, r
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use crate::ffi::termkey::{
-    termkey_destroy, termkey_get_canonflags, termkey_getkey, termkey_getkey_force,
-    termkey_hook_terminfo_getstr, termkey_interpret_mouse, termkey_new_abstract,
-    termkey_set_canonflags, termkey_start,
+use super::super::termkey::{
+    CANON_DELBS, FLAG_KEEPC0, FLAG_NOSTART, FLAG_UTF8, TermKey, terminfo::TerminfoHook,
 };
 
 /// # Safety
@@ -30,12 +28,17 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
             stdin_fd,
             rstream_host::native_host(),
         );
-        let tk = termkey_new_abstract(ti, 8 | 256 | 512); // UTF8 | NOSTART | KEEPC0
-        write(input, h.tk, tk);
-        termkey_set_buffer_size(tk, h.initial_buffer_size);
-        termkey_hook_terminfo_getstr(tk, read(input, h.hook), input);
-        termkey_start(tk);
-        termkey_set_canonflags(tk, termkey_get_canonflags(tk) | 2); // DELBS
+        let mut tk = Box::new(TermKey::new_abstract(
+            ti,
+            FLAG_UTF8 | FLAG_NOSTART | FLAG_KEEPC0,
+        ));
+        tk.set_buffer_size(h.initial_buffer_size);
+        let hook: Option<TerminfoHook> = read(input, h.hook);
+        tk.hook_terminfo_getstr(hook, input);
+        tk.start();
+        let canon = tk.get_canonflags();
+        tk.set_canonflags(canon | CANON_DELBS);
+        write(input, h.tk, Box::into_raw(tk));
         for offset in [h.timer, h.bg_timer] {
             let timer = input.byte_add(offset);
             runtime::uv_timer_init(loop_.byte_add(runtime::LOOP_UV), timer);
@@ -53,7 +56,11 @@ pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
             input.byte_add(h.stream),
             rstream_host::native_host(),
         );
-        termkey_destroy(read(input, h.tk));
+        let tk: *mut TermKey = read(input, h.tk);
+        if !tk.is_null() {
+            drop(Box::from_raw(tk));
+            write(input, h.tk, ptr::null_mut::<TermKey>());
+        }
         write(input, h.loop_, ptr::null_mut::<c_void>());
     }
 }
@@ -93,24 +100,26 @@ unsafe fn arm_timeout(input: Input, ms: u64) {
     }
 }
 
-unsafe fn getkey(tk: Input, key: *mut Key, force: bool) -> i32 {
-    unsafe {
-        if force {
-            termkey_getkey_force(tk, key)
-        } else {
-            termkey_getkey(tk, key)
-        }
+fn getkey(tk: &mut TermKey, key: &mut Key, force: bool) -> i32 {
+    if force {
+        tk.getkey_force(key)
+    } else {
+        tk.getkey(key)
     }
 }
 
 pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
     unsafe {
         let h = tinput_layout();
-        let tk = read(input, h.tk);
-        let mut key = core::mem::MaybeUninit::<Key>::zeroed();
-        let key = key.as_mut_ptr();
+        let mut key = Key {
+            kind: 0,
+            code: 0,
+            modifiers: 0,
+            event: 0,
+            utf8: [0; 7],
+        };
         loop {
-            match getkey(tk, key, force) {
+            match getkey(tk_mut(input), &mut key, force) {
                 1 => {}
                 3 => {
                     let ms: i64 = read(input, h.timeoutlen);
@@ -123,24 +132,25 @@ pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
                 }
                 _ => return,
             }
-            if !matches!((*key).event, 1 | 2) {
+            if !matches!(key.event, 1 | 2) {
                 continue;
             }
             let mut buf = [0u8; 64];
-            match (*key).kind {
+            match key.kind {
                 0..=2 => {
-                    let modified = (*key).kind != 0 || (*key).modifiers & (1 | 2 | 4 | 8 | 32) != 0;
-                    let len = reovim_tui_key_bytes(tk, key, modified, &mut buf);
+                    let modified = key.kind != 0 || key.modifiers & (1 | 2 | 4 | 8 | 32) != 0;
+                    let len = reovim_tui_key_bytes(tk_mut(input), &mut key, modified, &mut buf);
                     reovim_tinput_enqueue(input, buf.as_ptr(), len);
                 }
                 3 => {
-                    let (mut ev, mut button, mut row, mut col) = (0, 0, 0, 0);
-                    termkey_interpret_mouse(tk, key, &mut ev, &mut button, &mut row, &mut col);
+                    let (ev, button, row, col) = tk_mut(input)
+                        .interpret_mouse(&key)
+                        .map_or((0, 0, 0, 0), |m| (m.event as i32, m.button, m.row, m.col));
                     // libtermkey can omit the button on a drag or release.
                     static LAST_BUTTON: AtomicI32 = AtomicI32::new(0);
                     let mut last = LAST_BUTTON.load(Ordering::Relaxed);
                     let len = reovim_tui_mouse_bytes(
-                        (*key).modifiers,
+                        key.modifiers,
                         ev,
                         button,
                         row,
@@ -153,9 +163,9 @@ pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
                         reovim_tinput_enqueue(input, buf.as_ptr(), len);
                     }
                 }
-                5 => replies::reovim_tinput_modereport(input, key),
-                6..=8 => replies::reovim_tinput_term_response(input, key),
-                -1 => replies::reovim_tinput_unknown_csi(input, key),
+                5 => replies::reovim_tinput_modereport(input, &key),
+                6..=8 => replies::reovim_tinput_term_response(input, &key),
+                -1 => replies::reovim_tinput_unknown_csi(input, &key),
                 _ => {}
             }
         }
