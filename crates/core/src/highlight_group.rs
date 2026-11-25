@@ -167,7 +167,15 @@ unsafe fn lookup(h: &GroupHost, name: *const u8, len: usize) -> i32 {
         if len == 0 || len > 200 {
             return 0;
         }
-        let mut upper = [0u8; 201];
+        // Group names are almost always short: zero a 32-byte buffer instead of 201 bytes.
+        let mut short = [0u8; 32];
+        let mut long;
+        let upper: &mut [u8] = if len < short.len() {
+            &mut short
+        } else {
+            long = [0u8; 201];
+            &mut long
+        };
         for (i, c) in upper.iter_mut().take(len).enumerate() {
             *c = (*name.add(i)).to_ascii_uppercase();
         }

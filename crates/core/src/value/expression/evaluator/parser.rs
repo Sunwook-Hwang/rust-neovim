@@ -2487,11 +2487,14 @@ parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mu
         result
     }
 });
+/// Option indexes of 'foldexpr' / 'foldtext' (upstream passes `kOptFoldexpr` / `kOptFoldtext`).
+const K_OPT_FOLDEXPR: i32 = 104;
+const K_OPT_FOLDTEXT: i32 = 113;
 parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
     unsafe {
         let script_context = (&raw mut super::retired::hosts::current_sctx).cast::<ScriptContext>();
         let saved = ptr::read(script_context);
-        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), crate::options::lookup::reovim_find_option(c"foldexpr".as_ptr().cast()), 2, lifecycle::option_host()) != 0;
+        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2, lifecycle::option_host()) != 0;
         let source = whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
         ptr::write(script_context, super::retired::hosts::reovim_parser_window_context(window));
         *e.emsg_off() += 1;
@@ -2539,7 +2542,7 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
 });
 parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
     unsafe {
-        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), crate::options::lookup::reovim_find_option(c"foldtext".as_ptr().cast()), 2, lifecycle::option_host()) != 0;
+        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDTEXT, 2, lifecycle::option_host()) != 0;
         let source = super::retired::hosts::reovim_parser_window_expression(window, true);
         let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
         userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
@@ -2863,5 +2866,20 @@ pub(crate) mod direct {
 
     pub(crate) unsafe fn var_set_global(name: *const u8, value: Value) {
         unsafe { reovim_var_set_global(crate::host_tables::evaluator(), name, value) }
+    }
+}
+
+#[cfg(test)]
+mod fold_option_index_tests {
+    #[test]
+    fn fold_option_indexes_match_lookup_table() {
+        assert_eq!(
+            crate::options::lookup::find(b"foldexpr"),
+            super::K_OPT_FOLDEXPR
+        );
+        assert_eq!(
+            crate::options::lookup::find(b"foldtext"),
+            super::K_OPT_FOLDTEXT
+        );
     }
 }
