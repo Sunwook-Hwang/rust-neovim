@@ -21,38 +21,25 @@
 
 use crate::{Params, XDF_DIFF_ALGORITHM_MASK, XdfEnv, prepare, utils::fall_back_diff};
 
-const NON_UNIQUE: usize = usize::MAX;
-const NONE: usize = usize::MAX;
+const NON_UNIQUE: u32 = u32::MAX;
+const NONE: u32 = 0; // 0 = none; valid entry index i is stored as (i + 1) as u32
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Entry {
     hash: u64,
-    line1: usize,
-    line2: usize,
-    next: usize,
-    previous: usize,
+    line1: u32,
+    line2: u32,
+    next: u32,
+    previous: u32,
     anchor: bool,
-}
-
-impl Default for Entry {
-    fn default() -> Self {
-        Self {
-            hash: 0,
-            line1: 0,
-            line2: 0,
-            next: NONE,
-            previous: NONE,
-            anchor: false,
-        }
-    }
 }
 
 struct HashMap {
     nr: usize,
     alloc: usize,
     entries: Vec<Entry>,
-    first: usize,
-    last: usize,
+    first: u32,
+    last: u32,
     has_matches: bool,
 }
 
@@ -87,7 +74,7 @@ fn insert_record(xpp: &Params<'_>, env: &XdfEnv<'_>, line: usize, map: &mut Hash
         if pass == 1 || map.entries[index].line2 != 0 {
             map.entries[index].line2 = NON_UNIQUE;
         } else {
-            map.entries[index].line2 = line;
+            map.entries[index].line2 = line as u32;
         }
         return;
     }
@@ -96,18 +83,19 @@ fn insert_record(xpp: &Params<'_>, env: &XdfEnv<'_>, line: usize, map: &mut Hash
         return;
     }
 
-    map.entries[index].line1 = line;
+    let slot = (index + 1) as u32;
+    map.entries[index].line1 = line as u32;
     map.entries[index].hash = record.ha;
     map.entries[index].anchor = is_anchor(xpp, env.xdf1.rec_bytes(line - 1));
     if map.first == NONE {
-        map.first = index;
+        map.first = slot;
     }
     if map.last != NONE {
-        let last = map.last;
-        map.entries[last].next = index;
-        map.entries[index].previous = last;
+        let last = (map.last - 1) as usize;
+        map.entries[last].next = slot;
+        map.entries[index].previous = map.last;
     }
-    map.last = index;
+    map.last = slot;
     map.nr += 1;
 }
 
@@ -142,12 +130,12 @@ fn fill_hashmap(
     map
 }
 
-fn binary_search(entries: &[Entry], sequence: &[usize], longest: usize, line2: usize) -> isize {
+fn binary_search(entries: &[Entry], sequence: &[u32], longest: usize, line2: u32) -> isize {
     let mut left: isize = -1;
     let mut right: isize = longest as isize;
     while left + 1 < right {
         let middle = left + (right - left) / 2;
-        if entries[sequence[middle as usize]].line2 > line2 {
+        if entries[(sequence[middle as usize] - 1) as usize].line2 > line2 {
             right = middle;
         } else {
             left = middle;
@@ -156,28 +144,29 @@ fn binary_search(entries: &[Entry], sequence: &[usize], longest: usize, line2: u
     left
 }
 
-fn find_longest_common_sequence(map: &mut HashMap) -> usize {
+fn find_longest_common_sequence(map: &mut HashMap) -> u32 {
     let mut sequence = vec![NONE; map.nr];
     let mut longest = 0usize;
     let mut anchor_i: isize = -1;
 
     let mut cur = map.first;
     while cur != NONE {
-        let line2 = map.entries[cur].line2;
-        let next = map.entries[cur].next;
+        let cur_idx = (cur - 1) as usize;
+        let line2 = map.entries[cur_idx].line2;
+        let next = map.entries[cur_idx].next;
         if line2 == 0 || line2 == NON_UNIQUE {
             cur = next;
             continue;
         }
         let i = binary_search(&map.entries, &sequence, longest, line2);
-        map.entries[cur].previous = if i < 0 { NONE } else { sequence[i as usize] };
+        map.entries[cur_idx].previous = if i < 0 { NONE } else { sequence[i as usize] };
         let i = i + 1;
         if i <= anchor_i {
             cur = next;
             continue;
         }
         sequence[i as usize] = cur;
-        if map.entries[cur].anchor {
+        if map.entries[cur_idx].anchor {
             anchor_i = i;
             longest = (anchor_i + 1) as usize;
         } else if i as usize == longest {
@@ -191,10 +180,10 @@ fn find_longest_common_sequence(map: &mut HashMap) -> usize {
     }
 
     let mut entry = sequence[longest - 1];
-    map.entries[entry].next = NONE;
-    while map.entries[entry].previous != NONE {
-        let prev = map.entries[entry].previous;
-        map.entries[prev].next = entry;
+    map.entries[(entry - 1) as usize].next = NONE;
+    while map.entries[(entry - 1) as usize].previous != NONE {
+        let prev = map.entries[(entry - 1) as usize].previous;
+        map.entries[(prev - 1) as usize].next = entry;
         entry = prev;
     }
     entry
@@ -210,7 +199,7 @@ fn walk_common_sequence(
     xpp: &Params<'_>,
     env: &mut XdfEnv<'_>,
     map: &HashMap,
-    mut first: usize,
+    mut first: u32,
     mut line1: usize,
     count1: usize,
     mut line2: usize,
@@ -221,8 +210,9 @@ fn walk_common_sequence(
 
     loop {
         let (mut next1, mut next2) = if first != NONE {
-            let mut n1 = map.entries[first].line1;
-            let mut n2 = map.entries[first].line2;
+            let e = map.entries[(first - 1) as usize];
+            let mut n1 = e.line1 as usize;
+            let mut n2 = e.line2 as usize;
             while n1 > line1 && n2 > line2 && lines_match(env, n1 - 1, n2 - 1) {
                 n1 -= 1;
                 n2 -= 1;
@@ -245,20 +235,21 @@ fn walk_common_sequence(
             return Ok(());
         }
 
-        while map.entries[first].next != NONE {
-            let nxt = map.entries[first].next;
-            if map.entries[nxt].line1 == map.entries[first].line1 + 1
-                && map.entries[nxt].line2 == map.entries[first].line2 + 1
-            {
+        while map.entries[(first - 1) as usize].next != NONE {
+            let cur_e = map.entries[(first - 1) as usize];
+            let nxt = cur_e.next;
+            let nxt_e = map.entries[(nxt - 1) as usize];
+            if nxt_e.line1 == cur_e.line1 + 1 && nxt_e.line2 == cur_e.line2 + 1 {
                 first = nxt;
             } else {
                 break;
             }
         }
 
-        line1 = map.entries[first].line1 + 1;
-        line2 = map.entries[first].line2 + 1;
-        first = map.entries[first].next;
+        let cur_e = map.entries[(first - 1) as usize];
+        line1 = cur_e.line1 as usize + 1;
+        line2 = cur_e.line2 as usize + 1;
+        first = cur_e.next;
         let _ = (&mut next1, &mut next2);
     }
 }

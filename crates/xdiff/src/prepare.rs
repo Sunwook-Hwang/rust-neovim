@@ -31,16 +31,16 @@ const XDL_GUESS_NLINES1: usize = 256;
 const XDL_GUESS_NLINES2: usize = 20;
 
 struct XdlClass<'a> {
-    next: usize, // index + 1, or 0 for none
+    next: u32, // index + 1, or 0 for none
     ha: u64,
     line: &'a [u8],
-    len1: isize,
-    len2: isize,
+    len1: u32,
+    len2: u32,
 }
 
 struct XdlClassifier<'a> {
     hbits: u32,
-    rchash: Vec<usize>, // head index + 1
+    rchash: Vec<u32>, // head index + 1
     classes: Vec<XdlClass<'a>>,
     flags: u64,
 }
@@ -60,10 +60,17 @@ impl<'a> XdlClassifier<'a> {
     fn classify_record(&mut self, pass: u32, line: &'a [u8], raw_ha: u64) -> u64 {
         let hi = hash_long(raw_ha, self.hbits);
         let mut cur = self.rchash[hi];
+        let no_ws = (self.flags & crate::XDF_WHITESPACE_FLAGS) == 0;
         while cur != 0 {
-            let idx = cur - 1;
+            let idx = (cur - 1) as usize;
             let cls = &self.classes[idx];
-            if cls.ha == raw_ha && recmatch(cls.line, line, self.flags) {
+            if cls.ha == raw_ha
+                && (if no_ws {
+                    cls.line == line
+                } else {
+                    recmatch(cls.line, line, self.flags)
+                })
+            {
                 let cls_mut = &mut self.classes[idx];
                 if pass == 1 {
                     cls_mut.len1 += 1;
@@ -75,13 +82,7 @@ impl<'a> XdlClassifier<'a> {
             cur = cls.next;
         }
         let idx = self.classes.len();
-        let mut len1 = 0;
-        let mut len2 = 0;
-        if pass == 1 {
-            len1 = 1;
-        } else {
-            len2 = 1;
-        }
+        let (len1, len2) = if pass == 1 { (1, 0) } else { (0, 1) };
         self.classes.push(XdlClass {
             next: self.rchash[hi],
             ha: raw_ha,
@@ -89,7 +90,7 @@ impl<'a> XdlClassifier<'a> {
             len1,
             len2,
         });
-        self.rchash[hi] = idx + 1;
+        self.rchash[hi] = (idx + 1) as u32;
         idx as u64
     }
 }
@@ -148,13 +149,22 @@ fn prepare_ctx<'a>(
     }
 
     let nrec = recs.len();
+    let need_myers_vecs = diff_alg(xpp.flags) != XDF_PATIENCE_DIFF && !is_hist;
     XdFile {
         data,
         recs,
         rchg: vec![0u8; nrec + 2],
-        rindex: vec![0usize; nrec + 1],
+        rindex: if need_myers_vecs {
+            vec![0usize; nrec + 1]
+        } else {
+            Vec::new()
+        },
         nreff: 0,
-        ha: vec![0u64; nrec + 1],
+        ha: if need_myers_vecs {
+            vec![0u64; nrec + 1]
+        } else {
+            Vec::new()
+        },
         dstart: 0,
         dend: nrec as isize - 1,
     }
@@ -209,7 +219,7 @@ fn cleanup_records(cf: &XdlClassifier<'_>, xdf1: &mut XdFile<'_>, xdf2: &mut XdF
     let mut dis1 = vec![0u8; n1 + 1];
     let mut dis2 = vec![0u8; n2 + 1];
 
-    let mlim1 = bogosqrt(n1 as isize).min(XDL_MAX_EQLIMIT);
+    let mlim1 = bogosqrt(n1 as isize).min(XDL_MAX_EQLIMIT) as u32;
     let mut i = xdf1.dstart as isize;
     while i <= xdf1.dend {
         let ha = xdf1.recs[i as usize].ha as usize;
@@ -224,7 +234,7 @@ fn cleanup_records(cf: &XdlClassifier<'_>, xdf1: &mut XdFile<'_>, xdf2: &mut XdF
         i += 1;
     }
 
-    let mlim2 = bogosqrt(n2 as isize).min(XDL_MAX_EQLIMIT);
+    let mlim2 = bogosqrt(n2 as isize).min(XDL_MAX_EQLIMIT) as u32;
     let mut i = xdf2.dstart as isize;
     while i <= xdf2.dend {
         let ha = xdf2.recs[i as usize].ha as usize;
@@ -277,21 +287,23 @@ fn cleanup_records(cf: &XdlClassifier<'_>, xdf1: &mut XdFile<'_>, xdf2: &mut XdF
 fn trim_ends(xdf1: &mut XdFile<'_>, xdf2: &mut XdFile<'_>) {
     let n1 = xdf1.nrec();
     let n2 = xdf2.nrec();
-    let mut lim = n1.min(n2);
-    let mut i = 0usize;
-    while i < lim && xdf1.recs[i].ha == xdf2.recs[i].ha {
-        i += 1;
-    }
-    xdf1.dstart = i;
-    xdf2.dstart = i;
+    let prefix = xdf1
+        .recs
+        .iter()
+        .zip(&xdf2.recs)
+        .take_while(|(a, b)| a.ha == b.ha)
+        .count();
+    xdf1.dstart = prefix;
+    xdf2.dstart = prefix;
 
-    lim -= i;
-    let mut j = 0usize;
-    while j < lim && xdf1.recs[n1 - 1 - j].ha == xdf2.recs[n2 - 1 - j].ha {
-        j += 1;
-    }
-    xdf1.dend = n1 as isize - j as isize - 1;
-    xdf2.dend = n2 as isize - j as isize - 1;
+    let suffix = xdf1.recs[prefix..]
+        .iter()
+        .rev()
+        .zip(xdf2.recs[prefix..].iter().rev())
+        .take_while(|(a, b)| a.ha == b.ha)
+        .count();
+    xdf1.dend = n1 as isize - suffix as isize - 1;
+    xdf2.dend = n2 as isize - suffix as isize - 1;
 }
 
 pub(crate) fn prepare_env<'a>(a: &'a [u8], b: &'a [u8], xpp: &Params<'_>) -> XdfEnv<'a> {

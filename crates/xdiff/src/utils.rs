@@ -207,15 +207,15 @@ pub(crate) fn hash_record(data: &[u8], start: usize, flags: u64) -> (u64, usize)
         return hash_record_with_whitespace(data, start, flags);
     }
     let mut ha: u64 = 5381;
-    let top = data.len();
-    let mut ptr = start;
-    while ptr < top && data[ptr] != b'\n' {
+    let rest = &data[start..];
+    for (i, &b) in rest.iter().enumerate() {
+        if b == b'\n' {
+            return (ha, start + i + 1);
+        }
         ha = ha.wrapping_add(ha << 5);
-        ha ^= char_to_ulong(data[ptr]);
-        ptr += 1;
+        ha ^= char_to_ulong(b);
     }
-    let next = if ptr < top { ptr + 1 } else { ptr };
-    (ha, next)
+    (ha, data.len())
 }
 
 pub(crate) fn emit_diffrec<F>(rec: &[u8], pre: &[u8], on_line: &mut F) -> Result<(), ()>

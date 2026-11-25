@@ -139,9 +139,14 @@ fn xdl_split(
             };
             let prev1 = i1;
             let mut i2 = i1 - d;
-            while i1 < lim1 && i2 < lim2 && ha1[i1 as usize] == ha2[i2 as usize] {
-                i1 += 1;
-                i2 += 1;
+            if i1 < lim1 && i2 < lim2 {
+                let adv = ha1[i1 as usize..lim1 as usize]
+                    .iter()
+                    .zip(&ha2[i2 as usize..lim2 as usize])
+                    .take_while(|(a, b)| a == b)
+                    .count() as isize;
+                i1 += adv;
+                i2 += adv;
             }
             if i1 - prev1 > xenv.snake_cnt {
                 got_snake = true;
@@ -179,9 +184,15 @@ fn xdl_split(
             };
             let prev1 = i1;
             let mut i2 = i1 - d;
-            while i1 > off1 && i2 > off2 && ha1[(i1 - 1) as usize] == ha2[(i2 - 1) as usize] {
-                i1 -= 1;
-                i2 -= 1;
+            if i1 > off1 && i2 > off2 {
+                let adv = ha1[off1 as usize..i1 as usize]
+                    .iter()
+                    .rev()
+                    .zip(ha2[off2 as usize..i2 as usize].iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count() as isize;
+                i1 -= adv;
+                i2 -= adv;
             }
             if prev1 - i1 > xenv.snake_cnt {
                 got_snake = true;
@@ -336,14 +347,24 @@ fn xdl_recs_cmp(
     need_min: bool,
     xenv: &XdAlgoEnv,
 ) {
-    while off1 < lim1 && off2 < lim2 && xdf1.ha[off1 as usize] == xdf2.ha[off2 as usize] {
-        off1 += 1;
-        off2 += 1;
+    if off1 < lim1 && off2 < lim2 {
+        let prefix = xdf1.ha[off1 as usize..lim1 as usize]
+            .iter()
+            .zip(&xdf2.ha[off2 as usize..lim2 as usize])
+            .take_while(|(a, b)| a == b)
+            .count() as isize;
+        off1 += prefix;
+        off2 += prefix;
     }
-    while off1 < lim1 && off2 < lim2 && xdf1.ha[(lim1 - 1) as usize] == xdf2.ha[(lim2 - 1) as usize]
-    {
-        lim1 -= 1;
-        lim2 -= 1;
+    if off1 < lim1 && off2 < lim2 {
+        let suffix = xdf1.ha[off1 as usize..lim1 as usize]
+            .iter()
+            .rev()
+            .zip(xdf2.ha[off2 as usize..lim2 as usize].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count() as isize;
+        lim1 -= suffix;
+        lim2 -= suffix;
     }
 
     if off1 == lim1 {

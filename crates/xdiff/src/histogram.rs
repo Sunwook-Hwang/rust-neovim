@@ -50,13 +50,13 @@ use crate::{
 const MAX_PTR: usize = i32::MAX as usize;
 const MAX_CNT: u32 = i32::MAX as u32;
 const MAX_CHAIN_LENGTH: u32 = 64;
-const NONE: usize = usize::MAX;
+const NONE: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 struct HistRecord {
-    ptr: usize,
+    ptr: u32,
     cnt: u32,
-    next: usize,
+    next: u32,
 }
 
 #[derive(Default)]
@@ -68,10 +68,10 @@ struct Region {
 }
 
 struct HistIndex {
-    records: Vec<usize>, // bucket head index into `pool`, or NONE
+    records: Vec<u32>, // bucket head index into `pool`, or NONE
     pool: Vec<HistRecord>,
-    line_map: Vec<usize>, // index into `pool`, or NONE
-    next_ptrs: Vec<usize>,
+    line_map: Vec<u32>, // index into `pool`, or NONE
+    next_ptrs: Vec<u32>,
     table_bits: u32,
     ptr_shift: usize,
     cnt: u32,
@@ -81,13 +81,13 @@ struct HistIndex {
 impl HistIndex {
     #[inline]
     fn line_cnt(&self, ptr: usize) -> u32 {
-        let rec_idx = self.line_map[ptr - self.ptr_shift];
+        let rec_idx = self.line_map[ptr - self.ptr_shift] as usize;
         self.pool[rec_idx].cnt
     }
 
     #[inline]
     fn next_ptr(&self, ptr: usize) -> usize {
-        self.next_ptrs[ptr - self.ptr_shift]
+        self.next_ptrs[ptr - self.ptr_shift] as usize
     }
 }
 
@@ -97,7 +97,16 @@ fn cmp_recs(xpp: &Params<'_>, env: &XdfEnv<'_>, s1: u8, l1: usize, s2: u8, l2: u
     let f2 = if s2 == 1 { &env.xdf1 } else { &env.xdf2 };
     let r1 = f1.recs[l1 - 1];
     let r2 = f2.recs[l2 - 1];
-    r1.ha == r2.ha && recmatch(f1.rec_bytes(l1 - 1), f2.rec_bytes(l2 - 1), xpp.flags)
+    if r1.ha != r2.ha {
+        return false;
+    }
+    let b1 = f1.rec_bytes(l1 - 1);
+    let b2 = f2.rec_bytes(l2 - 1);
+    if (xpp.flags & crate::XDF_WHITESPACE_FLAGS) == 0 {
+        b1 == b2
+    } else {
+        recmatch(b1, b2, xpp.flags)
+    }
 }
 
 #[inline]
@@ -116,21 +125,23 @@ fn scan_a(
     let mut ptr = line1 + count1 - 1;
     loop {
         let tbl_idx = table_hash(index, env, 1, ptr);
+        let rel = ptr - index.ptr_shift;
         let mut cur = index.records[tbl_idx];
         let mut chain_len = 0u32;
         let mut matched = false;
 
         while cur != NONE {
-            let rec_ptr = index.pool[cur].ptr;
+            let cur_u = cur as usize;
+            let rec_ptr = index.pool[cur_u].ptr as usize;
             if cmp_recs(xpp, env, 1, rec_ptr, 1, ptr) {
-                index.next_ptrs[ptr - index.ptr_shift] = rec_ptr;
-                index.pool[cur].ptr = ptr;
-                index.pool[cur].cnt = MAX_CNT.min(index.pool[cur].cnt.saturating_add(1));
-                index.line_map[ptr - index.ptr_shift] = cur;
+                index.next_ptrs[rel] = rec_ptr as u32;
+                index.pool[cur_u].ptr = ptr as u32;
+                index.pool[cur_u].cnt = MAX_CNT.min(index.pool[cur_u].cnt.saturating_add(1));
+                index.line_map[rel] = cur;
                 matched = true;
                 break;
             }
-            cur = index.pool[cur].next;
+            cur = index.pool[cur_u].next;
             chain_len += 1;
         }
 
@@ -138,15 +149,15 @@ fn scan_a(
             if chain_len == MAX_CHAIN_LENGTH {
                 return Err(());
             }
-            let new_idx = index.pool.len();
+            let new_idx = index.pool.len() as u32;
             let head = index.records[tbl_idx];
             index.pool.push(HistRecord {
-                ptr,
+                ptr: ptr as u32,
                 cnt: 1,
                 next: head,
             });
             index.records[tbl_idx] = new_idx;
-            index.line_map[ptr - index.ptr_shift] = new_idx;
+            index.line_map[rel] = new_idx;
         }
 
         if ptr == line1 {
@@ -175,16 +186,16 @@ fn try_lcs(
     let mut cur = index.records[table_hash(index, env, 2, b_ptr)];
 
     while cur != NONE {
-        let rec = index.pool[cur];
+        let rec = index.pool[cur as usize];
         if rec.cnt > index.cnt {
             if !index.has_common {
-                index.has_common = cmp_recs(xpp, env, 1, rec.ptr, 2, b_ptr);
+                index.has_common = cmp_recs(xpp, env, 1, rec.ptr as usize, 2, b_ptr);
             }
             cur = rec.next;
             continue;
         }
 
-        let mut as_pos = rec.ptr;
+        let mut as_pos = rec.ptr as usize;
         if !cmp_recs(xpp, env, 1, as_pos, 2, b_ptr) {
             cur = rec.next;
             continue;
