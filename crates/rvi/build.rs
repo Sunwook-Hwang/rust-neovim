@@ -358,8 +358,11 @@ fn link_external_c_libraries(target_os: &str) {
             println!("cargo:rustc-link-lib=dylib=util");
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=framework=CoreServices");
-            // Export global symbols so LuaJIT FFI (`ffi.C`) and C plugins resolve them.
+            // Export global symbols so LuaJIT FFI (`ffi.C`) and C plugins resolve them,
+            // while stripping unreachable code and non-global local symbols.
             println!("cargo:rustc-link-arg=-Wl,-export_dynamic");
+            println!("cargo:rustc-link-arg=-Wl,-dead_strip");
+            println!("cargo:rustc-link-arg=-Wl,-x");
         }
         "linux" => {
             println!("cargo:rustc-link-lib=dylib=m");
@@ -367,6 +370,7 @@ fn link_external_c_libraries(target_os: &str) {
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=dylib=pthread");
             println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
+            println!("cargo:rustc-link-arg=-Wl,--gc-sections");
         }
         _ => {
             println!("cargo:rustc-link-lib=dylib=m");
