@@ -12,10 +12,9 @@ use crate::ffi::luajit::{
     lua_gettable, lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata,
     lua_pcall, lua_pushcclosure, lua_pushlightuserdata, lua_rawget, lua_remove, lua_replace,
     lua_setfenv, lua_setfield, lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata,
-    luaL_callmeta,
-    luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_error,
-    luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref,
-    luaL_where,
+    luaL_callmeta, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
+    luaL_error, luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref,
+    luaL_unref, luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
