@@ -196,6 +196,45 @@ variable!(reovim_vars_internal_string,(h,name:*const u8,text:*mut u8)->(),{
     };
     set_var_const(h, name, garray::string_len(name), &mut input, true, false)
 });
+
+/// Returns `true` when `g:` is locked or watched, or when `g:actual_curbuf` / `g:actual_curwin`
+/// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
+/// to immediate per-item unlet for exact C parity.
+pub(crate) unsafe fn global_actual_cur_needs_immediate_unlet(host: *const VarRuntimeHost) -> bool {
+    unsafe {
+        let h = &*host;
+        let dict = (*h.evaluator()).global_dict();
+        if dict.is_null() {
+            return true;
+        }
+        let head = ptr::addr_of_mut!((*dict).watchers);
+        if (*dict).lock != 0 || (*head).next != head {
+            return true;
+        }
+        let table = ptr::addr_of_mut!((*dict).table);
+        if (*table).array.is_null() {
+            return false;
+        }
+        let removed = (*h.hash()).removed();
+        for name in [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()] {
+            let hi = crate::hashtab::reovim_hash_find_len(
+                (*table).array,
+                (*table).mask,
+                name.as_ptr(),
+                name.len(),
+                removed,
+            );
+            if !hi.is_null() && !(*hi).key.is_null() && (*hi).key != removed.cast_mut() {
+                let item = (*hi).key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
+                // Normal allocated dict entries have flags == DI_FLAGS_ALLOC (16).
+                if (*item).value.lock != 0 || ((*item).flags & !16) != 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
 variable!(reovim_vars_get_global_dict,(h)->*mut Dict,{
     (*h.evaluator()).global_dict()
 });
