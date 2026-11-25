@@ -22,14 +22,87 @@ pub(crate) struct Emit {
     pub(crate) out_hunk: *mut c_void,
     pub(crate) out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
 }
-unsafe extern "C-unwind" {
-    pub(crate) fn xdl_diff(
-        a: *mut File,
-        b: *mut File,
-        parameters: *const Parameters,
-        configuration: *const Configuration,
-        emit: *mut Emit,
-    ) -> i32;
+pub(crate) unsafe fn xdl_diff(
+    a: *mut File,
+    b: *mut File,
+    parameters: *const Parameters,
+    configuration: *const Configuration,
+    emit: *mut Emit,
+) -> i32 {
+    unsafe {
+        let slice_a = if (*a).size <= 0 || (*a).data.is_null() {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts((*a).data, (*a).size as usize)
+        };
+        let slice_b = if (*b).size <= 0 || (*b).data.is_null() {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts((*b).data, (*b).size as usize)
+        };
+
+        let mut anchor_slices: Vec<&[u8]> = Vec::new();
+        if !(*parameters).anchors.is_null() && (*parameters).anchor_count > 0 {
+            anchor_slices.reserve((*parameters).anchor_count);
+            for i in 0..(*parameters).anchor_count {
+                let p = *(*parameters).anchors.add(i);
+                if !p.is_null() {
+                    anchor_slices.push(CStr::from_ptr(p.cast()).to_bytes());
+                }
+            }
+        }
+        #[allow(clippy::unnecessary_cast)]
+        let params = xdiff::Params {
+            flags: (*parameters).flags as u64,
+            anchors: &anchor_slices,
+        };
+        #[allow(clippy::unnecessary_cast)]
+        let cfg = xdiff::EmitConfig {
+            ctxlen: (*configuration).context as isize,
+            interhunkctxlen: (*configuration).interhunk as isize,
+            flags: (*configuration).flags as u64,
+        };
+        let priv_ptr = (*emit).private;
+
+        if let Some(hunk_cb) = (*configuration).hunk {
+            match xdiff::diff_hunks(slice_a, slice_b, &params, &cfg, |sa, ca, sb, cb| {
+                hunk_cb(sa, ca, sb, cb, priv_ptr)
+            }) {
+                Ok(()) => 0,
+                Err(_) => -1,
+            }
+        } else if let Some(line_cb) = (*emit).out_line {
+            match xdiff::diff_unified(slice_a, slice_b, &params, &cfg, |segs| {
+                let mut files = [
+                    File {
+                        data: ptr::null_mut(),
+                        size: 0,
+                    },
+                    File {
+                        data: ptr::null_mut(),
+                        size: 0,
+                    },
+                    File {
+                        data: ptr::null_mut(),
+                        size: 0,
+                    },
+                ];
+                let count = segs.len().min(files.len());
+                for i in 0..count {
+                    files[i] = File {
+                        data: segs[i].as_ptr().cast_mut(),
+                        size: segs[i].len() as i32,
+                    };
+                }
+                line_cb(priv_ptr, files.as_mut_ptr(), count as i32)
+            }) {
+                Ok(()) => 0,
+                Err(_) => -1,
+            }
+        } else {
+            0
+        }
+    }
 }
 
 use crate::allocation::reovim_xmalloc;

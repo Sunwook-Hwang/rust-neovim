@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "reovim-core"
 version = "0.1.0"
+dependencies = [
+ "xdiff",
+]
 
 [[package]]
 name = "rvi"
@@ -12,3 +15,7 @@ version = "0.1.0"
 dependencies = [
  "reovim-core",
 ]
+
+[[package]]
+name = "xdiff"
+version = "0.1.0"

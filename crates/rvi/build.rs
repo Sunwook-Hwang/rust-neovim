@@ -1,10 +1,10 @@
 //! Build script for the standalone `rvi` binary crate.
 //!
 //! Discovers and links ONLY:
-//! 1. The 14 in-tree vendored C library objects (`vterm`, `xdiff`) —
-//!    reusing prebuilt `.c.o` objects from `build/reovim` when present,
-//!    or compiling the 14 vendored `.c` files directly via `cc`
-//!    when prebuilt objects are absent (never any Neovim core `.c` files).
+//! 1. The 8 in-tree vendored C library objects (`vterm`) — reusing
+//!    prebuilt `.c.o` objects from `build/reovim` when present, or compiling
+//!    the 8 vendored `.c` files directly via `cc` when prebuilt objects are
+//!    absent (never any Neovim core `.c` files).
 //! 2. The external C libraries (`luajit-5.1`, `uv`, `luv`, `tree-sitter`,
 //!    `unibilium`, `utf8proc`, `lpeg`, `iconv`, and platform system libs).
 
@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-/// Exact allowlist of the 14 vendored C library object files (zero Neovim core `.c` files).
+/// Exact allowlist of the 8 vendored C library object files (zero Neovim core `.c` files).
 const VENDORED_OBJECTS: &[&str] = &[
     // libvterm fork (8)
     "vterm/encoding.c.o",
@@ -25,13 +25,6 @@ const VENDORED_OBJECTS: &[&str] = &[
     "vterm/screen.c.o",
     "vterm/state.c.o",
     "vterm/vterm.c.o",
-    // git xdiff (6)
-    "__/xdiff/xdiffi.c.o",
-    "__/xdiff/xemit.c.o",
-    "__/xdiff/xhistogram.c.o",
-    "__/xdiff/xpatience.c.o",
-    "__/xdiff/xprepare.c.o",
-    "__/xdiff/xutils.c.o",
 ];
 
 fn main() {
