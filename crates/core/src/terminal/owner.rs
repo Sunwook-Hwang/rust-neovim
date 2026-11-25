@@ -41,6 +41,8 @@ pub(super) struct Owner {
     pub(super) old_height: usize,
     pub(super) sb: usize,
     pub(super) current_rows: usize,
+    pub(super) sb_head: usize,
+    pub(super) sb_capacity: usize,
     pub(super) title: usize,
     pub(super) selection: usize,
     pub(super) request: usize,
@@ -262,8 +264,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
             );
         }
         let rows: *mut Terminal = read(term, h.sb);
-        for i in 0..read::<usize>(term, h.current_rows) {
-            xfree(*rows.add(i));
+        let count: usize = read(term, h.current_rows);
+        let head: usize = read(term, h.sb_head);
+        let cap: usize = read(term, h.sb_capacity);
+        for i in 0..count {
+            xfree(*rows.add(cells::sb_slot(head, i, cap)));
         }
         for off in [h.sb, h.title] {
             xfree(read(term, off));

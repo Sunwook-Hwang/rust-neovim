@@ -35,6 +35,7 @@ pub(super) struct Cells {
     pub(super) rows: usize,
     pub(super) current: usize,
     pub(super) capacity: usize,
+    pub(super) head: usize,
     pub(super) pending: usize,
     pub(super) deleted: usize,
     pub(super) old_deleted: usize,
@@ -55,6 +56,21 @@ pub(super) struct Cells {
     pub(super) ext_undo: i32,
     pub(super) highlight: [i32; 13],
 }
+/// Maps logical scrollback index `0..count` (0 = newest) to its physical slot in `0..cap`.
+pub(super) const fn sb_slot(head: usize, logical: usize, cap: usize) -> usize {
+    let idx = head + logical;
+    if idx >= cap { idx - cap } else { idx }
+}
+
+const fn sb_prev_head(head: usize, cap: usize) -> usize {
+    if head == 0 { cap - 1 } else { head - 1 }
+}
+
+const fn sb_next_head(head: usize, cap: usize) -> usize {
+    let next = head + 1;
+    if next == cap { 0 } else { next }
+}
+
 unsafe fn rows(term: Terminal) -> *mut *mut Row {
     unsafe { read(term, retired::cells().rows) }
 }
@@ -95,6 +111,7 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
         }
         let n = option(buf);
         write(term, h.capacity, n);
+        write(term, h.head, 0usize);
         write(term, h.rows, xmalloc(n * mem::size_of::<*mut Row>()));
         true
     }
@@ -108,26 +125,29 @@ pub(super) unsafe fn reovim_term_sb_push(cells: &[Cell], term: Terminal) {
         let rows = rows(term);
         let count: usize = read(term, h.current);
         let limit: usize = read(term, h.capacity);
+        if limit == 0 {
+            return;
+        }
+        let head: usize = read(term, h.head);
+        let new_head = sb_prev_head(head, limit);
         let cols = cells.len();
         let mut row = ptr::null_mut();
-        let retained = if count == limit {
-            let last = *rows.add(count - 1);
+        if count == limit {
+            // When full, logical index `limit - 1` (oldest) is at physical slot `new_head`.
+            let last = *rows.add(new_head);
             if (*last).cols == cols {
                 row = last
             } else {
                 xfree(last.cast());
             }
             write(term, h.deleted, read::<usize>(term, h.deleted) + 1);
-            count - 1
-        } else {
-            count
-        };
-        ptr::copy(rows, rows.add(1), retained);
+        }
         if row.is_null() {
             row = xmalloc(mem::size_of::<Row>() + mem::size_of_val(cells)).cast::<Row>();
             (*row).cols = cols;
         }
-        *rows = row;
+        write(term, h.head, new_head);
+        *rows.add(new_head) = row;
         if count < limit {
             write(term, h.current, count + 1);
         }
@@ -153,9 +173,19 @@ pub(super) unsafe fn reovim_term_sb_pop(cells: &mut [Cell], term: Terminal) -> b
             write(term, h.old_height, read::<i32>(term, h.old_height) + 1)
         }
         let rows = rows(term);
-        let row = *rows;
+        let limit: usize = read(term, h.capacity);
+        let head: usize = read(term, h.head);
+        let row = *rows.add(head);
         write(term, h.current, count - 1);
-        ptr::copy(rows.add(1), rows, count - 1);
+        write(
+            term,
+            h.head,
+            if count == 1 {
+                0usize
+            } else {
+                sb_next_head(head, limit)
+            },
+        );
         let copy = cells.len().min((*row).cols);
         ptr::copy_nonoverlapping((*row).cells.as_ptr(), cells.as_mut_ptr(), copy);
         for cell in &mut cells[copy..] {
@@ -171,15 +201,18 @@ pub(super) unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
     unsafe {
         let h = retired::cells();
         let count: usize = read(term, h.current);
-        if read::<bool>(term, h.altscreen) || read::<usize>(term, h.capacity) == 0 || count == 0 {
+        let cap: usize = read(term, h.capacity);
+        if read::<bool>(term, h.altscreen) || cap == 0 || count == 0 {
             return 1;
         }
         let rows = rows(term);
+        let head: usize = read(term, h.head);
         for i in 0..count {
-            xfree((*rows.add(i)).cast());
+            xfree((*rows.add(sb_slot(head, i, cap))).cast());
         }
         write(term, h.deleted, read::<usize>(term, h.deleted) + count);
         write(term, h.current, 0usize);
+        write(term, h.head, 0usize);
         write(term, h.pending, 0i32);
         (h.invalidate)(term, -1, -1);
         1
@@ -208,7 +241,10 @@ unsafe extern "C" fn reovim_terminal_fetch_cell(
 ) -> bool {
     unsafe {
         if row < 0 {
-            let saved = *rows(term).add((-row - 1) as usize);
+            let h = retired::cells();
+            let head: usize = read(term, h.head);
+            let cap: usize = read(term, h.capacity);
+            let saved = *rows(term).add(sb_slot(head, (-row - 1) as usize, cap));
             if col as usize >= (*saved).cols {
                 cell.write(Cell {
                     width: 1,
@@ -504,6 +540,8 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
         let h = retired::cells();
         let limit = option(buf);
         let count: usize = read(term, h.current);
+        let cap: usize = read(term, h.capacity);
+        let head: usize = read(term, h.head);
         if read::<i32>(term, h.pending) > 0 {
             std::process::abort();
         }
@@ -513,12 +551,20 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
                 ml_delete_buf(buf, 1, false);
                 let n = read::<usize>(term, h.current) - 1;
                 write(term, h.current, n);
-                xfree((*rows(term).add(n)).cast());
+                xfree((*rows(term).add(sb_slot(head, n, cap))).cast());
             }
             adjust_marks(buf, diff as i32);
             deleted_lines_buf(buf, 1, diff as i32);
         }
-        if limit != read::<usize>(term, h.capacity) {
+        if limit != cap {
+            let remaining: usize = read(term, h.current);
+            if head != 0 && remaining > 0 {
+                // Linearize live ring entries into `0..remaining` before resizing.
+                // `MaybeUninit` avoids reading uninitialized pointer slots outside `0..remaining`.
+                slice::from_raw_parts_mut(rows(term).cast::<mem::MaybeUninit<*mut Row>>(), cap)
+                    .rotate_left(head);
+            }
+            write(term, h.head, 0usize);
             write(
                 term,
                 h.rows,
@@ -607,5 +653,174 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, b
         write(term, t.start, i32::MAX);
         write(term, t.end, -1i32);
         changed_lines(buf, first, 0, first + changed, added, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// Safe model mirroring the exact ring operations in `cells.rs` / `owner.rs`.
+    struct RingModel {
+        slots: Vec<Option<u64>>,
+        count: usize,
+        head: usize,
+        deleted: usize,
+    }
+
+    impl RingModel {
+        fn new(cap: usize) -> Self {
+            Self {
+                slots: vec![None; cap],
+                count: 0,
+                head: 0,
+                deleted: 0,
+            }
+        }
+
+        fn cap(&self) -> usize {
+            self.slots.len()
+        }
+
+        fn push(&mut self, val: u64) {
+            let cap = self.cap();
+            let new_head = sb_prev_head(self.head, cap);
+            if self.count == cap {
+                assert!(self.slots[new_head].is_some());
+                self.deleted += 1;
+            } else {
+                assert!(self.slots[new_head].is_none());
+                self.count += 1;
+            }
+            self.head = new_head;
+            self.slots[new_head] = Some(val);
+        }
+
+        fn pop(&mut self) -> Option<u64> {
+            if self.count == 0 {
+                return None;
+            }
+            let cap = self.cap();
+            let val = self.slots[self.head].take().expect("live head slot");
+            self.count -= 1;
+            self.head = if self.count == 0 {
+                0
+            } else {
+                sb_next_head(self.head, cap)
+            };
+            Some(val)
+        }
+
+        fn clear(&mut self) {
+            let cap = self.cap();
+            for i in 0..self.count {
+                let slot = sb_slot(self.head, i, cap);
+                assert!(self.slots[slot].take().is_some());
+            }
+            self.deleted += self.count;
+            self.count = 0;
+            self.head = 0;
+        }
+
+        fn adjust(&mut self, limit: usize) {
+            let cap = self.cap();
+            if limit < self.count {
+                let diff = self.count - limit;
+                for _ in 0..diff {
+                    self.count -= 1;
+                    let slot = sb_slot(self.head, self.count, cap);
+                    assert!(self.slots[slot].take().is_some());
+                }
+            }
+            if limit != cap {
+                if self.head != 0 && self.count > 0 {
+                    self.slots.rotate_left(self.head);
+                }
+                self.head = 0;
+                self.slots.resize(limit, None);
+            }
+        }
+
+        fn logical_items(&self) -> Vec<u64> {
+            let cap = self.cap();
+            (0..self.count)
+                .map(|i| self.slots[sb_slot(self.head, i, cap)].expect("live slot"))
+                .collect()
+        }
+
+        fn live_slot_count(&self) -> usize {
+            self.slots.iter().filter(|s| s.is_some()).count()
+        }
+    }
+
+    #[test]
+    fn scrollback_ring_matches_vecdeque_oracle() {
+        let mut ring = RingModel::new(1);
+        let mut oracle: VecDeque<u64> = VecDeque::new();
+        let mut next_val = 1u64;
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rand = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+
+        // Cover cap=1, wrap-around, shrink-below-count, shrink-above-count, grow, pop-to-empty, clear.
+        for step in 0..10_000usize {
+            match rand() % 20 {
+                0..=11 => {
+                    let v = next_val;
+                    next_val += 1;
+                    ring.push(v);
+                    if oracle.len() == ring.cap() {
+                        oracle.pop_back();
+                    }
+                    oracle.push_front(v);
+                }
+                12..=15 => {
+                    assert_eq!(ring.pop(), oracle.pop_front(), "step {step} pop");
+                }
+                16..=18 => {
+                    let new_cap = match rand() % 6 {
+                        0 => 1,
+                        1 => 2,
+                        2 => 5,
+                        3 => 13,
+                        4 => 64,
+                        _ => (rand() as usize % 32) + 1,
+                    };
+                    ring.adjust(new_cap);
+                    oracle.truncate(new_cap);
+                }
+                _ => {
+                    ring.clear();
+                    oracle.clear();
+                }
+            }
+            assert_eq!(ring.count, oracle.len(), "step {step} len");
+            assert_eq!(
+                ring.live_slot_count(),
+                ring.count,
+                "step {step} leaked/missing slot"
+            );
+            assert_eq!(
+                ring.logical_items(),
+                oracle.iter().copied().collect::<Vec<_>>(),
+                "step {step} contents"
+            );
+        }
+
+        // Verify destroy visits every live slot exactly once.
+        let cap = ring.cap();
+        let mut freed = 0usize;
+        for i in 0..ring.count {
+            let slot = sb_slot(ring.head, i, cap);
+            assert!(ring.slots[slot].take().is_some());
+            freed += 1;
+        }
+        assert_eq!(freed, oracle.len());
+        assert_eq!(ring.live_slot_count(), 0);
     }
 }
