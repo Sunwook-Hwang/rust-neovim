@@ -214,9 +214,21 @@ unsafe extern "C" fn reovim_terminal_fetch_cell(
                 return false;
             }
             ptr::copy_nonoverlapping((*saved).cells.as_ptr().add(col as usize), cell, 1);
-        } else if let Some(Some(c)) = emulator::get(term, |vt| vt.screen.get_cell(Pos { row, col }))
-        {
-            cell.write(c);
+        } else {
+            match emulator::get(term, |vt| vt.screen.get_cell(Pos { row, col })) {
+                Some(Some(c)) => {
+                    cell.write(c);
+                }
+                Some(None) => {}
+                // The emulator is in use: report the cell as unavailable.
+                None => {
+                    cell.write(Cell {
+                        width: 1,
+                        ..Default::default()
+                    });
+                    return false;
+                }
+            }
         }
         true
     }

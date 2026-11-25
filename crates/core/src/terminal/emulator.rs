@@ -3,9 +3,16 @@
 //! Callbacks run while [`Vterm::input_write`] holds the emulator mutably, and
 //! some of them run arbitrary editor code (buffer-variable watchers on the
 //! title, the channel writer behind `output`). That code can reach the
-//! terminal again. While the emulator is in use, new input is queued and run
-//! after the current write, and every other access is skipped: [`with`] and
-//! [`get`] return `None`.
+//! terminal again. While the emulator is in use:
+//!
+//! - Input ([`input`]) is queued and written right after the current call,
+//!   followed by one damage flush. A nested receive therefore skips its own
+//!   synchronized-output check; the outer receive still makes it.
+//! - Every other access is skipped, because [`with`] and [`get`] return `None`:
+//!   keys, mouse events, paste brackets, focus reports and palette updates are
+//!   dropped; the size check on resize and cell fetches are skipped (a fetch
+//!   reports failure); a refresh reschedules itself.
+//! - Freeing the emulator ([`free`]) is deferred until the current call ends.
 use super::{
     Terminal, cells, refresh, reovim_term_bell, reovim_term_theme, reovim_terminal_send, requests,
     retired,
@@ -31,6 +38,8 @@ pub(super) struct Emulator {
     busy: bool,
     /// Input received while busy.
     deferred: Vec<u8>,
+    /// [`free`] was called while busy: drop when the current call ends.
+    release: bool,
 }
 
 /// Receives the emulator's callbacks for the terminal at `term`.
@@ -65,6 +74,7 @@ pub(super) unsafe fn new(term: Terminal, rows: i32, cols: i32) -> *mut Emulator 
         vt,
         busy: false,
         deferred: Vec::new(),
+        release: false,
     }))
 }
 
@@ -73,6 +83,18 @@ pub(super) unsafe fn free(term: Terminal) {
     unsafe {
         let e = emulator(term);
         if !e.is_null() {
+            release(e);
+        }
+    }
+}
+
+/// Drops the emulator at `e`, or, while it is in use, marks it to be dropped
+/// when the current call ends.
+unsafe fn release(e: *mut Emulator) {
+    unsafe {
+        if (*e).busy {
+            (*e).release = true;
+        } else {
             drop(Box::from_raw(e));
         }
     }
@@ -108,6 +130,9 @@ pub(super) unsafe fn with<R>(
             vt.screen.flush_damage(&mut host);
         }
         (*e).busy = false;
+        if (*e).release {
+            drop(Box::from_raw(e));
+        }
         Some(r)
     }
 }
@@ -269,5 +294,26 @@ impl ScreenCallbacks for TermCallbacks {
     }
     fn schar_from_buf(&mut self, grapheme: &[u8]) -> u32 {
         unsafe { entry_schar_from_buf(grapheme.as_ptr(), grapheme.len()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_while_busy_is_deferred() {
+        let e = Box::into_raw(Box::new(Emulator {
+            vt: Vterm::with_state(State::new(2, 4)),
+            busy: true,
+            deferred: Vec::new(),
+            release: false,
+        }));
+        unsafe {
+            release(e);
+            assert!((*e).release, "a busy emulator must stay alive");
+            (*e).busy = false;
+            release(e);
+        }
     }
 }
