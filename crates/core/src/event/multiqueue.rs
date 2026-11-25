@@ -1,70 +1,55 @@
 //! Intrusive parent/child event queues, synchronized by the caller.
 //! Counters retain the Native convention (including child registration).
 use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
-use core::{cell::Cell, ffi::c_void, mem, ptr};
+use core::{cell::RefCell, ffi::c_void, mem, ptr};
 
 const ITEM_FREELIST_CAP: usize = 64;
 
 struct ItemFreelist {
-    head: Cell<*mut Node>,
-    len: Cell<usize>,
+    items: RefCell<Vec<*mut Item>>,
 }
 
 impl ItemFreelist {
     const fn new() -> Self {
         Self {
-            head: Cell::new(ptr::null_mut()),
-            len: Cell::new(0),
+            items: RefCell::new(Vec::new()),
         }
     }
 
     #[inline]
-    unsafe fn pop(&self) -> Option<*mut Item> {
-        let node = self.head.get();
-        if node.is_null() {
-            return None;
-        }
-        unsafe {
-            self.head.set((*node).next);
-            self.len.set(self.len.get() - 1);
-            Some(node.byte_sub(mem::offset_of!(Item, node)).cast())
-        }
+    fn pop(&self) -> Option<*mut Item> {
+        self.items.try_borrow_mut().ok()?.pop()
     }
 
     #[inline]
-    unsafe fn push(&self, item: *mut Item) -> bool {
-        let len = self.len.get();
-        if len >= ITEM_FREELIST_CAP {
+    fn push(&self, item: *mut Item) -> bool {
+        let Ok(mut items) = self.items.try_borrow_mut() else {
+            return false;
+        };
+        if items.len() >= ITEM_FREELIST_CAP {
             return false;
         }
-        unsafe {
-            let node = ptr::addr_of_mut!((*item).node);
-            (*node).next = self.head.get();
-            self.head.set(node);
-            self.len.set(len + 1);
-        }
+        items.push(item);
         true
     }
 
-    unsafe fn drain_with(&self, h: *const AllocationHost) {
-        let mut node = self.head.replace(ptr::null_mut());
-        self.len.set(0);
-        while !node.is_null() {
-            unsafe {
-                let next = (*node).next;
-                let item: *mut Item = node.byte_sub(mem::offset_of!(Item, node)).cast();
-                reovim_xfree(item.cast(), h);
-                node = next;
-            }
+    fn drain_with(&self, h: *const AllocationHost) {
+        let Ok(mut items) = self.items.try_borrow_mut() else {
+            return;
+        };
+        for item in items.drain(..) {
+            // SAFETY: Every pointer cached in `items` was originally allocated with
+            // `reovim_xmalloc(size_of::<Item>(), ...)` and unlinked from all queues before
+            // being pushed here; `drain(..)` ensures each pointer is freed at most once,
+            // and `h` is a valid allocation host provided by teardown or `Drop`.
+            unsafe { reovim_xfree(item.cast(), h) };
         }
     }
 }
 
 impl Drop for ItemFreelist {
     fn drop(&mut self) {
-        unsafe {
-            self.drain_with(&raw const reovim_allocation_host);
-        }
+        self.drain_with(&raw const reovim_allocation_host);
     }
 }
 
@@ -74,24 +59,28 @@ std::thread_local! {
 
 #[inline]
 unsafe fn alloc_item(h: *const AllocationHost) -> *mut Item {
-    if let Ok(Some(item)) = ITEM_FREELIST.try_with(|fl| unsafe { fl.pop() }) {
+    if let Ok(Some(item)) = ITEM_FREELIST.try_with(ItemFreelist::pop) {
         return item;
     }
+    // SAFETY: Caller passes a valid `AllocationHost` pointer; `reovim_xmalloc` returns
+    // an aligned allocation of `size_of::<Item>()` bytes (or aborts on OOM).
     unsafe { reovim_xmalloc(mem::size_of::<Item>(), h).cast::<Item>() }
 }
 
 #[inline]
 unsafe fn free_item(item: *mut Item, h: *const AllocationHost) {
-    if let Ok(true) = ITEM_FREELIST.try_with(|fl| unsafe { fl.push(item) }) {
+    if let Ok(true) = ITEM_FREELIST.try_with(|fl| fl.push(item)) {
         return;
     }
+    // SAFETY: `item` was allocated via `alloc_item` (`reovim_xmalloc`), has already been
+    // unlinked from all queues, and is not cached on the freelist; `h` is a valid host.
     unsafe { reovim_xfree(item.cast(), h) }
 }
 
-/// Release all cached `Item` nodes on the current thread's intrusive freelist.
+/// Release all cached `Item` nodes on the current thread's freelist.
 /// Called during `reovim_event_teardown` (and automatically on thread exit via `Drop`).
-pub(crate) unsafe fn drain_item_freelist(h: *const AllocationHost) {
-    let _ = ITEM_FREELIST.try_with(|fl| unsafe { fl.drain_with(h) });
+pub(crate) fn drain_item_freelist(h: *const AllocationHost) {
+    let _ = ITEM_FREELIST.try_with(|fl| fl.drain_with(h));
 }
 
 #[repr(C)]
@@ -524,16 +513,18 @@ mod tests {
     use super::*;
 
     fn freelist_len() -> usize {
-        ITEM_FREELIST.with(|fl| fl.len.get())
+        ITEM_FREELIST.with(|fl| fl.items.borrow().len())
     }
 
     #[test]
     fn item_freelist_reuses_caps_and_drains_cleanly() {
         let h = &raw const reovim_allocation_host;
-        unsafe {
-            drain_item_freelist(h);
-            assert_eq!(freelist_len(), 0);
+        drain_item_freelist(h);
+        assert_eq!(freelist_len(), 0);
 
+        // SAFETY: `h` points to the static `reovim_allocation_host`; `root` and `child`
+        // are owned exclusively by this test and freed before returning.
+        unsafe {
             let root = reovim_multiqueue_new(None, ptr::null_mut(), h);
             let child = reovim_multiqueue_new_child(root, h);
 
@@ -562,10 +553,10 @@ mod tests {
 
             reovim_multiqueue_free(child, h);
             reovim_multiqueue_free(root, h);
-
-            // 3. Teardown drain releases all cached items back to the allocator.
-            drain_item_freelist(h);
-            assert_eq!(freelist_len(), 0);
         }
+
+        // 3. Teardown drain releases all cached items back to the allocator.
+        drain_item_freelist(h);
+        assert_eq!(freelist_len(), 0);
     }
 }
