@@ -1002,7 +1002,12 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
 unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &Host) {
     unsafe {
         let mut i = 0;
-        while i < cols && !schar_in_arabic_block(*buf.offset(i as isize), h) {
+        while i < cols {
+            let c = *buf.offset(i as isize);
+            // Single-byte ASCII cells (`< 0x80`) are never in the Arabic block.
+            if c >= 0x80 && schar_in_arabic_block(c, h) {
+                break;
+            }
             i += 1;
         }
         if i == cols {

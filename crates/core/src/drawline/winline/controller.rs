@@ -231,7 +231,7 @@ pub(crate) unsafe fn reovim_win_line(
         );
         text = viewport.text;
         position = viewport.position;
-        let mut provider_end = 0;
+        let mut provider_end = i32::MAX;
         if preparation.providers {
             let offset = position.offset_from(text) as i32;
             provider_end = crate::drawline::reovim_decor_providers_setup(
@@ -391,6 +391,69 @@ pub(crate) unsafe fn reovim_win_line(
                     2 => continue,
                     3 => end_check = true,
                     _ => {}
+                }
+            }
+            if !end_check
+                && !draw_columns
+                && !preparation.extra
+                && !preparation.providers
+                && !visual.area
+                && !visual.in_visual
+                && !(*spell).has_spell
+                && !folded
+                && !foldtext
+                && !highlights.cursorline_screen
+                && *screen.dollar_column() < 0
+                && (!current || cursor_done)
+                && !concealing
+                && syntax_flags == 0
+                && (*line).extra_count == 0
+                && (*line).filler_todo <= 0
+                && (*line).skip_cells <= 0
+                && (*line).skipped_cells == 0
+                && (*line).low_priority_attribute == 0
+                && (*line).attribute_count == 0
+                && (*line).color_columns.is_null()
+                && *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) == 0
+                && *field::<i32>(w, crate::value::window::WIN_LIST) == 0
+                && multi_attribute == 0
+                && next_count == 0
+                && third_count == 0
+                && precedes == 0
+                && (*line).column < width - 1
+            {
+                let start_col = (*line).column;
+                let mut col = start_col;
+                let mut off = (*line).offset;
+                let mut vcol = (*line).virtual_column;
+                let char_attr = (*line).character_attribute;
+                let linebuf_char = retired::linebuf_char();
+                let linebuf_attr = retired::linebuf_attr();
+                let linebuf_vcol = retired::linebuf_vcol();
+                let fast_limit = width - 1;
+                while col < fast_limit {
+                    let b = *position;
+                    if !(0x20..=0x7e).contains(&b) {
+                        break;
+                    }
+                    // Next byte >= 0x80 could be a combining mark on this ASCII base.
+                    if *position.add(1) >= 0x80 {
+                        break;
+                    }
+                    *linebuf_char.add(off as usize) = super::super::ascii_cell(b);
+                    *linebuf_attr.add(off as usize) = char_attr;
+                    *linebuf_vcol.add(off as usize) = vcol;
+                    position = position.add(1);
+                    off += 1;
+                    col += 1;
+                    vcol += 1;
+                }
+                if col != start_col {
+                    previous_column = vcol - 1;
+                    (*line).column = col;
+                    (*line).offset = off;
+                    (*line).virtual_column = vcol;
+                    continue;
                 }
             }
             if !end_check {

@@ -389,6 +389,30 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
         }
     }
 }
+/// Returns `true` if any registered decoration provider is currently `ACTIVE`
+/// with an `on_line` or `on_range` callback.
+///
+/// # Safety
+/// Must be called on Neovim's main thread while `DECOR_PROVIDERS` is not being mutated.
+pub(crate) unsafe fn has_active_line_or_range_provider() -> bool {
+    // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
+    // are initialized `Provider` structs.
+    unsafe {
+        let v = &raw const crate::decoration_provider::DECOR_PROVIDERS;
+        let len = (*v).size;
+        let items = (*v).items;
+        let mut i = 0;
+        while i < len {
+            let p = items.add(i);
+            if (*p).state == ACTIVE && ((*p).line != LUA_NOREF || (*p).range != LUA_NOREF) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
 /// # Safety
 /// Window and host point to live native editor storage.
 pub unsafe extern "C" fn reovim_decor_providers_invoke_line(

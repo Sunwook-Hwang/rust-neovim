@@ -46,7 +46,7 @@ pub(super) unsafe fn reovim_winline_prepare(
                 }
             }
         }
-        (*out).providers = true;
+        (*out).providers = crate::decoration::has_active_line_or_range_provider();
         let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
         (*line).color_columns =
             if (*field::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL)).is_null() {
