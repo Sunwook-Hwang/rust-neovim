@@ -251,8 +251,8 @@ pub(crate) fn format_g16(num: f64, out: &mut Vec<u8>) {
 // Pure-Rust string escaping for JSON encode
 // ============================================================================
 
-#[inline]
-fn escape_byte(b: u8, escape_slash: bool) -> Option<&'static [u8]> {
+/// Escape sequence for `b`, with `/` always escaped; only used to build [`ESCAPES`].
+const fn escape_sequence(b: u8) -> Option<&'static [u8]> {
     match b {
         0x00 => Some(b"\\u0000"),
         0x01 => Some(b"\\u0001"),
@@ -288,27 +288,71 @@ fn escape_byte(b: u8, escape_slash: bool) -> Option<&'static [u8]> {
         0x1f => Some(b"\\u001f"),
         b'"' => Some(b"\\\""),
         b'\\' => Some(b"\\\\"),
-        b'/' if escape_slash => Some(b"\\/"),
+        b'/' => Some(b"\\/"),
         0x7f => Some(b"\\u007f"),
         _ => None,
     }
 }
 
+/// 256-entry escape table (W2#21). `/` has an entry but is escaped only with `escape_slash`.
+static ESCAPES: [Option<&'static [u8]>; 256] = {
+    let mut table = [None; 256];
+    let mut b = 0;
+    while b < 256 {
+        table[b] = escape_sequence(b as u8);
+        b += 1;
+    }
+    table
+};
+
+#[inline]
+fn escape_byte(b: u8, escape_slash: bool) -> Option<&'static [u8]> {
+    if b == b'/' && !escape_slash {
+        return None;
+    }
+    ESCAPES[b as usize]
+}
+
+/// Whether an 8-byte word may hold a byte that needs escaping: a control byte (< 0x20), `"`,
+/// `\`, 0x7f, or `/` with `escape_slash`. Never false for such a word, so a clean word is
+/// copied as is.
+#[inline]
+fn word_needs_escape(word: u64, escape_slash: bool) -> bool {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    #[inline]
+    fn has_byte(word: u64, b: u8) -> u64 {
+        let x = word ^ (LO * u64::from(b));
+        x.wrapping_sub(LO) & !x & HI
+    }
+    let control = word.wrapping_sub(LO * 0x20) & !word & HI;
+    let mut found = control | has_byte(word, b'"') | has_byte(word, b'\\') | has_byte(word, 0x7f);
+    if escape_slash {
+        found |= has_byte(word, b'/');
+    }
+    found != 0
+}
+
 pub(crate) fn append_escaped_bytes(src: &[u8], escape_slash: bool, out: &mut Vec<u8>) {
     out.reserve(src.len());
     let mut start = 0usize;
-    for (i, &b) in src.iter().enumerate() {
-        if let Some(esc) = escape_byte(b, escape_slash) {
-            if start < i {
-                out.extend_from_slice(&src[start..i]);
+    let escape_from = |at: usize, bytes: &[u8], start: &mut usize, out: &mut Vec<u8>| {
+        for (j, &b) in bytes.iter().enumerate() {
+            if let Some(esc) = escape_byte(b, escape_slash) {
+                out.extend_from_slice(&src[*start..at + j]);
+                out.extend_from_slice(esc);
+                *start = at + j + 1;
             }
-            out.extend_from_slice(esc);
-            start = i + 1;
+        }
+    };
+    let (chunks, rem) = src.as_chunks::<8>();
+    for (k, chunk) in chunks.iter().enumerate() {
+        if word_needs_escape(u64::from_ne_bytes(*chunk), escape_slash) {
+            escape_from(k * 8, chunk, &mut start, out);
         }
     }
-    if start < src.len() {
-        out.extend_from_slice(&src[start..]);
-    }
+    escape_from(chunks.len() * 8, rem, &mut start, out);
+    out.extend_from_slice(&src[start..]);
 }
 
 // ============================================================================
@@ -1707,5 +1751,90 @@ mod tests {
         assert_eq!(tok.kind, TokenKind::String);
         assert!(lex.str_slice.is_none());
         assert_eq!(lex.current_string(), b"0123456789abcdef\n0123456789\"end");
+    }
+
+    /// The pre-W2#21 per-byte `match` encoder, kept as the oracle for the table/SWAR path.
+    fn reference_escape(src: &[u8], escape_slash: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        for &b in src {
+            match b {
+                0x08 => out.extend_from_slice(b"\\b"),
+                0x09 => out.extend_from_slice(b"\\t"),
+                0x0a => out.extend_from_slice(b"\\n"),
+                0x0c => out.extend_from_slice(b"\\f"),
+                0x0d => out.extend_from_slice(b"\\r"),
+                0x00..=0x1f | 0x7f => out.extend_from_slice(format!("\\u{b:04x}").as_bytes()),
+                b'"' => out.extend_from_slice(b"\\\""),
+                b'\\' => out.extend_from_slice(b"\\\\"),
+                b'/' if escape_slash => out.extend_from_slice(b"\\/"),
+                _ => out.push(b),
+            }
+        }
+        out
+    }
+
+    fn escaped(src: &[u8], escape_slash: bool) -> Vec<u8> {
+        let mut out = b"prefix".to_vec();
+        append_escaped_bytes(src, escape_slash, &mut out);
+        out.split_off(6)
+    }
+
+    #[test]
+    fn escape_every_byte_at_every_swar_offset() {
+        for slash in [false, true] {
+            for b in 0..=255u8 {
+                for len in 1..=24 {
+                    for at in 0..len {
+                        let mut src = vec![b'a'; len];
+                        src[at] = b;
+                        assert_eq!(
+                            escaped(&src, slash),
+                            reference_escape(&src, slash),
+                            "{b:#x} at {at}/{len}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escape_fuzz_matches_reference() {
+        // xorshift; half the bytes come from the escape set and its SWAR neighbours.
+        const HOT: &[u8] = b"\x00\x01\x1f\x20\x21\x22\x23\x2e\x2f\x30\x5b\x5c\x5d\x7e\x7f\x80\xff";
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..200_000 {
+            let len = (next() % 70) as usize;
+            let src: Vec<u8> = (0..len)
+                .map(|_| {
+                    let r = next();
+                    if r & 1 == 0 {
+                        HOT[(r >> 8) as usize % HOT.len()]
+                    } else {
+                        (r >> 16) as u8
+                    }
+                })
+                .collect();
+            let slash = next() & 1 == 0;
+            assert_eq!(
+                escaped(&src, slash),
+                reference_escape(&src, slash),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn escape_utf8_and_long_clean_runs_unchanged() {
+        let text = "한글🙂 plain ascii text, no escapes at all; ".repeat(40);
+        assert_eq!(escaped(text.as_bytes(), true), text.as_bytes());
+        assert_eq!(escaped(b"a/b\"c\\d\n", false), br#"a/b\"c\\d\n"#.to_vec());
+        assert_eq!(escaped(b"a/b", true), br"a\/b".to_vec());
     }
 }
