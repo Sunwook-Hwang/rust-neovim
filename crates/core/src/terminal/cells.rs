@@ -17,11 +17,14 @@ use crate::{
     },
     storage::{
         change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
-        memline::{ml_append_buf, ml_delete_buf, ml_replace_buf},
+        memline::{
+            ml_append_buf, ml_delete_buf, ml_replace_buf,
+            native::{ml_get_buf, ml_get_buf_len},
+        },
     },
     value::marks::direct::mark_adjust_buf,
 };
-use core::mem;
+use core::{mem, slice};
 #[repr(C)]
 struct Row {
     cols: usize,
@@ -233,25 +236,47 @@ unsafe extern "C" fn reovim_terminal_fetch_cell(
         true
     }
 }
-unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col: i32) {
+/// Writes the text of `row` to the terminal's text buffer, NUL-terminated
+/// after the last non-blank cell, and returns its length.
+unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col: i32) -> usize {
     unsafe {
         let base = term.byte_add(retired::cells().text).cast::<u8>();
         let mut dest = base;
         let mut end = base;
-        let mut col = 0;
-        while col < end_col {
-            let mut cell = Cell::default();
-            reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
-            if cell.schar != 0 {
-                schar_get_adv(&raw mut dest, cell.schar);
+        // Appends one cell; the text ends after the last non-blank cell.
+        let mut put = |schar: u32| {
+            if schar != 0 {
+                schar_get_adv(&raw mut dest, schar);
                 end = dest;
             } else {
                 *dest = b' ';
                 dest = dest.add(1);
             }
-            col += i32::from(cell.width);
+        };
+        if row < 0 {
+            let mut col = 0;
+            while col < end_col {
+                let mut cell = Cell::default();
+                reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
+                put(cell.schar);
+                col += i32::from(cell.width);
+            }
+        } else {
+            // One emulator read for the whole row. While the emulator is in
+            // use every cell reads as blank, so the row stays empty.
+            emulator::get(term, |vt| {
+                let mut col = 0;
+                while col < end_col {
+                    let Some((schar, width)) = vt.screen.char_at(Pos { row, col }) else {
+                        break;
+                    };
+                    put(schar);
+                    col += i32::from(width);
+                }
+            });
         }
         *end = 0;
+        end.offset_from_unsigned(base)
     }
 }
 /// The cell attributes in the order of `highlight[..8]`, underline from bit 8.
@@ -299,9 +324,19 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
             return;
         }
         let custom = term.byte_add(h.colors).cast::<bool>();
+        // Neighbouring cells usually share a pen, and the id depends only on
+        // the pen fields below, so the last one is reused.
+        let mut last = None;
         for col in 0..width.min(h.max_attrs) {
             let mut cell = Cell::default();
             let valid = reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
+            let key = (valid, cell.attrs, cell.fg, cell.bg, cell.uri);
+            if let Some((k, id)) = last
+                && k == key
+            {
+                *attrs.add(col as usize) = id;
+                continue;
+            }
             let color = |c: &Color, def: u8| {
                 let default = !valid || c.type_ & def != 0;
                 let rgb = if default {
@@ -352,6 +387,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
             if cell.uri > 0 {
                 id = hl_combine_attr(id, cell.uri);
             }
+            last = Some((key, id));
             *attrs.add(col as usize) = id;
         }
     }
@@ -464,9 +500,15 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, b
         let mut line = reovim_terminal_row_to_linenr(term, row);
         let text = term.byte_add(h.text).cast();
         while row < read::<i32>(term, t.end) {
-            reovim_terminal_fetch_row(term, row, width);
+            let len = reovim_terminal_fetch_row(term, row, width);
             if line <= read::<i32>(buf, h.lines) {
-                ml_replace_buf(buf, line, text, true, false);
+                // Damage often spans rows whose text did not change.
+                let same = usize::try_from(ml_get_buf_len(buf, line)) == Ok(len)
+                    && slice::from_raw_parts(ml_get_buf(buf, line), len)
+                        == slice::from_raw_parts(text, len);
+                if !same {
+                    ml_replace_buf(buf, line, text, true, false);
+                }
                 changed += 1;
             } else {
                 ml_append_buf(buf, line - 1, text, 0, false);
