@@ -34,13 +34,14 @@ use super::{
     pack_str, read_slice, unpack_boolean, unpack_number, write_token,
 };
 use crate::ffi::luajit::{
-    lua_call, lua_createtable, lua_getfield, lua_getmetatable, lua_gettable, lua_gettop,
-    lua_insert, lua_isnumber, lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pushboolean,
-    lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber,
-    lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_remove,
-    lua_replace, lua_setfield, lua_setmetatable, lua_settable, lua_settop, lua_toboolean,
-    lua_tolstring, lua_tonumber, lua_type, luaL_argerror, luaL_checklstring, luaL_checknumber,
-    luaL_checkudata, luaL_error, luaL_newmetatable, luaL_ref, luaL_register, luaL_unref,
+    lua_call, lua_checkstack, lua_createtable, lua_getfield, lua_getmetatable, lua_gettable,
+    lua_gettop, lua_insert, lua_isnumber, lua_isstring, lua_newuserdata, lua_next, lua_objlen,
+    lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil,
+    lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_rawset,
+    lua_rawseti, lua_remove, lua_replace, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
+    lua_toboolean, lua_tolstring, lua_tonumber, lua_type, luaL_argerror, luaL_checklstring,
+    luaL_checknumber, luaL_checkudata, luaL_error, luaL_newmetatable, luaL_ref, luaL_register,
+    luaL_unref,
 };
 use crate::lua::converter::State;
 use core::{
@@ -80,6 +81,7 @@ struct StackNode {
     tok: Token,
     pos: usize,
     key_visited: bool,
+    on_stack: bool,
     ref0: i32,
     ref1: i32,
 }
@@ -90,6 +92,7 @@ impl Default for StackNode {
             tok: Token::default(),
             pos: 0,
             key_visited: false,
+            on_stack: false,
             ref0: LUA_NOREF,
             ref1: LUA_NOREF,
         }
@@ -109,13 +112,51 @@ struct UnpackerState {
     direct_chunk: Option<(*const u8, usize)>,
 }
 
+#[derive(Clone, Copy)]
+enum PackFrame {
+    Array {
+        on_stack: bool,
+        /// Lua stack index when `on_stack == true`, or `p.reg` ref when `on_stack == false`.
+        table_loc: i32,
+        pos: usize,
+        len: usize,
+    },
+    Map {
+        on_stack: bool,
+        /// Lua stack index when `on_stack == true`, or `p.reg` ref when `on_stack == false`.
+        table_loc: i32,
+        /// Unused when `on_stack == true` (key lives at `table_loc + 1`); `p.reg` ref when `on_stack == false`.
+        key_ref: i32,
+        pos: usize,
+        len: usize,
+        need_val: bool,
+    },
+}
+
+impl PackFrame {
+    #[inline]
+    fn table_loc(self) -> (bool, i32) {
+        match self {
+            Self::Array {
+                on_stack,
+                table_loc,
+                ..
+            }
+            | Self::Map {
+                on_stack,
+                table_loc,
+                ..
+            } => (on_stack, table_loc),
+        }
+    }
+}
+
 struct PackerState {
-    stack: Vec<StackNode>,
+    frames: Vec<PackFrame>,
     max_depth: Option<usize>,
     reg: i32,
     ext: i32,
     mtdict: i32,
-    root: i32,
     packing: bool,
     is_bin: bool,
     is_bin_fn: i32,
@@ -230,18 +271,6 @@ unsafe fn lmpack_shallow_copy(l: *mut State) {
     }
 }
 
-unsafe fn lmpack_isnil(l: *mut State, index: i32) -> bool {
-    unsafe {
-        if !lua_isuserdata(l, index) {
-            return false;
-        }
-        lua_getfield(l, LUA_REGISTRYINDEX, NIL_NAME.as_ptr().cast());
-        let rv = lua_rawequal(l, -1, -2) != 0;
-        lua_pop(l, 1);
-        rv
-    }
-}
-
 unsafe fn lmpack_isunpacker(l: *mut State, index: i32) -> bool {
     unsafe {
         if !lua_isuserdata(l, index) || lua_getmetatable(l, index) == 0 {
@@ -252,10 +281,6 @@ unsafe fn lmpack_isunpacker(l: *mut State, index: i32) -> bool {
         lua_pop(l, 2);
         rv
     }
-}
-
-unsafe fn lmpack_pushnil(l: *mut State) {
-    unsafe { lua_getfield(l, LUA_REGISTRYINDEX, NIL_NAME.as_ptr().cast()) }
 }
 
 unsafe fn lmpack_objlen(l: *mut State, is_array: Option<&mut bool>) -> u32 {
@@ -329,11 +354,11 @@ unsafe fn check_session(l: *mut State, index: i32) -> &'static mut SessionState 
 // Unpacker core (enter / exit / streaming parse)
 // ---------------------------------------------------------------------------
 
-unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize) {
+unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize, nil_idx: i32) {
     unsafe {
         let tok = u.stack[idx].tok;
         match tok.kind {
-            MPACK_TOKEN_NIL => lmpack_pushnil(l),
+            MPACK_TOKEN_NIL => lua_pushvalue(l, nil_idx),
             MPACK_TOKEN_BOOLEAN => lua_pushboolean(l, i32::from(unpack_boolean(tok))),
             MPACK_TOKEN_UINT | MPACK_TOKEN_SINT | MPACK_TOKEN_FLOAT => {
                 lua_pushnumber(l, unpack_number(tok));
@@ -368,19 +393,31 @@ unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize) {
             MPACK_TOKEN_ARRAY => {
                 let narr = (tok.length as usize).min(65_536) as i32;
                 lua_createtable(l, narr, 0);
-                u.stack[idx].ref0 = lmpack_ref(l, u.reg);
+                if u.reg == LUA_NOREF || lua_checkstack(l, 16) != 0 {
+                    u.stack[idx].on_stack = true;
+                    u.stack[idx].ref0 = lua_gettop(l);
+                } else {
+                    u.stack[idx].on_stack = false;
+                    u.stack[idx].ref0 = lmpack_ref(l, u.reg);
+                }
             }
             MPACK_TOKEN_MAP => {
                 let nrec = (tok.length as usize).min(65_536) as i32;
                 lua_createtable(l, 0, nrec);
-                u.stack[idx].ref0 = lmpack_ref(l, u.reg);
+                if u.reg == LUA_NOREF || lua_checkstack(l, 16) != 0 {
+                    u.stack[idx].on_stack = true;
+                    u.stack[idx].ref0 = lua_gettop(l);
+                } else {
+                    u.stack[idx].on_stack = false;
+                    u.stack[idx].ref0 = lmpack_ref(l, u.reg);
+                }
             }
             _ => {}
         }
     }
 }
 
-unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
+unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode, mtdict_idx: i32) {
     unsafe {
         let tok = node.tok;
         match tok.kind {
@@ -392,6 +429,7 @@ unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
                     u.string_buf.clear();
                 }
                 if tok.kind == MPACK_TOKEN_EXT && u.ext != LUA_NOREF {
+                    lua_checkstack(l, 6);
                     let ext_type = tok.data.ext_type;
                     lmpack_geti(l, u.reg, u.ext);
                     lua_rawgeti(l, -1, ext_type);
@@ -407,10 +445,12 @@ unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
                 }
             }
             MPACK_TOKEN_ARRAY | MPACK_TOKEN_MAP => {
-                lmpack_geti(l, u.reg, node.ref0);
-                lmpack_unref(l, u.reg, node.ref0);
+                if !node.on_stack {
+                    lmpack_geti(l, u.reg, node.ref0);
+                    lmpack_unref(l, u.reg, node.ref0);
+                }
                 if !node.key_visited && tok.kind == MPACK_TOKEN_MAP {
-                    lmpack_geti(l, u.reg, u.mtdict);
+                    lua_pushvalue(l, mtdict_idx);
                     lua_setmetatable(l, -2);
                 }
             }
@@ -420,26 +460,66 @@ unsafe fn unpacker_exit(l: *mut State, u: &mut UnpackerState, node: StackNode) {
         if let Some(parent) = u.stack.last_mut()
             && parent.tok.kind < MPACK_TOKEN_BIN
         {
-            lmpack_geti(l, u.reg, parent.ref0);
-            if parent.tok.kind == MPACK_TOKEN_ARRAY {
-                if parent.pos <= i32::MAX as usize {
-                    lua_pushvalue(l, -2);
-                    lua_rawseti(l, -2, parent.pos as i32);
+            if parent.on_stack {
+                let parent_idx = parent.ref0;
+                if parent.tok.kind == MPACK_TOKEN_ARRAY {
+                    if parent.pos <= i32::MAX as usize {
+                        lua_rawseti(l, parent_idx, parent.pos as i32);
+                    } else {
+                        lua_pushnumber(l, parent.pos as f64);
+                        lua_insert(l, -2);
+                        lua_settable(l, parent_idx);
+                    }
+                } else if parent.key_visited {
+                    // Key is on top of stack; leave it live for the paired value.
+                    parent.ref1 = lua_gettop(l);
                 } else {
-                    lua_pushnumber(l, parent.pos as f64);
-                    lua_pushvalue(l, -3);
-                    lua_settable(l, -3);
+                    // Stack top is `[..., key, val]`; insert into `parent_idx` and pop both.
+                    lua_rawset(l, parent_idx);
                 }
-            } else if parent.key_visited {
-                lua_pushvalue(l, -2);
-                parent.ref1 = lmpack_ref(l, u.reg);
             } else {
-                lmpack_geti(l, u.reg, parent.ref1);
-                lmpack_unref(l, u.reg, parent.ref1);
-                lua_pushvalue(l, -3);
-                lua_rawset(l, -3);
+                // Registry fallback when Lua stack headroom was exhausted at extreme depth.
+                lmpack_geti(l, u.reg, parent.ref0);
+                if parent.tok.kind == MPACK_TOKEN_ARRAY {
+                    if parent.pos <= i32::MAX as usize {
+                        lua_pushvalue(l, -2);
+                        lua_rawseti(l, -2, parent.pos as i32);
+                    } else {
+                        lua_pushnumber(l, parent.pos as f64);
+                        lua_pushvalue(l, -3);
+                        lua_settable(l, -3);
+                    }
+                } else if parent.key_visited {
+                    lua_pushvalue(l, -2);
+                    parent.ref1 = lmpack_ref(l, u.reg);
+                } else {
+                    lmpack_geti(l, u.reg, parent.ref1);
+                    lmpack_unref(l, u.reg, parent.ref1);
+                    lua_pushvalue(l, -3);
+                    lua_rawset(l, -3);
+                }
+                lua_pop(l, 2);
             }
-            lua_pop(l, 2);
+        }
+    }
+}
+
+unsafe fn unpacker_spill_stack(l: *mut State, u: &mut UnpackerState) {
+    unsafe {
+        if u.reg == LUA_NOREF || u.stack.is_empty() {
+            return;
+        }
+        for node in u.stack.iter_mut().rev() {
+            if !node.on_stack {
+                continue;
+            }
+            if node.tok.kind == MPACK_TOKEN_MAP && node.key_visited {
+                node.ref1 = lmpack_ref(l, u.reg);
+            }
+            if node.tok.kind == MPACK_TOKEN_ARRAY || node.tok.kind == MPACK_TOKEN_MAP {
+                node.ref0 = lmpack_ref(l, u.reg);
+            }
+            node.on_stack = false;
         }
     }
 }
@@ -467,6 +547,38 @@ unsafe fn unpacker_pop(u: &mut UnpackerState) -> Option<StackNode> {
 
 unsafe fn unpacker_parse_slice(l: *mut State, u: &mut UnpackerState, buf: &[u8]) -> (i32, usize) {
     unsafe {
+        lua_checkstack(l, 16);
+        let base_top = lua_gettop(l);
+        if u.reg != LUA_NOREF {
+            lmpack_geti(l, u.reg, u.mtdict);
+        } else {
+            lua_getfield(l, LUA_REGISTRYINDEX, EMPTY_DICT_NAME.as_ptr().cast());
+        }
+        let mtdict_idx = base_top + 1;
+        lua_getfield(l, LUA_REGISTRYINDEX, NIL_NAME.as_ptr().cast());
+        let nil_idx = base_top + 2;
+
+        // Restore any containers/keys spilled to `u.reg` by a previous streaming pause/error.
+        if !u.stack.is_empty() {
+            debug_assert!(u.reg != LUA_NOREF);
+            for node in &mut u.stack {
+                if (node.tok.kind == MPACK_TOKEN_ARRAY || node.tok.kind == MPACK_TOKEN_MAP)
+                    && !node.on_stack
+                    && lua_checkstack(l, 16) != 0
+                {
+                    lmpack_geti(l, u.reg, node.ref0);
+                    lmpack_unref(l, u.reg, node.ref0);
+                    node.ref0 = lua_gettop(l);
+                    if node.tok.kind == MPACK_TOKEN_MAP && node.key_visited {
+                        lmpack_geti(l, u.reg, node.ref1);
+                        lmpack_unref(l, u.reg, node.ref1);
+                        node.ref1 = lua_gettop(l);
+                    }
+                    node.on_stack = true;
+                }
+            }
+        }
+
         let mut pos = 0usize;
         let mut status = MPACK_EOF;
         while pos < buf.len() && status != MPACK_OK {
@@ -478,11 +590,15 @@ unsafe fn unpacker_parse_slice(l: *mut State, u: &mut UnpackerState, buf: &[u8])
                 continue;
             }
             if st == MPACK_ERROR {
+                unpacker_spill_stack(l, u);
+                lua_settop(l, base_top);
                 return (MPACK_ERROR, saved);
             }
             if let Some(limit) = u.max_depth
                 && u.stack.len() >= limit
             {
+                unpacker_spill_stack(l, u);
+                lua_settop(l, base_top);
                 return (MPACK_NOMEM, saved);
             }
             let idx = u.stack.len();
@@ -490,18 +606,26 @@ unsafe fn unpacker_parse_slice(l: *mut State, u: &mut UnpackerState, buf: &[u8])
                 tok,
                 ..StackNode::default()
             });
-            unpacker_enter(l, u, idx);
+            unpacker_enter(l, u, idx, nil_idx);
             u.exiting = true;
             while u.exiting {
                 u.exiting = false;
                 while let Some(node) = unpacker_pop(u) {
-                    unpacker_exit(l, u, node);
+                    unpacker_exit(l, u, node, mtdict_idx);
                     if u.stack.is_empty() {
                         status = MPACK_OK;
                         break;
                     }
                 }
             }
+        }
+
+        if status == MPACK_OK {
+            lua_replace(l, mtdict_idx);
+            lua_settop(l, mtdict_idx);
+        } else {
+            unpacker_spill_stack(l, u);
+            lua_settop(l, base_top);
         }
         (status, pos)
     }
@@ -529,188 +653,321 @@ unsafe fn unpacker_unpack_str(l: *mut State, u: &mut UnpackerState, buf: &[u8]) 
 // Packer core (enter / exit / unparse into Vec<u8>)
 // ---------------------------------------------------------------------------
 
-unsafe fn packer_unparse(l: *mut State, p: &mut PackerState, out: &mut Vec<u8>) -> i32 {
+unsafe fn packer_unparse(
+    l: *mut State,
+    p: &mut PackerState,
+    root_idx: i32,
+    out: &mut Vec<u8>,
+) -> i32 {
     unsafe {
-        p.stack.clear();
+        lua_checkstack(l, 16);
+        let base_top = lua_gettop(l);
+        if p.reg != LUA_NOREF && p.mtdict != LUA_NOREF {
+            lmpack_geti(l, p.reg, p.mtdict);
+        } else {
+            lua_getfield(l, LUA_REGISTRYINDEX, EMPTY_DICT_NAME.as_ptr().cast());
+        }
+        let mtdict_idx = base_top + 1;
+        lua_getfield(l, LUA_REGISTRYINDEX, NIL_NAME.as_ptr().cast());
+        let nil_idx = base_top + 2;
+
+        p.frames.clear();
+        lua_pushvalue(l, root_idx);
+        let mut have_value = true;
+
         loop {
+            if !have_value {
+                let Some(top) = p.frames.last_mut() else {
+                    lua_settop(l, base_top);
+                    return MPACK_OK;
+                };
+                match top {
+                    PackFrame::Array {
+                        on_stack,
+                        table_loc,
+                        pos,
+                        len,
+                    } => {
+                        if *pos >= *len {
+                            let (stk, tloc) = (*on_stack, *table_loc);
+                            p.frames.pop();
+                            if stk {
+                                lua_settop(l, tloc - 1);
+                            } else {
+                                lmpack_unref(l, p.reg, tloc);
+                            }
+                            continue;
+                        }
+                        *pos += 1;
+                        let p_val = *pos;
+                        let (stk, tloc) = (*on_stack, *table_loc);
+                        if stk {
+                            if p_val <= i32::MAX as usize {
+                                lua_rawgeti(l, tloc, p_val as i32);
+                            } else {
+                                lua_pushnumber(l, p_val as f64);
+                                lua_gettable(l, tloc);
+                            }
+                        } else {
+                            lmpack_geti(l, p.reg, tloc);
+                            if p_val <= i32::MAX as usize {
+                                lua_rawgeti(l, -1, p_val as i32);
+                            } else {
+                                lua_pushnumber(l, p_val as f64);
+                                lua_gettable(l, -2);
+                            }
+                            lua_remove(l, -2);
+                        }
+                    }
+                    PackFrame::Map {
+                        on_stack,
+                        table_loc,
+                        key_ref,
+                        pos,
+                        len,
+                        need_val,
+                    } => {
+                        if *on_stack {
+                            if *need_val {
+                                // Value is already at `table_loc + 2` (top of stack).
+                                *pos += 1;
+                                *need_val = false;
+                            } else if *pos >= *len {
+                                let tloc = *table_loc;
+                                p.frames.pop();
+                                lua_settop(l, tloc - 1);
+                                continue;
+                            } else {
+                                let tloc = *table_loc;
+                                // Top of stack is `table_loc + 1` (previous key, or nil).
+                                let res = lua_next(l, tloc);
+                                debug_assert!(res != 0);
+                                // Now `table_loc + 1` = key, `table_loc + 2` = val.
+                                *need_val = true;
+                                lua_pushvalue(l, tloc + 1);
+                            }
+                        } else if !*need_val && *pos >= *len {
+                            let (tref, kref) = (*table_loc, *key_ref);
+                            p.frames.pop();
+                            lmpack_unref(l, p.reg, tref);
+                            lmpack_unref(l, p.reg, kref);
+                            continue;
+                        } else {
+                            let (tref, kref) = (*table_loc, *key_ref);
+                            lmpack_geti(l, p.reg, tref);
+                            lmpack_geti(l, p.reg, kref);
+                            let res = lua_next(l, -2);
+                            debug_assert!(res != 0);
+                            if *need_val {
+                                lmpack_unref(l, p.reg, kref);
+                                lua_pushvalue(l, -2);
+                                *key_ref = lmpack_ref(l, p.reg);
+                                lua_replace(l, -2);
+                                *pos += 1;
+                                *need_val = false;
+                            } else {
+                                lua_pop(l, 1);
+                                *need_val = true;
+                            }
+                            lua_remove(l, -2);
+                        }
+                    }
+                }
+            }
+            have_value = false;
+
             if let Some(limit) = p.max_depth
-                && p.stack.len() >= limit
+                && p.frames.len() >= limit
             {
+                lua_settop(l, base_top);
                 return MPACK_NOMEM;
             }
-            let idx = p.stack.len();
-            p.stack.push(StackNode::default());
 
-            // Enter node `idx`
-            let mut wrote_chunk = false;
-            if idx > 0 {
-                let parent = p.stack[idx - 1];
-                lmpack_geti(l, p.reg, parent.ref0);
-                if parent.tok.kind > MPACK_TOKEN_MAP {
-                    let ptr = lua_tolstring(l, -1, ptr::null_mut());
-                    let bytes = core::slice::from_raw_parts(ptr, parent.tok.length as usize);
-                    out.extend_from_slice(bytes);
+            let ty = lua_type(l, -1);
+            match ty {
+                LUA_TBOOLEAN => {
+                    let tok = pack_boolean(lua_toboolean(l, -1) != 0);
+                    let _ = write_token(&tok, out);
                     lua_pop(l, 1);
-                    p.stack[idx].tok = Token {
-                        kind: MPACK_TOKEN_CHUNK,
-                        length: parent.tok.length,
-                        ..Token::default()
-                    };
-                    wrote_chunk = true;
-                } else if parent.tok.kind == MPACK_TOKEN_ARRAY {
-                    lua_pushnumber(l, (parent.pos + 1) as f64);
-                    lua_gettable(l, -2);
-                    lua_remove(l, -2);
-                } else if parent.tok.kind == MPACK_TOKEN_MAP {
-                    lmpack_geti(l, p.reg, parent.ref1);
-                    let res = lua_next(l, -2);
-                    debug_assert!(res != 0);
-                    if parent.key_visited {
-                        lmpack_unref(l, p.reg, parent.ref1);
+                }
+                LUA_TNUMBER => {
+                    let tok = pack_number(lua_tonumber(l, -1));
+                    let _ = write_token(&tok, out);
+                    lua_pop(l, 1);
+                }
+                LUA_TSTRING => {
+                    let mut is_bin = p.is_bin;
+                    if is_bin && p.is_bin_fn != LUA_NOREF {
+                        lua_checkstack(l, 4);
+                        lmpack_geti(l, p.reg, p.is_bin_fn);
                         lua_pushvalue(l, -2);
-                        p.stack[idx - 1].ref1 = lmpack_ref(l, p.reg);
-                        lua_replace(l, -2);
-                    } else {
+                        lua_call(l, 1, 1);
+                        is_bin = lua_toboolean(l, -1) != 0;
                         lua_pop(l, 1);
                     }
-                    lua_remove(l, -2);
-                }
-            } else {
-                lmpack_geti(l, p.reg, p.root);
-            }
-
-            if !wrote_chunk {
-                let ty = lua_type(l, -1);
-                let tok = match ty {
-                    LUA_TBOOLEAN => pack_boolean(lua_toboolean(l, -1) != 0),
-                    LUA_TNUMBER => pack_number(lua_tonumber(l, -1)),
-                    LUA_TSTRING => {
-                        let mut is_bin = p.is_bin;
-                        if is_bin && p.is_bin_fn != LUA_NOREF {
-                            lmpack_geti(l, p.reg, p.is_bin_fn);
-                            lua_pushvalue(l, -2);
-                            lua_call(l, 1, 1);
-                            is_bin = lua_toboolean(l, -1) != 0;
-                            lua_pop(l, 1);
-                        }
-                        let len = lmpack_objlen(l, None);
-                        if is_bin { pack_bin(len) } else { pack_str(len) }
+                    let mut slen: usize = 0;
+                    let ptr = lua_tolstring(l, -1, &raw mut slen);
+                    let len = slen.min(u32::MAX as usize) as u32;
+                    if let Some(limit) = p.max_depth
+                        && len > 0
+                        && p.frames.len() + 1 >= limit
+                    {
+                        lua_settop(l, base_top);
+                        return MPACK_NOMEM;
                     }
-                    LUA_TTABLE => {
-                        let has_meta = lua_getmetatable(l, -1) != 0;
-                        let mut has_mtdict = false;
-                        if has_meta && p.mtdict != LUA_NOREF {
-                            lmpack_geti(l, p.reg, p.mtdict);
-                            has_mtdict = lua_rawequal(l, -1, -2) != 0;
-                            lua_pop(l, 1);
-                        }
-                        let mut ext_tok: Option<Token> = None;
-                        if p.ext != LUA_NOREF && has_meta && !has_mtdict {
-                            lmpack_geti(l, p.reg, p.ext);
-                            lua_pushvalue(l, -2);
-                            lua_gettable(l, -2);
-                            if lua_isfunction(l, -1) {
-                                lua_pushvalue(l, -4);
-                                lua_call(l, 1, 2);
-                                let ext = lua_tonumber(l, -2);
-                                if lua_isnumber(l, -2) == 0
-                                    || ext < 0.0
-                                    || ext > 127.0
-                                    || (ext as i32) as f64 != ext
-                                {
-                                    lua_error_msg(
-                                        l,
-                                        c"the first result from ext packer must be an integer between 0 and 127",
-                                    );
-                                }
-                                if lua_isstring(l, -1) == 0 {
-                                    lua_error_msg(
-                                        l,
-                                        c"the second result from ext packer must be a string",
-                                    );
-                                }
-                                let len = lmpack_objlen(l, None);
-                                ext_tok = Some(pack_ext(ext as i32, len));
-                                lua_replace(l, -5);
-                                lua_pop(l, 3);
-                            } else {
-                                lua_pop(l, 1);
+                    let tok = if is_bin { pack_bin(len) } else { pack_str(len) };
+                    let _ = write_token(&tok, out);
+                    if len > 0 {
+                        let bytes = core::slice::from_raw_parts(ptr, len as usize);
+                        out.extend_from_slice(bytes);
+                    }
+                    lua_pop(l, 1);
+                }
+                LUA_TTABLE => {
+                    let has_meta = lua_getmetatable(l, -1) != 0;
+                    let mut has_mtdict = false;
+                    if has_meta && (p.reg == LUA_NOREF || p.mtdict != LUA_NOREF) {
+                        has_mtdict = lua_rawequal(l, -1, mtdict_idx) != 0;
+                    }
+                    let mut encoded_ext = false;
+                    if p.ext != LUA_NOREF && has_meta && !has_mtdict {
+                        lua_checkstack(l, 6);
+                        lmpack_geti(l, p.reg, p.ext);
+                        lua_pushvalue(l, -2);
+                        lua_gettable(l, -2);
+                        if lua_isfunction(l, -1) {
+                            lua_pushvalue(l, -4);
+                            lua_call(l, 1, 2);
+                            let ext = lua_tonumber(l, -2);
+                            if lua_isnumber(l, -2) == 0
+                                || ext < 0.0
+                                || ext > 127.0
+                                || (ext as i32) as f64 != ext
+                            {
+                                lua_error_msg(
+                                    l,
+                                    c"the first result from ext packer must be an integer between 0 and 127",
+                                );
                             }
-                        }
-                        if let Some(et) = ext_tok {
-                            et
+                            if lua_isstring(l, -1) == 0 {
+                                lua_error_msg(
+                                    l,
+                                    c"the second result from ext packer must be a string",
+                                );
+                            }
+                            let mut slen: usize = 0;
+                            let ptr = lua_tolstring(l, -1, &raw mut slen);
+                            let len = slen.min(u32::MAX as usize) as u32;
+                            if let Some(limit) = p.max_depth
+                                && len > 0
+                                && p.frames.len() + 1 >= limit
+                            {
+                                lua_settop(l, base_top);
+                                return MPACK_NOMEM;
+                            }
+                            let tok = pack_ext(ext as i32, len);
+                            let _ = write_token(&tok, out);
+                            if len > 0 {
+                                let bytes = core::slice::from_raw_parts(ptr, len as usize);
+                                out.extend_from_slice(bytes);
+                            }
+                            // Pop: ext_str, ext_type, ext_table, metatable, table.
+                            lua_pop(l, 5);
+                            encoded_ext = true;
                         } else {
-                            if has_meta {
-                                lua_pop(l, 1);
-                            }
-                            let mut is_cycle = false;
-                            for anc in p.stack[..idx].iter().rev() {
-                                lmpack_geti(l, p.reg, anc.ref0);
-                                if lua_rawequal(l, -1, -2) != 0 {
-                                    lua_pop(l, 2);
-                                    lmpack_pushnil(l);
-                                    is_cycle = true;
-                                    break;
-                                }
-                                lua_pop(l, 1);
-                            }
-                            if is_cycle {
-                                pack_nil()
+                            // Pop non-function result and ext_table.
+                            lua_pop(l, 2);
+                        }
+                    }
+                    if !encoded_ext {
+                        if has_meta {
+                            lua_pop(l, 1);
+                        }
+                        let val_idx = lua_gettop(l);
+                        let mut is_cycle = false;
+                        for anc in p.frames.iter().rev() {
+                            let (stk, loc) = anc.table_loc();
+                            let eq = if stk {
+                                lua_rawequal(l, loc, val_idx) != 0
                             } else {
-                                let mut is_array = !has_mtdict;
-                                let len = lmpack_objlen(l, Some(&mut is_array));
-                                if is_array {
-                                    pack_array(len)
+                                lmpack_geti(l, p.reg, loc);
+                                let r = lua_rawequal(l, -1, val_idx) != 0;
+                                lua_pop(l, 1);
+                                r
+                            };
+                            if eq {
+                                is_cycle = true;
+                                break;
+                            }
+                        }
+                        if is_cycle {
+                            let tok = pack_nil();
+                            let _ = write_token(&tok, out);
+                            lua_pop(l, 1);
+                        } else {
+                            let mut is_array = !has_mtdict;
+                            let len = lmpack_objlen(l, Some(&mut is_array));
+                            let tok = if is_array {
+                                pack_array(len)
+                            } else {
+                                pack_map(len)
+                            };
+                            let _ = write_token(&tok, out);
+                            if len == 0 {
+                                lua_pop(l, 1);
+                            } else if is_array {
+                                if p.reg == LUA_NOREF || lua_checkstack(l, 16) != 0 {
+                                    p.frames.push(PackFrame::Array {
+                                        on_stack: true,
+                                        table_loc: val_idx,
+                                        pos: 0,
+                                        len: len as usize,
+                                    });
                                 } else {
-                                    p.stack[idx].ref1 = LUA_REFNIL;
-                                    pack_map(len)
+                                    let tref = lmpack_ref(l, p.reg);
+                                    p.frames.push(PackFrame::Array {
+                                        on_stack: false,
+                                        table_loc: tref,
+                                        pos: 0,
+                                        len: len as usize,
+                                    });
                                 }
+                            } else if p.reg == LUA_NOREF || lua_checkstack(l, 16) != 0 {
+                                lua_pushnil(l);
+                                p.frames.push(PackFrame::Map {
+                                    on_stack: true,
+                                    table_loc: val_idx,
+                                    key_ref: LUA_NOREF,
+                                    pos: 0,
+                                    len: len as usize,
+                                    need_val: false,
+                                });
+                            } else {
+                                let tref = lmpack_ref(l, p.reg);
+                                p.frames.push(PackFrame::Map {
+                                    on_stack: false,
+                                    table_loc: tref,
+                                    key_ref: LUA_REFNIL,
+                                    pos: 0,
+                                    len: len as usize,
+                                    need_val: false,
+                                });
                             }
                         }
                     }
-                    LUA_TUSERDATA if lmpack_isnil(l, -1) => pack_nil(),
-                    other => {
-                        luaL_error(
-                            l,
-                            c"can't serialize object of type %d".as_ptr().cast(),
-                            other,
-                        );
-                        unreachable!()
-                    }
-                };
-                p.stack[idx].tok = tok;
-                p.stack[idx].ref0 = lmpack_ref(l, p.reg);
-                let _ = write_token(&tok, out);
-            }
-
-            // Pop finished nodes
-            loop {
-                let Some(top) = p.stack.last() else {
-                    return MPACK_OK;
-                };
-                if top.tok.kind > MPACK_TOKEN_CHUNK && top.pos < top.tok.length as usize {
-                    break;
                 }
-                let popped = p.stack.pop().unwrap();
-                if popped.tok.kind != MPACK_TOKEN_CHUNK {
-                    lmpack_unref(l, p.reg, popped.ref0);
-                    if popped.tok.kind == MPACK_TOKEN_MAP {
-                        lmpack_unref(l, p.reg, popped.ref1);
-                    }
+                LUA_TUSERDATA if lua_rawequal(l, -1, nil_idx) != 0 => {
+                    let tok = pack_nil();
+                    let _ = write_token(&tok, out);
+                    lua_pop(l, 1);
                 }
-                if let Some(parent) = p.stack.last_mut() {
-                    if popped.tok.kind == MPACK_TOKEN_CHUNK {
-                        parent.pos += popped.tok.length as usize;
-                    } else if parent.tok.kind == MPACK_TOKEN_MAP {
-                        if parent.key_visited {
-                            parent.pos += 1;
-                        }
-                        parent.key_visited = !parent.key_visited;
-                    } else {
-                        parent.pos += 1;
-                    }
-                } else {
-                    return MPACK_OK;
+                other => {
+                    luaL_error(
+                        l,
+                        c"can't serialize object of type %d".as_ptr().cast(),
+                        other,
+                    );
+                    unreachable!()
                 }
             }
         }
@@ -866,12 +1123,11 @@ unsafe extern "C-unwind" fn lmpack_packer_new(l: *mut State) -> i32 {
             }
         }
         let state = Box::new(PackerState {
-            stack: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
+            frames: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
             max_depth: None,
             reg,
             ext,
             mtdict,
-            root: LUA_NOREF,
             packing: false,
             is_bin,
             is_bin_fn,
@@ -910,13 +1166,10 @@ unsafe extern "C-unwind" fn lmpack_packer_pack(l: *mut State) -> i32 {
                 c"Packer instance already working. Use another Packer or mpack.encode() if you need to encode from the ext handler",
             );
         }
-        p.root = lmpack_ref(l, p.reg);
         let mut out = Vec::with_capacity(128);
         p.packing = true;
-        let _ = packer_unparse(l, p, &mut out);
+        let _ = packer_unparse(l, p, 2, &mut out);
         p.packing = false;
-        lmpack_unref(l, p.reg, p.root);
-        p.root = LUA_NOREF;
         lua_pushlstring(l, out.as_ptr(), out.len());
         1
     }
@@ -1149,24 +1402,19 @@ unsafe extern "C-unwind" fn lmpack_unpack(l: *mut State) -> i32 {
         } else {
             core::slice::from_raw_parts(ptr, len)
         };
-        lua_newtable(l);
-        let reg = luaL_ref(l, LUA_REGISTRYINDEX);
-        lua_getfield(l, LUA_REGISTRYINDEX, EMPTY_DICT_NAME.as_ptr().cast());
-        let mtdict = lmpack_ref(l, reg);
         let mut u = UnpackerState {
             reader: UnpackerReader::default(),
             stack: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
             exiting: false,
             max_depth: Some(MPACK_MAX_OBJECT_DEPTH as usize),
-            reg,
+            reg: LUA_NOREF,
             ext: LUA_NOREF,
-            mtdict,
+            mtdict: LUA_NOREF,
             unpacking: false,
             string_buf: Vec::new(),
             direct_chunk: None,
         };
         let (result, consumed) = unpacker_parse_slice(l, &mut u, slice);
-        luaL_unref(l, LUA_REGISTRYINDEX, reg);
         if result == MPACK_NOMEM {
             return lua_error_msg(l, c"object was too deep to unpack");
         }
@@ -1188,26 +1436,18 @@ unsafe extern "C-unwind" fn lmpack_pack(l: *mut State) -> i32 {
         if lua_gettop(l) != 1 {
             return lua_error_msg(l, c"expecting exactly 1 argument");
         }
-        lua_newtable(l);
-        let reg = luaL_ref(l, LUA_REGISTRYINDEX);
-        let root = lmpack_ref(l, reg);
-        lua_getfield(l, LUA_REGISTRYINDEX, EMPTY_DICT_NAME.as_ptr().cast());
-        let mtdict = lmpack_ref(l, reg);
         let mut p = PackerState {
-            stack: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
+            frames: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
             max_depth: Some(MPACK_MAX_OBJECT_DEPTH as usize),
-            reg,
+            reg: LUA_NOREF,
             ext: LUA_NOREF,
-            mtdict,
-            root,
+            mtdict: LUA_NOREF,
             packing: false,
             is_bin: false,
             is_bin_fn: LUA_NOREF,
         };
         let mut out = Vec::with_capacity(128);
-        let result = packer_unparse(l, &mut p, &mut out);
-        lmpack_unref(l, reg, root);
-        luaL_unref(l, LUA_REGISTRYINDEX, reg);
+        let result = packer_unparse(l, &mut p, 1, &mut out);
         if result == MPACK_NOMEM {
             return lua_error_msg(l, c"object was too deep to pack");
         }
