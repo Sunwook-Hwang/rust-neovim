@@ -41,38 +41,12 @@ const K_MOUSELEFT: i32 = key(253, b'M');
 const K_MOUSERIGHT: i32 = key(253, b'N');
 const K_MOUSEMOVE: i32 = key(253, b'd');
 const K_ZERO: i32 = key(255, b'X');
-const KEY_NONE: i32 = 0;
-const KEY_ENTER: i32 = 1;
-const KEY_TAB: i32 = 2;
-const KEY_BACKSPACE: i32 = 3;
-const KEY_ESCAPE: i32 = 4;
-const KEY_UP: i32 = 5;
-const KEY_DOWN: i32 = 6;
-const KEY_LEFT: i32 = 7;
-const KEY_RIGHT: i32 = 8;
-const KEY_INS: i32 = 9;
-const KEY_DEL: i32 = 10;
-const KEY_HOME: i32 = 11;
-const KEY_END: i32 = 12;
-const KEY_PAGEUP: i32 = 13;
-const KEY_PAGEDOWN: i32 = 14;
-const KEY_FUNCTION_0: i32 = 256;
-const KEY_KP_0: i32 = 512;
-const KEY_KP_1: i32 = 513;
-const KEY_KP_2: i32 = 514;
-const KEY_KP_3: i32 = 515;
-const KEY_KP_4: i32 = 516;
-const KEY_KP_5: i32 = 517;
-const KEY_KP_6: i32 = 518;
-const KEY_KP_7: i32 = 519;
-const KEY_KP_8: i32 = 520;
-const KEY_KP_9: i32 = 521;
-const KEY_KP_MULT: i32 = 522;
-const KEY_KP_PLUS: i32 = 523;
-const KEY_KP_MINUS: i32 = 525;
-const KEY_KP_PERIOD: i32 = 526;
-const KEY_KP_DIVIDE: i32 = 527;
-const KEY_KP_ENTER: i32 = 528;
+use super::vterm::keyboard::{
+    KEY_BACKSPACE, KEY_DEL, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_FUNCTION_0, KEY_HOME,
+    KEY_INS, KEY_KP_0, KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6, KEY_KP_7,
+    KEY_KP_8, KEY_KP_9, KEY_KP_DIVIDE, KEY_KP_ENTER, KEY_KP_MINUS, KEY_KP_MULT, KEY_KP_PERIOD,
+    KEY_KP_PLUS, KEY_LEFT, KEY_NONE, KEY_PAGEDOWN, KEY_PAGEUP, KEY_RIGHT, KEY_TAB, KEY_UP,
+};
 
 unsafe extern "C" fn reovim_terminal_convert_modifiers(key: *mut i32, modifiers: *mut i32) {
     unsafe {
@@ -106,7 +80,7 @@ unsafe extern "C" fn reovim_terminal_convert_modifiers(key: *mut i32, modifiers:
         }
     }
 }
-unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> i32 {
+unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> u32 {
     unsafe {
         reovim_terminal_convert_modifiers(key, modifiers);
         if *key >= 0 {
@@ -146,12 +120,12 @@ unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut 
             (b'K', b'7') => KEY_KP_MINUS,
             (b'K', b'9') => KEY_KP_MULT,
             (b'K', b'8') => KEY_KP_DIVIDE,
-            (b'k', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 1 + i32::from(n - b'1'),
-            (b'F', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 11 + i32::from(n - b'1'),
-            (b'F', n @ b'A'..=b'Z') => KEY_FUNCTION_0 + 20 + i32::from(n - b'A'),
-            (b'F', n @ b'a'..=b'r') => KEY_FUNCTION_0 + 46 + i32::from(n - b'a'),
+            (b'k', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 1 + u32::from(n - b'1'),
+            (b'F', n @ b'1'..=b'9') => KEY_FUNCTION_0 + 11 + u32::from(n - b'1'),
+            (b'F', n @ b'A'..=b'Z') => KEY_FUNCTION_0 + 20 + u32::from(n - b'A'),
+            (b'F', n @ b'a'..=b'r') => KEY_FUNCTION_0 + 46 + u32::from(n - b'a'),
             (b'k', b';') => KEY_FUNCTION_0 + 10,
-            (253, n @ 6..=17) => KEY_FUNCTION_0 + 1 + i32::from(n - 6),
+            (253, n @ 6..=17) => KEY_FUNCTION_0 + 1 + u32::from(n - 6),
             _ => KEY_NONE,
         }
     }
@@ -171,9 +145,6 @@ pub(super) struct Mouse {
     pub(super) scroll_right: i32,
     pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
 }
-use crate::ffi::vterm::{
-    vterm_keyboard_key, vterm_keyboard_unichar, vterm_mouse_button, vterm_mouse_move,
-};
 
 pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: i32) {
     unsafe {
@@ -182,11 +153,15 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: 
         }
         let mut modifiers = 0;
         let key = reovim_terminal_convert_key(&raw mut c, &raw mut modifiers);
-        if key != KEY_NONE {
-            vterm_keyboard_key(vt(term), key, modifiers);
-        } else if c >= 0 {
-            vterm_keyboard_unichar(vt(term), c as u32, modifiers);
-        }
+        emulator::with(term, |vt, host| {
+            vt.with_dispatch(host, |st, d| {
+                if key != KEY_NONE {
+                    st.keyboard_key(key, modifiers as u32, d);
+                } else if c >= 0 {
+                    st.keyboard_unichar(c as u32, modifiers as u32, d);
+                }
+            });
+        });
     }
 }
 unsafe extern "C" fn reovim_terminal_mouse_action(
@@ -198,10 +173,14 @@ unsafe extern "C" fn reovim_terminal_mouse_action(
     modifiers: i32,
 ) {
     unsafe {
-        vterm_mouse_move(vt(term), row, col, modifiers);
-        if button != 0 {
-            vterm_mouse_button(vt(term), button, pressed, modifiers);
-        }
+        emulator::with(term, |vt, host| {
+            vt.with_dispatch(host, |st, d| {
+                st.mouse_move(row, col, modifiers as u32, d);
+                if button != 0 {
+                    st.mouse_button(button, pressed, modifiers as u32, d);
+                }
+            });
+        });
     }
 }
 pub(super) fn button(c: i32) -> Option<(i32, bool)> {

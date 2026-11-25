@@ -1,5 +1,6 @@
 //! Move bytes between the emulator, terminal buffer and channel.
 pub(crate) mod cells;
+mod emulator;
 mod keys;
 mod mode;
 pub(crate) use mode::reovim_terminal_enter;
@@ -31,7 +32,6 @@ type Writer = unsafe extern "C" fn(*const u8, usize, *mut c_void);
 #[repr(C)]
 pub(super) struct Transport {
     pub(super) vt: usize,
-    pub(super) vts: usize,
     pub(super) closed: usize,
     pub(super) suspended: usize,
     pub(super) buf_handle: usize,
@@ -49,11 +49,6 @@ pub(super) struct Transport {
     pub(super) refresh: unsafe extern "C" fn(Terminal),
     pub(super) bell: u32,
 }
-use crate::ffi::vterm::{
-    vterm_get_size, vterm_input_write, vterm_keyboard_end_paste, vterm_keyboard_start_paste,
-    vterm_obtain_state, vterm_screen_flush_damage, vterm_state_focus_in, vterm_state_focus_out,
-    vterm_state_set_penattr, vterm_state_set_termprop,
-};
 #[cfg(feature = "exitfree")]
 use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::input::buffer::retired::getcmdkeycmd;
@@ -71,8 +66,19 @@ use crate::autocmd::{block_autocmds, unblock_autocmds};
 unsafe fn current() -> Terminal {
     unsafe { read(*CURBUF, retired::transport().buf_term) }
 }
-unsafe fn vt(term: Terminal) -> Terminal {
-    unsafe { read(term, retired::transport().vt) }
+/// `vterm_keyboard_start_paste` / `vterm_keyboard_end_paste`.
+unsafe fn paste_bracket(term: Terminal, start: bool) {
+    unsafe {
+        emulator::with(term, |vt, host| {
+            vt.with_dispatch(host, |st, d| {
+                if start {
+                    st.keyboard_start_paste(d);
+                } else {
+                    st.keyboard_end_paste(d);
+                }
+            });
+        });
+    }
 }
 unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
     if len == 0 {
@@ -106,11 +112,6 @@ unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: 
         }
     }
 }
-unsafe extern "C" fn reovim_term_output_callback(data: *const u8, len: usize, term: Terminal) {
-    unsafe {
-        reovim_terminal_send(term, data, len);
-    }
-}
 unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
     let flag = match c {
         8 => 1,
@@ -129,11 +130,7 @@ unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed
     unsafe {
         let field = retired::transport().stream;
         if read::<bool>(term, field) != streamed {
-            if streamed {
-                vterm_keyboard_start_paste(vt(current()))
-            } else {
-                vterm_keyboard_end_paste(vt(current()))
-            }
+            paste_bracket(current(), streamed);
         }
         write(term, field, streamed);
     }
@@ -149,7 +146,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
     unsafe {
         let stream = retired::transport().stream;
         if !read::<bool>(current(), stream) {
-            vterm_keyboard_start_paste(vt(current()));
+            paste_bracket(current(), true);
         }
         let mut buffer = Vec::with_capacity((*lines).size);
         for _ in 0..count {
@@ -171,7 +168,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
             }
         }
         if !read::<bool>(current(), stream) {
-            vterm_keyboard_end_paste(vt(current()));
+            paste_bracket(current(), false);
         }
     }
 }
@@ -211,23 +208,16 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
                 }
                 buf.push(byte);
             }
-            vterm_input_write(
-                vt(term),
-                if buf.is_empty() {
-                    ptr::null()
-                } else {
-                    buf.as_ptr()
-                },
-                buf.len(),
-            );
-        } else {
-            vterm_input_write(vt(term), data, len);
+            if !emulator::input(term, &buf) {
+                return;
+            }
+        } else if !emulator::input(term, slice::from_raw_parts(data, len)) {
+            return;
         }
-        vterm_screen_flush_damage(read(term, h.vts));
+        emulator::with(term, |vt, host| vt.screen.flush_damage(host));
         if read::<bool>(term, h.sync_pending) {
             write(term, h.sync_pending, false);
-            let mut height = 0;
-            vterm_get_size(vt(term), &raw mut height, ptr::null_mut());
+            let height = emulator::size(term).map_or(0, |(rows, _)| rows);
             write(term, h.start, 0i32);
             write(term, h.end, height);
             let mut argv = [ptr::null_mut(); 10];
@@ -262,12 +252,15 @@ unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
 }
 unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
     unsafe {
-        let state = vterm_obtain_state(vt(term));
-        if focus {
-            vterm_state_focus_in(state)
-        } else {
-            vterm_state_focus_out(state)
-        }
+        emulator::with(term, |vt, host| {
+            vt.with_dispatch(host, |st, d| {
+                if focus {
+                    st.focus_in(d);
+                } else {
+                    st.focus_out(d);
+                }
+            });
+        });
     }
 }
 unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {

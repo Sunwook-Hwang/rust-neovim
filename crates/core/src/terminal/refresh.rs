@@ -21,20 +21,6 @@ use crate::{
     value::mbyte::direct::mb_check_adjust_col,
 };
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct Rect {
-    start: i32,
-    end: i32,
-    left: i32,
-    right: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct Pos {
-    row: i32,
-    col: i32,
-}
-#[repr(C)]
 pub(super) struct Refresh {
     pub(super) row: usize,
     pub(super) col: usize,
@@ -72,7 +58,6 @@ pub(super) struct Refresh {
     pub(super) ver: i32,
 }
 use crate::cursor::retired::entry_coladvance as coladvance;
-use crate::ffi::vterm::vterm_set_size;
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {
         let h = retired::refresh_host();
@@ -132,31 +117,13 @@ pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_term_damage(area: Rect, term: Terminal) -> i32 {
-    unsafe {
-        reovim_terminal_invalidate_terminal(term, area.start, area.end);
-    }
-    1
-}
-pub(super) unsafe extern "C" fn reovim_term_moverect(dest: Rect, src: Rect, term: Terminal) -> i32 {
-    unsafe {
-        reovim_terminal_invalidate_terminal(term, dest.start.min(src.start), dest.end.max(src.end));
-    }
-    1
-}
-pub(super) unsafe extern "C" fn reovim_term_movecursor(
-    pos: Pos,
-    _old: Pos,
-    _visible: i32,
-    term: Terminal,
-) -> i32 {
+pub(super) unsafe fn reovim_term_movecursor(term: Terminal, row: i32, col: i32) {
     unsafe {
         let h = retired::refresh_host();
-        write(term, h.row, pos.row);
-        write(term, h.col, pos.col);
+        write(term, h.row, row);
+        write(term, h.col, col);
         reovim_terminal_invalidate_terminal(term, -1, -1);
     }
-    1
 }
 pub(super) unsafe extern "C" fn reovim_terminal_check_refresh() {
     unsafe {
@@ -219,9 +186,9 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
         }
         let h = retired::refresh_host();
         let t = retired::transport();
-        let mut curh = 0;
-        let mut curw = 0;
-        vterm_get_size(vt(term), &raw mut curh, &raw mut curw);
+        let Some((curh, curw)) = emulator::size(term) else {
+            return;
+        };
         let (mut w, mut height) = (0u16, 0u16);
         windows(|win| {
             if !is_aucmd_win(win) {
@@ -235,8 +202,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
         if w == 0 || height == 0 || (curw == i32::from(w) && curh == i32::from(height)) {
             return;
         }
-        vterm_set_size(vt(term), i32::from(height), i32::from(w));
-        vterm_screen_flush_damage(read(term, t.vts));
+        emulator::with(term, |vt, host| {
+            vt.set_size(i32::from(height), i32::from(w), host);
+            vt.screen.flush_damage(host);
+        });
         write(term, h.resize, true);
         reovim_terminal_invalidate_terminal(term, -1, -1);
     }
@@ -249,9 +218,7 @@ unsafe extern "C" fn reovim_terminal_refresh_size(term: Terminal, _buf: Terminal
             return false;
         }
         write(term, h.resize, false);
-        let mut height = 0;
-        let mut width = 0;
-        vterm_get_size(vt(term), &raw mut height, &raw mut width);
+        let (height, width) = emulator::size(term).unwrap_or_default();
         write(term, t.start, 0i32);
         write(term, t.end, height);
         read::<unsafe extern "C" fn(u16, u16, Terminal)>(term, h.resize_cb)(
@@ -357,6 +324,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
         let t = retired::transport();
         let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
         if buf.is_null() {
+            return;
+        }
+        if emulator::busy(term) {
+            // Reached from editor code run by an emulator callback: retry later.
+            reovim_terminal_invalidate_terminal(term, -1, -1);
             return;
         }
         let n: i32 = read(buf, h.buf_lines);

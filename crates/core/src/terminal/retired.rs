@@ -3,12 +3,13 @@
 use super::{
     MAIN_LOOP, REOVIM_OPTION_HOST, Terminal, Transport,
     cells::{self, Cells},
+    emulator::Emulator,
     keys::Mouse,
     mode::Layout as ModeLayout,
     owner::{self, Owner},
-    refresh::{self, Pos, Rect, Refresh},
-    requests::{self, Properties, Requests},
-    shape_table, vterm_state_set_penattr, vterm_state_set_termprop,
+    refresh::{self, Refresh},
+    requests::{Properties, Requests},
+    shape_table,
 };
 use crate::{
     event::{multiqueue::Queue, runtime as event_runtime},
@@ -54,7 +55,6 @@ const EVENT_TEXTCHANGEDT: i32 = 127;
 const VV_TERMREQUEST: i32 = 10;
 const AUGROUP_ALL: i32 = -3;
 const VTERM_SELECTION_PRIMARY: i32 = 2;
-const VTERM_DAMAGE_SCROLL: i32 = 3;
 const SHAPE_IDX_TERM: usize = 17;
 const SHAPE_BLOCK: i32 = 0;
 const SHAPE_HOR: i32 = 1;
@@ -70,9 +70,6 @@ const K_COMMAND: i32 = -26877;
 const K_LUA: i32 = -26621;
 const K_IGNORE: i32 = -13821;
 const K_NOP: i32 = -25085;
-const VTERM_ATTR_URI: i32 = 13;
-const VTERM_VALUETYPE_INT: i32 = 2;
-const VTERM_PROP_TITLE: i32 = 4;
 
 const WI_WIN_OFF: usize = 0;
 const WI_MARK_LNUM_OFF: usize = 8;
@@ -118,8 +115,7 @@ struct TermPending {
 #[repr(C)]
 struct TermData {
     opts: TerminalOptions,
-    vt: *mut c_void,
-    vts: *mut c_void,
+    vt: *mut Emulator,
     textbuf: [u8; TEXTBUF_SIZE],
     sb_buffer: *mut *mut c_void,
     sb_current: usize,
@@ -146,68 +142,10 @@ struct TermData {
     synchronized_output: bool,
     sync_flush_pending: bool,
     color_set: [bool; 16],
-    selection_buffer: *mut u8,
     selection: Builder,
     termrequest_buffer: Builder,
     termrequest_terminator: i32,
     refcount: usize,
-}
-
-#[repr(C)]
-#[derive(Copy, Clone)]
-struct VTermStringFragment {
-    str_: *const u8,
-    bits: u32,
-    terminator: i32,
-}
-
-impl VTermStringFragment {
-    fn len(self) -> usize {
-        (self.bits & 0x3fff_ffff) as usize
-    }
-    fn initial(self) -> bool {
-        (self.bits >> 30) & 1 != 0
-    }
-    fn final_(self) -> bool {
-        (self.bits >> 31) & 1 != 0
-    }
-}
-
-#[repr(C)]
-pub(crate) union VTermValue {
-    number: i32,
-    string: VTermStringFragment,
-}
-
-#[repr(C)]
-struct VTermScreenCallbacks {
-    damage: Option<unsafe extern "C" fn(Rect, Terminal) -> i32>,
-    moverect: Option<unsafe extern "C" fn(Rect, Rect, Terminal) -> i32>,
-    movecursor: Option<unsafe extern "C" fn(Pos, Pos, i32, Terminal) -> i32>,
-    settermprop: Option<unsafe extern "C" fn(i32, *mut VTermValue, Terminal) -> i32>,
-    bell: Option<unsafe extern "C" fn(Terminal) -> i32>,
-    resize: Option<unsafe extern "C" fn(i32, i32, Terminal) -> i32>,
-    theme: Option<unsafe extern "C" fn(*mut bool, Terminal) -> i32>,
-    sb_pushline: Option<unsafe extern "C" fn(i32, *const cells::Cell, Terminal) -> i32>,
-    sb_popline: Option<unsafe extern "C" fn(i32, *mut cells::Cell, Terminal) -> i32>,
-    sb_clear: Option<unsafe extern "C" fn(Terminal) -> i32>,
-}
-
-#[repr(C)]
-struct VTermSelectionCallbacks {
-    set: Option<unsafe extern "C" fn(i32, VTermStringFragment, Terminal) -> i32>,
-    query: Option<unsafe extern "C" fn(i32, Terminal) -> i32>,
-}
-
-#[repr(C)]
-struct VTermStateFallbacks {
-    control: *const c_void,
-    csi: *const c_void,
-    osc: Option<unsafe extern "C" fn(i32, VTermStringFragment, Terminal) -> i32>,
-    dcs: Option<unsafe extern "C" fn(*const u8, usize, VTermStringFragment, Terminal) -> i32>,
-    apc: Option<unsafe extern "C" fn(VTermStringFragment, Terminal) -> i32>,
-    pm: *const c_void,
-    sos: *const c_void,
 }
 
 unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
@@ -222,162 +160,6 @@ unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
 static mut INVALIDATED_TERMINALS: MaybeUninit<Set> = MaybeUninit::zeroed();
 static mut REFRESH_TIMER: [u64; 32] = [0; 32];
 static mut REFRESH_PENDING: bool = false;
-
-unsafe extern "C" fn term_settermprop_cb(prop: i32, val: *mut VTermValue, data: Terminal) -> i32 {
-    unsafe {
-        if prop == VTERM_PROP_TITLE {
-            let frag = (*val).string;
-            requests::reovim_term_settermprop(
-                prop,
-                0,
-                frag.str_,
-                frag.len(),
-                frag.initial(),
-                frag.final_(),
-                data,
-            )
-        } else {
-            requests::reovim_term_settermprop(
-                prop,
-                (*val).number,
-                ptr::null(),
-                0,
-                false,
-                false,
-                data,
-            )
-        }
-    }
-}
-
-unsafe extern "C" fn term_selection_set_cb(
-    mask: i32,
-    frag: VTermStringFragment,
-    user: Terminal,
-) -> i32 {
-    unsafe {
-        requests::reovim_term_selection_set(
-            mask,
-            frag.str_,
-            frag.len(),
-            frag.initial(),
-            frag.final_(),
-            user,
-        )
-    }
-}
-
-unsafe extern "C" fn on_osc_cb(command: i32, frag: VTermStringFragment, user: Terminal) -> i32 {
-    unsafe {
-        requests::reovim_terminal_on_osc(
-            command,
-            frag.str_,
-            frag.len(),
-            frag.initial(),
-            frag.final_(),
-            frag.terminator,
-            user,
-        )
-    }
-}
-
-unsafe extern "C" fn on_dcs_cb(
-    command: *const u8,
-    commandlen: usize,
-    frag: VTermStringFragment,
-    user: Terminal,
-) -> i32 {
-    unsafe {
-        requests::reovim_terminal_on_dcs(
-            command,
-            commandlen,
-            frag.str_,
-            frag.len(),
-            frag.initial(),
-            frag.final_(),
-            frag.terminator,
-            user,
-        )
-    }
-}
-
-unsafe extern "C" fn on_apc_cb(frag: VTermStringFragment, user: Terminal) -> i32 {
-    unsafe {
-        requests::reovim_terminal_on_apc(
-            frag.str_,
-            frag.len(),
-            frag.initial(),
-            frag.final_(),
-            frag.terminator,
-            user,
-        )
-    }
-}
-
-static mut VTERM_SCREEN_CALLBACKS: VTermScreenCallbacks = VTermScreenCallbacks {
-    damage: Some(refresh::reovim_term_damage),
-    moverect: Some(refresh::reovim_term_moverect),
-    movecursor: Some(refresh::reovim_term_movecursor),
-    settermprop: Some(term_settermprop_cb),
-    bell: Some(super::reovim_term_bell),
-    resize: None,
-    theme: Some(super::reovim_term_theme),
-    sb_pushline: Some(cells::reovim_term_sb_push),
-    sb_popline: Some(cells::reovim_term_sb_pop),
-    sb_clear: Some(cells::reovim_term_sb_clear),
-};
-
-static mut VTERM_SELECTION_CALLBACKS: VTermSelectionCallbacks = VTermSelectionCallbacks {
-    set: Some(term_selection_set_cb),
-    query: None,
-};
-
-static mut VTERM_FALLBACKS: VTermStateFallbacks = VTermStateFallbacks {
-    control: ptr::null(),
-    csi: ptr::null(),
-    osc: Some(on_osc_cb),
-    dcs: Some(on_dcs_cb),
-    apc: Some(on_apc_cb),
-    pm: ptr::null(),
-    sos: ptr::null(),
-};
-
-unsafe extern "C" fn screen_attrs(a: *const MaybeUninit<u32>) -> u32 {
-    unsafe {
-        let bits = (*a).assume_init();
-        let bold = bits & 1;
-        let underline = (bits >> 1) & 3;
-        let italic = (bits >> 3) & 1;
-        let blink = (bits >> 4) & 1;
-        let reverse = (bits >> 5) & 1;
-        let conceal = (bits >> 6) & 1;
-        let strike = (bits >> 7) & 1;
-        let dim = (bits >> 18) & 1;
-        let overline = (bits >> 19) & 1;
-        bold | (dim << 1)
-            | (blink << 2)
-            | (conceal << 3)
-            | (overline << 4)
-            | (italic << 5)
-            | (reverse << 6)
-            | (strike << 7)
-            | (underline << 8)
-    }
-}
-
-unsafe extern "C" fn set_uri(state: Terminal, attr: i32) {
-    unsafe {
-        let mut val = VTermValue { number: attr };
-        vterm_state_set_penattr(state, VTERM_ATTR_URI, VTERM_VALUETYPE_INT, &raw mut val);
-    }
-}
-
-unsafe extern "C" fn set_prop_int(state: Terminal, prop: i32, num: i32) {
-    unsafe {
-        let mut val = VTermValue { number: num };
-        vterm_state_set_termprop(state, prop, &raw mut val);
-    }
-}
 
 unsafe extern "C" fn run_command_key() {
     unsafe {
@@ -443,7 +225,6 @@ static REQUESTS: Requests = Requests {
     vvar: VV_TERMREQUEST,
     group: AUGROUP_ALL,
     primary: VTERM_SELECTION_PRIMARY,
-    set_uri,
 };
 static PROPERTIES: OnceLock<Properties> = OnceLock::new();
 static REFRESH: OnceLock<Refresh> = OnceLock::new();
@@ -454,7 +235,6 @@ pub(super) fn transport() -> &'static Transport {
     TRANSPORT.get_or_init(|| unsafe {
         Transport {
             vt: offset_of!(TermData, vt),
-            vts: offset_of!(TermData, vts),
             closed: offset_of!(TermData, closed),
             suspended: offset_of!(TermData, suspended),
             buf_handle: offset_of!(TermData, buf_handle),
@@ -519,7 +299,6 @@ pub(super) fn cells() -> &'static Cells {
             max_attrs: TERM_ATTRS_MAX,
             mark_term: K_MARK_ADJUST_TERM,
             ext_undo: K_EXTMARK_UNDO,
-            attrs: screen_attrs,
             highlight: [
                 2, 512, 32768, 65536, 131072, 4, 1, 128, 8, 24, 16, 4096, 2048,
             ],
@@ -610,7 +389,6 @@ pub(super) fn owner() -> &'static Owner {
             sb: offset_of!(TermData, sb_buffer),
             current_rows: offset_of!(TermData, sb_current),
             title: offset_of!(TermData, title),
-            selection_buf: offset_of!(TermData, selection_buffer),
             selection: offset_of!(TermData, selection),
             request: offset_of!(TermData, termrequest_buffer),
             pending: offset_of!(TermData, pending) + offset_of!(TermPending, events),
@@ -625,9 +403,6 @@ pub(super) fn owner() -> &'static Owner {
             cursor: reovim_window_host.win_cursor(),
             scb: crate::value::window::WIN_SCROLLBIND,
             crb: crate::value::window::WIN_CURSORBIND,
-            screen_cbs: (&raw mut VTERM_SCREEN_CALLBACKS).cast(),
-            fallback: (&raw mut VTERM_FALLBACKS).cast(),
-            select_cbs: (&raw mut VTERM_SELECTION_CALLBACKS).cast(),
             shape: (&raw mut shape_table)
                 .cast::<crate::cursor::shape::Entry>()
                 .add(SHAPE_IDX_TERM),
@@ -637,14 +412,12 @@ pub(super) fn owner() -> &'static Owner {
             local: OPT_LOCAL,
             string_kind: K_OPT_VAL_TYPE_STRING,
             empty: ML_EMPTY,
-            damage: VTERM_DAMAGE_SCROLL,
             block: SHAPE_BLOCK,
             hor: SHAPE_HOR,
             ver: SHAPE_VER,
             open: EVENT_TERMOPEN,
             close_event: EVENT_TERMCLOSE,
             group: AUGROUP_ALL,
-            set_prop: set_prop_int,
         }
     })
 }

@@ -1,4 +1,12 @@
 //! Mirror libvterm screen cells and scrollback rows into Neovim buffers.
+use super::vterm::{
+    pen::{COLOR_DEFAULT_BG, COLOR_DEFAULT_FG, Color},
+    screen::{
+        Attrs, BLINK, BOLD, CONCEAL, DIM, ITALIC, OVERLINE, REVERSE, STRIKE, ScreenCell as Cell,
+        UNDERLINE,
+    },
+    state::{Pos, State},
+};
 use super::*;
 use crate::{
     allocation::{xfree, xmalloc},
@@ -13,38 +21,11 @@ use crate::{
     },
     value::marks::direct::mark_adjust_buf,
 };
-use core::mem::{self, MaybeUninit};
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Color {
-    tag: u8,
-    channels: [MaybeUninit<u8>; 3],
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Cell {
-    glyph: u32,
-    width: i8,
-    attrs: MaybeUninit<u32>,
-    fg: Color,
-    bg: Color,
-    uri: i32,
-}
-impl Default for Cell {
-    fn default() -> Self {
-        unsafe { mem::zeroed() }
-    }
-}
+use core::mem;
 #[repr(C)]
 struct Row {
     cols: usize,
     cells: [Cell; 0],
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Pos {
-    row: i32,
-    col: i32,
 }
 #[repr(C)]
 pub(super) struct Cells {
@@ -69,10 +50,8 @@ pub(super) struct Cells {
     pub(super) max_attrs: i32,
     pub(super) mark_term: i32,
     pub(super) ext_undo: i32,
-    pub(super) attrs: unsafe extern "C" fn(*const MaybeUninit<u32>) -> u32,
     pub(super) highlight: [i32; 13],
 }
-use crate::ffi::vterm::{vterm_screen_get_cell, vterm_state_convert_color_to_rgb};
 unsafe fn rows(term: Terminal) -> *mut *mut Row {
     unsafe { read(term, retired::cells().rows) }
 }
@@ -117,20 +96,16 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
         true
     }
 }
-pub(super) unsafe extern "C" fn reovim_term_sb_push(
-    cols: i32,
-    cells: *const Cell,
-    term: Terminal,
-) -> i32 {
+pub(super) unsafe fn reovim_term_sb_push(cells: &[Cell], term: Terminal) {
     unsafe {
         if !reovim_term_may_alloc_scrollback(term, ptr::null_mut()) {
-            return 0;
+            return;
         }
         let h = retired::cells();
         let rows = rows(term);
         let count: usize = read(term, h.current);
         let limit: usize = read(term, h.capacity);
-        let cols = cols as usize;
+        let cols = cells.len();
         let mut row = ptr::null_mut();
         let retained = if count == limit {
             let last = *rows.add(count - 1);
@@ -146,7 +121,7 @@ pub(super) unsafe extern "C" fn reovim_term_sb_push(
         };
         ptr::copy(rows, rows.add(1), retained);
         if row.is_null() {
-            row = xmalloc(mem::size_of::<Row>() + cols * mem::size_of::<Cell>()).cast::<Row>();
+            row = xmalloc(mem::size_of::<Row>() + mem::size_of_val(cells)).cast::<Row>();
             (*row).cols = cols;
         }
         *rows = row;
@@ -157,21 +132,16 @@ pub(super) unsafe extern "C" fn reovim_term_sb_push(
         if pending < (limit as i32) {
             write(term, h.pending, pending + 1);
         }
-        ptr::copy_nonoverlapping(cells, (*row).cells.as_mut_ptr(), cols);
+        ptr::copy_nonoverlapping(cells.as_ptr(), (*row).cells.as_mut_ptr(), cols);
         mark_dirty(term);
-        1
     }
 }
-pub(super) unsafe extern "C" fn reovim_term_sb_pop(
-    cols: i32,
-    cells: *mut Cell,
-    term: Terminal,
-) -> i32 {
+pub(super) unsafe fn reovim_term_sb_pop(cells: &mut [Cell], term: Terminal) -> bool {
     unsafe {
         let h = retired::cells();
         let count: usize = read(term, h.current);
         if count == 0 {
-            return 0;
+            return false;
         }
         let pending: i32 = read(term, h.pending);
         if pending > 0 {
@@ -183,16 +153,15 @@ pub(super) unsafe extern "C" fn reovim_term_sb_pop(
         let row = *rows;
         write(term, h.current, count - 1);
         ptr::copy(rows.add(1), rows, count - 1);
-        let cols = cols as usize;
-        let copy = cols.min((*row).cols);
-        ptr::copy_nonoverlapping((*row).cells.as_ptr(), cells, copy);
-        for col in copy..cols {
-            (*cells.add(col)).glyph = 0;
-            (*cells.add(col)).width = 1;
+        let copy = cells.len().min((*row).cols);
+        ptr::copy_nonoverlapping((*row).cells.as_ptr(), cells.as_mut_ptr(), copy);
+        for cell in &mut cells[copy..] {
+            cell.schar = 0;
+            cell.width = 1;
         }
         xfree(row.cast());
         mark_dirty(term);
-        1
+        true
     }
 }
 pub(super) unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
@@ -245,8 +214,9 @@ unsafe extern "C" fn reovim_terminal_fetch_cell(
                 return false;
             }
             ptr::copy_nonoverlapping((*saved).cells.as_ptr().add(col as usize), cell, 1);
-        } else {
-            vterm_screen_get_cell(read(term, retired::transport().vts), Pos { row, col }, cell);
+        } else if let Some(Some(c)) = emulator::get(term, |vt| vt.screen.get_cell(Pos { row, col }))
+        {
+            cell.write(c);
         }
         true
     }
@@ -260,8 +230,8 @@ unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col
         while col < end_col {
             let mut cell = Cell::default();
             reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
-            if cell.glyph != 0 {
-                schar_get_adv(&raw mut dest, cell.glyph);
+            if cell.schar != 0 {
+                schar_get_adv(&raw mut dest, cell.schar);
                 end = dest;
             } else {
                 *dest = b' ';
@@ -272,14 +242,23 @@ unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col
         *end = 0;
     }
 }
-unsafe extern "C" fn reovim_terminal_get_rgb(state: Terminal, source: *const Color) -> i32 {
-    unsafe {
-        let mut col = *source;
-        vterm_state_convert_color_to_rgb(state, &raw mut col);
-        i32::from(col.channels[0].assume_init()) << 16
-            | i32::from(col.channels[1].assume_init()) << 8
-            | i32::from(col.channels[2].assume_init())
-    }
+/// The cell attributes in the order of `highlight[..8]`, underline from bit 8.
+fn term_attr_bits(a: Attrs) -> u32 {
+    let bit = |f| u32::from(a.get(f));
+    bit(BOLD)
+        | bit(DIM) << 1
+        | bit(BLINK) << 2
+        | bit(CONCEAL) << 3
+        | bit(OVERLINE) << 4
+        | bit(ITALIC) << 5
+        | bit(REVERSE) << 6
+        | bit(STRIKE) << 7
+        | bit(UNDERLINE) << 8
+}
+fn reovim_terminal_get_rgb(state: &State, source: &Color) -> i32 {
+    let mut col = *source;
+    state.convert_color_to_rgb(&mut col);
+    i32::from(col.red) << 16 | i32::from(col.green) << 8 | i32::from(col.blue)
 }
 unsafe extern "C" fn reovim_terminal_get_underline_hl_flag(underline: u32) -> i32 {
     let f = retired::cells().highlight;
@@ -298,10 +277,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
 ) {
     unsafe {
         let h = retired::cells();
-        let mut height = 0;
-        let mut width = 0;
-        vterm_get_size(vt(term), &raw mut height, &raw mut width);
-        let state = vterm_obtain_state(vt(term));
+        // Nothing to report while the emulator is in use.
+        let Some((height, width)) = emulator::size(term) else {
+            return;
+        };
         debug_assert_ne!(line, 0);
         let row = reovim_terminal_linenr_to_row(term, line);
         if row >= height {
@@ -312,24 +291,24 @@ pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
             let mut cell = Cell::default();
             let valid = reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
             let color = |c: &Color, def: u8| {
-                let default = !valid || c.tag & def != 0;
+                let default = !valid || c.type_ & def != 0;
                 let rgb = if default {
                     -1
                 } else {
-                    reovim_terminal_get_rgb(state, c)
+                    emulator::get(term, |vt| reovim_terminal_get_rgb(&vt.state, c)).unwrap_or(-1)
                 };
-                let indexed = c.tag & 1 != 0;
+                let indexed = c.is_indexed();
                 let index = if indexed && !default {
-                    i16::from(c.channels[0].assume_init()) + 1
+                    i16::from(c.red) + 1
                 } else {
                     0
                 };
                 let changed = index > 0 && index <= 16 && *custom.add(index as usize - 1);
                 (default, rgb, index, indexed && !changed)
             };
-            let (fg_default, fg, fg_index, fg_indexed) = color(&cell.fg, 2);
-            let (bg_default, bg, bg_index, bg_indexed) = color(&cell.bg, 4);
-            let bits = (h.attrs)(&raw const cell.attrs);
+            let (fg_default, fg, fg_index, fg_indexed) = color(&cell.fg, COLOR_DEFAULT_FG);
+            let (bg_default, bg, bg_index, bg_indexed) = color(&cell.bg, COLOR_DEFAULT_BG);
+            let bits = term_attr_bits(cell.attrs);
             let mut flags = 0;
             for (bit, flag) in h.highlight[..8].iter().enumerate() {
                 if bits & (1 << bit) != 0 {
@@ -433,9 +412,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Termina
         adjust_marks(buf, deleted);
         write(term, h.old_deleted, read::<usize>(term, h.deleted));
         let mut old: i32 = read(term, h.old_height);
-        let mut height = 0;
-        let mut width = 0;
-        vterm_get_size(vt(term), &raw mut height, &raw mut width);
+        let (height, width) = emulator::size(term).unwrap_or_default();
         while deleted > 0 && lines() > old {
             ml_delete_buf(buf, 1, false);
             deleted_lines_buf(buf, 1, 1);
@@ -462,9 +439,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, b
     unsafe {
         let h = retired::cells();
         let t = retired::transport();
-        let mut height = 0;
-        let mut width = 0;
-        vterm_get_size(vt(term), &raw mut height, &raw mut width);
+        let (height, width) = emulator::size(term).unwrap_or_default();
         let end = read::<i32>(term, t.end).min(height);
         write(term, t.end, end);
         let mut row = read::<i32>(term, t.start);

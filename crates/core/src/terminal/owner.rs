@@ -1,4 +1,8 @@
 //! Allocate, attach and close terminal instances in the selected Neovim buffer.
+use super::vterm::{
+    pen::Color,
+    state::{Prop, PropValue},
+};
 use super::*;
 use crate::{
     allocation::{xcalloc, xfree},
@@ -38,7 +42,6 @@ pub(super) struct Owner {
     pub(super) sb: usize,
     pub(super) current_rows: usize,
     pub(super) title: usize,
-    pub(super) selection_buf: usize,
     pub(super) selection: usize,
     pub(super) request: usize,
     pub(super) pending: usize,
@@ -53,9 +56,6 @@ pub(super) struct Owner {
     pub(super) cursor: usize,
     pub(super) scb: usize,
     pub(super) crb: usize,
-    pub(super) screen_cbs: Terminal,
-    pub(super) fallback: Terminal,
-    pub(super) select_cbs: Terminal,
     pub(super) shape: *mut crate::cursor::shape::Entry,
     pub(super) dirty: *mut maps::Set,
     pub(super) kind: u32,
@@ -63,22 +63,13 @@ pub(super) struct Owner {
     pub(super) local: i32,
     pub(super) string_kind: i32,
     pub(super) empty: i32,
-    pub(super) damage: i32,
     pub(super) block: i32,
     pub(super) hor: i32,
     pub(super) ver: i32,
     pub(super) open: i32,
     pub(super) close_event: i32,
     pub(super) group: i32,
-    pub(super) set_prop: unsafe extern "C" fn(Terminal, i32, i32),
 }
-use crate::ffi::vterm::{
-    vterm_free, vterm_new, vterm_obtain_screen, vterm_output_set_callback,
-    vterm_screen_enable_altscreen, vterm_screen_enable_reflow, vterm_screen_reset,
-    vterm_screen_set_callbacks, vterm_screen_set_damage_merge,
-    vterm_screen_set_unrecognised_fallbacks, vterm_set_utf8, vterm_state_set_palette_color,
-    vterm_state_set_selection_callbacks,
-};
 
 pub(super) unsafe extern "C" fn reovim_terminal_alloc(
     buf: Terminal,
@@ -93,22 +84,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
         ptr::copy_nonoverlapping(opts.cast::<u8>(), term.byte_add(h.opts).cast(), h.opts_size);
         write(term, t.buf_handle, read::<i32>(buf, h.handle));
         write(buf, t.buf_term, term);
-        let vt = vterm_new(height.into(), width.into());
-        write(term, t.vt, vt);
-        vterm_set_utf8(vt, 1);
-        let state = vterm_obtain_state(vt);
-        let screen = vterm_obtain_screen(vt);
-        write(term, t.vts, screen);
-        vterm_screen_enable_altscreen(screen, 1);
-        vterm_screen_enable_reflow(screen, true);
-        vterm_screen_set_callbacks(screen, h.screen_cbs, term);
-        vterm_screen_set_unrecognised_fallbacks(screen, h.fallback, term);
-        vterm_screen_set_damage_merge(screen, h.damage);
-        vterm_screen_reset(screen, 1);
-        vterm_output_set_callback(vt, reovim_term_output_callback, term);
-        let selection = xcalloc(1024, 1).cast::<u8>();
-        write(term, h.selection_buf, selection);
-        vterm_state_set_selection_callbacks(state, h.select_cbs, term, selection, 1024);
+        write(term, t.vt, emulator::new(term, height.into(), width.into()));
         let shape = if (*h.shape).shape == h.hor {
             2
         } else if (*h.shape).shape == h.ver {
@@ -116,9 +92,13 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
         } else {
             1
         };
-        (h.set_prop)(state, 7, shape);
-        let blink = i32::from((*h.shape).blinkon != 0 && (*h.shape).blinkoff != 0);
-        (h.set_prop)(state, 2, blink);
+        let blink = (*h.shape).blinkon != 0 && (*h.shape).blinkoff != 0;
+        emulator::with(term, |vt, host| {
+            vt.with_dispatch(host, |st, d| {
+                st.set_termprop(Prop::CursorShape, &PropValue::Int(shape), d);
+                st.set_termprop(Prop::CursorBlink, &PropValue::Bool(blink), d);
+            });
+        });
         write(term, t.start, 0i32);
         write(term, t.end, i32::from(height));
         write(
@@ -221,7 +201,6 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
         if !cells::reovim_term_may_alloc_scrollback(term, buf) {
             std::process::abort();
         }
-        let state = vterm_obtain_state(vt(term));
         for i in 0..16 {
             let mut key = *b"terminal_color_00\0";
             let n = if i < 10 {
@@ -238,8 +217,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
                 let mut index = 0;
                 let rgb = name_to_color(name, &raw mut index);
                 if rgb != -1 {
-                    let color = [0, (rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
-                    vterm_state_set_palette_color(state, i.into(), &raw const color);
+                    let color = Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+                    emulator::with(term, |vt, _| {
+                        vt.state.set_palette_color(i.into(), &color);
+                    });
                     *term.byte_add(h.colors).cast::<bool>().add(i.into()) = true;
                 }
                 xfree(name.cast());
@@ -284,13 +265,13 @@ pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         for i in 0..read::<usize>(term, h.current_rows) {
             xfree(*rows.add(i));
         }
-        for off in [h.sb, h.title, h.selection_buf] {
+        for off in [h.sb, h.title] {
             xfree(read(term, off));
         }
         for off in [h.selection, h.request] {
             xfree((*term.byte_add(off).cast::<Builder>()).items.cast());
         }
-        vterm_free(vt(term));
+        emulator::free(term);
         q::reovim_multiqueue_free(read(term, h.pending), crate::allocation::host());
         xfree(term);
         *slot = ptr::null_mut();

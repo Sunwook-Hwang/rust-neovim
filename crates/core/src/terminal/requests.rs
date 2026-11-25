@@ -31,7 +31,6 @@ pub(super) struct Requests {
     pub(super) vvar: i32,
     pub(super) group: i32,
     pub(super) primary: i32,
-    pub(super) set_uri: unsafe extern "C" fn(Terminal, i32),
 }
 unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), args: &[Terminal]) {
     let mut argv = [ptr::null_mut(); 10];
@@ -226,26 +225,26 @@ unsafe extern "C" fn reovim_terminal_parse_osc8(data: *const u8, attr: *mut i32)
     }
 }
 #[derive(Clone, Copy)]
-enum Request {
+enum Request<'a> {
     Osc(i32),
-    Dcs(*const u8, usize),
+    Dcs(&'a [u8]),
     Apc,
 }
+/// Collects one string fragment. An OSC 8 hyperlink stores its URI attribute
+/// in `uri`, for the emulator to set on the pen.
 unsafe fn collect(
-    kind: Request,
+    kind: Request<'_>,
     term: Terminal,
-    data: *const u8,
-    len: usize,
+    data: &[u8],
     initial: bool,
     last: bool,
     end: i32,
+    uri: &mut Option<i32>,
 ) -> i32 {
     unsafe {
         let h = retired::requests();
-        if data.is_null() || (len == 0 && !matches!(kind, Request::Dcs(..))) {
-            return 0;
-        }
-        if matches!(kind,Request::Dcs(ptr,_) if ptr.is_null()) {
+        let (data, len) = (data.as_ptr(), data.len());
+        if len == 0 && !matches!(kind, Request::Dcs(..)) {
             return 0;
         }
         if !matches!(kind, Request::Osc(8)) && !has_event(h.event) {
@@ -259,10 +258,13 @@ unsafe fn collect(
                     let start = format!("\x1b]{n};");
                     append(buf, start.as_ptr(), start.len());
                 }
-                Request::Dcs(p, n) => {
+                Request::Dcs(cmd) => {
                     append(buf, b"\x1bP".as_ptr(), 2);
-                    let cmd = slice::from_raw_parts(p, n);
-                    append(buf, p, cmd.iter().position(|x| *x == 0).unwrap_or(n));
+                    append(
+                        buf,
+                        cmd.as_ptr(),
+                        cmd.iter().position(|x| *x == 0).unwrap_or(cmd.len()),
+                    );
                 }
                 Request::Apc => append(buf, b"\x1b_".as_ptr(), 2),
             }
@@ -277,45 +279,52 @@ unsafe fn collect(
                 append(buf, c"".as_ptr().cast(), 1);
                 let mut attr = 0;
                 if reovim_terminal_parse_osc8((*buf).items.add(4), &raw mut attr) != 0 {
-                    (h.set_uri)(vterm_obtain_state(vt(term)), attr);
+                    *uri = Some(attr);
                 }
             }
         }
         1
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_on_osc(
+pub(super) unsafe fn reovim_terminal_on_osc(
     command: i32,
-    p: *const u8,
-    len: usize,
+    p: &[u8],
     initial: bool,
     last: bool,
     end: i32,
     term: Terminal,
+    uri: &mut Option<i32>,
 ) -> i32 {
-    unsafe { collect(Request::Osc(command), term, p, len, initial, last, end) }
+    unsafe { collect(Request::Osc(command), term, p, initial, last, end, uri) }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_on_dcs(
-    command: *const u8,
-    n: usize,
-    p: *const u8,
-    len: usize,
+pub(super) unsafe fn reovim_terminal_on_dcs(
+    command: &[u8],
+    p: &[u8],
     initial: bool,
     last: bool,
     end: i32,
     term: Terminal,
 ) -> i32 {
-    unsafe { collect(Request::Dcs(command, n), term, p, len, initial, last, end) }
+    unsafe {
+        collect(
+            Request::Dcs(command),
+            term,
+            p,
+            initial,
+            last,
+            end,
+            &mut None,
+        )
+    }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_on_apc(
-    p: *const u8,
-    len: usize,
+pub(super) unsafe fn reovim_terminal_on_apc(
+    p: &[u8],
     initial: bool,
     last: bool,
     end: i32,
     term: Terminal,
 ) -> i32 {
-    unsafe { collect(Request::Apc, term, p, len, initial, last, end) }
+    unsafe { collect(Request::Apc, term, p, initial, last, end, &mut None) }
 }
 unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
     unsafe {
