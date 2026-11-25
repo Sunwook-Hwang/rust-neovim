@@ -225,6 +225,7 @@ unsafe fn map_get<T: Copy>(
 }
 // These three caches have Native uint64_t keys and int values. Keep insertion,
 // ownership and invalidation in the shared map implementation.
+#[inline(always)]
 unsafe fn cached_attribute(map: *mut Map, tag: u64) -> i32 {
     unsafe {
         let set = &(*map).set;
@@ -537,6 +538,7 @@ pub unsafe fn hl_get_term_attr(attrs: *const HlAttrs, h: &Host) -> i32 {
 }
 /// # Safety
 /// Host owns the entry table; invalid IDs return the Native default attributes.
+#[inline]
 pub unsafe fn syn_attr2entry(id: i32, h: &Host) -> HlAttrs {
     unsafe {
         if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
@@ -616,7 +618,7 @@ pub unsafe fn hl_apply_winblend(blend: i32, id: i32, h: &Host) -> i32 {
     }
 }
 // Only a read-only cache hit can be reused without invoking Native callbacks.
-#[inline]
+#[inline(always)]
 pub(crate) unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
     unsafe {
         if low == 0 {
@@ -629,8 +631,21 @@ pub(crate) unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
         cached_attribute(h.combine(), tag)
     }
 }
+#[cold]
+#[inline(never)]
+unsafe fn hl_combine_attr_miss(low: i32, high: i32, tag: u64, h: &Host) -> i32 {
+    unsafe {
+        let attrs = combine(syn_attr2entry(low, h), syn_attr2entry(high, h));
+        let id = get_attr_entry(entry(attrs, 4, low, high), h);
+        if id > 0 {
+            map_put(h.combine(), ptr::addr_of!(tag).cast(), 8, 1, id, h);
+        }
+        id
+    }
+}
 /// # Safety
 /// Host owns attribute IDs and their composition cache.
+#[inline(always)]
 pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
     unsafe {
         if low == 0 {
@@ -644,12 +659,7 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
         if cached > 0 {
             return cached;
         }
-        let attrs = combine(syn_attr2entry(low, h), syn_attr2entry(high, h));
-        let id = get_attr_entry(entry(attrs, 4, low, high), h);
-        if id > 0 {
-            map_put(h.combine(), ptr::addr_of!(tag).cast(), 8, 1, id, h);
-        }
-        id
+        hl_combine_attr_miss(low, high, tag, h)
     }
 }
 /// # Safety

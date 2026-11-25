@@ -634,13 +634,14 @@ unsafe fn grid_del_lines(
         scroll_lines(g, row, count, end, col, width, false, h);
     }
 }
+#[inline(always)]
 unsafe fn combine(a: i32, b: i32, h: &Host) -> i32 {
     if a == 0 {
         b
     } else if b == 0 {
         a
     } else {
-        unsafe { crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(a, b, h.highlight()) }
+        unsafe { crate::highlight::core::hl_combine_attr(a, b, &*h.highlight()) }
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -683,29 +684,58 @@ unsafe fn grid_put_linebuf(
             line_do_arabic_shape((*h.chars()).offset(col as isize), end - col, h);
         }
         if bg != 0 {
+            let hl = &*h.highlight();
+            let mut last_attr = 0i32;
+            let mut last_combined = bg;
+            let mut prev_attr = 0i32;
+            let mut prev_combined = bg;
             let mut c = col;
             while c < end {
                 let attrs = *h.attrs();
                 let attr = *attrs.offset(c as isize);
-                let cached = if attr == 0 {
-                    bg
-                } else {
-                    crate::highlight::core::cached_combination(bg, attr, &*h.highlight())
-                };
-                if cached > 0 {
-                    let mut next = c + 1;
-                    while next < end && *attrs.offset(next as isize) == attr {
-                        next += 1;
-                    }
-                    // Cache lookup, scan and fill cannot call back into Native.
-                    core::slice::from_raw_parts_mut(attrs.offset(c as isize), (next - c) as usize)
-                        .fill(cached);
-                    c = next;
-                } else {
-                    *attrs.offset(c as isize) = combine(bg, attr, h);
-                    // A miss can allocate or reenter; reload pointers/cache next time.
-                    c += 1;
+                let mut next = c + 1;
+                while next < end && *attrs.offset(next as isize) == attr {
+                    next += 1;
                 }
+                let combined = if attr == last_attr {
+                    last_combined
+                } else if attr == prev_attr {
+                    prev_combined
+                } else {
+                    let cached = crate::highlight::core::cached_combination(bg, attr, hl);
+                    if cached > 0 {
+                        prev_attr = last_attr;
+                        prev_combined = last_combined;
+                        last_attr = attr;
+                        last_combined = cached;
+                        cached
+                    } else {
+                        let computed = combine(bg, attr, h);
+                        // A miss can allocate or reenter; reset older row cache entry defensively.
+                        prev_attr = 0;
+                        prev_combined = bg;
+                        if computed > 0 {
+                            last_attr = attr;
+                            last_combined = computed;
+                        } else {
+                            last_attr = 0;
+                            last_combined = bg;
+                        }
+                        // A miss can allocate or reenter; reload linebuf pointer before filling.
+                        let attrs = *h.attrs();
+                        core::slice::from_raw_parts_mut(
+                            attrs.offset(c as isize),
+                            (next - c) as usize,
+                        )
+                        .fill(computed);
+                        c = next;
+                        continue;
+                    }
+                };
+                // Cache lookup, scan and fill cannot call back into Native.
+                core::slice::from_raw_parts_mut(attrs.offset(c as isize), (next - c) as usize)
+                    .fill(combined);
+                c = next;
             }
         }
         let delta = super::reovim_grid_update(

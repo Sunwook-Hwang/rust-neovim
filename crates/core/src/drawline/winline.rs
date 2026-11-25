@@ -1012,9 +1012,14 @@ pub struct ExtraCharacter {
     pub decoration_attribute: i32,
     pub saved_decoration: i32,
 }
+#[inline(always)]
 pub(super) unsafe fn combine(base: i32, priority: i32) -> i32 {
-    unsafe {
-        crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(base, priority, highlight_host())
+    if base == 0 {
+        priority
+    } else if priority == 0 {
+        base
+    } else {
+        unsafe { crate::highlight::core::hl_combine_attr(base, priority, &*highlight_host()) }
     }
 }
 #[inline]

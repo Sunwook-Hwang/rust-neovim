@@ -311,6 +311,7 @@ pub(crate) unsafe fn reovim_win_line(
         let mut folded_attribute = 0;
         let mut eol_offset = 0;
         let mut multi_attribute = 0;
+        let mut low_combine_cache = paint::LowCombineCache::default();
         let mut length = 1;
         let mut code = 0;
         let mut cell = 0;
@@ -779,6 +780,7 @@ pub(crate) unsafe fn reovim_win_line(
                     concealing,
                     provider_end,
                     &mut paint,
+                    &mut low_combine_cache,
                 );
                 code = paint.code;
                 cell = paint.cell;
