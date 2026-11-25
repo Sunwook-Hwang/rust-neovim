@@ -2,7 +2,7 @@
 use super::access::{reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv, striequal};
 use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
 use crate::decoration_provider::reovim_message_core_host;
-use crate::filesystem::reovim_os_isdir as os_isdir;
+use crate::filesystem::{reovim_os_isdir as os_isdir, reovim_os_path_exists as os_path_exists};
 use crate::message::reovim_internal_error;
 use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
@@ -59,6 +59,24 @@ pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8)
     }
 }
 
+unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
+    unsafe {
+        if !os_isdir(dir) {
+            return false;
+        }
+        let syntax = native_paths().concat_fnames(dir, c"syntax/syntax.vim".as_ptr().cast());
+        let has_syntax = os_path_exists(syntax);
+        xfree(syntax.cast());
+        if !has_syntax {
+            return false;
+        }
+        let lua_dir = native_paths().concat_fnames(dir, c"lua".as_ptr().cast());
+        let has_lua = os_isdir(lua_dir);
+        xfree(lua_dir.cast());
+        has_lua
+    }
+}
+
 unsafe fn installed_path(runtime: bool) -> *mut u8 {
     unsafe {
         let p_hf = *(&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>();
@@ -101,6 +119,10 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
             reovim_vim_get_prefix_from_exepath(prefix.as_mut_ptr());
             let fallback = reovim_vim_runtime_dir(prefix.as_mut_ptr());
             if !fallback.is_null() {
+                if !is_complete_runtime_dir(fallback) {
+                    xfree(fallback.cast());
+                    return ptr::null_mut();
+                }
                 if runtime {
                     return fallback;
                 }
