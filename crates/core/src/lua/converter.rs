@@ -25,6 +25,8 @@ pub(crate) mod converter_retired;
 mod encode;
 #[path = "executor.rs"]
 pub mod executor;
+#[path = "json.rs"]
+pub(crate) mod json;
 #[path = "secure.rs"]
 mod secure;
 #[path = "spell.rs"]

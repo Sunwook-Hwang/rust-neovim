@@ -85,7 +85,6 @@ unsafe extern "C-unwind" {
     pub(crate) fn lua_gettable(state: *mut State, index: i32);
     pub(crate) fn lua_settable(state: *mut State, index: i32);
     pub(crate) fn luaopen_lpeg(state: *mut State) -> i32;
-    pub(crate) fn lua_cjson_new(state: *mut State) -> i32;
     pub(crate) fn lua_pushvfstring(
         state: *mut State,
         format: *const u8,

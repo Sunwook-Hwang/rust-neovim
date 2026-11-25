@@ -233,7 +233,7 @@ impl StdlibHost {
     }
     #[inline(always)]
     pub(crate) fn new_json(&self) -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
-        retired::lua_cjson_new
+        super::json::lua_cjson_new
     }
     #[inline(always)]
     pub(crate) fn open_bit(&self) -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32> {
