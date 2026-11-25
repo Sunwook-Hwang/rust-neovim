@@ -4,13 +4,13 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::deref_addrof)]
 
 use super::{
-    Point, State, language, reovim_ts_has_ancestor, reovim_ts_input, reovim_ts_node_byte_length,
-    reovim_ts_node_child, reovim_ts_node_child_count, reovim_ts_node_child_with_descendant,
-    reovim_ts_node_descendant_for_range, reovim_ts_node_end, reovim_ts_node_eq,
-    reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field, reovim_ts_node_has_changes,
-    reovim_ts_node_has_error, reovim_ts_node_id, reovim_ts_node_iter_children,
-    reovim_ts_node_missing, reovim_ts_node_named, reovim_ts_node_named_child,
-    reovim_ts_node_named_child_count, reovim_ts_node_named_children,
+    Point, State, language, reovim_ts_has_ancestor, reovim_ts_input_chunk,
+    reovim_ts_node_byte_length, reovim_ts_node_child, reovim_ts_node_child_count,
+    reovim_ts_node_child_with_descendant, reovim_ts_node_descendant_for_range, reovim_ts_node_end,
+    reovim_ts_node_eq, reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field,
+    reovim_ts_node_has_changes, reovim_ts_node_has_error, reovim_ts_node_id,
+    reovim_ts_node_iter_children, reovim_ts_node_missing, reovim_ts_node_named,
+    reovim_ts_node_named_child, reovim_ts_node_named_child_count, reovim_ts_node_named_children,
     reovim_ts_node_named_descendant_for_range, reovim_ts_node_next_named_sibling,
     reovim_ts_node_next_sibling, reovim_ts_node_parent, reovim_ts_node_prev_named_sibling,
     reovim_ts_node_prev_sibling, reovim_ts_node_range, reovim_ts_node_root, reovim_ts_node_sexpr,
@@ -88,7 +88,149 @@ const LUA_REG_END: LuaLReg = LuaLReg {
 
 // File-scope state previously owned by `lua/treesitter.c`.
 static mut LANGS: Vec<(*const u8, *mut c_void)> = Vec::new();
-static mut INPUT_BUFFER: [u8; 256] = [0; 256];
+const INPUT_BUFFER_SIZE: usize = 4096;
+static mut INPUT_BUFFER: [u8; INPUT_BUFFER_SIZE] = [0; INPUT_BUFFER_SIZE];
+
+struct ReaperState {
+    queue: Vec<usize>,
+    in_flight: usize,
+    started: bool,
+    shutdown: bool,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+struct TreeReaper {
+    state: std::sync::Mutex<ReaperState>,
+    worker_cv: std::sync::Condvar,
+    drained_cv: std::sync::Condvar,
+}
+
+static TREE_REAPER: TreeReaper = TreeReaper {
+    state: std::sync::Mutex::new(ReaperState {
+        queue: Vec::new(),
+        in_flight: 0,
+        started: false,
+        shutdown: false,
+        handle: None,
+    }),
+    worker_cv: std::sync::Condvar::new(),
+    drained_cv: std::sync::Condvar::new(),
+};
+
+#[cfg(not(test))]
+fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
+    if guard.started {
+        return guard.handle.is_some();
+    }
+    guard.started = true;
+    let spawned = std::thread::Builder::new()
+        .name("ts-tree-reaper".into())
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let mut batch: Vec<usize> = Vec::with_capacity(64);
+            loop {
+                {
+                    let mut guard = match TREE_REAPER.state.lock() {
+                        Ok(g) => g,
+                        Err(e) => e.into_inner(),
+                    };
+                    while guard.queue.is_empty() && !guard.shutdown {
+                        guard = match TREE_REAPER.worker_cv.wait(guard) {
+                            Ok(g) => g,
+                            Err(e) => e.into_inner(),
+                        };
+                    }
+                    if guard.queue.is_empty() && guard.shutdown {
+                        break;
+                    }
+                    core::mem::swap(&mut guard.queue, &mut batch);
+                    guard.in_flight = batch.len();
+                }
+                for raw in batch.drain(..) {
+                    unsafe {
+                        crate::ffi::treesitter::ts_tree_delete(raw as *mut c_void);
+                    }
+                }
+                {
+                    let mut guard = match TREE_REAPER.state.lock() {
+                        Ok(g) => g,
+                        Err(e) => e.into_inner(),
+                    };
+                    guard.in_flight = 0;
+                    if guard.queue.is_empty() {
+                        TREE_REAPER.drained_cv.notify_all();
+                    }
+                }
+            }
+        });
+    if let Ok(handle) = spawned {
+        guard.handle = Some(handle);
+        true
+    } else {
+        false
+    }
+}
+
+pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
+    if tree.is_null() {
+        return;
+    }
+    #[cfg(not(test))]
+    {
+        let uses_default_free = unsafe {
+            ptr::eq(
+                crate::foundations::memory_retired::mem_free as *const (),
+                crate::ffi::libc_ext::free as *const (),
+            )
+        };
+        if uses_default_free {
+            let mut guard = match TREE_REAPER.state.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            if !guard.shutdown && ensure_reaper_started(&mut guard) {
+                let was_empty = guard.queue.is_empty();
+                guard.queue.push(tree as usize);
+                if was_empty {
+                    TREE_REAPER.worker_cv.notify_one();
+                }
+                return;
+            }
+        }
+    }
+    unsafe {
+        crate::ffi::treesitter::ts_tree_delete(tree);
+    }
+}
+
+pub(super) fn reaper_drain(shutdown: bool) {
+    let handle = {
+        let mut guard = match TREE_REAPER.state.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        if !guard.started {
+            return;
+        }
+        while !guard.queue.is_empty() || guard.in_flight > 0 {
+            guard = match TREE_REAPER.drained_cv.wait(guard) {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+        }
+        if shutdown {
+            guard.shutdown = true;
+            guard.queue = Vec::new();
+            TREE_REAPER.worker_cv.notify_one();
+            guard.handle.take()
+        } else {
+            None
+        }
+    };
+    if let Some(handle) = handle {
+        let _ = handle.join();
+    }
+}
 
 unsafe fn cstr_eq(a: *const u8, b: *const u8) -> bool {
     unsafe { CStr::from_ptr(a.cast()).to_bytes() == CStr::from_ptr(b.cast()).to_bytes() }
@@ -145,11 +287,12 @@ pub(super) unsafe extern "C" fn input_cb(
     bytes_read: *mut u32,
 ) -> *const u8 {
     unsafe {
-        reovim_ts_input(
+        reovim_ts_input_chunk(
             payload,
             position,
             bytes_read,
             (&raw mut INPUT_BUFFER).cast(),
+            INPUT_BUFFER_SIZE,
         )
     }
 }
@@ -171,6 +314,7 @@ unsafe extern "C-unwind" fn tslua_has_language(state: *mut State) -> i32 {
 }
 
 unsafe extern "C-unwind" fn tslua_remove_lang(state: *mut State) -> i32 {
+    reaper_drain(false);
     unsafe { language::reovim_ts_remove_language(state) }
 }
 
@@ -537,7 +681,9 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
 ///
 /// # Safety
 /// Called during Neovim shutdown.
-pub unsafe extern "C" fn nlua_treesitter_free() {}
+pub unsafe extern "C" fn nlua_treesitter_free() {
+    reaper_drain(true);
+}
 
 /// `void nlua_treesitter_init(lua_State *const lstate)`
 ///

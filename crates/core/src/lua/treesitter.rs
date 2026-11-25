@@ -40,8 +40,8 @@ use crate::ffi::{
         ts_query_cursor_set_match_limit, ts_query_cursor_set_max_start_depth,
         ts_query_cursor_set_point_range, ts_query_delete, ts_query_disable_capture,
         ts_query_disable_pattern, ts_query_pattern_count, ts_query_predicates_for_pattern,
-        ts_query_string_value_for_id, ts_tree_copy, ts_tree_delete, ts_tree_edit,
-        ts_tree_get_changed_ranges, ts_tree_included_ranges, ts_tree_root_node,
+        ts_query_string_value_for_id, ts_tree_copy, ts_tree_edit, ts_tree_get_changed_ranges,
+        ts_tree_included_ranges, ts_tree_root_node,
     },
 };
 /// # Safety
@@ -453,7 +453,7 @@ binding!(reovim_ts_tree_copy, (s), {
 });
 binding!(reovim_ts_tree_gc, (s), {
     let t = tree(s);
-    ts_tree_delete(t.cast_mut());
+    retired::reaper_delete_tree(t.cast_mut());
     0
 });
 binding!(reovim_ts_tree_tostring, (s), {
@@ -1011,13 +1011,81 @@ binding!(reovim_ts_query_inspect, (s), {
     1
 });
 
+/// Pack consecutive lines starting at `(row, col)` into `output[..capacity]`,
+/// translating embedded `\n` (Vim's internal NUL representation) to `\0` via `memchr`.
+///
 /// # Safety
-/// Buffer and 256-byte output belong to Native; offsets are verified against buf_T.
-pub unsafe extern "C" fn reovim_ts_input(
+/// `output` is writable for `capacity` bytes; `get_line(lnum)` returns a pointer readable
+/// for the returned length.
+pub(super) unsafe fn pack_lines_into_chunk<F, E>(
+    mut row: i32,
+    mut col: usize,
+    count: i32,
+    mut get_line: F,
+    has_eol: E,
+    output: *mut u8,
+    capacity: usize,
+) -> usize
+where
+    F: FnMut(i32) -> (*const u8, usize),
+    E: Fn(i32) -> bool,
+{
+    unsafe {
+        if row >= count {
+            return 0;
+        }
+        let mut written = 0usize;
+        while row < count && written < capacity {
+            let number = row.wrapping_add(1);
+            let (text, length) = get_line(number);
+            if col > length {
+                break;
+            }
+            let avail = length - col;
+            let copy = avail.min(capacity - written);
+            if copy > 0 {
+                let dst = output.add(written);
+                ptr::copy_nonoverlapping(text.add(col), dst, copy);
+                let mut p = dst;
+                let mut rem = copy;
+                while rem > 0 {
+                    let found =
+                        crate::ffi::libc_ext::memchr(p.cast(), i32::from(b'\n'), rem).cast::<u8>();
+                    if found.is_null() {
+                        break;
+                    }
+                    *found = 0;
+                    let advance = found.offset_from(p) as usize + 1;
+                    p = found.add(1);
+                    rem -= advance;
+                }
+                written += copy;
+            }
+            if copy < avail {
+                break;
+            }
+            if has_eol(number) {
+                if written < capacity {
+                    *output.add(written) = b'\n';
+                    written += 1;
+                } else {
+                    break;
+                }
+            }
+            row += 1;
+            col = 0;
+        }
+        written
+    }
+}
+/// # Safety
+/// Buffer and `capacity`-byte output belong to Native; offsets are verified against buf_T.
+pub(super) unsafe fn reovim_ts_input_chunk(
     buffer: *mut c_void,
     position: Point,
     bytes_read: *mut u32,
     output: *mut u8,
+    capacity: usize,
 ) -> *const u8 {
     unsafe {
         let count = *buffer.byte_add(retired::BUF_ML_LINE_COUNT).cast::<i32>();
@@ -1025,36 +1093,37 @@ pub unsafe extern "C" fn reovim_ts_input(
             *bytes_read = 0;
             return c"".as_ptr().cast();
         }
-        let number = (position.row as i32).wrapping_add(1);
-        let text = retired::ml_get_buf(buffer, number);
-        let length = retired::ml_get_buf_len(buffer, number) as usize;
-        if position.column as usize > length {
-            *bytes_read = 0;
-            return c"".as_ptr().cast();
+        let binary = *buffer.byte_add(retired::BUF_P_BIN).cast::<i32>();
+        let fixed = *buffer.byte_add(retired::BUF_P_FIXEOL).cast::<i32>();
+        let eol = *buffer.byte_add(retired::BUF_P_EOL).cast::<i32>();
+        let no_eol = *buffer.byte_add(retired::BUF_NO_EOL_LNUM).cast::<i32>();
+
+        let written = pack_lines_into_chunk(
+            position.row as i32,
+            position.column as usize,
+            count,
+            |number| {
+                let text = retired::ml_get_buf(buffer, number);
+                let length = retired::ml_get_buf_len(buffer, number) as usize;
+                (text, length)
+            },
+            |number| {
+                number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0)
+            },
+            output,
+            capacity,
+        );
+        *bytes_read = written as u32;
+        if written == 0 {
+            c"".as_ptr().cast()
+        } else {
+            output
         }
-        let copy = (length - position.column as usize).min(256);
-        ptr::copy_nonoverlapping(text.add(position.column as usize), output, copy);
-        for i in 0..copy {
-            if *output.add(i) == b'\n' {
-                *output.add(i) = 0;
-            }
-        }
-        *bytes_read = copy as u32;
-        if copy < 256 {
-            let binary = *buffer.byte_add(retired::BUF_P_BIN).cast::<i32>();
-            let fixed = *buffer.byte_add(retired::BUF_P_FIXEOL).cast::<i32>();
-            let eol = *buffer.byte_add(retired::BUF_P_EOL).cast::<i32>();
-            let no_eol = *buffer.byte_add(retired::BUF_NO_EOL_LNUM).cast::<i32>();
-            if number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0) {
-                *output.add(copy) = b'\n';
-                *bytes_read += 1;
-            }
-        }
-        output
     }
 }
 /// # Safety
 /// Payload has the two Native parser callback u64 timing fields.
+#[inline(always)]
 pub unsafe extern "C" fn reovim_ts_parser_progress(
     payload: *const u64,
     clock: unsafe extern "C" fn() -> u64,
@@ -1081,7 +1150,7 @@ pub(crate) struct ParseOptions {
     progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
 unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
-    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
+    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::ffi::libuv::uv_hrtime) }
 }
 /// # Safety
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.
@@ -1427,5 +1496,73 @@ mod parser_host_tests {
         assert!(!unsafe { reovim_ts_parser_progress(wrap_payload.as_ptr(), fake_clock) });
         CLOCK.store(10, Ordering::Relaxed);
         assert!(unsafe { reovim_ts_parser_progress(wrap_payload.as_ptr(), fake_clock) });
+    }
+
+    #[test]
+    fn pack_lines_into_chunk_batches_lines_translates_embedded_nl_and_handles_boundaries() {
+        let lines: [&[u8]; 3] = [b"abc\ndef", b"1234", b"end"];
+        let mut out = [0u8; 64];
+        let n = unsafe {
+            pack_lines_into_chunk(
+                0,
+                0,
+                lines.len() as i32,
+                |lnum| {
+                    let s = lines[(lnum - 1) as usize];
+                    (s.as_ptr(), s.len())
+                },
+                |lnum| lnum < lines.len() as i32,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(&out[..n], b"abc\0def\n1234\nend");
+
+        // Exact-capacity boundary: line fills buffer completely, EOL is emitted on next call.
+        let mut small = [0u8; 4];
+        let n1 = unsafe {
+            pack_lines_into_chunk(
+                1,
+                0,
+                lines.len() as i32,
+                |lnum| {
+                    let s = lines[(lnum - 1) as usize];
+                    (s.as_ptr(), s.len())
+                },
+                |_| true,
+                small.as_mut_ptr(),
+                small.len(),
+            )
+        };
+        assert_eq!(&small[..n1], b"1234");
+        let n2 = unsafe {
+            pack_lines_into_chunk(
+                1,
+                4,
+                lines.len() as i32,
+                |lnum| {
+                    let s = lines[(lnum - 1) as usize];
+                    (s.as_ptr(), s.len())
+                },
+                |lnum| lnum < lines.len() as i32,
+                small.as_mut_ptr(),
+                small.len(),
+            )
+        };
+        assert_eq!(&small[..n2], b"\nend");
+
+        // Out-of-range row / column returns 0.
+        let n_oob = unsafe {
+            pack_lines_into_chunk(
+                3,
+                0,
+                lines.len() as i32,
+                |_| (ptr::null(), 0),
+                |_| true,
+                small.as_mut_ptr(),
+                small.len(),
+            )
+        };
+        assert_eq!(n_oob, 0);
     }
 }
