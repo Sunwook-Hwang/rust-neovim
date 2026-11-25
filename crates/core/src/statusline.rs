@@ -711,6 +711,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let scratch = scratch_guard.get_mut();
     let format_len = byte_length(format);
     scratch.format_buf.clear();
+    // SAFETY: `format` is a valid NUL-terminated statusline/winbar/tabline/ruler C string
+    // for the duration of `reovim_win_redr_custom`, so `format_len + 1` bytes are readable.
     scratch.format_buf.extend_from_slice(core::slice::from_raw_parts(format, format_len + 1));
     let mut highlights = ptr::null_mut();
     let mut clicks = ptr::null_mut();
@@ -1763,6 +1765,7 @@ pub unsafe extern "C" fn reovim_stl_expression(
     sandbox: bool,
     host: *const StatusHost,
 ) -> bool {
+    // SAFETY: Caller upholds all pointer and lifetime invariants documented on `reovim_stl_expression`.
     unsafe {
         stl_expression(
             win,
@@ -1784,6 +1787,13 @@ pub unsafe extern "C" fn reovim_stl_expression(
     }
 }
 
+/// Evaluates a single `%{...}` or `%{%...%}` statusline expression.
+///
+/// # Safety
+/// All pointer arguments must satisfy the same validity and lifetime invariants as
+/// [`reovim_stl_expression`]: `win`, `host`, and the builder/format/output buffers must remain
+/// live and writable for the duration of the call, and `defer_unlet`, when `Some`, must be called
+/// from a builder loop that unlets `g:actual_curbuf` / `g:actual_curwin` if `*dirty` remains true.
 #[allow(clippy::too_many_arguments)]
 unsafe fn stl_expression(
     win: *mut c_void,
@@ -1802,6 +1812,7 @@ unsafe fn stl_expression(
     defer_unlet: Option<&mut bool>,
     host: *const StatusHost,
 ) -> bool {
+    // SAFETY: Caller guarantees valid native window, host, format, and output pointers.
     unsafe {
         let h = &*host;
         let w = &*h.windows();

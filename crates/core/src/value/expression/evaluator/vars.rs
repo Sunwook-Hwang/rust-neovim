@@ -200,7 +200,14 @@ variable!(reovim_vars_internal_string,(h,name:*const u8,text:*mut u8)->(),{
 /// Returns `true` when `g:` is locked or watched, or when `g:actual_curbuf` / `g:actual_curwin`
 /// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
 /// to immediate per-item unlet for exact C parity.
+///
+/// # Safety
+/// `host` must be a valid initialized [`VarRuntimeHost`] pointer on Neovim's main thread whose
+/// evaluator and global dictionary (`g:`) hash table are live and not concurrently mutated.
 pub(crate) unsafe fn global_actual_cur_needs_immediate_unlet(host: *const VarRuntimeHost) -> bool {
+    // SAFETY: Caller guarantees `host`, its evaluator, and the global `g:` dict/hashtab are valid
+    // on the main thread; every non-null, non-tombstone `HashItem.key` in `g:.table` points to the
+    // `key` field of a live `DictItem`.
     unsafe {
         let h = &*host;
         let dict = (*h.evaluator()).global_dict();
