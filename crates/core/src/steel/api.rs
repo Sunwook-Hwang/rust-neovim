@@ -224,8 +224,8 @@ pub(crate) fn build_theme_module() -> BuiltInModule {
 
 /// Registers all Steel built-in modules owned by B (`rvim/api`, `rvim/bridge`,
 /// `rvim/string`, `rvim/theme`, `rvim/util`) and subsystem Steel bindings
-/// (`rvim/uv`, `rvim/system` from D; `rvim/lsp`, `rvim/diagnostic`,
-/// `rvim/treesitter` once merged by E/F).
+/// (`rvim/uv`, `rvim/system` from D; `rvim/diagnostic`, `rvim/treesitter` from F;
+/// `rvim/lsp` once merged by E).
 pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(build_api_module());
     engine.register_module(super::bridge::build_bridge_module());
@@ -234,8 +234,8 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(util::build_util_module());
     engine.register_module(crate::runtime_rs::uv::steel::build_uv_module());
     engine.register_module(crate::runtime_rs::process::steel::build_system_module());
-    // Subsystem modules (uncommented as E/F merge their `steel.rs` builders):
+    engine.register_module(crate::runtime_rs::diagnostic::steel::module());
+    engine.register_module(crate::runtime_rs::treesitter::steel::module());
+    // Subsystem module (uncommented as E merges `runtime_rs/lsp/steel.rs`):
     // engine.register_module(crate::runtime_rs::lsp::steel::build_lsp_module());
-    // engine.register_module(crate::runtime_rs::diagnostic::steel::build_diagnostic_module());
-    // engine.register_module(crate::runtime_rs::treesitter::steel::build_treesitter_module());
 }
