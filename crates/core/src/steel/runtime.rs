@@ -117,12 +117,17 @@ pub(crate) fn global(name: &str) -> Result<SteelVal, SteelErr> {
     }
 }
 
-/// Evaluate `src` at depth 0 and return the last value (`Void` when empty).
+/// Evaluate source and return the last value (`Void` when empty).
 pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
-    if depth() > 0 {
-        return Err(generic(
-            "cannot evaluate Steel source while a Steel builtin is running",
-        ));
+    if let Some(vm) = VM_STACK.with_borrow(|stack| stack.last().copied()) {
+        let path = path.ok_or_else(|| {
+            generic("cannot evaluate Steel source while a Steel builtin is running")
+        })?;
+        return caught("Steel evaluation", || {
+            // SAFETY: the top entry belongs to the suspended builtin on this thread.
+            // Its guard holds the exclusive borrow and nested builtins stack their own guards.
+            unsafe { (*vm).eval_file_reentrant(src.to_owned(), path.to_path_buf()) }
+        });
     }
     let src = src.to_owned();
     let path = path.map(|p| p.to_path_buf());
