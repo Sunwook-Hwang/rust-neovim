@@ -581,17 +581,6 @@ unsafe extern "C" {
     pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
     pub(crate) fn uv_sleep(ms: u32);
     pub(crate) fn uv_strerror(err: i32) -> *const u8;
-    pub(crate) fn uv_thread_equal(left: *const usize, right: *const usize) -> i32;
-    pub(crate) fn uv_thread_self() -> usize;
-    pub(crate) fn uv_thread_create_ex(
-        thread: *mut usize,
-        options: *const c_void,
-        callback: unsafe extern "C" fn(*mut c_void),
-        data: *mut c_void,
-    ) -> i32;
-    pub(crate) fn uv_thread_join(thread: *mut usize) -> i32;
-    #[cfg(not(windows))]
-    pub(crate) fn uv_thread_detach(thread: *mut usize) -> i32;
     pub(crate) fn uv_tty_get_winsize(handle: *mut c_void, width: *mut i32, height: *mut i32)
     -> i32;
     pub(crate) fn uv_tty_init(loop_: *mut c_void, tty: *mut c_void, fd: i32, readable: i32) -> i32;
@@ -660,10 +649,6 @@ unsafe extern "C" {
     pub(crate) fn uv_loop_close(loop_: *mut c_void) -> i32;
     pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
     pub(crate) fn uv_loop_size() -> usize;
-    pub(crate) fn uv_mutex_destroy(mutex: *mut c_void);
-    pub(crate) fn uv_mutex_init(mutex: *mut c_void) -> i32;
-    pub(crate) fn uv_mutex_lock(mutex: *mut c_void);
-    pub(crate) fn uv_mutex_unlock(mutex: *mut c_void);
     pub(crate) fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32;
     pub(crate) fn uv_pipe_bind2(
         handle: *mut c_void,
@@ -949,24 +934,10 @@ unsafe extern "C" {
         addrs: *mut *mut c_void,
         flags: u32,
     ) -> i32;
-    pub(crate) fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i32;
-    pub(crate) fn uv_thread_setpriority(tid: usize, priority: i32) -> i32;
-    pub(crate) fn uv_thread_getaffinity(tid: *mut usize, cpumask: *mut u8, mask_size: usize)
-    -> i32;
-    pub(crate) fn uv_thread_setaffinity(
-        tid: *mut usize,
-        cpumask: *mut u8,
-        oldmask: *mut u8,
-        mask_size: usize,
-    ) -> i32;
-    pub(crate) fn uv_thread_getcpu() -> i32;
-    pub(crate) fn uv_thread_getname(tid: *mut usize, name: *mut c_char, size: usize) -> i32;
-    pub(crate) fn uv_thread_setname(name: *const c_char) -> i32;
     pub(crate) fn uv_os_getppid() -> i32;
     pub(crate) fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32;
     pub(crate) fn uv_os_setpriority(pid: i32, priority: i32) -> i32;
     pub(crate) fn uv_available_parallelism() -> u32;
-    pub(crate) fn uv_cpumask_size() -> i32;
     pub(crate) fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) -> i32;
     pub(crate) fn uv_os_free_environ(envitems: *mut c_void, count: i32);
     pub(crate) fn uv_loadavg(avg: *mut f64);
@@ -977,11 +948,6 @@ unsafe extern "C" {
     pub(crate) fn uv_get_available_memory() -> u64;
     pub(crate) fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -> i32;
     pub(crate) fn uv_metrics_idle_time(loop_: *mut c_void) -> u64;
-    pub(crate) fn uv_sem_init(sem: *mut c_void, value: u32) -> i32;
-    pub(crate) fn uv_sem_destroy(sem: *mut c_void);
-    pub(crate) fn uv_sem_post(sem: *mut c_void);
-    pub(crate) fn uv_sem_wait(sem: *mut c_void);
-    pub(crate) fn uv_sem_trywait(sem: *mut c_void) -> i32;
     pub(crate) fn uv_socketpair(
         kind: i32,
         protocol: i32,

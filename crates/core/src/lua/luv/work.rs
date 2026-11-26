@@ -50,8 +50,7 @@ struct WorkerPool(Mutex<Vec<(usize, WorkerVm)>>);
 
 impl WorkerPool {
     fn state(&self) -> Option<*mut State> {
-        // SAFETY: libuv returns a scalar ID for this running worker.
-        let thread = unsafe { libuv::uv_thread_self() };
+        let thread = crate::runtime_rs::uv::native::thread::uv_thread_self();
         let cached = self
             .0
             .lock()

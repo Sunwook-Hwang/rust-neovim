@@ -11,6 +11,7 @@ mod connect;
 pub(crate) mod error;
 pub(crate) mod fs;
 pub(crate) mod fs_event;
+pub(crate) mod native;
 pub(crate) mod os;
 pub(crate) mod process;
 mod registry;

@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use crate::ffi::{libc_ext, libuv, luajit};
 use crate::lua::converter::State;
+use crate::runtime_rs::uv::native::thread as native_thread;
 
 use super::posix as libc;
 use super::thread_arg::{
@@ -144,7 +145,7 @@ unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
         libc_ext::free(raw);
         if let Some(n) = entry {
             if (*n.thread).tid != 0 {
-                libuv::uv_thread_join(&raw mut (*n.thread).tid);
+                native_thread::uv_thread_join(&raw mut (*n.thread).tid);
                 (*n.thread).tid = 0;
             }
             release_parent_refs(n.owner_l, &n.parent_refs);
@@ -292,7 +293,7 @@ unsafe extern "C-unwind" fn luv_new_thread(l: *mut State) -> i32 {
             args: captured.args,
             notify: notify_raw,
         }));
-        let status = libuv::uv_thread_create_ex(
+        let status = native_thread::uv_thread_create_ex(
             &raw mut (*thread).tid,
             (&raw const options).cast(),
             run_thread,
@@ -323,17 +324,20 @@ unsafe extern "C-unwind" fn luv_new_thread(l: *mut State) -> i32 {
 }
 
 unsafe extern "C-unwind" fn luv_thread_self(l: *mut State) -> i32 {
-    // SAFETY: Lua owns the resulting userdata and libuv returns this thread's ID.
-    unsafe { new_thread_userdata(l, libuv::uv_thread_self()) };
+    // SAFETY: Lua owns the resulting userdata and native_thread returns this thread's ID.
+    unsafe { new_thread_userdata(l, native_thread::uv_thread_self()) };
     1
 }
 
 unsafe extern "C-unwind" fn luv_thread_equal(l: *mut State) -> i32 {
-    // SAFETY: Both argument types are checked before libuv reads the native IDs.
+    // SAFETY: Both argument types are checked before native_thread reads the native IDs.
     unsafe {
         let left = &raw const (*check_thread(l, 1)).tid;
         let right = &raw const (*check_thread(l, 2)).tid;
-        luajit::lua_pushboolean(l, i32::from(libuv::uv_thread_equal(left, right) != 0));
+        luajit::lua_pushboolean(
+            l,
+            i32::from(native_thread::uv_thread_equal(left, right) != 0),
+        );
     }
     1
 }
@@ -349,9 +353,9 @@ unsafe fn finish_thread(l: *mut State, detach: bool) -> i32 {
         }
         if (*th).tid != 0 {
             let status = if detach {
-                libuv::uv_thread_detach((&raw mut (*th).tid).cast())
+                native_thread::uv_thread_detach(&raw mut (*th).tid)
             } else {
-                libuv::uv_thread_join(&raw mut (*th).tid)
+                native_thread::uv_thread_join(&raw mut (*th).tid)
             };
             if status < 0 {
                 return error(l, status);
@@ -381,7 +385,7 @@ unsafe extern "C-unwind" fn luv_thread_getpriority(l: *mut State) -> i32 {
     unsafe {
         let th = check_thread(l, 1);
         let mut prio = 0i32;
-        let ret = libuv::uv_thread_getpriority((*th).tid, &mut prio);
+        let ret = native_thread::uv_thread_getpriority((*th).tid, &mut prio);
         if ret < 0 {
             return error(l, ret);
         }
@@ -395,7 +399,7 @@ unsafe extern "C-unwind" fn luv_thread_setpriority(l: *mut State) -> i32 {
     unsafe {
         let th = check_thread(l, 1);
         let prio = luajit::luaL_checkinteger(l, 2) as i32;
-        let ret = libuv::uv_thread_setpriority((*th).tid, prio);
+        let ret = native_thread::uv_thread_setpriority((*th).tid, prio);
         if ret < 0 {
             return error(l, ret);
         }
@@ -408,7 +412,7 @@ unsafe extern "C-unwind" fn luv_thread_getaffinity(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state with a `uv_thread` userdata at index 1.
     unsafe {
         let th = check_thread(l, 1);
-        let default_size = libuv::uv_cpumask_size();
+        let default_size = native_thread::uv_cpumask_size();
         if default_size < 0 {
             return error(l, default_size);
         }
@@ -422,7 +426,8 @@ unsafe extern "C-unwind" fn luv_thread_getaffinity(l: *mut State) -> i32 {
             return 0;
         }
         let mut mask = vec![0u8; mask_size as usize];
-        let ret = libuv::uv_thread_getaffinity(&raw mut (*th).tid, mask.as_mut_ptr(), mask.len());
+        let ret =
+            native_thread::uv_thread_getaffinity(&raw mut (*th).tid, mask.as_mut_ptr(), mask.len());
         if ret < 0 {
             return error(l, ret);
         }
@@ -441,7 +446,7 @@ unsafe extern "C-unwind" fn luv_thread_setaffinity(l: *mut State) -> i32 {
         let th = check_thread(l, 1);
         luajit::luaL_checktype(l, 2, 5);
         let get_old = luajit::lua_toboolean(l, 3) != 0;
-        let min_size = libuv::uv_cpumask_size();
+        let min_size = native_thread::uv_cpumask_size();
         if min_size < 0 {
             return error(l, min_size);
         }
@@ -462,8 +467,12 @@ unsafe extern "C-unwind" fn luv_thread_setaffinity(l: *mut State) -> i32 {
         } else {
             ptr::null_mut()
         };
-        let ret =
-            libuv::uv_thread_setaffinity(&raw mut (*th).tid, mask.as_mut_ptr(), old_ptr, mask_size);
+        let ret = native_thread::uv_thread_setaffinity(
+            &raw mut (*th).tid,
+            mask.as_mut_ptr(),
+            old_ptr,
+            mask_size,
+        );
         if ret < 0 {
             return error(l, ret);
         }
@@ -483,7 +492,7 @@ unsafe extern "C-unwind" fn luv_thread_setaffinity(l: *mut State) -> i32 {
 unsafe extern "C-unwind" fn luv_thread_getcpu(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state.
     unsafe {
-        let ret = libuv::uv_thread_getcpu();
+        let ret = native_thread::uv_thread_getcpu();
         if ret < 0 {
             return error(l, ret);
         }
@@ -497,7 +506,11 @@ unsafe extern "C-unwind" fn luv_thread_getname(l: *mut State) -> i32 {
     unsafe {
         let th = check_thread(l, 1);
         let mut buf = [0u8; 64];
-        let ret = libuv::uv_thread_getname(&raw mut (*th).tid, buf.as_mut_ptr().cast(), buf.len());
+        let ret = native_thread::uv_thread_getname(
+            &raw mut (*th).tid,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        );
         if ret < 0 {
             return error(l, ret);
         }
@@ -511,7 +524,7 @@ unsafe extern "C-unwind" fn luv_thread_setname(l: *mut State) -> i32 {
     unsafe {
         let mut len = 0usize;
         let name = luajit::luaL_checklstring(l, 1, &mut len);
-        result(l, libuv::uv_thread_setname(name.cast()))
+        result(l, native_thread::uv_thread_setname(name.cast()))
     }
 }
 
@@ -533,7 +546,7 @@ unsafe extern "C-unwind" fn luv_new_sem(l: *mut State) -> i32 {
             return 0;
         }
         let storage = Box::into_raw(Box::new(SemStorage([0u8; 64])));
-        let ret = libuv::uv_sem_init(storage.cast(), val as u32);
+        let ret = native_thread::uv_sem_init(storage.cast(), val as u32);
         if ret < 0 {
             let _ = Box::from_raw(storage);
             return error(l, ret);
@@ -551,7 +564,7 @@ unsafe extern "C-unwind" fn luv_sem_gc(l: *mut State) -> i32 {
     unsafe {
         let ud = luajit::luaL_checkudata(l, 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
         if !(*ud).is_null() {
-            libuv::uv_sem_destroy((*ud).cast());
+            native_thread::uv_sem_destroy((*ud).cast());
             let _ = Box::from_raw(*ud);
             *ud = ptr::null_mut();
         }
@@ -564,7 +577,7 @@ unsafe extern "C-unwind" fn luv_sem_post(l: *mut State) -> i32 {
     unsafe {
         let ud = luajit::luaL_checkudata(l, 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
         if !(*ud).is_null() {
-            libuv::uv_sem_post((*ud).cast());
+            native_thread::uv_sem_post((*ud).cast());
         }
         0
     }
@@ -575,7 +588,7 @@ unsafe extern "C-unwind" fn luv_sem_wait(l: *mut State) -> i32 {
     unsafe {
         let ud = luajit::luaL_checkudata(l, 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
         if !(*ud).is_null() {
-            libuv::uv_sem_wait((*ud).cast());
+            native_thread::uv_sem_wait((*ud).cast());
         }
         0
     }
@@ -588,7 +601,7 @@ unsafe extern "C-unwind" fn luv_sem_trywait(l: *mut State) -> i32 {
         let ret = if (*ud).is_null() {
             -libc::EINVAL
         } else {
-            libuv::uv_sem_trywait((*ud).cast())
+            native_thread::uv_sem_trywait((*ud).cast())
         };
         luajit::lua_pushboolean(l, i32::from(ret == 0));
         1

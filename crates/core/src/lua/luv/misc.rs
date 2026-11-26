@@ -586,7 +586,7 @@ pub(crate) unsafe extern "C-unwind" fn luv_available_parallelism(l: *mut State) 
 pub(crate) unsafe extern "C-unwind" fn luv_cpumask_size(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state.
     unsafe {
-        let size = crate::ffi::libuv::uv_cpumask_size();
+        let size = crate::runtime_rs::uv::native::thread::uv_cpumask_size();
         if size < 0 {
             return push_uv_error(l, size, None);
         }

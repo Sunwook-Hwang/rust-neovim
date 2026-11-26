@@ -269,13 +269,12 @@ impl ThreadId {
     pub(crate) const UNRECORDED: Self = Self(0);
 
     pub(crate) fn current() -> Self {
-        // SAFETY: The result identifies the current thread according to the libuv ABI.
-        Self(unsafe { ffi::uv_thread_self() })
+        Self(crate::runtime_rs::uv::native::thread::uv_thread_self())
     }
 
     pub(crate) fn same_as(self, other: Self) -> bool {
-        // SAFETY: The IDs have the original native thread-ID representation.
-        unsafe { ffi::uv_thread_equal(&self.0, &other.0) != 0 }
+        // SAFETY: Both thread IDs are valid scalar values.
+        unsafe { crate::runtime_rs::uv::native::thread::uv_thread_equal(&self.0, &other.0) != 0 }
     }
 }
 
@@ -283,28 +282,28 @@ impl ThreadId {
 /// mutex must point to writable storage matching the native mutex layout.
 pub(crate) unsafe fn mutex_init(mutex: *mut c_void) -> i32 {
     // SAFETY: The caller supplies uninitialized native mutex storage.
-    unsafe { ffi::uv_mutex_init(mutex) }
+    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_init(mutex) }
 }
 
 /// # Safety
 /// mutex must be initialized and unlocked, with no future users.
 pub(crate) unsafe fn mutex_destroy(mutex: *mut c_void) {
     // SAFETY: The caller owns the mutex and has stopped all access.
-    unsafe { ffi::uv_mutex_destroy(mutex) }
+    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_destroy(mutex) }
 }
 
 /// # Safety
 /// mutex must be initialized and must outlive the subsequent unlock.
 pub(crate) unsafe fn mutex_lock(mutex: *mut c_void) {
-    // SAFETY: The caller supplies an initialized libuv mutex.
-    unsafe { ffi::uv_mutex_lock(mutex) }
+    // SAFETY: The caller supplies an initialized mutex.
+    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_lock(mutex) }
 }
 
 /// # Safety
 /// mutex must be initialized and currently locked by the calling thread.
 pub(crate) unsafe fn mutex_unlock(mutex: *mut c_void) {
     // SAFETY: The caller holds the mutex.
-    unsafe { ffi::uv_mutex_unlock(mutex) }
+    unsafe { crate::runtime_rs::uv::native::thread::uv_mutex_unlock(mutex) }
 }
 
 pub(crate) fn error_name(status: i32) -> *const u8 {

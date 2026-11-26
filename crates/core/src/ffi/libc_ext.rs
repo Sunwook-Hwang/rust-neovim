@@ -355,6 +355,71 @@ unsafe extern "C" {
     #[cfg(not(windows))]
     pub(crate) fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
     #[cfg(unix)]
+    pub(crate) fn pthread_self() -> usize;
+    #[cfg(unix)]
+    pub(crate) fn pthread_equal(t1: usize, t2: usize) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_create(
+        thread: *mut usize,
+        attr: *const c_void,
+        start_routine: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        arg: *mut c_void,
+    ) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_join(thread: usize, retval: *mut *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_detach(thread: usize) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_attr_init(attr: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_attr_destroy(attr: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_attr_setstacksize(attr: *mut c_void, stacksize: usize) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_mutex_init(mutex: *mut c_void, attr: *const c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_mutex_destroy(mutex: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_getschedparam(
+        thread: usize,
+        policy: *mut c_int,
+        param: *mut c_void,
+    ) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_setschedparam(
+        thread: usize,
+        policy: c_int,
+        param: *const c_void,
+    ) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn sched_get_priority_min(policy: c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn sched_get_priority_max(policy: c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn pthread_getname_np(thread: usize, name: *mut i8, len: usize) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pthread_setname_np(name: *const i8) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pthread_setname_np(thread: usize, name: *const i8) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sched_getcpu() -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pthread_getaffinity_np(
+        thread: usize,
+        cpusetsize: usize,
+        cpuset: *mut c_void,
+    ) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pthread_setaffinity_np(
+        thread: usize,
+        cpusetsize: usize,
+        cpuset: *const c_void,
+    ) -> c_int;
+    #[cfg(unix)]
     pub(crate) fn tzset();
     #[cfg(unix)]
     pub(crate) fn localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
