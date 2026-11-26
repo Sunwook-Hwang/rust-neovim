@@ -184,3 +184,83 @@ fn trace_cache_skip(reason: impl std::fmt::Display) {
         crate::startup::trace_steel_startup(&message);
     }
 }
+
+#[cfg(test)]
+mod bytecode_dump_tests {
+    use super::*;
+    use steel::compiler::modules::SourceModuleResolver;
+
+    struct RootsResolver(Vec<PathBuf>);
+
+    impl SourceModuleResolver for RootsResolver {
+        fn resolve(&self, _name: &str) -> Option<String> {
+            None
+        }
+
+        fn exists(&self, _name: &str) -> bool {
+            false
+        }
+
+        fn resolve_path(&self, name: &str) -> Option<PathBuf> {
+            crate::runtime::steel_loader::resolve_module_in_roots(&self.0, name)
+        }
+    }
+
+    /// Dump compiled VM instructions for `runtime/scm/rvim/*.scm` and (optionally)
+    /// `REOVIM_STEEL_BYTECODE_INIT` (e.g. a user `init.scm` config) to
+    /// `REOVIM_STEEL_BYTECODE_OUT`. Used by `tests/steel/compare_bytecode_dumps.py`.
+    #[test]
+    #[ignore]
+    fn dump_steel_bytecode() {
+        let out_path = PathBuf::from(
+            std::env::var("REOVIM_STEEL_BYTECODE_OUT")
+                .expect("REOVIM_STEEL_BYTECODE_OUT must be set"),
+        );
+        let runtime_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates dir")
+            .parent()
+            .expect("repo root")
+            .join("runtime");
+
+        let mut dump = String::new();
+
+        if let Ok(init_raw) = std::env::var("REOVIM_STEEL_BYTECODE_INIT") {
+            let init_path = PathBuf::from(init_raw);
+            let cfg_dir = init_path
+                .parent()
+                .expect("init.scm parent dir")
+                .to_path_buf();
+            let mut engine = super::super::snapshot::create_engine().expect("create_engine");
+            engine
+                .register_source_module_resolver(RootsResolver(vec![cfg_dir, runtime_dir.clone()]));
+            let init_src = fs::read_to_string(&init_path).expect("read init.scm");
+            let prog = engine
+                .compile_startup_program(init_src, init_path.clone())
+                .unwrap_or_else(|e| panic!("compile {}: {e}", init_path.display()));
+            dump.push_str("=== init.scm ===\n");
+            dump.push_str(&prog.debug_bytecode_dump());
+        }
+
+        let mut rvim_files: Vec<PathBuf> = fs::read_dir(runtime_dir.join("scm/rvim"))
+            .expect("read runtime/scm/rvim")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("scm"))
+            .collect();
+        rvim_files.sort();
+
+        for file in rvim_files {
+            let mut engine = super::super::snapshot::create_engine().expect("create_engine");
+            engine.register_source_module_resolver(RootsResolver(vec![runtime_dir.clone()]));
+            let src = fs::read_to_string(&file).expect("read runtime scm");
+            let prog = engine
+                .compile_startup_program(src, file.clone())
+                .unwrap_or_else(|e| panic!("compile {}: {e}", file.display()));
+            let name = file.file_name().unwrap().to_string_lossy();
+            dump.push_str(&format!("=== runtime/scm/rvim/{name} ===\n"));
+            dump.push_str(&prog.debug_bytecode_dump());
+        }
+
+        fs::write(&out_path, dump).expect("write bytecode dump");
+    }
+}
