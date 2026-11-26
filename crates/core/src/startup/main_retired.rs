@@ -173,12 +173,12 @@ use crate::arglist::retired::{alist_add, alist_name};
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcdrain;
 use crate::ffi::libc_ext::{fprintf, fputs, setbuf, stderr, stdout, strcasecmp, strncasecmp};
-use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
 use crate::options::option_retired::{
     c_set_option_direct as set_option_direct,
     c_set_option_value_give_err as set_option_value_give_err, c_set_options_bin as set_options_bin,
 };
+use crate::runtime_rs::uv::error::UvError;
 use crate::screen::retired::redraw_all_later;
 use crate::storage::buffer_retired::{bufref_valid, set_bufref};
 #[cfg(all(feature = "nvim-main", not(test)))]
@@ -376,7 +376,7 @@ pub(super) unsafe fn scan_api_info() {
             crate::message::semsg_fmt(
                 c"E5420: Failed to write to file: %s".as_ptr().cast(),
                 &[crate::message::FormatArg::Str(
-                    uv_strerror(written as c_int).cast(),
+                    UvError(written as c_int).message_ptr().cast(),
                 )],
             );
         }

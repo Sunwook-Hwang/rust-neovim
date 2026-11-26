@@ -1,9 +1,9 @@
 //! Inspect the runtimepath cache and resolve named files for the API and Lua workers.
 use super::cache::{
     SearchPath, reovim_runtime_search_path_get_cached, reovim_runtime_search_path_unref,
-    uv_mutex_lock, uv_mutex_unlock,
 };
 use super::search::path_limit;
+use crate::runtime_rs::uv::os;
 use crate::{
     allocation::Arena,
     api::{
@@ -119,7 +119,7 @@ pub(crate) unsafe extern "C" fn reovim_runtime_get_named_thread(
     unsafe {
         let cache = super::retired::cache_host();
         let mut scratch = vec![0; path_limit()];
-        uv_mutex_lock(cache.mutex);
+        os::mutex_lock(cache.mutex);
         let result = reovim_runtime_get_named_common(
             lua,
             patterns,
@@ -129,7 +129,7 @@ pub(crate) unsafe extern "C" fn reovim_runtime_get_named_thread(
             scratch.len(),
             ptr::null_mut(),
         );
-        uv_mutex_unlock(cache.mutex);
+        os::mutex_unlock(cache.mutex);
         result
     }
 }

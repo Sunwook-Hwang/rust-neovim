@@ -323,7 +323,6 @@ pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 use crate::ffi::libc_ext::{qsort, strtol};
-pub(super) use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::fileio::retired::reovim_file_pattern_host;
 pub(super) use crate::fold::retired::reovim_fold_host;
 pub(super) use crate::fold::retired::reovim_fold_mutation_host;

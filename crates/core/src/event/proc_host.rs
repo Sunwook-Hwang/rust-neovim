@@ -1,6 +1,5 @@
 //! Process layout and external backend services.
 use super::rstream_host;
-pub(crate) const UV_PROCESS: usize = 1456;
 pub(crate) const KIND: usize = 0;
 pub(crate) const REFCOUNT: usize = 32;
 pub(crate) const CB: usize = 1408;
@@ -63,7 +62,6 @@ pub(crate) mod proc_hf {
         (&raw mut crate::startup::globals_retired::ui_client_exit_status).cast()
     }
 }
-pub(super) use crate::ffi::libuv::{uv_recv_buffer_size, uv_unref};
 pub(crate) unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_proc_host
 }

@@ -26,7 +26,8 @@ pub(super) struct Output {
     pub(super) fg: i32,
     pub(super) bg: i32,
 }
-use crate::ffi::{libc_ext::fwrite, libuv::uv_sleep};
+use crate::ffi::libc_ext::fwrite;
+use crate::runtime_rs::uv::os;
 
 pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
     unsafe {
@@ -328,7 +329,7 @@ pub(super) unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
         } else {
             super::out(tui, b"\x1b[?5h");
             reovim_tui_flush_buf(tui);
-            uv_sleep(100);
+            os::sleep_ms(100);
             super::out(tui, b"\x1b[?5l");
         }
         reovim_tui_flush_buf(tui);

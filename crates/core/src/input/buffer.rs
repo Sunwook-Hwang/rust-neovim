@@ -3,6 +3,7 @@
 #![allow(clippy::while_immutable_condition, unused_variables)]
 use super::state::reovim_state_no_longer_safe;
 use crate::options::OptionString;
+use crate::runtime_rs::uv::error::UvError;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -214,7 +215,7 @@ impl BufferHost {
             if crate::message::reovim_emsg_not_now(m) != 0 {
                 return;
             }
-            let detail = retired::uv_strerror(error);
+            let detail = UvError(error).message_ptr();
             let mut args = [string_value(name), string_value(detail), end_value()];
             format_error(buffer_hf::open_error_format(), args.as_mut_ptr(), m)
         }

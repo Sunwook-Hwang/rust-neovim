@@ -13,8 +13,8 @@ use super::{
     },
     startup::{self, Startup},
     style::{self, Style},
-    uv_run, uv_strerror, uv_write,
 };
+use crate::runtime_rs::uv::{error::UvError, legacy};
 use crate::{
     decoration::{ApiArray, ApiObject, ApiString},
     event::rstream_host,
@@ -222,20 +222,6 @@ pub struct TInputLayout {
 }
 unsafe impl Sync for TInputLayout {}
 
-#[repr(C)]
-#[cfg(unix)]
-pub(crate) struct UvBuf {
-    base: *mut u8,
-    len: usize,
-}
-
-#[repr(C)]
-#[cfg(windows)]
-pub(crate) struct UvBuf {
-    len: u32,
-    base: *mut u8,
-}
-
 #[unsafe(no_mangle)]
 pub static reovim_tinput_layout: TInputLayout = TInputLayout {
     paste: offset_of!(TermInput, paste),
@@ -289,54 +275,30 @@ pub(super) unsafe fn read_erase(input: Tui) -> i32 {
 
 pub(super) unsafe fn tui_write(tui: Tui, parts: *const ApiString, count: u32, caller: *const u8) {
     unsafe {
-        let mut req = [0u64; 40];
-        let mut bufs = [
-            UvBuf {
-                base: ptr::null_mut(),
-                len: 0,
-            },
-            UvBuf {
-                base: ptr::null_mut(),
-                len: 0,
-            },
-            UvBuf {
-                base: ptr::null_mut(),
-                len: 0,
-            },
-        ];
-        let n = (count as usize).min(3);
-        for (slot, i) in bufs.iter_mut().zip(0..n) {
-            let p = *parts.add(i);
-            slot.base = p.data;
-            #[cfg(unix)]
-            {
-                slot.len = p.size;
-            }
-            #[cfg(windows)]
-            {
-                slot.len = p.size as u32;
-            }
-        }
-        let ret = uv_write(
-            req.as_mut_ptr().cast(),
+        // SAFETY: The TUI supplies up to three initialized output parts.
+        let parts = if count == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(parts, (count as usize).min(3))
+        };
+        legacy::flush_terminal_output(
+            tui.byte_add(offset_of!(TuiData, write_loop)),
             tui.byte_add(offset_of!(TuiData, output_handle)),
-            bufs.as_ptr(),
-            n as u32,
-            ptr::null(),
+            parts,
+            |ret| {
+                let err =
+                    core::ffi::CStr::from_ptr(UvError(ret).message_ptr().cast()).to_string_lossy();
+                let caller_c = core::ffi::CStr::from_ptr(caller.cast());
+                crate::logging::log_fmt(
+                    0,
+                    ptr::null(),
+                    caller_c,
+                    line!(),
+                    true,
+                    format_args!("uv_write failed: {err}"),
+                );
+            },
         );
-        if ret != 0 {
-            let err = core::ffi::CStr::from_ptr(uv_strerror(ret).cast()).to_string_lossy();
-            let caller_c = core::ffi::CStr::from_ptr(caller.cast());
-            crate::logging::log_fmt(
-                0,
-                ptr::null(),
-                caller_c,
-                line!(),
-                true,
-                format_args!("uv_write failed: {err}"),
-            );
-        }
-        uv_run(tui.byte_add(offset_of!(TuiData, write_loop)), 0);
     }
 }
 

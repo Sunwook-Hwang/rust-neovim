@@ -2,6 +2,7 @@
 use super::super::{Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes};
 use super::*;
 use crate::event::{loop_state, multiqueue::Event, rstream as rs, rstream_host, runtime};
+use crate::runtime_rs::uv::legacy;
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
 
@@ -41,8 +42,8 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
         write(input, h.tk, Box::into_raw(tk));
         for offset in [h.timer, h.bg_timer] {
             let timer = input.byte_add(offset);
-            runtime::uv_timer_init(loop_.byte_add(runtime::LOOP_UV), timer);
-            write(timer, runtime::HANDLE_DATA, input);
+            legacy::init_timer(legacy::raw_loop(loop_), timer);
+            legacy::set_handle_data(timer, input);
         }
     }
 }
@@ -50,8 +51,8 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
 pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
     unsafe {
         let h = tinput_layout();
-        runtime::uv_close(input.byte_add(h.timer), None);
-        runtime::uv_close(input.byte_add(h.bg_timer), None);
+        legacy::close_handle(input.byte_add(h.timer), None);
+        legacy::close_handle(input.byte_add(h.bg_timer), None);
         rs::reovim_event_rstream_rstream_may_close(
             input.byte_add(h.stream),
             rstream_host::native_host(),
@@ -83,8 +84,8 @@ pub(crate) unsafe extern "C" fn tinput_stop(input: Input) {
             input.byte_add(h.stream),
             rstream_host::native_host(),
         );
-        runtime::uv_timer_stop(input.byte_add(h.timer));
-        runtime::uv_timer_stop(input.byte_add(h.bg_timer));
+        legacy::stop_timer(input.byte_add(h.timer));
+        legacy::stop_timer(input.byte_add(h.bg_timer));
     }
 }
 
@@ -95,8 +96,8 @@ unsafe extern "C" fn done_event(_: *mut Input) {
 unsafe fn arm_timeout(input: Input, ms: u64) {
     unsafe {
         let timer = input.byte_add(tinput_layout().timer);
-        runtime::uv_timer_stop(timer);
-        runtime::uv_timer_start(timer, timer_cb, ms, 0);
+        legacy::stop_timer(timer);
+        legacy::start_timer(timer, legacy::tui_input_timeout, ms, 0);
     }
 }
 
@@ -172,9 +173,9 @@ pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
     }
 }
 
-unsafe extern "C" fn timer_cb(timer: Input) {
+pub(crate) unsafe fn handle_tui_input_timeout(timer: Input) {
     unsafe {
-        let input: Input = read(timer, runtime::HANDLE_DATA);
+        let input: Input = legacy::handle_data(timer);
         let stream = input.byte_add(tinput_layout().stream);
         let host = rstream_host::native_host();
         let size = rs::reovim_event_rstream_rstream_available(stream, host);

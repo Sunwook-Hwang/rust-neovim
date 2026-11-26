@@ -1,5 +1,6 @@
 //! Ex output redirection and file creation preserve Native resource ownership.
 use super::{ranges::Exarg, services::format_single_string};
+use crate::runtime_rs::uv::error::UvError;
 use crate::{
     environment::expand::expand_env_save,
     filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
@@ -162,7 +163,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> 
                 c"E739: Cannot create directory %s: %s".as_ptr().cast(),
                 &[
                     FormatArg::Str(name),
-                    FormatArg::Str(super::ex_docmd_retired::uv_strerror(result)),
+                    FormatArg::Str(UvError(result).message_ptr()),
                 ],
             );
             0

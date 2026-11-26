@@ -5,10 +5,10 @@ use super::{
     profile, read, reovim_tui_query_bg_color_noflush, reovim_tui_query_extended_underline,
     reovim_tui_query_kitty_keyboard, reovim_tui_request_term_mode, reovim_tui_set_term_mode, write,
 };
+use crate::runtime_rs::uv::{error::UvError, legacy};
 use crate::{
     allocation::{Arena, reovim_arena_strdup, xfree},
     environment::{reovim_os_env_exists as os_env_exists, reovim_os_getenv},
-    event::runtime,
     input::os::reovim_os_isatty,
     terminfo::entries::{self, Entry},
 };
@@ -63,12 +63,7 @@ pub(super) struct Startup {
     pub(super) stdout_fd: i32,
     pub(super) intr: i32,
 }
-#[cfg(not(windows))]
-use crate::ffi::libuv::uv_tty_set_mode;
-use crate::ffi::{
-    libc_ext::strtol,
-    libuv::{uv_pipe_init, uv_pipe_open, uv_strerror, uv_tty_init},
-};
+use crate::ffi::libc_ext::strtol;
 use crate::input::os::retired::reovim_os_input_host;
 struct Env(*mut u8);
 impl Env {
@@ -109,7 +104,7 @@ unsafe fn check(operation: &CStr, code: i32) {
                 format_args!(
                     "{} failed: {}",
                     operation.to_string_lossy(),
-                    crate::logging::cstr_lossy(uv_strerror(code)),
+                    crate::logging::cstr_lossy(UvError(code).message_ptr()),
                 ),
             );
         }
@@ -249,14 +244,17 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
         reovim_tui_query_bg_color_noflush(tui);
         let loop_ = tui.byte_add(h.write_loop);
         let handle = tui.byte_add(h.output_handle);
-        runtime::uv_loop_init(loop_);
+        legacy::init_loop(loop_);
         if tty {
-            check(c"uv_tty_init", uv_tty_init(loop_, handle, h.stdout_fd, 0));
+            check(
+                c"uv_tty_init",
+                legacy::init_tty(loop_, handle, h.stdout_fd, 0),
+            );
             #[cfg(not(windows))]
             {
                 let mut remaining = 10;
                 let code = loop {
-                    let code = uv_tty_set_mode(handle, 2);
+                    let code = legacy::set_tty_mode(handle, 2);
                     if code != h.intr || remaining == 0 {
                         break code;
                     }
@@ -265,8 +263,8 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
                 check(c"uv_tty_set_mode", code);
             }
         } else {
-            check(c"uv_pipe_init", uv_pipe_init(loop_, handle, 0));
-            check(c"uv_pipe_open", uv_pipe_open(handle, h.stdout_fd));
+            check(c"uv_pipe_init", legacy::init_pipe(loop_, handle, 0));
+            check(c"uv_pipe_open", legacy::open_pipe(handle, h.stdout_fd));
         }
         output::reovim_tui_flush_buf(tui);
     }

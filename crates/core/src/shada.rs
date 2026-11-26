@@ -83,8 +83,9 @@ enum Status {
     Malformed,
 }
 
-use crate::ffi::{libc_ext::atoi, libuv::uv_strerror};
+use crate::ffi::libc_ext::atoi;
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
+use crate::runtime_rs::uv::error::UvError;
 pub(crate) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
 /// `&p_verbose`
 const P_VERBOSE: *const i64 = (&raw const crate::startup::globals_retired::p_verbose).cast();
@@ -221,7 +222,7 @@ unsafe extern "C" fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Sta
         if count < 0 {
             semsg_fmt(
                 msg(Message::SkipError).cast(),
-                &[FormatArg::Str(uv_strerror(count as i32))],
+                &[FormatArg::Str(UvError(count as i32).message_ptr())],
             );
             return Status::ReadError;
         }
@@ -251,7 +252,7 @@ unsafe extern "C" fn reovim_shada_close_file(fp: *mut File) {
         if error != 0 {
             semsg_fmt(
                 msg(Message::CloseError).cast(),
-                &[FormatArg::Str(uv_strerror(error))],
+                &[FormatArg::Str(UvError(error).message_ptr())],
             );
         }
     }
@@ -290,7 +291,10 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         if err != 0 && (err != retired::io().missing || flags & 16 != 0) {
             semsg_fmt(
                 msg(Message::OpenError).cast(),
-                &[FormatArg::Str(path), FormatArg::Str(uv_strerror(err))],
+                &[
+                    FormatArg::Str(path),
+                    FormatArg::Str(UvError(err).message_ptr()),
+                ],
             );
         }
         xfree(path.cast());
@@ -349,7 +353,7 @@ unsafe extern "C" fn reovim_shada_fread_len(fp: *mut File, buf: *mut u8, n: usiz
         if count < 0 {
             semsg_fmt(
                 msg(Message::ReadError).cast(),
-                &[FormatArg::Str(uv_strerror(count as i32))],
+                &[FormatArg::Str(UvError(count as i32).message_ptr())],
             );
             Status::ReadError
         } else if count as usize != n {
@@ -375,7 +379,7 @@ unsafe extern "C" fn reovim_shada_msgpack_read_uint64(
         if count < 0 {
             semsg_fmt(
                 msg(Message::IntegerError).cast(),
-                &[FormatArg::Str(uv_strerror(count as i32))],
+                &[FormatArg::Str(UvError(count as i32).message_ptr())],
             );
             return Status::ReadError;
         }

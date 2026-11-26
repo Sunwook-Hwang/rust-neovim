@@ -1,4 +1,5 @@
 //! Windows console attachment, terminal detection and saved window state.
+use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::xfree,
     environment::{reovim_os_getenv, reovim_os_getenv_noalloc},
@@ -54,7 +55,6 @@ unsafe extern "system" {
 use crate::ffi::libc_ext::snprintf;
 
 use crate::ffi::libc_ext::{_close, _get_osfhandle, _open_osfhandle};
-use crate::ffi::libuv::uv_tty_set_vterm_state;
 unsafe fn device(name: &CStr) -> Handle {
     unsafe {
         // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
@@ -202,7 +202,7 @@ pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(
             .cast();
         }
         if conemu {
-            uv_tty_set_vterm_state(supported);
+            legacy::set_tty_vterm_state(supported);
         }
     }
 }

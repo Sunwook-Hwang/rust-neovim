@@ -5,6 +5,7 @@ use super::{
     proc_host::{self, Host, native_host},
     rstream_host, runtime as event_runtime, stream, stream_host,
 };
+use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv, os_time::reovim_os_hrtime,
 };
@@ -149,7 +150,7 @@ unsafe fn close(p: *mut c_void, _h: &Host) {
         assert!(!read::<bool>(p, proc_host::CLOSED));
         write(p, proc_host::CLOSED, true);
         if read::<bool>(p, proc_host::DETACH) && kind == proc_host::UV_KIND {
-            proc_host::uv_unref(p.byte_add(proc_host::UV_PROCESS));
+            legacy::unref_handle(legacy::process_slot(p));
         }
         if kind == proc_host::UV_KIND {
             super::libuv_proc::close(p, super::libuv_proc::native_host());
@@ -185,9 +186,9 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
             super::libuv_proc::retired::pty_proc_close_master(p);
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
-        event_runtime::uv_timer_start(
+        legacy::start_timer(
             loop_.byte_add(event_runtime::CHILDREN_KILL_TIMER),
-            kill_native,
+            legacy::process_kill_timer,
             2000,
             0,
         );
@@ -195,10 +196,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
 }
 unsafe fn kill(handle: *mut c_void, _h: &Host) {
     unsafe {
-        let loop_ = read::<*mut c_void>(
-            read(handle, event_runtime::HANDLE_LOOP),
-            event_runtime::UV_DATA,
-        );
+        let loop_ = legacy::handle_loop_owner(handle);
         let mut i = 0;
         while i < read::<usize>(loop_, event_runtime::CHILDREN_SIZE) {
             let p = *read::<*mut *mut c_void>(loop_, event_runtime::CHILDREN_ITEMS).add(i);
@@ -230,9 +228,9 @@ unsafe fn kill(handle: *mut c_void, _h: &Host) {
                     proc_host::TERM_SIGNAL,
                 );
                 write(p, proc_host::STOPPED_TIME, u64::MAX);
-                event_runtime::uv_timer_start(
+                legacy::start_timer(
                     loop_.byte_add(event_runtime::CHILDREN_KILL_TIMER),
-                    kill_native,
+                    legacy::process_kill_timer,
                     2000,
                     0,
                 );
@@ -252,11 +250,7 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
         ] {
             let s = p.byte_add(offset);
             if enabled {
-                stream_host::uv_pipe_init(
-                    loop_.byte_add(event_runtime::LOOP_UV),
-                    s.byte_add(stream_host::UV),
-                    0,
-                );
+                legacy::init_pipe(legacy::raw_loop(loop_), s.byte_add(stream_host::UV), 0);
             } else {
                 write(s, stream_host::CLOSED, true);
             }
@@ -275,11 +269,11 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
                 (crate::event::proc_host::ERR, err),
             ] {
                 if enabled {
-                    event_runtime::uv_close(p.byte_add(offset).byte_add(stream_host::UV), None);
+                    legacy::close_handle(p.byte_add(offset).byte_add(stream_host::UV), None);
                 }
             }
             if kind == proc_host::UV_KIND {
-                event_runtime::uv_close(p.byte_add(proc_host::UV_PROCESS), None);
+                legacy::close_handle(legacy::process_slot(p), None);
             } else {
                 close(p, h);
             }
@@ -434,7 +428,7 @@ unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
             || *proc_host::proc_hf::tearing_down()
         {
             let mut size = 0i32;
-            if proc_host::uv_recv_buffer_size(s.byte_add(stream_host::UV), &mut size) != 0 {
+            if legacy::receive_buffer_size(s.byte_add(stream_host::UV), &mut size) != 0 {
                 size = rstream_host::BLOCK_SIZE as i32;
             }
             maximum = read::<usize>(s, rstream_host::NUM_BYTES).wrapping_add(size as usize);
@@ -494,8 +488,8 @@ unsafe fn exit_event(argv: *mut *mut c_void, _h: &Host) {
         let status = *argv as isize as i32;
         let timer = proc_host::proc_hf::main_loop().byte_add(event_runtime::EXIT_DELAY_TIMER);
         if *proc_host::proc_hf::exit_delay() != 0 {
-            write(timer, event_runtime::HANDLE_DATA, *argv);
-            event_runtime::uv_timer_start(timer, exit_delay_native, 0, 0);
+            legacy::set_handle_data(timer, *argv);
+            legacy::start_timer(timer, legacy::process_exit_delay, 0, 0);
             return;
         }
         if !*proc_host::proc_hf::exiting() {
@@ -512,14 +506,14 @@ unsafe fn exit_event(argv: *mut *mut c_void, _h: &Host) {
 unsafe fn exit_delay(_handle: *mut c_void, h: &Host) {
     unsafe {
         let timer = proc_host::proc_hf::main_loop().byte_add(event_runtime::EXIT_DELAY_TIMER);
-        event_runtime::uv_timer_stop(timer);
+        legacy::stop_timer(timer);
         dispatch(
             read(
                 proc_host::proc_hf::main_loop(),
                 event_runtime::LOOP_FAST_EVENTS,
             ),
             exit_native,
-            read(timer, event_runtime::HANDLE_DATA),
+            legacy::handle_data(timer),
             h,
         );
     }
@@ -580,12 +574,12 @@ unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
         exit_event(argv, native_host());
     }
 }
-unsafe extern "C" fn exit_delay_native(handle: *mut c_void) {
+pub(crate) unsafe fn handle_process_exit_delay(handle: *mut c_void) {
     unsafe {
         exit_delay(handle, native_host());
     }
 }
-unsafe extern "C" fn kill_native(handle: *mut c_void) {
+pub(crate) unsafe fn handle_process_kill_timer(handle: *mut c_void) {
     unsafe {
         kill(handle, native_host());
     }

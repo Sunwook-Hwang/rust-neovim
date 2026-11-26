@@ -1,5 +1,6 @@
 //! Cursor shapes, terminal UI options, and screen capture.
 use super::{Tui, out, output, read, render, reovim_tui_mouse_off, reovim_tui_mouse_on, write};
+use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{
     allocation::xfree,
     cursor::shape::Entry,
@@ -51,10 +52,7 @@ pub(super) struct Style {
     pub(super) unix_platform: bool,
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
-use crate::ffi::{
-    libc_ext::{fclose, fopen, fprintf},
-    libuv::{uv_chdir, uv_strerror, uv_tty_set_mode},
-};
+use crate::ffi::libc_ext::{fclose, fopen, fprintf};
 unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
     unsafe {
         match CStr::from_ptr(name.cast()).to_bytes() {
@@ -177,7 +175,7 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
             && !*(&raw const crate::startup::globals_retired::stdin_isatty).cast::<bool>()
         {
             for tty_mode in [0, 2] {
-                let ret = uv_tty_set_mode(tui.byte_add(h.output_handle), tty_mode);
+                let ret = legacy::set_tty_mode(tui.byte_add(h.output_handle), tty_mode);
                 if ret != 0 {
                     crate::logging::log_fmt(
                         4,
@@ -187,7 +185,7 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
                         true,
                         format_args!(
                             "uv_tty_set_mode failed: {}",
-                            crate::logging::cstr_lossy(uv_strerror(ret)),
+                            crate::logging::cstr_lossy(UvError(ret).message_ptr()),
                         ),
                     );
                 }
@@ -306,7 +304,7 @@ pub(super) unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString,
 }
 pub(super) unsafe extern "C" fn reovim_tui_chdir(path: ApiString) {
     unsafe {
-        let ret = uv_chdir(path.data);
+        let ret = os::chdir_legacy(path.data);
         if ret != 0 {
             crate::logging::log_fmt(
                 4,
@@ -317,7 +315,7 @@ pub(super) unsafe extern "C" fn reovim_tui_chdir(path: ApiString) {
                 format_args!(
                     "Failed to chdir to {}: {}",
                     crate::logging::cstr_lossy(path.data),
-                    crate::logging::cstr_lossy(uv_strerror(ret)),
+                    crate::logging::cstr_lossy(UvError(ret).message_ptr()),
                 ),
             );
         }

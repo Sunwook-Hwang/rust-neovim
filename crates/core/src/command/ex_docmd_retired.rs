@@ -472,7 +472,6 @@ unsafe extern "C" fn emsg(s: *const u8) -> bool {
 }
 
 pub(super) use crate::ffi::libc_ext::fclose;
-pub(super) use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 
 use crate::foundations::garray_retired::reovim_array_host;

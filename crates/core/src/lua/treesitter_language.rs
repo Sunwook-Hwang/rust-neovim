@@ -1,20 +1,16 @@
 //! Language map ownership and dynamic-loader failure cleanup live in Rust.
 use super::*;
-#[repr(C, align(16))]
-struct Library {
-    bytes: [u8; 256],
-}
 use crate::ffi::treesitter::ts_language_abi_version;
+use crate::runtime_rs::uv::os::DynamicLibrary;
 unsafe fn checked_string(state: *mut State, index: i32) -> *const u8 {
     unsafe { luaL_checklstring(state, index, ptr::null_mut()) }
 }
-unsafe fn copy_error(library: *const c_void) {
+unsafe fn copy_error(error: &CStr) {
     unsafe {
-        let source = retired::uv_dlerror(library);
-        let bytes = CStr::from_ptr(source.cast()).to_bytes();
+        let bytes = error.to_bytes();
         let length = bytes.len().min(retired::IOSIZE - 1);
         let err_buf = retired::io_buff();
-        ptr::copy_nonoverlapping(source, err_buf, length);
+        ptr::copy_nonoverlapping(bytes.as_ptr(), err_buf, length);
         *err_buf.add(length) = 0;
     }
 }
@@ -43,7 +39,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_check(
     }
 }
 /// # Safety
-/// Host dynamic library services accept the asserted opaque storage shape.
+/// path and symbol are NUL-terminated, and the selected parser implements the Tree-sitter ABI.
 pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
     state: *mut State,
     path: *const u8,
@@ -51,20 +47,22 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
     symbol: *const u8,
 ) -> *const c_void {
     unsafe {
-        let mut library = core::mem::MaybeUninit::<Library>::uninit();
-        let library = library.as_mut_ptr().cast::<c_void>();
-        if retired::uv_dlopen(path, library) != 0 {
-            copy_error(library);
-            retired::uv_dlclose(library);
-            luaL_error(
-                state,
-                c"Failed to load parser for language '%s': uv_dlopen: %s"
-                    .as_ptr()
-                    .cast(),
-                name,
-                retired::io_buff(),
-            );
-        }
+        let mut library = match DynamicLibrary::open(CStr::from_ptr(path.cast())) {
+            Ok(library) => library,
+            Err(error) => {
+                copy_error(&error);
+                drop(error);
+                luaL_error(
+                    state,
+                    c"Failed to load parser for language '%s': uv_dlopen: %s"
+                        .as_ptr()
+                        .cast(),
+                    name,
+                    retired::io_buff(),
+                );
+                return ptr::null();
+            }
+        };
         let mut symbol_buffer = [0u8; 128];
         snprintf(
             symbol_buffer.as_mut_ptr(),
@@ -72,26 +70,31 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
             c"tree_sitter_%s".as_ptr().cast(),
             symbol,
         );
-        let mut address = ptr::null_mut();
-        if retired::uv_dlsym(library, symbol_buffer.as_ptr(), &mut address) != 0 {
-            copy_error(library);
-            retired::uv_dlclose(library);
-            luaL_error(
-                state,
-                c"Failed to load parser: uv_dlsym: %s".as_ptr().cast(),
-                retired::io_buff(),
-            );
-        }
+        let address = match library.symbol(CStr::from_ptr(symbol_buffer.as_ptr().cast())) {
+            Ok(address) => address,
+            Err(error) => {
+                copy_error(error);
+                drop(library);
+                luaL_error(
+                    state,
+                    c"Failed to load parser: uv_dlsym: %s".as_ptr().cast(),
+                    retired::io_buff(),
+                );
+                return ptr::null();
+            }
+        };
         let parser: unsafe extern "C" fn() -> *mut c_void = core::mem::transmute(address);
         let language = parser();
         if language.is_null() {
-            retired::uv_dlclose(library);
+            drop(library);
             luaL_error(
                 state,
                 c"Failed to load parser %s: internal error".as_ptr().cast(),
                 path,
             );
+            return ptr::null();
         }
+        library.keep_loaded();
         language
     }
 }

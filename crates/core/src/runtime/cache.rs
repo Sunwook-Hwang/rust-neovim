@@ -26,11 +26,11 @@ pub(super) struct Cache {
     pub(super) reference: *mut *mut i32,
     pub(super) mutex: *mut c_void,
 }
-pub(super) use crate::event::runtime::{uv_mutex_lock, uv_mutex_unlock};
-use crate::{decoration_provider::reovim_message_core_host, event::runtime::uv_mutex_init};
+use crate::decoration_provider::reovim_message_core_host;
+use crate::runtime_rs::uv::os;
 pub(super) unsafe extern "C" fn reovim_runtime_init() {
     unsafe {
-        uv_mutex_init(super::retired::cache_host().mutex);
+        os::mutex_init(super::retired::cache_host().mutex);
     }
 }
 
@@ -76,10 +76,10 @@ pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: 
         if !force && (!*c.valid || *c.thread_valid) {
             return;
         }
-        uv_mutex_lock(c.mutex);
+        os::mutex_lock(c.mutex);
         reovim_runtime_search_path_free(*c.thread);
         *c.thread = reovim_copy_runtime_search_path(*c.main);
-        uv_mutex_unlock(c.mutex);
+        os::mutex_unlock(c.mutex);
         *c.thread_valid = true;
     }
 }

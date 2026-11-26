@@ -32,7 +32,6 @@ use core::{
 };
 
 pub(super) use crate::allocation::xstrdup;
-pub(super) use crate::ffi::libuv::{uv_dlclose, uv_dlerror, uv_dlopen, uv_dlsym};
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
 pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 

@@ -1,14 +1,16 @@
 //! Dynamic-library calls for VimL libcall() and libcallnr().
 #![allow(dead_code)]
 use crate::allocation::xstrdup;
-use core::{ffi::c_void, mem, ptr};
-
-use crate::ffi::libuv::{uv_dlclose, uv_dlerror, uv_dlopen, uv_dlsym, uv_get_total_memory};
+use crate::runtime_rs::uv::os::{self, DynamicLibrary};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 
 /// # Safety
 /// Retains Neovim's `os_get_total_mem_kib` C entry point contract.
 pub unsafe extern "C" fn entry_os_get_total_mem_kib() -> u64 {
-    unsafe { uv_get_total_memory() / 1024 }
+    os::total_memory() / 1024
 }
 
 /// # Safety
@@ -25,19 +27,15 @@ pub unsafe extern "C" fn entry_os_libcall(
         if libname.is_null() || funcname.is_null() {
             return false;
         }
-        // `uv_lib_t` is `{ void *handle; char *errmsg; }` on Unix and Windows;
-        // four pointer-sized slots leave safe headroom with pointer alignment.
-        let mut library = [ptr::null_mut::<c_void>(); 4];
-        let lib: *mut c_void = library.as_mut_ptr().cast();
-        let mut address = ptr::null_mut();
-        if uv_dlopen(libname, lib) != 0 || uv_dlsym(lib, funcname, &mut address) != 0 {
-            crate::message::semsg_fmt(
-                c"dlerror = \"%s\"".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(uv_dlerror(lib))],
-            );
-            uv_dlclose(lib);
-            return false;
-        }
+        // SAFETY: The libcall ABI allows callers to load the specified local library.
+        let mut library = match DynamicLibrary::open(CStr::from_ptr(libname.cast())) {
+            Ok(library) => library,
+            Err(error) => return report_error(&error),
+        };
+        let address = match library.symbol(CStr::from_ptr(funcname.cast())) {
+            Ok(address) => address,
+            Err(error) => return report_error(error),
+        };
         // The caller specifies the argument and return types; the function must
         // implement the matching native C ABI. Copy returned strings before closing.
         if !str_out.is_null() {
@@ -60,7 +58,17 @@ pub unsafe extern "C" fn entry_os_libcall(
                 mem::transmute::<*mut c_void, unsafe extern "C" fn(*const u8) -> i32>(address)(argv)
             };
         }
-        uv_dlclose(lib);
         true
     }
+}
+
+unsafe fn report_error(error: &CStr) -> bool {
+    // SAFETY: error is NUL-terminated and remains valid during message formatting.
+    unsafe {
+        crate::message::semsg_fmt(
+            c"dlerror = \"%s\"".as_ptr().cast(),
+            &[crate::message::FormatArg::Str(error.as_ptr().cast())],
+        );
+    }
+    false
 }

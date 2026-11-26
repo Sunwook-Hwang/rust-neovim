@@ -5,6 +5,7 @@ use super::{
     read, render, reovim_tui_mouse_off, reovim_tui_mouse_on, reovim_tui_reset_key_encoding,
     reovim_tui_set_term_mode, style, write,
 };
+use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::{
         self, Arena, reovim_arena_finish, reovim_arena_mem_free, xcalloc, xfree, xmalloc,
@@ -64,7 +65,6 @@ pub(super) struct Life {
 }
 #[cfg(unix)]
 use crate::ffi::libc_ext::kill;
-use crate::ffi::libuv::uv_tty_reset_mode;
 use crate::input::tui::stream::controller::tinput_init;
 use crate::{
     event::{
@@ -115,9 +115,9 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         ugrid_init(tui.byte_add(h.grid).cast());
         reovim_tui_terminal_start(tui);
         let timer = tui.byte_add(h.startup_delay_timer);
-        runtime::uv_timer_init(loop_.byte_add(runtime::LOOP_UV), timer);
-        write(timer, runtime::HANDLE_DATA, tui);
-        runtime::uv_timer_start(timer, reovim_tui_after_startup_cb, 100, 0);
+        legacy::init_timer(legacy::raw_loop(loop_), timer);
+        legacy::set_handle_data(timer, tui);
+        legacy::start_timer(timer, legacy::tui_startup_timeout, 100, 0);
         *tui_p = tui;
         lp::reovim_event_loop_loop_poll_events(loop_, 1, uv);
         *width = read(tui, h.width);
@@ -148,9 +148,9 @@ unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
         tinput_start(input);
     }
 }
-unsafe extern "C" fn reovim_tui_after_startup_cb(timer: Tui) {
+pub(crate) unsafe fn handle_tui_startup_timeout(timer: Tui) {
     unsafe {
-        reovim_tui_terminal_after_startup(read(timer, runtime::HANDLE_DATA));
+        reovim_tui_terminal_after_startup(legacy::handle_data(timer));
     }
 }
 unsafe extern "C" fn reovim_tui_terminal_after_startup(tui: Tui) {
@@ -218,11 +218,11 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
             ti(tui, h.exit_ca_mode);
         }
         output::reovim_tui_flush_buf(tui);
-        uv_tty_reset_mode();
-        runtime::uv_close(tui.byte_add(h.output_handle), None);
+        legacy::reset_tty_mode();
+        legacy::close_handle(tui.byte_add(h.output_handle), None);
         let loop_ = tui.byte_add(h.write_loop);
-        runtime::uv_run(loop_, runtime::RUN_DEFAULT);
-        if runtime::uv_loop_close(loop_) != 0 {
+        legacy::run_loop(loop_, runtime::RUN_DEFAULT);
+        if legacy::close_loop(loop_) != 0 {
             std::process::abort();
         }
         reovim_arena_mem_free(
@@ -248,7 +248,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
         let uv = runtime::native_host();
-        if runtime::uv_is_closing(tui.byte_add(h.output_handle)) != 0 {
+        if legacy::handle_is_closing(tui.byte_add(h.output_handle)) != 0 {
             crate::logging::log_cstr(
                 4,
                 ptr::null(),
@@ -302,7 +302,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         let sig = tui.byte_add(h.winch_handle);
         watchers::reovim_event_signal_signal_watcher_stop(sig, uv);
         watchers::reovim_event_signal_signal_watcher_close(sig, None, uv);
-        runtime::uv_close(tui.byte_add(h.startup_delay_timer), None);
+        legacy::close_handle(tui.byte_add(h.startup_delay_timer), None);
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {

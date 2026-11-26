@@ -33,10 +33,7 @@ const MAXPATHL: usize = 4096;
 
 #[cfg(windows)]
 use crate::ffi::libc_ext::_putenv_s;
-use crate::ffi::libuv::uv_err_name;
-use crate::ffi::libuv::uv_os_getenv;
-use crate::ffi::libuv::uv_os_setenv;
-use crate::ffi::libuv::uv_os_unsetenv;
+use crate::runtime_rs::uv::{error::UvError, os};
 
 unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: i32, line: u32) {
     unsafe {
@@ -51,7 +48,7 @@ unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: 
                 operation.to_string_lossy(),
                 crate::logging::cstr_lossy(name),
                 status,
-                crate::logging::cstr_lossy(uv_err_name(status)),
+                crate::logging::cstr_lossy(UvError(status).name_ptr()),
             ),
         );
     }
@@ -70,7 +67,7 @@ unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u
 unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
     unsafe {
         let value = xmalloc(*size).cast();
-        let status = uv_os_getenv(name, value, size);
+        let status = os::getenv_into(name, value, size);
         (value, status)
     }
 }
@@ -83,7 +80,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
         }
         let mut buf = [0; 64];
         let mut size = buf.len();
-        let status = uv_os_getenv(name, buf.as_mut_ptr(), &mut size);
+        let status = os::getenv_into(name, buf.as_mut_ptr(), &mut size);
         if status == UV_ENOBUFS {
             let (value, status) = retry_read(name, &mut size);
             if status == 0 && size > 0 && *value != 0 {
@@ -110,7 +107,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
             return ptr::null_mut();
         }
         let mut size = bufsize;
-        let mut status = uv_os_getenv(name, buf, &mut size);
+        let mut status = os::getenv_into(name, buf, &mut size);
         if status == UV_ENOBUFS {
             let (value, retry_status) = retry_read(name, &mut size);
             status = retry_status;
@@ -151,7 +148,7 @@ pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: 
         }
         let mut buf = [0; 2];
         let mut size = buf.len();
-        let status = uv_os_getenv(name, buf.as_mut_ptr(), &mut size);
+        let status = os::getenv_into(name, buf.as_mut_ptr(), &mut size);
         debug_assert_ne!(status, UV_EINVAL);
         if status == UV_ENOBUFS {
             return true;
@@ -177,7 +174,7 @@ pub(crate) unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
         if *name == 0 {
             return -1;
         }
-        let status = uv_os_unsetenv(name);
+        let status = os::unsetenv(name);
         if status != 0 {
             log_failure(c"os_unsetenv", c"uv_os_unsetenv", name, status, line!());
             return -1;
@@ -216,7 +213,7 @@ pub(crate) unsafe extern "C" fn reovim_os_setenv(
         if overwrite == 0 && reovim_os_env_exists(name, false) {
             return 0;
         }
-        let status = uv_os_setenv(name, value);
+        let status = os::setenv(name, value);
         debug_assert_ne!(status, UV_EINVAL);
         if status != 0 {
             log_failure(c"os_setenv", c"uv_os_setenv", name, status, line!());

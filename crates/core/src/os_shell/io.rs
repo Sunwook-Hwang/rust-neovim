@@ -12,7 +12,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-use crate::ffi::libuv::uv_err_name;
+use crate::runtime_rs::uv::error::UvError;
 
 pub(super) unsafe extern "C" fn reovim_system_data_cb(
     buf: *const u8,
@@ -147,7 +147,7 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
                     kind: 2,
                     lock: 0,
                     data: Payload {
-                        string: uv_err_name(status).cast_mut(),
+                        string: UvError(status).name_ptr().cast_mut(),
                     },
                 },
                 Value {

@@ -14,25 +14,18 @@ const OFF_G_STATS_LOG_SKIP: usize = 16;
 
 static mut LOG_FILE_PATH: [c_char; MAXPATHL + 1] = [0; MAXPATHL + 1];
 
-#[repr(C)]
-struct UvTimeval64 {
-    tv_sec: i64,
-    tv_usec: i32,
-}
-
 use crate::ffi::libc_ext::fputs;
-use crate::ffi::libuv::uv_strerror;
 #[cfg(feature = "exitfree")]
 use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::os_time::entry_os_localtime as os_localtime;
 use crate::paths::path_tail;
+use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
 use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::backtrace;
 use crate::ffi::libc_ext::{stderr, stdout, strerror, strftime};
-use crate::ffi::libuv::{uv_gettimeofday, uv_print_all_handles};
 unsafe fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8 {
     unsafe { crate::environment::access::reovim_os_getenv_buf(name, buf, bufsize) }
 }
@@ -67,15 +60,7 @@ unsafe extern "C" fn reovim_log_timestamp(out: *mut u8, size: usize, millis: *mu
         {
             return false;
         }
-        let mut t = UvTimeval64 {
-            tv_sec: 0,
-            tv_usec: 0,
-        };
-        *millis = if uv_gettimeofday((&raw mut t).cast()) == 0 {
-            t.tv_usec / 1000
-        } else {
-            0
-        };
+        *millis = os::wall_clock_millis().unwrap_or(0);
         true
     }
 }
@@ -116,7 +101,11 @@ unsafe extern "C" fn reovim_log_emit_str(
 unsafe extern "C" fn reovim_warn_log_dir(dir: *const c_char, error: c_int) {
     let mut buf = [0u8; 512];
     unsafe {
-        let n = retired_prep::format_log_dir_warning(&mut buf, dir.cast(), uv_strerror(error));
+        let n = retired_prep::format_log_dir_warning(
+            &mut buf,
+            dir.cast(),
+            UvError(error).message_ptr(),
+        );
         let _ = log_text(
             LOGLVL_WRN,
             ptr::null(),
@@ -222,7 +211,7 @@ pub unsafe extern "C" fn log_uv_handles(loop_: *mut c_void) {
             log_lock,
             log_unlock,
             open_log_file,
-            uv_print_all_handles,
+            legacy::print_all_handles,
         );
     }
 }

@@ -1,9 +1,9 @@
 //! Stream initialization and close sequencing share one Rust owner.
 use super::{
     loop_state::{read, write},
-    runtime,
     stream_host::{self, Host, native_host},
 };
+use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
 type Callback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 pub(crate) unsafe fn init(
@@ -21,24 +21,24 @@ pub(crate) unsafe fn init(
         });
         write(s, stream_host::UVSTREAM, uvstream);
         if fd >= 0 {
-            let kind = stream_host::uv_guess_handle(fd);
+            let kind = legacy::guess_handle(fd);
             write(s, stream_host::FD, fd);
             let uv = s.byte_add(stream_host::UV);
             if kind == stream_host::FILE_TYPE {
-                stream_host::uv_idle_init(loop_.byte_add(runtime::LOOP_UV), uv);
-                write(uv, runtime::HANDLE_DATA, s);
+                legacy::init_idle(legacy::raw_loop(loop_), uv);
+                legacy::set_handle_data(uv, s);
             } else if stream_host::WINDOWS && kind == stream_host::TTY_TYPE {
                 write(s, stream_host::UVSTREAM, uv);
             } else {
                 assert!(kind == stream_host::PIPE_TYPE || kind == stream_host::TTY_TYPE);
-                stream_host::uv_pipe_init(loop_.byte_add(runtime::LOOP_UV), uv, 0);
-                stream_host::uv_pipe_open(uv, fd);
+                legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
+                legacy::open_pipe(uv, fd);
                 write(s, stream_host::UVSTREAM, uv);
             }
         }
         let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if !uv.is_null() {
-            write(uv, runtime::HANDLE_DATA, s);
+            legacy::set_handle_data(uv, s);
         }
         write(s, stream_host::FPOS, 0i64);
         write(s, stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
@@ -78,11 +78,11 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, _h: &Host) {
         let handle = if uv.is_null() {
             s.byte_add(stream_host::UV)
         } else {
-            let size = stream_host::uv_stream_get_write_queue_size(uv);
+            let size = legacy::pending_write_bytes(uv);
             if size > 0 {
                 super::libuv_proc::retired::reovim_stream_log_unwritten(
                     s,
-                    stream_host::uv_stream_get_write_queue_size(uv),
+                    legacy::pending_write_bytes(uv),
                 );
             }
             uv
@@ -100,14 +100,14 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, _h: &Host) {
                 read::<usize>(s, stream_host::PENDING_REQS).wrapping_sub(1),
             );
         }
-        if runtime::uv_is_closing(handle) == 0 {
-            runtime::uv_close(handle, Some(close_native));
+        if legacy::handle_is_closing(handle) == 0 {
+            legacy::close_handle(handle, Some(legacy::stream_closed));
         }
     }
 }
 unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
     unsafe {
-        let s = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
+        let s = legacy::handle_data(handle);
         if !s.is_null() {
             if let Some(callback) = read::<Option<Callback>>(s, stream_host::CLOSE_CB) {
                 callback(s, read(s, stream_host::CLOSE_CB_DATA));
@@ -119,48 +119,14 @@ unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
         }
     }
 }
-unsafe extern "C" fn close_native(handle: *mut c_void) {
+pub(crate) unsafe fn handle_stream_closed(handle: *mut c_void) {
     unsafe {
         close_callback(handle, native_host());
     }
 }
-pub(crate) unsafe fn reovim_event_stream_set_blocking(
-    fd: i32,
-    blocking: bool,
-    loop_: *mut c_void,
-    pipe: *mut c_void,
-    _h: *const Host,
-) -> i32 {
-    unsafe {
-        runtime::uv_loop_init(loop_);
-        stream_host::uv_pipe_init(loop_, pipe, 0);
-        stream_host::uv_pipe_open(pipe, fd);
-        let result = stream_host::uv_stream_set_blocking(pipe, i32::from(blocking));
-        runtime::uv_close(pipe, None);
-        runtime::uv_run(loop_, runtime::RUN_NOWAIT);
-        runtime::uv_loop_close(loop_);
-        result
-    }
-}
-
-fn scratch_words(bytes: usize) -> usize {
-    bytes.div_ceil(core::mem::size_of::<u128>()).max(1)
-}
-
 pub(crate) unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
-    unsafe {
-        let h = native_host();
-        let mut loop_buf = vec![0u128; scratch_words(super::stream_host::uv_loop_size())];
-        let mut pipe_buf =
-            vec![0u128; scratch_words(super::stream_host::uv_handle_size(stream_host::PIPE_TYPE))];
-        reovim_event_stream_set_blocking(
-            fd,
-            blocking,
-            loop_buf.as_mut_ptr().cast(),
-            pipe_buf.as_mut_ptr().cast(),
-            h,
-        )
-    }
+    // SAFETY: the stream caller retains the existing descriptor ownership contract.
+    unsafe { legacy::set_blocking(fd, blocking) }
 }
 
 /// # Safety
@@ -194,17 +160,3 @@ macro_rules! export {
 export!(entry "stream_init", entry_stream_init, init, (loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream: *mut c_void));
 export!(entry "stream_may_close", entry_stream_may_close, reovim_event_stream_stream_may_close, may_close, (s: *mut c_void));
 export!(entry "stream_close_handle", entry_stream_close_handle, close_handle, (s: *mut c_void));
-
-#[cfg(test)]
-mod tests {
-    use super::scratch_words;
-
-    #[test]
-    fn scratch_words_rounds_up_to_16_byte_alignment() {
-        assert_eq!(scratch_words(0), 1);
-        assert_eq!(scratch_words(1), 1);
-        assert_eq!(scratch_words(16), 1);
-        assert_eq!(scratch_words(17), 2);
-        assert_eq!(scratch_words(1024), 64);
-    }
-}

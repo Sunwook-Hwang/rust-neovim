@@ -11,28 +11,20 @@
 )]
 
 use super::{reovim_event_libuv_proc_libuv_proc_close, reovim_event_libuv_proc_libuv_proc_spawn};
+use crate::runtime_rs::uv::error::UvError;
 use crate::{
     event::{
         libuv_proc_host, proc_host, rstream_host, runtime, server, socket, socket_host,
         stream_host, wstream,
     },
-    ffi::{
-        libc_ext::snprintf,
-        libuv::{
-            uv_fs_read, uv_fs_req_cleanup, uv_fs_write, uv_getaddrinfo, uv_strerror,
-            uv_tcp_getsockname, uv_write as libuv_uv_write,
-        },
-    },
+    ffi::libc_ext::snprintf,
     garray::GArray,
     startup::{
         globals_retired as globals,
         main_retired::{os_exit, preserve_exit},
     },
 };
-use core::{
-    ffi::{c_int, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_void, ptr};
 
 use crate::logging::retired::log_uv_handles;
 #[cfg(unix)]
@@ -46,34 +38,9 @@ pub(crate) use crate::os_win_pty::{
     pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
 };
 
-#[repr(C)]
-struct UvBuf {
-    base: *mut c_void,
-    len: usize,
-}
-
-#[repr(C)]
-struct RawFileResult {
-    error: i32,
-    result: isize,
-}
-
 const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
-// Verified C struct layouts and libuv/OS constants (macOS arm64 / LP64).
-const UV_FS_RESULT_OFFSET: usize = 88;
-const UV_GETADDRINFO_ADDRINFO_OFFSET: usize = 144;
-const AI_SIZE: usize = 48;
-const AI_FLAGS_OFFSET: usize = 0;
-const AI_FAMILY_OFFSET: usize = 4;
-const AI_SOCKTYPE_OFFSET: usize = 8;
-#[cfg(target_os = "macos")]
-const AI_NUMERICSERV: i32 = 4096;
-#[cfg(target_os = "linux")]
-const AI_NUMERICSERV: i32 = 1024;
-const SOCK_STREAM: i32 = 1;
-const AF_UNSPEC: i32 = 0;
 const IOSIZE: usize = 1025;
 const K_XDG_RUNTIME_DIR: i32 = 4;
 const VV_SEND_SERVER: i32 = 28;
@@ -128,97 +95,9 @@ pub(crate) unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void,
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_rstream_fill_buf(
-    buf: *mut c_void,
-    data: *mut u8,
-    size: usize,
-) {
-    unsafe {
-        buf.cast::<UvBuf>().write(UvBuf {
-            base: data.cast(),
-            len: size,
-        });
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_rstream_file_read(
-    loop_: *mut c_void,
-    fd: i32,
-    buf: *mut c_void,
-    position: i64,
-) -> isize {
-    unsafe {
-        let mut req = [0u64; 55];
-        uv_fs_read(
-            loop_,
-            req.as_mut_ptr().cast(),
-            fd,
-            buf,
-            1,
-            position,
-            ptr::null(),
-        );
-        uv_fs_req_cleanup(req.as_mut_ptr().cast());
-        req.as_ptr()
-            .cast::<u8>()
-            .add(UV_FS_RESULT_OFFSET)
-            .cast::<isize>()
-            .read()
-    }
-}
-
 pub(crate) unsafe extern "C" fn reovim_proc_os_exit(r: i32) {
     unsafe {
         os_exit(r);
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_wstream_uv_write(
-    req: *mut c_void,
-    stream: *mut c_void,
-    data: *mut c_void,
-    size: usize,
-    cb: unsafe extern "C" fn(*mut c_void, i32),
-) -> i32 {
-    unsafe {
-        let buf = UvBuf {
-            base: data,
-            len: size,
-        };
-        libuv_uv_write(req, stream, (&raw const buf).cast(), 1, cb as *const c_void)
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_wstream_file_write(
-    loop_: *mut c_void,
-    fd: i32,
-    data: *mut c_void,
-    size: usize,
-    position: i64,
-) -> wstream::FileResult {
-    unsafe {
-        let buf = UvBuf {
-            base: data,
-            len: size,
-        };
-        let mut req = [0u64; 55];
-        let error = uv_fs_write(
-            loop_,
-            req.as_mut_ptr().cast(),
-            fd,
-            (&raw const buf).cast(),
-            1,
-            position,
-            ptr::null(),
-        );
-        uv_fs_req_cleanup(req.as_mut_ptr().cast());
-        let result = req
-            .as_ptr()
-            .cast::<u8>()
-            .add(UV_FS_RESULT_OFFSET)
-            .cast::<isize>()
-            .read();
-        mem::transmute::<RawFileResult, wstream::FileResult>(RawFileResult { error, result })
     }
 }
 
@@ -231,61 +110,6 @@ pub(crate) unsafe extern "C" fn reovim_proc_tree_kill(pid: i32, sig: i32) {
 pub(crate) unsafe extern "C" fn reovim_proc_preserve_exit() {
     unsafe {
         preserve_exit(ptr::null());
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_socket_lookup(
-    loop_: *mut c_void,
-    host: *const u8,
-    port: *const u8,
-    numeric: bool,
-    result: *mut *mut c_void,
-) -> i32 {
-    unsafe {
-        let mut req = [0u64; 20];
-        let mut hints = [0u8; AI_SIZE];
-        hints
-            .as_mut_ptr()
-            .add(AI_FLAGS_OFFSET)
-            .cast::<i32>()
-            .write(if numeric { AI_NUMERICSERV } else { 0 });
-        hints
-            .as_mut_ptr()
-            .add(AI_FAMILY_OFFSET)
-            .cast::<i32>()
-            .write(AF_UNSPEC);
-        hints
-            .as_mut_ptr()
-            .add(AI_SOCKTYPE_OFFSET)
-            .cast::<i32>()
-            .write(SOCK_STREAM);
-        let status = uv_getaddrinfo(
-            loop_,
-            req.as_mut_ptr().cast(),
-            ptr::null(),
-            host,
-            port,
-            hints.as_ptr().cast(),
-        );
-        if status == 0 {
-            *result = req
-                .as_ptr()
-                .cast::<u8>()
-                .add(UV_GETADDRINFO_ADDRINFO_OFFSET)
-                .cast::<*mut c_void>()
-                .read();
-        }
-        status
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_socket_get_port(tcp: *mut c_void) -> u16 {
-    unsafe {
-        let mut sas = [0u8; 128];
-        let mut len: c_int = sas.len() as c_int;
-        uv_tcp_getsockname(tcp, sas.as_mut_ptr().cast(), &mut len);
-        // Both `sockaddr_in.sin_port` and `sockaddr_in6.sin6_port` sit at byte offset 2 (big-endian).
-        u16::from_be_bytes([sas[2], sas[3]])
     }
 }
 
@@ -315,7 +139,7 @@ pub(crate) unsafe extern "C" fn reovim_socket_log(event: i32, address: *const u8
             }
             2 => {}
             3 => {
-                let err = crate::logging::cstr_lossy(uv_strerror(result));
+                let err = crate::logging::cstr_lossy(UvError(result).message_ptr());
                 crate::logging::log_fmt(
                     LOGLVL_WRN,
                     ptr::null(),
@@ -403,7 +227,7 @@ pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, st
                 );
             }
             2 => {
-                let err = crate::logging::cstr_lossy(uv_strerror(status));
+                let err = crate::logging::cstr_lossy(UvError(status).message_ptr());
                 let text_s = crate::logging::cstr_lossy(text);
                 crate::logging::log_fmt(
                     LOGLVL_WRN,
@@ -415,7 +239,7 @@ pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, st
                 );
             }
             3 => {
-                let err = crate::logging::cstr_lossy(uv_strerror(status));
+                let err = crate::logging::cstr_lossy(UvError(status).message_ptr());
                 crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
@@ -480,7 +304,7 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
             c"Failed $NVIM_LISTEN_ADDRESS: %s: \"%s\""
         };
         let reason: *const u8 = if status < 0 {
-            uv_strerror(status)
+            UvError(status).message_ptr()
         } else if status == 1 {
             c"empty address".as_ptr().cast()
         } else {

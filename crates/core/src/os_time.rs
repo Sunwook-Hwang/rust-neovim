@@ -1,12 +1,12 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
 use crate::event::{loop_state::reovim_event_loop_loop_poll_events, runtime};
 use crate::input::os::reovim_os_input_ready;
+use crate::runtime_rs::uv::os;
 use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
 use core::ffi::CStr;
 use core::{ffi::c_void, ptr};
 
-const UV_CLOCK_REALTIME: i32 = 1;
 const LOGLVL_ERR: i32 = 4;
 
 #[cfg(unix)]
@@ -17,15 +17,6 @@ type TimeT = i64;
 #[cfg(windows)]
 const WIN_TM_SIZE: usize = 9 * size_of::<i32>();
 
-#[repr(C)]
-struct Timespec {
-    seconds: i64,
-    nanos: i32,
-}
-
-use crate::ffi::libuv::uv_err_name;
-use crate::ffi::libuv::uv_sleep;
-
 pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
@@ -35,7 +26,6 @@ use crate::ffi::libc_ext::strftime;
 use crate::ffi::libc_ext::{_localtime64, _time64};
 #[cfg(unix)]
 use crate::ffi::libc_ext::{localtime_r, strptime, time, tzset};
-use crate::ffi::libuv::{uv_clock_gettime, uv_hrtime, uv_now};
 
 unsafe fn calendar_seconds() -> i64 {
     #[cfg(unix)]
@@ -65,41 +55,36 @@ unsafe fn calendar_local(seconds: i64, output: *mut c_void) -> *mut c_void {
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_hrtime() -> u64 {
-    unsafe { uv_hrtime() }
+    os::hrtime_ns()
 }
 
 unsafe extern "C" fn reovim_os_realtime() -> i64 {
-    unsafe {
-        let mut now = Timespec {
-            seconds: 0,
-            nanos: 0,
-        };
-        let status = uv_clock_gettime(UV_CLOCK_REALTIME, (&raw mut now).cast());
-        if status != 0 {
-            crate::logging::log_fmt(
-                LOGLVL_ERR,
-                ptr::null(),
-                c"os_realtime",
-                line!(),
-                true,
-                format_args!(
-                    "uv_clock_gettime failed: {status} {}",
-                    crate::logging::cstr_lossy(uv_err_name(status)),
-                ),
-            );
-            return 0;
+    match os::realtime_ns() {
+        Ok(now) => now,
+        Err(error) => {
+            let status = error.0;
+            // SAFETY: The editor logger takes a static caller and a libuv error name.
+            unsafe {
+                crate::logging::log_fmt(
+                    LOGLVL_ERR,
+                    ptr::null(),
+                    c"os_realtime",
+                    line!(),
+                    true,
+                    format_args!(
+                        "uv_clock_gettime failed: {status} {}",
+                        crate::logging::cstr_lossy(error.name_ptr()),
+                    ),
+                );
+            }
+            0
         }
-        now.seconds * 1_000_000_000 + i64::from(now.nanos)
     }
 }
 
 unsafe extern "C" fn reovim_os_now() -> u64 {
-    unsafe {
-        let uv_loop = (&raw mut crate::startup::globals_retired::main_loop)
-            .cast::<c_void>()
-            .byte_add(runtime::LOOP_UV);
-        uv_now(uv_loop)
-    }
+    // SAFETY: Editor time queries run on the initialized main event loop.
+    unsafe { os::now_ms() }
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
@@ -134,7 +119,7 @@ pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_sleep(ms: u64) {
-    unsafe { uv_sleep(ms.min(u64::from(u32::MAX)) as u32) }
+    os::sleep_ms(ms.min(u64::from(u32::MAX)) as u32)
 }
 
 #[cfg(unix)]

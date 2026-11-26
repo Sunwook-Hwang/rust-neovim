@@ -1,5 +1,6 @@
 //! Direct Rust implementations of collapsed `WindowHost` callbacks.
 use super::*;
+use crate::runtime_rs::uv::error::UvError;
 use core::ffi::c_void;
 
 const K_UI_TABLINE: i32 = 2;
@@ -2516,7 +2517,7 @@ impl WindowHost {
                     .to_str()
                     .unwrap_or("")
             };
-            let err_ptr = super::uv_strerror(error);
+            let err_ptr = UvError(error).message_ptr();
             let err_s = if err_ptr.is_null() {
                 ""
             } else {
@@ -2543,7 +2544,7 @@ impl WindowHost {
             } else {
                 CStr::from_ptr(failed.cast()).to_str().unwrap_or("")
             };
-            let err_ptr = super::uv_strerror(error);
+            let err_ptr = UvError(error).message_ptr();
             let err_s = if err_ptr.is_null() {
                 ""
             } else {

@@ -24,10 +24,7 @@ use super::{
 use crate::{
     allocation::Arena,
     decoration::{ApiArray as Array, ApiDict},
-    ffi::{
-        libc_ext::{dup2, fcntl, freopen, stderr},
-        libuv::uv_strerror,
-    },
+    ffi::libc_ext::{dup2, fcntl, freopen, stderr},
     startup::globals_retired,
     value::{
         Callback, Dict, Value,
@@ -41,6 +38,7 @@ use core::{ffi::c_void, ptr};
 pub(super) use crate::event::libuv_proc::retired::{
     pty_proc_close_master, pty_proc_resize, pty_proc_resume, pty_proc_tty_name,
 };
+use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::terminal::retired::c_terminal_close as terminal_close;
 pub(crate) use crate::terminal::retired::{
     c_terminal_buf as terminal_buf, c_terminal_destroy as terminal_destroy,
@@ -125,7 +123,7 @@ pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8,
                 semsg_fmt(
                     (&raw const globals_retired::e_jobspawn).cast(),
                     &[
-                        FormatArg::Str(uv_strerror(number as i32)),
+                        FormatArg::Str(UvError(number as i32).message_ptr()),
                         FormatArg::Str(name),
                     ],
                 );
@@ -144,7 +142,7 @@ pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8,
 pub(super) unsafe extern "C" fn reovim_channel_log(kind: i32, error: i32) {
     if kind == 0 {
         unsafe {
-            let err_s = crate::logging::cstr_lossy(uv_strerror(error));
+            let err_s = crate::logging::cstr_lossy(UvError(error).message_ptr());
             crate::logging::log_fmt(
                 LOGLVL_ERR,
                 ptr::null(),

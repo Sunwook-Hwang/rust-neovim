@@ -9,13 +9,13 @@
 use super::*;
 pub(super) use crate::ffi::libc_ext::exit;
 use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, snprintf, stderr};
-use crate::ffi::libuv::{uv_thread_equal, uv_thread_self};
 use crate::ffi::luajit::lua_close;
 pub(super) use crate::ffi::luv::luaopen_luv;
 use crate::ffi::luv::{
     luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread, luv_set_thread_cb,
 };
 use crate::garray::GArray;
+use crate::runtime_rs::uv::os::ThreadId;
 use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::expression::evaluator::userfunc::ExCommand;
@@ -182,7 +182,7 @@ pub(crate) static mut global_lstate: *mut State = ptr::null_mut();
 pub(crate) static mut in_fast_callback: i32 = 0;
 pub(crate) static mut in_script: bool = false;
 pub(crate) static mut require_ref: i32 = LUA_REFNIL;
-static mut main_thread: usize = 0;
+static mut main_thread: ThreadId = ThreadId::UNRECORDED;
 /// `static garray_T expand_result_array = GA_EMPTY_INIT_VALUE;`
 pub(crate) static mut expand_result_array: GArray = GArray {
     len: 0,
@@ -780,16 +780,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_thread(state: *mut State) 
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool {
-    unsafe {
-        let current = uv_thread_self();
-        uv_thread_equal(&raw const main_thread, &current) != 0
-    }
+    // SAFETY: Startup records the main thread before its ID is queried by Lua workers.
+    unsafe { main_thread.same_as(ThreadId::current()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_set_thread_callbacks() {
     unsafe { luv_set_thread_cb(nlua_thread_acquire_vm, nlua_common_free_all_mem) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_record_main_thread() {
-    unsafe { main_thread = uv_thread_self() }
+    // SAFETY: Startup records the main thread before starting Lua workers.
+    unsafe { main_thread = ThreadId::current() }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_write(text: *const u8) {
     unsafe {

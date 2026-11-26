@@ -1,5 +1,6 @@
 //! Native Windows pseudoconsole lookup, process startup and attribute ownership.
 use crate::allocation::{xcalloc, xfree, xmalloc, xmemdupz};
+use crate::runtime_rs::uv::{error::UvError, os::DynamicLibrary};
 use core::{
     ffi::{CStr, c_void},
     mem::{self, size_of},
@@ -40,15 +41,11 @@ pub(crate) type Create = unsafe extern "system" fn(Coord, Handle, Handle, u32, *
 pub(crate) type Resize = unsafe extern "system" fn(Handle, Coord) -> i32;
 pub(crate) type Close = unsafe extern "system" fn(Handle);
 const INVALID: Handle = usize::MAX as Handle;
-use crate::ffi::libuv::uv_dlclose;
-use crate::ffi::libuv::uv_dlopen;
-use crate::ffi::libuv::uv_dlsym;
 
 use super::retired::{
     pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoConsole, reovim_conpty_layout,
 };
 
-use crate::ffi::libuv::uv_translate_sys_error;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(h: Handle) -> i32;
@@ -95,29 +92,31 @@ unsafe extern "system" {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
     unsafe {
-        let mut lib = [ptr::null_mut::<c_void>(); 2];
-        let lib = lib.as_mut_ptr().cast();
-        if uv_dlopen(c"kernel32.dll".as_ptr().cast(), lib) != 0 {
-            uv_dlclose(lib);
+        let Ok(mut library) = DynamicLibrary::open(c"kernel32.dll") else {
             return 0;
-        }
+        };
         for (name, dest) in [
             (
                 c"CreatePseudoConsole",
-                (&raw mut pCreatePseudoConsole).cast(),
+                (&raw mut pCreatePseudoConsole).cast::<c_void>(),
             ),
             (
                 c"ResizePseudoConsole",
-                (&raw mut pResizePseudoConsole).cast(),
+                (&raw mut pResizePseudoConsole).cast::<c_void>(),
             ),
-            (c"ClosePseudoConsole", (&raw mut pClosePseudoConsole).cast()),
+            (
+                c"ClosePseudoConsole",
+                (&raw mut pClosePseudoConsole).cast::<c_void>(),
+            ),
         ] {
-            if uv_dlsym(lib, name.as_ptr().cast(), dest) != 0 {
-                uv_dlclose(lib);
+            let Ok(address) = library.symbol(name) else {
                 return 0;
-            }
+            };
+            // SAFETY: GetProcAddress returned the named function. The slot has pointer layout.
+            dest.cast::<*mut c_void>().write(address);
         }
         // Keep the loaded module alive for the process lifetime.
+        library.keep_loaded();
         1
     }
 }
@@ -221,7 +220,7 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
                     format_args!(
                         "os_conpty_init:{} : error code: {}",
                         msg.to_string_lossy(),
-                        uv_translate_sys_error(err as i32),
+                        UvError::from_sys_error(err as i32).0,
                     ),
                 );
                 reovim_os_conpty_free(p);
@@ -280,7 +279,7 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16,
                 true,
                 format_args!(
                     "ResizePseudoConsole failed: error code: {}",
-                    uv_translate_sys_error(GetLastError() as i32),
+                    UvError::from_sys_error(GetLastError() as i32).0,
                 ),
             );
         }

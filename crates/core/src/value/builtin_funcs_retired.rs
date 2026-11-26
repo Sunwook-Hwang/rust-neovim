@@ -3,6 +3,7 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 use crate::message::FormatArg;
+use crate::runtime_rs::uv::{error::UvError, os};
 use crate::value::expression::evaluator::funcs_retired;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -18,7 +19,7 @@ pub unsafe extern "C" fn reovim_builtin_server_error(result: i32) {
         let text = if result > 0 {
             c"Unknown system error".as_ptr().cast()
         } else {
-            uv_strerror(result)
+            UvError(result).message_ptr()
         };
         crate::message::semsg_fmt(
             c"Failed to start server: %s".as_ptr().cast(),
@@ -28,20 +29,12 @@ pub unsafe extern "C" fn reovim_builtin_server_error(result: i32) {
 }
 /// `uv_random(NULL, NULL, bytes, size, 0, NULL)`.
 pub unsafe extern "C" fn reovim_builtin_random(bytes: *mut u8, size: usize) -> i32 {
-    unsafe {
-        uv_random(
-            ptr::null_mut(),
-            ptr::null_mut(),
-            bytes.cast(),
-            size,
-            0,
-            ptr::null_mut(),
-        )
-    }
+    // SAFETY: The editor supplies an output buffer writable for size bytes.
+    unsafe { os::random_into(bytes, size) }.map_or_else(|error| error.0, |()| 0)
 }
 /// `uv_kill(pid, SIGINT)`.
 pub unsafe extern "C" fn reovim_builtin_interrupt_process(pid: i32) -> i32 {
-    unsafe { uv_kill(pid, SIGINT) }
+    os::kill(pid, SIGINT).map_or_else(|error| error.0, |()| 0)
 }
 /// `OpenProcess(PROCESS_ALL_ACCESS, 0, pid)`.
 #[cfg(windows)]

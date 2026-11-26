@@ -1,6 +1,7 @@
 //! Interpret terminal replies and notify the editor through the UI channel.
 use super::super::{Key, termkey::csi::CsiParam};
 use super::*;
+use crate::runtime_rs::uv::legacy;
 use crate::tui::retired::{
     c_tui_enable_extended_underline as tui_enable_extended_underline,
     c_tui_handle_term_mode as tui_handle_term_mode, c_tui_query_bg_color as tui_query_bg_color,
@@ -9,7 +10,6 @@ use crate::tui::retired::{
 use std::io::Write;
 
 type Callback = unsafe extern "C" fn(Input);
-use crate::ffi::libuv::{uv_handle_get_data, uv_timer_get_due_in, uv_timer_start};
 
 unsafe fn response(data: &[u8]) {
     unsafe {
@@ -89,8 +89,8 @@ pub(super) unsafe fn reovim_tinput_modereport(input: Input, key: &Key) {
     }
 }
 
-unsafe extern "C" fn bg_query_timer_cb(timer: Input) {
-    unsafe { tui_query_bg_color(read(uv_handle_get_data(timer), tinput_layout().tui)) }
+pub(crate) unsafe fn handle_tui_bg_query_timeout(timer: Input) {
+    unsafe { tui_query_bg_color(read(legacy::handle_data(timer), tinput_layout().tui)) }
 }
 
 pub(super) unsafe fn reovim_tinput_unknown_csi(input: Input, key: &Key) {
@@ -115,8 +115,8 @@ pub(super) unsafe fn reovim_tinput_unknown_csi(input: Input, key: &Key) {
             }
             (b'n', [id, theme]) if argument(id) == Some(997) && argument(theme).is_some() => {
                 let timer = input.byte_add(h.bg_timer);
-                if uv_timer_get_due_in(timer) == 0 {
-                    uv_timer_start(timer, bg_query_timer_cb, 100, 0);
+                if legacy::timer_due_in(timer) == 0 {
+                    legacy::start_timer(timer, legacy::tui_bg_query_timeout, 100, 0);
                 }
             }
             _ => {}

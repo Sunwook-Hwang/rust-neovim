@@ -83,7 +83,7 @@ pub static mut reovim_breakcheck_count: i32 = 0;
 
 pub(super) use crate::event::lifecycle::leave::getout;
 
-use crate::ffi::libuv::uv_guess_handle;
+use crate::runtime_rs::uv::legacy;
 
 unsafe extern "C" fn input_read_cb(
     stream: *mut c_void,
@@ -134,7 +134,7 @@ pub(super) unsafe fn reovim_os_queue_hold() {
 }
 
 pub(super) unsafe fn reovim_os_is_terminal(descriptor: i32) -> bool {
-    unsafe { uv_guess_handle(descriptor) == UV_TTY }
+    legacy::guess_handle(descriptor) == UV_TTY
 }
 
 pub static reovim_os_input_host: OsHost = 0;

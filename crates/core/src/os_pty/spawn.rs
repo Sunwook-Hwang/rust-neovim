@@ -1,5 +1,6 @@
 //! Unix terminal attributes, process creation and child status dispatch.
 use super::{close, reovim_unix_pty};
+use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{
     event::{
         libuv_proc_host,
@@ -43,7 +44,6 @@ pub(super) struct Config {
 }
 use super::retired::reovim_unix_pty_spawn;
 use crate::ffi::libc_ext::{_exit, dup, execvp, fcntl, kill, setsid, strerror, waitpid};
-use crate::ffi::libuv::{uv_chdir, uv_disable_stdio_inheritance, uv_strerror};
 macro_rules! error {
     ($func:expr, $($arg:tt)+) => {
         crate::logging::log_fmt(4, ptr::null(), $func, line!(), true, format_args!($($arg)+))
@@ -107,13 +107,13 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
         }
         let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
         if !cwd.is_null() {
-            let err = uv_chdir(cwd);
+            let err = os::chdir_legacy(cwd);
             if err != 0 {
                 error!(
                     c"init_child",
                     "chdir({}) failed: {}",
                     crate::logging::cstr_lossy(cwd),
-                    crate::logging::cstr_lossy(uv_strerror(err))
+                    crate::logging::cstr_lossy(UvError(err).message_ptr())
                 );
                 _exit(122);
             }
@@ -160,14 +160,14 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
             );
             -err
         } else {
-            let code = crate::event::stream_host::uv_pipe_open(pipe, copy);
+            let code = legacy::open_pipe(pipe, copy);
             if code == 0 {
                 return 0;
             }
             error!(
                 c"set_duplicating_descriptor",
                 "Failed to set pipe to descriptor {copy}: {}",
-                crate::logging::cstr_lossy(uv_strerror(code))
+                crate::logging::cstr_lossy(UvError(code).message_ptr())
             );
             code
         };
@@ -227,9 +227,9 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             reovim_init_termios(h.defaults);
         }
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
-        runtime::uv_signal_start(
+        legacy::start_signal(
             loop_.byte_add(runtime::CHILDREN_WATCHER),
-            reovim_chld_handler,
+            legacy::pty_child_signal,
             h.reset_signals[0],
         );
         write(
@@ -237,7 +237,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             c.winsize,
             [read::<u16>(p, c.height), read(p, c.width), 0, 0],
         );
-        uv_disable_stdio_inheritance();
+        legacy::disable_stdio_inheritance();
         let mut fd = -1;
         let pid = (h.fork_pty)(&mut fd, h.defaults, p.byte_add(c.winsize));
         if pid < 0 {
@@ -263,11 +263,10 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         0
     }
 }
-unsafe extern "C" fn reovim_chld_handler(handle: *mut c_void, _signal: i32) {
+pub(crate) unsafe fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
-        let uv_loop = read::<*mut c_void>(handle, runtime::HANDLE_LOOP);
-        let loop_ = read::<*mut c_void>(uv_loop, runtime::UV_DATA);
+        let loop_ = legacy::handle_loop_owner(handle);
         let mut i = 0;
         let mut status = 0;
         while i < read::<usize>(loop_, runtime::CHILDREN_SIZE) {

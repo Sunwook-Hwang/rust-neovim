@@ -784,9 +784,8 @@ pub unsafe extern "C" fn reovim_storage_process_running(
     unsafe {
         let _h = &*host;
         let mut st = FileStat::default();
-        let mut uptime = 0f64;
         if super::native::storage_stat(name, &mut st)
-            && super::native::uv_uptime(&mut uptime) == 0
+            && let Ok(uptime) = crate::runtime_rs::uv::os::uptime_seconds()
             && (st.seconds as u64) < super::native::os_time().wrapping_sub(uptime as u64)
         {
             return 0;

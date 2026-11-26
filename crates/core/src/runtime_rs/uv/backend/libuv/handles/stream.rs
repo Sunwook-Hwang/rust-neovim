@@ -1,0 +1,508 @@
+use super::{
+    EventCallback, HandleKind, INVALID, ReadCallback, Request, active_kind, callback_boundary,
+    can_dispatch, close_handle, dispatch, ffi, handle_id, handle_ptr, is_closing_handle,
+    register_handle, status, update_callback,
+};
+use crate::runtime_rs::uv::{
+    error::{UvError, UvResult},
+    registry::HandleId,
+};
+use core::{
+    ffi::{CStr, c_char, c_void},
+    mem::MaybeUninit,
+};
+use std::{
+    ffi::CString,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
+    ptr, slice,
+};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct TcpId(HandleId);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct PipeId(pub(in crate::runtime_rs::uv) HandleId);
+
+pub(crate) type StreamCompletion = Box<dyn FnOnce(UvResult<()>)>;
+const UV_CONNECT: i32 = 2;
+const UV_WRITE: i32 = 3;
+const UV_SHUTDOWN: i32 = 4;
+const UV_EOF: isize = -4095;
+const UV_PIPE_NO_TRUNCATE: u32 = 1;
+
+#[repr(C, align(16))]
+struct SocketStorage([u8; 128]);
+
+impl SocketStorage {
+    fn for_address(address: SocketAddr) -> UvResult<Self> {
+        let mut storage = Self([0; 128]);
+        let name = CString::new(address.ip().to_string()).map_err(|_| INVALID)?;
+        let port = i32::from(address.port());
+        let raw = storage.0.as_mut_ptr().cast();
+        // SAFETY: this sockaddr_storage is suitably aligned and large enough for v4 and v6.
+        match address {
+            SocketAddr::V4(_) => status(unsafe { ffi::uv_ip4_addr(name.as_ptr(), port, raw) })?,
+            SocketAddr::V6(address) => {
+                status(unsafe { ffi::uv_ip6_addr(name.as_ptr(), port, raw) })?;
+                // sin6_flowinfo and sin6_scope_id are at byte offsets 4 and 24 respectively.
+                storage.0[4..8].copy_from_slice(&address.flowinfo().to_be_bytes());
+                storage.0[24..28].copy_from_slice(&address.scope_id().to_ne_bytes());
+            }
+        }
+        Ok(storage)
+    }
+
+    fn ptr(&self) -> *const c_void {
+        self.0.as_ptr().cast()
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+const AF_INET6: u16 = 30;
+#[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
+const AF_INET6: u16 = 28;
+#[cfg(any(target_os = "netbsd", target_os = "openbsd", target_os = "aix"))]
+const AF_INET6: u16 = 24;
+#[cfg(target_os = "windows")]
+const AF_INET6: u16 = 23;
+#[cfg(any(target_os = "solaris", target_os = "illumos"))]
+const AF_INET6: u16 = 26;
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "aix",
+    target_os = "windows",
+    target_os = "solaris",
+    target_os = "illumos"
+)))]
+const AF_INET6: u16 = 10;
+
+/// # Safety
+/// address must be null or point to a readable, initialized sockaddr of length bytes.
+pub(in crate::runtime_rs::uv) unsafe fn decode_sockaddr(
+    address: *const c_void,
+    length: usize,
+) -> Option<SocketAddr> {
+    if address.is_null() || length < 2 {
+        return None;
+    }
+    // SAFETY: the caller guarantees the sockaddr is readable, including its family bytes.
+    let family_bytes = unsafe { address.cast::<[u8; 2]>().read() };
+    let family = if cfg!(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "aix"
+    )) {
+        u16::from(family_bytes[1])
+    } else {
+        u16::from_ne_bytes(family_bytes)
+    };
+    match family {
+        2 if length >= 8 => {
+            // SAFETY: the first eight bytes include family, port and IPv4 address.
+            let bytes = unsafe { address.cast::<[u8; 8]>().read() };
+            Some(SocketAddr::V4(SocketAddrV4::new(
+                Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]),
+                u16::from_be_bytes([bytes[2], bytes[3]]),
+            )))
+        }
+        AF_INET6 if length >= 28 => {
+            // SAFETY: 28 bytes is the size of sockaddr_in6 on these targets.
+            let bytes = unsafe { address.cast::<[u8; 28]>().read() };
+            Some(SocketAddr::V6(SocketAddrV6::new(
+                Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[8..24]).ok()?),
+                u16::from_be_bytes([bytes[2], bytes[3]]),
+                u32::from_be_bytes(bytes[4..8].try_into().ok()?),
+                u32::from_ne_bytes(bytes[24..28].try_into().ok()?),
+            )))
+        }
+        _ => None,
+    }
+}
+
+#[repr(C)]
+struct Buffer {
+    #[cfg(windows)]
+    len: u32,
+    base: *mut u8,
+    #[cfg(unix)]
+    len: usize,
+}
+
+impl Buffer {
+    fn new(base: *mut u8, len: usize) -> Self {
+        Self {
+            base,
+            #[cfg(windows)]
+            len: len as u32,
+            #[cfg(unix)]
+            len,
+        }
+    }
+
+    fn len(&self) -> usize {
+        #[cfg(windows)]
+        let len = self.len as usize;
+        #[cfg(unix)]
+        let len = self.len;
+        len
+    }
+}
+
+pub(crate) fn tcp_new() -> UvResult<TcpId> {
+    register_handle(HandleKind::Tcp, |loop_, tcp| {
+        // SAFETY: register_handle provides a live loop and stable TCP storage.
+        unsafe { ffi::uv_tcp_init(loop_, tcp) }
+    })
+    .map(TcpId)
+}
+
+pub(crate) fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    let address = SocketStorage::for_address(address)?;
+    // SAFETY: the registry keeps handle live, and address lives through bind.
+    status(unsafe { ffi::uv_tcp_bind(handle, address.ptr(), 0) })
+}
+
+pub(crate) fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    let mut address = SocketStorage([0; 128]);
+    let mut len = address.0.len() as i32;
+    // SAFETY: handle is live and libuv can write up to len bytes to address.
+    status(unsafe { ffi::uv_tcp_getsockname(handle, address.0.as_mut_ptr().cast(), &mut len) })?;
+    // SAFETY: libuv reports the initialized address length on success.
+    unsafe { decode_sockaddr(address.ptr(), len as usize) }.ok_or(INVALID)
+}
+
+unsafe extern "C" fn connection_ready(handle: *mut c_void, code: i32) {
+    callback_boundary(|| {
+        // SAFETY: libuv passes the initialized TCP listener with its ID in the data field.
+        let Some(id) = (unsafe { handle_id(handle) }) else {
+            return;
+        };
+        dispatch(
+            id,
+            HandleKind::Tcp,
+            |entry| &mut entry.event,
+            |event| {
+                if let EventCallback::Connection(callback) = event {
+                    callback(status(code));
+                }
+            },
+        );
+    });
+}
+
+pub(crate) fn tcp_listen(
+    id: TcpId,
+    backlog: i32,
+    callback: impl FnMut(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: the registry owns the active TCP stream and libuv defers connection_ready.
+    status(unsafe { ffi::uv_listen(handle, backlog, connection_ready) })?;
+    update_callback(
+        id.0,
+        HandleKind::Tcp,
+        |entry| &mut entry.event,
+        Some(EventCallback::Connection(Box::new(callback))),
+    )
+}
+
+pub(crate) fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
+    let server = handle_ptr(server.0, HandleKind::Tcp)?;
+    let client = handle_ptr(client.0, HandleKind::Tcp)?;
+    if server == client {
+        return Err(INVALID);
+    }
+    // SAFETY: both handles are distinct TCP streams owned by the same main-loop registry.
+    status(unsafe { ffi::uv_accept(server, client) })
+}
+
+unsafe extern "C" fn completed(request: *mut c_void, code: i32) {
+    callback_boundary(|| {
+        // SAFETY: libuv completes each successfully submitted request exactly once.
+        let request = unsafe { Request::<StreamCompletion>::take(request) };
+        if can_dispatch() {
+            (request.data)(status(code));
+        }
+    });
+}
+
+pub(crate) fn tcp_connect(
+    id: TcpId,
+    address: SocketAddr,
+    callback: impl FnOnce(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    let address = SocketStorage::for_address(address)?;
+    Request::submit(
+        UV_CONNECT,
+        Box::new(callback) as StreamCompletion,
+        |request| {
+            // SAFETY: this live TCP handle belongs to the main loop; libuv consumes address here.
+            unsafe { ffi::uv_tcp_connect(request, handle, address.ptr(), completed) }
+        },
+    )
+}
+
+pub(crate) fn pipe_new() -> UvResult<PipeId> {
+    register_handle(HandleKind::Pipe, |loop_, pipe| {
+        // SAFETY: register_handle provides a live loop and stable pipe storage.
+        unsafe { ffi::uv_pipe_init(loop_, pipe, 0) }
+    })
+    .map(PipeId)
+}
+
+pub(crate) fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: the registry keeps handle live. Libuv validates and takes the descriptor on success.
+    status(unsafe { ffi::uv_pipe_open(handle, fd) })
+}
+
+pub(crate) fn pipe_connect(
+    id: PipeId,
+    name: &CStr,
+    callback: impl FnOnce(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    Request::submit(
+        UV_CONNECT,
+        Box::new(callback) as StreamCompletion,
+        |request| {
+            // SAFETY: the active pipe and connect storage outlive submission; libuv copies name.
+            unsafe {
+                ffi::uv_pipe_connect2(
+                    request,
+                    handle,
+                    name.as_ptr(),
+                    name.to_bytes().len(),
+                    UV_PIPE_NO_TRUNCATE,
+                    completed,
+                )
+            }
+        },
+    )
+}
+
+unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *mut c_void) {
+    callback_boundary(|| {
+        // Returning a smaller buffer than suggested is allowed by libuv.
+        let len = suggested.clamp(1, 64 * 1024);
+        let allocation = Box::<[u8]>::new_uninit_slice(len);
+        let base = Box::into_raw(allocation).cast::<u8>();
+        // SAFETY: libuv provides writable uv_buf_t storage. read_result reclaims the allocation.
+        unsafe { output.cast::<Buffer>().write(Buffer::new(base, len)) };
+    });
+}
+
+unsafe extern "C" fn read_result(handle: *mut c_void, read: isize, input: *const c_void) {
+    callback_boundary(|| {
+        let bytes = (!input.is_null())
+            .then(|| {
+                // SAFETY: libuv passes the uv_buf_t for this read, previously set by allocate.
+                let input = unsafe { &*input.cast::<Buffer>() };
+                (!input.base.is_null()).then(|| {
+                    let block = ptr::slice_from_raw_parts_mut(
+                        input.base.cast::<MaybeUninit<u8>>(),
+                        input.len(),
+                    );
+                    // SAFETY: allocate made exactly this boxed slice and each read reclaims it once.
+                    unsafe { Box::from_raw(block) }
+                })
+            })
+            .flatten();
+        if read == 0 {
+            return;
+        }
+        // SAFETY: libuv passes one of our initialized stream handles.
+        let Some(id) = (unsafe { handle_id(handle) }) else {
+            return;
+        };
+        let result = if read == UV_EOF {
+            Ok(None)
+        } else if read < 0 {
+            Err(UvError(read as i32))
+        } else if let Some(bytes) = &bytes {
+            let len = read as usize;
+            if len > bytes.len() {
+                return;
+            }
+            // SAFETY: libuv initialized the first read bytes and the allocation lives below.
+            Ok(Some(unsafe {
+                slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), len)
+            }))
+        } else {
+            return;
+        };
+        if let Some(kind @ (HandleKind::Tcp | HandleKind::Pipe)) = active_kind(id) {
+            dispatch(
+                id,
+                kind,
+                |entry| &mut entry.reader,
+                |callback| callback(result),
+            );
+        }
+    });
+}
+
+fn read_start(
+    id: HandleId,
+    kind: HandleKind,
+    callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
+) -> UvResult<()> {
+    let handle = handle_ptr(id, kind)?;
+    // SAFETY: the registry owns this active stream and its read callbacks use our buffer allocator.
+    status(unsafe { ffi::uv_read_start(handle, allocate, read_result) })?;
+    update_callback(
+        id,
+        kind,
+        |entry| &mut entry.reader,
+        Some(Box::new(callback) as ReadCallback),
+    )
+}
+
+fn read_stop(id: HandleId, kind: HandleKind) -> UvResult<()> {
+    let handle = handle_ptr(id, kind)?;
+    // SAFETY: the registry owns the active stream.
+    status(unsafe { ffi::uv_read_stop(handle) })?;
+    update_callback(id, kind, |entry| &mut entry.reader, None)
+}
+
+struct WriteRequest {
+    _bytes: Vec<u8>,
+    callback: Option<StreamCompletion>,
+}
+
+unsafe extern "C" fn written(request: *mut c_void, code: i32) {
+    callback_boundary(|| {
+        // SAFETY: libuv completed this write; the box owns its buffer and completion.
+        let request = unsafe { Request::<WriteRequest>::take(request) };
+        if let Some(callback) = request.data.callback.filter(|_| can_dispatch()) {
+            callback(status(code));
+        }
+    });
+}
+
+fn write(
+    id: HandleId,
+    kind: HandleKind,
+    bytes: &[u8],
+    callback: Option<StreamCompletion>,
+) -> UvResult<()> {
+    let handle = handle_ptr(id, kind)?;
+    if bytes.len() > u32::MAX as usize {
+        return Err(INVALID);
+    }
+    let mut bytes = bytes.to_vec();
+    let buffer = Buffer::new(bytes.as_mut_ptr(), bytes.len());
+    Request::submit(
+        UV_WRITE,
+        WriteRequest {
+            _bytes: bytes,
+            callback,
+        },
+        |request| {
+            // SAFETY: libuv copies the descriptor before returning, and the request owns its bytes.
+            unsafe {
+                ffi::uv_write(
+                    request,
+                    handle,
+                    (&raw const buffer).cast(),
+                    1,
+                    written as *const c_void,
+                )
+            }
+        },
+    )
+}
+
+fn shutdown(
+    id: HandleId,
+    kind: HandleKind,
+    callback: impl FnOnce(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    let handle = handle_ptr(id, kind)?;
+    Request::submit(
+        UV_SHUTDOWN,
+        Box::new(callback) as StreamCompletion,
+        |request| {
+            // SAFETY: libuv owns the shutdown request until completed; handle belongs to the registry.
+            unsafe { ffi::uv_shutdown(request, handle, completed) }
+        },
+    )
+}
+
+pub(crate) fn tcp_read_start(
+    id: TcpId,
+    callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
+) -> UvResult<()> {
+    read_start(id.0, HandleKind::Tcp, callback)
+}
+
+pub(crate) fn pipe_read_start(
+    id: PipeId,
+    callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
+) -> UvResult<()> {
+    read_start(id.0, HandleKind::Pipe, callback)
+}
+
+pub(crate) fn tcp_read_stop(id: TcpId) -> UvResult<()> {
+    read_stop(id.0, HandleKind::Tcp)
+}
+
+pub(crate) fn pipe_read_stop(id: PipeId) -> UvResult<()> {
+    read_stop(id.0, HandleKind::Pipe)
+}
+
+pub(crate) fn tcp_write(
+    id: TcpId,
+    bytes: &[u8],
+    callback: Option<StreamCompletion>,
+) -> UvResult<()> {
+    write(id.0, HandleKind::Tcp, bytes, callback)
+}
+
+pub(crate) fn pipe_write(
+    id: PipeId,
+    bytes: &[u8],
+    callback: Option<StreamCompletion>,
+) -> UvResult<()> {
+    write(id.0, HandleKind::Pipe, bytes, callback)
+}
+
+pub(crate) fn tcp_shutdown(
+    id: TcpId,
+    callback: impl FnOnce(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    shutdown(id.0, HandleKind::Tcp, callback)
+}
+
+pub(crate) fn pipe_shutdown(
+    id: PipeId,
+    callback: impl FnOnce(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    shutdown(id.0, HandleKind::Pipe, callback)
+}
+
+pub(crate) fn tcp_is_closing(id: TcpId) -> bool {
+    is_closing_handle(id.0, HandleKind::Tcp)
+}
+
+pub(crate) fn pipe_is_closing(id: PipeId) -> bool {
+    is_closing_handle(id.0, HandleKind::Pipe)
+}
+
+pub(crate) fn tcp_close(id: TcpId) {
+    close_handle(id.0, HandleKind::Tcp);
+}
+
+pub(crate) fn pipe_close(id: PipeId) {
+    close_handle(id.0, HandleKind::Pipe);
+}

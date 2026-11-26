@@ -5,7 +5,6 @@ use super::*;
 
 pub(super) use crate::command::ex_docmd_retired::{changedir_func, vim_mkdir_emsg};
 pub(super) use crate::completion::retired::ExpandInit;
-use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::fileio::retired::{
     c_delete_recursive as delete_recursive, c_file_pat_to_reg_pat as file_pat_to_reg_pat,
     c_vim_copyfile as vim_copyfile, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
@@ -21,6 +20,7 @@ pub(super) use crate::filesystem::windows_links::{
 pub(super) use crate::paths::file_search::{find_file_in_path_option, vim_findfile_cleanup};
 pub(super) use crate::paths::retired::entry_simplify_filename as simplify_filename;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
+use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
 pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
@@ -158,7 +158,7 @@ pub(super) unsafe extern "C" fn fs_scope_error(scope: *const u8) {
 pub(super) unsafe extern "C" fn fs_io_error(format: *const u8, error: i32, name: *const u8) {
     unsafe {
         let fmt = crate::os_shell::reovim_text_gettext(format);
-        let err = uv_strerror(error);
+        let err = UvError(error).message_ptr();
         if name.is_null() {
             crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(err)]);
         } else {

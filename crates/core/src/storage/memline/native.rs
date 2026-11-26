@@ -116,8 +116,6 @@ pub(super) use crate::ffi::libc_ext::close;
 #[cfg(unix)]
 use crate::ffi::libc_ext::readlink;
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
-use crate::ffi::libuv::uv_strerror;
-pub(crate) use crate::ffi::libuv::uv_uptime;
 pub(super) use crate::fileio::retired::{
     c_modname as modname, c_read_eintr as read_eintr, c_readfile as readfile,
 };
@@ -125,6 +123,7 @@ pub(crate) use crate::fileio::retired::{
     c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
 };
 use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
+use crate::runtime_rs::uv::error::UvError;
 pub(super) unsafe fn copy_option_part(
     option: *mut *mut u8,
     buf: *mut u8,
@@ -660,7 +659,7 @@ pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
                     .cast(),
                 &[
                     crate::message::FormatArg::Str(failed),
-                    crate::message::FormatArg::Str(uv_strerror(ret).cast()),
+                    crate::message::FormatArg::Str(UvError(ret).message_ptr().cast()),
                 ],
             );
             xfree(failed.cast());

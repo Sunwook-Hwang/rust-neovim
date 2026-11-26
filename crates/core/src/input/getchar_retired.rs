@@ -27,6 +27,7 @@ use crate::cursor::mouse::retired::reovim_mouse_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::state_retired::reovim_state_host;
 use crate::keycodes::retired::reovim_key_host;
+use crate::runtime_rs::uv::error::UvError;
 use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 use crate::{
     allocation::{xfree, xmalloc, xrealloc},
@@ -48,7 +49,6 @@ use core::{
 };
 
 use crate::ffi::libc_ext::{fprintf, stderr};
-pub(super) use crate::ffi::libuv::uv_strerror;
 
 const TYPELEN_INIT: usize = 265;
 const NSCRIPT: usize = 15;
@@ -202,7 +202,7 @@ pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error
     unsafe {
         let fmt =
             crate::input::prompt::prompt_hf::translate(s(c"Cannot open for reading: \"%s\": %s\n"));
-        fprintf(stderr, fmt, name, uv_strerror(error));
+        fprintf(stderr, fmt, name, UvError(error).message_ptr());
     }
 }
 

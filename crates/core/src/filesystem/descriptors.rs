@@ -1,5 +1,6 @@
 //! File descriptors and synchronous stream reads and writes.
-use super::{reovim_fs_modes, with_request};
+use super::reovim_fs_modes;
+use crate::runtime_rs::uv::{error::UvError, fs};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -92,7 +93,6 @@ use crate::ffi::libc_ext::{_errno, _get_osfhandle, _read, _write};
 use crate::ffi::libc_ext::{dup, fdopen};
 #[cfg(unix)]
 use crate::ffi::libc_ext::{fcntl, read, readv, strerror, write};
-use crate::ffi::libuv::{uv_fs_close, uv_fs_open, uv_translate_sys_error};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -126,7 +126,7 @@ unsafe fn errno_ptr() -> *mut i32 {
 
 #[cfg(windows)]
 pub(crate) unsafe fn translate_sys_error(error: i32) -> i32 {
-    unsafe { uv_translate_sys_error(error) }
+    UvError::from_sys_error(error).0
 }
 
 unsafe fn read_once(fd: i32, buf: *mut u8, len: usize) -> isize {
@@ -213,11 +213,12 @@ pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode
         if path.is_null() {
             return reovim_fs_modes.invalid;
         }
-        with_request(|req| uv_fs_open(ptr::null_mut(), req, path, flags, mode, None))
+        // SAFETY: the non-null path is a C string supplied by the caller.
+        UvError::status(fs::open(CStr::from_ptr(path.cast()), flags, mode))
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
-    unsafe { with_request(|req| uv_fs_close(ptr::null_mut(), req, fd, None)) }
+    UvError::status(fs::close(fd))
 }
 pub(crate) unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
     unsafe {
@@ -256,7 +257,7 @@ unsafe fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
             if new >= 0 {
                 return new;
             }
-            let error = uv_translate_sys_error(*errno);
+            let error = UvError::from_sys_error(*errno).0;
             *errno = 0;
             if error != reovim_fs_io.interrupted {
                 return error;
@@ -345,7 +346,7 @@ pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
 unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
     unsafe {
-        let status = uv_translate_sys_error(*errno);
+        let status = UvError::from_sys_error(*errno).0;
         *errno = 0;
         if status == reovim_fs_io.again {
             Ok(!nonblocking)
@@ -500,4 +501,31 @@ pub unsafe extern "C" fn os_readv(
     nonblocking: bool,
 ) -> isize {
     unsafe { reovim_os_readv(fd, eof, iov, count, nonblocking, errno_ptr()) }
+}
+
+#[allow(dead_code, reason = "used by the optional Steel filesystem bindings")]
+pub(crate) fn script_open_flags(flags: &str) -> Option<i32> {
+    #[cfg(windows)]
+    const EXCLUSIVE: i32 = 0x0400;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const EXCLUSIVE: i32 = 0x0080;
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    const EXCLUSIVE: i32 = 0x0800;
+
+    let native = &reovim_fs_io;
+    let exclusive = flags.contains('x');
+    let flags = flags
+        .strip_prefix('x')
+        .or_else(|| flags.strip_suffix('x'))
+        .unwrap_or(flags);
+    let flags = match flags {
+        "r" if !exclusive => native.read_only,
+        "r+" if !exclusive => native.read_write,
+        "w" => native.write_only | native.create | native.truncate,
+        "w+" => native.read_write | native.create | native.truncate,
+        "a" => native.write_only | native.create | native.append,
+        "a+" => native.read_write | native.create | native.append,
+        _ => return None,
+    };
+    Some(flags | native.binary | if exclusive { EXCLUSIVE } else { 0 })
 }

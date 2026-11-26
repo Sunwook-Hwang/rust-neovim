@@ -141,7 +141,7 @@ pub(crate) fn compatibility() -> *const *const u8 {
 }
 #[inline(always)]
 pub(crate) fn clock() -> unsafe extern "C" fn() -> u64 {
-    retired::uv_hrtime
+    crate::os_time::reovim_os_hrtime
 }
 #[inline(always)]
 pub(crate) fn folding() -> unsafe extern "C" fn(*mut c_void, i32) -> bool {

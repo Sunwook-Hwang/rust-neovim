@@ -27,8 +27,6 @@ pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_
 use crate::{command::ranges::Exarg, value::Value};
 use core::ffi::c_void;
 
-pub(super) use crate::ffi::libuv::uv_hrtime;
-
 /// `NUMBUFLEN` (vim_defs.h).
 pub(super) const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.

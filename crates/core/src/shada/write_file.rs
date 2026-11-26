@@ -82,7 +82,10 @@ unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i
                 if err != 0 {
                     semsg_fmt(
                         message(Error::Chown).cast(),
-                        &[FormatArg::Str(temp), FormatArg::Str(uv_strerror(err))],
+                        &[
+                            FormatArg::Str(temp),
+                            FormatArg::Str(UvError(err).message_ptr()),
+                        ],
                     );
                     return false;
                 }
@@ -115,7 +118,7 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
                         message(Error::MakeDir).cast(),
                         &[
                             FormatArg::Str(failed.cast()),
-                            FormatArg::Str(uv_strerror(err)),
+                            FormatArg::Str(UvError(err).message_ptr()),
                         ],
                     );
                     xfree(failed.cast());
@@ -129,7 +132,10 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
         if err != 0 {
             semsg_fmt(
                 message(Error::Open).cast(),
-                &[FormatArg::Str(file), FormatArg::Str(uv_strerror(err))],
+                &[
+                    FormatArg::Str(file),
+                    FormatArg::Str(UvError(err).message_ptr()),
+                ],
             );
         }
         err == 0
@@ -152,7 +158,10 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
             if err != retired::UV_EEXIST && err != retired::UV_ELOOP {
                 semsg_fmt(
                     message(Error::TempOpen).cast(),
-                    &[FormatArg::Str(temp), FormatArg::Str(uv_strerror(err))],
+                    &[
+                        FormatArg::Str(temp),
+                        FormatArg::Str(UvError(err).message_ptr()),
+                    ],
                 );
                 return false;
             }
@@ -186,7 +195,10 @@ pub(super) unsafe extern "C" fn reovim_shada_write_file(
             } else if err != retired::io().missing {
                 semsg_fmt(
                     message(Error::Read).cast(),
-                    &[FormatArg::Str(file), FormatArg::Str(uv_strerror(err))],
+                    &[
+                        FormatArg::Str(file),
+                        FormatArg::Str(UvError(err).message_ptr()),
+                    ],
                 );
             }
         }

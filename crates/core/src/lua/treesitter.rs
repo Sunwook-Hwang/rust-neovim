@@ -1267,7 +1267,7 @@ pub(crate) struct ParseOptions {
     progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
 unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
-    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::ffi::libuv::uv_hrtime) }
+    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }
 /// # Safety
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.

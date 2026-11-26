@@ -20,7 +20,7 @@ const SIGTERM: i32 = 15;
 use crate::ffi::libc_ext::sysctl;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::ffi::libc_ext::{fclose, fopen, fscanf};
-use crate::ffi::libuv::uv_kill;
+use crate::runtime_rs::uv::{error::UvError, os};
 
 unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
     unsafe {
@@ -176,7 +176,7 @@ unsafe extern "C" fn reovim_os_proc_children(
 /// # Safety
 /// Calls libuv `uv_kill(pid, 0)` per Neovim's `os_proc_running` contract.
 pub unsafe extern "C" fn os_proc_running(pid: i32) -> bool {
-    unsafe { uv_kill(pid, 0) != UV_ESRCH }
+    os::kill(pid, 0) != Err(UvError(UV_ESRCH))
 }
 
 /// # Safety
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
             true,
             format_args!("sending {name} to PID {}", pid.wrapping_neg()),
         );
-        uv_kill(pid.wrapping_neg(), sig) == 0
+        os::kill(pid.wrapping_neg(), sig).is_ok()
     }
     #[cfg(windows)]
     unsafe {

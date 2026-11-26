@@ -41,7 +41,6 @@ pub(super) struct Modes {
 }
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcgetattr;
-use crate::ffi::libuv::{uv_run, uv_strerror, uv_write};
 /// `&p_ttimeout`
 const P_TTIMEOUT: *const i32 = (&raw const crate::startup::globals_retired::p_ttimeout).cast();
 /// `&p_ttm`
@@ -194,3 +193,5 @@ unsafe extern "C" fn reovim_tui_mouse_off(tui: Tui) {
         write(tui, h.mouse, false);
     }
 }
+
+pub(crate) use life::handle_tui_startup_timeout;

@@ -25,7 +25,7 @@ struct Request {
     silent: bool,
     forward: bool,
 }
-use crate::ffi::libuv::uv_strerror;
+use crate::runtime_rs::uv::error::UvError;
 type Reader = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
 unsafe extern "C" fn collect(
     _: *mut c_void,
@@ -189,7 +189,7 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
                     reovim_text_gettext(c"\nshell failed to start: ".as_ptr().cast()),
                     m,
                 );
-                msg::reovim_msg_outtrans(uv_strerror(status), 0, false, m);
+                msg::reovim_msg_outtrans(UvError(status).message_ptr(), 0, false, m);
                 msg::reovim_msg_puts(c": ".as_ptr().cast(), m);
                 msg::reovim_msg_outtrans(program.as_ptr(), 0, false, m);
                 msg::reovim_msg_putchar(10, m);

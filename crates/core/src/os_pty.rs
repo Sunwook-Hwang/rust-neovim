@@ -4,6 +4,7 @@ use crate::event::{
     loop_state::{read, write},
     proc_host, runtime,
 };
+use crate::runtime_rs::uv::legacy;
 use core::ffi::{c_ulong, c_void};
 
 #[repr(C)]
@@ -100,7 +101,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
 }
 pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
     unsafe {
-        runtime::uv_signal_stop(loop_.byte_add(runtime::CHILDREN_WATCHER));
+        legacy::stop_signal(loop_.byte_add(runtime::CHILDREN_WATCHER));
     }
 }
 
@@ -113,3 +114,5 @@ pub(crate) use retired::{
     pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
 };
 mod spawn;
+
+pub(crate) use spawn::handle_pty_child_signal;

@@ -16,43 +16,28 @@ pub(crate) mod tempdir;
 #[cfg(windows)]
 mod windows_links;
 
-use core::{
-    ffi::{c_long, c_void},
-    mem::MaybeUninit,
-    ptr,
+use crate::runtime_rs::uv::{
+    error::{UvError, UvResult},
+    fs,
 };
-
-#[repr(C, align(16))]
-struct Request([MaybeUninit<u8>; 1024]);
-
-// The caller initializes the request with one synchronous libuv filesystem call and
-// copies any result it needs before returning. fs.c checks the storage against uv_fs_t.
-unsafe fn with_request<T>(f: impl FnOnce(*mut c_void) -> T) -> T {
-    unsafe {
-        let mut storage = MaybeUninit::<Request>::uninit();
-        let req = storage.as_mut_ptr().cast();
-        let output = f(req);
-        uv_fs_req_cleanup(req);
-        output
-    }
-}
+use core::ffi::{CStr, c_long};
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub(crate) struct Stat {
-    device: u64,
+    pub(crate) device: u64,
     pub(crate) mode: u64,
-    links: u64,
-    uid: u64,
+    pub(crate) links: u64,
+    pub(crate) uid: u64,
     pub(crate) gid: u64,
-    special_device: u64,
-    inode: u64,
+    pub(crate) special_device: u64,
+    pub(crate) inode: u64,
     pub(crate) size: u64,
-    block_size: u64,
-    blocks: u64,
-    flags: u64,
-    generation: u64,
-    times: [[c_long; 2]; 4],
+    pub(crate) block_size: u64,
+    pub(crate) blocks: u64,
+    pub(crate) flags: u64,
+    pub(crate) generation: u64,
+    pub(crate) times: [[c_long; 2]; 4],
 }
 
 #[repr(C)]
@@ -102,33 +87,22 @@ pub(super) static reovim_fs_modes: Modes = Modes {
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
-use crate::ffi::libuv::{
-    uv_fs_access, uv_fs_fstat, uv_fs_get_statbuf, uv_fs_lstat, uv_fs_req_cleanup, uv_fs_stat,
-};
-
 enum Query {
     Path(*const u8),
     Link(*const u8),
     Fd(i32),
 }
 
-unsafe fn metadata(query: Query) -> Result<Stat, i32> {
-    unsafe {
-        if matches!(query, Query::Path(p) | Query::Link(p) if p.is_null()) {
-            return Err(reovim_fs_modes.invalid);
+unsafe fn metadata(query: Query) -> UvResult<Stat> {
+    match query {
+        Query::Path(path) | Query::Link(path) if path.is_null() => {
+            Err(UvError(reovim_fs_modes.invalid))
         }
-        with_request(|req| {
-            let status = match query {
-                Query::Path(p) => uv_fs_stat(ptr::null_mut(), req, p, None),
-                Query::Link(p) => uv_fs_lstat(ptr::null_mut(), req, p, None),
-                Query::Fd(fd) => uv_fs_fstat(ptr::null_mut(), req, fd, None),
-            };
-            if status == 0 {
-                Ok(uv_fs_get_statbuf(req).read())
-            } else {
-                Err(status)
-            }
-        })
+        // SAFETY: The FileInfo ABI passes NUL-terminated paths when non-null.
+        Query::Path(path) => fs::stat(unsafe { CStr::from_ptr(path.cast()) }),
+        // SAFETY: The FileInfo ABI passes NUL-terminated paths when non-null.
+        Query::Link(path) => fs::lstat(unsafe { CStr::from_ptr(path.cast()) }),
+        Query::Fd(fd) => fs::fstat(fd),
     }
 }
 
@@ -195,7 +169,7 @@ unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *c
 
 #[unsafe(export_name = "os_getperm")]
 pub(crate) unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
-    unsafe { metadata(Query::Path(path)).map_or_else(|code| code, |s| s.mode as i32) }
+    unsafe { metadata(Query::Path(path)).map_or_else(|error| error.0, |s| s.mode as i32) }
 }
 #[unsafe(export_name = "os_path_exists")]
 pub(crate) unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
@@ -234,7 +208,8 @@ unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
 }
 
 unsafe fn accessible(path: *const u8, mode: i32) -> bool {
-    unsafe { with_request(|req| uv_fs_access(ptr::null_mut(), req, path, mode, None)) == 0 }
+    // SAFETY: the editor passes a NUL-terminated path.
+    fs::access(unsafe { CStr::from_ptr(path.cast()) }, mode).is_ok()
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {

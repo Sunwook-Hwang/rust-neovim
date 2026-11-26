@@ -1,5 +1,6 @@
 //! Windows ConPTY process lifetime, pipe connections and completion notification.
 use super::args::{reovim_build_cmd_line, reovim_build_env_block, utf8_to_utf16};
+use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::{xfree, xmalloc},
     event::{
@@ -7,7 +8,7 @@ use crate::{
         libuv_proc_host,
         loop_state::{read, reovim_event_loop_loop_schedule_fast, write},
         multiqueue::Event,
-        proc_host, runtime,
+        proc_host, rstream_host, runtime, stream_host,
     },
     os_win_conpty::{
         reovim_os_conpty_free, reovim_os_conpty_init, reovim_os_conpty_set_size,
@@ -35,7 +36,7 @@ pub(super) struct Layout {
 }
 use super::retired::reovim_win_pty;
 
-use crate::ffi::libuv::{uv_pipe_connect, uv_translate_sys_error};
+use crate::runtime_rs::uv::error::UvError;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetLastError() -> u32;
@@ -58,8 +59,14 @@ unsafe extern "system" {
 pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle) {
     unsafe {
         let l = &reovim_win_pty;
-        let ph = proc_host::native_host();
-        init_proc_object(p, loop_, data, l.size, ph.pty_kind, ph);
+        init_proc_object(
+            p,
+            loop_,
+            data,
+            l.size,
+            proc_host::PTY_KIND,
+            proc_host::native_host(),
+        );
         write(p, l.width, 80u16);
         write(p, l.height, 24u16);
     }
@@ -73,7 +80,7 @@ unsafe extern "C" fn reovim_pty_proc_terminate_cb(p: Handle, _unused: u8) {
         };
         event.argv[0] = p;
         reovim_event_loop_loop_schedule_fast(
-            read(p, proc_host::native_host().loop_),
+            read(p, proc_host::LOOP),
             event,
             runtime::native_host(),
         );
@@ -87,24 +94,23 @@ unsafe extern "system" fn notify(data: Handle, unused: u8) {
 unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
     unsafe {
         let p = *argv;
-        let ph = proc_host::native_host();
         let mut code = 0;
         GetExitCodeProcess(read(p, reovim_win_pty.process), &mut code);
-        let signal: i32 = read(p, ph.exit_signal);
+        let signal: i32 = read(p, proc_host::EXIT_SIGNAL);
         write(
             p,
-            ph.status,
+            proc_host::STATUS,
             if signal != 0 {
                 128 + signal
             } else {
                 code as i32
             },
         );
-        let cb: unsafe extern "C" fn(Handle) = read(p, ph.internal_exit_cb);
+        let cb: unsafe extern "C" fn(Handle) = read(p, proc_host::INTERNAL_EXIT_CB);
         cb(p);
     }
 }
-unsafe extern "C" fn reovim_pty_proc_connect_cb(req: Handle, status: i32) {
+pub(crate) unsafe fn handle_win_pty_connect_complete(req: Handle, status: i32) {
     unsafe {
         debug_assert_eq!(status, 0);
         write(
@@ -116,28 +122,24 @@ unsafe extern "C" fn reovim_pty_proc_connect_cb(req: Handle, status: i32) {
 }
 unsafe fn run_once(p: Handle) {
     unsafe {
-        let uv = runtime::native_host();
-        let loop_ = read::<Handle>(p, proc_host::native_host().loop_);
-        (uv.run)(loop_.byte_add(uv.loop_uv), reovim_win_pty.uv_once);
+        let loop_ = read::<Handle>(p, proc_host::LOOP);
+        legacy::run_loop(legacy::raw_loop(loop_), reovim_win_pty.uv_once);
     }
 }
 unsafe extern "C" fn reovim_pty_proc_close_console(stream: Handle, _data: Handle) {
     unsafe {
         let l = &reovim_win_pty;
-        let ph = proc_host::native_host();
-        let rh = &*ph.read;
-        let sh = &*rh.stream;
-        let p: Handle = read(stream, sh.internal_data);
+        let p: Handle = read(stream, stream_host::INTERNAL_DATA);
         let conpty: Handle = read(p, l.conpty);
         if conpty.is_null() {
             return;
         }
-        let output = p.byte_add(ph.out);
-        if read::<usize>(output, rh.num_bytes) == 0 {
+        let output = p.byte_add(proc_host::OUT);
+        if read::<usize>(output, rstream_host::NUM_BYTES) == 0 {
             TerminateProcess(read(p, l.process), 0);
         }
         let closed = super::close::close_and_drain(conpty, || {
-            if read::<bool>(output, rh.did_eof) {
+            if read::<bool>(output, rstream_host::DID_EOF) {
                 return false;
             }
             run_once(p);
@@ -148,7 +150,7 @@ unsafe extern "C" fn reovim_pty_proc_close_console(stream: Handle, _data: Handle
             // Its ordinary on_proc_stream_close callback owns the stream's process reference.
             write(
                 stream,
-                sh.internal_close_cb,
+                stream_host::INTERNAL_CLOSE_CB,
                 release_after_pipe_close as unsafe extern "C" fn(Handle, Handle),
             );
             return;
@@ -192,19 +194,17 @@ impl Default for Startup {
 }
 unsafe fn connect(p: Handle, s: &mut Startup) {
     unsafe {
-        let ph = proc_host::native_host();
-        let sh = &*(*ph.read).stream;
         let l = &reovim_win_pty;
-        for (i, offset) in [ph.input, ph.out].into_iter().enumerate() {
+        for (i, offset) in [proc_host::INPUT, proc_host::OUT].into_iter().enumerate() {
             let stream = p.byte_add(offset);
-            if !read::<bool>(stream, sh.closed) {
+            if !read::<bool>(stream, stream_host::CLOSED) {
                 let req = xmalloc(l.connect_size);
                 s.connects[i] = req;
-                uv_pipe_connect(
+                legacy::connect_pipe(
                     req,
-                    stream.byte_add(sh.uv),
+                    stream.byte_add(stream_host::UV),
                     s.names[i],
-                    reovim_pty_proc_connect_cb,
+                    legacy::win_pty_connect_complete,
                 );
             }
         }
@@ -224,9 +224,7 @@ unsafe fn drain_connects(p: Handle, s: &Startup) {
 unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)> {
     unsafe {
         let l = &reovim_win_pty;
-        let uv = libuv_proc_host::native_host();
-        let ph = proc_host::native_host();
-        let argv: *mut *mut u8 = read(p, ph.argv);
+        let argv: *mut *mut u8 = read(p, proc_host::ARGV);
         if !reovim_os_has_conpty_working() {
             return Err((None, l.unavailable));
         }
@@ -236,18 +234,22 @@ unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>
             return Err((None, l.unavailable));
         }
         connect(p, s);
-        let cwd: *const u8 = read(p, uv.proc_cwd);
+        let cwd: *const u8 = read(p, libuv_proc_host::PROC_CWD);
         if !cwd.is_null() {
             let code = utf8_to_utf16(cwd, -1, &mut s.cwd);
             if code != 0 {
                 return Err((Some(c"utf8_to_utf16(proc->cwd) failed"), code));
             }
         }
-        let code = reovim_build_cmd_line(argv, &mut s.cmd, (uv.is_cmd)((*argv).cast()));
+        let code = reovim_build_cmd_line(
+            argv,
+            &mut s.cmd,
+            libuv_proc_host::reovim_libuv_is_cmd((*argv).cast()),
+        );
         if code != 0 {
             return Err((Some(c"build_cmd_line failed"), code));
         }
-        let env: Handle = read(p, uv.proc_env);
+        let env: Handle = read(p, libuv_proc_host::PROC_ENV);
         if !env.is_null() {
             let code = reovim_build_env_block(env, &mut s.env);
             if code != 0 {
@@ -257,7 +259,7 @@ unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>
         if !reovim_os_conpty_spawn(s.conpty, &mut s.process, ptr::null(), s.cmd, s.cwd, s.env) {
             return Err((Some(c"os_conpty_spawn failed"), GetLastError() as i32));
         }
-        write(p, ph.pid, GetProcessId(s.process) as i32);
+        write(p, proc_host::PID, GetProcessId(s.process) as i32);
         if RegisterWaitForSingleObject(
             p.byte_add(l.finish_wait).cast(),
             s.process,
@@ -276,17 +278,15 @@ unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>
 pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
     unsafe {
         let l = &reovim_win_pty;
-        let ph = proc_host::native_host();
         let mut startup = Startup::default();
         let result = spawn(p, &mut startup);
         // Submitted pipe requests retain these buffers until their callbacks run.
         drain_connects(p, &startup);
         let status = match result {
             Ok(()) => {
-                let sh = &*(*ph.read).stream;
                 write(
-                    p.byte_add(ph.out),
-                    sh.before_close_cb,
+                    p.byte_add(proc_host::OUT),
+                    stream_host::BEFORE_CLOSE_CB,
                     reovim_pty_proc_close_console as unsafe extern "C" fn(Handle, Handle),
                 );
                 write(p, l.conpty, startup.conpty);
@@ -294,7 +294,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
                 0
             }
             Err((message, code)) => {
-                let argv: *mut *mut u8 = read(p, ph.argv);
+                let argv: *mut *mut u8 = read(p, proc_host::ARGV);
                 crate::logging::log_fmt(
                     4,
                     ptr::null(),
@@ -307,7 +307,7 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
                         message.map_or("(null)".into(), CStr::to_string_lossy),
                     ),
                 );
-                let status = uv_translate_sys_error(code);
+                let status = UvError::from_sys_error(code).0;
                 reovim_os_conpty_free(startup.conpty);
                 if !startup.process.is_null() {
                     CloseHandle(startup.process);
@@ -348,7 +348,6 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
 pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
     unsafe {
         let l = &reovim_win_pty;
-        let ph = proc_host::native_host();
         let wait: Handle = read(p, l.finish_wait);
         if !wait.is_null() {
             UnregisterWaitEx(wait, ptr::null_mut());
@@ -359,7 +358,9 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
             CloseHandle(process);
             write(p, l.process, ptr::null_mut::<c_void>());
         }
-        if let Some(cb) = read::<Option<unsafe extern "C" fn(Handle)>>(p, ph.internal_close_cb) {
+        if let Some(cb) =
+            read::<Option<unsafe extern "C" fn(Handle)>>(p, proc_host::INTERNAL_CLOSE_CB)
+        {
             cb(p);
         }
     }

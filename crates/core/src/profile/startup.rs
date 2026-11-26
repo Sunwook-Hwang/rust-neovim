@@ -9,7 +9,7 @@ use crate::profile_retired::{
 #[repr(transparent)]
 pub struct StartupHost(u8);
 use crate::ffi::libc_ext::{fclose, fopen, fprintf, setvbuf};
-use crate::ffi::libuv::uv_err_name;
+use crate::runtime_rs::uv::error::UvError;
 /// # Safety
 /// Relative/start outputs and Native global previous timer are live and writable.
 pub unsafe extern "C" fn reovim_startup_push(
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn reovim_startup_init(
                 reovim_profile_stderr(),
                 c"time_init: setvbuf failed: %d %s".as_ptr().cast(),
                 result,
-                uv_err_name(result),
+                UvError(result).name_ptr(),
             );
             return;
         }

@@ -2,7 +2,7 @@
 #[path = "ui_retired.rs"]
 pub(crate) mod retired;
 use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
-use crate::ffi::libuv::uv_cwd;
+use crate::runtime_rs::uv::os;
 use core::ffi::c_void;
 const EXT_COUNT: usize = 10;
 const GLOBAL_COUNT: usize = 5;
@@ -470,7 +470,8 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         );
         let mut cwd = vec![0u8; MAXPATHL];
         let mut length = cwd.len();
-        if uv_cwd(cwd.as_mut_ptr(), &mut length) == 0 {
+        // SAFETY: cwd supplies the writable capacity passed in length.
+        if os::cwd_into(cwd.as_mut_ptr(), &mut length) == 0 {
             retired::ui_call_chdir(ApiString {
                 data: cwd.as_mut_ptr(),
                 size: length,

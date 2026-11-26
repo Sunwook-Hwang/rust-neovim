@@ -17,7 +17,7 @@ const LOGLVL_ERR: i32 = 4;
 
 static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
 
-use crate::ffi::libuv::{uv_os_homedir, uv_strerror};
+use crate::runtime_rs::uv::{error::UvError, os};
 
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
 
@@ -26,7 +26,7 @@ unsafe fn os_uv_homedir() -> *mut u8 {
         let uv_home = (&raw mut HOMEDIR_BUF).cast::<u8>();
         *uv_home = 0;
         let mut size = MAXPATHL;
-        let status = uv_os_homedir(uv_home, &mut size);
+        let status = os::homedir_into(uv_home, &mut size);
         if status == 0 && size < MAXPATHL {
             return uv_home;
         }
@@ -39,7 +39,7 @@ unsafe fn os_uv_homedir() -> *mut u8 {
             format_args!(
                 "uv_os_homedir() failed {}: {}",
                 status,
-                crate::logging::cstr_lossy(uv_strerror(status)),
+                crate::logging::cstr_lossy(UvError(status).message_ptr()),
             ),
         );
         *uv_home = 0;

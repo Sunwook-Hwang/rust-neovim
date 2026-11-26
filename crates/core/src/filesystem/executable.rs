@@ -41,11 +41,11 @@ const ENV_SEP: u8 = b':';
 use crate::decoration_provider::reovim_message_core_host;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_close;
-use crate::ffi::libuv::uv_chdir;
-#[cfg(windows)]
-use crate::ffi::libuv::uv_guess_handle;
 #[cfg(windows)]
 use crate::options::retired::REOVIM_OPTION_HOST;
+#[cfg(windows)]
+use crate::runtime_rs::uv::legacy;
+use crate::runtime_rs::uv::os;
 
 unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
     unsafe {
@@ -93,7 +93,8 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
             crate::message::smsg_bytes(0, &text);
             reovim_verbose_leave(msg);
         }
-        let result = uv_chdir(path);
+        // SAFETY: The editor supplies a C path or the legacy null path.
+        let result = os::chdir_legacy(path);
         if result == 0 {
             crate::ui::retired::ui_call_chdir(ApiString {
                 data: path.cast_mut(),
@@ -148,7 +149,7 @@ pub(crate) unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
             if fd < 0 {
                 return 0;
             }
-            let kind = uv_guess_handle(fd);
+            let kind = legacy::guess_handle(fd);
             if _close(fd) == -1 {
                 crate::logging::log_fmt(
                     LOGLVL_ERR,

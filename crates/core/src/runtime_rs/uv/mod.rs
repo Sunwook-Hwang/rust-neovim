@@ -1,1 +1,28 @@
-//! Event-loop services for Rust runtime components.
+//! Rust interfaces to the editor UV backend.
+
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "Rust runtime APIs are shared with the Steel and LSP workstreams"
+)]
+
+mod backend;
+mod connect;
+pub(crate) mod error;
+pub(crate) mod fs;
+pub(crate) mod fs_event;
+pub(crate) mod os;
+pub(crate) mod process;
+mod registry;
+pub(crate) mod signal;
+pub(crate) mod stream;
+pub(crate) mod timer;
+pub(crate) mod work;
+
+pub(crate) use backend::libuv::dispatch::{
+    discard_scheduled, ensure_main_loop, poll_main, schedule,
+};
+pub(crate) use backend::libuv::handles::{attach_if_main, close_if_main};
+pub(crate) use backend::libuv::legacy;
+pub(crate) use connect::tcp_connect_host;
+pub(crate) use timer::timer_once;

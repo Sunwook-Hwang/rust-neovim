@@ -23,8 +23,7 @@ pub(super) unsafe extern "C" fn reovim_build_env_block(
     out: *mut *mut u16,
 ) -> i32 {
     unsafe {
-        let uv = libuv_proc_host::native_host();
-        let env = (uv.to_env)(dict);
+        let env = libuv_proc_host::reovim_libuv_to_env(dict);
         let mut item = env.cast::<*mut u8>();
         let mut block = Vec::new();
         let mut code = 0;
@@ -42,7 +41,7 @@ pub(super) unsafe extern "C" fn reovim_build_env_block(
             xfree(wide.cast());
             item = item.add(1);
         }
-        (uv.free_env)(env);
+        crate::environment::reovim_os_free_fullenv(env.cast());
         if code == 0 {
             block.push(0);
             *out = xmalloc(size_of_val(block.as_slice())).cast();

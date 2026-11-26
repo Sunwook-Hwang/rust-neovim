@@ -20,9 +20,9 @@ use core::{ffi::c_void, ptr};
 use crate::event::libuv_proc::retired::{
     reovim_event_runtime_host, reovim_rstream_host, reovim_wstream_host,
 };
-use crate::ffi::libuv::uv_strerror;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::input_blocking;
+use crate::runtime_rs::uv::error::UvError;
 use crate::startup::globals_retired::{main_loop, resize_events};
 use crate::ui_client::retired::{ui_client_attach_to_restarted_server, ui_client_event_raw_line};
 
@@ -248,7 +248,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) unsafe fn strerror(&self, a0: i32) -> *const u8 {
-        unsafe { uv_strerror(a0) }
+        UvError(a0).message_ptr()
     }
     #[inline(always)]
     pub(crate) fn epipe(&self) -> i32 {

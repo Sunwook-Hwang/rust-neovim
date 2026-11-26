@@ -4,6 +4,7 @@ use super::{
     multiqueue as q,
     runtime::{self, Host, native_host, runtime_hf},
 };
+use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
 pub(crate) type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type SignalCallback = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
@@ -33,8 +34,8 @@ unsafe fn dispatch(
 unsafe fn time_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void, _h: &Host) {
     unsafe {
         let uv = watcher.byte_add(runtime::TIME_UV);
-        runtime::uv_timer_init(loop_.byte_add(runtime::LOOP_UV), uv);
-        write(uv, runtime::HANDLE_DATA, watcher);
+        legacy::init_timer(legacy::raw_loop(loop_), uv);
+        legacy::set_handle_data(uv, watcher);
         write(watcher, runtime::TIME_DATA, data);
         write(
             watcher,
@@ -53,9 +54,9 @@ unsafe fn time_start(
 ) {
     unsafe {
         write(watcher, runtime::TIME_CB, Some(callback));
-        runtime::uv_timer_start(
+        legacy::start_timer(
             watcher.byte_add(runtime::TIME_UV),
-            time_native,
+            legacy::time_watcher_tick,
             timeout,
             repeat,
         );
@@ -63,13 +64,16 @@ unsafe fn time_start(
 }
 unsafe fn time_stop(watcher: *mut c_void, _h: &Host) {
     unsafe {
-        runtime::uv_timer_stop(watcher.byte_add(runtime::TIME_UV));
+        legacy::stop_timer(watcher.byte_add(runtime::TIME_UV));
     }
 }
 unsafe fn time_close(watcher: *mut c_void, callback: Option<TimeCallback>, _h: &Host) {
     unsafe {
         write(watcher, runtime::TIME_CLOSE_CB, callback);
-        runtime::uv_close(watcher.byte_add(runtime::TIME_UV), Some(time_close_native));
+        legacy::close_handle(
+            watcher.byte_add(runtime::TIME_UV),
+            Some(legacy::time_watcher_closed),
+        );
     }
 }
 unsafe fn time_event(argv: *mut *mut c_void, _h: &Host) {
@@ -81,7 +85,7 @@ unsafe fn time_event(argv: *mut *mut c_void, _h: &Host) {
 }
 unsafe fn time_watcher(handle: *mut c_void, h: &Host) {
     unsafe {
-        let w = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
+        let w = legacy::handle_data(handle);
         let events = read::<*mut q::Queue>(w, runtime::TIME_EVENTS);
         if read::<bool>(w, runtime::TIME_BLOCKABLE)
             && !q::reovim_multiqueue_empty(events, runtime_hf::allocation())
@@ -100,7 +104,7 @@ unsafe fn time_close_event(argv: *mut *mut c_void, _h: &Host) {
 }
 unsafe fn time_close_callback(handle: *mut c_void, h: &Host) {
     unsafe {
-        let w = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
+        let w = legacy::handle_data(handle);
         if read::<Option<TimeCallback>>(w, runtime::TIME_CLOSE_CB).is_some() {
             dispatch(read(w, runtime::TIME_EVENTS), time_close_event_native, w, h);
         }
@@ -109,8 +113,8 @@ unsafe fn time_close_callback(handle: *mut c_void, h: &Host) {
 unsafe fn signal_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void, _h: &Host) {
     unsafe {
         let uv = watcher.byte_add(runtime::SIGNAL_UV);
-        runtime::uv_signal_init(loop_.byte_add(runtime::LOOP_UV), uv);
-        write(uv, runtime::HANDLE_DATA, watcher);
+        legacy::init_signal(legacy::raw_loop(loop_), uv);
+        legacy::set_handle_data(uv, watcher);
         write(watcher, runtime::SIGNAL_DATA, data);
         write(watcher, runtime::SIGNAL_CB, None::<SignalCallback>);
         write(
@@ -123,20 +127,24 @@ unsafe fn signal_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_voi
 unsafe fn signal_start(watcher: *mut c_void, callback: SignalCallback, number: i32, _h: &Host) {
     unsafe {
         write(watcher, runtime::SIGNAL_CB, Some(callback));
-        runtime::uv_signal_start(watcher.byte_add(runtime::SIGNAL_UV), signal_native, number);
+        legacy::start_signal(
+            watcher.byte_add(runtime::SIGNAL_UV),
+            legacy::signal_watcher_notification,
+            number,
+        );
     }
 }
 unsafe fn signal_stop(watcher: *mut c_void, _h: &Host) {
     unsafe {
-        runtime::uv_signal_stop(watcher.byte_add(runtime::SIGNAL_UV));
+        legacy::stop_signal(watcher.byte_add(runtime::SIGNAL_UV));
     }
 }
 unsafe fn signal_close(watcher: *mut c_void, callback: Option<TimeCallback>, _h: &Host) {
     unsafe {
         write(watcher, runtime::SIGNAL_CLOSE_CB, callback);
-        runtime::uv_close(
+        legacy::close_handle(
             watcher.byte_add(runtime::SIGNAL_UV),
-            Some(signal_close_native),
+            Some(legacy::signal_watcher_closed),
         );
     }
 }
@@ -146,29 +154,29 @@ unsafe fn signal_event(argv: *mut *mut c_void, _h: &Host) {
         let callback = read::<SignalCallback>(w, runtime::SIGNAL_CB);
         callback(
             w,
-            read(w.byte_add(runtime::SIGNAL_UV), runtime::SIGNAL_NUMBER),
+            legacy::signal_number(w.byte_add(runtime::SIGNAL_UV)),
             read(w, runtime::SIGNAL_DATA),
         );
     }
 }
 unsafe fn signal_watcher(handle: *mut c_void, _number: i32, h: &Host) {
     unsafe {
-        let w = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
+        let w = legacy::handle_data(handle);
         dispatch(read(w, runtime::SIGNAL_EVENTS), signal_event_native, w, h);
     }
 }
 unsafe fn signal_close_callback(handle: *mut c_void, _h: &Host) {
     unsafe {
-        let w = read::<*mut c_void>(handle, runtime::HANDLE_DATA);
+        let w = legacy::handle_data(handle);
         if let Some(callback) = read::<Option<TimeCallback>>(w, runtime::SIGNAL_CLOSE_CB) {
             callback(w, read(w, runtime::SIGNAL_DATA));
         }
     }
 }
-unsafe extern "C" fn time_native(handle: *mut c_void) {
+pub(crate) unsafe fn handle_time_watcher_tick(handle: *mut c_void) {
     unsafe { time_watcher(handle, native_host()) }
 }
-unsafe extern "C" fn time_close_native(handle: *mut c_void) {
+pub(crate) unsafe fn handle_time_watcher_closed(handle: *mut c_void) {
     unsafe { time_close_callback(handle, native_host()) }
 }
 unsafe extern "C" fn time_event_native(argv: *mut *mut c_void) {
@@ -177,10 +185,10 @@ unsafe extern "C" fn time_event_native(argv: *mut *mut c_void) {
 unsafe extern "C" fn time_close_event_native(argv: *mut *mut c_void) {
     unsafe { time_close_event(argv, native_host()) }
 }
-unsafe extern "C" fn signal_native(handle: *mut c_void, number: i32) {
+pub(crate) unsafe fn handle_signal_watcher_notification(handle: *mut c_void, number: i32) {
     unsafe { signal_watcher(handle, number, native_host()) }
 }
-unsafe extern "C" fn signal_close_native(handle: *mut c_void) {
+pub(crate) unsafe fn handle_signal_watcher_closed(handle: *mut c_void) {
     unsafe { signal_close_callback(handle, native_host()) }
 }
 unsafe extern "C" fn signal_event_native(argv: *mut *mut c_void) {

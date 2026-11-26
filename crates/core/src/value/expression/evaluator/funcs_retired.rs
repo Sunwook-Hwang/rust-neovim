@@ -158,8 +158,6 @@ pub(crate) mod native {
     pub(crate) use crate::event::watchers::time_watcher_stop;
     pub(crate) use crate::ffi::libc_ext::atoi;
     pub(crate) use crate::ffi::libc_ext::{mktime, strftime, strtoul, time};
-    pub(crate) use crate::ffi::libuv::uv_strerror;
-    pub(crate) use crate::ffi::libuv::{uv_kill, uv_random};
     #[cfg(windows)]
     pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
     pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;

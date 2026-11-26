@@ -14,10 +14,10 @@ use crate::ffi::libc_ext::getuid;
 pub(super) use crate::ffi::libc_ext::{
     close, fclose, fdopen, fflush, fread, fwrite, getc, strftime,
 };
-use crate::ffi::libuv::uv_strerror;
 pub(super) use crate::fileio::retired::{
     c_get2c as get2c, c_get4c as get4c, c_get8ctime as get8ctime, c_read_eintr as read_eintr,
 };
+use crate::runtime_rs::uv::error::UvError;
 pub(super) unsafe fn copy_option_part(
     option: *mut *mut u8,
     buf: *mut u8,
@@ -329,7 +329,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_make_directory(
                     .cast(),
                 &[
                     crate::message::FormatArg::Str(failed),
-                    crate::message::FormatArg::Str(uv_strerror(ret)),
+                    crate::message::FormatArg::Str(UvError(ret).message_ptr()),
                 ],
             );
             xfree(failed.cast());

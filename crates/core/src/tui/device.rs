@@ -1,5 +1,6 @@
 //! Query terminal dimensions and adapt the libtermkey driver to the terminal device.
 use super::{Tui, read, render::events::reovim_tui_set_size};
+use crate::runtime_rs::uv::legacy;
 use core::{ffi::CStr, ptr};
 use std::sync::OnceLock;
 
@@ -15,7 +16,7 @@ pub(super) struct Device {
     pub(super) default_columns: i32,
     pub(super) debug: bool,
 }
-use crate::ffi::{libc_ext::sscanf, libuv::uv_tty_get_winsize};
+use crate::ffi::libc_ext::sscanf;
 unsafe fn dimension(name: &CStr) -> Option<i32> {
     unsafe {
         let text = crate::environment::reovim_os_getenv_noalloc(name.as_ptr().cast());
@@ -37,7 +38,7 @@ pub(super) unsafe extern "C" fn reovim_tui_guess_size(tui: Tui) {
         let h = super::retired::device_host();
         let (mut w, mut r) = (0, 0);
         if !read::<bool>(tui, h.out_isatty)
-            || uv_tty_get_winsize(tui.byte_add(h.tty), &mut w, &mut r) != 0
+            || legacy::tty_size(tui.byte_add(h.tty), &mut w, &mut r) != 0
         {
             (r, w) = if let Some(pair) =
                 dimension(c"LINES").and_then(|r| dimension(c"COLUMNS").map(|w| (r, w)))

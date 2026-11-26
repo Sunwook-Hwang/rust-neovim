@@ -165,9 +165,9 @@ use crate::ffi::libc_ext::__errno_location;
 use crate::ffi::libc_ext::__error;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_errno;
-use crate::ffi::libuv::uv_strerror;
 use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
+use crate::runtime_rs::uv::error::UvError;
 
 use crate::ffi::libc_ext::lseek;
 #[cfg(unix)]
@@ -448,7 +448,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                 );
             }
             5 => {
-                let err = CStr::from_ptr(uv_strerror(number).cast())
+                let err = CStr::from_ptr(UvError(number).message_ptr().cast())
                     .to_str()
                     .unwrap_or("");
                 let _ = crate::logging::log_fmt(

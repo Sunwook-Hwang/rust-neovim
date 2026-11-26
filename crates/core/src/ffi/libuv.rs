@@ -1,6 +1,6 @@
 //! Centralized `libuv` external C bindings.
 
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 pub(crate) type FsCallback = Option<unsafe extern "C" fn(*mut c_void)>;
 
@@ -113,10 +113,7 @@ unsafe extern "C" {
         flags: i32,
         callback: FsCallback,
     ) -> i32;
-    pub(crate) fn uv_fs_scandir_next(
-        req: *mut c_void,
-        ent: *mut crate::filesystem::operations::Dirent,
-    ) -> i32;
+    pub(crate) fn uv_fs_scandir_next(req: *mut c_void, ent: *mut c_void) -> i32;
     pub(crate) fn uv_fs_stat(
         loop_: *mut c_void,
         req: *mut c_void,
@@ -165,7 +162,7 @@ unsafe extern "C" {
     pub(crate) fn uv_write(
         req: *mut c_void,
         handle: *mut c_void,
-        bufs: *const crate::tui::retired::UvBuf,
+        bufs: *const c_void,
         nbufs: u32,
         cb: *const c_void,
     ) -> i32;
@@ -317,4 +314,78 @@ unsafe extern "C" {
     ) -> i32;
     #[cfg(windows)]
     pub(crate) fn uv_thread_detach(thread: *mut *mut c_void) -> i32;
+
+    pub(crate) fn uv_os_gethostname(buffer: *mut u8, size: *mut usize) -> i32;
+    pub(crate) fn uv_os_getpid() -> i32;
+    pub(crate) fn uv_os_get_passwd(passwd: *mut c_void) -> i32;
+    pub(crate) fn uv_os_free_passwd(passwd: *mut c_void);
+    pub(crate) fn uv_interface_addresses(addresses: *mut *mut c_void, count: *mut i32) -> i32;
+    pub(crate) fn uv_free_interface_addresses(addresses: *mut c_void, count: i32);
+
+    pub(crate) fn uv_fs_get_result(req: *const c_void) -> isize;
+    pub(crate) fn uv_fs_link(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        from: *const u8,
+        to: *const u8,
+        cb: FsCallback,
+    ) -> i32;
+    pub(crate) fn uv_fs_symlink(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        from: *const u8,
+        to: *const u8,
+        flags: i32,
+        cb: FsCallback,
+    ) -> i32;
+    pub(crate) fn uv_fs_readlink(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        cb: FsCallback,
+    ) -> i32;
+    pub(crate) fn uv_fs_fchmod(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        fd: i32,
+        mode: i32,
+        cb: FsCallback,
+    ) -> i32;
+    pub(crate) fn uv_fs_event_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_fs_event_start(
+        handle: *mut c_void,
+        callback: unsafe extern "C" fn(*mut c_void, *const c_char, i32, i32),
+        path: *const c_char,
+        flags: u32,
+    ) -> i32;
+    pub(crate) fn uv_fs_event_stop(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_ip4_addr(ip: *const c_char, port: i32, address: *mut c_void) -> i32;
+    pub(crate) fn uv_ip6_addr(ip: *const c_char, port: i32, address: *mut c_void) -> i32;
+    pub(crate) fn uv_pipe_connect2(
+        request: *mut c_void,
+        handle: *mut c_void,
+        name: *const c_char,
+        len: usize,
+        flags: u32,
+        callback: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(crate) fn uv_shutdown(
+        request: *mut c_void,
+        handle: *mut c_void,
+        callback: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(crate) fn uv_timer_again(timer: *mut c_void) -> i32;
+    pub(crate) fn uv_timer_set_repeat(timer: *mut c_void, repeat: u64);
+    pub(crate) fn uv_queue_work(
+        loop_: *mut c_void,
+        request: *mut c_void,
+        work: unsafe extern "C" fn(*mut c_void),
+        after: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(crate) fn uv_handle_set_data(handle: *mut c_void, data: *mut c_void);
+    pub(crate) fn uv_handle_get_type(handle: *const c_void) -> i32;
+    pub(crate) fn uv_req_set_data(req: *mut c_void, data: *mut c_void);
+    pub(crate) fn uv_req_get_data(req: *const c_void) -> *mut c_void;
+    pub(crate) fn uv_process_get_pid(handle: *const c_void) -> i32;
+    pub(crate) fn uv_process_kill(handle: *mut c_void, signum: i32) -> i32;
 }

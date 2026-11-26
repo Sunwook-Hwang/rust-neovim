@@ -1,5 +1,6 @@
 //! RPC server lifecycle and address-list ownership.
 use super::{channel, socket, socket_host};
+use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     environment::{
@@ -235,14 +236,8 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
                     .add(socket_host::STREAM)
                     .cast::<*mut c_void>()
                     .read();
-                if stream
-                    .cast::<u8>()
-                    .add(socket_host::HANDLE_TYPE)
-                    .cast::<i32>()
-                    .read()
-                    == socket_host::TCP_TYPE
-                {
-                    socket_host::uv_freeaddrinfo(
+                if legacy::handle_kind(stream) == socket_host::TCP_TYPE {
+                    legacy::free_addresses(
                         w.cast::<u8>()
                             .add(socket_host::ADDRINFO)
                             .cast::<*mut c_void>()
