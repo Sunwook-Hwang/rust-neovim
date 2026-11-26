@@ -19,7 +19,7 @@
 //!   (replaces `gen_api_metadata.lua` / `REOVIM_API_METADATA`)
 //!
 //! When `upstream/neovim` is absent, falls back to `REOVIM_*` env vars; plain `cargo`
-//! runs without either emit empty stubs so `cargo test` and `cargo clippy` pass.
+//! runs without either emit empty stubs for the generated tables.
 mod build_codegen;
 
 use std::{
@@ -76,6 +76,7 @@ fn main() {
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
+    native_test_link_search();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let src_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
@@ -106,6 +107,29 @@ fn main() {
     eval_funcs(&out_dir, api_model.as_ref(), &resolver);
     let utf8proc_data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/utf8proc_2_12_0.bin");
     build_codegen::utf8proc::generate_utf8proc_tables(&utf8proc_data, &out_dir);
+}
+
+fn native_test_link_search() {
+    // Match the standalone linker's configured prefix order. Cargo runs core
+    // unit tests without rvi's build script or CMake's executable linker.
+    for prefix in ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
+    {
+        for dir in [prefix.join("lib"), prefix] {
+            if dir.is_dir() {
+                println!("cargo:rustc-link-search=native={}", dir.display());
+            }
+        }
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        for dir in ["/opt/homebrew/lib", "/usr/local/lib"] {
+            if Path::new(dir).is_dir() {
+                println!("cargo:rustc-link-search=native={dir}");
+            }
+        }
+    }
 }
 
 fn read_env_file(var: &str) -> Option<String> {

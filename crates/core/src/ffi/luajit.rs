@@ -4,6 +4,7 @@ use crate::lua::converter::State;
 use core::ffi::c_void;
 
 #[allow(clashing_extern_declarations, dead_code)]
+#[cfg_attr(test, link(name = "luajit-5.1"))]
 unsafe extern "C-unwind" {
     pub(crate) fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
     pub(crate) fn luaL_callmeta(state: *mut State, index: i32, key: *const u8) -> i32;

@@ -5,6 +5,7 @@ use core::ffi::{c_char, c_void};
 pub(crate) type FsCallback = Option<unsafe extern "C" fn(*mut c_void)>;
 
 #[allow(clashing_extern_declarations, dead_code)]
+#[cfg_attr(test, link(name = "uv"))]
 unsafe extern "C" {
     pub(crate) fn uv_chdir(path: *const u8) -> i32;
     pub(crate) fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;

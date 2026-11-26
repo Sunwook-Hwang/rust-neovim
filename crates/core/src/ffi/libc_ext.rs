@@ -3,6 +3,7 @@
 use core::ffi::{c_char, c_int, c_long, c_ulong, c_void};
 
 #[allow(clashing_extern_declarations, dead_code)]
+#[cfg_attr(all(test, target_os = "macos"), link(name = "iconv"))]
 unsafe extern "C" {
     pub(crate) fn abort() -> !;
     pub(crate) fn atan2(a: f64, b: f64) -> f64;
