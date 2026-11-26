@@ -169,12 +169,12 @@ pub(crate) fn collect_plugin_scm_files(roots: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Resolve a Steel module against the editor's live `&runtimepath`.
+/// Read the editor's live `&runtimepath` roots.
 ///
 /// # Safety
 /// Must be called on the main editor thread while `p_rtp` is initialized.
 #[allow(dead_code)]
-pub(crate) unsafe fn resolve_rtp_module(spec: &str) -> Option<PathBuf> {
+pub(crate) unsafe fn runtimepath_roots() -> Option<Vec<PathBuf>> {
     // SAFETY: `p_rtp` is a NUL-terminated global string pointer maintained on the main thread.
     let raw = unsafe { *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>() };
     if raw.is_null() {
@@ -182,7 +182,17 @@ pub(crate) unsafe fn resolve_rtp_module(spec: &str) -> Option<PathBuf> {
     }
     // SAFETY: `raw` is non-null and NUL-terminated by the option subsystem.
     let rtp = unsafe { CStr::from_ptr(raw.cast()) }.to_str().ok()?;
-    let roots = split_rtp_entries(rtp);
+    Some(split_rtp_entries(rtp))
+}
+
+/// Resolve a Steel module against the editor's live `&runtimepath`.
+///
+/// # Safety
+/// Must be called on the main editor thread while `p_rtp` is initialized.
+#[allow(dead_code)]
+pub(crate) unsafe fn resolve_rtp_module(spec: &str) -> Option<PathBuf> {
+    // SAFETY: The caller guarantees live runtimepath access on the main thread.
+    let roots = unsafe { runtimepath_roots()? };
     resolve_module_in_roots(&roots, spec)
 }
 

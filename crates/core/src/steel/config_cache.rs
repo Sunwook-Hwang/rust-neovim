@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -99,14 +100,26 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
         return None;
     }
     let mut image = StartupProgramImage::from_bytes(payload).ok()?;
+    // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
+    let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+    let mut runtime_paths = HashMap::new();
+    let mut canonical_paths = HashMap::new();
     let matches = image.dependencies_match(|require| {
-        // SAFETY: active startup runs on the main thread with runtimepath set.
-        let resolved = unsafe { crate::runtime::steel_loader::resolve_rtp_module(&require.spec) };
-        let candidate = resolved.or_else(|| {
+        let resolved = runtime_paths
+            .entry(require.spec.clone())
+            .or_insert_with(|| {
+                roots.as_deref().and_then(|roots| {
+                    crate::runtime::steel_loader::resolve_module_in_roots(roots, &require.spec)
+                })
+            });
+        let candidate = resolved.clone().or_else(|| {
             let path = Path::new(&require.spec);
             require.requester.parent().map(|parent| parent.join(path))
         })?;
-        candidate.canonicalize().ok()
+        canonical_paths
+            .entry(candidate)
+            .or_insert_with_key(|path| path.canonicalize().ok())
+            .clone()
     });
     matches.then_some(image)
 }
