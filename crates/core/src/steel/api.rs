@@ -45,6 +45,8 @@ use super::convert::{
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
 
+#[path = "explorer.rs"]
+pub(crate) mod explorer;
 #[path = "fast_facades.rs"]
 pub(crate) mod fast_facades;
 #[path = "lua_string.rs"]
@@ -242,6 +244,7 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(util::build_util_module());
     engine.register_module(fast_facades::build_fast_module());
     engine.register_module(picker::build_picker_module());
+    engine.register_module(explorer::build_explorer_module());
     engine.register_module(text_diff::module());
     engine.register_module(crate::runtime_rs::ui::build_ui_module());
     engine.register_module(crate::runtime_rs::wait::build_wait_module());
