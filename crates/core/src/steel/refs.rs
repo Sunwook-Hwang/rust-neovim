@@ -50,7 +50,7 @@ pub(crate) fn get(id: i32) -> Option<SteelVal> {
 }
 
 pub(crate) fn remove(id: i32) {
-    // Drop the root outside the borrow: unrooting never calls back, but keep it simple.
+    // Dropping a rooted callback can release other editor refs.
     let old = TABLE.with(|t| {
         let mut t = t.borrow_mut();
         let i = index(id)?;

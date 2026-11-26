@@ -240,6 +240,21 @@ mod tests {
     }
 
     #[test]
+    fn dropping_a_foreign_callback_releases_its_nested_steel_root() {
+        let inner = super::super::eval_str("(lambda () 42)").unwrap();
+        let baseline = super::super::live_ref_count();
+        let inner = ScriptFn::from_steel_ref(super::super::register_ref(inner).unwrap());
+        let native = ScriptFn::from_closure(move |args| inner.call(args));
+        let callable = object_to_steel(&Object::Fn(native)).unwrap();
+        let reference = super::super::register_ref(callable).unwrap();
+
+        super::super::free_ref(reference);
+
+        assert_eq!(super::super::live_ref_count(), baseline);
+        super::super::shutdown();
+    }
+
+    #[test]
     fn foreign_callback_errors_return_to_steel() {
         let err = ScriptFn::from_closure(|_| Err(ScriptError::new("failed native callback")));
         let callable = object_to_steel(&Object::Fn(err)).unwrap();
