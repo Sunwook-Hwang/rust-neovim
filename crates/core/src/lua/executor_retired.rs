@@ -104,8 +104,8 @@ pub(crate) const FCERR_NONE: i32 = 5;
 pub(crate) const FCERR_OTHER: i32 = 6;
 /// `offsetof(Loop, uv / events / fast_events / closing)`.
 const LOOP_UV: usize = 0;
-pub(super) const LOOP_EVENTS: usize = 1072;
-pub(super) const LOOP_FAST_EVENTS: usize = 1088;
+pub(crate) const LOOP_EVENTS: usize = 1072;
+pub(crate) const LOOP_FAST_EVENTS: usize = 1088;
 pub(super) const LOOP_CLOSING: usize = 1924;
 /// `sizeof(TimeWatcher)`, `offsetof(TimeWatcher, events)`.
 pub(crate) const TIME_WATCHER_SIZE: usize = 192;
@@ -166,7 +166,7 @@ const fn s(text: &core::ffi::CStr) -> *const u8 {
 fn host() -> *const RuntimeHost {
     &raw const reovim_lua_runtime_host
 }
-pub(super) fn main_loop_at(offset: usize) -> *mut c_void {
+pub(crate) fn main_loop_at(offset: usize) -> *mut c_void {
     (&raw mut globals::main_loop)
         .cast::<u8>()
         .wrapping_add(offset)
@@ -647,10 +647,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_error(text: *const u8) 
         fprintf(stderr, s(c"%s\n"), text);
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_init(timer: *mut c_void) {
+pub(crate) unsafe extern "C-unwind" fn reovim_lua_timer_init(timer: *mut c_void) {
     unsafe { time_watcher_init(main_loop_at(0), timer, ptr::null_mut()) }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_start(timer: *mut c_void, interval: u64) {
+pub(crate) unsafe extern "C-unwind" fn reovim_lua_timer_start(timer: *mut c_void, interval: u64) {
     unsafe {
         time_watcher_start(
             timer,
@@ -662,7 +662,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_start(timer: *mut c_void
         )
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_close_service(timer: *mut c_void) {
+pub(crate) unsafe extern "C-unwind" fn reovim_lua_timer_close_service(timer: *mut c_void) {
     unsafe {
         time_watcher_close(
             timer,
@@ -673,7 +673,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_close_service(timer: *mu
         )
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_poll_events(timeout: i64) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_lua_poll_events(timeout: i64) -> bool {
     unsafe { loop_poll_events(main_loop_at(0), timeout) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_display_print(

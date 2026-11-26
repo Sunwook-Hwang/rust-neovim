@@ -191,8 +191,14 @@ fn match_char_class(pat: &[u8], start: usize, ch: Option<u8>) -> Option<(usize, 
 /// Formats a `crate::script::Object` using `vim.inspect` conventions (used by
 /// `vim.lsp.rpc.format_rpc_error` and diagnostics/debugging).
 pub(crate) fn inspect_object(val: &Object) -> String {
+    inspect_object_with_opts(val, "\n", "  ")
+}
+
+/// Formats a `crate::script::Object` with explicit `newline` and `indent` strings,
+/// matching `vim.inspect(val, { newline = ..., indent = ... })` (E-8 options).
+pub(crate) fn inspect_object_with_opts(val: &Object, newline: &str, indent: &str) -> String {
     let mut out = String::new();
-    write_inspect(val, 0, &mut out);
+    write_inspect(val, 0, newline, indent, &mut out);
     out
 }
 
@@ -254,13 +260,16 @@ fn write_lua_quoted(s: &str, out: &mut String) {
     out.push('"');
 }
 
-fn write_indent(depth: usize, out: &mut String) {
+fn write_indent(depth: usize, indent: &str, out: &mut String) {
+    if indent.is_empty() {
+        return;
+    }
     for _ in 0..depth {
-        out.push_str("  ");
+        out.push_str(indent);
     }
 }
 
-fn write_inspect(val: &Object, depth: usize, out: &mut String) {
+fn write_inspect(val: &Object, depth: usize, newline: &str, indent: &str, out: &mut String) {
     use core::fmt::Write as _;
     match val {
         Object::Nil => out.push_str("vim.NIL"),
@@ -299,20 +308,21 @@ fn write_inspect(val: &Object, depth: usize, out: &mut String) {
                     if i > 0 {
                         out.push_str(", ");
                     }
-                    write_inspect(item, depth + 1, out);
+                    write_inspect(item, depth + 1, newline, indent, out);
                 }
                 out.push_str(" }");
             } else {
-                out.push_str("{\n");
+                out.push('{');
+                out.push_str(newline);
                 for (i, item) in items.iter().enumerate() {
-                    write_indent(depth + 1, out);
-                    write_inspect(item, depth + 1, out);
+                    write_indent(depth + 1, indent, out);
+                    write_inspect(item, depth + 1, newline, indent, out);
                     if i + 1 < items.len() {
                         out.push(',');
                     }
-                    out.push('\n');
+                    out.push_str(newline);
                 }
-                write_indent(depth, out);
+                write_indent(depth, indent, out);
                 out.push('}');
             }
         }
@@ -324,9 +334,10 @@ fn write_inspect(val: &Object, depth: usize, out: &mut String) {
             let mut sorted: Vec<(&str, &Object)> =
                 pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
             sorted.sort_by(|a, b| a.0.cmp(b.0));
-            out.push_str("{\n");
+            out.push('{');
+            out.push_str(newline);
             for (i, (k, v)) in sorted.iter().enumerate() {
-                write_indent(depth + 1, out);
+                write_indent(depth + 1, indent, out);
                 if is_lua_identifier(k) {
                     out.push_str(k);
                 } else {
@@ -335,13 +346,13 @@ fn write_inspect(val: &Object, depth: usize, out: &mut String) {
                     out.push(']');
                 }
                 out.push_str(" = ");
-                write_inspect(v, depth + 1, out);
+                write_inspect(v, depth + 1, newline, indent, out);
                 if i + 1 < sorted.len() {
                     out.push(',');
                 }
-                out.push('\n');
+                out.push_str(newline);
             }
-            write_indent(depth, out);
+            write_indent(depth, indent, out);
             out.push('}');
         }
         Object::Fn(_) => out.push_str("<function>"),
@@ -369,16 +380,109 @@ fn steel_glob_match(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn steel_inspect(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
-    if args.len() != 1 {
+    if args.is_empty() || args.len() > 2 {
         return Err(SteelErr::new(
             ErrorKind::ArityMismatch,
-            "Expected 1 argument (value)".into(),
+            "Expected 1 or 2 arguments (value [opts])".into(),
         ));
     }
     let obj = crate::steel::steel_to_object(&args[0])?;
+    let mut newline = "\n".to_owned();
+    let mut indent = "  ".to_owned();
+    if let Some(opts_val) = args.get(1)
+        && !matches!(opts_val, SteelVal::Void | SteelVal::BoolV(false))
+        && let Object::Dict(pairs) = crate::steel::steel_to_object(opts_val)?
+    {
+        for (k, v) in pairs {
+            match (k.as_str(), v) {
+                ("newline", Object::Str(s)) => newline = s,
+                ("indent", Object::Str(s)) => indent = s,
+                _ => {}
+            }
+        }
+    }
     Ok(SteelVal::StringV(SteelString::from(
-        inspect_object(&obj).as_str(),
+        inspect_object_with_opts(&obj, &newline, &indent).as_str(),
     )))
+}
+
+fn is_callable(v: &SteelVal) -> bool {
+    matches!(
+        v,
+        SteelVal::Closure(_)
+            | SteelVal::FuncV(_)
+            | SteelVal::MutFunc(_)
+            | SteelVal::BuiltIn(_)
+            | SteelVal::BoxedFunction(_)
+    )
+}
+
+fn steel_buf_call(
+    ctx: &mut steel::steel_vm::VmCore<'_>,
+    args: &[SteelVal],
+) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some(steel_buf_call_inner(args))
+}
+
+fn steel_buf_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.len() != 2 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "buf-call: expected 2 arguments (buf, thunk)".into(),
+        ));
+    }
+    let SteelVal::IntV(buf) = args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "buf-call: first argument (buf) must be an integer".into(),
+        ));
+    };
+    if !is_callable(&args[1]) {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "buf-call: second argument (thunk) must be callable".into(),
+        ));
+    }
+    let id = crate::steel::register_ref(args[1].clone())?;
+    let fun = crate::script::ScriptFn::from_steel_ref(id);
+    let out = crate::api::buffer::buf_call_fn(buf as i32, &fun)
+        .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
+    crate::steel::object_to_steel(&out)
+}
+
+fn steel_win_call(
+    ctx: &mut steel::steel_vm::VmCore<'_>,
+    args: &[SteelVal],
+) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some(steel_win_call_inner(args))
+}
+
+fn steel_win_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.len() != 2 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "win-call: expected 2 arguments (win, thunk)".into(),
+        ));
+    }
+    let SteelVal::IntV(win) = args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "win-call: first argument (win) must be an integer".into(),
+        ));
+    };
+    if !is_callable(&args[1]) {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "win-call: second argument (thunk) must be callable".into(),
+        ));
+    }
+    let id = crate::steel::register_ref(args[1].clone())?;
+    let fun = crate::script::ScriptFn::from_steel_ref(id);
+    let out = crate::api::window::win_call_fn(win as i32, &fun)
+        .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
+    crate::steel::object_to_steel(&out)
 }
 
 pub(crate) fn build_util_module() -> BuiltInModule {
@@ -396,7 +500,25 @@ pub(crate) fn build_util_module() -> BuiltInModule {
         name: "inspect",
         aliases: &[],
         func: BuiltInFunctionType::Reference(steel_inspect),
-        arity: Arity::Exact(1),
+        arity: Arity::Range(1, 2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "buf-call",
+        aliases: &["buf_call"],
+        func: BuiltInFunctionType::Context(steel_buf_call),
+        arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "win-call",
+        aliases: &["win_call"],
+        func: BuiltInFunctionType::Context(steel_win_call),
+        arity: Arity::Exact(2),
         doc: None,
         is_const: false,
         signature: None,
@@ -443,6 +565,10 @@ mod tests {
         assert_eq!(
             inspect_object(&d),
             "{\n  alpha = 7,\n  [\"b-key\"] = vim.NIL\n}"
+        );
+        assert_eq!(
+            inspect_object_with_opts(&d, " ", ""),
+            "{ alpha = 7, [\"b-key\"] = vim.NIL }"
         );
     }
 }

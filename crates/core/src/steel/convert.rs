@@ -10,6 +10,7 @@
 
 #![allow(dead_code)]
 
+use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::slice;
@@ -257,6 +258,66 @@ pub(crate) unsafe fn steel_to_array(
                 arr
             }
         }
+        SteelVal::MutableVector(vec) => {
+            thread_local! {
+                static ACTIVE_MUTABLE_VECTORS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+            }
+            struct CyclePop;
+            impl Drop for CyclePop {
+                fn drop(&mut self) {
+                    ACTIVE_MUTABLE_VECTORS.with(|s| {
+                        s.borrow_mut().pop();
+                    });
+                }
+            }
+            let ptr_id = vec.as_ptr_usize();
+            let is_cycle = ACTIVE_MUTABLE_VECTORS.with(|s| {
+                let mut stack = s.borrow_mut();
+                if stack.contains(&ptr_id) {
+                    true
+                } else {
+                    stack.push(ptr_id);
+                    false
+                }
+            });
+            if is_cycle {
+                // SAFETY: `err` is caller-owned.
+                unsafe { set_validation_error(err, c"Cyclic mutable vector") };
+                return ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                };
+            }
+            let _pop = CyclePop;
+            vec.borrow(|items| {
+                let len = items.len();
+                if len == 0 {
+                    return ApiArray {
+                        size: 0,
+                        capacity: 0,
+                        items: ptr::null_mut(),
+                    };
+                }
+                // SAFETY: `arena` is live; `arena_array` allocates `len` `ApiObject` slots.
+                unsafe {
+                    let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, len);
+                    for (i, item) in items.iter().enumerate() {
+                        let obj = steel_to_object(item, arena, err);
+                        if (*err).kind != -1 {
+                            return ApiArray {
+                                size: 0,
+                                capacity: 0,
+                                items: ptr::null_mut(),
+                            };
+                        }
+                        arr.items.add(i).write(obj);
+                    }
+                    arr.size = len;
+                    arr
+                }
+            })
+        }
         SteelVal::ListV(list) => {
             let len = list.len();
             if len == 0 {
@@ -378,7 +439,7 @@ pub(crate) unsafe fn steel_to_object(
                 string: unsafe { bytes_to_arena_string(s.as_bytes(), arena) },
             },
         },
-        SteelVal::VectorV(_) | SteelVal::ListV(_) => {
+        SteelVal::VectorV(_) | SteelVal::MutableVector(_) | SteelVal::ListV(_) => {
             // SAFETY: `arena` and `err` are caller-owned.
             let arr = unsafe { steel_to_array(v, arena, err) };
             ApiObject {
@@ -690,5 +751,34 @@ mod tests {
         assert!(matches!(round_tripped, SteelVal::FuncV(_)));
 
         crate::steel::free_ref(id);
+    }
+
+    #[test]
+    fn mutable_vector_converts_and_rejects_cycles() {
+        let mut engine = steel::steel_vm::engine::Engine::new();
+        let empty = engine
+            .compile_and_run_raw_program("(vector)")
+            .expect("eval (vector)")
+            .pop()
+            .expect("result");
+        assert!(matches!(empty, SteelVal::MutableVector(_)));
+
+        let mut arena = ArenaGuard::new();
+        // SAFETY: `arena` is a valid empty `Arena`.
+        let empty_obj = unsafe { steel_to_object_checked(&empty, arena.as_mut_ptr()) }
+            .expect("empty MutableVector should convert");
+        assert_eq!(empty_obj.kind, OBJ_ARRAY);
+        // SAFETY: `empty_obj` is a valid empty `ApiArray`.
+        assert_eq!(unsafe { empty_obj.data.array.size }, 0);
+
+        let cyclic = engine
+            .compile_and_run_raw_program("(let ((v (vector 1))) (vector-set! v 0 v) v)")
+            .expect("eval cyclic vector")
+            .pop()
+            .expect("result");
+        assert!(matches!(cyclic, SteelVal::MutableVector(_)));
+        // SAFETY: `arena` is live; cyclic check triggers before stack overflow.
+        let err = unsafe { steel_to_object_checked(&cyclic, arena.as_mut_ptr()) };
+        assert!(err.is_err(), "cyclic MutableVector must return error");
     }
 }

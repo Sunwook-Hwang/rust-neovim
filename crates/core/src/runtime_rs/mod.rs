@@ -15,4 +15,6 @@ pub(crate) mod lsp;
 pub(crate) mod plugins;
 pub(crate) mod process;
 pub(crate) mod treesitter;
+pub(crate) mod ui;
 pub(crate) mod uv;
+pub(crate) mod wait;

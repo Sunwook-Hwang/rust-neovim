@@ -235,6 +235,8 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(build_theme_module());
     engine.register_module(util::build_util_module());
     engine.register_module(text_diff::module());
+    engine.register_module(crate::runtime_rs::ui::build_ui_module());
+    engine.register_module(crate::runtime_rs::wait::build_wait_module());
     engine.register_module(crate::runtime_rs::uv::steel::build_uv_module());
     engine.register_module(crate::runtime_rs::process::steel::build_system_module());
     engine.register_module(crate::runtime_rs::diagnostic::steel::module());

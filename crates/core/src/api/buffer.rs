@@ -1810,3 +1810,120 @@ pub unsafe extern "C-unwind" fn entry_nvim_buf_call(id: i32, fun: i32, e: *mut E
     let mut scratch = AcoSave(mem::MaybeUninit::uninit());
     unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
 }
+
+#[allow(dead_code)]
+fn api_error_message(err: &mut Error) -> std::string::String {
+    let msg = if !err.message.is_null() {
+        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
+        unsafe { CStr::from_ptr(err.message.cast()) }
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        "nvim_buf_call failed".to_owned()
+    };
+    // SAFETY: `err` is caller-owned.
+    unsafe { helpers::api_clear_error(err) };
+    msg
+}
+
+/// Native Rust closure form of `nvim_buf_call(buf, f)` (E-11).
+///
+/// Switches the current buffer context to `buf`, executes `f`, and restores the
+/// previous buffer context on success, error, or panic.
+#[allow(dead_code)]
+pub(crate) fn buf_call<T>(
+    buf: i32,
+    f: impl FnOnce() -> Result<T, std::string::String>,
+) -> Result<T, std::string::String> {
+    struct BufCallGuard {
+        scratch: AcoSave,
+        saved: helpers::TryState,
+        restored: bool,
+    }
+    impl Drop for BufCallGuard {
+        fn drop(&mut self) {
+            if !self.restored {
+                let mut ignore_err = Error {
+                    kind: -1,
+                    message: ptr::null_mut(),
+                };
+                // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
+                unsafe {
+                    aucmd_restbuf((&raw mut self.scratch).cast());
+                    helpers::reovim_api_try_leave(
+                        &raw const crate::api::helpers::reovim_api_helpers_host,
+                        &self.saved,
+                        &mut ignore_err,
+                    );
+                    if ignore_err.kind != -1 {
+                        helpers::api_clear_error(&mut ignore_err);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `find` validates the buffer handle and sets `err` on failure.
+    let b = unsafe { find(buf, &mut err) };
+    if b.is_null() {
+        return Err(api_error_message(&mut err));
+    }
+
+    let mut guard = BufCallGuard {
+        scratch: AcoSave(mem::MaybeUninit::uninit()),
+        // SAFETY: `TryState` is a plain C struct initialized by `reovim_api_try_enter`.
+        saved: unsafe { mem::zeroed() },
+        restored: false,
+    };
+    // SAFETY: `saved` and `scratch` are exclusively owned on stack; `b` is a live buffer.
+    unsafe {
+        helpers::reovim_api_try_enter(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            &mut guard.saved,
+        );
+        aucmd_prepbuf((&raw mut guard.scratch).cast(), b);
+    }
+
+    let result = f();
+
+    guard.restored = true;
+    // SAFETY: Mirrors `call()` restoration order (`aucmd_restbuf` then `reovim_api_try_leave`).
+    unsafe {
+        aucmd_restbuf((&raw mut guard.scratch).cast());
+        helpers::reovim_api_try_leave(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            &guard.saved,
+            &mut err,
+        );
+    }
+
+    match result {
+        Ok(val) => {
+            if err.kind != -1 {
+                Err(api_error_message(&mut err))
+            } else {
+                Ok(val)
+            }
+        }
+        Err(e) => {
+            if err.kind != -1 {
+                // SAFETY: `err` is caller-owned.
+                unsafe { helpers::api_clear_error(&mut err) };
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Engine-neutral `ScriptFn` form of `nvim_buf_call(buf, fn)` (E-11).
+#[allow(dead_code)]
+pub(crate) fn buf_call_fn(
+    buf: i32,
+    fun: &crate::script::ScriptFn,
+) -> Result<crate::script::Object, std::string::String> {
+    buf_call(buf, || fun.call(&[]).map_err(|e| e.message))
+}
