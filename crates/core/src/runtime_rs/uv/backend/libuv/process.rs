@@ -20,29 +20,29 @@ thread_local! {
 }
 
 #[repr(C)]
-union StdioData {
-    stream: *mut c_void,
-    fd: i32,
+pub(super) union StdioData {
+    pub(super) stream: *mut c_void,
+    pub(super) fd: i32,
 }
 
 #[repr(C)]
-struct Stdio {
-    flags: u32,
-    data: StdioData,
+pub(crate) struct Stdio {
+    pub(super) flags: u32,
+    pub(super) data: StdioData,
 }
 
 #[repr(C)]
-struct Options {
-    exit: unsafe extern "C" fn(*mut c_void, i64, i32),
-    file: *const c_char,
-    args: *const *const c_char,
-    env: *const *const c_char,
-    cwd: *const c_char,
-    flags: u32,
-    stdio_count: i32,
-    stdio: *mut Stdio,
-    uid: crate::filesystem::operations::Owner,
-    gid: crate::filesystem::operations::Owner,
+pub(crate) struct Options<Exit = unsafe extern "C" fn(*mut c_void, i64, i32)> {
+    pub(crate) exit: Exit,
+    pub(crate) file: *const c_char,
+    pub(crate) args: *const *const c_char,
+    pub(crate) env: *const *const c_char,
+    pub(crate) cwd: *const c_char,
+    pub(crate) flags: u32,
+    pub(crate) stdio_count: i32,
+    pub(crate) stdio: *mut Stdio,
+    pub(crate) uid: crate::filesystem::operations::Owner,
+    pub(crate) gid: crate::filesystem::operations::Owner,
 }
 
 const SET_UID: u32 = 1;
@@ -161,7 +161,7 @@ pub(crate) fn spawn(
     .into_iter()
     .filter_map(|(set, flag)| set.then_some(flag))
     .fold(0, core::ops::BitOr::bitor);
-    let raw_options = Options {
+    let raw_options: Options = Options {
         exit: exited,
         file: file.as_ptr(),
         args: args.as_ptr(),

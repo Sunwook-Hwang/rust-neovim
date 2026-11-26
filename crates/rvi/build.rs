@@ -1,6 +1,6 @@
 //! Build script for the standalone `rvi` binary crate.
 //!
-//! Links ONLY the external C libraries (`luajit-5.1`, `uv`, `luv`,
+//! Links ONLY the external C libraries (`luajit-5.1`, `uv`,
 //! `tree-sitter`, `iconv`, and platform system
 //! libs). No Neovim core or vendored `.c` files are compiled or linked.
 
@@ -102,12 +102,8 @@ fn link_external_c_libraries(target_os: &str) {
 
     // External C libraries matching upstream Neovim's link list (zero Neovim core C).
     // Prefer static archives when both kinds are available.
-    let external_libs: &[(&str, bool)] = &[
-        ("luv", true),
-        ("tree-sitter", true),
-        ("luajit-5.1", true),
-        ("uv", true),
-    ];
+    let external_libs: &[(&str, bool)] =
+        &[("tree-sitter", true), ("luajit-5.1", true), ("uv", true)];
 
     for &(lib, prefer_static) in external_libs {
         let kind = find_lib_kind(&search_dirs, lib, prefer_static, dylib_ext);

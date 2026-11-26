@@ -22,6 +22,11 @@ unsafe extern "C" {
     pub(crate) fn fputs(text: *const u8, stream: *mut c_void) -> i32;
     pub(crate) fn free(ptr: *mut c_void);
     #[cfg(unix)]
+    pub(crate) fn setuid(uid: u32) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn setgid(gid: u32) -> c_int;
+
+    #[cfg(unix)]
     pub(crate) fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     pub(crate) fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void)
     -> usize;

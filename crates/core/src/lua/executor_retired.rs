@@ -10,11 +10,11 @@ use super::*;
 pub(super) use crate::ffi::libc_ext::exit;
 use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, snprintf, stderr};
 use crate::ffi::luajit::lua_close;
-pub(super) use crate::ffi::luv::luaopen_luv;
-use crate::ffi::luv::{
+use crate::garray::GArray;
+pub(super) use crate::lua::luv::luaopen_luv;
+use crate::lua::luv::{
     luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread, luv_set_thread_cb,
 };
-use crate::garray::GArray;
 use crate::runtime_rs::uv::os::ThreadId;
 use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
@@ -769,14 +769,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_cursor_line() -> i32 {
 pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_main(state: *mut State) {
     unsafe {
         luv_set_loop(state, main_loop_at(LOOP_UV));
-        luv_set_callback(state, nlua_fast_cfpcall);
+        luv_set_callback(state, Some(nlua_fast_cfpcall));
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_thread(state: *mut State) {
     unsafe {
-        luv_set_callback(state, nlua_luv_thread_cb_cfpcall);
-        luv_set_thread(state, nlua_luv_thread_cfpcall);
-        luv_set_cthread(state, nlua_luv_thread_cfcpcall);
+        luv_set_callback(state, Some(nlua_luv_thread_cb_cfpcall));
+        luv_set_thread(state, Some(nlua_luv_thread_cfpcall));
+        luv_set_cthread(state, Some(nlua_luv_thread_cfcpcall));
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool {
@@ -784,7 +784,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool 
     unsafe { main_thread.same_as(ThreadId::current()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_set_thread_callbacks() {
-    unsafe { luv_set_thread_cb(nlua_thread_acquire_vm, nlua_common_free_all_mem) }
+    luv_set_thread_cb(Some(nlua_thread_acquire_vm), Some(nlua_common_free_all_mem));
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_record_main_thread() {
     // SAFETY: Startup records the main thread before starting Lua workers.

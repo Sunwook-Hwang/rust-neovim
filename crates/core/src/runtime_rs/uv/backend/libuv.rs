@@ -263,6 +263,14 @@ pub(in crate::runtime_rs::uv) mod dispatch;
 pub(in crate::runtime_rs::uv) mod fs_extra;
 pub(in crate::runtime_rs::uv) mod handles;
 pub(crate) mod legacy;
+pub(crate) mod luv_fs;
+pub(crate) mod luv_handle;
+pub(crate) mod luv_loop;
+pub(crate) mod luv_pipe_tty;
+pub(crate) mod luv_process;
+pub(crate) mod luv_req;
+pub(crate) mod luv_stream;
+pub(crate) mod luv_watch;
 pub(in crate::runtime_rs::uv) mod os;
 pub(in crate::runtime_rs::uv) mod process;
 

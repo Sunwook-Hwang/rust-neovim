@@ -24,6 +24,9 @@ pub(crate) use backend::libuv::dispatch::{
 };
 pub(crate) use backend::libuv::handles::{attach_if_main, close_if_main};
 pub(crate) use backend::libuv::legacy;
+pub(crate) use backend::libuv::{
+    luv_fs, luv_handle, luv_loop, luv_pipe_tty, luv_process, luv_req, luv_stream, luv_watch,
+};
 pub(crate) use connect::tcp_connect_host;
 pub(crate) use timer::timer_once;
 

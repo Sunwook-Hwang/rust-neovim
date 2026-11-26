@@ -12,6 +12,12 @@ unsafe extern "C-unwind" {
     pub(crate) fn luaL_checklstring(state: *mut State, index: i32, length: *mut usize)
     -> *const u8;
     pub(crate) fn luaL_checknumber(state: *mut State, index: i32) -> f64;
+    pub(crate) fn luaL_checkoption(
+        state: *mut State,
+        index: i32,
+        default: *const u8,
+        options: *const *const u8,
+    ) -> i32;
     pub(crate) fn luaL_checktype(state: *mut State, index: i32, kind: i32);
     pub(crate) fn luaL_checkudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
     pub(crate) fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
@@ -27,6 +33,7 @@ unsafe extern "C-unwind" {
     pub(crate) fn luaL_openlibs(state: *mut State);
     pub(crate) fn luaL_ref(state: *mut State, index: i32) -> i32;
     pub(crate) fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
+    pub(crate) fn luaL_testudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
     pub(crate) fn luaL_unref(state: *mut State, index: i32, reference: i32);
     pub(crate) fn luaL_where(state: *mut State, level: i32);
     pub(crate) fn lua_call(state: *mut State, args: i32, results: i32);
@@ -61,6 +68,7 @@ unsafe extern "C-unwind" {
     ) -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32>;
     pub(crate) fn lua_tointeger(state: *mut State, index: i32) -> isize;
     pub(crate) fn lua_touserdata(state: *mut State, index: i32) -> *mut c_void;
+    pub(crate) fn lua_topointer(state: *mut State, index: i32) -> *const c_void;
     pub(crate) fn lua_gc(state: *mut State, what: i32, data: i32) -> i32;
     pub(crate) fn lua_gettop(state: *mut State) -> i32;
     pub(crate) fn lua_settop(state: *mut State, index: i32);
@@ -68,6 +76,8 @@ unsafe extern "C-unwind" {
     pub(crate) fn lua_pushnil(state: *mut State);
     pub(crate) fn lua_next(state: *mut State, index: i32) -> i32;
     pub(crate) fn lua_type(state: *mut State, index: i32) -> i32;
+    pub(crate) fn lua_typename(state: *mut State, kind: i32) -> *const u8;
+    pub(crate) fn lua_status(state: *mut State) -> i32;
     pub(crate) fn lua_tolstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
     pub(crate) fn lua_tonumber(state: *mut State, index: i32) -> f64;
     pub(crate) fn lua_toboolean(state: *mut State, index: i32) -> i32;
@@ -79,6 +89,7 @@ unsafe extern "C-unwind" {
     pub(crate) fn lua_pushnumber(state: *mut State, value: f64);
     pub(crate) fn lua_pushinteger(state: *mut State, value: isize);
     pub(crate) fn lua_pushstring(state: *mut State, value: *const u8);
+    pub(crate) fn lua_pushfstring(state: *mut State, format: *const u8, ...) -> *const u8;
     pub(crate) fn lua_pushlstring(state: *mut State, text: *const u8, length: usize);
     pub(crate) fn lua_createtable(state: *mut State, array: i32, record: i32);
     pub(crate) fn lua_rawset(state: *mut State, index: i32);
@@ -94,4 +105,9 @@ unsafe extern "C-unwind" {
     pub(crate) fn luaL_buffinit(state: *mut State, buffer: *mut c_void);
     pub(crate) fn luaL_prepbuffer(buffer: *mut c_void) -> *mut u8;
     pub(crate) fn luaL_pushresult(buffer: *mut c_void);
+    pub(crate) fn lua_dump(
+        state: *mut State,
+        writer: unsafe extern "C" fn(*mut State, *const c_void, usize, *mut c_void) -> i32,
+        data: *mut c_void,
+    ) -> i32;
 }
