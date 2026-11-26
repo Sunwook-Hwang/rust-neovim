@@ -1,7 +1,8 @@
 ;; rvim/schedule — Main loop scheduling facade.
-;; Transitional rvim/bridge until Chunk A's native rvim/callbacks lands (M2).
 
 (require-builtin rvim/bridge)
+(require-builtin rvim/schedule-native)
+(require-builtin rvim/uv)
 
 (provide
   schedule
@@ -9,11 +10,29 @@
   wait
   on-key)
 
-(define (schedule callback)
-  (lua/call "vim" "schedule" (vector callback)))
-
 (define (defer-fn callback timeout)
-  (lua/call "vim" "defer_fn" (vector callback timeout)))
+  (unless (procedure? callback)
+    (error "defer-fn: expected a callback"))
+  (unless (integer? timeout)
+    (error "defer-fn: expected an integer timeout"))
+  (let ([timer (uv-new-timer)])
+    (when (list? timer)
+      (error "defer-fn: could not create timer" (cadr timer)))
+    (let ([status (uv-timer-start
+                    timer timeout 0
+                    (lambda ()
+                      (with-handler
+                        (lambda (_)
+                          (unless (uv-is-closing timer)
+                            (uv-close timer)))
+                        (schedule (lambda ()
+                                    (unless (uv-is-closing timer)
+                                      (uv-close timer))
+                                    (callback))))))])
+      (when (list? status)
+        (uv-close timer)
+        (error "defer-fn: could not start timer" (cadr status))))
+    timer))
 
 (define (wait time . rest)
   (lua/call "vim" "wait" (apply vector (cons time rest))))

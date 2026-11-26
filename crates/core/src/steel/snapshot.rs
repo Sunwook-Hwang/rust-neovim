@@ -42,6 +42,7 @@ pub(crate) fn base_engine() -> Engine {
     register_builtin_modules(&mut engine, false);
     super::api::register_builtin_modules(&mut engine);
     engine.register_module(super::commands::module());
+    engine.register_module(super::schedule::module());
     if let Some(&thread) = EDITOR_THREAD.get() {
         engine.register_source_module_resolver(RuntimepathResolver(thread));
     }
