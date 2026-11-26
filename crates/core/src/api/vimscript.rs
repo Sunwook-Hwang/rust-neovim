@@ -251,6 +251,46 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
         result
     }
 }
+/// Invoke a Vimscript function directly with caller-owned `Value` (`typval_T`) arguments.
+///
+/// # Safety
+/// Must be called on the main editor thread. `name` must be a valid NUL-terminated
+/// byte slice (`name.data` NUL-terminated at `name.size`), `values` must point to `count`
+/// initialized `Value` slots (`count <= 20`) followed by a `VAR_UNKNOWN` (`kind == 0`)
+/// sentinel at `values[count]`, `out` must point to writable `Value` memory,
+/// and `e` must point to an initialized `Error` (`kind == -1`).
+pub(crate) unsafe fn call_function_typvals(
+    name: String,
+    values: *mut Value,
+    count: usize,
+    selfdict: *mut VimDict,
+    out: *mut Value,
+    e: *mut Error,
+) {
+    unsafe {
+        reset(&raw mut CALL_DEPTH);
+        *out = mem::zeroed();
+        let mut execution = evaluator::FuncExec::evaluated();
+        let line = cursor_line();
+        execution.firstline = line;
+        execution.lastline = line;
+        execution.selfdict = selfdict;
+        let mut s = mem::zeroed();
+        begin(&mut s);
+        evaluator::userfunc::reovim_user_call_func(
+            crate::api::helpers::helpers_hf::user(),
+            name.data,
+            name.size as i32,
+            out,
+            count as i32,
+            values,
+            &mut execution,
+        );
+        end(&s, e);
+        CALL_DEPTH -= 1;
+    }
+}
+
 unsafe fn call(
     name: String,
     args: Array,
@@ -272,32 +312,21 @@ unsafe fn call(
                 e,
             );
         }
-        reset(&raw mut CALL_DEPTH);
         let mut value: Value = mem::zeroed();
-        let mut execution = evaluator::FuncExec::evaluated();
-        let line = cursor_line();
-        execution.firstline = line;
-        execution.lastline = line;
-        execution.selfdict = selfdict;
-        let mut s = mem::zeroed();
-        begin(&mut s);
-        evaluator::userfunc::reovim_user_call_func(
-            crate::api::helpers::helpers_hf::user(),
-            name.data,
-            name.size as i32,
-            &mut value,
-            args.size as i32,
+        call_function_typvals(
+            name,
             values.as_mut_ptr(),
-            &mut execution,
+            args.size,
+            selfdict,
+            &mut value,
+            e,
         );
-        end(&s, e);
         let result = if (*e).kind == -1 {
             converter::vim_to_object(helper(), &mut value, a, false)
         } else {
             NIL
         };
         clear(&mut value);
-        CALL_DEPTH -= 1;
         for v in values[..args.size].iter_mut().rev() {
             clear(v);
         }

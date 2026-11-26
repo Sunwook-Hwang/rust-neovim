@@ -855,119 +855,179 @@ fn fast_fn_call_inner(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVa
         kind: -1,
         message: ptr::null_mut(),
     };
-    let mut arena = ArenaGuard::new();
-
-    // Fast path for <= 8 arguments: uninitialized stack arrays (avoiding ~1.2KB of
-    // stack zeroing per call) for scalar/short-string calls like `(fn/call "strlen" s)`.
-    struct StrSlots {
-        slots: [MaybeUninit<StackCString>; 8],
-        used: u8,
+    if call_args.len() > 20 {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "Function called with too many arguments".to_string(),
+        ));
     }
-    impl Drop for StrSlots {
+
+    // RAII guard for initialized Vimscript `Value` slots so early error returns never leak.
+    struct TypvalSlots {
+        slots: [MaybeUninit<crate::value::Value>; 21],
+        len: usize,
+    }
+    impl Drop for TypvalSlots {
         fn drop(&mut self) {
-            for i in 0..8 {
-                if (self.used & (1u8 << i)) != 0 {
-                    // SAFETY: Bit `i` in `self.used` is set iff `self.slots[i]` was initialized.
-                    unsafe { self.slots[i].assume_init_drop() };
+            for i in (0..self.len).rev() {
+                // SAFETY: Slots `0..self.len` were initialized with valid `Value`s.
+                unsafe {
+                    crate::value::typval_retired::entry_tv_clear(self.slots[i].as_mut_ptr());
                 }
             }
         }
     }
 
-    let mut stack_objs: [MaybeUninit<ApiObject>; 8] = [const { MaybeUninit::uninit() }; 8];
-    let mut stack_strs = StrSlots {
-        slots: [const { MaybeUninit::uninit() }; 8],
-        used: 0,
-    };
-    let mut heap_objs: Vec<ApiObject> = Vec::new();
-
-    let api_args = if call_args.is_empty() {
-        ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        }
-    } else if call_args.len() <= 8 {
-        for (i, v) in call_args.iter().enumerate() {
-            let obj = match v {
-                SteelVal::Void => ApiObject {
-                    kind: 0,
-                    data: ApiData { integer: 0 },
-                },
-                SteelVal::BoolV(b) => ApiObject {
-                    kind: 1,
-                    data: ApiData { boolean: *b },
-                },
-                SteelVal::IntV(n) => ApiObject {
-                    kind: 2,
-                    data: ApiData { integer: *n as i64 },
-                },
-                SteelVal::NumV(f) => ApiObject {
-                    kind: 3,
-                    data: ApiData { floating: *f },
-                },
-                SteelVal::StringV(s) => {
-                    let slot = stack_strs.slots[i].write(StackCString::from_bytes(s.as_bytes()));
-                    stack_strs.used |= 1u8 << i;
-                    ApiObject {
-                        kind: 4,
-                        data: ApiData {
-                            string: slot.as_api_string(),
-                        },
-                    }
-                }
-                _ => {
-                    // SAFETY: `arena` and `err` are stack-owned.
-                    let obj = unsafe { steel_to_object(v, arena.as_mut_ptr(), &mut err) };
-                    if err.kind != -1 {
-                        // SAFETY: `err` is stack-owned.
-                        return Err(unsafe {
-                            api_error_to_steel(&mut err, c"args".as_ptr().cast())
-                        });
-                    }
-                    obj
-                }
-            };
-            stack_objs[i].write(obj);
-        }
-        ApiArray {
-            size: call_args.len(),
-            capacity: 8,
-            items: stack_objs.as_mut_ptr().cast::<ApiObject>(),
-        }
-    } else {
-        heap_objs.reserve(call_args.len());
-        for v in call_args {
-            // SAFETY: `arena` and `err` are stack-owned.
-            let obj = unsafe { steel_to_object(v, arena.as_mut_ptr(), &mut err) };
-            if err.kind != -1 {
-                // SAFETY: `err` is stack-owned.
-                return Err(unsafe { api_error_to_steel(&mut err, c"args".as_ptr().cast()) });
+    struct TypvalReturn(crate::value::Value);
+    impl Drop for TypvalReturn {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is an initialized `Value` returned by `call_function_typvals`.
+            unsafe {
+                crate::value::typval_retired::entry_tv_clear(&mut self.0);
             }
-            heap_objs.push(obj);
         }
-        ApiArray {
-            size: heap_objs.len(),
-            capacity: heap_objs.capacity(),
-            items: heap_objs.as_mut_ptr(),
-        }
-    };
+    }
 
-    // SAFETY: `name_c`, `api_args`, `arena`, and `err` are live for the call duration.
-    let ret = unsafe {
-        crate::api::vimscript::nvim_call_function(
-            name_c.as_api_string(),
-            api_args,
-            arena.as_mut_ptr(),
-            &mut err,
-        )
+    let mut values = TypvalSlots {
+        slots: [const { MaybeUninit::uninit() }; 21],
+        len: 0,
     };
+    let mut arena: Option<ArenaGuard> = None;
+
+    for v in call_args {
+        let tv = match v {
+            SteelVal::Void => crate::value::Value {
+                kind: 8,
+                lock: 0,
+                data: crate::value::Payload { small: 0 },
+            },
+            SteelVal::BoolV(b) => crate::value::Value {
+                kind: 7,
+                lock: 0,
+                data: crate::value::Payload {
+                    small: i32::from(*b),
+                },
+            },
+            SteelVal::IntV(n) => crate::value::Value {
+                kind: 1,
+                lock: 0,
+                data: crate::value::Payload { number: *n as i64 },
+            },
+            SteelVal::NumV(f) => crate::value::Value {
+                kind: 6,
+                lock: 0,
+                data: crate::value::Payload { float: *f },
+            },
+            SteelVal::StringV(s) => {
+                let bytes = s.as_bytes();
+                // SAFETY: `bytes` is valid for `bytes.len()` bytes; `reovim_decode_string`
+                // copies into an owned `VAR_STRING` (or `VAR_BLOB` if embedded NUL).
+                unsafe {
+                    crate::value::decode::reovim_decode_string(
+                        crate::api::helpers::helpers_hf::decode(),
+                        bytes.as_ptr().cast_mut(),
+                        bytes.len(),
+                        false,
+                        false,
+                    )
+                }
+            }
+            _ => {
+                let arena_guard = arena.get_or_insert_with(ArenaGuard::new);
+                // SAFETY: `arena_guard` and `err` are stack-owned.
+                let obj = unsafe { steel_to_object(v, arena_guard.as_mut_ptr(), &mut err) };
+                if err.kind != -1 {
+                    // SAFETY: `err` is stack-owned.
+                    return Err(unsafe { api_error_to_steel(&mut err, c"args".as_ptr().cast()) });
+                }
+                let mut tv = MaybeUninit::<crate::value::Value>::uninit();
+                // SAFETY: `obj` is arena-backed and live; `tv` is writable uninitialized memory.
+                unsafe {
+                    crate::api::converter::reovim_api_object_to_vim(
+                        &raw const crate::api::helpers::reovim_api_helpers_host,
+                        obj,
+                        tv.as_mut_ptr(),
+                        &mut err,
+                    );
+                }
+                if err.kind != -1 {
+                    // SAFETY: `err` is stack-owned.
+                    return Err(unsafe { api_error_to_steel(&mut err, c"args".as_ptr().cast()) });
+                }
+                // SAFETY: `reovim_api_object_to_vim` initialized `tv`.
+                unsafe { tv.assume_init() }
+            }
+        };
+        values.slots[values.len].write(tv);
+        values.len += 1;
+    }
+    // Vimscript builtins detect omitted optional arguments by checking
+    // `argvars[i].v_type == VAR_UNKNOWN` (`kind == 0`) at `values[values.len]`.
+    values.slots[values.len].write(crate::value::Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { number: 0 },
+    });
+
+    let mut ret_tv = TypvalReturn(crate::value::Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { number: 0 },
+    });
+
+    // SAFETY: `name_c` is NUL-terminated, `values.slots[..values.len]` are initialized `Value`s,
+    // `ret_tv.0` is writable, and `err` is stack-owned with `kind == -1`.
+    unsafe {
+        crate::api::vimscript::call_function_typvals(
+            name_c.as_api_string(),
+            values.slots.as_mut_ptr().cast::<crate::value::Value>(),
+            values.len,
+            ptr::null_mut(),
+            &mut ret_tv.0,
+            &mut err,
+        );
+    }
     if err.kind != -1 {
         // SAFETY: `err` is stack-owned.
         return Err(unsafe { api_error_to_steel(&mut err, ptr::null()) });
     }
-    // SAFETY: `ret` is an arena-backed `ApiObject` returned by `nvim_call_function`.
-    Ok(unsafe { object_to_steel(&ret) })
+
+    // Fast scalar return conversion directly from `Value`, avoiding `Arena` + `ApiObject`.
+    // SAFETY: `ret_tv.0` is a live `Value` returned by `call_function_typvals` on the main thread.
+    let val = unsafe {
+        match ret_tv.0.kind {
+            1 => SteelVal::IntV(ret_tv.0.data.number as isize),
+            6 => SteelVal::NumV(ret_tv.0.data.float),
+            7 if matches!(ret_tv.0.data.small, 0 | 1) => SteelVal::BoolV(ret_tv.0.data.small != 0),
+            8 if ret_tv.0.data.small == 0 => SteelVal::Void,
+            2 => {
+                let p = ret_tv.0.data.string.cast_const();
+                if p.is_null() {
+                    SteelVal::StringV("".into())
+                } else {
+                    let len = crate::garray::string_len(p);
+                    let bytes = core::slice::from_raw_parts(p, len);
+                    match core::str::from_utf8(bytes) {
+                        Ok(s) => SteelVal::StringV(s.into()),
+                        Err(_) => {
+                            SteelVal::StringV(String::from_utf8_lossy(bytes).into_owned().into())
+                        }
+                    }
+                }
+            }
+            _ => {
+                let arena_guard = arena.get_or_insert_with(ArenaGuard::new);
+                let obj = crate::api::converter::vim_to_object(
+                    &crate::api::helpers::reovim_api_helpers_host,
+                    &mut ret_tv.0,
+                    arena_guard.as_mut_ptr(),
+                    false,
+                );
+                object_to_steel(&obj)
+            }
+        }
+    };
+    Ok(val)
 }
 
 // ---------------------------------------------------------------------------
