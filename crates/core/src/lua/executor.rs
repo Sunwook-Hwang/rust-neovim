@@ -1376,6 +1376,21 @@ runtime!(reovim_lua_rpcrequest,(h,state:*mut State)->i32,{
     }
     reovim_lua_rpc(state, true, h)
 });
+/// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
+///
+/// # Safety
+/// Only called by `lua_pcall`, which passes a valid `State`.
+unsafe extern "C-unwind" fn on_key_lookup(state: *mut State) -> i32 {
+    // SAFETY: `state` is the live Lua state from `lua_pcall` and `GLOBALS` is a valid
+    // pseudo-index. A `lua_getfield`/`luaL_checktype` error unwinds through this
+    // `C-unwind` frame to that `lua_pcall`, never into Rust code that cannot unwind.
+    unsafe {
+        lua_getfield(state, GLOBALS, c"vim".as_ptr().cast());
+        lua_getfield(state, -1, c"_on_key".as_ptr().cast());
+        luaL_checktype(state, -1, 6);
+        1
+    }
+}
 runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() {
         return false;
@@ -1386,10 +1401,14 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     retired::vim_unescape_ks(typed);
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     // Look `_G.vim` up on every key, as upstream: a plugin may replace `_G.vim`.
-    lua_getfield(state, GLOBALS, c"vim".as_ptr().cast());
-    lua_getfield(state, -1, c"_on_key".as_ptr().cast());
-    lua_remove(state, -2);
-    luaL_checktype(state, -1, 6);
+    // Upstream raises a lookup error straight through the key loop to the nearest
+    // Lua caller; the Rust key loop cannot unwind, so report it and leave on_key
+    // disabled for the session, as upstream does after that error.
+    lua_pushcclosure(state, on_key_lookup, 0);
+    if lua_pcall(state, 0, 1, 0) != 0 {
+        report(state, c"E5108: Lua: %.*s".as_ptr().cast());
+        return false;
+    }
     lua_pushlstring(state, buffer.as_ptr(), length);
     lua_pushstring(state, typed);
     let interrupted = *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>();
