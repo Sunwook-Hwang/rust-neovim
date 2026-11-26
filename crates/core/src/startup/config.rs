@@ -96,22 +96,92 @@ unsafe fn do_system_initialization() {
 }
 
 // A successful source may change 'exrc'; sample it only after that call.
-unsafe fn load_user_config(lua: OwnedPath, vim: OwnedPath) -> Option<bool> {
-    unsafe {
-        if os_path_exists(lua.0.cast()) && source(lua.0, true) {
-            if os_path_exists(vim.0.cast()) {
-                host::startup_conflict(lua.0, vim.0);
-            }
-            return Some(*(&raw const globals_retired::p_exrc).cast::<i32>() != 0);
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum InitKind {
+    Lua,
+    Scm,
+    Vim,
+}
+
+impl InitKind {
+    const ORDER: [Self; 3] = [Self::Lua, Self::Scm, Self::Vim];
+
+    const fn filename(self) -> &'static CStr {
+        match self {
+            Self::Lua => c"init.lua",
+            Self::Scm => c"init.scm",
+            Self::Vim => c"init.vim",
         }
-        drop(lua);
-        if source(vim.0, true) {
-            return Some(
-                *(&raw const globals_retired::p_exrc).cast::<i32>() != 0
-                    && !host::startup_same_vimrc(vim.0),
-            );
+    }
+}
+
+struct InitCandidate {
+    kind: InitKind,
+    path: OwnedPath,
+}
+
+unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
+    unsafe {
+        for (idx, candidate) in candidates.iter().enumerate() {
+            let exists = os_path_exists(candidate.path.0.cast());
+            let should_source = match candidate.kind {
+                InitKind::Vim => true,
+                InitKind::Lua | InitKind::Scm => exists,
+            };
+            if should_source && source(candidate.path.0, true) {
+                for other in &candidates[idx + 1..] {
+                    if os_path_exists(other.path.0.cast()) {
+                        host::startup_conflict(candidate.path.0, other.path.0);
+                    }
+                }
+                let exrc = *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
+                return Some(match candidate.kind {
+                    InitKind::Vim => exrc && !host::startup_same_vimrc(candidate.path.0),
+                    InitKind::Lua | InitKind::Scm => exrc,
+                });
+            }
         }
         None
+    }
+}
+
+/// Emit a one-line migration hint when `NVIM_APPNAME` is unset, `~/.config/rvim` is absent,
+/// and `~/.config/nvim/init.{lua,scm,vim}` exists.
+///
+/// # Safety
+/// Must be called on the main editor thread after stdpaths and message globals are initialized.
+unsafe fn maybe_emit_rvim_migration_hint() {
+    // SAFETY: Called only from `do_user_initialization` on the main thread after startup
+    // initialization. All C string literals are NUL-terminated; `OwnedPath` frees returned
+    // heap pointers via `xfree` on drop; `xdg.0` is null-checked before `CStr::from_ptr`;
+    // `os_path_exists` and `smsg_bytes` accept valid NUL-terminated / byte-slice inputs.
+    unsafe {
+        if !crate::environment::access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast())
+            .is_null()
+        {
+            return;
+        }
+        let rvim_dir = OwnedPath(stdpaths_user_conf_subpath(c"".as_ptr().cast()).cast());
+        if rvim_dir.0.is_null() || os_path_exists(rvim_dir.0.cast()) {
+            return;
+        }
+        let xdg = OwnedPath(crate::environment::stdpaths::reovim_stdpaths_get_xdg_var(0).cast());
+        if xdg.0.is_null() {
+            return;
+        }
+        let xdg_bytes = CStr::from_ptr(xdg.0).to_bytes();
+        if xdg_bytes.is_empty() {
+            return;
+        }
+        let has_nvim_init = InitKind::ORDER.iter().any(|kind| {
+            let path = config_name(xdg_bytes, b"nvim", host::PATHSEP, kind.filename(), false);
+            os_path_exists(path.0.cast())
+        });
+        if !has_nvim_init {
+            return;
+        }
+        let msg = b"rvim: ~/.config/rvim not found; ~/.config/nvim exists. Use NVIM_APPNAME=nvim, or: ln -s ~/.config/nvim ~/.config/rvim";
+        let _ = crate::message::smsg_bytes(0, msg);
     }
 }
 
@@ -121,23 +191,28 @@ unsafe fn do_user_initialization() -> bool {
         if commands::execute_env(c"VIMINIT".as_ptr()) == 1 {
             return *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
         }
-        let lua = OwnedPath(stdpaths_user_conf_subpath(c"init.lua".as_ptr().cast()).cast());
-        let vim = OwnedPath(stdpaths_user_conf_subpath(c"init.vim".as_ptr().cast()).cast());
-        if let Some(exrc) = load_user_config(lua, vim) {
+        let user_candidates = InitKind::ORDER.map(|kind| InitCandidate {
+            kind,
+            path: OwnedPath(stdpaths_user_conf_subpath(kind.filename().as_ptr().cast()).cast()),
+        });
+        if let Some(exrc) = load_user_config(user_candidates) {
             return exrc;
         }
         let dirs = OwnedPath(host::startup_config_dirs());
         if let Some(exrc) = visit_config_dirs(dirs, |dir, app, len| {
             let app = slice::from_raw_parts(app, len);
-            let lua = config_name(dir, app, host::PATHSEP, c"init.lua", false);
-            let vim = config_name(dir, app, host::PATHSEP, c"init.vim", false);
-            load_user_config(lua, vim)
+            let dir_candidates = InitKind::ORDER.map(|kind| InitCandidate {
+                kind,
+                path: config_name(dir, app, host::PATHSEP, kind.filename(), false),
+            });
+            load_user_config(dir_candidates)
         }) {
             return exrc;
         }
         if commands::execute_env(c"EXINIT".as_ptr()) == 1 {
             *(&raw const globals_retired::p_exrc).cast::<i32>() != 0
         } else {
+            maybe_emit_rvim_migration_hint();
             initial
         }
     }

@@ -88,11 +88,21 @@ unsafe fn source_matching(
         for i in 0..count {
             let name = *files.add(i as usize);
             let matches = if let Some(ext) = ext {
-                super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
+                if ext == c"scm"
+                    && super::steel_loader::is_queries_path_bytes(
+                        CStr::from_ptr(name.cast()).to_bytes(),
+                    )
+                {
+                    false
+                } else {
+                    super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
+                }
             } else {
                 !super::search::native_paths().path_with_extension(name, c"vim".as_ptr().cast())
                     && !super::search::native_paths()
                         .path_with_extension(name, c"lua".as_ptr().cast())
+                    && !super::search::native_paths()
+                        .path_with_extension(name, c"scm".as_ptr().cast())
             };
             if matches {
                 super::commands::reovim_do_source(name, false, 0, cookie.cast());
@@ -117,7 +127,12 @@ pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
         if vim && !all {
             return true;
         }
-        source_matching(count, files, all, cookie, Some(c"lua")) || vim
+        let lua = source_matching(count, files, all, cookie, Some(c"lua"));
+        if lua && !all {
+            return true;
+        }
+        let scm = source_matching(count, files, all, cookie, Some(c"scm"));
+        vim || lua || scm
     }
 }
 

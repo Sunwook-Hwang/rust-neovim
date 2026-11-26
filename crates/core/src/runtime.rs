@@ -20,6 +20,7 @@ pub(crate) use scripts::reovim_free_scriptnames;
 pub(crate) mod retired;
 mod search;
 mod source;
+pub(crate) mod steel_loader;
 use crate::value::typval_retired::reovim_value_host;
 use crate::{
     allocation::{xmemdupz, xstrdup},

@@ -107,7 +107,7 @@ unsafe fn runtime_matches(
             let mut len = raw.len();
             if len > 4
                 && !keep_ext
-                && [b".vim", b".lua"]
+                && [b".vim", b".lua", b".scm"]
                     .iter()
                     .any(|ext| raw[len - 4..].eq_ignore_ascii_case(*ext))
             {

@@ -369,6 +369,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             nlua_exec_ga(&mut cookie.lines, name);
         } else if !item.is_null() && load::<bool>(item, h.lua) {
             nlua_exec_file(name);
+        } else if !item.is_null()
+            && native_paths().path_with_extension(name, c"scm".as_ptr().cast())
+        {
+            super::steel_loader::exec_file(name);
         } else {
             firstline = source_vim(&raw mut cookie);
         }

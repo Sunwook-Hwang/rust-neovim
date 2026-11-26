@@ -129,7 +129,7 @@ pub(crate) unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 
     unsafe {
         let name = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
         if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
-            reovim_text_strlcpy(name, c"nvim".as_ptr().cast(), NAME_BUFF_SIZE);
+            reovim_text_strlcpy(name, c"rvim".as_ptr().cast(), NAME_BUFF_SIZE);
         }
         if namelike {
             for &sep in b"/\\" {
