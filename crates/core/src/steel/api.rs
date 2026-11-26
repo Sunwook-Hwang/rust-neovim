@@ -49,6 +49,8 @@ const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
 pub(crate) mod fast_facades;
 #[path = "lua_string.rs"]
 pub(crate) mod lua_string;
+#[path = "picker.rs"]
+pub(crate) mod picker;
 #[path = "text_diff.rs"]
 mod text_diff;
 #[path = "util.rs"]
@@ -239,6 +241,7 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(build_theme_module());
     engine.register_module(util::build_util_module());
     engine.register_module(fast_facades::build_fast_module());
+    engine.register_module(picker::build_picker_module());
     engine.register_module(text_diff::module());
     engine.register_module(crate::runtime_rs::ui::build_ui_module());
     engine.register_module(crate::runtime_rs::wait::build_wait_module());
