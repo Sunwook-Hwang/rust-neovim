@@ -627,20 +627,11 @@ pub(crate) fn module() -> BuiltInModule {
         let opt = value(args, 0).unwrap_or(&SteelVal::Void);
         let buf = crate::runtime_rs::uv::steel::field(opt, "bufnr")?
             .map(integer)
-            .transpose()?;
-        let key = "_lsp_enabled_semantic_tokens";
-        let global = match super::api::global_var(key) {
-            Object::Nil => Object::Bool(true),
-            global => global,
-        };
-        let local = buf
-            .map(|buf| super::api::buf_var(buf, key))
-            .unwrap_or(Object::Nil);
-        let enabled = match local {
-            Object::Nil => global.is_truthy(),
-            local => !matches!(global, Object::Bool(false)) && local.is_truthy(),
-        };
-        Ok(SteelVal::BoolV(enabled))
+            .transpose()?
+            .map(|buf| Bufnr(api::resolve_buf(Some(buf)) as i32));
+        Ok(SteelVal::BoolV(super::semantic_tokens_editor::is_enabled(
+            buf,
+        )))
     });
     module
 }

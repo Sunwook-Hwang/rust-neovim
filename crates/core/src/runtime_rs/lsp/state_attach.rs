@@ -2,7 +2,7 @@
 //! `Client:_on_detach`) and the buffer event hooks that drive change tracking.
 
 use super::*;
-use crate::runtime_rs::lsp::{changetracking, diagnostics, handlers, log};
+use crate::runtime_rs::lsp::{changetracking, diagnostics, handlers, log, semantic_tokens_editor};
 
 /// `client:_get_language_id(bufnr)`.
 pub(crate) fn language_id(id: ClientId, buf: Bufnr) -> String {
@@ -110,6 +110,14 @@ pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
     }
     let lang = language_id(id, buf);
     with_client(id, |c| c.attached_buffers.insert(buf, lang));
+    #[cfg(not(test))] // The editor integration test supplies the native redraw provider.
+    editor().schedule(Box::new(move || {
+        if editor().buf_is_valid(buf)
+            && let Err(err) = semantic_tokens_editor::attach(id, buf)
+        {
+            editor().echo_err(&err);
+        }
+    }));
 }
 
 /// `Client:_on_detach`.
@@ -121,6 +129,7 @@ pub(crate) fn on_detach(id: ClientId, buf: Bufnr) {
     if let Err(err) = crate::runtime_rs::lsp::completion_editor::detach(id, buf) {
         editor().echo_err(&err);
     }
+    semantic_tokens_editor::detach(id, buf);
     changetracking::reset_buf(id, buf);
     did_close(id, buf);
     with_client(id, |c| c.attached_buffers.remove(&buf));

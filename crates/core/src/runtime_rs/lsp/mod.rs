@@ -27,6 +27,7 @@ pub(crate) mod position;
 pub(crate) mod protocol;
 pub(crate) mod rpc;
 pub(crate) mod semantic_tokens;
+mod semantic_tokens_editor;
 pub(crate) mod state;
 #[cfg(feature = "steel")]
 pub(crate) mod steel;
