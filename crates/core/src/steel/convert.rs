@@ -65,8 +65,12 @@ impl ArenaGuard {
 }
 
 impl Drop for ArenaGuard {
+    #[inline]
     fn drop(&mut self) {
-        // SAFETY: `self.0` is an exclusively owned `Arena` initialized by `ArenaGuard::new`.
+        if self.0.block.is_null() {
+            return;
+        }
+        // SAFETY: `self.0` is an exclusively owned `Arena` with at least one allocated block.
         unsafe {
             let alloc = helpers::helpers_hf::allocation();
             let mem = allocation::reovim_arena_finish(&raw mut self.0, alloc);
@@ -503,6 +507,62 @@ pub(crate) unsafe fn steel_to_keydict(
     arena: *mut Arena,
     err: *mut ApiError,
 ) {
+    let SteelVal::HashMapV(map) = v else {
+        // SAFETY: `err` is caller-owned.
+        unsafe { set_validation_error(err, c"Expected dict (hash)") };
+        return;
+    };
+    let len = map.len();
+    if len == 0 {
+        return;
+    }
+    // Fast path for common small option dicts (<= 8 keys): stack `ApiPair` array with
+    // borrowed key slices (keys are only hashed by `get_field`, never stored), avoiding
+    // arena `ApiDict` allocation and key-string copies.
+    if len <= 8 {
+        let mut stack_pairs = [ApiPair {
+            key: ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            },
+            value: nil_object(),
+        }; 8];
+        // SAFETY: `dict` is a zero-initialized `KeyDict_*`, `get_field` matches its layout,
+        // and `arena`/`err` are live for this API call.
+        unsafe {
+            for (i, (k, val)) in map.iter().enumerate() {
+                let key_bytes = match k {
+                    SteelVal::StringV(s) => s.as_bytes(),
+                    SteelVal::SymbolV(s) => s.as_bytes(),
+                    _ => {
+                        set_validation_error(err, c"Dict keys must be strings or symbols");
+                        return;
+                    }
+                };
+                let value = steel_to_object(val, arena, err);
+                if (*err).kind != -1 {
+                    return;
+                }
+                stack_pairs[i] = ApiPair {
+                    key: ApiString {
+                        data: key_bytes.as_ptr().cast_mut(),
+                        size: key_bytes.len(),
+                    },
+                    value,
+                };
+            }
+            let api_dict = ApiDict {
+                size: len,
+                capacity: 8,
+                items: stack_pairs.as_mut_ptr(),
+            };
+            let ok = entry_api_dict_to_keydict(dict, get_field, api_dict, err);
+            if !ok && !err_param.is_null() {
+                *err_param = ptr::null();
+            }
+        }
+        return;
+    }
     // SAFETY: `dict` is a zero-initialized `KeyDict_*`, `get_field` matches its layout,
     // and `arena`/`err` are live for this API call.
     unsafe {
@@ -592,14 +652,20 @@ pub(crate) unsafe fn float_to_steel(v: f64) -> SteelVal {
     SteelVal::NumV(v)
 }
 
+#[inline]
 pub(crate) unsafe fn string_to_steel(v: ApiString) -> SteelVal {
     if v.data.is_null() || v.size == 0 {
         return SteelVal::StringV(SteelString::from(""));
     }
     // SAFETY: `v.data` is valid for `v.size` bytes per Neovim `String` contract.
     let bytes = unsafe { slice::from_raw_parts(v.data, v.size) };
-    let text = String::from_utf8_lossy(bytes);
-    SteelVal::StringV(SteelString::from(text.as_ref()))
+    match core::str::from_utf8(bytes) {
+        Ok(s) => SteelVal::StringV(SteelString::from(s)),
+        Err(_) => {
+            let text = String::from_utf8_lossy(bytes);
+            SteelVal::StringV(SteelString::from(text.as_ref()))
+        }
+    }
 }
 
 pub(crate) unsafe fn array_to_steel(v: ApiArray) -> SteelVal {

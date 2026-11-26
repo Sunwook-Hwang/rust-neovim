@@ -1,6 +1,7 @@
-;; rvim/fn — Vimscript function facade over rvim/api (zero Lua bridge).
+;; rvim/fn — Vimscript function facade backed directly by variadic Rust `rvim/fast` (zero Lua bridge).
 
 (require-builtin rvim/api)
+(require-builtin rvim/fast)
 
 (provide
   fn/call
@@ -11,23 +12,26 @@
   fn/stdpath
   fn/getcwd)
 
-(define (fn/call name . args)
-  (nvim_call_function name (apply vector args)))
+(define fn/call fast-fn-call)
 
 (define (fn/call-dict dict name . args)
   (nvim_call_dict_function dict name (apply vector args)))
 
 (define (fn/executable? expr)
-  (equal? (nvim_call_function "executable" (vector expr)) 1))
+  (equal? (fast-fn-call "executable" expr) 1))
 
 (define (fn/expand expr . rest)
-  (nvim_call_function "expand" (apply vector (cons expr rest))))
+  (if (null? rest)
+      (fast-fn-call "expand" expr)
+      (apply fast-fn-call (cons "expand" (cons expr rest)))))
 
 (define (fn/fnamemodify fname mods)
-  (nvim_call_function "fnamemodify" (vector fname mods)))
+  (fast-fn-call "fnamemodify" fname mods))
 
 (define (fn/stdpath what)
-  (nvim_call_function "stdpath" (vector what)))
+  (fast-fn-call "stdpath" what))
 
 (define (fn/getcwd . rest)
-  (nvim_call_function "getcwd" (apply vector rest)))
+  (if (null? rest)
+      (fast-fn-call "getcwd")
+      (apply fast-fn-call (cons "getcwd" rest))))

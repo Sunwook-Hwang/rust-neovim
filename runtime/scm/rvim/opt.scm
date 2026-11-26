@@ -1,6 +1,7 @@
-;; rvim/opt — Options, scoped variables, and environment facade over rvim/api (zero Lua bridge).
+;; rvim/opt — Options, scoped variables, and environment facade backed by Rust `rvim/fast` + `rvim/api`.
 
 (require-builtin rvim/api)
+(require-builtin rvim/fast)
 
 (provide
   opt/get
@@ -23,37 +24,15 @@
   env/get
   env/set)
 
-;; Options (vim.opt / vim.o / vim.bo / vim.wo)
-
-(define (opt/get name . rest)
-  (let ((opts (if (null? rest) (hash) (car rest))))
-    (nvim_get_option_value name opts)))
-
-(define (opt/set name val . rest)
-  (let ((opts (if (null? rest) (hash) (car rest))))
-    (nvim_set_option_value name val opts)))
-
-(define (o/get name)
-  (nvim_get_option_value name (hash)))
-
-(define (o/set name val)
-  (nvim_set_option_value name val (hash)))
-
-(define (bo/get name . rest)
-  (let ((buf (if (null? rest) 0 (car rest))))
-    (nvim_get_option_value name (hash "buf" buf))))
-
-(define (bo/set name val . rest)
-  (let ((buf (if (null? rest) 0 (car rest))))
-    (nvim_set_option_value name val (hash "buf" buf))))
-
-(define (wo/get name . rest)
-  (let ((win (if (null? rest) 0 (car rest))))
-    (nvim_get_option_value name (hash "win" win))))
-
-(define (wo/set name val . rest)
-  (let ((win (if (null? rest) 0 (car rest))))
-    (nvim_set_option_value name val (hash "win" win))))
+;; Options (vim.opt / vim.o / vim.bo / vim.wo) — direct Rust builtins (zero hash allocation).
+(define opt/get fast-opt-get)
+(define opt/set fast-opt-set)
+(define o/get fast-o-get)
+(define o/set fast-o-set)
+(define bo/get fast-bo-get)
+(define bo/set fast-bo-set)
+(define wo/get fast-wo-get)
+(define wo/set fast-wo-set)
 
 ;; Global variables (vim.g)
 
@@ -97,7 +76,8 @@
 ;; Environment variables (vim.env)
 
 (define (env/get name)
-  (nvim_call_function "getenv" (vector name)))
+  (fast-fn-call "getenv" name))
 
 (define (env/set name val)
-  (nvim_call_function "setenv" (vector name val)))
+  (fast-fn-call "setenv" name val)
+  void)

@@ -31,6 +31,25 @@ pub fn render_steel_api_bindings_rs(model: &ApiDispatchModel) -> String {
     render_steel_api_bindings_rs_with_resolver(model, &DirectSymbolIndex::empty())
 }
 
+/// Pure read-only leaf APIs that never re-enter script callbacks, so they can use
+/// `BuiltInFunctionType::Reference` and skip `push_vm_core(ctx)` overhead.
+fn is_non_reentrant_leaf(api_name: &str) -> bool {
+    matches!(
+        api_name,
+        "nvim_get_current_buf"
+            | "nvim_get_current_win"
+            | "nvim_buf_line_count"
+            | "nvim_buf_is_valid"
+            | "nvim_buf_is_loaded"
+            | "nvim_win_is_valid"
+            | "nvim_win_get_buf"
+            | "nvim_win_get_cursor"
+            | "nvim_get_mode"
+            | "nvim_strwidth"
+            | "nvim_get_option_value"
+    )
+}
+
 /// Renders `steel_api_bindings.rs` with `DirectSymbolIndex` direct Rust calls where available.
 pub fn render_steel_api_bindings_rs_with_resolver(
     model: &ApiDispatchModel,
@@ -38,15 +57,16 @@ pub fn render_steel_api_bindings_rs_with_resolver(
 ) -> String {
     let mut code = String::new();
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
-    let mut registered: Vec<(String, String, usize)> = Vec::new();
+    let mut registered: Vec<(String, String, usize, bool)> = Vec::new();
 
     for f in &model.functions {
         if !(f.lua || f.name.starts_with("_vim")) {
             continue;
         }
         let fn_name = format!("steel_api_{}", f.name);
-        registered.push((fn_name.clone(), f.name.clone(), f.parameters.len()));
-        emit_steel_api_fn(&mut code, &fn_name, f, &mut extern_fns);
+        let is_ref = is_non_reentrant_leaf(&f.name);
+        registered.push((fn_name.clone(), f.name.clone(), f.parameters.len(), is_ref));
+        emit_steel_api_fn(&mut code, &fn_name, f, &mut extern_fns, is_ref);
     }
 
     writeln!(
@@ -55,13 +75,14 @@ pub fn render_steel_api_bindings_rs_with_resolver(
          \x20   let mut module = BuiltInModule::new(\"rvim/api\");"
     )
     .unwrap();
-    for (binding, api, nargs) in &registered {
+    for (binding, api, nargs, is_ref) in &registered {
+        let fn_kind = if *is_ref { "Reference" } else { "Context" };
         writeln!(
             code,
             "    module.register_native_fn_definition(NativeFunctionDefinition {{\n\
              \x20       name: \"{api}\",\n\
              \x20       aliases: &[],\n\
-             \x20       func: BuiltInFunctionType::Context({binding}),\n\
+             \x20       func: BuiltInFunctionType::{fn_kind}({binding}),\n\
              \x20       arity: Arity::Exact({nargs}),\n\
              \x20       doc: None,\n\
              \x20       is_const: false,\n\
@@ -81,6 +102,7 @@ fn emit_steel_api_fn(
     fn_name: &str,
     f: &ApiFunction,
     extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
+    is_ref: bool,
 ) {
     let api_name = &f.name;
     let direct_buffer_lines = api_name == "nvim_buf_get_lines";
@@ -175,20 +197,36 @@ fn emit_steel_api_fn(
     } else {
         format!("args.len() != {nargs}")
     };
-    writeln!(
-        code,
-        "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
-         fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
-         \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
-         \x20   Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
-         \x20       if {arity_cond} {{\n\
-         \x20           return Err(SteelErr::new(\n\
-         \x20               ErrorKind::ArityMismatch,\n\
-         \x20               \"Expected {nargs} argument{plural}\".into(),\n\
-         \x20           ));\n\
-         \x20       }}"
-    )
-    .unwrap();
+    if is_ref {
+        writeln!(
+            code,
+            "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
+             fn {fn_name}(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {{\n\
+             \x20   std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
+             \x20       if {arity_cond} {{\n\
+             \x20           return Err(SteelErr::new(\n\
+             \x20               ErrorKind::ArityMismatch,\n\
+             \x20               \"Expected {nargs} argument{plural}\".into(),\n\
+             \x20           ));\n\
+             \x20       }}"
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            code,
+            "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
+             fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
+             \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
+             \x20   Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
+             \x20       if {arity_cond} {{\n\
+             \x20           return Err(SteelErr::new(\n\
+             \x20               ErrorKind::ArityMismatch,\n\
+             \x20               \"Expected {nargs} argument{plural}\".into(),\n\
+             \x20           ));\n\
+             \x20       }}"
+        )
+        .unwrap();
+    }
 
     if !f.fast {
         writeln!(
@@ -386,6 +424,11 @@ fn emit_steel_api_fn(
         }
     }
 
+    let closing = if is_ref {
+        "    })\n}\n"
+    } else {
+        "    }))\n}\n"
+    };
     writeln!(
         code,
         "        }}\n\
@@ -395,8 +438,7 @@ fn emit_steel_api_fn(
          \x20           ErrorKind::Generic,\n\
          \x20           \"internal panic in {api_name}\".into(),\n\
          \x20       ))\n\
-         \x20   }}))\n\
-         }}\n"
+         {closing}"
     )
     .unwrap();
 }

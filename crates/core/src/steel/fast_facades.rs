@@ -1,0 +1,1072 @@
+//! Owner B (f4): zero-arena specialized Steel hot-path bindings (`rvim/fast` and
+//! direct `nvim_buf_get_lines`).
+//!
+//! Eliminates intermediate `Arena` / `ApiArray` / `ApiDict` allocations, Scheme
+//! persistent-hash churn (`keymap.scm`, `opt.scm`), and `(apply vector args)`
+//! `MutableVector` boxing (`fn.scm`).
+
+#![allow(dead_code)]
+
+use core::mem::MaybeUninit;
+use core::ptr;
+
+use steel::rerrs::ErrorKind;
+use steel::steel_vm::VmCore;
+use steel::steel_vm::builtin::{
+    Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
+};
+use steel::{SteelErr, SteelVal};
+
+use crate::api::helpers::api_free_object;
+use crate::api::options::Options as OptionOpts;
+use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use crate::input::mapping::KeymapOptions;
+
+use crate::steel::convert::{
+    ArenaGuard, api_error_to_steel, object_to_steel, steel_to_callback_ref, steel_to_object,
+};
+
+const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
+
+// `KeyDict_option` `is_set__option_` bit positions (`api_dispatch_wrappers.rs`).
+const OPT_BIT_BUF: u64 = 1u64 << 1;
+const OPT_BIT_WIN: u64 = 1u64 << 2;
+const OPT_BIT_SCOPE: u64 = 1u64 << 3;
+const OPT_BIT_FILETYPE: u64 = 1u64 << 4;
+
+// `KeyDict_keymap` `is_set__keymap_` bit positions (`api_dispatch_wrappers.rs`).
+const KM_BIT_DESC: u64 = 1u64 << 1;
+const KM_BIT_EXPR: u64 = 1u64 << 2;
+const KM_BIT_SCRIPT: u64 = 1u64 << 3;
+const KM_BIT_SILENT: u64 = 1u64 << 4;
+const KM_BIT_UNIQUE: u64 = 1u64 << 5;
+const KM_BIT_NOWAIT: u64 = 1u64 << 6;
+const KM_BIT_NOREMAP: u64 = 1u64 << 7;
+const KM_BIT_CALLBACK: u64 = 1u64 << 8;
+const KM_BIT_REPLACE_KEYCODES: u64 = 1u64 << 9;
+
+/// Stack-backed NUL-terminated string for short (`<= 127` bytes) API arguments,
+/// avoiding both `Arena` heap allocation and full-buffer zeroing on hot paths.
+struct StackCString {
+    inline: MaybeUninit<[u8; 128]>,
+    len: usize,
+    heap: Vec<u8>,
+}
+
+impl StackCString {
+    #[inline]
+    fn from_bytes(bytes: &[u8]) -> Self {
+        let len = bytes.len();
+        if len < 128 {
+            let mut inline = MaybeUninit::<[u8; 128]>::uninit();
+            let dst = inline.as_mut_ptr().cast::<u8>();
+            // SAFETY: `len < 128`, so `dst[..len]` and `dst[len]` are in bounds.
+            unsafe {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), dst, len);
+                *dst.add(len) = 0;
+            }
+            Self {
+                inline,
+                len,
+                heap: Vec::new(),
+            }
+        } else {
+            let mut heap = Vec::with_capacity(len + 1);
+            heap.extend_from_slice(bytes);
+            heap.push(0);
+            Self {
+                inline: MaybeUninit::uninit(),
+                len,
+                heap,
+            }
+        }
+    }
+
+    #[inline]
+    fn as_api_string(&mut self) -> ApiString {
+        if self.heap.is_empty() {
+            ApiString {
+                data: self.inline.as_mut_ptr().cast::<u8>(),
+                size: self.len,
+            }
+        } else {
+            ApiString {
+                data: self.heap.as_mut_ptr(),
+                size: self.len,
+            }
+        }
+    }
+}
+
+#[inline]
+fn extract_str_bytes<'a>(v: &'a SteelVal, err_msg: &str) -> Result<&'a [u8], SteelErr> {
+    match v {
+        SteelVal::StringV(s) => Ok(s.as_bytes()),
+        SteelVal::SymbolV(s) => Ok(s.as_bytes()),
+        _ => Err(SteelErr::new(ErrorKind::TypeMismatch, err_msg.into())),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Direct Rust-native `opt` / `o` / `bo` / `wo` get/set
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn empty_option_dict() -> OptionOpts {
+    OptionOpts {
+        present: 0,
+        scope: ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+        win: 0,
+        buf: 0,
+        filetype: ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+    }
+}
+
+fn fill_option_dict(
+    v: &SteelVal,
+    dict: &mut OptionOpts,
+    scope_buf: &mut Option<StackCString>,
+    ft_buf: &mut Option<StackCString>,
+) -> Result<(), SteelErr> {
+    let SteelVal::HashMapV(map) = v else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "opt: opts must be a hash".into(),
+        ));
+    };
+    for (k, val) in map.iter() {
+        let key = extract_str_bytes(k, "opt: option dict keys must be strings or symbols")?;
+        match key {
+            b"buf" => {
+                let SteelVal::IntV(n) = val else {
+                    return Err(SteelErr::new(
+                        ErrorKind::TypeMismatch,
+                        "opt: 'buf' must be an integer".into(),
+                    ));
+                };
+                dict.buf = *n as i32;
+                dict.present |= OPT_BIT_BUF;
+            }
+            b"win" => {
+                let SteelVal::IntV(n) = val else {
+                    return Err(SteelErr::new(
+                        ErrorKind::TypeMismatch,
+                        "opt: 'win' must be an integer".into(),
+                    ));
+                };
+                dict.win = *n as i32;
+                dict.present |= OPT_BIT_WIN;
+            }
+            b"scope" => {
+                let bytes = extract_str_bytes(val, "opt: 'scope' must be a string")?;
+                let slot = scope_buf.insert(StackCString::from_bytes(bytes));
+                dict.scope = slot.as_api_string();
+                dict.present |= OPT_BIT_SCOPE;
+            }
+            b"filetype" => {
+                let bytes = extract_str_bytes(val, "opt: 'filetype' must be a string")?;
+                let slot = ft_buf.insert(StackCString::from_bytes(bytes));
+                dict.filetype = slot.as_api_string();
+                dict.present |= OPT_BIT_FILETYPE;
+            }
+            _ => {
+                let name = String::from_utf8_lossy(key);
+                return Err(SteelErr::new(
+                    ErrorKind::Generic,
+                    format!("Invalid key: '{name}'"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn call_get_option_value(name: &SteelVal, opts: OptionOpts) -> Result<SteelVal, SteelErr> {
+    if !crate::steel::is_deferred_safe() {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "E5560: nvim_get_option_value must not be called in a fast event context".into(),
+        ));
+    }
+    let name_bytes = extract_str_bytes(name, "opt/get: name must be a string")?;
+    let mut name_c = StackCString::from_bytes(name_bytes);
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `name_c`, `opts`, and `err` have the exact ABI types of
+    // `entry_nvim_get_option_value` and remain live for the call duration.
+    let ret = unsafe {
+        crate::api::options::entry_nvim_get_option_value(name_c.as_api_string(), &opts, &mut err)
+    };
+    if err.kind != -1 {
+        // SAFETY: `ret` and `err` are owned by this frame.
+        unsafe {
+            api_free_object(ret);
+            return Err(api_error_to_steel(&mut err, ptr::null()));
+        }
+    }
+    // SAFETY: `ret` is a well-formed `ApiObject` returned by `nvim_get_option_value`.
+    let out = unsafe { object_to_steel(&ret) };
+    // Scalar kinds (0..=3, 8..=10) own no heap memory; skip `api_free_object` FFI call.
+    if matches!(ret.kind, 4..=7 | 11) {
+        // SAFETY: Caller owns `ret`.
+        unsafe { api_free_object(ret) };
+    }
+    Ok(out)
+}
+
+fn call_set_option_value(
+    name: &SteelVal,
+    val: &SteelVal,
+    opts: OptionOpts,
+) -> Result<SteelVal, SteelErr> {
+    if !crate::steel::is_deferred_safe() {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "E5560: nvim_set_option_value must not be called in a fast event context".into(),
+        ));
+    }
+    let name_bytes = extract_str_bytes(name, "opt/set: name must be a string")?;
+    let mut name_c = StackCString::from_bytes(name_bytes);
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // Fast-path scalar values without touching `Arena`.
+    let mut val_str_buf: Option<StackCString> = None;
+    let mut arena = ArenaGuard::new();
+    let api_val = match val {
+        SteelVal::BoolV(b) => ApiObject {
+            kind: 1,
+            data: ApiData { boolean: *b },
+        },
+        SteelVal::IntV(n) => ApiObject {
+            kind: 2,
+            data: ApiData { integer: *n as i64 },
+        },
+        SteelVal::NumV(f) => ApiObject {
+            kind: 3,
+            data: ApiData { floating: *f },
+        },
+        SteelVal::StringV(s) => {
+            let slot = val_str_buf.insert(StackCString::from_bytes(s.as_bytes()));
+            ApiObject {
+                kind: 4,
+                data: ApiData {
+                    string: slot.as_api_string(),
+                },
+            }
+        }
+        SteelVal::Void => ApiObject {
+            kind: 0,
+            data: ApiData { integer: 0 },
+        },
+        _ => {
+            // SAFETY: `arena` and `err` are stack-owned.
+            let obj = unsafe { steel_to_object(val, arena.as_mut_ptr(), &mut err) };
+            if err.kind != -1 {
+                // SAFETY: `err` is stack-owned.
+                return Err(unsafe { api_error_to_steel(&mut err, c"value".as_ptr().cast()) });
+            }
+            obj
+        }
+    };
+
+    // SAFETY: `name_c`, `api_val`, `opts`, and `err` match `entry_nvim_set_option_value`'s
+    // exact ABI types and remain live for the call duration.
+    unsafe {
+        crate::api::options::entry_nvim_set_option_value(
+            LUA_INTERNAL_CALL,
+            name_c.as_api_string(),
+            api_val,
+            &opts,
+            &mut err,
+        );
+    }
+    if err.kind != -1 {
+        // SAFETY: `err` is stack-owned.
+        return Err(unsafe { api_error_to_steel(&mut err, ptr::null()) });
+    }
+    Ok(SteelVal::Void)
+}
+
+fn fast_o_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.len() != 1 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "o/get: expected 1 argument (name)".into(),
+        ));
+    }
+    call_get_option_value(&args[0], empty_option_dict())
+}
+
+fn fast_o_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some(if args.len() != 2 {
+        Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "o/set: expected 2 arguments (name, val)".into(),
+        ))
+    } else {
+        call_set_option_value(&args[0], &args[1], empty_option_dict())
+    })
+}
+
+fn fast_bo_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "bo/get: expected 1 or 2 arguments (name [buf])".into(),
+        ));
+    }
+    let mut opts = empty_option_dict();
+    opts.buf = match args.get(1) {
+        None | Some(SteelVal::Void) => 0,
+        Some(SteelVal::IntV(n)) => *n as i32,
+        Some(_) => {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "bo/get: buf must be an integer".into(),
+            ));
+        }
+    };
+    opts.present = OPT_BIT_BUF;
+    call_get_option_value(&args[0], opts)
+}
+
+fn fast_bo_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some((|| {
+        if args.len() < 2 || args.len() > 3 {
+            return Err(SteelErr::new(
+                ErrorKind::ArityMismatch,
+                "bo/set: expected 2 or 3 arguments (name, val [buf])".into(),
+            ));
+        }
+        let mut opts = empty_option_dict();
+        opts.buf = match args.get(2) {
+            None | Some(SteelVal::Void) => 0,
+            Some(SteelVal::IntV(n)) => *n as i32,
+            Some(_) => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "bo/set: buf must be an integer".into(),
+                ));
+            }
+        };
+        opts.present = OPT_BIT_BUF;
+        call_set_option_value(&args[0], &args[1], opts)
+    })())
+}
+
+fn fast_wo_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "wo/get: expected 1 or 2 arguments (name [win])".into(),
+        ));
+    }
+    let mut opts = empty_option_dict();
+    opts.win = match args.get(1) {
+        None | Some(SteelVal::Void) => 0,
+        Some(SteelVal::IntV(n)) => *n as i32,
+        Some(_) => {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "wo/get: win must be an integer".into(),
+            ));
+        }
+    };
+    opts.present = OPT_BIT_WIN;
+    call_get_option_value(&args[0], opts)
+}
+
+fn fast_wo_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some((|| {
+        if args.len() < 2 || args.len() > 3 {
+            return Err(SteelErr::new(
+                ErrorKind::ArityMismatch,
+                "wo/set: expected 2 or 3 arguments (name, val [win])".into(),
+            ));
+        }
+        let mut opts = empty_option_dict();
+        opts.win = match args.get(2) {
+            None | Some(SteelVal::Void) => 0,
+            Some(SteelVal::IntV(n)) => *n as i32,
+            Some(_) => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "wo/set: win must be an integer".into(),
+                ));
+            }
+        };
+        opts.present = OPT_BIT_WIN;
+        call_set_option_value(&args[0], &args[1], opts)
+    })())
+}
+
+fn fast_opt_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "opt/get: expected 1 or 2 arguments (name [opts])".into(),
+        ));
+    }
+    let mut opts = empty_option_dict();
+    let mut scope_buf = None;
+    let mut ft_buf = None;
+    if let Some(opt_val) = args.get(1)
+        && !matches!(opt_val, SteelVal::Void)
+    {
+        fill_option_dict(opt_val, &mut opts, &mut scope_buf, &mut ft_buf)?;
+    }
+    call_get_option_value(&args[0], opts)
+}
+
+fn fast_opt_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some((|| {
+        if args.len() < 2 || args.len() > 3 {
+            return Err(SteelErr::new(
+                ErrorKind::ArityMismatch,
+                "opt/set: expected 2 or 3 arguments (name, val [opts])".into(),
+            ));
+        }
+        let mut opts = empty_option_dict();
+        let mut scope_buf = None;
+        let mut ft_buf = None;
+        if let Some(opt_val) = args.get(2)
+            && !matches!(opt_val, SteelVal::Void)
+        {
+            fill_option_dict(opt_val, &mut opts, &mut scope_buf, &mut ft_buf)?;
+        }
+        call_set_option_value(&args[0], &args[1], opts)
+    })())
+}
+
+// ---------------------------------------------------------------------------
+// 3. Direct Rust-native `keymap/set` & `keymap/del`
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn is_callable(v: &SteelVal) -> bool {
+    matches!(
+        v,
+        SteelVal::Closure(_)
+            | SteelVal::FuncV(_)
+            | SteelVal::MutFunc(_)
+            | SteelVal::BuiltIn(_)
+            | SteelVal::BoxedFunction(_)
+    )
+}
+
+fn collect_modes(v: &SteelVal, out: &mut Vec<StackCString>) -> Result<(), SteelErr> {
+    match v {
+        SteelVal::StringV(s) => {
+            out.push(StackCString::from_bytes(s.as_bytes()));
+            Ok(())
+        }
+        SteelVal::SymbolV(s) => {
+            out.push(StackCString::from_bytes(s.as_bytes()));
+            Ok(())
+        }
+        SteelVal::ListV(list) => {
+            for item in list.iter() {
+                let b = extract_str_bytes(item, "keymap: mode must be a string")?;
+                out.push(StackCString::from_bytes(b));
+            }
+            Ok(())
+        }
+        SteelVal::VectorV(vec) => {
+            for item in vec.iter() {
+                let b = extract_str_bytes(item, "keymap: mode must be a string")?;
+                out.push(StackCString::from_bytes(b));
+            }
+            Ok(())
+        }
+        SteelVal::MutableVector(vec) => vec.borrow(|items| {
+            for item in items {
+                let b = extract_str_bytes(item, "keymap: mode must be a string")?;
+                out.push(StackCString::from_bytes(b));
+            }
+            Ok(())
+        }),
+        _ => Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "keymap: mode must be a string, list, or vector of strings".into(),
+        )),
+    }
+}
+
+fn fast_keymap_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some(fast_keymap_set_inner(args))
+}
+
+fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.len() < 3 || args.len() > 4 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "keymap/set: expected 3 or 4 arguments (mode, lhs, rhs [opts])".into(),
+        ));
+    }
+    if !crate::steel::is_deferred_safe() {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "E5560: nvim_set_keymap must not be called in a fast event context".into(),
+        ));
+    }
+
+    let mut modes = Vec::with_capacity(1);
+    collect_modes(&args[0], &mut modes)?;
+    let lhs_bytes = extract_str_bytes(&args[1], "keymap/set: lhs must be a string")?;
+    let mut lhs_c = StackCString::from_bytes(lhs_bytes);
+
+    let rhs_is_proc = is_callable(&args[2]);
+    let mut rhs_c = if rhs_is_proc {
+        StackCString::from_bytes(b"")
+    } else {
+        StackCString::from_bytes(extract_str_bytes(
+            &args[2],
+            "keymap/set: rhs must be a string or procedure",
+        )?)
+    };
+
+    let mut dict = KeymapOptions {
+        present: KM_BIT_NOREMAP,
+        noremap: true,
+        nowait: false,
+        silent: false,
+        script: false,
+        expression: false,
+        unique: false,
+        callback: 0,
+        description: ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+        replace_keycodes: false,
+    };
+    let mut desc_buf: Option<StackCString> = None;
+    let mut buf_handle: Option<i32> = None;
+    let mut has_remap = false;
+    let mut has_noremap = false;
+    let mut has_replace_keycodes = false;
+
+    if let Some(opt_val) = args.get(3)
+        && !matches!(opt_val, SteelVal::Void | SteelVal::BoolV(false))
+    {
+        let SteelVal::HashMapV(map) = opt_val else {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "keymap/set: opts must be a hash".into(),
+            ));
+        };
+        for (k, v) in map.iter() {
+            let key = extract_str_bytes(k, "keymap/set: opts keys must be strings or symbols")?;
+            match key {
+                b"buffer" => match v {
+                    SteelVal::BoolV(true) => buf_handle = Some(0),
+                    SteelVal::BoolV(false) | SteelVal::Void => buf_handle = None,
+                    SteelVal::IntV(n) => buf_handle = Some(*n as i32),
+                    _ => {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: buffer option must be boolean or integer".into(),
+                        ));
+                    }
+                },
+                b"remap" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'remap' must be boolean".into(),
+                        ));
+                    };
+                    has_remap = true;
+                    dict.noremap = !*b;
+                    dict.present |= KM_BIT_NOREMAP;
+                }
+                b"noremap" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'noremap' must be boolean".into(),
+                        ));
+                    };
+                    has_noremap = true;
+                    if !has_remap {
+                        dict.noremap = *b;
+                        dict.present |= KM_BIT_NOREMAP;
+                    }
+                }
+                b"silent" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'silent' must be boolean".into(),
+                        ));
+                    };
+                    dict.silent = *b;
+                    dict.present |= KM_BIT_SILENT;
+                }
+                b"nowait" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'nowait' must be boolean".into(),
+                        ));
+                    };
+                    dict.nowait = *b;
+                    dict.present |= KM_BIT_NOWAIT;
+                }
+                b"script" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'script' must be boolean".into(),
+                        ));
+                    };
+                    dict.script = *b;
+                    dict.present |= KM_BIT_SCRIPT;
+                }
+                b"expr" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'expr' must be boolean".into(),
+                        ));
+                    };
+                    dict.expression = *b;
+                    dict.present |= KM_BIT_EXPR;
+                }
+                b"unique" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'unique' must be boolean".into(),
+                        ));
+                    };
+                    dict.unique = *b;
+                    dict.present |= KM_BIT_UNIQUE;
+                }
+                b"replace_keycodes" => {
+                    let SteelVal::BoolV(b) = v else {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'replace_keycodes' must be boolean".into(),
+                        ));
+                    };
+                    has_replace_keycodes = true;
+                    dict.replace_keycodes = *b;
+                    dict.present |= KM_BIT_REPLACE_KEYCODES;
+                }
+                b"desc" => {
+                    let b = extract_str_bytes(v, "keymap: 'desc' must be a string")?;
+                    let slot = desc_buf.insert(StackCString::from_bytes(b));
+                    dict.description = slot.as_api_string();
+                    dict.present |= KM_BIT_DESC;
+                }
+                b"callback" => {
+                    let mut err = ApiError {
+                        kind: -1,
+                        message: ptr::null_mut(),
+                    };
+                    // SAFETY: `err` is stack-owned.
+                    let id = unsafe { steel_to_callback_ref(v, &mut err) };
+                    if err.kind != -1 {
+                        // SAFETY: `err` is stack-owned.
+                        return Err(unsafe {
+                            api_error_to_steel(&mut err, c"callback".as_ptr().cast())
+                        });
+                    }
+                    dict.callback = id;
+                    dict.present |= KM_BIT_CALLBACK;
+                }
+                _ => {}
+            }
+        }
+    }
+    let _ = has_noremap;
+    if dict.expression && !has_replace_keycodes {
+        dict.replace_keycodes = true;
+        dict.present |= KM_BIT_REPLACE_KEYCODES;
+    }
+
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    for mode_c in &mut modes {
+        if rhs_is_proc {
+            // SAFETY: `err` is stack-owned; each mode registration gets its own callback ref.
+            let id = unsafe { steel_to_callback_ref(&args[2], &mut err) };
+            if err.kind != -1 {
+                // SAFETY: `err` is stack-owned.
+                return Err(unsafe { api_error_to_steel(&mut err, c"callback".as_ptr().cast()) });
+            }
+            dict.callback = id;
+            dict.present |= KM_BIT_CALLBACK;
+        }
+        // SAFETY: Stack strings, `KeymapOptions`, and `err` match the exact ABI types
+        // of `entry_nvim_buf_set_keymap` / `nvim_set_keymap` and stay live for the call.
+        unsafe {
+            if let Some(buf) = buf_handle {
+                crate::api::buffer::entry_nvim_buf_set_keymap(
+                    LUA_INTERNAL_CALL,
+                    buf,
+                    mode_c.as_api_string(),
+                    lhs_c.as_api_string(),
+                    rhs_c.as_api_string(),
+                    &mut dict,
+                    &mut err,
+                );
+            } else {
+                crate::api::vim::nvim_set_keymap(
+                    LUA_INTERNAL_CALL,
+                    mode_c.as_api_string(),
+                    lhs_c.as_api_string(),
+                    rhs_c.as_api_string(),
+                    &mut dict,
+                    &mut err,
+                );
+            }
+        }
+        if err.kind != -1 {
+            // SAFETY: `err` is stack-owned.
+            return Err(unsafe { api_error_to_steel(&mut err, ptr::null()) });
+        }
+    }
+    Ok(SteelVal::Void)
+}
+
+fn fast_keymap_del(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some((|| {
+        if args.len() < 2 || args.len() > 3 {
+            return Err(SteelErr::new(
+                ErrorKind::ArityMismatch,
+                "keymap/del: expected 2 or 3 arguments (mode, lhs [opts])".into(),
+            ));
+        }
+        if !crate::steel::is_deferred_safe() {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                "E5560: nvim_del_keymap must not be called in a fast event context".into(),
+            ));
+        }
+        let mut modes = Vec::with_capacity(1);
+        collect_modes(&args[0], &mut modes)?;
+        let lhs_bytes = extract_str_bytes(&args[1], "keymap/del: lhs must be a string")?;
+        let mut lhs_c = StackCString::from_bytes(lhs_bytes);
+        let mut buf_handle: Option<i32> = None;
+        if let Some(SteelVal::HashMapV(map)) = args.get(2) {
+            for (k, v) in map.iter() {
+                if let Ok(b"buffer") = extract_str_bytes(k, "") {
+                    match v {
+                        SteelVal::BoolV(true) => buf_handle = Some(0),
+                        SteelVal::BoolV(false) | SteelVal::Void => buf_handle = None,
+                        SteelVal::IntV(n) => buf_handle = Some(*n as i32),
+                        _ => {
+                            return Err(SteelErr::new(
+                                ErrorKind::TypeMismatch,
+                                "keymap: buffer option must be boolean or integer".into(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let mut err = ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        for mode_c in &mut modes {
+            // SAFETY: Stack strings and `err` match the exact ABI types of
+            // `entry_nvim_buf_del_keymap` / `nvim_del_keymap` and stay live for the call.
+            unsafe {
+                if let Some(buf) = buf_handle {
+                    crate::api::buffer::entry_nvim_buf_del_keymap(
+                        LUA_INTERNAL_CALL,
+                        buf,
+                        mode_c.as_api_string(),
+                        lhs_c.as_api_string(),
+                        &mut err,
+                    );
+                } else {
+                    crate::api::vim::nvim_del_keymap(
+                        LUA_INTERNAL_CALL,
+                        mode_c.as_api_string(),
+                        lhs_c.as_api_string(),
+                        &mut err,
+                    );
+                }
+            }
+            if err.kind != -1 {
+                // SAFETY: `err` is stack-owned.
+                return Err(unsafe { api_error_to_steel(&mut err, ptr::null()) });
+            }
+        }
+        Ok(SteelVal::Void)
+    })())
+}
+
+// ---------------------------------------------------------------------------
+// 4. Direct variadic `fn/call` (zero `(apply vector args)` MutableVector!)
+// ---------------------------------------------------------------------------
+
+fn fast_fn_call(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    Some(fast_fn_call_inner(args))
+}
+
+fn fast_fn_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.is_empty() {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "fn/call: expected at least 1 argument (name ...)".into(),
+        ));
+    }
+    if !crate::steel::is_deferred_safe() {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "E5560: nvim_call_function must not be called in a fast event context".into(),
+        ));
+    }
+    let name_bytes = extract_str_bytes(&args[0], "fn/call: function name must be a string")?;
+    let mut name_c = StackCString::from_bytes(name_bytes);
+    let call_args = &args[1..];
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let mut arena = ArenaGuard::new();
+
+    // Fast path for <= 8 arguments: uninitialized stack arrays (avoiding ~1.2KB of
+    // stack zeroing per call) for scalar/short-string calls like `(fn/call "strlen" s)`.
+    struct StrSlots {
+        slots: [MaybeUninit<StackCString>; 8],
+        used: u8,
+    }
+    impl Drop for StrSlots {
+        fn drop(&mut self) {
+            for i in 0..8 {
+                if (self.used & (1u8 << i)) != 0 {
+                    // SAFETY: Bit `i` in `self.used` is set iff `self.slots[i]` was initialized.
+                    unsafe { self.slots[i].assume_init_drop() };
+                }
+            }
+        }
+    }
+
+    let mut stack_objs: [MaybeUninit<ApiObject>; 8] = [const { MaybeUninit::uninit() }; 8];
+    let mut stack_strs = StrSlots {
+        slots: [const { MaybeUninit::uninit() }; 8],
+        used: 0,
+    };
+    let mut heap_objs: Vec<ApiObject> = Vec::new();
+
+    let api_args = if call_args.is_empty() {
+        ApiArray {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        }
+    } else if call_args.len() <= 8 {
+        for (i, v) in call_args.iter().enumerate() {
+            let obj = match v {
+                SteelVal::Void => ApiObject {
+                    kind: 0,
+                    data: ApiData { integer: 0 },
+                },
+                SteelVal::BoolV(b) => ApiObject {
+                    kind: 1,
+                    data: ApiData { boolean: *b },
+                },
+                SteelVal::IntV(n) => ApiObject {
+                    kind: 2,
+                    data: ApiData { integer: *n as i64 },
+                },
+                SteelVal::NumV(f) => ApiObject {
+                    kind: 3,
+                    data: ApiData { floating: *f },
+                },
+                SteelVal::StringV(s) => {
+                    let slot = stack_strs.slots[i].write(StackCString::from_bytes(s.as_bytes()));
+                    stack_strs.used |= 1u8 << i;
+                    ApiObject {
+                        kind: 4,
+                        data: ApiData {
+                            string: slot.as_api_string(),
+                        },
+                    }
+                }
+                _ => {
+                    // SAFETY: `arena` and `err` are stack-owned.
+                    let obj = unsafe { steel_to_object(v, arena.as_mut_ptr(), &mut err) };
+                    if err.kind != -1 {
+                        // SAFETY: `err` is stack-owned.
+                        return Err(unsafe {
+                            api_error_to_steel(&mut err, c"args".as_ptr().cast())
+                        });
+                    }
+                    obj
+                }
+            };
+            stack_objs[i].write(obj);
+        }
+        ApiArray {
+            size: call_args.len(),
+            capacity: 8,
+            items: stack_objs.as_mut_ptr().cast::<ApiObject>(),
+        }
+    } else {
+        heap_objs.reserve(call_args.len());
+        for v in call_args {
+            // SAFETY: `arena` and `err` are stack-owned.
+            let obj = unsafe { steel_to_object(v, arena.as_mut_ptr(), &mut err) };
+            if err.kind != -1 {
+                // SAFETY: `err` is stack-owned.
+                return Err(unsafe { api_error_to_steel(&mut err, c"args".as_ptr().cast()) });
+            }
+            heap_objs.push(obj);
+        }
+        ApiArray {
+            size: heap_objs.len(),
+            capacity: heap_objs.capacity(),
+            items: heap_objs.as_mut_ptr(),
+        }
+    };
+
+    // SAFETY: `name_c`, `api_args`, `arena`, and `err` are live for the call duration.
+    let ret = unsafe {
+        crate::api::vimscript::nvim_call_function(
+            name_c.as_api_string(),
+            api_args,
+            arena.as_mut_ptr(),
+            &mut err,
+        )
+    };
+    if err.kind != -1 {
+        // SAFETY: `err` is stack-owned.
+        return Err(unsafe { api_error_to_steel(&mut err, ptr::null()) });
+    }
+    // SAFETY: `ret` is an arena-backed `ApiObject` returned by `nvim_call_function`.
+    Ok(unsafe { object_to_steel(&ret) })
+}
+
+// ---------------------------------------------------------------------------
+// BuiltInModule `"rvim/fast"`
+// ---------------------------------------------------------------------------
+
+pub(crate) fn build_fast_module() -> BuiltInModule {
+    let mut module = BuiltInModule::new("rvim/fast");
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-o-get",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(fast_o_get),
+        arity: Arity::Exact(1),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-o-set",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_o_set),
+        arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-bo-get",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(fast_bo_get),
+        arity: Arity::Range(1, 2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-bo-set",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_bo_set),
+        arity: Arity::Range(2, 3),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-wo-get",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(fast_wo_get),
+        arity: Arity::Range(1, 2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-wo-set",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_wo_set),
+        arity: Arity::Range(2, 3),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-opt-get",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(fast_opt_get),
+        arity: Arity::Range(1, 2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-opt-set",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_opt_set),
+        arity: Arity::Range(2, 3),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-keymap-set",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_keymap_set),
+        arity: Arity::Range(3, 4),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-keymap-del",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_keymap_del),
+        arity: Arity::Range(2, 3),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fast-fn-call",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(fast_fn_call),
+        arity: Arity::AtLeast(1),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module
+}
