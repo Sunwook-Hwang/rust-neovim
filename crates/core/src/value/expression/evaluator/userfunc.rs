@@ -1121,7 +1121,13 @@ function!(trans_function_name,reovim_user_trans_function_name,(h,cursor:*mut *mu
                     (*lp).name=(*lp).name.add(2);(*lp).len-=2;length-=2;lead=2;
                 }
             }else{
-                if lead==2 || (*(*lp).name==b'g' && *(*lp).name.add(1)==b':'){(*lp).name=(*lp).name.add(2);(*lp).len-=2;}
+                if lead == 2 || (*(*lp).name == b'g' && *(*lp).name.add(1) == b':') {
+                    (*lp).name = (*lp).name.add(2);
+                    // Skipped names have an end pointer but get_lval leaves their length at zero.
+                    if !skip {
+                        (*lp).len -= 2;
+                    }
+                }
                 length=end.offset_from((*lp).name) as i32;
             }
             let mut sid=[0u8;20];let mut sid_len=0;
