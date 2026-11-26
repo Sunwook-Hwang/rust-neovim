@@ -2038,6 +2038,21 @@ export!(reovim_remove_old_matches,()->(),h,{
         if if forward {(*current).source_index<source} else {(*current).source_index>source} {*h.current()=if forward {current} else {(*current).next};current=(*current).next;} else {break;}
     }
 });
+/// Upstream `find_common_prefix` `memcmp()`s and counts `size` bytes (`MB_BYTE2LEN` of
+/// the lead byte). `a` and `b` run to their NUL; stop there so a truncated lead byte at
+/// the end reads and counts nothing past it. `None` when the character differs.
+fn common_char_bytes(a: &[u8], b: &[u8], size: usize) -> Option<usize> {
+    for i in 0..size {
+        let x = *a.get(i)?;
+        if b.get(i) != Some(&x) {
+            return None;
+        }
+        if x == 0 {
+            return Some(i);
+        }
+    }
+    Some(size)
+}
 export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:bool)->*mut u8,h,{
     let sources= *h.sources() as *mut Source;if sources.is_null() {return ptr::null_mut();}
     let counts=(*h.input()).allocate(*h.source_count() as usize*core::mem::size_of::<i32>()).cast::<i32>();ptr::write_bytes(counts,0,*h.source_count() as usize);
@@ -2053,9 +2068,11 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
                 if first.is_null() && strncmp(original.data.cast(),(*entry).text.data.cast(),original.size)==0 {first=(*entry).text.data;first_length=crate::garray::string_len(first) as i32;length=first_length;}
                 else if !first.is_null() {
                     let mut count=0i32;let mut a=first;let mut b=(*entry).text.data;
+                    let first_bytes=core::ffi::CStr::from_ptr(first.cast()).to_bytes_with_nul();let entry_bytes=core::ffi::CStr::from_ptr(b.cast()).to_bytes_with_nul();
                     while count<length && *a!=0 && *b!=0 {
-                        let size=crate::utf8::lead_length(*a);if size!=crate::utf8::lead_length(*b) || core::slice::from_raw_parts(a,size)!=core::slice::from_raw_parts(b,size) {break;}
-                        count+=size as i32;let compose=crate::value::mbyte::retired::utf_composinglike;a=a.add(crate::grapheme::reovim_utfc_ptr2len(a,compose) as usize);b=b.add(crate::grapheme::reovim_utfc_ptr2len(b,compose) as usize);
+                        let size=crate::utf8::lead_length(*a);if size!=crate::utf8::lead_length(*b) {break;}
+                        let Some(used)=common_char_bytes(&first_bytes[a.offset_from(first) as usize..],&entry_bytes[b.offset_from((*entry).text.data) as usize..],size) else {break;};
+                        count+=used as i32;let compose=crate::value::mbyte::retired::utf_composinglike;a=a.add(crate::grapheme::reovim_utfc_ptr2len(a,compose) as usize);b=b.add(crate::grapheme::reovim_utfc_ptr2len(b,compose) as usize);
                     }
                     length=count;if length==0 {break;}
                 }
@@ -3079,5 +3096,31 @@ impl CompleteHost {
                 crate::host_tables::scroll(),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod common_prefix_tests {
+    use super::common_char_bytes;
+
+    #[test]
+    fn whole_characters_match_like_memcmp() {
+        assert_eq!(
+            common_char_bytes("é\0".as_bytes(), "éz\0".as_bytes(), 2),
+            Some(2)
+        );
+        assert_eq!(common_char_bytes(b"c\0", b"d\0", 1), None);
+        assert_eq!(
+            common_char_bytes("é\0".as_bytes(), "è\0".as_bytes(), 2),
+            None
+        );
+    }
+
+    #[test]
+    fn truncated_lead_byte_stops_at_the_terminator() {
+        assert_eq!(common_char_bytes(b"\xe3\0", b"\xe3\0", 3), Some(1));
+        assert_eq!(common_char_bytes(b"\xe3\x81\0", b"\xe3\x81\0", 3), Some(2));
+        assert_eq!(common_char_bytes(b"\xe3\0", b"\xe3x\0", 3), None);
+        assert_eq!(common_char_bytes(b"\xf0\0", b"\xf0\0", 4), Some(1));
     }
 }

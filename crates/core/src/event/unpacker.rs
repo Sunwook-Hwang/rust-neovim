@@ -739,7 +739,10 @@ unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
                     for i in 0..3 {
                         (*g).args[i] = typed(&mut data, &mut size, UINT, h)?.data.value.low as i32;
                     }
-                    (*g).count = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+                    // Upstream casts to int and only asserts in debug builds; a count past
+                    // i32::MAX can never be satisfied, so reject it as a decode error.
+                    (*g).count =
+                        i32::try_from(typed(&mut data, &mut size, ARRAY, h)?.len).map_err(|_| 2)?;
                     (*g).cell = 0;
                     (*g).column = 0;
                     (*g).attr = -1;

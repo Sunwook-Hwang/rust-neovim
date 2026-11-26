@@ -622,6 +622,8 @@ unsafe fn unpacker_parse_slice(l: *mut State, u: &mut UnpackerState, buf: &[u8])
                 tok,
                 ..StackNode::default()
             });
+            // Children of this token must fit in the bytes left after it.
+            u.presize_budget = u.presize_budget.min(buf.len() - pos);
             unpacker_enter(l, u, idx, nil_idx);
             u.exiting = true;
             while u.exiting {
