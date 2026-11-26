@@ -11,7 +11,7 @@ use xxhash_rust::xxh3::xxh3_128;
 
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCM4";
+const MAGIC: &[u8] = b"RVISCM5";
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 thread_local! {
