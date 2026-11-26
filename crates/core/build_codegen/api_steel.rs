@@ -83,6 +83,7 @@ fn emit_steel_api_fn(
     extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
 ) {
     let api_name = &f.name;
+    let direct_buffer_lines = api_name == "nvim_buf_get_lines";
     let nargs = f.parameters.len();
     let plural = if nargs == 1 { "" } else { "s" };
 
@@ -163,9 +164,11 @@ fn emit_steel_api_fn(
     }
 
     let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    extern_fns
-        .entry(api_name.clone())
-        .or_insert((extern_params, ret_rust_ty.clone()));
+    if !direct_buffer_lines {
+        extern_fns
+            .entry(api_name.clone())
+            .or_insert((extern_params, ret_rust_ty.clone()));
+    }
 
     let arity_cond = if nargs == 0 {
         "!args.is_empty()".to_owned()
@@ -209,10 +212,13 @@ fn emit_steel_api_fn(
          \x20               kind: -1,\n\
          \x20               message: core::ptr::null_mut(),\n\
          \x20           }};\n\
-         \x20           let mut arena = ArenaGuard::new();\n\
          \x20           let mut err_param: *const u8 = core::ptr::null();"
     )
     .unwrap();
+
+    if !direct_buffer_lines {
+        code.push_str("            let mut arena = ArenaGuard::new();\n");
+    }
 
     if f.textlock {
         code.push_str(
@@ -277,7 +283,15 @@ fn emit_steel_api_fn(
     }
 
     let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
-    if ret_rust_ty == "()" {
+    if direct_buffer_lines {
+        code.push_str(
+            "            let ret = crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, &mut err);\n\
+             \x20           if err.kind != -1 {\n\
+             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+             \x20           }\n\
+             \x20           Ok(ret)\n",
+        );
+    } else if ret_rust_ty == "()" {
         writeln!(
             code,
             "            {call_expr};\n\

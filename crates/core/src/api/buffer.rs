@@ -344,21 +344,19 @@ unsafe fn collect(
         }
     }
 }
-unsafe fn get_lines(
-    c: u64,
+#[inline]
+unsafe fn lines_range(
     id: i32,
     start: i64,
     end: i64,
     strict: bool,
-    arena: *mut Arena,
-    state: *mut c_void,
     e: *mut Error,
-) -> Array {
+) -> Option<(*mut c_void, i32, usize)> {
+    // SAFETY: the caller owns the API error slot and runs on the editor thread.
     unsafe {
-        let mut out = helpers::empty_array();
         let b = find(id, e);
         if b.is_null() || !loaded(b) {
-            return out;
+            return None;
         }
         let mut oob = false;
         let start = helpers::reovim_api_normalize_index(
@@ -377,26 +375,84 @@ unsafe fn get_lines(
         );
         if strict && oob {
             invalid(e, b"Index out of bounds");
-            return out;
+            return None;
         }
         if start >= end {
-            return out;
+            return None;
         }
-        let size = (end - start) as usize;
+        Some((b, start as i32, (end - start) as usize))
+    }
+}
+unsafe fn get_lines(
+    c: u64,
+    id: i32,
+    start: i64,
+    end: i64,
+    strict: bool,
+    arena: *mut Arena,
+    state: *mut c_void,
+    e: *mut Error,
+) -> Array {
+    unsafe {
+        let mut out = helpers::empty_array();
+        let Some((b, start, size)) = lines_range(id, start, end, strict, e) else {
+            return out;
+        };
         init_lines(state, &mut out, size, arena);
-        collect(
-            b,
-            size,
-            start as i32,
-            0,
-            c != (1u64 << 63),
-            &mut out,
-            state,
-            arena,
-        );
+        collect(b, size, start, 0, c != (1u64 << 63), &mut out, state, arena);
         out
     }
 }
+
+#[cfg(feature = "steel")]
+pub(crate) unsafe fn get_lines_steel(
+    id: i32,
+    start: i64,
+    end: i64,
+    strict: bool,
+    error: *mut Error,
+) -> crate::steel::SteelVal {
+    use ::steel::{
+        SteelVal,
+        rvals::{SteelString, SteelVector},
+    };
+
+    // SAFETY: this runs inside the generated main-thread API wrapper and uses its error slot.
+    let Some((buffer, first, size)) = (unsafe { lines_range(id, start, end, strict, error) })
+    else {
+        return SteelVal::VectorV(SteelVector::from_iter(core::iter::empty()));
+    };
+    let host = (&raw const reovim_memline_host).cast::<memline::Host>();
+    SteelVal::VectorV(SteelVector::from_iter((0..size).map(|offset| {
+        // SAFETY: the line is in the normalized range. Its bytes are copied before the next read.
+        let (data, len) =
+            unsafe { memline::ml_get_with_length(buffer, first + offset as i32, host) };
+        let mut text = if data.is_null() || len == 0 {
+            std::string::String::new()
+        } else {
+            // SAFETY: The memline lookup supplies an initialized slice of this length.
+            std::string::String::from_utf8_lossy(unsafe {
+                core::slice::from_raw_parts(data, len as usize)
+            })
+            .into_owned()
+        };
+        if let Some(first_newline) = text.find('\n')
+            && !text.as_bytes()[..first_newline].contains(&0)
+        {
+            // SAFETY: replacing ASCII LF with ASCII NUL preserves UTF-8.
+            for byte in &mut unsafe { text.as_bytes_mut() }[first_newline..] {
+                if *byte == 0 {
+                    break;
+                }
+                if *byte == b'\n' {
+                    *byte = 0;
+                }
+            }
+        }
+        SteelVal::StringV(SteelString::from(text))
+    })))
+}
+
 unsafe fn get_text(
     c: u64,
     id: i32,
