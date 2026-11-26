@@ -182,7 +182,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(state: *mut State) ->
         lua_createtable(state, symbols.wrapping_sub(1) as i32, 1);
         for i in 0..symbols {
             let kind = ts_language_symbol_type(language, i as u16);
-            if kind == 2 {
+            // Skip TSSymbolTypeAuxiliary (3); keep Regular (0), Anonymous (1), and Supertype (2).
+            if kind == 3 {
                 continue;
             }
             let name = ts_language_symbol_name(language, i as u16);

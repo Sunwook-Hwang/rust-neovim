@@ -1854,9 +1854,8 @@ impl Fs {
         dstlen: usize,
         one_file: bool,
     ) -> usize {
-        unsafe {
-            crate::environment::reovim_home_replace(!buf.is_null(), src, dst, dstlen, one_file)
-        }
+        // SAFETY: Caller passes a valid buffer pointer (or null) and writable `dst` of `dstlen` bytes.
+        unsafe { crate::environment::home::home_replace_c(buf, src, dst, dstlen, one_file) }
     }
     #[inline]
     unsafe fn filename_compare(&self, a: *const u8, b: *const u8, len: usize) -> i32 {

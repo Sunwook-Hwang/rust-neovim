@@ -238,8 +238,9 @@ impl WindowHost {
         output: *mut u8,
         size: usize,
     ) {
+        // SAFETY: Caller passes a valid buffer pointer (or null) and writable `output` of `size` bytes.
         unsafe {
-            crate::environment::reovim_home_replace(!buffer.is_null(), name, output, size, true);
+            crate::environment::home::home_replace_c(buffer.cast_const(), name, output, size, true);
         }
     }
     #[inline]
