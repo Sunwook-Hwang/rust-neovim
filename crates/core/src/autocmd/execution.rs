@@ -227,7 +227,8 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
     }
 }
 /// Steel (kind 4) and native (kind 5) autocmd callbacks receive the same table as Lua
-/// callbacks. A truthy result (or a native panic) deletes the autocmd.
+/// callbacks. Steel requires an explicit `#t` to delete the autocmd.
+/// Native callbacks can request detachment, and a native panic also detaches.
 unsafe fn script_callback(cb: crate::value::Callback, arg: &ApiObject) -> bool {
     use crate::script::{AutocmdEvent, NativeEvent, NativeRef, Object, ScriptEngine, native};
     // SAFETY: kinds 4 and 5 store their ref in `lua_ref`.

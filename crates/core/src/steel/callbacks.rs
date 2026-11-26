@@ -239,11 +239,10 @@ pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
             }
             Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))))
         })?;
-        match super::call_ref_vec(id, vec![args])? {
-            SteelVal::Void => Ok(false),
-            SteelVal::BoolV(detach) => Ok(detach),
-            value => Ok(steel_to_object(&value)?.is_truthy()),
-        }
+        Ok(matches!(
+            super::call_ref_vec(id, vec![args])?,
+            SteelVal::BoolV(true)
+        ))
     })();
     match result {
         Ok(detach) => detach,
