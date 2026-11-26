@@ -1,6 +1,7 @@
 ;; rvim/fs — Pure Steel + rvim/api implementations of all 8 FLASH vim.fs functions (zero Lua bridge).
 
 (require-builtin rvim/api)
+(require-builtin rvim/util)
 
 (provide
   fs/basename
@@ -11,6 +12,9 @@
   fs/find
   fs/root
   fs/dir
+  fs/read-file
+  fs/write-file
+  fs/read-bytes
   fs-basename
   fs-dirname
   fs-joinpath
@@ -20,7 +24,8 @@
   fs-root
   fs-dir
   fs-read-file
-  fs-write-file)
+  fs-write-file
+  fs-read-bytes)
 
 ;; Internal string/path helpers
 
@@ -283,14 +288,9 @@
 (define fs-root fs/root)
 (define fs-dir fs/dir)
 
-(define (fs-read-file path)
-  (let ([lines (nvim_call_function "readfile" (vector path "b"))])
-    (if (vector? lines)
-        (string-join (vector->list lines) "\n")
-        "")))
-
-(define (fs-write-file path content)
-  (let ([lines (if (string? content)
-                   (apply vector (split-many content "\n"))
-                   content)])
-    (nvim_call_function "writefile" (vector lines path "b"))))
+(define fs-read-file fs-read-file-raw)
+(define fs-write-file fs-write-file-raw)
+(define fs-read-bytes fs-read-bytes-raw)
+(define fs/read-file fs-read-file-raw)
+(define fs/write-file fs-write-file-raw)
+(define fs/read-bytes fs-read-bytes-raw)

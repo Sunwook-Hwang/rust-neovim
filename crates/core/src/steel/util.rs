@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use steel::rerrs::ErrorKind;
-use steel::rvals::SteelString;
+use steel::rvals::{SteelByteVector, SteelString};
 use steel::steel_vm::builtin::{
     Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
 };
@@ -485,6 +485,116 @@ fn steel_win_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     crate::steel::object_to_steel(&out)
 }
 
+fn collect_write_bytes(content: &SteelVal) -> Result<Vec<u8>, SteelErr> {
+    match content {
+        SteelVal::StringV(s) => Ok(s.as_bytes().to_vec()),
+        SteelVal::ByteVector(bv) => Ok(bv.to_vec()),
+        SteelVal::ListV(list) => {
+            let mut buf = Vec::new();
+            for (i, item) in list.iter().enumerate() {
+                if i > 0 {
+                    buf.push(b'\n');
+                }
+                match item {
+                    SteelVal::StringV(s) => buf.extend_from_slice(s.as_bytes()),
+                    SteelVal::ByteVector(bv) => buf.extend_from_slice(&bv.to_vec()),
+                    _ => {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "fs-write-file: list elements must be strings or bytevectors".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(buf)
+        }
+        SteelVal::VectorV(vec) => {
+            let mut buf = Vec::new();
+            for (i, item) in vec.iter().enumerate() {
+                if i > 0 {
+                    buf.push(b'\n');
+                }
+                match item {
+                    SteelVal::StringV(s) => buf.extend_from_slice(s.as_bytes()),
+                    SteelVal::ByteVector(bv) => buf.extend_from_slice(&bv.to_vec()),
+                    _ => {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "fs-write-file: vector elements must be strings or bytevectors".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(buf)
+        }
+        SteelVal::MutableVector(mv) => {
+            let items: Vec<SteelVal> = mv.borrow(|v| v.to_vec());
+            let mut buf = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    buf.push(b'\n');
+                }
+                match item {
+                    SteelVal::StringV(s) => buf.extend_from_slice(s.as_bytes()),
+                    SteelVal::ByteVector(bv) => buf.extend_from_slice(&bv.to_vec()),
+                    _ => {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "fs-write-file: vector elements must be strings or bytevectors".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(buf)
+        }
+        _ => Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-write-file: content must be a string, bytevector, list, or vector".into(),
+        )),
+    }
+}
+
+fn steel_fs_write_file_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::StringV(path) = &args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-write-file: first argument (path) must be a string".into(),
+        ));
+    };
+    let bytes = collect_write_bytes(&args[1])?;
+    std::fs::write(path.as_str(), &bytes)
+        .map_err(|e| SteelErr::new(ErrorKind::Io, format!("fs-write-file: {e}")))?;
+    Ok(SteelVal::IntV(0))
+}
+
+fn steel_fs_read_file_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::StringV(path) = &args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-read-file: first argument (path) must be a string".into(),
+        ));
+    };
+    let bytes = std::fs::read(path.as_str())
+        .map_err(|e| SteelErr::new(ErrorKind::Io, format!("fs-read-file: {e}")))?;
+    let s = match core::str::from_utf8(&bytes) {
+        Ok(valid) => SteelString::from(valid),
+        Err(_) => SteelString::from(String::from_utf8_lossy(&bytes).into_owned()),
+    };
+    Ok(SteelVal::StringV(s))
+}
+
+fn steel_fs_read_bytes_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::StringV(path) = &args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-read-bytes: first argument (path) must be a string".into(),
+        ));
+    };
+    let bytes = std::fs::read(path.as_str())
+        .map_err(|e| SteelErr::new(ErrorKind::Io, format!("fs-read-bytes: {e}")))?;
+    Ok(SteelVal::ByteVector(SteelByteVector::new(bytes)))
+}
+
 pub(crate) fn build_util_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/util");
     module.register_native_fn_definition(NativeFunctionDefinition {
@@ -519,6 +629,33 @@ pub(crate) fn build_util_module() -> BuiltInModule {
         aliases: &["win_call"],
         func: BuiltInFunctionType::Context(steel_win_call),
         arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fs-write-file-raw",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_fs_write_file_raw),
+        arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fs-read-file-raw",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_fs_read_file_raw),
+        arity: Arity::Exact(1),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fs-read-bytes-raw",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_fs_read_bytes_raw),
+        arity: Arity::Exact(1),
         doc: None,
         is_const: false,
         signature: None,
@@ -570,5 +707,44 @@ mod tests {
             inspect_object_with_opts(&d, " ", ""),
             "{ alpha = 7, [\"b-key\"] = vim.NIL }"
         );
+    }
+
+    #[test]
+    fn fs_write_and_read_raw_are_byte_safe_for_nul_and_non_utf8() {
+        let dir = std::env::temp_dir();
+        let nul_path = dir.join(format!("reovim_fs_nul_{}.bin", std::process::id()));
+        let bin_path = dir.join(format!("reovim_fs_nonutf8_{}.bin", std::process::id()));
+
+        let nul_payload = "src/a.rs\0src/b.rs\0";
+        steel_fs_write_file_raw(&[
+            SteelVal::StringV(nul_path.to_string_lossy().as_ref().into()),
+            SteelVal::StringV(nul_payload.into()),
+        ])
+        .expect("write NUL string");
+        assert_eq!(std::fs::read(&nul_path).unwrap(), nul_payload.as_bytes());
+        let read_back = steel_fs_read_file_raw(&[SteelVal::StringV(
+            nul_path.to_string_lossy().as_ref().into(),
+        )])
+        .expect("read NUL string");
+        assert_eq!(read_back, SteelVal::StringV(nul_payload.into()));
+
+        let raw_non_utf8: Vec<u8> = vec![0xff, 0x00, 0xfe, b'\n', 0x80, 0x00];
+        steel_fs_write_file_raw(&[
+            SteelVal::StringV(bin_path.to_string_lossy().as_ref().into()),
+            SteelVal::ByteVector(SteelByteVector::new(raw_non_utf8.clone())),
+        ])
+        .expect("write non-UTF-8 bytevector");
+        assert_eq!(std::fs::read(&bin_path).unwrap(), raw_non_utf8);
+        let bv_back = steel_fs_read_bytes_raw(&[SteelVal::StringV(
+            bin_path.to_string_lossy().as_ref().into(),
+        )])
+        .expect("read non-UTF-8 bytevector");
+        let SteelVal::ByteVector(bv) = bv_back else {
+            panic!("expected ByteVector");
+        };
+        assert_eq!(bv.to_vec(), raw_non_utf8);
+
+        let _ = std::fs::remove_file(&nul_path);
+        let _ = std::fs::remove_file(&bin_path);
     }
 }
