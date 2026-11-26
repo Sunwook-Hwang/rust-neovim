@@ -27,8 +27,12 @@ pub struct State {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct LowCombineCache {
-    low: i32,
+    pub(super) low: i32,
     high: i32,
+    background: i32,
+    normal_bg: i32,
+    normal_cterm_bg: i32,
+    rgb: bool,
     combined: i32,
 }
 
@@ -114,7 +118,17 @@ pub(super) unsafe fn kernel_paint(
             let orig_low = line.low_priority_attribute;
             let orig_high = line.character_attribute;
             if orig_low != 0 {
-                if orig_low == low_cache.low && orig_high == low_cache.high {
+                let groups = &crate::highlight_group::retired::reovim_highlight_group_host;
+                let cur_normal_bg = *groups.normal_bg();
+                let cur_normal_cterm_bg = *groups.normal_cterm_bg();
+                let cur_rgb = crate::ui::reovim_ui_rgb_attached((*screen.messages()).ui());
+                if orig_low == low_cache.low
+                    && orig_high == low_cache.high
+                    && background == low_cache.background
+                    && cur_normal_bg == low_cache.normal_bg
+                    && cur_normal_cterm_bg == low_cache.normal_cterm_bg
+                    && cur_rgb == low_cache.rgb
+                {
                     line.character_attribute = low_cache.combined;
                 } else {
                     let mut low = orig_low;
@@ -123,15 +137,13 @@ pub(super) unsafe fn kernel_paint(
                     let line_attr = crate::highlight::core::syn_attr2entry(low, hl);
                     if line_attr.rgb_bg_color >= 0 || line_attr.cterm_bg_color > 0 {
                         let char_attr = crate::highlight::core::syn_attr2entry(high, hl);
-                        let groups = &crate::highlight_group::retired::reovim_highlight_group_host;
                         let (normal_bg, normal_cterm_bg) = if background != 0 {
                             let normal = crate::highlight::core::syn_attr2entry(background, hl);
                             (normal.rgb_bg_color, normal.cterm_bg_color as i32)
                         } else {
-                            (*groups.normal_bg(), *groups.normal_cterm_bg())
+                            (cur_normal_bg, cur_normal_cterm_bg)
                         };
-                        let normal = if crate::ui::reovim_ui_rgb_attached((*screen.messages()).ui())
-                        {
+                        let normal = if cur_rgb {
                             char_attr.rgb_bg_color == normal_bg
                         } else {
                             char_attr.cterm_bg_color as i32 == normal_cterm_bg
@@ -144,6 +156,10 @@ pub(super) unsafe fn kernel_paint(
                     line.character_attribute = combined;
                     low_cache.low = orig_low;
                     low_cache.high = orig_high;
+                    low_cache.background = background;
+                    low_cache.normal_bg = cur_normal_bg;
+                    low_cache.normal_cterm_bg = cur_normal_cterm_bg;
+                    low_cache.rgb = cur_rgb;
                     low_cache.combined = combined;
                 }
             }

@@ -585,7 +585,9 @@ struct CustomRedrawScratchGuard(Option<Box<CustomRedrawScratch>>);
 impl CustomRedrawScratchGuard {
     fn take() -> Self {
         let scratch = CUSTOM_REDRAW_SCRATCH
-            .with(|slot| slot.take())
+            .try_with(|slot| slot.take())
+            .ok()
+            .flatten()
             .unwrap_or_else(|| Box::new(CustomRedrawScratch::new()));
         Self(Some(scratch))
     }
@@ -607,8 +609,11 @@ impl Drop for CustomRedrawScratchGuard {
                 scratch.ui_strings.clear();
                 scratch.ui_strings.shrink_to(0);
             }
-            CUSTOM_REDRAW_SCRATCH.with(|slot| {
-                if slot.take().is_none() {
+            let _ = CUSTOM_REDRAW_SCRATCH.try_with(|slot| {
+                // Preserve any scratch already restored by a nested guard instead of dropping it.
+                if let Some(existing) = slot.take() {
+                    slot.set(Some(existing));
+                } else {
                     slot.set(Some(scratch));
                 }
             });
@@ -2808,5 +2813,21 @@ mod layout_tests {
         assert!(unsafe { reovim_render_layout_clickrecord(buf.as_mut_ptr(), buf.len()) } >= 2);
         assert!(unsafe { reovim_render_layout_highlightrecord(buf.as_mut_ptr(), buf.len()) } >= 2);
         assert!(unsafe { reovim_render_layout_statuscolumn(buf.as_mut_ptr(), buf.len()) } >= 2);
+    }
+
+    #[test]
+    fn nested_custom_redraw_scratch_preserves_slot() {
+        let mut outer = CustomRedrawScratchGuard::take();
+        let inner_ptr = {
+            let mut inner = CustomRedrawScratchGuard::take();
+            inner.get_mut().format_buf.push(b'x');
+            inner.get_mut() as *const CustomRedrawScratch
+        };
+        // Inner dropped and restored its scratch to TLS; dropping outer must preserve it.
+        outer.get_mut().format_buf.push(b'y');
+        drop(outer);
+
+        let mut reused = CustomRedrawScratchGuard::take();
+        assert_eq!(reused.get_mut() as *const CustomRedrawScratch, inner_ptr);
     }
 }
