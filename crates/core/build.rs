@@ -44,6 +44,7 @@ fn main() {
         "build_codegen/mod.rs",
         "build_codegen/api_dispatch.rs",
         "build_codegen/api_metadata.rs",
+        "build_codegen/api_steel.rs",
         "build_codegen/c_grammar.rs",
         "build_codegen/eval_funcs.rs",
         "build_codegen/ex_cmds.rs",
@@ -78,9 +79,13 @@ fn main() {
     let src_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
+    let steel_enabled = env::var_os("CARGO_FEATURE_STEEL").is_some();
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
     let api_model = if api_dir.is_dir() {
-        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream_with_steel(
+            &api_dir,
+            steel_enabled,
+        );
         for path in &model.watched_files {
             println!("cargo:rerun-if-changed={}", path.display());
         }
@@ -96,6 +101,7 @@ fn main() {
     api_keysets(&out_dir, api_model.as_ref());
     api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
     lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
+    steel_api_bindings(&out_dir, api_model.as_ref(), &resolver, steel_enabled);
     eval_funcs(&out_dir, api_model.as_ref(), &resolver);
     let utf8proc_data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/utf8proc_2_11_3.bin");
     build_codegen::utf8proc::generate_utf8proc_tables(&utf8proc_data, &out_dir);
@@ -1053,6 +1059,34 @@ fn emit_handle_fn(
 // ---------------------------------------------------------------------------
 // 4. Lua API bindings (`lua_api_c_bindings.generated.h` -> `lua_api_bindings.rs`)
 // ---------------------------------------------------------------------------
+
+fn steel_api_bindings(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
+    steel_enabled: bool,
+) {
+    if !steel_enabled {
+        fs::write(
+            out_dir.join("steel_api_bindings.rs"),
+            "// steel feature disabled\n",
+        )
+        .expect("write steel_api_bindings.rs");
+        return;
+    }
+    if let Some(model) = api_model {
+        let code =
+            build_codegen::api_steel::render_steel_api_bindings_rs_with_resolver(model, resolver);
+        fs::write(out_dir.join("steel_api_bindings.rs"), code)
+            .expect("write steel_api_bindings.rs");
+        return;
+    }
+    fs::write(
+        out_dir.join("steel_api_bindings.rs"),
+        "pub(crate) fn build_api_module() -> BuiltInModule { BuiltInModule::new(\"rvim/api\") }\n",
+    )
+    .expect("write steel_api_bindings.rs");
+}
 
 fn lua_api_bindings(
     out_dir: &Path,

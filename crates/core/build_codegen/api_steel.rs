@@ -1,0 +1,347 @@
+//! Third API binding renderer for Steel (`BuiltInModule "rvim/api"`).
+//!
+//! Consumes the shared `ApiDispatchModel` and `DirectSymbolIndex` from `api_dispatch.rs`
+//! to emit typed `#[context]` Steel builtins (`steel_api_<name>`) mirroring `nlua_api_*`
+//! without intermediate `ApiArray`/`ApiObject` boxing.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use super::api_dispatch::{
+    ApiDispatchModel, ApiFunction, c_api_type_to_rust, escape_rust_cstr,
+    render_extern_header_with_resolver,
+};
+use super::c_grammar::real_type;
+use super::symbol_resolver::DirectSymbolIndex;
+
+/// Returns the ordered list of API function names emitted into `"rvim/api"`.
+#[allow(dead_code)]
+pub fn steel_api_function_names(model: &ApiDispatchModel) -> Vec<&str> {
+    model
+        .functions
+        .iter()
+        .filter(|f| f.lua || f.name.starts_with("_vim"))
+        .map(|f| f.name.as_str())
+        .collect()
+}
+
+/// Renders `steel_api_bindings.rs` without direct-symbol resolution (fallback/tests).
+#[allow(dead_code)]
+pub fn render_steel_api_bindings_rs(model: &ApiDispatchModel) -> String {
+    render_steel_api_bindings_rs_with_resolver(model, &DirectSymbolIndex::empty())
+}
+
+/// Renders `steel_api_bindings.rs` with `DirectSymbolIndex` direct Rust calls where available.
+pub fn render_steel_api_bindings_rs_with_resolver(
+    model: &ApiDispatchModel,
+    resolver: &DirectSymbolIndex,
+) -> String {
+    let mut code = String::new();
+    let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
+    let mut registered: Vec<(String, String, usize)> = Vec::new();
+
+    for f in &model.functions {
+        if !(f.lua || f.name.starts_with("_vim")) {
+            continue;
+        }
+        let fn_name = format!("steel_api_{}", f.name);
+        registered.push((fn_name.clone(), f.name.clone(), f.parameters.len()));
+        emit_steel_api_fn(&mut code, &fn_name, f, &mut extern_fns);
+    }
+
+    writeln!(
+        code,
+        "pub(crate) fn build_api_module() -> BuiltInModule {{\n\
+         \x20   let mut module = BuiltInModule::new(\"rvim/api\");"
+    )
+    .unwrap();
+    for (binding, api, nargs) in &registered {
+        writeln!(
+            code,
+            "    module.register_native_fn_definition(NativeFunctionDefinition {{\n\
+             \x20       name: \"{api}\",\n\
+             \x20       aliases: &[],\n\
+             \x20       func: BuiltInFunctionType::Context({binding}),\n\
+             \x20       arity: Arity::Exact({nargs}),\n\
+             \x20       doc: None,\n\
+             \x20       is_const: false,\n\
+             \x20       signature: None,\n\
+             \x20   }});"
+        )
+        .unwrap();
+    }
+    code.push_str("    module\n}\n");
+
+    let header = render_extern_header_with_resolver(&extern_fns, resolver);
+    format!("{header}{code}")
+}
+
+fn emit_steel_api_fn(
+    code: &mut String,
+    fn_name: &str,
+    f: &ApiFunction,
+    extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
+) {
+    let api_name = &f.name;
+    let nargs = f.parameters.len();
+    let plural = if nargs == 1 { "" } else { "s" };
+
+    enum ArgKind {
+        KeyDict {
+            idx: usize,
+            kty: String,
+        },
+        Scalar {
+            idx: usize,
+            rust_ty: String,
+            conv_fn: &'static str,
+            takes_arena: bool,
+            err_param: String,
+        },
+    }
+
+    let mut arg_kinds = Vec::with_capacity(nargs);
+    for (i, (raw_ty, param_name)) in f.parameters.iter().enumerate() {
+        let pt = real_type(raw_ty, false);
+        if pt.starts_with("KeyDict_") {
+            arg_kinds.push(ArgKind::KeyDict { idx: i, kty: pt });
+        } else {
+            let (conv_fn, takes_arena) = match pt.as_str() {
+                "Boolean" => ("steel_to_bool", false),
+                "Integer" => ("steel_to_integer", false),
+                "Float" => ("steel_to_float", false),
+                "Buffer" | "Window" | "Tabpage" => ("steel_to_handle", false),
+                "LuaRef" => ("steel_to_callback_ref", false),
+                "String" => ("steel_to_string", true),
+                "Array" => ("steel_to_array", true),
+                "Dict" => ("steel_to_dict", true),
+                "Object" => ("steel_to_object", true),
+                other => {
+                    panic!("unsupported Steel API parameter type: {other:?} (from {raw_ty:?})")
+                }
+            };
+            arg_kinds.push(ArgKind::Scalar {
+                idx: i,
+                rust_ty: c_api_type_to_rust(raw_ty),
+                conv_fn,
+                takes_arena,
+                err_param: param_name.clone(),
+            });
+        }
+    }
+
+    // Build extern signature & Rust call args (matches `nlua_api_*` ABI).
+    let mut extern_params = Vec::new();
+    let mut rust_call_args = Vec::new();
+    if f.receives_channel_id {
+        extern_params.push("u64".to_owned());
+        rust_call_args.push("LUA_INTERNAL_CALL".to_owned());
+    }
+    for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
+        let pt = real_type(raw_ty, false);
+        if pt.starts_with("KeyDict_") {
+            extern_params.push(format!("*mut {pt}"));
+            rust_call_args.push(format!("&mut arg{i}"));
+        } else {
+            extern_params.push(c_api_type_to_rust(raw_ty));
+            rust_call_args.push(format!("arg{i}"));
+        }
+    }
+    if f.receives_arena {
+        extern_params.push("*mut Arena".to_owned());
+        rust_call_args.push("arena.as_mut_ptr()".to_owned());
+    }
+    if f.has_lua_imp {
+        extern_params.push("*mut State".to_owned());
+        // Pass null `lstate`: `nvim_buf_get_lines`/`nvim_buf_get_text` populate the
+        // `Arena`-backed `ApiArray` identically to RPC when `lstate` is null.
+        rust_call_args.push("core::ptr::null_mut()".to_owned());
+    }
+    if f.can_fail {
+        extern_params.push("*mut ApiError".to_owned());
+        rust_call_args.push("&mut err".to_owned());
+    }
+
+    let ret_rust_ty = c_api_type_to_rust(&f.return_type);
+    extern_fns
+        .entry(api_name.clone())
+        .or_insert((extern_params, ret_rust_ty.clone()));
+
+    writeln!(
+        code,
+        "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
+         fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
+         \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
+         \x20   Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
+         \x20       if args.len() != {nargs} {{\n\
+         \x20           return Err(SteelErr::new(\n\
+         \x20               ErrorKind::ArityMismatch,\n\
+         \x20               \"Expected {nargs} argument{plural}\".into(),\n\
+         \x20           ));\n\
+         \x20       }}"
+    )
+    .unwrap();
+
+    if !f.fast {
+        writeln!(
+            code,
+            "        if !crate::steel::is_deferred_safe() {{\n\
+             \x20           return Err(SteelErr::new(\n\
+             \x20               ErrorKind::Generic,\n\
+             \x20               \"E5560: {api_name} must not be called in a fast event context\".into(),\n\
+             \x20           ));\n\
+             \x20       }}"
+        )
+        .unwrap();
+    }
+
+    writeln!(
+        code,
+        "        // SAFETY: Generated Neovim API wrapper obeys the C/Rust API ABI, owns its\n\
+         \x20       // per-call `ArenaGuard` and `ApiError`, and runs on the main editor thread.\n\
+         \x20       unsafe {{\n\
+         \x20           let mut err = ApiError {{\n\
+         \x20               kind: -1,\n\
+         \x20               message: core::ptr::null_mut(),\n\
+         \x20           }};\n\
+         \x20           let mut arena = ArenaGuard::new();\n\
+         \x20           let mut err_param: *const u8 = core::ptr::null();"
+    )
+    .unwrap();
+
+    if f.textlock {
+        code.push_str(
+            "            if text_locked() {\n\
+             \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), get_text_locked_msg());\n\
+             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+             \x20           }\n",
+        );
+    } else if f.textlock_allow_cmdwin {
+        code.push_str(
+            "            if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
+             \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
+             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+             \x20           }\n",
+        );
+    }
+
+    for kind in &arg_kinds {
+        match kind {
+            ArgKind::KeyDict { idx, kty } => {
+                writeln!(
+                    code,
+                    "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
+                     \x20           steel_to_keydict(\n\
+                     \x20               &args[{idx}],\n\
+                     \x20               (&raw mut arg{idx}).cast(),\n\
+                     \x20               {kty}_get_field,\n\
+                     \x20               (&raw mut err_param).cast(),\n\
+                     \x20               arena.as_mut_ptr(),\n\
+                     \x20               &mut err,\n\
+                     \x20           );\n\
+                     \x20           if err.kind != -1 {{\n\
+                     \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                     \x20           }}"
+                )
+                .unwrap();
+            }
+            ArgKind::Scalar {
+                idx,
+                rust_ty,
+                conv_fn,
+                takes_arena,
+                err_param,
+            } => {
+                let arena_arg = if *takes_arena {
+                    "arena.as_mut_ptr(), "
+                } else {
+                    ""
+                };
+                writeln!(
+                    code,
+                    "            let arg{idx}: {rust_ty} = {conv_fn}(&args[{idx}], {arena_arg}&mut err);\n\
+                     \x20           if err.kind != -1 {{\n\
+                     \x20               err_param = c\"{}\".as_ptr().cast();\n\
+                     \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                     \x20           }}",
+                    escape_rust_cstr(err_param)
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
+    if ret_rust_ty == "()" {
+        writeln!(
+            code,
+            "            {call_expr};\n\
+             \x20           if err.kind != -1 {{\n\
+             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+             \x20           }}\n\
+             \x20           Ok(SteelVal::Void)"
+        )
+        .unwrap();
+    } else {
+        writeln!(code, "            let ret = {call_expr};").unwrap();
+        let ret_rt = real_type(&f.return_type, false);
+        let convert_expr = if let Some(kname) = ret_rt.strip_prefix("KeyDict_") {
+            format!(
+                "keydict_to_steel((&raw const ret).cast(), (&raw const {kname}_table.0).cast::<Key>(), {kname}_table.0.len())"
+            )
+        } else {
+            match ret_rt.as_str() {
+                "Boolean" => "bool_to_steel(ret)".to_owned(),
+                "Integer" => "integer_to_steel(ret)".to_owned(),
+                "Float" => "float_to_steel(ret)".to_owned(),
+                "Buffer" | "Window" | "Tabpage" => "handle_to_steel(ret)".to_owned(),
+                "String" => "string_to_steel(ret)".to_owned(),
+                "Array" => "array_to_steel(ret)".to_owned(),
+                "Dict" => "dict_to_steel(ret)".to_owned(),
+                "Object" => "object_to_steel(&ret)".to_owned(),
+                other => panic!(
+                    "unsupported Steel API return type: {other:?} (from {:?})",
+                    f.return_type
+                ),
+            }
+        };
+        if f.ret_alloc {
+            writeln!(
+                code,
+                "            if err.kind != -1 {{\n\
+                 \x20               api_free_{}(ret);\n\
+                 \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                 \x20           }}\n\
+                 \x20           let out = {convert_expr};\n\
+                 \x20           api_free_{}(ret);\n\
+                 \x20           Ok(out)",
+                ret_rt.to_ascii_lowercase(),
+                ret_rt.to_ascii_lowercase()
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                code,
+                "            if err.kind != -1 {{\n\
+                 \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                 \x20           }}\n\
+                 \x20           Ok({convert_expr})"
+            )
+            .unwrap();
+        }
+    }
+
+    writeln!(
+        code,
+        "        }}\n\
+         \x20   }}))\n\
+         \x20   .unwrap_or_else(|_| {{\n\
+         \x20       Err(SteelErr::new(\n\
+         \x20           ErrorKind::Generic,\n\
+         \x20           \"internal panic in {api_name}\".into(),\n\
+         \x20       ))\n\
+         \x20   }}))\n\
+         }}\n"
+    )
+    .unwrap();
+}

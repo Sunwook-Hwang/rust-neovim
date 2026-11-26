@@ -1392,3 +1392,160 @@ fn pure_rust_api_metadata_matches_baseline_generated_header_when_present() {
         "pure-Rust api_metadata msgpack diverged from gen_api_metadata.lua"
     );
 }
+
+#[test]
+fn steel_overlay_off_keeps_rpc_lua_metadata_bytes_identical() {
+    use build_codegen::api_dispatch::{
+        load_api_dispatch_from_upstream, load_api_dispatch_from_upstream_with_steel,
+        render_api_dispatch_wrappers_rs, render_api_keysets_rs, render_lua_api_bindings_rs,
+    };
+    use build_codegen::api_metadata::generate_api_metadata_from_upstream;
+
+    let root = repo_root();
+    let upstream = root.join("upstream/neovim");
+    let api_dir = upstream.join("src/nvim/api");
+    if !api_dir.exists() {
+        return;
+    }
+
+    let default_model = load_api_dispatch_from_upstream(&api_dir);
+    let steel_off_model = load_api_dispatch_from_upstream_with_steel(&api_dir, false);
+
+    assert_eq!(
+        render_api_keysets_rs(&default_model.keysets),
+        render_api_keysets_rs(&steel_off_model.keysets),
+        "api_keysets.rs changed when steel overlay is OFF"
+    );
+    assert_eq!(
+        render_api_dispatch_wrappers_rs(&default_model),
+        render_api_dispatch_wrappers_rs(&steel_off_model),
+        "api_dispatch_wrappers.rs changed when steel overlay is OFF"
+    );
+    assert_eq!(
+        render_lua_api_bindings_rs(&default_model),
+        render_lua_api_bindings_rs(&steel_off_model),
+        "lua_api_bindings.rs changed when steel overlay is OFF"
+    );
+    let (meta_default, _) =
+        generate_api_metadata_from_upstream(&upstream, &default_model.exported_functions);
+    let (meta_off, _) =
+        generate_api_metadata_from_upstream(&upstream, &steel_off_model.exported_functions);
+    assert_eq!(
+        meta_default, meta_off,
+        "api_metadata.bin bytes changed when steel overlay is OFF"
+    );
+    assert!(
+        !steel_off_model
+            .functions
+            .iter()
+            .any(|f| f.name == "nvim_exec_steel"),
+        "nvim_exec_steel must not appear when steel overlay is OFF"
+    );
+}
+
+#[test]
+fn steel_overlay_on_and_api_steel_renderer_cover_all_public_apis() {
+    use build_codegen::api_dispatch::{
+        load_api_dispatch_from_upstream_with_steel, render_api_dispatch_wrappers_rs,
+        render_lua_api_bindings_rs,
+    };
+    use build_codegen::api_metadata::generate_api_metadata_from_upstream;
+    use build_codegen::api_steel::{render_steel_api_bindings_rs, steel_api_function_names};
+
+    let root = repo_root();
+    let upstream = root.join("upstream/neovim");
+    let api_dir = upstream.join("src/nvim/api");
+    if !api_dir.exists() {
+        return;
+    }
+
+    let model = load_api_dispatch_from_upstream_with_steel(&api_dir, true);
+
+    // 1. `nvim_exec_steel` is present across RPC, Lua, Steel, and api_metadata.bin.
+    let rpc_code = render_api_dispatch_wrappers_rs(&model);
+    let lua_code = render_lua_api_bindings_rs(&model);
+    let steel_code = render_steel_api_bindings_rs(&model);
+    let (meta_bytes, _) = generate_api_metadata_from_upstream(&upstream, &model.exported_functions);
+
+    assert!(rpc_code.contains("handle_nvim_exec_steel"));
+    assert!(lua_code.contains("nlua_api_nvim_exec_steel"));
+    assert!(steel_code.contains("fn steel_api_nvim_exec_steel("));
+    assert!(
+        model
+            .exported_functions
+            .iter()
+            .any(|f| f.name == "nvim_exec_steel"
+                && f.return_type == "Object"
+                && f.parameters
+                    == vec![
+                        ("String".to_owned(), "code".to_owned()),
+                        ("Array".to_owned(), "args".to_owned()),
+                    ]),
+        "nvim_exec_steel metadata entry mismatch"
+    );
+    assert!(
+        meta_bytes
+            .windows(b"nvim_exec_steel".len())
+            .any(|w| w == b"nvim_exec_steel"),
+        "api_metadata.bin missing nvim_exec_steel"
+    );
+
+    // 2. 100% coverage of Lua-exposed + `_vim*` API functions, including key FLASH symbols.
+    let names = steel_api_function_names(&model);
+    let expected_count = model
+        .functions
+        .iter()
+        .filter(|f| f.lua || f.name.starts_with("_vim"))
+        .count();
+    assert_eq!(names.len(), expected_count);
+    for required in [
+        "nvim_buf_get_lines",
+        "nvim_buf_set_lines",
+        "nvim_buf_get_text",
+        "nvim_buf_set_extmark",
+        "nvim_create_autocmd",
+        "nvim_create_augroup",
+        "nvim_create_user_command",
+        "nvim_create_buf",
+        "nvim_open_win",
+        "nvim_set_hl",
+        "nvim_get_hl",
+        "nvim_set_keymap",
+        "nvim_set_option_value",
+        "nvim_get_option_value",
+        "nvim_exec2",
+        "nvim_eval",
+        "nvim_exec_steel",
+    ] {
+        assert!(
+            names.contains(&required),
+            "steel_api_bindings missing {required}"
+        );
+        assert!(
+            steel_code.contains(&format!(
+                "BuiltInFunctionType::Context(steel_api_{required})"
+            )),
+            "build_api_module missing registration for {required}"
+        );
+    }
+
+    // 3. Structural invariants: module builder, reentrancy guard, panic catch, E5560,
+    //    textlock, KeyDict conversion, and null `lstate` for `nvim_buf_get_lines`.
+    assert!(steel_code.contains("BuiltInModule::new(\"rvim/api\")"));
+    assert!(steel_code.contains("crate::steel::push_vm_core(ctx)"));
+    assert!(steel_code.contains("std::panic::catch_unwind"));
+    assert!(steel_code.contains("crate::steel::is_deferred_safe()"));
+    assert!(steel_code.contains("steel_to_keydict("));
+    assert!(steel_code.contains("keydict_to_steel("));
+    assert!(steel_code.contains("// SAFETY:"));
+
+    // `nvim_buf_get_lines` has `has_lua_imp = true` and must pass `core::ptr::null_mut()` for `lstate`.
+    let get_lines_start = steel_code
+        .find("fn steel_api_nvim_buf_get_lines(")
+        .expect("steel_api_nvim_buf_get_lines");
+    let get_lines_body = &steel_code[get_lines_start..get_lines_start + 2000];
+    assert!(
+        get_lines_body.contains("core::ptr::null_mut()"),
+        "nvim_buf_get_lines must pass null lstate for Arena-backed Array output"
+    );
+}
