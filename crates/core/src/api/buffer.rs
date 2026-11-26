@@ -443,10 +443,11 @@ pub(crate) unsafe fn get_lines_steel(
             std::string::String::new()
         } else {
             // SAFETY: The memline lookup supplies an initialized slice of this length.
-            std::string::String::from_utf8_lossy(unsafe {
-                core::slice::from_raw_parts(data, len as usize)
-            })
-            .into_owned()
+            let bytes = unsafe { core::slice::from_raw_parts(data, len as usize) };
+            match core::str::from_utf8(bytes) {
+                Ok(text) => text.to_owned(),
+                Err(_) => std::string::String::from_utf8_lossy(bytes).into_owned(),
+            }
         };
         if let Some(first_newline) = text.find('\n')
             && !text.as_bytes()[..first_newline].contains(&0)

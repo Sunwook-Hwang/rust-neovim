@@ -1524,16 +1524,21 @@ fn steel_overlay_on_and_api_steel_renderer_cover_all_public_apis() {
             names.contains(&required),
             "steel_api_bindings missing {required}"
         );
+        let kind = if required == "nvim_get_option_value" {
+            "Reference"
+        } else {
+            "Context"
+        };
         assert!(
             steel_code.contains(&format!(
-                "BuiltInFunctionType::Context(steel_api_{required})"
+                "BuiltInFunctionType::{kind}(steel_api_{required})"
             )),
             "build_api_module missing registration for {required}"
         );
     }
 
     // 3. Structural invariants: module builder, reentrancy guard, panic catch, E5560,
-    //    textlock, KeyDict conversion, and null `lstate` for `nvim_buf_get_lines`.
+    //    textlock, KeyDict conversion, and the direct `nvim_buf_get_lines` path.
     assert!(steel_code.contains("BuiltInModule::new(\"rvim/api\")"));
     assert!(steel_code.contains("crate::steel::push_vm_core(ctx)"));
     assert!(steel_code.contains("std::panic::catch_unwind"));
@@ -1542,13 +1547,13 @@ fn steel_overlay_on_and_api_steel_renderer_cover_all_public_apis() {
     assert!(steel_code.contains("keydict_to_steel("));
     assert!(steel_code.contains("// SAFETY:"));
 
-    // `nvim_buf_get_lines` has `has_lua_imp = true` and must pass `core::ptr::null_mut()` for `lstate`.
-    let get_lines_start = steel_code
-        .find("fn steel_api_nvim_buf_get_lines(")
+    let (_, get_lines_tail) = steel_code
+        .split_once("fn steel_api_nvim_buf_get_lines(")
         .expect("steel_api_nvim_buf_get_lines");
-    let get_lines_body = &steel_code[get_lines_start..get_lines_start + 2000];
+    let get_lines_body = get_lines_tail.split("\nfn ").next().unwrap();
     assert!(
-        get_lines_body.contains("core::ptr::null_mut()"),
-        "nvim_buf_get_lines must pass null lstate for Arena-backed Array output"
+        get_lines_body
+            .contains("crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, &mut err)"),
+        "nvim_buf_get_lines must call the direct Steel buffer reader"
     );
 }
