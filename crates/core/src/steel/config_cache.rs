@@ -7,10 +7,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use steel::steel_vm::engine::StartupProgramImage;
+use xxhash_rust::xxh3::xxh3_128;
 
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCM2";
+const MAGIC: &[u8] = b"RVISCM3";
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 thread_local! {
@@ -94,7 +95,7 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
     }
     let body = bytes.strip_prefix(MAGIC)?.strip_prefix(key.as_slice())?;
     let (expected, payload) = body.split_at_checked(16)?;
-    if expected != StartupProgramImage::content_hash(payload) {
+    if expected != xxh3_128(payload).to_le_bytes() {
         return None;
     }
     let mut image = StartupProgramImage::from_bytes(payload).ok()?;
@@ -123,7 +124,7 @@ fn write_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()
     let result = (|| {
         file.write_all(MAGIC)?;
         file.write_all(&key)?;
-        file.write_all(&StartupProgramImage::content_hash(payload))?;
+        file.write_all(&xxh3_128(payload).to_le_bytes())?;
         file.write_all(payload)?;
         drop(file);
         fs::rename(&tmp, path)
