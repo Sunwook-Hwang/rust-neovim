@@ -14,10 +14,14 @@ use crate::script::{Object, ScriptError, ScriptFn};
 
 use super::runtime::generic;
 
+type AutocmdMapTemplate = ([SteelVal; 7], HashMap<SteelVal, SteelVal>);
+
 thread_local! {
     static FOREIGN_FACTORY: Cell<Option<i32>> = const { Cell::new(None) };
-    static AUTOCMD_KEYS: [SteelVal; 7] =
-        ["id", "event", "file", "match", "buf", "data", "group"].map(|key| SteelVal::StringV(key.into()));
+    static AUTOCMD_MAP_TEMPLATE: AutocmdMapTemplate = (
+        ["id", "event", "file", "match", "buf", "data", "group"].map(|key| SteelVal::StringV(key.into())),
+        HashMap::new(),
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -211,8 +215,8 @@ fn type_name(v: &SteelVal) -> &'static str {
 /// `args` is the live argument dictionary built by the autocmd dispatcher.
 pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
     let result: Result<bool, SteelErr> = (|| {
-        let args = AUTOCMD_KEYS.with(|keys| -> Result<SteelVal, SteelErr> {
-            let mut map = HashMap::new();
+        let args = AUTOCMD_MAP_TEMPLATE.with(|(keys, template)| -> Result<SteelVal, SteelErr> {
+            let mut map = template.new_from();
             // SAFETY: entries and keys are readable until we invoke the callback.
             for field in unsafe { core::slice::from_raw_parts(args.items, args.size) } {
                 // SAFETY: the dispatcher uses static NUL-terminated field names.
