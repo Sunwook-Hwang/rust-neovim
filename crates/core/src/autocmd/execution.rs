@@ -230,10 +230,15 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
 /// callbacks. A truthy result (or a native panic) deletes the autocmd.
 unsafe fn script_callback(cb: crate::value::Callback, arg: &ApiObject) -> bool {
     use crate::script::{AutocmdEvent, NativeEvent, NativeRef, Object, ScriptEngine, native};
-    // SAFETY: `arg` is the dict built by `callback`, valid for this call.
-    let table = unsafe { crate::script::api_object::from_api(arg) };
     // SAFETY: kinds 4 and 5 store their ref in `lua_ref`.
     let id = unsafe { cb.data.lua_ref };
+    #[cfg(feature = "steel")]
+    if cb.kind == crate::script::CALLBACK_STEEL {
+        // SAFETY: `arg` is the live dict built by `callback`.
+        return unsafe { crate::steel::call_autocmd_ref(id, arg.data.dict) };
+    }
+    // SAFETY: `arg` is the live dict built by `callback`.
+    let table = unsafe { crate::script::api_object::from_api(arg) };
     if cb.kind == crate::script::CALLBACK_NATIVE {
         let Object::Dict(fields) = table else {
             unreachable!("autocmd argument is a dict")

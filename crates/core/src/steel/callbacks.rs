@@ -9,12 +9,15 @@ use steel::rvals::{AsRefSteelVal, Custom, IntoSteelVal, SteelHashMap, SteelVecto
 use steel::steel_vm::{VmCore, engine::Engine};
 use steel::{HashMap, SteelErr, SteelVal};
 
+use crate::decoration::ApiDict;
 use crate::script::{Object, ScriptError, ScriptFn};
 
 use super::runtime::generic;
 
 thread_local! {
     static FOREIGN_FACTORY: Cell<Option<i32>> = const { Cell::new(None) };
+    static AUTOCMD_KEYS: [SteelVal; 7] =
+        ["id", "event", "file", "match", "buf", "data", "group"].map(|key| SteelVal::StringV(key.into()));
 }
 
 #[derive(Clone, Debug)]
@@ -204,6 +207,53 @@ fn type_name(v: &SteelVal) -> &'static str {
     }
 }
 
+/// # Safety
+/// `args` is the live argument dictionary built by the autocmd dispatcher.
+pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
+    let result: Result<bool, SteelErr> = (|| {
+        let args = AUTOCMD_KEYS.with(|keys| -> Result<SteelVal, SteelErr> {
+            let mut map = HashMap::new();
+            // SAFETY: entries and keys are readable until we invoke the callback.
+            for field in unsafe { core::slice::from_raw_parts(args.items, args.size) } {
+                // SAFETY: the dispatcher uses static NUL-terminated field names.
+                let index = match unsafe { crate::options::bytes(field.key.data) } {
+                    b"id" => 0,
+                    b"event" => 1,
+                    b"file" => 2,
+                    b"match" => 3,
+                    b"buf" => 4,
+                    b"data" => 5,
+                    b"group" => 6,
+                    _ => unreachable!("unexpected autocmd argument field"),
+                };
+                // SAFETY: the object is still live. Only data can contain arbitrary
+                // editor values, including callbacks owned by another engine.
+                let value = unsafe {
+                    if index == 5 {
+                        object_to_steel(&crate::script::api_object::from_api(&field.value))?
+                    } else {
+                        super::convert::object_to_steel(&field.value)
+                    }
+                };
+                map.insert(keys[index].clone(), value);
+            }
+            Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))))
+        })?;
+        match super::call_ref_vec(id, vec![args])? {
+            SteelVal::Void => Ok(false),
+            SteelVal::BoolV(detach) => Ok(detach),
+            value => Ok(steel_to_object(&value)?.is_truthy()),
+        }
+    })();
+    match result {
+        Ok(detach) => detach,
+        Err(error) => {
+            crate::script::report_error("Steel callback", &super::error_text(&error));
+            false
+        }
+    }
+}
+
 pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
     let result = args
         .iter()
@@ -223,7 +273,7 @@ pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, Script
         .map(object_to_steel)
         .collect::<Result<Vec<_>, _>>()
         .map_err(to_script)?;
-    let result = super::call_ref(id, &args).map_err(to_script)?;
+    let result = super::call_ref_vec(id, args).map_err(to_script)?;
     steel_to_object(&result).map_err(to_script)
 }
 
@@ -244,7 +294,7 @@ mod tests {
             Ok(Object::Fn(f)) if f.engine() == crate::script::ScriptEngine::Native
         ));
 
-        let result = super::super::runtime::call_value(&callable, vec![SteelVal::IntV(40)]);
+        let result = super::super::runtime::call_value(callable.clone(), vec![SteelVal::IntV(40)]);
         assert_eq!(result.unwrap(), SteelVal::IntV(42));
         drop(callable);
         super::super::shutdown();
@@ -269,7 +319,7 @@ mod tests {
     fn foreign_callback_errors_return_to_steel() {
         let err = ScriptFn::from_closure(|_| Err(ScriptError::new("failed native callback")));
         let callable = object_to_steel(&Object::Fn(err)).unwrap();
-        let result = super::super::runtime::call_value(&callable, vec![]).unwrap_err();
+        let result = super::super::runtime::call_value(callable.clone(), vec![]).unwrap_err();
         assert!(result.to_string().contains("failed native callback"));
         assert_eq!(
             super::super::eval_str("(+ 40 2)").unwrap(),

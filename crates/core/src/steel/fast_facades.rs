@@ -823,11 +823,10 @@ fn fast_keymap_del(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<Ste
 // ---------------------------------------------------------------------------
 
 fn fast_fn_call(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
-    let _vm_guard = crate::steel::push_vm_core(ctx);
-    Some(fast_fn_call_inner(args))
+    Some(fast_fn_call_inner(ctx, args))
 }
 
-fn fast_fn_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+fn fast_fn_call_inner(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.is_empty() {
         return Err(SteelErr::new(
             ErrorKind::ArityMismatch,
@@ -841,8 +840,17 @@ fn fast_fn_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         ));
     }
     let name_bytes = extract_str_bytes(&args[0], "fn/call: function name must be a string")?;
-    let mut name_c = StackCString::from_bytes(name_bytes);
     let call_args = &args[1..];
+    if let (b"strlen", [SteelVal::StringV(text)]) = (name_bytes, call_args) {
+        let bytes = text.as_bytes();
+        // Vimscript strlen counts bytes. Strings with NULs become blobs at the API boundary.
+        if !bytes.contains(&0) {
+            return Ok(SteelVal::IntV(bytes.len() as isize));
+        }
+    }
+
+    let _vm_guard = crate::steel::push_vm_core(ctx);
+    let mut name_c = StackCString::from_bytes(name_bytes);
     let mut err = ApiError {
         kind: -1,
         message: ptr::null_mut(),

@@ -922,6 +922,19 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
         crate::allocation::xfree(translated.cast());crate::allocation::xfree(owned.cast());ret
     }
 });
+#[cfg(feature = "steel")]
+/// # Safety
+/// The caller supplies a writable result slot on the editor thread.
+pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
+    // SAFETY: no argument slots are read and the result is live through the call.
+    unsafe {
+        (*ret).kind = NUMBER;
+        (*ret).data.number = 0;
+        crate::steel::commands::call_named(name, ptr::null_mut(), 0, ret);
+        retired::update_force_abort();
+    }
+}
+
 function!(call_simple_luafunc,reovim_user_call_simple_luafunc,(h,key:*const u8,length:usize,result:*mut Value)->i32,{
     unsafe {
         (*result).kind=NUMBER;(*result).data.number=0;

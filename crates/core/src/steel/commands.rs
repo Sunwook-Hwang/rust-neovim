@@ -138,8 +138,10 @@ pub(crate) unsafe extern "C-unwind" fn ex_steeldo(eap: *mut Exarg) {
                         .map_err(|_| runtime::generic("buffer line is not valid UTF-8"))?;
                     (SteelVal::StringV(line.into()), text.to_bytes().len())
                 };
-                let value =
-                    runtime::call_value(&function, vec![line, SteelVal::IntV(number as isize)])?;
+                let value = runtime::call_value(
+                    function.clone(),
+                    vec![line, SteelVal::IntV(number as isize)],
+                )?;
                 let mut new = match value {
                     SteelVal::StringV(text) => text.as_bytes().to_vec(),
                     SteelVal::IntV(_) | SteelVal::NumV(_) => value.to_string().into_bytes(),
@@ -207,7 +209,7 @@ pub(crate) unsafe extern "C" fn f_steeleval(args: *mut Value, ret: *mut Value, _
             (source.to_owned(), input)
         };
         let function = super::eval_str(&format!("(lambda (_A)\n{source}\n)"))?;
-        let value = runtime::call_value(&function, vec![input])?;
+        let value = runtime::call_value(function, vec![input])?;
         // SAFETY: the caller still owns the output slot.
         unsafe { crate::api::converter::script_result(&steel_to_object(&value)?, ret) };
         Ok(())
@@ -281,7 +283,7 @@ pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *
         }
         let function = named_function(source_text(name)?)?;
         // SAFETY: arguments remain valid until the synchronous editor call returns.
-        unsafe { call_typvals(&function, args, argc, ret) }
+        unsafe { call_typvals(function, args, argc, ret) }
     });
 }
 
@@ -307,7 +309,7 @@ pub(crate) fn function_exists(name: &[u8]) -> bool {
 
 /// SAFETY: arguments and result follow the Vimscript function call contract.
 unsafe fn call_typvals(
-    function: &SteelVal,
+    function: SteelVal,
     args: *mut Value,
     argc: i32,
     ret: *mut Value,
@@ -318,7 +320,18 @@ unsafe fn call_typvals(
             .map(|i| object_to_steel(&crate::api::converter::script_arg(args.add(i as usize))))
             .collect::<Result<Vec<_>, _>>()?;
         let result = runtime::call_value(function, values)?;
-        crate::api::converter::script_result(&steel_to_object(&result)?, ret);
+        if let SteelVal::StringV(text) = result {
+            let bytes = text.as_bytes();
+            *ret = crate::value::decode::reovim_decode_string(
+                crate::api::helpers::helpers_hf::decode(),
+                bytes.as_ptr(),
+                bytes.len(),
+                false,
+                false,
+            );
+        } else {
+            crate::api::converter::script_result(&steel_to_object(&result)?, ret);
+        }
         Ok(())
     }
 }

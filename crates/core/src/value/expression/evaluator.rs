@@ -203,8 +203,14 @@ evaluation!(may_call_simple_func, reovim_may_call_simple_func, (e: *const Evalua
         if *whitespace(parens.add(2).cast_mut()) != 0 {
             return 2;
         }
-        if cfg!(feature = "steel") && bytes.starts_with(b"v:steel.") {
-            return 2; // The parser resolves Steel names and uses the same call path as :call.
+        #[cfg(feature = "steel")]
+        if let Some(name) = bytes[..offset].strip_prefix(b"v:steel.") {
+            if !name.is_empty() && parser::skip_luafunc_name(e, arg.add(8)) == parens {
+                // SAFETY: the caller owns the writable result slot.
+                userfunc::call_simple_steel(name, ret);
+                return 1;
+            }
+            return 2;
         }
         if bytes.starts_with(b"v:lua.") {
             let p = arg.add(6);

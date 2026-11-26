@@ -24,7 +24,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 #[allow(unused_imports)]
-pub(crate) use callbacks::{call_ref_discard, call_ref_object, object_to_steel, steel_to_object};
+pub(crate) use callbacks::{
+    call_autocmd_ref, call_ref_discard, call_ref_object, object_to_steel, steel_to_object,
+};
 #[allow(unused_imports)]
 pub(crate) use runtime::{VmCoreGuard, push_vm_core, shutdown};
 #[allow(unused_imports)]
@@ -94,7 +96,7 @@ pub(crate) fn call_ref(id: i32, args: &[SteelVal]) -> Result<SteelVal, SteelErr>
 /// [`call_ref`] taking ownership of the argument vector (no copy).
 pub(crate) fn call_ref_vec(id: i32, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
     let func = refs::get(id).ok_or_else(|| runtime::generic(format!("invalid Steel ref {id}")))?;
-    runtime::call_value(&func, args)
+    runtime::call_value(func, args)
 }
 
 /// [`call_ref`] from a fast (uv) callback: marks the fast context for its duration

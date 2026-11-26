@@ -90,7 +90,7 @@ pub(crate) fn is_initialized() -> bool {
 
 /// Call `func`: through the innermost running builtin's `VmCore` when Steel is on the
 /// stack, otherwise through the engine. Never unwinds.
-pub(crate) fn call_value(func: &SteelVal, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
+pub(crate) fn call_value(func: SteelVal, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
     match VM_STACK.with_borrow(|s| s.last().copied()) {
         // SAFETY: the pointer was pushed by `push_vm_core` from the `&mut VmCore` the VM
         // passed to a builtin that is still running further up this thread's stack; its
@@ -98,13 +98,10 @@ pub(crate) fn call_value(func: &SteelVal, args: Vec<SteelVal>) -> Result<SteelVa
         // the guard pops it. Builtins reached from this call push and pop their own
         // pointers before we resume, so accesses stay properly nested. The vendored
         // `call_function_reentrant` catches panics and restores the VM on error.
-        Some(vm) => unsafe { (*vm).call_function_reentrant(func, args) },
-        None => {
-            let func = func.clone();
-            with_engine(move |engine| {
-                caught("Steel call", || engine.call_function_with_args(func, args))
-            })
-        }
+        Some(vm) => unsafe { (*vm).call_function_reentrant(&func, args) },
+        None => with_engine(move |engine| {
+            caught("Steel call", || engine.call_function_with_args(func, args))
+        }),
     }
 }
 
