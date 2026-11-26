@@ -413,14 +413,14 @@ fn edit_start_char(item: &Json, lnum: i64) -> Option<i64> {
 }
 
 /// `vim.lsp.completion._lsp_to_complete_items`.
-pub(crate) fn lsp_to_complete_items(
-    result: &Json,
+fn lsp_to_complete_items(
+    items: Vec<Json>,
+    is_incomplete: bool,
     prefix: &[u8],
     client_id: Option<i64>,
     context: Option<WordContext<'_>>,
     opts: MatchOptions,
 ) -> Vec<CompleteItem> {
-    let items = get_items(result);
     let filter = prefix.iter().any(u8::is_ascii_alphanumeric);
     let matches = |item: &Json| {
         if !filter {
@@ -497,16 +497,12 @@ pub(crate) fn lsp_to_complete_items(
         });
     }
 
-    let sort_key = |c: &CompleteItem| {
-        get_str(&c.completion_item, "sortText")
-            .unwrap_or_else(|| label(&c.completion_item))
-            .as_bytes()
-            .to_vec()
-    };
-    let fuzzy_sort = opts.fuzzy_score.is_some()
-        && !opts.nosort
-        && !truthy(get(result, "isIncomplete"))
-        && !prefix.is_empty();
+    fn sort_key(candidate: &CompleteItem) -> &str {
+        get_str(&candidate.completion_item, "sortText")
+            .unwrap_or_else(|| label(&candidate.completion_item))
+    }
+    let fuzzy_sort =
+        opts.fuzzy_score.is_some() && !opts.nosort && !is_incomplete && !prefix.is_empty();
     if !opts.custom_comparator {
         lua_sort(&mut candidates, &|a, b| {
             let a_score = a.fuzzy_score.unwrap_or_default();
@@ -534,7 +530,8 @@ pub(crate) fn convert_results(
     encoding: OffsetEncoding,
     opts: MatchOptions,
 ) -> (Vec<CompleteItem>, Option<usize>) {
-    let min_start_char = get_items(result)
+    let items = get_items(result);
+    let min_start_char = items
         .iter()
         .filter_map(|item| edit_start_char(item, lnum))
         .min();
@@ -553,7 +550,14 @@ pub(crate) fn convert_results(
         lnum,
         encoding,
     });
-    let matches = lsp_to_complete_items(result, prefix, client_id, context, opts);
+    let matches = lsp_to_complete_items(
+        items,
+        truthy(get(result, "isIncomplete")),
+        prefix,
+        client_id,
+        context,
+        opts,
+    );
     (matches, server_start_boundary)
 }
 

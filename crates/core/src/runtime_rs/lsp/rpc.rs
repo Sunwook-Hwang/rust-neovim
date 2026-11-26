@@ -71,10 +71,10 @@ pub(crate) enum RequestId {
 }
 
 impl RequestId {
-    fn to_json(&self) -> Json {
+    fn into_json(self) -> Json {
         match self {
-            RequestId::Int(n) => Json::Int(*n),
-            RequestId::Str(s) => Json::Str(s.clone()),
+            RequestId::Int(n) => Json::Int(n),
+            RequestId::Str(s) => Json::Str(s),
         }
     }
 
@@ -106,12 +106,16 @@ impl ResponseError {
     }
 
     pub(crate) fn to_json(&self) -> Json {
+        self.clone().into_json()
+    }
+
+    fn into_json(self) -> Json {
         let mut map = vec![
             ("code".to_string(), Json::Int(self.code)),
-            ("message".to_string(), Json::Str(self.message.clone())),
+            ("message".to_string(), Json::Str(self.message)),
         ];
-        if let Some(data) = &self.data {
-            map.push(("data".to_string(), data.clone()));
+        if let Some(data) = self.data {
+            map.push(("data".to_string(), data));
         }
         Json::Object(map)
     }
@@ -202,26 +206,30 @@ impl Message {
     }
 
     pub(crate) fn to_json(&self) -> Json {
+        self.clone().into_json()
+    }
+
+    fn into_json(self) -> Json {
         let mut map: JsonMap = vec![("jsonrpc".to_string(), Json::Str("2.0".into()))];
         match self {
             Message::Request { id, method, params } => {
-                map.push(("id".to_string(), id.to_json()));
-                map.push(("method".to_string(), Json::Str(method.clone())));
+                map.push(("id".to_string(), id.into_json()));
+                map.push(("method".to_string(), Json::Str(method)));
                 if let Some(params) = params {
-                    map.push(("params".to_string(), params.clone()));
+                    map.push(("params".to_string(), params));
                 }
             }
             Message::Notification { method, params } => {
-                map.push(("method".to_string(), Json::Str(method.clone())));
+                map.push(("method".to_string(), Json::Str(method)));
                 if let Some(params) = params {
-                    map.push(("params".to_string(), params.clone()));
+                    map.push(("params".to_string(), params));
                 }
             }
             Message::Response { id, result } => {
-                map.push(("id".to_string(), id.to_json()));
+                map.push(("id".to_string(), id.into_json()));
                 match result {
-                    Ok(result) => map.push(("result".to_string(), result.clone())),
-                    Err(err) => map.push(("error".to_string(), err.to_json())),
+                    Ok(result) => map.push(("result".to_string(), result)),
+                    Err(err) => map.push(("error".to_string(), err.into_json())),
                 }
             }
         }
@@ -229,8 +237,8 @@ impl Message {
     }
 
     /// The message as `Content-Length` framed bytes.
-    pub(crate) fn encode(&self) -> Vec<u8> {
-        frame(&self.to_json().encode())
+    pub(crate) fn encode(self) -> Vec<u8> {
+        frame(&self.into_json().encode())
     }
 }
 

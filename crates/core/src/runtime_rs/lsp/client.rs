@@ -441,7 +441,7 @@ impl Client {
     }
 
     /// `Client:encode_and_send`.
-    fn send(&mut self, message: &Message) -> bool {
+    fn send(&mut self, message: Message) -> bool {
         if super::log::enabled(super::state::LogLevel::Debug) {
             super::log::debug(&["rpc.send".into(), (&message.to_json()).into()]);
         }
@@ -460,7 +460,7 @@ impl Client {
         reply: Reply,
     ) -> Option<i64> {
         let id = self.rpc.next_id();
-        let sent = self.send(&Message::Request {
+        let sent = self.send(Message::Request {
             id: RequestId::Int(id),
             method: method.to_string(),
             params,
@@ -474,7 +474,7 @@ impl Client {
 
     /// `rpc.notify`.
     pub(crate) fn rpc_notify(&mut self, method: &str, params: Option<Json>) -> bool {
-        self.send(&Message::Notification {
+        self.send(Message::Notification {
             method: method.to_string(),
             params,
         })
@@ -486,7 +486,7 @@ impl Client {
         id: RequestId,
         result: Result<Json, ResponseError>,
     ) -> bool {
-        self.send(&Message::Response { id, result })
+        self.send(Message::Response { id, result })
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
