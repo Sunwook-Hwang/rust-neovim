@@ -66,25 +66,25 @@ fn find_lib_kind(
     let static_file = format!("lib{name}.a");
     let dylib_file = format!("lib{name}.{dylib_ext}");
 
-    if prefer_static {
-        for dir in search_dirs {
-            if dir.join(&static_file).is_file() {
+    // Search in directory priority order (PREFIX_PATH / DEPS_PREFIX before
+    // system directories) so a bundled archive in an earlier prefix is never
+    // shadowed by a system shared library in a later directory.
+    // Within a single directory, honor `prefer_static` when both exist.
+    for dir in search_dirs {
+        let has_static = dir.join(&static_file).is_file();
+        let has_dylib = dir.join(&dylib_file).is_file();
+        if prefer_static {
+            if has_static {
                 return "static";
             }
-        }
-        for dir in search_dirs {
-            if dir.join(&dylib_file).is_file() {
+            if has_dylib {
                 return "dylib";
             }
-        }
-    } else {
-        for dir in search_dirs {
-            if dir.join(&dylib_file).is_file() {
+        } else {
+            if has_dylib {
                 return "dylib";
             }
-        }
-        for dir in search_dirs {
-            if dir.join(&static_file).is_file() {
+            if has_static {
                 return "static";
             }
         }
