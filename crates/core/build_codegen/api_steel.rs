@@ -106,6 +106,7 @@ fn emit_steel_api_fn(
 ) {
     let api_name = &f.name;
     let direct_buffer_lines = api_name == "nvim_buf_get_lines";
+    let borrowed_buffer_lines = api_name == "nvim_buf_set_lines";
     let nargs = f.parameters.len();
     let plural = if nargs == 1 { "" } else { "s" };
 
@@ -136,6 +137,9 @@ fn emit_steel_api_fn(
                 "Buffer" | "Window" | "Tabpage" => ("steel_to_handle", false),
                 "LuaRef" => ("steel_to_callback_ref", false),
                 "String" => ("steel_to_string", true),
+                "Array" if borrowed_buffer_lines && param_name == "replacement" => {
+                    ("crate::steel::convert::steel_to_line_array", true)
+                }
                 "Array" => ("steel_to_array", true),
                 "Dict" => ("steel_to_dict", true),
                 "Object" => ("steel_to_object", true),
@@ -193,7 +197,7 @@ fn emit_steel_api_fn(
     }
 
     let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    if !direct_buffer_lines {
+    if !direct_buffer_lines && !borrowed_buffer_lines {
         extern_fns
             .entry(api_name.clone())
             .or_insert((extern_params, ret_rust_ty.clone()));
@@ -344,7 +348,12 @@ fn emit_steel_api_fn(
         }
     }
 
-    let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
+    let callee = if borrowed_buffer_lines {
+        "crate::api::buffer::entry_nvim_buf_set_lines"
+    } else {
+        api_name.as_str()
+    };
+    let call_expr = format!("{callee}({})", rust_call_args.join(", "));
     if direct_buffer_lines {
         code.push_str(
             "            let ret = crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, &mut err);\n\

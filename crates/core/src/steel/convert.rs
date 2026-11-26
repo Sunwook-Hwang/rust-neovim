@@ -234,6 +234,44 @@ pub(crate) unsafe fn steel_to_array(
     arena: *mut Arena,
     err: *mut ApiError,
 ) -> ApiArray {
+    // SAFETY: `arena` and `err` are live for each element conversion.
+    unsafe { steel_to_array_with(v, arena, err, |item| steel_to_object(item, arena, err)) }
+}
+
+/// Borrow top-level replacement strings from immutable vectors and lists.
+///
+/// # Safety
+/// `arena` and `err` are live. The result may only be passed to the Rust
+/// `nvim_buf_set_lines` entry while `v` is alive. That entry validates by length
+/// and copies the bytes before mutation, so the borrowed items need no terminator.
+pub(crate) unsafe fn steel_to_line_array(
+    v: &SteelVal,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) -> ApiArray {
+    // SAFETY: The arena holds the descriptors and `v` keeps immutable elements alive.
+    unsafe {
+        steel_to_array_with(v, arena, err, |item| match item {
+            SteelVal::StringV(text) | SteelVal::SymbolV(text) => ApiObject {
+                kind: OBJ_STRING,
+                data: ApiData {
+                    string: ApiString {
+                        data: text.as_bytes().as_ptr().cast_mut(),
+                        size: text.len(),
+                    },
+                },
+            },
+            _ => steel_to_object(item, arena, err),
+        })
+    }
+}
+
+unsafe fn steel_to_array_with(
+    v: &SteelVal,
+    arena: *mut Arena,
+    err: *mut ApiError,
+    convert: impl Fn(&SteelVal) -> ApiObject,
+) -> ApiArray {
     match v {
         SteelVal::VectorV(vec) => {
             let len = vec.len();
@@ -248,7 +286,7 @@ pub(crate) unsafe fn steel_to_array(
             unsafe {
                 let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, len);
                 for (i, item) in vec.iter().enumerate() {
-                    let obj = steel_to_object(item, arena, err);
+                    let obj = convert(item);
                     if (*err).kind != -1 {
                         return ApiArray {
                             size: 0,
@@ -307,6 +345,7 @@ pub(crate) unsafe fn steel_to_array(
                 unsafe {
                     let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, len);
                     for (i, item) in items.iter().enumerate() {
+                        // Callback reentry may replace mutable elements after this borrow ends.
                         let obj = steel_to_object(item, arena, err);
                         if (*err).kind != -1 {
                             return ApiArray {
@@ -335,7 +374,7 @@ pub(crate) unsafe fn steel_to_array(
             unsafe {
                 let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, len);
                 for (i, item) in list.iter().enumerate() {
-                    let obj = steel_to_object(item, arena, err);
+                    let obj = convert(item);
                     if (*err).kind != -1 {
                         return ApiArray {
                             size: 0,
