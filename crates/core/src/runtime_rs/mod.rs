@@ -1,5 +1,7 @@
 //! Rust runtime services shared by the editor and script interfaces.
 
+#[cfg(feature = "steel")]
+pub(crate) mod breadcrumbs;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "Lua startup is the active defaults entry point")
