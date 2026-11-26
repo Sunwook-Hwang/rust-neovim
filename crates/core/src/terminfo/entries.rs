@@ -1,4 +1,5 @@
 //! Terminal families, optional database capabilities, and the verbose startup report.
+use super::reader::Terminfo;
 use crate::{
     allocation::{Arena, reovim_arena_strdup},
     decoration::ApiString,
@@ -6,7 +7,7 @@ use crate::{
     value::expression::text::reovim_kv_transstr,
 };
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_char},
     ptr,
 };
 
@@ -35,16 +36,6 @@ pub(super) struct Builtin {
 }
 #[repr(C)]
 pub(super) struct Database {
-    pub(super) open: unsafe extern "C" fn(Text) -> *mut c_void,
-    pub(super) destroy: unsafe extern "C" fn(*mut c_void),
-    pub(super) get_bool: unsafe extern "C" fn(*const c_void, i32) -> i32,
-    pub(super) get_num: unsafe extern "C" fn(*const c_void, i32) -> i32,
-    pub(super) get_str: unsafe extern "C" fn(*const c_void, i32) -> Text,
-    pub(super) ext_bool_count: unsafe extern "C" fn(*const c_void) -> usize,
-    pub(super) ext_bool_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
-    pub(super) ext_str_count: unsafe extern "C" fn(*const c_void) -> usize,
-    pub(super) ext_str_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
-    pub(super) ext_str: unsafe extern "C" fn(*const c_void, usize) -> Text,
     pub(super) bce: i32,
     pub(super) max_colors: i32,
     pub(super) lines: i32,
@@ -141,59 +132,50 @@ pub(crate) unsafe extern "C" fn terminfo_from_database(
         let Some(db) = super::retired::reovim_ti_database.0.as_ref() else {
             return false;
         };
-        let term = (db.open)(name);
-        if term.is_null() {
+        let Some(term) = Terminfo::from_term(CStr::from_ptr(name).to_bytes()) else {
             return false;
-        }
-        let copy = |s: Text| -> Text {
-            if s.is_null() {
-                ptr::null()
-            } else {
-                reovim_arena_strdup(arena, s.cast(), crate::allocation::host()).cast()
+        };
+        let copy = |s: Option<&CStr>| -> Text {
+            match s {
+                None => ptr::null(),
+                Some(s) => {
+                    reovim_arena_strdup(arena, s.as_ptr().cast(), crate::allocation::host()).cast()
+                }
             }
         };
-        (*ti).bce = (db.get_bool)(term, db.bce) != 0;
-        (*ti).max_colors = (db.get_num)(term, db.max_colors);
-        (*ti).lines = (db.get_num)(term, db.lines);
-        (*ti).columns = (db.get_num)(term, db.columns);
+        (*ti).bce = term.get_bool(db.bce);
+        (*ti).max_colors = term.get_num(db.max_colors);
+        (*ti).lines = term.get_num(db.lines);
+        (*ti).columns = term.get_num(db.columns);
         (*ti).rgb = false;
         (*ti).underline = false;
-        for i in 0..(db.ext_bool_count)(term) {
-            let name = (db.ext_bool_name)(term, i);
-            if !name.is_null() {
-                match CStr::from_ptr(name).to_bytes() {
-                    b"Tc" | b"RGB" => (*ti).rgb = true,
-                    b"Su" => (*ti).underline = true,
-                    _ => {}
-                }
+        for name in term.ext_bool_names() {
+            match name.to_bytes() {
+                b"Tc" | b"RGB" => (*ti).rgb = true,
+                b"Su" => (*ti).underline = true,
+                _ => {}
             }
         }
         for (i, &id) in db.caps.iter().enumerate() {
-            (*ti).caps[i] = copy((db.get_str)(term, id));
+            (*ti).caps[i] = copy(term.get_str(id));
         }
-        let count = (db.ext_str_count)(term);
         for (i, &cap) in db.ext_names.iter().enumerate() {
-            for j in 0..count {
-                let name = (db.ext_str_name)(term, j);
-                if !name.is_null() && CStr::from_ptr(name) == CStr::from_ptr(cap) {
-                    (*ti).caps[STANDARD + i] = copy((db.ext_str)(term, j));
-                    break;
-                }
+            let cap = CStr::from_ptr(cap);
+            if let Some((_, value)) = term.ext_strs().find(|&(name, _)| name == cap) {
+                (*ti).caps[STANDARD + i] = copy(value);
             }
         }
         for (i, &[key, shift]) in db.keys.iter().enumerate() {
-            let data = (db.get_str)(term, key);
-            if !data.is_null() {
-                (*ti).keys[i][0] = copy(data);
+            if let Some(data) = term.get_str(key) {
+                (*ti).keys[i][0] = copy(Some(data));
                 if shift != db.no_shift {
-                    (*ti).keys[i][1] = copy((db.get_str)(term, shift));
+                    (*ti).keys[i][1] = copy(term.get_str(shift));
                 }
             }
         }
         for (i, &key) in db.fkeys.iter().enumerate() {
-            (*ti).fkeys[i] = copy((db.get_str)(term, key));
+            (*ti).fkeys[i] = copy(term.get_str(key));
         }
-        (db.destroy)(term);
         true
     }
 }

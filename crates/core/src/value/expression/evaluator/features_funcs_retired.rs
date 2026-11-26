@@ -24,7 +24,7 @@ pub(super) const fn pointers<const N: usize>(list: &[&CStr]) -> [*const u8; N] {
 }
 
 /// The `has()` features of this build, in `eval/funcs.c` order. Build-configuration macros
-/// follow the REOVIM_RUST_CORE build: unibilium is required (`HAVE_UNIBILIUM`), libintl is
+/// follow the REOVIM_RUST_CORE build: the terminfo reader is built in (`HAVE_UNIBILIUM`), libintl is
 /// not used (`HAVE_WORKING_LIBINTL` unset), `HAVE_XATTR` is the Linux `sys/xattr.h` check,
 /// and `CASE_INSENSITIVE_FILENAME` is set for Windows and macOS.
 pub(super) const FEATURES: &[&CStr] = &[

@@ -25,6 +25,7 @@
 // THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 pub(crate) mod entries;
+mod reader;
 mod retired;
 
 use core::{

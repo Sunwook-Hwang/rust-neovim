@@ -23,12 +23,6 @@ unsafe impl Sync for Entry {}
 unsafe impl Sync for Builtin {}
 unsafe impl Sync for Database {}
 
-use crate::ffi::unibilium::{
-    unibi_count_ext_bool, unibi_count_ext_str, unibi_destroy, unibi_from_term, unibi_get_bool,
-    unibi_get_ext_bool_name, unibi_get_ext_str, unibi_get_ext_str_name, unibi_get_num,
-    unibi_get_str,
-};
-
 static ANSI_TERMINFO: Entry = Entry {
     bce: false,
     rgb: false,
@@ -2524,16 +2518,6 @@ pub static reovim_ti_fkey_names: [SyncText; FKEYS] = [
 ];
 
 static UNIBI: Database = Database {
-    open: unibi_from_term,
-    destroy: unibi_destroy,
-    get_bool: unibi_get_bool,
-    get_num: unibi_get_num,
-    get_str: unibi_get_str,
-    ext_bool_count: unibi_count_ext_bool,
-    ext_bool_name: unibi_get_ext_bool_name,
-    ext_str_count: unibi_count_ext_str,
-    ext_str_name: unibi_get_ext_str_name,
-    ext_str: unibi_get_ext_str,
     bce: 29,
     max_colors: 59,
     lines: 48,
