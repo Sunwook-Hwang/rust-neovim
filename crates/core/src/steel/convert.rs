@@ -26,6 +26,8 @@ use crate::api::helpers::{
     entry_api_set_error, reovim_api_helpers_host,
 };
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::script::ScriptEngine;
+use crate::script::api_object::{SCRIPT_REF, script_ref_object, script_ref_parts};
 use crate::value::Value;
 
 // Neovim `ObjectType` discriminant values (`api/private/defs.h`).
@@ -399,9 +401,10 @@ pub(crate) unsafe fn steel_to_object(
         | SteelVal::BoxedFunction(_) => {
             // SAFETY: `err` is caller-owned.
             let id = unsafe { steel_to_callback_ref(v, err) };
-            ApiObject {
-                kind: OBJ_LUAREF,
-                data: ApiData { lua_ref: id },
+            if id < 0 {
+                nil_object()
+            } else {
+                script_ref_object(ScriptEngine::Steel, id)
             }
         }
         _ => {
@@ -525,6 +528,13 @@ pub(crate) unsafe fn object_to_steel(v: &ApiObject) -> SteelVal {
             OBJ_DICT => dict_to_steel(v.data.dict),
             OBJ_BUFFER | OBJ_WINDOW | OBJ_TABPAGE => handle_to_steel(v.data.integer as i32),
             OBJ_LUAREF => SteelVal::IntV(v.data.lua_ref as isize),
+            SCRIPT_REF => match script_ref_parts(v) {
+                Some((ScriptEngine::Steel, id)) => {
+                    crate::steel::ref_value(id).unwrap_or(SteelVal::Void)
+                }
+                Some((_, id)) => SteelVal::IntV(id as isize),
+                None => SteelVal::Void,
+            },
             _ => SteelVal::Void,
         }
     }
@@ -656,5 +666,29 @@ mod tests {
         let sv_flt = unsafe { object_to_steel(&flt_obj) };
         assert_eq!(sv_int, SteelVal::IntV(big_int as isize));
         assert_eq!(sv_flt, SteelVal::NumV(3.5));
+    }
+
+    #[test]
+    fn steel_callable_uses_script_ref_kind_11_and_round_trips() {
+        fn dummy_fn(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+            Ok(SteelVal::IntV(42))
+        }
+
+        let cb = SteelVal::FuncV(dummy_fn);
+        let mut arena = ArenaGuard::new();
+        // SAFETY: `arena` is a valid empty `Arena` (callable conversion does not allocate in it).
+        let obj = unsafe { steel_to_object_checked(&cb, arena.as_mut_ptr()) }
+            .expect("callable should convert to SCRIPT_REF");
+        assert_eq!(obj.kind, SCRIPT_REF);
+        assert_ne!(obj.kind, OBJ_LUAREF);
+        let (engine, id) = script_ref_parts(&obj).expect("SCRIPT_REF should unpack");
+        assert_eq!(engine, ScriptEngine::Steel);
+        assert!(id >= 1);
+
+        // SAFETY: `obj` is a well-formed `SCRIPT_REF` `ApiObject`.
+        let round_tripped = unsafe { object_to_steel(&obj) };
+        assert!(matches!(round_tripped, SteelVal::FuncV(_)));
+
+        crate::steel::free_ref(id);
     }
 }

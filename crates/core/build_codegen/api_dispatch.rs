@@ -1270,6 +1270,18 @@ pub(super) fn render_extern_header_with_resolver(
     let mut unresolved: Vec<(&String, &(Vec<String>, String))> = Vec::new();
 
     for (fname, sig @ (params, ret)) in extern_fns {
+        if fname == "nvim_exec_steel" {
+            writeln!(
+                direct,
+                "#[inline(always)]\n\
+                 unsafe fn nvim_exec_steel(a0: ApiString, a1: ApiArray, a2: *mut Arena, a3: *mut ApiError) -> ApiObject {{\n\
+                 \x20   // SAFETY: Caller upholds the Neovim API dispatch contract.\n\
+                 \x20   unsafe {{ crate::steel::api::nvim_exec_steel(a0, a1, a2, a3) }}\n\
+                 }}"
+            )
+            .unwrap();
+            continue;
+        }
         if let Some(sym) = resolver.resolve_any_fn(fname)
             && (sym.mod_path.starts_with("crate::api") || sym.mod_path.starts_with("crate::steel"))
         {

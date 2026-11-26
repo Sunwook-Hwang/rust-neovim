@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-mod api;
+pub(crate) mod api;
 mod bridge;
 mod callbacks;
 mod commands;
