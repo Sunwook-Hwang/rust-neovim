@@ -23,12 +23,7 @@ use retired::reovim_unix_pty;
 
 use crate::ffi::libc_ext::{ioctl, killpg, ptsname};
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_pty_proc_init(
-    p: *mut c_void,
-    loop_: *mut c_void,
-    data: *mut c_void,
-) {
+pub(crate) unsafe fn reovim_pty_proc_init(p: *mut c_void, loop_: *mut c_void, data: *mut c_void) {
     unsafe {
         let c = &reovim_unix_pty;
         let proc = proc_host::native_host();
