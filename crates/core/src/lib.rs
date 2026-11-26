@@ -158,6 +158,7 @@ pub mod decoration_retired;
 pub mod highlight_group;
 
 mod runtime;
+pub(crate) mod runtime_rs;
 pub mod screen;
 
 pub mod ui;

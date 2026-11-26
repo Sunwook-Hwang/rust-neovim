@@ -55,7 +55,7 @@ const fn masks() -> [u64; 32] {
     }
     out
 }
-pub(super) const MASKS: [u64; 32] = masks();
+pub(crate) const MASKS: [u64; 32] = masks();
 
 // File-scope state of the retired C file (`SET_INIT`/`MAP_INIT` are all zero).
 pub(super) static mut hlstate_active: bool = false;
