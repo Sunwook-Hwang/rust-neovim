@@ -306,12 +306,12 @@ pub(crate) fn register<H: PluginHost>(host: &mut H) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::MockPluginHost;
+    use super::super::test_support::MockPluginEnv;
     use super::*;
 
     #[test]
     fn register_creates_augroup_and_ui_autocmds() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         register(&mut host);
         assert_eq!(host.augroups, vec![(AUGROUP.to_string(), true)]);
         assert_eq!(host.autocmds.len(), 2);

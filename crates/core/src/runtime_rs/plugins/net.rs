@@ -111,12 +111,12 @@ pub(crate) fn register<H: PluginHost>(host: &mut H) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::MockPluginHost;
+    use super::super::test_support::MockPluginEnv;
     use super::*;
 
     #[test]
     fn register_respects_guard_and_creates_autocmds() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         assert!(register(&mut host));
         assert_eq!(host.get_global_var(LOADED_VAR), Some(HostValue::Bool(true)));
         assert_eq!(host.augroups, vec![(AUGROUP.to_string(), true)]);

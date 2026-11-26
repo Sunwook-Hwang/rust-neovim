@@ -57,12 +57,12 @@ pub(crate) fn register<H: PluginHost>(host: &mut H) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::MockPluginHost;
+    use super::super::test_support::MockPluginEnv;
     use super::*;
 
     #[test]
     fn register_sets_guard_and_five_autocmds() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         assert!(register(&mut host));
         assert_eq!(host.get_global_var(LOADED_VAR), Some(HostValue::Int(1)));
         assert_eq!(host.augroups, vec![("nvim.shada".to_string(), true)]);
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn register_skips_when_already_loaded() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         host.set_global_var(LOADED_VAR, HostValue::Int(1));
         assert!(!register(&mut host));
         assert!(host.augroups.is_empty());

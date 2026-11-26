@@ -266,7 +266,7 @@ pub(crate) mod test_support {
     use super::*;
 
     #[derive(Default)]
-    pub(crate) struct MockPluginHost {
+    pub(crate) struct MockPluginEnv {
         next_id: u32,
         pub augroups: Vec<(String, bool)>,
         pub autocmds: Vec<AutocmdSpec>,
@@ -284,7 +284,7 @@ pub(crate) mod test_support {
         pub rtp: Vec<String>,
     }
 
-    impl PluginHost for MockPluginHost {
+    impl PluginHost for MockPluginEnv {
         fn create_augroup(&mut self, name: &str, clear: bool) -> u32 {
             self.next_id += 1;
             self.augroups.push((name.to_string(), clear));
@@ -388,12 +388,12 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::MockPluginHost;
+    use super::test_support::MockPluginEnv;
     use super::*;
 
     #[test]
     fn register_builtin_plugins_registers_all_six_in_alphabetical_order() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         register_builtin_plugins(&mut host);
 
         let augroup_names: Vec<&str> = host.augroups.iter().map(|(n, _)| n.as_str()).collect();
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn register_builtin_plugins_respects_loaded_guards() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         host.set_global_var("loaded_man", HostValue::Bool(true));
         host.set_global_var("loaded_nvim_net_plugin", HostValue::Bool(true));
         host.set_global_var("loaded_shada_plugin", HostValue::Int(1));

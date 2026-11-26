@@ -601,7 +601,7 @@ pub(crate) fn apply_properties<H: PluginHost>(
 mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::super::test_support::MockPluginHost;
+    use super::super::test_support::MockPluginEnv;
     use super::*;
 
     fn unique_temp_dir(label: &str) -> std::path::PathBuf {
@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn apply_all_nine_properties_and_unset() {
-        let mut host = MockPluginHost::default();
+        let mut host = MockPluginEnv::default();
         host.set_buf_option(1, "endofline", HostValue::Bool(false));
 
         let mut props = BTreeMap::new();
