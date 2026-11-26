@@ -354,7 +354,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
     unsafe {
         let h = &*host;
         debug_assert!(*h.current_end() == 0 && *h.future_begin() == *h.ranges_size() as i32);
-        if (*h.providers()).size > 0 {
+        if (*h.providers()).size > 0 || crate::decoration_provider::has_native_on_win() {
             h.validate_botline(window);
         }
         let buffer = load::<*mut c_void>(window, WIN_BUFFER);
@@ -386,6 +386,16 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
                 }
             }
             i += 1;
+        }
+        if crate::decoration_provider::has_native_on_win() {
+            let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+            let win_handle = load::<i32>(window, WIN_HANDLE);
+            let buf_handle = load::<i32>(buffer, BUF_HANDLE);
+            let top = load::<i32>(window, WIN_TOPLINE) - 1;
+            let bot = bottom - 1;
+            *h.textlock() += 1;
+            crate::decoration_provider::invoke_native_on_win(win_handle, buf_handle, top, bot);
+            *h.textlock() -= 1;
         }
     }
 }
