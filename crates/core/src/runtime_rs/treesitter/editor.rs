@@ -284,6 +284,9 @@ fn load_highlights_query(lang: &str) -> Option<String> {
 }
 
 #[cfg(not(test))]
+type QuerySpanResult = (Vec<AppliedSpan>, Vec<(u32, u32, u32, u32)>);
+
+#[cfg(not(test))]
 unsafe fn query_spans_on_text(
     ts_lang: *const c_void,
     query_src: &str,
@@ -291,7 +294,7 @@ unsafe fn query_spans_on_text(
     text: &str,
     row_offset: u32,
     col_offset_first_row: u32,
-) -> (Vec<AppliedSpan>, Vec<(u32, u32, u32, u32)>) {
+) -> QuerySpanResult {
     let mut spans = Vec::new();
     let mut inline_ranges = Vec::new();
 
