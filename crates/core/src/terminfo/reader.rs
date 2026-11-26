@@ -15,7 +15,8 @@ use std::{
 const BOOLS: usize = 44;
 const NUMS: usize = 39;
 const STRS: usize = 414;
-const NUM_BASE: i32 = BOOLS as i32 + 1;
+// Each following enum starts at the preceding enum's end sentinel; its first value comes next.
+const NUM_BASE: i32 = BOOLS as i32 + 2;
 const STR_BASE: i32 = NUM_BASE + NUMS as i32 + 1;
 const MAX_BUF: u64 = 32768;
 const MAGIC_16BIT: u16 = 0o432;
@@ -418,6 +419,53 @@ mod tests {
         }
         let want = include_str!("../../../../tests/fixtures/terminfo/unibilium.dump");
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn absolute_unibilium_ids_select_the_expected_capabilities() {
+        let entry = include_bytes!("../../../../tests/fixtures/terminfo/xterm-256color");
+        let term = Terminfo::parse(entry).unwrap();
+        // These are unibilium's public enum values, including gaps between enum ranges.
+        assert_eq!(term.get_num(46), 80); // columns
+        assert_eq!(term.get_num(48), 24); // lines
+        assert_eq!(term.get_num(59), 256); // max_colors
+        assert_eq!(term.get_num(45), -2); // numeric range sentinel
+        assert_eq!(term.get_str(85), None); // string range sentinel
+        assert_eq!(term.get_str(91), Some(c"\x1b[H\x1b[2J")); // clear_screen
+        assert_eq!(term.get_str(114), Some(c"\x1b[?1049h\x1b[22;0;0t")); // enter_ca_mode
+        assert_eq!(term.get_str(125), Some(c"\x1b(B\x1b[m")); // exit_attribute_mode
+    }
+
+    #[test]
+    fn every_numeric_and_string_id_matches_unibilium() {
+        let entry = include_bytes!("../../../../tests/fixtures/terminfo/absolute-ids");
+        let term = Terminfo::parse(entry).unwrap();
+        let map = include_str!("../../../../tests/fixtures/terminfo/absolute-ids.dump");
+        let mut numeric_count = 0;
+        let mut string_count = 0;
+        for line in map.lines() {
+            let fields: Vec<_> = line.split_ascii_whitespace().collect();
+            let [kind, id, name, value] = fields.as_slice() else {
+                panic!("invalid capability row {line:?}");
+            };
+            let id = id.parse().unwrap();
+            match *kind {
+                "n" => {
+                    assert_eq!(term.get_num(id), value.parse().unwrap(), "{name} ({id})");
+                    numeric_count += 1;
+                }
+                "s" => {
+                    assert_eq!(
+                        term.get_str(id).map(CStr::to_bytes),
+                        Some(value.as_bytes()),
+                        "{name} ({id})",
+                    );
+                    string_count += 1;
+                }
+                _ => panic!("unknown capability kind {kind:?}"),
+            }
+        }
+        assert_eq!((numeric_count, string_count), (NUMS, STRS));
     }
 
     /// Full differential: `RVI_TERMINFO_DUMP` names a `unibi_dump` output whose
