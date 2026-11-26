@@ -110,6 +110,9 @@ struct UnpackerState {
     unpacking: bool,
     string_buf: Vec<u8>,
     direct_chunk: Option<(*const u8, usize)>,
+    /// Input bytes of the current `unpacker_parse_slice` call not yet spent on table
+    /// pre-sizing; see `presize`.
+    presize_budget: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -354,6 +357,17 @@ unsafe fn check_session(l: *mut State, index: i32) -> &'static mut SessionState 
 // Unpacker core (enter / exit / streaming parse)
 // ---------------------------------------------------------------------------
 
+/// Table pre-size for a container whose header claims `claimed` elements of at least
+/// `min_bytes` input bytes each. Header lengths are untrusted and nested headers can all
+/// claim the same remaining input, so the hint is paid from a budget of the input bytes of
+/// the current parse call. Honest input keeps its full pre-size; lying headers reserve at
+/// most one slot per input byte.
+fn presize(budget: &mut usize, claimed: usize, min_bytes: usize) -> i32 {
+    let n = claimed.min(65_536).min(*budget / min_bytes);
+    *budget -= n * min_bytes;
+    n as i32
+}
+
 unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize, nil_idx: i32) {
     unsafe {
         let tok = u.stack[idx].tok;
@@ -391,7 +405,7 @@ unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize, nil_i
                 u.string_buf.clear();
             }
             MPACK_TOKEN_ARRAY => {
-                let narr = (tok.length as usize).min(65_536) as i32;
+                let narr = presize(&mut u.presize_budget, tok.length as usize, 1);
                 lua_createtable(l, narr, 0);
                 if u.reg == LUA_NOREF || lua_checkstack(l, 16) != 0 {
                     u.stack[idx].on_stack = true;
@@ -402,7 +416,8 @@ unsafe fn unpacker_enter(l: *mut State, u: &mut UnpackerState, idx: usize, nil_i
                 }
             }
             MPACK_TOKEN_MAP => {
-                let nrec = (tok.length as usize).min(65_536) as i32;
+                // A map entry is a key and a value: at least 2 input bytes.
+                let nrec = presize(&mut u.presize_budget, tok.length as usize, 2);
                 lua_createtable(l, 0, nrec);
                 if u.reg == LUA_NOREF || lua_checkstack(l, 16) != 0 {
                     u.stack[idx].on_stack = true;
@@ -546,6 +561,7 @@ unsafe fn unpacker_pop(u: &mut UnpackerState) -> Option<StackNode> {
 }
 
 unsafe fn unpacker_parse_slice(l: *mut State, u: &mut UnpackerState, buf: &[u8]) -> (i32, usize) {
+    u.presize_budget = buf.len();
     unsafe {
         lua_checkstack(l, 16);
         let base_top = lua_gettop(l);
@@ -1011,6 +1027,7 @@ unsafe extern "C-unwind" fn lmpack_unpacker_new(l: *mut State) -> i32 {
             unpacking: false,
             string_buf: Vec::new(),
             direct_chunk: None,
+            presize_budget: 0,
         });
         (*ud).inner = Box::into_raw(state);
         lua_getfield(l, LUA_REGISTRYINDEX, UNPACKER_META_NAME.as_ptr().cast());
@@ -1413,6 +1430,7 @@ unsafe extern "C-unwind" fn lmpack_unpack(l: *mut State) -> i32 {
             unpacking: false,
             string_buf: Vec::new(),
             direct_chunk: None,
+            presize_budget: 0,
         };
         let (result, consumed) = unpacker_parse_slice(l, &mut u, slice);
         if result == MPACK_NOMEM {
@@ -1581,5 +1599,42 @@ pub unsafe extern "C-unwind" fn luaopen_mpack(state: *mut State) -> i32 {
         lua_getfield(state, LUA_REGISTRYINDEX, NIL_NAME.as_ptr().cast());
         lua_setfield(state, -2, c"NIL".as_ptr().cast());
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::presize;
+
+    #[test]
+    fn presize_keeps_honest_lengths() {
+        // [[1,2,3], {a=1}]: 1 + (1+3) + (1+2+2) bytes.
+        let mut budget = 12;
+        assert_eq!(presize(&mut budget, 2, 1), 2);
+        assert_eq!(presize(&mut budget, 3, 1), 3);
+        assert_eq!(presize(&mut budget, 1, 2), 1);
+        assert_eq!(budget, 5);
+    }
+
+    #[test]
+    fn presize_is_bounded_by_input_bytes_for_lying_headers() {
+        // 200 nested array32 headers that each claim 65536 elements (1000 input bytes).
+        let input = 200 * 5;
+        let mut budget = input;
+        let total: usize = (0..200)
+            .map(|_| presize(&mut budget, 65_536, 1) as usize)
+            .sum();
+        assert_eq!(total, input);
+        assert_eq!(presize(&mut budget, 65_536, 1), 0);
+        // Maps pay two bytes per entry.
+        let mut budget = 9;
+        assert_eq!(presize(&mut budget, 65_536, 2), 4);
+        assert_eq!(presize(&mut budget, 65_536, 2), 0);
+    }
+
+    #[test]
+    fn presize_keeps_the_existing_cap() {
+        let mut budget = usize::MAX;
+        assert_eq!(presize(&mut budget, 1 << 31, 1), 65_536);
     }
 }
