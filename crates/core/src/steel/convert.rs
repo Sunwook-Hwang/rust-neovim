@@ -680,6 +680,24 @@ pub(crate) unsafe fn steel_to_buf_attach_keydict(
     }
 }
 
+/// # Safety
+/// `err` is a live, initially clear API error slot.
+pub(crate) unsafe fn steel_to_keymap_ref(callback: &SteelVal, err: *mut ApiError) -> i32 {
+    // SAFETY: the caller supplies the live error slot.
+    unsafe {
+        let id = steel_to_callback_ref(callback, err);
+        if id <= 0 {
+            return -2;
+        }
+        let Some(slot) = crate::script::steel_keymap_slot(id) else {
+            crate::steel::free_ref(id);
+            set_validation_error(err, c"Too many Steel keymap callbacks");
+            return -2;
+        };
+        slot
+    }
+}
+
 /// Convert keymap options and transfer their callback to the mapping registry.
 pub(crate) unsafe fn steel_to_keymap_keydict(
     v: &SteelVal,
@@ -717,14 +735,10 @@ pub(crate) unsafe fn steel_to_keymap_keydict(
             return;
         }
 
-        let id = steel_to_callback_ref(callback, err);
-        let Some(slot) = crate::script::steel_keymap_slot(id) else {
-            if id > 0 {
-                crate::steel::free_ref(id);
-                set_validation_error(err, c"Too many Steel keymap callbacks");
-            }
+        let slot = steel_to_keymap_ref(callback, err);
+        if (*err).kind != -1 {
             return;
-        };
+        }
         let options = &mut *dict.cast::<crate::input::mapping::KeymapOptions>();
         options.callback = slot;
         options.present |= crate::input::mapping::retired::reovim_mapping_host.callback_present();

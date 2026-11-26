@@ -23,7 +23,7 @@ use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::input::mapping::KeymapOptions;
 
 use crate::steel::convert::{
-    ArenaGuard, api_error_to_steel, object_to_steel, steel_to_callback_ref, steel_to_object,
+    ArenaGuard, api_error_to_steel, object_to_steel, steel_to_keymap_ref, steel_to_object,
 };
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
@@ -540,6 +540,7 @@ fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         )?)
     };
 
+    let mut explicit_callback = None;
     let mut dict = KeymapOptions {
         present: KM_BIT_NOREMAP,
         noremap: true,
@@ -676,20 +677,13 @@ fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     dict.present |= KM_BIT_DESC;
                 }
                 b"callback" => {
-                    let mut err = ApiError {
-                        kind: -1,
-                        message: ptr::null_mut(),
-                    };
-                    // SAFETY: `err` is stack-owned.
-                    let id = unsafe { steel_to_callback_ref(v, &mut err) };
-                    if err.kind != -1 {
-                        // SAFETY: `err` is stack-owned.
-                        return Err(unsafe {
-                            api_error_to_steel(&mut err, c"callback".as_ptr().cast())
-                        });
+                    if !v.is_function() {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: 'callback' must be a procedure".into(),
+                        ));
                     }
-                    dict.callback = id;
-                    dict.present |= KM_BIT_CALLBACK;
+                    explicit_callback = Some(v);
                 }
                 _ => {}
             }
@@ -705,10 +699,15 @@ fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         kind: -1,
         message: ptr::null_mut(),
     };
+    let callback = if rhs_is_proc {
+        Some(&args[2])
+    } else {
+        explicit_callback
+    };
     for mode_c in &mut modes {
-        if rhs_is_proc {
+        if let Some(callback) = callback {
             // SAFETY: `err` is stack-owned; each mode registration gets its own callback ref.
-            let id = unsafe { steel_to_callback_ref(&args[2], &mut err) };
+            let id = unsafe { steel_to_keymap_ref(callback, &mut err) };
             if err.kind != -1 {
                 // SAFETY: `err` is stack-owned.
                 return Err(unsafe { api_error_to_steel(&mut err, c"callback".as_ptr().cast()) });
