@@ -4243,6 +4243,11 @@ unsafe fn format_values(
             },
         };
     }
+    // SAFETY: `format` is a NUL-terminated format string, as every caller passes.
+    let format_bytes = unsafe { core::ffi::CStr::from_ptr(format.cast()) }.to_bytes();
+    for index in null_string_star_precisions(format_bytes, args) {
+        values[index].data = crate::value::Payload { number: 6 };
+    }
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
             dst,
@@ -4253,6 +4258,69 @@ unsafe fn format_values(
             h.formatter(),
         )
     }
+}
+
+/// Argument indexes of `*` precisions that belong to a `%.*s` whose string argument is NULL.
+///
+/// C's `vim_vsnprintf` prints the whole `"[NULL]"` for a NULL `%s` whatever the precision
+/// (`strings.c`: `str_arg_l = 6`). `format_values` substitutes the text up front, so the
+/// precision argument has to be widened to keep it from truncating the substitute.
+/// Positional (`%1$s`) formats are left alone; no internal message with a NULL string uses them.
+fn null_string_star_precisions(format: &[u8], args: &[FormatArg]) -> impl Iterator<Item = usize> {
+    let mut found = [usize::MAX; 8];
+    let mut count = 0;
+    let mut arg = 0;
+    let mut i = 0;
+    while i < format.len() {
+        if format[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let mut precision_arg = None;
+        while i < format.len() && matches!(format[i], b'-' | b'+' | b' ' | b'#' | b'0') {
+            i += 1;
+        }
+        if i < format.len() && format[i] == b'*' {
+            arg += 1;
+            i += 1;
+        }
+        while i < format.len() && format[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i < format.len() && format[i] == b'$' {
+            return found.into_iter().take(0);
+        }
+        if i < format.len() && format[i] == b'.' {
+            i += 1;
+            if i < format.len() && format[i] == b'*' {
+                precision_arg = Some(arg);
+                arg += 1;
+                i += 1;
+            }
+            while i < format.len() && format[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        while i < format.len() && matches!(format[i], b'h' | b'l' | b'L' | b'z' | b'j' | b't') {
+            i += 1;
+        }
+        let Some(&spec) = format.get(i) else { break };
+        i += 1;
+        if spec == b'%' {
+            continue;
+        }
+        if matches!(spec, b's' | b'S')
+            && let (Some(precision), Some(FormatArg::Str(text))) = (precision_arg, args.get(arg))
+            && text.is_null()
+            && count < found.len()
+        {
+            found[count] = precision;
+            count += 1;
+        }
+        arg += 1;
+    }
+    found.into_iter().take(count)
 }
 
 pub(crate) unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {

@@ -607,7 +607,7 @@ unsafe fn iconv_string(
             } else if !(*conv).fail && (invalid || error == *h.errnos().add(2)) {
                 *out = b'?';
                 out = out.add(1);
-                if h.cells(from) > 1 {
+                if retired::utf_ptr2cells(from) > 1 {
                     *out = b'?';
                     out = out.add(1);
                 }

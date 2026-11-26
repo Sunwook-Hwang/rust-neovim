@@ -626,6 +626,22 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_queue_print(
         )
     }
 }
+/// LuaJIT's default panic handler output for an unprotected error, then `exit(EXIT_FAILURE)`.
+pub(super) unsafe fn reovim_lua_panic_exit(text: *const u8) -> ! {
+    unsafe {
+        let text = if text.is_null() {
+            s(c"error object is not a string")
+        } else {
+            text
+        };
+        fprintf(
+            stderr,
+            s(c"PANIC: unprotected error in call to Lua API (%s)\n"),
+            text,
+        );
+        crate::ffi::libc_ext::exit(1)
+    }
+}
 pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_error(text: *const u8) {
     unsafe {
         fprintf(stderr, s(c"%s\n"), text);

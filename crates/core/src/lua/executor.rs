@@ -11,7 +11,7 @@ use crate::ffi::luajit::{
     lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
     lua_gettable, lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata,
     lua_pcall, lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfenv,
-    lua_setfield, lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata, luaL_callmeta,
+    lua_setfield, lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata,
     luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_error,
     luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref,
     luaL_where,
@@ -54,12 +54,19 @@ macro_rules! runtime {
 unsafe fn get_error(state: *mut State, length: *mut usize) -> *const u8 {
     unsafe {
         if luaL_getmetafield(state, -1, c"__tostring".as_ptr().cast()) != 0 {
-            if lua_type(state, -1) == 6
-                && luaL_callmeta(state, -2, c"__tostring".as_ptr().cast()) != 0
-            {
-                lua_replace(state, -3);
+            if lua_type(state, -1) == 6 {
+                // C calls `luaL_callmeta` unprotected here; an error inside `__tostring`
+                // reaches LuaJIT's panic handler, which prints this line and exits 1.
+                // Run it protected so the error never unwinds through Rust frames, then
+                // end the process the same way.
+                lua_pushvalue(state, -2);
+                if lua_pcall(state, 1, 1, 0) != 0 {
+                    retired::reovim_lua_panic_exit(lua_tolstring(state, -1, ptr::null_mut()));
+                }
+                lua_replace(state, -2);
+            } else {
+                pop(state, 1);
             }
-            pop(state, 1);
         }
         lua_tolstring(state, -1, length)
     }

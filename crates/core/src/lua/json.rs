@@ -30,12 +30,12 @@ use core::fmt::Write as _;
 use super::State;
 use super::executor::retired::{nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref};
 use crate::ffi::luajit::{
-    lua_call, lua_checkstack, lua_createtable, lua_error, lua_getfield, lua_getmetatable,
-    lua_gettable, lua_gettop, lua_next, lua_objlen, lua_pushboolean, lua_pushcclosure,
-    lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal,
-    lua_rawgeti, lua_rawset, lua_rawseti, lua_setfield, lua_setmetatable, lua_settop,
+    lua_call, lua_checkstack, lua_concat, lua_createtable, lua_error, lua_getfield,
+    lua_getmetatable, lua_gettable, lua_gettop, lua_next, lua_objlen, lua_pushboolean,
+    lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue,
+    lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_setfield, lua_setmetatable, lua_settop,
     lua_toboolean, lua_tolstring, lua_tonumber, lua_type, luaL_checklstring, luaL_checktype,
-    luaL_getmetafield,
+    luaL_getmetafield, luaL_where,
 };
 
 const CJSON_MODNAME: &[u8] = b"cjson";
@@ -80,11 +80,14 @@ unsafe fn lua_pop(state: *mut State, n: i32) {
     unsafe { lua_settop(state, -n - 1) };
 }
 
-/// Raise a Lua error using `lua_pushlstring` + `lua_error` (no format-string risk).
-/// Callers must drop all local heap allocations before calling this.
+/// Raise a Lua error the way lua-cjson's `luaL_error` does: `luaL_where(L, 1)`
+/// position prefix, then the message (pushed with `lua_pushlstring`, so there is no
+/// format-string risk). Callers must drop all local heap allocations before calling this.
 unsafe fn raise_lua_error(state: *mut State, msg: &str) -> ! {
     unsafe {
+        luaL_where(state, 1);
         lua_pushlstring(state, msg.as_ptr(), msg.len());
+        lua_concat(state, 2);
         lua_error(state);
     }
     unreachable!("lua_error never returns")

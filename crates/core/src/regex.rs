@@ -5726,7 +5726,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c:
                 snprintf(
                     buf,
                     cap,
-                    c"E1281: Atom '\\%#=%c' must be at the start of the pattern"
+                    c"E1281: Atom '\\%%#=%c' must be at the start of the pattern"
                         .as_ptr()
                         .cast(),
                     c,
@@ -5737,7 +5737,9 @@ pub(crate) unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c:
                 snprintf(
                     buf,
                     cap,
-                    c"E1204: No Number allowed after .: '\\%c'".as_ptr().cast(),
+                    c"E1204: No Number allowed after .: '\\%%%c'"
+                        .as_ptr()
+                        .cast(),
                     c,
                 );
                 crate::message::reovim_semsg(mh);
@@ -5785,7 +5787,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c:
                 snprintf(
                     buf,
                     cap,
-                    c"E1273: (NFA regexp) missing value in '\\%c'"
+                    c"E1273: (NFA regexp) missing value in '\\%%%c'"
                         .as_ptr()
                         .cast(),
                     c,
