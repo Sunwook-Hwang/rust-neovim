@@ -25,7 +25,7 @@
 ;; Internal string/path helpers
 
 (define (replace-backslashes s)
-  (string-join (string-split s "\\") "/"))
+  (string-join (split-many s "\\") "/"))
 
 (define (strip-trailing-slashes path)
   (let ((len (string-length path)))
@@ -73,7 +73,7 @@
       ((equal? clean "") "")
       ((equal? clean "/") "")
       (else
-       (let ((parts (string-split clean "/")))
+       (let ((parts (split-many clean "/")))
          (car (reverse parts)))))))
 
 ;; 2. fs/dirname
@@ -83,7 +83,7 @@
       ((equal? clean "") #f)
       ((equal? clean "/") "/")
       (else
-       (let* ((parts (string-split clean "/"))
+       (let* ((parts (split-many clean "/"))
               (parent-parts (reverse (cdr (reverse parts)))))
          (cond
            ((null? parent-parts) ".")
@@ -122,7 +122,7 @@
                  (replace-backslashes (nvim_call_function "expand" (vector p0)))
                  p0))
          (abs? (path-absolute? p1))
-         (segs (collapse-segments (string-split p1 "/") '() abs?)))
+         (segs (collapse-segments (split-many p1 "/") '() abs?)))
     (cond
       ((and abs? (null? segs)) "/")
       (abs? (string-append "/" (string-join segs "/")))
@@ -291,6 +291,6 @@
 
 (define (fs-write-file path content)
   (let ([lines (if (string? content)
-                   (apply vector (string-split content "\n"))
+                   (apply vector (split-many content "\n"))
                    content)])
     (nvim_call_function "writefile" (vector lines path "b"))))
