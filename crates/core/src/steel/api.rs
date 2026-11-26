@@ -46,6 +46,8 @@ const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
 
 #[path = "lua_string.rs"]
 pub(crate) mod lua_string;
+#[path = "text_diff.rs"]
+mod text_diff;
 #[path = "util.rs"]
 pub(crate) mod util;
 
@@ -232,6 +234,7 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(lua_string::build_string_module());
     engine.register_module(build_theme_module());
     engine.register_module(util::build_util_module());
+    engine.register_module(text_diff::module());
     engine.register_module(crate::runtime_rs::uv::steel::build_uv_module());
     engine.register_module(crate::runtime_rs::process::steel::build_system_module());
     engine.register_module(crate::runtime_rs::diagnostic::steel::module());

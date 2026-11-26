@@ -1,10 +1,5 @@
-;; Text diff facade (`rvim/diff`).
-;; Transitional bridge to `vim.text.diff` / `vim.diff` (tracked in docs/steel/lua-ledger.md).
+;; rvim/diff — Text diff through the native xdiff engine.
 
-(require-builtin rvim/bridge)
+(require-builtin rvim/diff)
 
 (provide text-diff)
-
-(define (text-diff a b . rest)
-  (let ([opts (if (null? rest) (hash) (car rest))])
-    (lua/call "vim.text.diff" (vector a b opts))))
