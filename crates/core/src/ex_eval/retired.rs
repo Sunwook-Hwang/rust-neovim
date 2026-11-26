@@ -210,15 +210,24 @@ unsafe extern "C" fn reovim_exception_format_point(
     line: i64,
 ) -> usize {
     unsafe {
-        crate::message::format_to_buf_safelen(
-            dest,
-            size,
-            format,
-            &[
-                crate::message::FormatArg::Str(name),
-                crate::message::FormatArg::Signed(line),
-            ],
-        )
+        if line != 0 {
+            crate::message::format_to_buf_safelen(
+                dest,
+                size,
+                format,
+                &[
+                    crate::message::FormatArg::Str(name),
+                    crate::message::FormatArg::Signed(line),
+                ],
+            )
+        } else {
+            crate::message::format_to_buf_safelen(
+                dest,
+                size,
+                format,
+                &[crate::message::FormatArg::Str(name)],
+            )
+        }
     }
 }
 
