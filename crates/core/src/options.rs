@@ -2243,6 +2243,29 @@ export!(reovim_get_option_value, (index:i32, flags:i32) -> OptionValue, h, {
     reovim_optval_copy(reovim_optval_from_varp(index,local,h),h)
 });
 
+/// Reads the current option value without duplicating string storage.
+///
+/// # Safety
+/// Caller must run on the editor main thread with a valid `h` and `index >= 0`,
+/// and must not retain any borrowed string pointer past the next option mutation.
+pub(crate) unsafe fn get_option_value_borrowed(
+    index: i32,
+    flags: i32,
+    h: *const OptionHost,
+) -> OptionValue {
+    if index < 0 {
+        return OptionValue {
+            kind: -1,
+            data: OptionData { number: 0 },
+        };
+    }
+    // SAFETY: Caller guarantees valid `h` and `index >= 0` on the editor main thread.
+    unsafe {
+        let local = option_variable(&*h, index, flags);
+        reovim_optval_from_varp(index, local, h)
+    }
+}
+
 export!(reovim_check_options, () -> (), h, {
     for index in 0..OPTION_COUNT {
         let option = option_ptr(h,index as i32);
