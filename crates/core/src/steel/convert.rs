@@ -517,6 +517,57 @@ pub(crate) unsafe fn steel_to_keydict(
     }
 }
 
+/// Convert keymap options and transfer their callback to the mapping registry.
+pub(crate) unsafe fn steel_to_keymap_keydict(
+    v: &SteelVal,
+    dict: *mut c_void,
+    get_field: Hash,
+    err_param: *mut *const u8,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) {
+    let callback = match v {
+        SteelVal::HashMapV(map) => map.iter().find_map(|(key, value)| {
+            let name = match key {
+                SteelVal::StringV(name) | SteelVal::SymbolV(name) => name.as_str(),
+                _ => return None,
+            };
+            (name == "callback").then_some((map, key, value))
+        }),
+        _ => None,
+    };
+    // SAFETY: the generated adapter supplies a live KeyDict_keymap layout, arena and error.
+    unsafe {
+        let Some((map, key, callback)) = callback else {
+            return steel_to_keydict(v, dict, get_field, err_param, arena, err);
+        };
+        if !callback.is_function() {
+            set_validation_error(err, c"Keymap callback must be a function");
+            return;
+        }
+
+        let mut rest = (**map).clone();
+        rest.remove(key);
+        let rest = SteelVal::HashMapV(SteelHashMap::from(Gc::new(rest)));
+        steel_to_keydict(&rest, dict, get_field, err_param, arena, err);
+        if (*err).kind != -1 {
+            return;
+        }
+
+        let id = steel_to_callback_ref(callback, err);
+        let Some(slot) = crate::script::steel_keymap_slot(id) else {
+            if id > 0 {
+                crate::steel::free_ref(id);
+                set_validation_error(err, c"Too many Steel keymap callbacks");
+            }
+            return;
+        };
+        let options = &mut *dict.cast::<crate::input::mapping::KeymapOptions>();
+        options.callback = slot;
+        options.present |= crate::input::mapping::retired::reovim_mapping_host.callback_present();
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Neovim API -> Steel conversions
 // ---------------------------------------------------------------------------

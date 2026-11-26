@@ -67,6 +67,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
                 retired::LUA_NOREF,
                 address,
                 retired::LUA_NOREF,
+                0,
                 force,
             );
             return;

@@ -175,19 +175,28 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 padding(buffer, &mut length, 25 - over);
                 *buffer.add(length) = 0;
                 retired::msg_outtrans(buffer, 0, false);
-                if (*cmd).lua_reference != retired::LUA_NOREF {
-                    let reference =
-                        retired::nlua_funcref_str((*cmd).lua_reference, ptr::null_mut());
+                let steel_reference = (*cmd).steel_reference;
+                let lua_reference = (*cmd).lua_reference;
+                if steel_reference > 0 {
+                    let label = format!(
+                        "{}\0",
+                        crate::script::ScriptEngine::Steel.label(steel_reference)
+                    );
+                    retired::msg_puts_hl(label.as_ptr(), retired::HLF_8, false);
+                } else if lua_reference != retired::LUA_NOREF {
+                    let reference = retired::nlua_funcref_str(lua_reference, ptr::null_mut());
                     retired::msg_puts_hl(reference, retired::HLF_8, false);
                     crate::foundations::memory_retired::reovim_allocation_host
                         .free(reference.cast());
-                    if *(*cmd).replacement != 0 {
-                        retired::msg_puts(
-                            c"\n                                               "
-                                .as_ptr()
-                                .cast(),
-                        );
-                    }
+                }
+                if (steel_reference > 0 || lua_reference != retired::LUA_NOREF)
+                    && *(*cmd).replacement != 0
+                {
+                    retired::msg_puts(
+                        c"\n                                               "
+                            .as_ptr()
+                            .cast(),
+                    );
                 }
                 retired::msg_outtrans_special(
                     (*cmd).replacement,

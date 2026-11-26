@@ -23,7 +23,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 #[allow(unused_imports)]
-pub(crate) use callbacks::{call_ref_object, object_to_steel, steel_to_object};
+pub(crate) use callbacks::{call_ref_discard, call_ref_object, object_to_steel, steel_to_object};
 #[allow(unused_imports)]
 pub(crate) use runtime::{VmCoreGuard, push_vm_core, shutdown};
 #[allow(unused_imports)]

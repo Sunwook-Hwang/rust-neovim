@@ -859,6 +859,11 @@ unsafe fn luarefs_object(h: &Host, o: Object) {
                 o.data.lua_ref,
                 helpers_hf::lua(),
             ),
+            crate::script::api_object::SCRIPT_REF => {
+                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
+                    crate::script::free_ref(engine, id);
+                }
+            }
             5 => luarefs_array(h, o.data.array),
             6 => luarefs_dict(h, o.data.dict),
             _ => {}

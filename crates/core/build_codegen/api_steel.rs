@@ -239,10 +239,15 @@ fn emit_steel_api_fn(
     for kind in &arg_kinds {
         match kind {
             ArgKind::KeyDict { idx, kty } => {
+                let converter = if kty == "KeyDict_keymap" {
+                    "steel_to_keymap_keydict"
+                } else {
+                    "steel_to_keydict"
+                };
                 writeln!(
                     code,
                     "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
-                     \x20           steel_to_keydict(\n\
+                     \x20           {converter}(\n\
                      \x20               &args[{idx}],\n\
                      \x20               (&raw mut arg{idx}).cast(),\n\
                      \x20               {kty}_get_field,\n\
@@ -278,6 +283,18 @@ fn emit_steel_api_fn(
                     escape_rust_cstr(err_param)
                 )
                 .unwrap();
+                if matches!(
+                    api_name.as_str(),
+                    "nvim_create_user_command" | "nvim_buf_create_user_command"
+                ) && *conv_fn == "steel_to_object"
+                {
+                    writeln!(
+                        code,
+                        "            let _command_callback = crate::script::api_object::script_ref_parts(&arg{idx})\n\
+                         \x20               .map(|(_, id)| crate::script::ScriptFn::from_steel_ref(id));"
+                    )
+                    .unwrap();
+                }
             }
         }
     }
@@ -335,6 +352,25 @@ fn emit_steel_api_fn(
                  \x20           api_free_{}(ret);\n\
                  \x20           Ok(out)",
                 ret_rt.to_ascii_lowercase(),
+                ret_rt.to_ascii_lowercase()
+            )
+            .unwrap();
+        } else if matches!(
+            api_name.as_str(),
+            "nvim_get_keymap"
+                | "nvim_buf_get_keymap"
+                | "nvim_get_commands"
+                | "nvim_buf_get_commands"
+        ) {
+            // These arena-backed results own their callback references.
+            writeln!(
+                code,
+                "            if err.kind != -1 {{\n\
+                 \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                 \x20           }}\n\
+                 \x20           let out = {convert_expr};\n\
+                 \x20           crate::api::helpers::entry_api_luarefs_free_{}(ret);\n\
+                 \x20           Ok(out)",
                 ret_rt.to_ascii_lowercase()
             )
             .unwrap();

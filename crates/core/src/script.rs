@@ -225,6 +225,16 @@ impl Drop for ScriptFn {
     }
 }
 
+// The keymap input protocol carries signed LuaRefs; Lua uses positive ids and
+// reserves -1/-2 for its sentinels. Steel refs use the remaining negative values.
+pub(crate) fn steel_keymap_slot(id: i32) -> Option<i32> {
+    (id > 0).then(|| (-2i32).checked_sub(id)).flatten()
+}
+
+pub(crate) fn steel_keymap_ref(slot: i32) -> Option<i32> {
+    (slot < -2).then(|| -2 - slot)
+}
+
 /// Take a new reference to the same function.
 pub(crate) fn copy_ref(engine: ScriptEngine, id: i32) -> i32 {
     match engine {

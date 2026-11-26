@@ -19,6 +19,10 @@ use crate::{
     },
     garray::GArray,
     lua::converter::executor,
+    script::{
+        self, ScriptEngine,
+        api_object::{SCRIPT_REF, script_ref_parts},
+    },
 };
 use core::{
     ffi::{CStr, c_void},
@@ -262,6 +266,7 @@ unsafe fn create(
             usercmd_retired::LUA_NOREF,
         );
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+        let mut steel_reference = 0;
         'validate: {
             if user::reovim_uc_validate_name(name.data).is_null() {
                 invalid(e, c"command name", name.data, 0);
@@ -438,11 +443,22 @@ unsafe fn create(
                 o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
             }
             let replacement = match cmd.kind {
-                7 => {
-                    reference = executor::reovim_lua_copy_ref(
-                        cmd.data.lua_ref,
-                        crate::api::vim::vim_hf::lua(),
-                    );
+                7 | SCRIPT_REF => {
+                    if cmd.kind == 7 {
+                        reference = executor::reovim_lua_copy_ref(
+                            cmd.data.lua_ref,
+                            crate::api::vim::vim_hf::lua(),
+                        );
+                    } else if let Some((ScriptEngine::Steel, reference)) = script_ref_parts(&cmd) {
+                        steel_reference = script::copy_ref(ScriptEngine::Steel, reference);
+                        if steel_reference <= 0 {
+                            fail(e, 1, b"Invalid Steel command callback");
+                            break 'validate;
+                        }
+                    } else {
+                        expect(e, c"command", c"Function or String", ptr::null());
+                        break 'validate;
+                    }
                     if o.desc.kind == 4 {
                         o.desc.data.string.data
                     } else {
@@ -469,6 +485,7 @@ unsafe fn create(
                 preview_reference,
                 address,
                 reference,
+                steel_reference,
                 force,
             );
             *crate::api::helpers::helpers_hf::script() = saved;

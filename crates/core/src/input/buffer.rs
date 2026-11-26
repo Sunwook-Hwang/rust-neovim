@@ -1426,6 +1426,12 @@ export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     *buffer_hf::no_mapping()-=1;
     if aborted || discard {crate::garray::reovim_ga_clear(arrays,&mut line);return !aborted;}
     let reference=atoi(line.data);if may_repeat {*buffer_hf::repeat_lua()=reference;}
+    #[cfg(feature = "steel")]
+    if let Some(id)=crate::script::steel_keymap_ref(reference) {
+        crate::steel::call_ref_discard(id,&[]);
+        crate::garray::reovim_ga_clear(arrays,&mut line);
+        return true;
+    }
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};h.call_lua(reference,&mut error);
     if error.kind!= -1 {h.report_lua_error(error.message);h.clear_error(&mut error);}
     crate::garray::reovim_ga_clear(arrays,&mut line);true

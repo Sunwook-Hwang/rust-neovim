@@ -831,6 +831,7 @@ pub unsafe extern "C-unwind" fn uc_add_command(
             preview_luaref,
             addr_type,
             luaref,
+            0,
             force,
         )
     }

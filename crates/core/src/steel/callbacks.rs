@@ -204,6 +204,17 @@ fn type_name(v: &SteelVal) -> &'static str {
     }
 }
 
+pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
+    let result = args
+        .iter()
+        .map(object_to_steel)
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|args| super::call_ref_vec(id, args));
+    if let Err(error) = result {
+        crate::script::report_error("Steel callback", &super::error_text(&error));
+    }
+}
+
 /// `ScriptFn::call` for the Steel engine.
 pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
     let to_script = |e: SteelErr| ScriptError::new(super::runtime::error_text(&e));
