@@ -59,7 +59,7 @@
             (nvim_buf_set_keymap buf m lhs rhs-str api-opts)
             (nvim_set_keymap m lhs rhs-str api-opts)))
       modes)
-    (void)))
+    void))
 
 (define (keymap/del mode lhs . rest)
   (let* ((opts (if (null? rest) (hash) (car rest)))
@@ -71,4 +71,4 @@
             (nvim_buf_del_keymap buf m lhs)
             (nvim_del_keymap m lhs)))
       modes)
-    (void)))
+    void))

@@ -22,7 +22,7 @@
 
 (define (ui/set-input-handler! handler)
   (set! *input-handler* handler)
-  (void))
+  void)
 
 (define (default-ui-input opts on-confirm)
   (let* ((prompt (if (and (hash? opts) (hash-contains? opts "prompt"))

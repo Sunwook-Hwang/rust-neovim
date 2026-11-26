@@ -22,7 +22,7 @@
 
 (define (set-notify-handler! handler)
   (set! *notify-handler* handler)
-  (void))
+  void)
 
 (define (notify msg . rest)
   (let* ((level (if (null? rest) (hash-get log-levels "INFO") (car rest)))

@@ -53,7 +53,7 @@
                          (hash-get opts "on_macro")))
          (executing (nvim_call_function "reg_executing" (vector))))
     (if (and (not on-macro?) (string? executing) (> (string-length executing) 0))
-        (void)
+        void
         (let* ((buf (nvim_get_current_buf))
                (ns (get-yank-ns))
                (start-pos (pos->zero-based (nvim_call_function "getpos" (vector "'["))))
@@ -71,6 +71,6 @@
               "once" #t
               "callback" (lambda (_ev)
                            (nvim_buf_clear_namespace buf ns 0 -1))))
-          (void)))))
+          void))))
 
 (define hl-on-yank hl/on-yank)
