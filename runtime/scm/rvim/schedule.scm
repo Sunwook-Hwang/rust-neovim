@@ -9,14 +9,14 @@
   wait
   on-key)
 
-(define (schedule fn)
-  (lua/call "vim" "schedule" (vector fn)))
+(define (schedule callback)
+  (lua/call "vim" "schedule" (vector callback)))
 
-(define (defer-fn fn timeout)
-  (lua/call "vim" "defer_fn" (vector fn timeout)))
+(define (defer-fn callback timeout)
+  (lua/call "vim" "defer_fn" (vector callback timeout)))
 
 (define (wait time . rest)
   (lua/call "vim" "wait" (apply vector (cons time rest))))
 
-(define (on-key fn . rest)
-  (lua/call "vim" "on_key" (apply vector (cons fn rest))))
+(define (on-key callback . rest)
+  (lua/call "vim" "on_key" (apply vector (cons callback rest))))
