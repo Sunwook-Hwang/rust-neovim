@@ -14,6 +14,8 @@ pub(crate) mod osc52;
 pub(crate) mod shada;
 pub(crate) mod snippet;
 pub(crate) mod spellfile;
+#[cfg(feature = "steel")]
+pub(crate) mod steel;
 pub(crate) mod ui_open;
 pub(crate) mod version;
 

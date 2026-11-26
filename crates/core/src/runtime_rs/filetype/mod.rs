@@ -7,6 +7,8 @@
 pub mod detect;
 pub mod lua_pat;
 pub mod options;
+#[cfg(feature = "steel")]
+pub(crate) mod steel;
 pub mod tables;
 
 use std::collections::{BTreeSet, HashMap};
@@ -528,10 +530,9 @@ impl FiletypeRegistry {
                     u.has_slash,
                     false,
                     host,
-                ) {
-                    if let Some(m) = dispatch_user_rule(&u.rule, abs_path, buf, &caps, host) {
-                        return Some(m);
-                    }
+                ) && let Some(m) = dispatch_user_rule(&u.rule, abs_path, buf, &caps, host)
+                {
+                    return Some(m);
                 }
             } else {
                 let b = &builtin[bi];
@@ -568,10 +569,9 @@ impl FiletypeRegistry {
                         host,
                     )
                     .is_some()
+                    && let Some(m) = self.dispatch_action(b.action, abs_path, buf, host)
                 {
-                    if let Some(m) = self.dispatch_action(b.action, abs_path, buf, host) {
-                        return Some(m);
-                    }
+                    return Some(m);
                 }
             }
         }
@@ -676,14 +676,14 @@ fn is_ignored_by_ft_ignore_pat(path: &str, host: &dyn FiletypeHost) -> bool {
 
 fn normalize_path(path: &str, as_pattern: bool, host: &dyn FiletypeHost) -> String {
     let normal = path.replace('\\', "/");
-    if let Some(rest) = normal.strip_prefix('~') {
-        if let Some(home) = host.get_env("HOME") {
-            let home_norm = home.replace('\\', "/");
-            if as_pattern {
-                return format!("{}{rest}", lua_pat::pesc(&home_norm));
-            }
-            return format!("{home_norm}{rest}");
+    if let Some(rest) = normal.strip_prefix('~')
+        && let Some(home) = host.get_env("HOME")
+    {
+        let home_norm = home.replace('\\', "/");
+        if as_pattern {
+            return format!("{}{rest}", lua_pat::pesc(&home_norm));
         }
+        return format!("{home_norm}{rest}");
     }
     normal
 }
