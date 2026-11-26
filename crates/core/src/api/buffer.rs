@@ -446,10 +446,11 @@ pub(crate) unsafe fn get_lines_steel(
             });
         }
         // SAFETY: The memline lookup supplies an initialized slice of this length,
-        // and `libc::memchr` scans at most `len` bytes using platform SIMD.
+        // and `memchr` scans at most `len` bytes using platform SIMD.
         let bytes = unsafe { core::slice::from_raw_parts(data, len as usize) };
-        let has_newline =
-            unsafe { !libc::memchr(data.cast(), i32::from(b'\n'), len as usize).is_null() };
+        let has_newline = unsafe {
+            !crate::ffi::libc_ext::memchr(data.cast(), i32::from(b'\n'), len as usize).is_null()
+        };
         if !has_newline && let Ok(valid) = core::str::from_utf8(bytes) {
             return SteelVal::StringV(match pool {
                 Some(p) => p.from_str(valid),

@@ -2248,6 +2248,7 @@ export!(reovim_get_option_value, (index:i32, flags:i32) -> OptionValue, h, {
 /// # Safety
 /// Caller must run on the editor main thread with a valid `h` and `index >= 0`,
 /// and must not retain any borrowed string pointer past the next option mutation.
+#[cfg(feature = "steel")]
 pub(crate) unsafe fn get_option_value_borrowed(
     index: i32,
     flags: i32,
