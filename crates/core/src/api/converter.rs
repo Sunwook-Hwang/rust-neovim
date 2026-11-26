@@ -312,6 +312,16 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                             },
                         },
                     );
+                } else if let Some((engine, id)) = function.as_ref().and_then(|f| f.script_ref()) {
+                    push(
+                        h,
+                        e,
+                        inline,
+                        crate::script::api_object::script_ref_object(
+                            engine,
+                            crate::script::copy_ref(engine, id),
+                        ),
+                    );
                 } else {
                     push(h, e, inline, helpers::nil());
                 }
@@ -619,10 +629,93 @@ pub(crate) unsafe fn object_to_vim(
                     ),
                 };
             }
+            crate::script::api_object::SCRIPT_REF => {
+                // SAFETY: the object is live and its tag identifies a script handle.
+                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&*obj) {
+                    let reference = if take {
+                        (*obj).kind = 0;
+                        id
+                    } else {
+                        crate::script::copy_ref(engine, id)
+                    };
+                    let name = userfunc::register_script_ref(
+                        &*crate::api::helpers::helpers_hf::user(),
+                        engine,
+                        reference,
+                    );
+                    (*tv).kind = 3;
+                    (*tv).data = Payload {
+                        string: allocation::reovim_xstrdup(
+                            name,
+                            crate::api::helpers::helpers_hf::allocation(),
+                        ),
+                    };
+                }
+            }
             _ => {}
         }
     }
 }
+
+/// # Safety
+/// The value is a live editor typval on the main thread.
+pub(crate) unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
+    // SAFETY: no arena and no reuse means the converter returns an owned API
+    // value. from_api copies the data and roots before it is freed.
+    unsafe {
+        let host = &helpers::reovim_api_helpers_host;
+        let object = vim_to_object(host, tv, ptr::null_mut(), false);
+        let argument = crate::script::api_object::from_api(&object);
+        helpers::free_object(host, object);
+        argument
+    }
+}
+
+/// # Safety
+/// The output must be a writable typval slot.
+pub(crate) unsafe fn script_result(result: &crate::script::Object, tv: *mut Value) {
+    let mut arena = crate::script::api_object::ApiArena::new();
+    let mut object = arena.object(result);
+    // SAFETY: borrowed API values keep their refs until conversion finishes.
+    unsafe {
+        object_to_vim(
+            &helpers::reovim_api_helpers_host,
+            &mut object,
+            tv,
+            false,
+            ptr::null_mut(),
+        );
+    }
+}
+
+/// # Safety
+/// The evaluator owns count initialized argument slots and a writable result.
+pub(crate) unsafe fn call_script_ref(
+    engine: crate::script::ScriptEngine,
+    id: i32,
+    count: i32,
+    args: *mut Value,
+    result: *mut Value,
+) {
+    let call = crate::script::catch_panic(|| {
+        // SAFETY: arguments remain live across the synchronous call.
+        unsafe {
+            if crate::command::ex_cmds_retired::retired_check_secure() {
+                return;
+            }
+            let args: Vec<_> = (0..count)
+                .map(|i| script_arg(args.add(i as usize)))
+                .collect();
+            if let Some(value) = crate::script::call_reported(engine, id, &args) {
+                script_result(&value, result);
+            }
+        }
+    });
+    if let Err(error) = call {
+        crate::script::report_error(engine.callback_prefix(), &error);
+    }
+}
+
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Host and arguments obey Native converter layouts and ownership.

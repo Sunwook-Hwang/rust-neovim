@@ -48,6 +48,10 @@ pub(crate) fn object_to_steel(o: &Object) -> Result<SteelVal, SteelErr> {
 
 /// Steel -> [`Object`]. Procedures become [`ScriptFn`]s holding a new root.
 pub(crate) fn steel_to_object(v: &SteelVal) -> Result<Object, SteelErr> {
+    convert_value(v, &mut Vec::new())
+}
+
+fn convert_value(v: &SteelVal, vectors: &mut Vec<usize>) -> Result<Object, SteelErr> {
     Ok(match v {
         SteelVal::Void => Object::Nil,
         SteelVal::BoolV(b) => Object::Bool(*b),
@@ -58,13 +62,28 @@ pub(crate) fn steel_to_object(v: &SteelVal) -> Result<Object, SteelErr> {
         SteelVal::VectorV(items) => Object::Array(
             items
                 .iter()
-                .map(steel_to_object)
+                .map(|item| convert_value(item, vectors))
                 .collect::<Result<_, _>>()?,
         ),
+        SteelVal::MutableVector(items) => {
+            let identity = items.as_ptr_usize();
+            if vectors.contains(&identity) {
+                return Err(generic("cannot convert a cyclic Steel vector"));
+            }
+            vectors.push(identity);
+            let result = items.borrow(|items| {
+                items
+                    .iter()
+                    .map(|item| convert_value(item, vectors))
+                    .collect::<Result<_, _>>()
+            });
+            vectors.pop();
+            Object::Array(result?)
+        }
         SteelVal::ListV(items) => Object::Array(
             items
                 .iter()
-                .map(steel_to_object)
+                .map(|item| convert_value(item, vectors))
                 .collect::<Result<_, _>>()?,
         ),
         SteelVal::HashMapV(map) => Object::Dict(
@@ -75,7 +94,7 @@ pub(crate) fn steel_to_object(v: &SteelVal) -> Result<Object, SteelErr> {
                         SteelVal::IntV(i) => i.to_string(),
                         _ => return Err(generic("dictionary keys must be strings or symbols")),
                     };
-                    Ok((key, steel_to_object(v)?))
+                    Ok((key, convert_value(v, vectors)?))
                 })
                 .collect::<Result<_, _>>()?,
         ),

@@ -413,7 +413,7 @@ variable!(reovim_vars_init,(h)->(),{
     reovim_init_var_dict(h.evaluator(), e.vim_dict(), h.vim_scope(), 1);
     (*e.vim_dict()).lock = 2;
     crate::hashtab::reovim_hash_init(e.compat_table());
-    for index in 0..107_usize {
+    for index in 0..retired::VIMVAR_COUNT {
         let variable = h.vimvars().add(index);
         let key = ptr::addr_of_mut!((*variable).item.key).cast::<u8>();
         let length = garray::string_len((*variable).name);
@@ -498,12 +498,12 @@ variable!(reovim_vars_init,(h)->(),{
         *indices.add(11),
         i64::from((*h.screen_column()).wrapping_sub(1)),
     );
-    let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
-    let name = crate::allocation::xmalloc(1).cast::<u8>();
-    *name = 0;
-    (*partial).name = name;
-    (*partial).refs = 1;
-    (*slot(h, 101_i32)).data.pointer = partial.cast();
+    for index in [101_i32, #[cfg(feature = "steel")] retired::VV_STEEL] {
+        let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
+        (*partial).name = crate::allocation::xcalloc(1, 1).cast();
+        (*partial).refs = 1;
+        (*slot(h, index)).data.pointer = partial.cast();
+    }
     parser::reovim_set_reg_var(h.evaluator(), 0);
     let env = c"__NVIM_STARTREASON".as_ptr().cast();
     let reason = crate::environment::reovim_os_getenv_noalloc(env).cast_const();
@@ -520,7 +520,7 @@ variable!(reovim_vars_init,(h)->(),{
 variable!(reovim_vars_clear_all,(h)->(),{
     let e = &*h.evaluator();
     let v = &crate::value::typval_retired::reovim_value_host;
-    for index in 0..107_usize {
+    for index in 0..retired::VIMVAR_COUNT {
         let value = slot(h, index as i32);
         if (*value).kind == STRING {
             crate::allocation::xfree((*value).data.string.cast());
@@ -530,8 +530,10 @@ variable!(reovim_vars_clear_all,(h)->(),{
             (*value).data.list = ptr::null_mut();
         }
     }
-    (crate::value::typval_retired::reovim_value_partial_unref)((*slot(h, 101_i32)).data.pointer);
-    (*slot(h, 101_i32)).data.pointer = ptr::null_mut();
+    for index in [101_i32, #[cfg(feature = "steel")] retired::VV_STEEL] {
+        (crate::value::typval_retired::reovim_value_partial_unref)((*slot(h, index)).data.pointer);
+        (*slot(h, index)).data.pointer = ptr::null_mut();
+    }
     crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*e.vim_dict()).table), h.hash());
     crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*e.vim_dict()).table));
     crate::hashtab::reovim_hash_clear(e.compat_table(), h.hash());
@@ -1743,7 +1745,7 @@ variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
             return parser::reovim_cat_prefix_varname(h.evaluator(), i32::from(prefix), key);
         }
     }
-    if (*state).done[4] < 107_usize {
+    if (*state).done[4] < retired::VIMVAR_COUNT {
         let index = (*state).done[4];
         (*state).done[4] = index + 1;
         return parser::reovim_cat_prefix_varname(

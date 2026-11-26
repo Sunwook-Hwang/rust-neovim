@@ -425,7 +425,7 @@ pub(crate) const COMPLETION_SELECTED_HIGHLIGHT: i32 = 27;
 /// `offsetof(scriptitem_T,sn_name)`
 pub(crate) const COMPLETION_SCRIPT_NAME_OFFSET: usize = 8;
 /// `CMD_SIZE`
-pub(crate) const COMPLETION_CONTEXT_RULE_COUNT: usize = 557;
+pub(crate) const COMPLETION_CONTEXT_RULE_COUNT: usize = crate::EX_COMMAND_COUNT as usize;
 /// `kOptWopFlagTagfile`
 pub(crate) const COMPLETION_TAGFILE_FLAG: u32 = 2;
 /// `ABBR_OFF`

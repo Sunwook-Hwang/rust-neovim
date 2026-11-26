@@ -185,6 +185,23 @@ pub fn parse_ex_cmds_lua(src: &str) -> ExCmdsTable {
     }
 }
 
+pub fn append_steel_commands(entries: &mut Vec<ExCmdEntry>) {
+    if cfg!(feature = "steel") {
+        use super::steel_overlay::EX_COMMANDS;
+
+        for (name, lua_name, handler) in EX_COMMANDS {
+            let template = entries.iter().find(|entry| entry.name == lua_name).unwrap();
+            entries.push(ExCmdEntry {
+                name: name.into(),
+                func: handler.into(),
+                preview: None,
+                argt: template.argt,
+                addr: template.addr,
+            });
+        }
+    }
+}
+
 fn escape_rust_cstr(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -226,7 +243,12 @@ pub fn render_ex_cmds_rs_with_resolver(
     let mut extern_funcs = Vec::new();
     let mut extern_pfuncs = Vec::new();
     for f in &funcs {
-        if let Some(sym) = resolver.resolve_any_fn(f) {
+        if super::steel_overlay::EX_COMMANDS
+            .iter()
+            .any(|entry| entry.2 == *f)
+        {
+            direct_uses.insert(format!("use crate::steel::commands::{f};"));
+        } else if let Some(sym) = resolver.resolve_any_fn(f) {
             direct_uses.insert(sym.use_stmt(f));
         } else {
             extern_funcs.push(*f);

@@ -44,11 +44,9 @@ macro_rules! parser {
     };
 }
 #[inline]
-unsafe fn is_lua_value(e: &EvaluatorFrame<'_>, value: *const Value) -> bool {
+unsafe fn is_script_namespace(e: &EvaluatorFrame<'_>, value: *const Value) -> bool {
     // SAFETY: the partial identity is read only after its tagged union member is active.
-    unsafe {
-        (*value).kind == PARTIAL && (*value).data.pointer.cast::<Partial>() == e.lua_partial()
-    }
+    unsafe { (*value).kind == PARTIAL && e.is_script_namespace((*value).data.pointer.cast()) }
 }
 parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
     unsafe {
@@ -139,14 +137,21 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                     eval_variable(e, name, len, ret, ptr::null_mut(), true, false)
                 } else {
                     vars::reovim_vars_check(name, len as usize, lifecycle::var_runtime_host());
-                    if (*ret).kind == UNKNOWN
-                        && garray::string_len(name) >= 6
-                        && core::slice::from_raw_parts(name, 6) == b"v:lua."
-                    {
-                        let partial = e.lua_partial();
-                        (*ret).kind = PARTIAL;
-                        (*ret).data.pointer = partial.cast();
-                        (*partial).refs += 1;
+                    if (*ret).kind == UNKNOWN {
+                        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
+                        let mut partial = ptr::null_mut();
+                        if bytes.starts_with(b"v:lua.") {
+                            partial = e.lua_partial();
+                        }
+                        #[cfg(feature = "steel")]
+                        if bytes.starts_with(b"v:steel.") {
+                            partial = e.steel_partial();
+                        }
+                        if !partial.is_null() {
+                            (*ret).kind = PARTIAL;
+                            (*ret).data.pointer = partial.cast();
+                            (*partial).refs += 1;
+                        }
                     }
                     1
                 }
@@ -666,7 +671,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                 if item.is_null() && verbose {
                     dict_key_error(e, keylen, key);
                 }
-                if item.is_null() || is_lua_value(e, ptr::addr_of!((*item).value)) {
+                if item.is_null() || is_script_namespace(e, ptr::addr_of!((*item).value)) {
                     return 0;
                 }
                 let mut tmp = core::mem::MaybeUninit::uninit();
@@ -685,7 +690,7 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
         let mut result = 1;
         let mut dict = ptr::null_mut();
         let mut lua_name = ptr::null();
-        if is_lua_value(e, ret) {
+        if is_script_namespace(e, ret) {
             if !evaluate {
                 clear_value(e.values(), ret);
             }
@@ -2775,8 +2780,10 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
  unsafe{
   let evaluate=evaluating(context);*arg=(*arg).add(2);let mut base=*ret;(*ret).kind=UNKNOWN;
   let mut name=*arg;let mut lua=ptr::null_mut();let mut alias=ptr::null_mut();
-  let len=if std::ffi::CStr::from_ptr(name.cast()).to_bytes().starts_with(b"v:lua."){
-   lua=name.add(6);*arg=crate::text::reovim_text_skipwhite(skip_luafunc_name(e,lua).cast_mut());(*arg).offset_from(lua) as i32
+  let bytes=std::ffi::CStr::from_ptr(name.cast()).to_bytes();
+  let steel=cfg!(feature="steel") && bytes.starts_with(b"v:steel.");
+  let len=if steel || bytes.starts_with(b"v:lua."){
+   lua=name.add(if steel{8}else{6});*arg=crate::text::reovim_text_skipwhite(skip_luafunc_name(e,lua).cast_mut());(*arg).offset_from(lua) as i32
   }else{let n=get_name_len(e,arg.cast(),&mut alias,evaluate,true);if !alias.is_null(){name=alias;}n};
   let mut len=len;let mut owned=ptr::null_mut();let mut result=1;
   if len<=0{if verbose{if lua.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E260: Missing name after ->".as_ptr().cast());}else{(crate::value::typval_retired::reovim_value_string_error)(e.invexpr(),name);}}result=0;}
@@ -2797,7 +2804,11 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
    if result==1{
     if **arg!=b'('{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
     else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
-    else if !lua.is_null(){if evaluate{let partial=e.lua_partial();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
+    else if !lua.is_null(){if evaluate{#[cfg(feature="steel")]
+        let partial=if steel{e.steel_partial()}else{e.lua_partial()};
+        #[cfg(not(feature="steel"))]
+        let partial=e.lua_partial();
+        (*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
     else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
    }
   }

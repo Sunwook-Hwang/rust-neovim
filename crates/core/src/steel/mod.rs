@@ -10,13 +10,15 @@
 pub(crate) mod api;
 mod bridge;
 mod callbacks;
-mod commands;
+pub(crate) mod commands;
 mod convert;
 mod loader;
 mod refs;
 mod runtime;
 mod snapshot;
 
+use std::ffi::{CStr, OsStr};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 #[allow(unused_imports)]
@@ -26,6 +28,25 @@ pub(crate) use runtime::{VmCoreGuard, push_vm_core, shutdown};
 #[allow(unused_imports)]
 pub(crate) use steel::steel_vm::VmCore;
 pub(crate) use steel::{SteelErr, SteelVal};
+
+/// Install the file dispatch hook before startup can source `init.scm`.
+pub(crate) fn register_editor_hooks() {
+    snapshot::register_editor_thread();
+    crate::runtime::steel_loader::register_file_executor(source_file);
+}
+
+// SAFETY: the source dispatcher gives the editor thread a live C path string.
+unsafe fn source_file(path: *const u8) -> bool {
+    // SAFETY: the dispatcher checked the pointer and keeps the path live.
+    let path = unsafe { CStr::from_ptr(path.cast()) }.to_bytes();
+    match eval_file(Path::new(OsStr::from_bytes(path))) {
+        Ok(()) => true,
+        Err(err) => {
+            report(&err);
+            false
+        }
+    }
+}
 
 /// Whether deferred-unsafe work may run now (false inside any fast callback). Same
 /// counter as Lua's `in_fast_callback`; see `crate::script::FastCallbackGuard`.

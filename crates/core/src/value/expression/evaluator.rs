@@ -203,6 +203,9 @@ evaluation!(may_call_simple_func, reovim_may_call_simple_func, (e: *const Evalua
         if *whitespace(parens.add(2).cast_mut()) != 0 {
             return 2;
         }
+        if cfg!(feature = "steel") && bytes.starts_with(b"v:steel.") {
+            return 2; // The parser resolves Steel names and uses the same call path as :call.
+        }
         if bytes.starts_with(b"v:lua.") {
             let p = arg.add(6);
             if p != parens && parser::skip_luafunc_name(e, p) == parens {
@@ -2640,7 +2643,7 @@ evaluation!(call_func_rettv, reovim_call_func_rettv, (e: *const EvaluatorHost, a
             (*ret).kind = UNKNOWN;
             if (*function.as_ptr()).kind == PARTIAL {
                 partial = (*function.as_ptr()).data.pointer.cast::<Partial>();
-                lua = e.is_lua_partial(partial);
+                lua = e.is_script_namespace(partial);
                 name = if lua {
                     lua_name
                 } else {
@@ -2989,6 +2992,11 @@ evaluation!(f_exists, reovim_f_exists, (e: *const EvaluatorHost, args: *mut Valu
             }
             b'*' => {
                 let bytes = std::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                #[cfg(feature = "steel")]
+                if let Some(name) = bytes.strip_prefix(b"*v:steel.") {
+                    (*ret).data.number = i64::from(crate::steel::commands::function_exists(name));
+                    return;
+                }
                 i32::from(if bytes.starts_with(b"*v:lua.") {
                     crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_exists(p.add(7))
                 } else {
@@ -5003,6 +5011,29 @@ impl EvaluatorHost {
     }
     pub(crate) unsafe fn is_lua_partial(&self, a0: *mut Partial) -> bool {
         unsafe { a0 == self.lua_partial() }
+    }
+    #[cfg(feature = "steel")]
+    pub(crate) unsafe fn steel_partial(&self) -> *mut Partial {
+        // SAFETY: the evaluator uses the initialized Vim variable slots on the editor thread.
+        unsafe {
+            vars::reovim_vars_get_partial(vars::retired::VV_STEEL, lifecycle::var_runtime_host())
+        }
+    }
+    pub(crate) unsafe fn is_steel_partial(&self, partial: *mut Partial) -> bool {
+        #[cfg(feature = "steel")]
+        // SAFETY: this compares against the evaluator-owned sentinel without dereferencing partial.
+        unsafe {
+            !partial.is_null() && partial == self.steel_partial()
+        }
+        #[cfg(not(feature = "steel"))]
+        {
+            let _ = partial;
+            false
+        }
+    }
+    pub(crate) unsafe fn is_script_namespace(&self, partial: *mut Partial) -> bool {
+        // SAFETY: both checks only read evaluator-owned identity slots.
+        unsafe { self.is_lua_partial(partial) || self.is_steel_partial(partial) }
     }
     pub(crate) unsafe fn scriptlocal_name(&self, a0: *const u8) -> *mut u8 {
         unsafe { userfunc::reovim_user_get_scriptlocal_funcname(gc::user_host(), a0.cast_mut()) }

@@ -1,1 +1,324 @@
-//! Owner A (3면): `:steel`, `:steelfile`, `:steeldo`, `steeleval()`, `v:steel`.
+//! Vimscript entry points for the embedded Steel engine.
+
+use core::ffi::c_void;
+use std::ffi::CStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use crate::command::{ex_cmds_retired::retired_check_secure, ranges::Exarg};
+use crate::storage::memline::native as memline;
+use crate::value::Value;
+use crate::value::expression::evaluator::funcs_retired::Data;
+
+use super::{SteelErr, SteelVal, object_to_steel, runtime, steel_to_object};
+
+fn report_result(run: impl FnOnce() -> Result<(), SteelErr>) {
+    if let Err(error) =
+        crate::script::catch_panic(run).unwrap_or_else(|error| Err(runtime::generic(error)))
+    {
+        super::report(&error);
+    }
+}
+
+fn source_text(bytes: &[u8]) -> Result<&str, SteelErr> {
+    core::str::from_utf8(bytes).map_err(|_| runtime::generic("Steel source is not valid UTF-8"))
+}
+
+// SAFETY: called with a live Exarg on the main thread. The argument and getter
+// remain valid while the shared script reader consumes the command or here-document.
+pub(crate) unsafe extern "C-unwind" fn ex_steel(eap: *mut Exarg) {
+    report_result(|| {
+        // SAFETY: Ex dispatch owns eap and any live buffer throughout the read.
+        let source = unsafe {
+            if *(*eap).arg == 0 && (*eap).skip == 0 {
+                if (*eap).addr_count == 0 {
+                    return Err(runtime::generic("Argument required"));
+                }
+                let buffer = current_buffer();
+                let mut code = Vec::new();
+                for line in (*eap).line1.max(1)..=(*eap).line2 {
+                    code.extend_from_slice(
+                        CStr::from_ptr(memline::ml_get_buf(buffer, line).cast()).to_bytes(),
+                    );
+                    code.push(b'\n');
+                }
+                code
+            } else {
+                let mut length = 0;
+                let code =
+                    crate::completion::ex_getln_retired::c_script_get(eap.cast(), &raw mut length);
+                if code.is_null() {
+                    return Ok(());
+                }
+                let text = CStr::from_ptr(code.cast()).to_bytes().to_vec();
+                crate::allocation::xfree(code.cast());
+                text
+            }
+        };
+        // SAFETY: the editor thread owns the sandbox and secure-mode state.
+        if unsafe { retired_check_secure() } {
+            return Ok(());
+        }
+        let text = source_text(&source)?;
+        if let Some(expression) = text.strip_prefix('=') {
+            let value = super::eval_str(expression)?;
+            // SAFETY: the editor message API consumes the borrowed bytes synchronously.
+            unsafe { crate::message::smsg_bytes(0, value.to_string().as_bytes()) };
+        } else {
+            super::eval_str(text)?;
+        }
+        Ok(())
+    });
+}
+
+// SAFETY: called with a live Exarg and its NUL-terminated file argument.
+pub(crate) unsafe extern "C-unwind" fn ex_steelfile(eap: *mut Exarg) {
+    report_result(|| {
+        // SAFETY: the editor thread owns secure-mode state and the live argument.
+        let name = unsafe {
+            if retired_check_secure() {
+                return Ok(());
+            }
+            CStr::from_ptr((*eap).arg.cast()).to_bytes()
+        };
+        super::eval_file(Path::new(std::ffi::OsStr::from_bytes(name)))
+    });
+}
+
+// SAFETY: read the current buffer pointer only on the editor thread.
+unsafe fn current_buffer() -> *mut c_void {
+    // SAFETY: curbuf is the editor's active buffer slot.
+    unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
+}
+
+// SAFETY: buffer must be the live current buffer or the original buffer when it
+// still equals curbuf.
+unsafe fn line_count(buffer: *mut c_void) -> i32 {
+    // SAFETY: the pinned buffer ABI places ml_line_count at this offset.
+    unsafe {
+        *buffer
+            .byte_add(crate::lua::converter::executor::retired::BUFFER_LINE_COUNT)
+            .cast::<i32>()
+    }
+}
+
+// SAFETY: dispatch provides a validated Ex range and a live command argument.
+pub(crate) unsafe extern "C-unwind" fn ex_steeldo(eap: *mut Exarg) {
+    report_result(|| {
+        // SAFETY: load the range and copy the command before entering Steel.
+        let (first, last, code) = unsafe {
+            if retired_check_secure() {
+                return Ok(());
+            }
+            (
+                (*eap).line1,
+                (*eap).line2,
+                CStr::from_ptr((*eap).arg.cast()).to_bytes().to_vec(),
+            )
+        };
+        // SAFETY: this runs on the editor thread with a live buffer and validated Ex bounds.
+        if unsafe { crate::storage::undo::retired::entry_u_save(first - 1, last + 1) } == 0 {
+            return Err(runtime::generic("cannot save undo information"));
+        }
+        let body = source_text(&code)?;
+        let function = super::eval_str(&format!("(lambda (line linenr)\n{body}\n)"))?;
+        // SAFETY: this runs on the editor thread.
+        let original = unsafe { current_buffer() };
+        let result = (|| {
+            for number in first.max(1)..=last {
+                // SAFETY: buffers are checked after every call into Steel, and
+                // this borrowed line is copied into an owned Steel value.
+                let (line, old_len) = unsafe {
+                    if current_buffer() != original || number > line_count(original) {
+                        break;
+                    }
+                    let text = CStr::from_ptr(memline::ml_get_buf(original, number).cast());
+                    let line = text
+                        .to_str()
+                        .map_err(|_| runtime::generic("buffer line is not valid UTF-8"))?;
+                    (SteelVal::StringV(line.into()), text.to_bytes().len())
+                };
+                let value =
+                    runtime::call_value(&function, vec![line, SteelVal::IntV(number as isize)])?;
+                let mut new = match value {
+                    SteelVal::StringV(text) => text.as_bytes().to_vec(),
+                    SteelVal::IntV(_) | SteelVal::NumV(_) => value.to_string().into_bytes(),
+                    _ => continue,
+                };
+                // SAFETY: after Steel returns, verify the buffer and line again
+                // before replacing memline storage. The replacement bytes stay live until copied.
+                unsafe {
+                    if current_buffer() != original || number > line_count(original) {
+                        break;
+                    }
+                    for byte in &mut new {
+                        if *byte == 0 {
+                            *byte = b'\n';
+                        }
+                    }
+                    let new_len = new.len();
+                    if memline::ml_replace_len(number, new.as_mut_ptr(), new_len, true) == 0 {
+                        return Err(runtime::generic("could not replace buffer line"));
+                    }
+                    crate::storage::change::retired::inserted_bytes(
+                        number,
+                        0,
+                        old_len as i32,
+                        new_len as i32,
+                    );
+                }
+            }
+            Ok(())
+        })();
+        // SAFETY: recursive editor calls have returned and curwin is live.
+        unsafe {
+            crate::lua::converter::executor::check_cursor();
+            crate::screen::retired::redraw_curbuf_later(crate::value::window::UPDATE_INVALID);
+        }
+        result
+    });
+}
+
+// SAFETY: builtin dispatch passes two argument slots (UNKNOWN for omitted
+// input) and an initialized return slot on the editor thread.
+pub(crate) unsafe extern "C" fn f_steeleval(args: *mut Value, ret: *mut Value, _: Data) {
+    report_result(|| {
+        // SAFETY: parser-owned values are valid through this conversion.
+        let (source, input) = unsafe {
+            if retired_check_secure() {
+                return Ok(());
+            }
+            let mut scratch = [0; 65];
+            let text = crate::value::reovim_tv_get_string_buf_chk(
+                &raw const crate::value::typval_retired::reovim_value_host,
+                args,
+                scratch.as_mut_ptr(),
+            );
+            if text.is_null() {
+                return Ok(());
+            }
+            let source = source_text(CStr::from_ptr(text.cast()).to_bytes())?;
+            let input = args.add(1);
+            let input = if (*input).kind == 0 {
+                SteelVal::Void
+            } else {
+                object_to_steel(&crate::api::converter::script_arg(input))?
+            };
+            (source.to_owned(), input)
+        };
+        let function = super::eval_str(&format!("(lambda (_A)\n{source}\n)"))?;
+        let value = runtime::call_value(&function, vec![input])?;
+        // SAFETY: the caller still owns the output slot.
+        unsafe { crate::api::converter::script_result(&steel_to_object(&value)?, ret) };
+        Ok(())
+    });
+}
+
+thread_local! {
+    static EXPORTS: core::cell::RefCell<std::collections::HashMap<String, i32>> =
+        core::cell::RefCell::default();
+}
+
+/// A module can expose a private closure as `v:steel.Name` without creating a
+/// global Steel binding. Replacing a name releases the old root.
+fn export(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name = match &args[0] {
+        SteelVal::StringV(s) | SteelVal::SymbolV(s) => s.as_str(),
+        _ => {
+            return Err(runtime::generic(
+                "steel-export!: expected a string or symbol",
+            ));
+        }
+    };
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'\''))
+    {
+        return Err(runtime::generic(
+            "steel-export!: invalid Vimscript function name",
+        ));
+    }
+    if !args[1].is_function() {
+        return Err(runtime::generic("steel-export!: expected a procedure"));
+    }
+    let id = super::register_ref(args[1].clone())?;
+    if let Some(old) = EXPORTS.with_borrow_mut(|exports| exports.insert(name.to_owned(), id)) {
+        super::free_ref(old);
+    }
+    Ok(SteelVal::Void)
+}
+
+pub(super) fn clear_exports() {
+    // Runtime shutdown clears the root table immediately after this.
+    EXPORTS.with_borrow_mut(|exports| exports.clear());
+}
+
+pub(super) fn module() -> steel::steel_vm::builtin::BuiltInModule {
+    use steel::steel_vm::builtin::{
+        Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
+    };
+
+    let mut module = BuiltInModule::new("rvim/steel");
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "steel-export!",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(export),
+        arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module
+}
+
+/// SAFETY: the dispatcher owns `argc` initialized arguments and the writable result.
+pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *mut Value) {
+    report_result(|| {
+        // SAFETY: this dispatch runs on the editor thread.
+        if unsafe { retired_check_secure() } {
+            return Ok(());
+        }
+        let function = named_function(source_text(name)?)?;
+        // SAFETY: arguments remain valid until the synchronous editor call returns.
+        unsafe { call_typvals(&function, args, argc, ret) }
+    });
+}
+
+fn named_function(name: &str) -> Result<SteelVal, SteelErr> {
+    let exported =
+        EXPORTS.with_borrow(|exports| exports.get(name).and_then(|&id| super::ref_value(id)));
+    let value = match exported {
+        Some(value) => value,
+        None => runtime::global(name)?,
+    };
+    if value.is_function() {
+        Ok(value)
+    } else {
+        Err(runtime::generic(format!(
+            "v:steel.{name} is not a procedure"
+        )))
+    }
+}
+
+pub(crate) fn function_exists(name: &[u8]) -> bool {
+    runtime::is_initialized() && source_text(name).and_then(named_function).is_ok()
+}
+
+/// SAFETY: arguments and result follow the Vimscript function call contract.
+unsafe fn call_typvals(
+    function: &SteelVal,
+    args: *mut Value,
+    argc: i32,
+    ret: *mut Value,
+) -> Result<(), SteelErr> {
+    // SAFETY: the caller owns all argument slots and the writable return slot.
+    unsafe {
+        let values = (0..argc)
+            .map(|i| object_to_steel(&crate::api::converter::script_arg(args.add(i as usize))))
+            .collect::<Result<Vec<_>, _>>()?;
+        let result = runtime::call_value(function, values)?;
+        crate::api::converter::script_result(&steel_to_object(&result)?, ret);
+        Ok(())
+    }
+}

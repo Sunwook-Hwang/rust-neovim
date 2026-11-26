@@ -69,6 +69,23 @@ pub struct SavedCall {
     next: *mut SavedCall,
 }
 pub struct UserFunctionHost(pub u8);
+
+// The upstream flag layout ends at FC_LUAREF (0x800). Preserve Function's ABI
+// by reusing its registry handle field and tagging the two other engines here.
+const FC_STEEL_REF: i32 = 0x1000;
+const FC_NATIVE_REF: i32 = 0x2000;
+
+impl Function {
+    pub(crate) fn script_ref(&self) -> Option<(crate::script::ScriptEngine, i32)> {
+        use crate::script::ScriptEngine;
+        let engine = match self.flags & (FC_STEEL_REF | FC_NATIVE_REF) {
+            FC_STEEL_REF => ScriptEngine::Steel,
+            FC_NATIVE_REF => ScriptEngine::Native,
+            _ => return None,
+        };
+        Some((engine, self.lua_ref))
+    }
+}
 unsafe fn argument_error(h: &UserFunctionHost, code: i32, arg: *const u8) {
     unsafe {
         let _v = &*h.values();
@@ -255,6 +272,10 @@ function!(func_clear_items,reovim_user_func_clear_items,(h, fp:*mut Function)->(
             garray::reovim_ga_clear_strings(values.array(),array);
         }
         if (*fp).flags&0x800!=0 {retired::api_free_luaref((*fp).lua_ref);(*fp).lua_ref=crate::value::expression::evaluator::userfunc::retired::LUA_NOREF;}
+        if let Some((engine, id)) = (*fp).script_ref() {
+            crate::script::free_ref(engine, id);
+            (*fp).flags &= !(FC_STEEL_REF | FC_NATIVE_REF);
+        }
         crate::allocation::xfree((*fp).line_count.cast());(*fp).line_count=ptr::null_mut();
         crate::allocation::xfree((*fp).line_total.cast());(*fp).line_total=ptr::null_mut();
         crate::allocation::xfree((*fp).line_self.cast());(*fp).line_self=ptr::null_mut();
@@ -805,6 +826,10 @@ pub(crate) unsafe fn invoke_all_defer_native() {
 function!(call_user_func_check,reovim_user_call_user_func_check,(h,fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,execution:*mut FuncExec,selfdict:*mut Dict)->i32,{
     unsafe {
         if (*fp).flags&0x800!=0 {return retired::typval_exec_lua_callable((*fp).lua_ref,count,args,result);}
+        if let Some((engine, id)) = (*fp).script_ref() {
+            crate::api::converter::call_script_ref(engine, id, count, args, result);
+            return 5;
+        }
         if (*fp).flags&2!=0 && !(*execution).doesrange.is_null(){*(*execution).doesrange=true;}
         let error=check_user_func_argcount(h,fp,count);if error!=0{return error;}
         if (*fp).flags&4!=0 && selfdict.is_null(){4}
@@ -853,6 +878,23 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                 let global=fp.is_null() && *fname==b'g' && *fname.add(1)==b':';
                 let resolved=if global{fname.add(2)}else{fname};
                 (*result).kind=NUMBER;(*result).data.number=0;error=0;
+                #[cfg(feature = "steel")]
+                {
+                    let key_bytes = core::slice::from_raw_parts(key, length);
+                    let steel_name = if e.is_steel_partial(partial) {
+                        Some(key_bytes)
+                    } else {
+                        key_bytes.strip_prefix(b"v:steel.")
+                    };
+                    if let Some(steel_name) = steel_name {
+                        argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
+                        error = 5;
+                        crate::steel::commands::call_named(steel_name, args, count, result);
+                        retired::update_force_abort();
+                        ret = 1;
+                        break 'dispatch;
+                    }
+                }
                 if e.is_lua_partial(partial){
                     if length>0 {
                         error=5;argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
@@ -932,13 +974,36 @@ function!(get_lambda_name,reovim_user_get_lambda_name,(h)->NativeString,{
     }
 });
 function!(register_luafunc,reovim_user_register_luafunc,(h,lua:i32)->*mut u8,{
-    unsafe {
-        let key=get_lambda_name(h);let fp=alloc_ufunc(h,key.data,key.len);
-        (*fp).refs=1;(*fp).varargs=1;(*fp).flags=0x800;(*fp).calls=0;
-        ptr::copy_nonoverlapping(h.script_context(),ptr::addr_of_mut!((*fp).script),1);(*fp).lua_ref=lua;
-        crate::hashtab::reovim_hash_add(h.table(),name(fp),h.hash());name(fp)
-    }
+    // SAFETY: the live host owns the function table and the Lua ref is transferred.
+    unsafe { register_script_ref(h, crate::script::ScriptEngine::Lua, lua) }
 });
+
+/// # Safety
+/// The user-function host is initialized and this function takes ownership of `id`.
+pub(crate) unsafe fn register_script_ref(
+    h: &UserFunctionHost,
+    engine: crate::script::ScriptEngine,
+    id: i32,
+) -> *mut u8 {
+    // SAFETY: allocation and insertion use the editor thread's live function table.
+    unsafe {
+        let key = get_lambda_name(h);
+        let fp = alloc_ufunc(h, key.data, key.len);
+        (*fp).refs = 1;
+        (*fp).varargs = 1;
+        (*fp).flags = match engine {
+            crate::script::ScriptEngine::Steel => FC_STEEL_REF,
+            crate::script::ScriptEngine::Native => FC_NATIVE_REF,
+            crate::script::ScriptEngine::Lua => 0x800,
+        };
+        (*fp).calls = 0;
+        ptr::copy_nonoverlapping(h.script_context(), ptr::addr_of_mut!((*fp).script), 1);
+        (*fp).lua_ref = id;
+        crate::hashtab::reovim_hash_add(h.table(), name(fp), h.hash());
+        name(fp)
+    }
+}
+
 function!(function_list_modified,reovim_user_function_list_modified,(h,previous:i32)->i32,{
     unsafe {if previous!=(*h.table()).changed{(crate::value::typval_retired::reovim_value_message)(h.modified_error());1}else{0}}
 });
@@ -1003,8 +1068,12 @@ function!(trans_function_name,reovim_user_trans_function_name,(h,cursor:*mut *mu
                 if (*tv).kind==FUNC && !(*tv).data.string.is_null(){let key=(*tv).data.string;output=duplicate(h,key,garray::string_len(key));*cursor=end;}
                 else if (*tv).kind==PARTIAL && !(*tv).data.pointer.is_null(){
                     let bound=(*tv).data.pointer.cast::<Partial>();
-                    if e.is_lua_partial(bound) && *end==b'.' {
-                        let len=e.lua_name_check(end.add(1),true);if len==0{argument_error(h, 11,c"v:lua".as_ptr().cast());break 'translate;}
+                    if e.is_script_namespace(bound) && *end==b'.' {
+                        let len=e.lua_name_check(end.add(1),true);
+                        if len==0 {
+                            let namespace=if e.is_steel_partial(bound){c"v:steel"}else{c"v:lua"};
+                            argument_error(h,11,namespace.as_ptr().cast());break 'translate;
+                        }
                         output=duplicate(h,end.add(1),len as usize);*cursor=end.add(1+len as usize);
                     }else{let key=reovim_partial_name(h.evaluator(),bound);output=duplicate(h,key,garray::string_len(key));*cursor=end;}
                     if !partial.is_null(){*partial=bound;}

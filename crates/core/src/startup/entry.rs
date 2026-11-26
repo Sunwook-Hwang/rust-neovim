@@ -66,6 +66,8 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
         }
         host::event_init();
         host::early_init(params);
+        #[cfg(feature = "steel")]
+        crate::steel::register_editor_hooks();
         set_argv_var(argv.cast(), argc);
         super::check_and_set_isatty();
         scan::command_line_scan(params);

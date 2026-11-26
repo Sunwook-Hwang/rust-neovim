@@ -108,6 +108,15 @@ pub(crate) fn call_value(func: &SteelVal, args: Vec<SteelVal>) -> Result<SteelVa
     }
 }
 
+/// Look up a global without compiling source or interrupting a running VM.
+pub(crate) fn global(name: &str) -> Result<SteelVal, SteelErr> {
+    match VM_STACK.with_borrow(|s| s.last().copied()) {
+        // SAFETY: the top entry belongs to the suspended builtin on this thread.
+        Some(vm) => unsafe { (*vm).extract_global(name) },
+        None => with_engine(|engine| engine.extract_value(name)),
+    }
+}
+
 /// Evaluate `src` at depth 0 and return the last value (`Void` when empty).
 pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
     if depth() > 0 {
@@ -142,6 +151,7 @@ pub(crate) fn error_text(err: &SteelErr) -> String {
 
 /// Orderly teardown: refs first, then the engine. Idempotent.
 pub(crate) fn shutdown() {
+    super::commands::clear_exports();
     super::refs::clear();
     let engine = ENGINE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut e| e.take()));
     drop(engine);

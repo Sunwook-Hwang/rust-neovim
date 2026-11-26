@@ -830,7 +830,7 @@ static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
 // Immutable tables (values of the C initializers; `kOptCount` = 374,
 // `CMD_SIZE` = 557).
 const OPTION_COUNT: usize = 374;
-const COMMAND_COUNT: usize = 557;
+const COMMAND_COUNT: usize = crate::EX_COMMAND_COUNT as usize;
 const NO_LOCAL_OPTION_FIELD: LocalOptionField = local(0, 0, 0);
 const NO_NUMBER_RULE: NumberRule = number(0, 0, 0);
 const NO_COMMAND_CONTEXT_RULE: CommandContextRule = context(0, 0);
@@ -962,7 +962,7 @@ static COMPLETION_SPECIAL_CONTEXTS: [i32; 8] = [48, 28, 29, 32, 44, 51, 63, 16];
 /// kOptWimFlagLastused, kOptWimFlagNoselect
 static CMDLINE_WILDMODE_VALUES: [u8; 5] = [2, 1, 4, 8, 16];
 /// `reovim_completion_command_ids`: CMD_k, CMD_SIZE, CMD_substitute
-static COMPLETION_COMMAND_IDS: [i32; 3] = [205, 557, 382];
+static COMPLETION_COMMAND_IDS: [i32; 3] = [205, crate::EX_COMMAND_COUNT, 382];
 /// `reovim_search_address_offsets`: offsetof(exarg_T,line1), offsetof(exarg_T,line2),
 /// offsetof(exarg_T,addr_count)
 static SEARCH_ADDRESS_OFFSETS: [usize; 3] = [84, 88, 80];

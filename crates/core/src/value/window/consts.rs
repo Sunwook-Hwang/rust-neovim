@@ -991,7 +991,7 @@ pub(crate) const SWITCHBUF_USETAB: u32 = 2;
 /// `offsetof(buf_T,b_locked)`
 pub(crate) const BUFFER_LOCKED: usize = 144;
 /// `CMD_SIZE`
-pub(crate) const COMMAND_SIZE: i32 = 557;
+pub(crate) const COMMAND_SIZE: i32 = crate::EX_COMMAND_COUNT;
 /// `sizeof(WinConfig)`
 pub(crate) const CONFIG_SIZE: usize = 480;
 /// `offsetof(WinConfig,_cmdline_offset)`

@@ -1162,8 +1162,11 @@ fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
     }
 
     let model = load_api_dispatch_from_upstream(&api_dir);
-    let from_rust =
-        build_eval_funcs_table(&fs::read_to_string(&eval_lua).unwrap(), &model.functions);
+    let from_rust = build_eval_funcs_table(
+        &fs::read_to_string(&eval_lua).unwrap(),
+        &model.functions,
+        false,
+    );
 
     let text = fs::read_to_string(&gen_path).unwrap();
     let table_start = text

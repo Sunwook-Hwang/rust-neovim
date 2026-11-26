@@ -183,7 +183,7 @@ pub(crate) const UC_BUFFER: i32 = 1;
 pub(crate) const LUA_NOREF: i32 = -2;
 pub(crate) const CMD_USER: i32 = -1;
 pub(crate) const CMD_USER_BUF: i32 = -2;
-pub(crate) const CMD_SIZE: i32 = 557;
+pub(crate) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 const CMD_map: i32 = 275;
 /// `K_SPECIAL`, `KS_SPECIAL`, `KE_FILLER`, `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(in crate::completion) const K_SPECIAL: u8 = 128;

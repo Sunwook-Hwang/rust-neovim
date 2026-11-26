@@ -99,7 +99,7 @@ type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
 struct SyncCompleteGetters<const N: usize>([Option<CompleteGetter>; N]);
 unsafe impl<const N: usize> Sync for SyncCompleteGetters<N> {}
 
-pub(super) const CMD_SIZE: i32 = 557;
+pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 pub(super) const EXPAND_NOTHING: i32 = 0;
 pub(super) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
@@ -1432,12 +1432,12 @@ static reovim_ui_command_offsets: [usize; 7] = [0, 24, 40, 10473, 10894, 8, 176]
 static reovim_ui_command_ids: [i32; 3] = [4, 1, 23];
 static reovim_dispatch_ids: [i32; 26] = [
     1, 2, 8, 4, 16, 318, 1281, 6, 8, 32768, 25, 42, 41, 65536, 488, 1048576, 344, 197, 524288,
-    16777216, 75, 133, 154, 557, 64, 0,
+    16777216, 75, 133, 154, CMD_SIZE, 64, 0,
 ];
 static reovim_dispatch_offsets: [usize; 1] = [12480];
 static reovim_parser_ids: [i32; 40] = [
-    128, 64, 64, 16, 128, 512, 256, 4096, 1024, 4, 32, 2048, 16, 8192, 1, 2, 4, 8, 2, 8, 1, 557, 1,
-    548, 360, 256, 2, 32, 8, 1, 0, 2147483647, 1024, 32, 12, 1, 0, -1, 1, 6,
+    128, 64, 64, 16, 128, 512, 256, 4096, 1024, 4, 32, 2048, 16, 8192, 1, 2, 4, 8, 2, 8, 1,
+    CMD_SIZE, 1, 548, 360, 256, 2, 32, 8, 1, 0, 2147483647, 1024, 32, 12, 1, 0, -1, 1, 6,
 ];
 static reovim_editing_offsets: [usize; 10] = [8, 10417, 136, 40, 160, 10616, 788, 768, 1096, 1136];
 static reovim_editing_ids: [i32; 34] = [
@@ -1450,8 +1450,12 @@ pub(super) static reovim_command_execution_ids: [i32; 16] = [
     1, 344, 197, 75, 133, 154, 548, 522, 503, 360, 551, 553, 471, 170, 504, 29,
 ];
 
-const fn build_skip_flags() -> [u8; 557] {
-    let mut flags = [0u8; 557];
+const fn build_skip_flags() -> [u8; CMD_SIZE as usize] {
+    let mut flags = [0u8; CMD_SIZE as usize];
+    #[cfg(feature = "steel")]
+    {
+        flags[557] = 1; // :steel can consume a here-document in a skipped branch.
+    }
     let indices: [usize; 78] = [
         3, 26, 31, 38, 53, 54, 97, 99, 115, 126, 127, 131, 132, 135, 136, 138, 139, 140, 141, 143,
         145, 146, 147, 149, 151, 157, 159, 167, 168, 176, 181, 183, 187, 188, 189, 198, 199, 206,
@@ -1466,7 +1470,7 @@ const fn build_skip_flags() -> [u8; 557] {
     }
     flags
 }
-static reovim_parser_skip_flags: [u8; 557] = build_skip_flags();
+static reovim_parser_skip_flags: [u8; CMD_SIZE as usize] = build_skip_flags();
 
 pub(super) use crate::command::ex_cmds_retired::retired_ex_substitute as ex_substitute;
 pub(crate) use crate::command::ex_cmds_retired::retired_ex_substitute_preview as ex_substitute_preview;
@@ -2201,7 +2205,7 @@ pub(crate) mod parser_native {
     pub(crate) fn skip_flag(i: usize) -> u8 {
         reovim_parser_skip_flags[i]
     }
-    pub(crate) const SKIP_COUNT: usize = 557;
+    pub(crate) const SKIP_COUNT: usize = CMD_SIZE as usize;
     pub(crate) fn pressed_return() -> *mut bool {
         &raw mut ex_pressedreturn
     }

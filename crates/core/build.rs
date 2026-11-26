@@ -48,6 +48,7 @@ fn main() {
         "build_codegen/c_grammar.rs",
         "build_codegen/eval_funcs.rs",
         "build_codegen/ex_cmds.rs",
+        "build_codegen/steel_overlay.rs",
         "build_codegen/hashy.rs",
         "build_codegen/lua_modules.rs",
         "build_codegen/lua_value.rs",
@@ -204,7 +205,8 @@ fn ex_cmds_defs(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Direc
         println!("cargo:rerun-if-changed={}", ex_cmds_lua.display());
         let src = fs::read_to_string(&ex_cmds_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", ex_cmds_lua.display()));
-        let table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
+        let mut table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
+        build_codegen::ex_cmds::append_steel_commands(&mut table.entries);
         let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
         return;
@@ -289,6 +291,7 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
         });
     }
     assert_eq!(entries.len(), command_count, "cmdnames count mismatch");
+    build_codegen::ex_cmds::append_steel_commands(&mut entries);
 
     let idx1_start = text
         .find("static const uint16_t cmdidxs1[26] = {")
@@ -1792,7 +1795,11 @@ fn eval_funcs(
         println!("cargo:rerun-if-changed={}", eval_lua.display());
         let src = fs::read_to_string(&eval_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
-        let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
+        let table = build_codegen::eval_funcs::build_eval_funcs_table(
+            &src,
+            &model.functions,
+            cfg!(feature = "steel"),
+        );
         let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
         return;
@@ -1899,6 +1906,35 @@ fn eval_funcs(
             }
         }
     }
+    if cfg!(feature = "steel") && !entries.is_empty() {
+        use build_codegen::eval_funcs::{EvalFuncData, EvalFuncEntry, table_from_defs};
+
+        let defs = entries
+            .into_iter()
+            .map(|(name, min_args, max_args, base, fast, function, data)| {
+                let data = match data {
+                    Data::Null => EvalFuncData::Null,
+                    Data::Float(f) => EvalFuncData::Float(f),
+                    Data::Api(i) => EvalFuncData::Api(i),
+                };
+                let entry = EvalFuncEntry {
+                    name: name.clone(),
+                    min_args,
+                    max_args,
+                    base,
+                    fast: fast == "true",
+                    function,
+                    data,
+                };
+                (name, entry)
+            })
+            .collect();
+        let table = table_from_defs(defs, true);
+        let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
+        fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
+        return;
+    }
+
     let mut code = String::new();
     code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
     let mut declared = BTreeSet::new();
