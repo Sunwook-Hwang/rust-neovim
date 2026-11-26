@@ -212,7 +212,11 @@ pub(crate) fn call_function(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn open(state: *mut super::State) -> i32 {
+/// Pushes the LPeg module onto an existing LuaJIT state's stack.
+///
+/// # Safety
+/// The caller must pass a live LuaJIT state with room for one stack entry.
+pub unsafe extern "C-unwind" fn open(state: *mut std::ffi::c_void) -> i32 {
     // mlua's entry point requires a Lua C frame. The stdlib calls this from Rust.
     unsafe {
         let state = state.cast();
@@ -224,6 +228,16 @@ pub(crate) unsafe extern "C-unwind" fn open(state: *mut super::State) -> i32 {
 
 unsafe extern "C-unwind" fn initialize(state: *mut ffi::lua_State) -> i32 {
     unsafe { Lua::entrypoint1(state, module) }
+}
+
+#[cfg(feature = "codegen-module")]
+/// Loads LPeg from the CMake code generator's LuaJIT C function frame.
+///
+/// # Safety
+/// LuaJIT must call this as a Lua C function with a live state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn luaopen_rvi_lpeg(state: *mut ffi::lua_State) -> i32 {
+    unsafe { initialize(state) }
 }
 
 fn module(lua: &Lua) -> mlua::Result<Table> {

@@ -27,8 +27,6 @@ mod encode;
 pub mod executor;
 #[path = "json.rs"]
 pub(crate) mod json;
-#[path = "lpeg/mod.rs"]
-mod lpeg;
 #[path = "secure.rs"]
 mod secure;
 #[path = "spell.rs"]

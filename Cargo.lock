@@ -934,11 +934,18 @@ dependencies = [
 name = "reovim-core"
 version = "0.1.0"
 dependencies = [
+ "reovim-lpeg",
+ "steel-core",
+ "xdiff",
+]
+
+[[package]]
+name = "reovim-lpeg"
+version = "0.1.0"
+dependencies = [
  "libc",
  "mlua",
  "mlua-sys",
- "steel-core",
- "xdiff",
 ]
 
 [[package]]

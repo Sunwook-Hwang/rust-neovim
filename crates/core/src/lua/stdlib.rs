@@ -225,7 +225,7 @@ impl StdlibHost {
     }
     #[inline(always)]
     pub(crate) fn open_lpeg(&self) -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
-        super::lpeg::open
+        reovim_lpeg::open
     }
     #[inline(always)]
     pub(crate) fn diff(&self) -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
