@@ -49,41 +49,40 @@ fn apply_sgr_code(
     byte_pos: usize,
     attr: &mut ManAttr,
 ) {
-    let continue_hl;
-    match code {
+    let continue_hl = match code {
         0 => {
             *attr = ManAttr::None;
-            continue_hl = false;
+            false
         }
         1 => {
             *attr = ManAttr::Bold;
-            continue_hl = true;
+            true
         }
         22 => {
             *attr = ManAttr::Bold;
-            continue_hl = false;
+            false
         }
         3 => {
             *attr = ManAttr::Italic;
-            continue_hl = true;
+            true
         }
         23 => {
             *attr = ManAttr::Italic;
-            continue_hl = false;
+            false
         }
         4 => {
             *attr = ManAttr::Underline;
-            continue_hl = true;
+            true
         }
         24 => {
             *attr = ManAttr::Underline;
-            continue_hl = false;
+            false
         }
         _ => {
             *attr = ManAttr::None;
             return;
         }
-    }
+    };
 
     if continue_hl {
         hls.push(ManHighlight {

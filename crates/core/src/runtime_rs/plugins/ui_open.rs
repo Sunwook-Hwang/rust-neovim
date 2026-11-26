@@ -414,11 +414,7 @@ fn is_url_stop(b: u8) -> bool {
 /// from a candidate URL.
 pub fn trim_url_tail(raw: &str) -> &str {
     let mut s = raw;
-    loop {
-        let Some(last) = s.chars().last() else {
-            break;
-        };
-
+    while let Some(last) = s.chars().last() {
         if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') {
             s = &s[..s.len() - last.len_utf8()];
             continue;

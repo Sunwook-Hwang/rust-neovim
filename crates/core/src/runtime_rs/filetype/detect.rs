@@ -873,21 +873,18 @@ fn detect_asp(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Option<
 
 fn is_visual_basic_content(line: &str) -> bool {
     let t = line.trim_start().to_ascii_lowercase();
-    if let Some(rest) = t.strip_prefix("attribute") {
-        if rest.starts_with(|c: char| c.is_ascii_whitespace())
-            && rest.trim_start().starts_with("vb_name")
-        {
-            return true;
-        }
+    if let Some(rest) = t.strip_prefix("attribute")
+        && rest.starts_with(|c: char| c.is_ascii_whitespace())
+        && rest.trim_start().starts_with("vb_name")
+    {
+        return true;
     }
-    if let Some(rest) = t.strip_prefix("begin") {
-        if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
-            let after = rest.trim_start();
-            if after.starts_with("vb.")
-                || find(after, "^{[%x%-]+}").is_some() && after.contains('-')
-            {
-                return true;
-            }
+    if let Some(rest) = t.strip_prefix("begin")
+        && rest.starts_with(|c: char| c.is_ascii_whitespace())
+    {
+        let after = rest.trim_start();
+        if after.starts_with("vb.") || find(after, "^{[%x%-]+}").is_some() && after.contains('-') {
+            return true;
         }
     }
     false
@@ -1007,14 +1004,14 @@ fn is_rapid(buf: Option<&dyn BufferLines>, ext: Option<&str>) -> bool {
         if tl.starts_with("%%%") {
             return true;
         }
-        if let Some(rest) = tl.strip_prefix("module") {
-            if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
-                let after = rest.trim_start();
-                let end = after.bytes().take_while(|&b| is_word_char(b)).count();
-                if end > 0 {
-                    let tail = after[end..].trim_start();
-                    return tail.is_empty() || tail.starts_with('(');
-                }
+        if let Some(rest) = tl.strip_prefix("module")
+            && rest.starts_with(|c: char| c.is_ascii_whitespace())
+        {
+            let after = rest.trim_start();
+            let end = after.bytes().take_while(|&b| is_word_char(b)).count();
+            if end > 0 {
+                let tail = after[end..].trim_start();
+                return tail.is_empty() || tail.starts_with('(');
             }
         }
     }
@@ -1110,26 +1107,26 @@ fn detect_cls(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Option<
             if after.starts_with(|c: char| c.is_ascii_whitespace()) {
                 let rest = after.trim_start();
                 let mut chars = rest.chars();
-                if let Some(first) = chars.next() {
-                    if first == '%' || first.is_ascii_alphabetic() {
-                        let mut end = first.len_utf8();
-                        for ch in chars {
-                            if ch == '%' || ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' {
-                                end += ch.len_utf8();
-                            } else {
-                                break;
-                            }
+                if let Some(first) = chars.next()
+                    && (first == '%' || first.is_ascii_alphabetic())
+                {
+                    let mut end = first.len_utf8();
+                    for ch in chars {
+                        if ch == '%' || ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' {
+                            end += ch.len_utf8();
+                        } else {
+                            break;
                         }
-                        let tail = &rest[end..];
-                        let tail_trimmed = tail.trim_start();
-                        if tail_trimmed.is_empty()
-                            || tail_trimmed.starts_with('[')
-                            || tail_trimmed.starts_with('{')
-                            || (tail.starts_with(|c: char| c.is_ascii_whitespace())
-                                && starts_with_word(tail_trimmed, "extends", true))
-                        {
-                            return ft_only("objectscript");
-                        }
+                    }
+                    let tail = &rest[end..];
+                    let tail_trimmed = tail.trim_start();
+                    if tail_trimmed.is_empty()
+                        || tail_trimmed.starts_with('[')
+                        || tail_trimmed.starts_with('{')
+                        || (tail.starts_with(|c: char| c.is_ascii_whitespace())
+                            && starts_with_word(tail_trimmed, "extends", true))
+                    {
+                        return ft_only("objectscript");
                     }
                 }
             }
@@ -1175,10 +1172,10 @@ pub fn detect_conf(
     if host.did_filetype() {
         return None;
     }
-    if let Some(ignore_pat) = global_str(host, "ft_ignore_pat") {
-        if find(path, &ignore_pat).is_some() {
-            return None;
-        }
+    if let Some(ignore_pat) = global_str(host, "ft_ignore_pat")
+        && find(path, &ignore_pat).is_some()
+    {
+        return None;
     }
     if path.ends_with(".conf") {
         return ft_only("conf");
@@ -1331,12 +1328,11 @@ fn is_modula2(buf: Option<&dyn BufferLines>) -> bool {
                     if rest.starts_with(';') {
                         return true;
                     }
-                    if let Some(after_bracket) = rest.strip_prefix('[') {
-                        if let Some(close) = after_bracket.find(']') {
-                            if after_bracket[close + 1..].trim_start().starts_with(';') {
-                                return true;
-                            }
-                        }
+                    if let Some(after_bracket) = rest.strip_prefix('[')
+                        && let Some(close) = after_bracket.find(']')
+                        && after_bracket[close + 1..].trim_start().starts_with(';')
+                    {
+                        return true;
                     }
                 }
             }
@@ -1352,15 +1348,15 @@ fn modula2_match(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Opti
 
     for line in getlines(buf, 1, Some(200)) {
         if let Some((_, _, caps)) = lua_pat::find_captures(&line, "%(%*!m2(%w+)%+(%w+)%*%)") {
-            if let Some(d) = caps.first() {
-                if matches!(d.as_str(), "iso" | "pim" | "r10") {
-                    dialect = d.clone();
-                }
+            if let Some(d) = caps.first()
+                && matches!(d.as_str(), "iso" | "pim" | "r10")
+            {
+                dialect = d.clone();
             }
-            if let Some(e) = caps.get(1) {
-                if e == "gm2" {
-                    extension = e.clone();
-                }
+            if let Some(e) = caps.get(1)
+                && e == "gm2"
+            {
+                extension = e.clone();
             }
             break;
         }
@@ -1435,10 +1431,10 @@ fn detect_e(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Option<Fi
 fn detect_edn(buf: Option<&dyn BufferLines>) -> Option<FiletypeMatch> {
     let line = getline(buf, 1);
     let t = line.trim_start();
-    if let Some(after) = t.strip_prefix('(') {
-        if starts_with_word(after.trim_start(), "edif", true) {
-            return ft_only("edif");
-        }
+    if let Some(after) = t.strip_prefix('(')
+        && starts_with_word(after.trim_start(), "edif", true)
+    {
+        return ft_only("edif");
     }
     ft_only("clojure")
 }
@@ -1881,10 +1877,10 @@ fn detect_lsl(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Option<
     if let Some(ft) = global_str(host, "filetype_lsl") {
         return ft_only(ft);
     }
-    if let Some((line, _)) = nextnonblank(buf, 1) {
-        if find_any(&line, &["^%s*%%", ":%s*trait%s*$"]) {
-            return ft_only("larch");
-        }
+    if let Some((line, _)) = nextnonblank(buf, 1)
+        && find_any(&line, &["^%s*%%", ":%s*trait%s*$"])
+    {
+        return ft_only("larch");
     }
     ft_only("lsl")
 }
@@ -2027,30 +2023,30 @@ fn detect_make(
     let mut flavor: Option<&'static str> = None;
     for line in getlines(buf, 1, Some(1000)) {
         let t = line.trim_start();
-        if let Some(after_bang) = t.strip_prefix('!') {
-            if starts_with_any_word(
+        if let Some(after_bang) = t.strip_prefix('!')
+            && starts_with_any_word(
                 after_bang.trim_start(),
                 &[
                     "if", "ifdef", "ifn", "ifndef", "include", "message", "error",
                 ],
                 true,
-            ) {
-                flavor = Some("microsoft");
-                break;
-            }
+            )
+        {
+            flavor = Some("microsoft");
+            break;
         }
-        if let Some(after_dot) = line.strip_prefix('.') {
-            if starts_with_any_word(
+        if let Some(after_dot) = line.strip_prefix('.')
+            && starts_with_any_word(
                 after_dot,
                 &[
                     "export", "error", "for", "if", "ifdef", "ifmake", "ifndef", "ifnmake", "info",
                     "warning",
                 ],
                 false,
-            ) {
-                flavor = Some("bsd");
-                break;
-            }
+            )
+        {
+            flavor = Some("bsd");
+            break;
         }
         let sp = line.trim_start_matches(' ');
         if starts_with_any_word(
@@ -2222,16 +2218,15 @@ fn detect_perl(path: &str, buf: Option<&dyn BufferLines>) -> Option<FiletypeMatc
     }
     for line in getlines(buf, 1, Some(30)) {
         let lower = line.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("use") {
-            if rest.starts_with(|c: char| c.is_ascii_whitespace())
-                && rest
-                    .trim_start()
-                    .as_bytes()
-                    .first()
-                    .is_some_and(|&b| is_word_char(b))
-            {
-                return ft_only("perl");
-            }
+        if let Some(rest) = lower.strip_prefix("use")
+            && rest.starts_with(|c: char| c.is_ascii_whitespace())
+            && rest
+                .trim_start()
+                .as_bytes()
+                .first()
+                .is_some_and(|&b| is_word_char(b))
+        {
+            return ft_only("perl");
         }
     }
     None
@@ -2243,10 +2238,10 @@ fn detect_pl(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Option<F
     if let Some(ft) = global_str(host, "filetype_pl") {
         return ft_only(ft);
     }
-    if let Some((line, _)) = nextnonblank(buf, 1) {
-        if contains_word(&line, "prolog", true) || find_any(&line, PROLOG_PATTERNS) {
-            return ft_only("prolog");
-        }
+    if let Some((line, _)) = nextnonblank(buf, 1)
+        && (contains_word(&line, "prolog", true) || find_any(&line, PROLOG_PATTERNS))
+    {
+        return ft_only("prolog");
     }
     ft_only("perl")
 }
@@ -2255,10 +2250,10 @@ fn detect_pp(buf: Option<&dyn BufferLines>, host: &dyn FiletypeHost) -> Option<F
     if let Some(ft) = global_str(host, "filetype_pp") {
         return ft_only(ft);
     }
-    if let Some((line, _)) = nextnonblank(buf, 1) {
-        if is_pascal_comment(&line) || is_pascal_keyword(&line) {
-            return ft_only("pascal");
-        }
+    if let Some((line, _)) = nextnonblank(buf, 1)
+        && (is_pascal_comment(&line) || is_pascal_keyword(&line))
+    {
+        return ft_only("pascal");
     }
     ft_only("puppet")
 }
@@ -2303,10 +2298,10 @@ fn detect_proto(buf: Option<&dyn BufferLines>) -> Option<FiletypeMatch> {
     if find(&line2, ".;$").is_some() {
         return ft_only("cpp");
     }
-    if let Some((line, _)) = nextnonblank(buf, 1) {
-        if contains_word(&line, "prolog", true) || find_any(&line, PROLOG_PATTERNS) {
-            return ft_only("prolog");
-        }
+    if let Some((line, _)) = nextnonblank(buf, 1)
+        && (contains_word(&line, "prolog", true) || find_any(&line, PROLOG_PATTERNS))
+    {
+        return ft_only("prolog");
     }
     None
 }
@@ -2374,10 +2369,10 @@ fn detect_rules(path: &str, host: &dyn FiletypeHost) -> Option<FiletypeMatch> {
         let dir = dirname(&lower);
         let pat = "^%s*udev_rules%s*=%s*\"([^\"]+)/*\".*";
         for line in config_lines {
-            if let Some(m) = match_first(&line, pat) {
-                if dir == m.trim_end_matches('/') {
-                    return ft_only("udevrules");
-                }
+            if let Some(m) = match_first(&line, pat)
+                && dir == m.trim_end_matches('/')
+            {
+                return ft_only("udevrules");
             }
         }
     }
@@ -2459,10 +2454,10 @@ fn detect_sgml(buf: Option<&dyn BufferLines>) -> Option<FiletypeMatch> {
 }
 
 fn hashbang_contains_word(line: &str, word: &str) -> bool {
-    if let Some(after) = line.strip_prefix("#!") {
-        if after.len() >= 2 {
-            return contains_word(&after[2..], word, false);
-        }
+    if let Some(after) = line.strip_prefix("#!")
+        && after.len() >= 2
+    {
+        return contains_word(&after[2..], word, false);
     }
     false
 }
@@ -2476,10 +2471,10 @@ fn detect_sh(
     if host.did_filetype() {
         return None;
     }
-    if let Some(ignore_pat) = global_str(host, "ft_ignore_pat") {
-        if find(path, &ignore_pat).is_some() {
-            return None;
-        }
+    if let Some(ignore_pat) = global_str(host, "ft_ignore_pat")
+        && find(path, &ignore_pat).is_some()
+    {
+        return None;
     }
 
     let name = name.unwrap_or_else(|| contents.first().map(String::as_str).unwrap_or(""));
@@ -2553,10 +2548,10 @@ pub fn detect_shell(
     if host.did_filetype() {
         return None;
     }
-    if let Some(ignore_pat) = global_str(host, "ft_ignore_pat") {
-        if host.vim_regex_match(&ignore_pat, path) {
-            return None;
-        }
+    if let Some(ignore_pat) = global_str(host, "ft_ignore_pat")
+        && host.vim_regex_match(&ignore_pat, path)
+    {
+        return None;
     }
 
     let mut prev_line = String::new();
@@ -2860,10 +2855,11 @@ fn normalize_env_hashbang(first_line: &str) -> String {
             {
                 continue;
             }
-            if let Some((lhs, _)) = tok.split_once('=') {
-                if !lhs.is_empty() && lhs.bytes().all(is_word_char) {
-                    continue;
-                }
+            if let Some((lhs, _)) = tok.split_once('=')
+                && !lhs.is_empty()
+                && lhs.bytes().all(is_word_char)
+            {
+                continue;
             }
             skip_env_opts = false;
         }
@@ -2889,12 +2885,12 @@ fn extract_hashbang_program(first_line: &str) -> String {
         .unwrap_or(first_line)
         .trim_start();
     // PC-style drive letter path: `#!c:/program files/perl [args]`
-    if find(first_line, "^#!%s*%a:[/\\]").is_some() {
-        if let Some(idx) = after.rfind(['/', '\\']) {
-            let rest = &after[idx + 1..];
-            let end = rest.bytes().take_while(|&b| is_word_char(b)).count();
-            return rest[..end].to_owned();
-        }
+    if find(first_line, "^#!%s*%a:[/\\]").is_some()
+        && let Some(idx) = after.rfind(['/', '\\'])
+    {
+        let rest = &after[idx + 1..];
+        let end = rest.bytes().take_while(|&b| is_word_char(b)).count();
+        return rest[..end].to_owned();
     }
     // First token
     let first_tok = after.split_whitespace().next().unwrap_or("");
@@ -2979,13 +2975,12 @@ fn match_hashbang_table(name: &str) -> Option<&'static str> {
     if name.ends_with("make") || contains_word(name, "make", false) {
         return Some("make");
     }
-    if let Some(rest) = name.strip_prefix("pike") {
-        if rest.is_empty()
+    if let Some(rest) = name.strip_prefix("pike")
+        && (rest.is_empty()
             || rest.as_bytes()[0].is_ascii_digit()
-            || !is_word_char(rest.as_bytes()[0])
-        {
-            return Some("pike");
-        }
+            || !is_word_char(rest.as_bytes()[0]))
+    {
+        return Some("pike");
     }
     if name.contains("lua") {
         return Some("lua");
@@ -3109,19 +3104,17 @@ fn match_from_text(
     // Zsh `emulate [-L|-R] [c|k|z]sh`
     for line in contents {
         let t = line.trim_start();
-        if let Some(after) = t.strip_prefix("emulate") {
-            if after.starts_with(|c: char| c.is_ascii_whitespace()) {
-                let mut rest = after.trim_start();
-                if let Some(after_flag) =
-                    rest.strip_prefix("-L").or_else(|| rest.strip_prefix("-R"))
-                {
-                    if after_flag.starts_with(|c: char| c.is_ascii_whitespace()) {
-                        rest = after_flag.trim_start();
-                    }
-                }
-                if starts_with_any_word(rest, &["sh", "csh", "ksh", "zsh"], false) {
-                    return ft_only("zsh");
-                }
+        if let Some(after) = t.strip_prefix("emulate")
+            && after.starts_with(|c: char| c.is_ascii_whitespace())
+        {
+            let mut rest = after.trim_start();
+            if let Some(after_flag) = rest.strip_prefix("-L").or_else(|| rest.strip_prefix("-R"))
+                && after_flag.starts_with(|c: char| c.is_ascii_whitespace())
+            {
+                rest = after_flag.trim_start();
+            }
+            if starts_with_any_word(rest, &["sh", "csh", "ksh", "zsh"], false) {
+                return ft_only("zsh");
             }
         }
     }
@@ -3156,15 +3149,13 @@ fn match_from_text(
         return ft_only("cpp");
     }
     // LambdaMOO
-    if let Some(rest) = line1.strip_prefix("** LambdaMOO Database, Format Version ") {
-        if let Some(ver) = rest.strip_suffix(" **") {
-            if !ver.is_empty()
-                && ver.bytes().all(|b| b.is_ascii_digit())
-                && !matches!(ver, "1" | "2" | "3")
-            {
-                return ft_only("moo");
-            }
-        }
+    if let Some(rest) = line1.strip_prefix("** LambdaMOO Database, Format Version ")
+        && let Some(ver) = rest.strip_suffix(" **")
+        && !ver.is_empty()
+        && ver.bytes().all(|b| b.is_ascii_digit())
+        && !matches!(ver, "1" | "2" | "3")
+    {
+        return ft_only("moo");
     }
     // Diff formats
     if is_diff_content(contents) {
@@ -3440,10 +3431,11 @@ fn is_git_output_line(line: &str) -> bool {
             }
         }
     }
-    if let Some(rest) = line.strip_prefix("tag ") {
-        if !rest.is_empty() && !rest.contains(char::is_whitespace) {
-            return true;
-        }
+    if let Some(rest) = line.strip_prefix("tag ")
+        && !rest.is_empty()
+        && !rest.contains(char::is_whitespace)
+    {
+        return true;
     }
     false
 }
@@ -3468,8 +3460,8 @@ fn cvs_diff_or_fdcc(path: Option<&str>, contents: &[String]) -> Option<FiletypeM
             if find(line, "^Index:%s+%S+$").is_some() {
                 return ft_only("diff");
             }
-            if let Some(p) = path {
-                if find_any(
+            if let Some(p) = path
+                && find_any(
                     p,
                     &[
                         "%a%a_%a%a$",
@@ -3478,11 +3470,11 @@ fn cvs_diff_or_fdcc(path: Option<&str>, contents: &[String]) -> Option<FiletypeM
                         "%a%a_%a%aPOSIX$",
                         "%a%a_%a%atranslit_",
                     ],
-                ) {
-                    for l in contents.iter().take(100) {
-                        if LC_HEADERS.contains(&l.as_str()) {
-                            return ft_only("fdcc");
-                        }
+                )
+            {
+                for l in contents.iter().take(100) {
+                    if LC_HEADERS.contains(&l.as_str()) {
+                        return ft_only("fdcc");
                     }
                 }
             }

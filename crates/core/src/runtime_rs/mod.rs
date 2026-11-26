@@ -1,7 +1,15 @@
 //! Rust runtime services shared by the editor and script interfaces.
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Lua startup is the active defaults entry point")
+)]
 pub(crate) mod defaults;
 pub(crate) mod diagnostic;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the native filetype registry has test callers")
+)]
 pub(crate) mod filetype;
 pub(crate) mod lsp;
 pub(crate) mod plugins;

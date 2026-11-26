@@ -200,14 +200,13 @@ pub fn parse_with_opts(input: &str, opts: ParseOpts) -> Option<Version> {
 
     let (core_raw, prerelease) = match before_build.split_once('-') {
         Some((core, pre)) => {
-            if opts.strict {
-                if pre.is_empty()
+            if opts.strict
+                && (pre.is_empty()
                     || !pre
                         .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-                {
-                    return None;
-                }
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'))
+            {
+                return None;
             }
             (
                 core,
