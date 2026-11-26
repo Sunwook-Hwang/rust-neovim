@@ -247,6 +247,7 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(crate::runtime_rs::diagnostic::steel::module());
     engine.register_module(crate::runtime_rs::treesitter::steel::module());
     engine.register_module(crate::runtime_rs::breadcrumbs::module());
+    engine.register_module(crate::runtime_rs::statusline::module());
 }
 
 /// Registers post-prelude Steel modules whose initialization compiles Scheme

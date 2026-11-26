@@ -16,6 +16,8 @@ pub(crate) mod filetype;
 pub(crate) mod lsp;
 pub(crate) mod plugins;
 pub(crate) mod process;
+#[cfg(feature = "steel")]
+pub(crate) mod statusline;
 pub(crate) mod treesitter;
 pub(crate) mod ui;
 pub(crate) mod uv;
