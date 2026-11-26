@@ -152,6 +152,7 @@ pub(crate) fn error_text(err: &SteelErr) -> String {
 /// Orderly teardown: refs first, then the engine. Idempotent.
 pub(crate) fn shutdown() {
     super::commands::clear_exports();
+    super::callbacks::clear_foreign_factory();
     super::refs::clear();
     let engine = ENGINE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut e| e.take()));
     drop(engine);

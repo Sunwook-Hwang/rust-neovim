@@ -53,5 +53,6 @@ pub(crate) fn create_engine() -> Result<Engine, SteelErr> {
     let mut engine = base_engine();
     engine.compile_and_run_raw_program(ALL_MODULES)?;
     engine.compile_and_run_raw_program(steel::PRELUDE)?;
+    super::callbacks::install_foreign_factory(&mut engine)?;
     Ok(engine)
 }

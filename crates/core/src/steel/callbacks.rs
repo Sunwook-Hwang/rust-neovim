@@ -2,13 +2,86 @@
 //! user-command script refs, schedule, defer, on_key) and the `Object` boundary used
 //! by `ScriptFn`.
 
-use steel::gc::Gc;
-use steel::rvals::{SteelHashMap, SteelVector};
+use core::cell::Cell;
+
+use steel::gc::{Gc, ShareableMut};
+use steel::rvals::{AsRefSteelVal, Custom, IntoSteelVal, SteelHashMap, SteelVector};
+use steel::steel_vm::{VmCore, engine::Engine};
 use steel::{HashMap, SteelErr, SteelVal};
 
 use crate::script::{Object, ScriptError, ScriptFn};
 
 use super::runtime::generic;
+
+thread_local! {
+    static FOREIGN_FACTORY: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Debug)]
+struct ForeignCallback {
+    callback: ScriptFn,
+    wrapper: Cell<Option<usize>>,
+}
+impl Custom for ForeignCallback {}
+
+pub(super) fn install_foreign_factory(engine: &mut Engine) -> Result<(), SteelErr> {
+    let mut values = engine.compile_and_run_raw_program(
+        "(lambda (handle invoke) (lambda args (invoke handle args)))",
+    )?;
+    let factory = values
+        .pop()
+        .expect("the foreign callback factory is one expression");
+    FOREIGN_FACTORY.set(Some(super::register_ref(factory)?));
+    Ok(())
+}
+
+pub(super) fn clear_foreign_factory() {
+    FOREIGN_FACTORY.set(None);
+}
+
+fn wrap_foreign_callback(callback: &ScriptFn) -> Result<SteelVal, SteelErr> {
+    if FOREIGN_FACTORY.get().is_none() {
+        super::runtime::with_engine(|_| Ok(()))?;
+    }
+    let factory = FOREIGN_FACTORY
+        .get()
+        .expect("engine initialized the callback factory");
+    let handle = ForeignCallback {
+        callback: callback.clone(),
+        wrapper: Cell::new(None),
+    }
+    .into_steelval()?;
+    let wrapper = super::call_ref_vec(
+        factory,
+        vec![handle.clone(), SteelVal::BuiltIn(invoke_foreign_callback)],
+    )?;
+    ForeignCallback::as_ref(&handle)?
+        .wrapper
+        .set(wrapper.as_ptr_usize());
+    Ok(wrapper)
+}
+
+fn invoke_foreign_callback(
+    ctx: &mut VmCore<'_>,
+    args: &[SteelVal],
+) -> Option<Result<SteelVal, SteelErr>> {
+    Some((|| {
+        let [handle, SteelVal::ListV(values)] = args else {
+            return Err(generic("invalid foreign callback invocation"));
+        };
+        let callback = ForeignCallback::as_ref(handle)?;
+        let _vm = super::push_vm_core(ctx);
+        let args = values
+            .iter()
+            .map(steel_to_object)
+            .collect::<Result<Vec<_>, _>>()?;
+        let result = callback
+            .callback
+            .call(&args)
+            .map_err(|err| generic(err.message))?;
+        object_to_steel(&result)
+    })())
+}
 
 /// [`Object`] -> Steel. `Dict` becomes a hash map, `Array` a vector, `Nil` void.
 pub(crate) fn object_to_steel(o: &Object) -> Result<SteelVal, SteelErr> {
@@ -37,12 +110,23 @@ pub(crate) fn object_to_steel(o: &Object) -> Result<SteelVal, SteelErr> {
             crate::script::ScriptEngine::Steel => {
                 super::refs::get(f.id()).ok_or_else(|| generic("stale Steel function reference"))?
             }
-            _ => {
-                return Err(generic(
-                    "passing a Lua or native function to Steel is not supported yet",
-                ));
-            }
+            _ => wrap_foreign_callback(f)?,
         },
+    })
+}
+
+fn original_callback(value: &SteelVal) -> Option<ScriptFn> {
+    let SteelVal::Closure(closure) = value else {
+        return None;
+    };
+    let wrapper = value.as_ptr_usize()?;
+    closure.captures().iter().find_map(|value| {
+        let SteelVal::Custom(handle) = value else {
+            return None;
+        };
+        let handle = handle.read();
+        let foreign = handle.as_any_ref().downcast_ref::<ForeignCallback>()?;
+        (foreign.wrapper.get() == Some(wrapper)).then(|| foreign.callback.clone())
     })
 }
 
@@ -98,9 +182,10 @@ fn convert_value(v: &SteelVal, vectors: &mut Vec<usize>) -> Result<Object, Steel
                 })
                 .collect::<Result<_, _>>()?,
         ),
-        f if f.is_function() => {
-            Object::Fn(ScriptFn::from_steel_ref(super::register_ref(f.clone())?))
-        }
+        f if f.is_function() => Object::Fn(match original_callback(f) {
+            Some(callback) => callback,
+            None => ScriptFn::from_steel_ref(super::register_ref(f.clone())?),
+        }),
         other => {
             return Err(generic(format!(
                 "cannot convert {} to an editor value",
@@ -129,4 +214,42 @@ pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, Script
         .map_err(to_script)?;
     let result = super::call_ref(id, &args).map_err(to_script)?;
     steel_to_object(&result).map_err(to_script)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::script::{Object, ScriptError, ScriptFn};
+
+    use super::*;
+
+    #[test]
+    fn foreign_callback_retains_its_reference_and_can_reenter_steel() {
+        let inner = super::super::eval_str("(lambda (value) (+ value 2))").unwrap();
+        let inner = ScriptFn::from_steel_ref(super::super::register_ref(inner).unwrap());
+        let native = ScriptFn::from_closure(move |args| inner.call(args));
+        let callable = object_to_steel(&Object::Fn(native)).unwrap();
+        assert!(matches!(
+            steel_to_object(&callable),
+            Ok(Object::Fn(f)) if f.engine() == crate::script::ScriptEngine::Native
+        ));
+
+        let result = super::super::runtime::call_value(&callable, vec![SteelVal::IntV(40)]);
+        assert_eq!(result.unwrap(), SteelVal::IntV(42));
+        drop(callable);
+        super::super::shutdown();
+    }
+
+    #[test]
+    fn foreign_callback_errors_return_to_steel() {
+        let err = ScriptFn::from_closure(|_| Err(ScriptError::new("failed native callback")));
+        let callable = object_to_steel(&Object::Fn(err)).unwrap();
+        let result = super::super::runtime::call_value(&callable, vec![]).unwrap_err();
+        assert!(result.to_string().contains("failed native callback"));
+        assert_eq!(
+            super::super::eval_str("(+ 40 2)").unwrap(),
+            SteelVal::IntV(42)
+        );
+        drop(callable);
+        super::super::shutdown();
+    }
 }
