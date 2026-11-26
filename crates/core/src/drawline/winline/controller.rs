@@ -337,8 +337,6 @@ pub(crate) unsafe fn reovim_win_line(
             if preparation.providers && position.offset_from(text) as i32 >= provider_end {
                 let offset = position.offset_from(text) as i32;
                 provider_end = crate::drawline::reovim_invoke_range_next(w, n, offset, 100);
-                // A Lua `on_range` provider may call `nvim_set_hl` mid-row; invalidate cached combine.
-                low_combine_cache.low = 0;
                 (text, position) = reload(w, n, offset);
                 if !has_decor
                     && crate::decoration::reovim_decor_has_more_decorations(

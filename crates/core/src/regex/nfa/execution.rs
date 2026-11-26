@@ -167,19 +167,22 @@ pub(super) unsafe fn nfa_regmatch(
         *h.matched() = 0;
         let len = (*prog).states + 1;
         let mut lists: [StateList; 2] = core::mem::zeroed();
-        for (list, spare) in lists.iter_mut().zip(&SPARE_LISTS) {
+        let mut caps = [0i32; 2];
+        for ((list, spare), cap) in lists.iter_mut().zip(&SPARE_LISTS).zip(&mut caps) {
             let (threads, capacity) = spare.take();
             let bytes = len as usize * size_of::<Thread>();
-            // `len` stays upstream's `nstate + 1`: the list grows, and checks
-            // 'maxmempattern' (E363), from that length, so a spare buffer of another size is
-            // resized to it rather than used as is.
-            list.threads = if threads.is_null() {
-                h.alloc(bytes).cast()
-            } else if capacity == len {
-                threads
+            // `list.len` stays upstream's `nstate + 1` so growth and 'maxmempattern' (E363)
+            // behave identically to C, while a larger spare buffer is reused without realloc.
+            if threads.is_null() {
+                list.threads = h.alloc(bytes).cast();
+                *cap = len;
+            } else if capacity >= len {
+                list.threads = threads;
+                *cap = capacity;
             } else {
-                crate::regex::reovim_regex_realloc(threads.cast(), bytes).cast()
-            };
+                list.threads = crate::regex::reovim_regex_realloc(threads.cast(), bytes).cast();
+                *cap = len;
+            }
             list.len = len;
         }
         lists[0].id = (*h.rex()).listid + 1;
@@ -900,8 +903,10 @@ pub(super) unsafe fn nfa_regmatch(
                 }
             }
         }
-        for (list, spare) in lists.iter().zip(&SPARE_LISTS) {
-            h.free(spare.keep(list.threads, list.len).cast());
+        for ((list, spare), cap) in lists.iter().zip(&SPARE_LISTS).zip(caps) {
+            // If `list.len != len`, `addstate` reallocated `list.threads` to `list.len`.
+            let actual_cap = if list.len != len { list.len } else { cap };
+            h.free(spare.keep(list.threads, actual_cap).cast());
         }
         h.free(ids.cast());
         *h.matched()

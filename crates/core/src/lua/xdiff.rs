@@ -97,6 +97,16 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
         let a0 = (*a).fastforward_buf_to_lnum(start_a.wrapping_add(1));
         let b0 = (*b).fastforward_buf_to_lnum(start_b.wrapping_add(1));
         let decisions = crate::linematch::linematch_nbuffers(&[a0, b0], &[count_a, count_b], white);
+        if decisions.is_empty() && (count_a > 0 || count_b > 0) {
+            reovim_xdiff_push_hunk(
+                state,
+                start_a as c_long,
+                count_a as c_long,
+                start_b as c_long,
+                count_b as c_long,
+            );
+            return;
+        }
         let (mut line_a, mut line_b) = (start_a, start_b);
         let (mut hunk_a, mut hunk_b) = (line_a, line_b);
         let (mut ca, mut cb) = (0i32, 0i32);
@@ -180,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_locations(
 ) -> i32 {
     unsafe {
         let p = &*private.cast::<Hunk>();
-        if p.linematch > 0 && i64::from(ca.wrapping_add(cb)) <= p.linematch {
+        if p.linematch > 0 && ca >= 0 && cb >= 0 && i64::from(ca) + i64::from(cb) <= p.linematch {
             reovim_xdiff_linematch(p.state, p.a, p.b, a, ca, b, cb, p.ignore_white);
         } else {
             reovim_xdiff_push_hunk(

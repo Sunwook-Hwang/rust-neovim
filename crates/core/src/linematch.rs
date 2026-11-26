@@ -397,24 +397,36 @@ struct Tensor {
 }
 
 impl Tensor {
-    fn new(lengths: &[i32]) -> Self {
+    fn try_new(lengths: &[i32]) -> Option<Self> {
+        if lengths.len() > 8 {
+            return None;
+        }
+        let width = 1usize.checked_shl(lengths.len() as u32)?;
         let mut strides = vec![1; lengths.len()];
         let mut cells = 1usize;
         for (stride, &len) in strides.iter_mut().zip(lengths).rev() {
+            if len < 0 {
+                return None;
+            }
             *stride = cells;
-            cells = cells
-                .checked_mul(len as usize + 1)
-                .expect("linematch tensor too large");
+            cells = cells.checked_mul((len as usize).checked_add(1)?)?;
         }
-        let mut offsets = vec![0; 1 << lengths.len()];
+        // Ensure the path-cost cache (`cells * 2^n`) also fits in `usize`.
+        cells.checked_mul(width)?;
+        let mut cell_vec = Vec::new();
+        cell_vec.try_reserve_exact(cells).ok()?;
+        cell_vec.resize(cells, Cell::default());
+        let mut choice_pool = Vec::new();
+        let _ = choice_pool.try_reserve(cells.saturating_mul(2));
+        let mut offsets = vec![0; width];
         for mask in 1..offsets.len() {
             offsets[mask] = offsets[mask & (mask - 1)] + strides[mask.trailing_zeros() as usize];
         }
-        Self {
+        Some(Self {
             offsets,
-            cells: vec![Cell::default(); cells],
-            choice_pool: Vec::with_capacity(cells.saturating_mul(2)),
-        }
+            cells: cell_vec,
+            choice_pool,
+        })
     }
 
     fn populate_2buf(&mut self, buf0: &[Option<&[u8]>], buf1: &[Option<&[u8]>]) {
@@ -603,7 +615,7 @@ impl Tensor {
         }
     }
 
-    fn test_charmatch_paths(&mut self) {
+    fn test_charmatch_paths(&mut self) -> bool {
         // A node has one saved output choice, but one minimum-turn cost per incoming
         // decision. A cache hit must leave its saved choice untouched.
         struct Frame {
@@ -623,13 +635,14 @@ impl Tensor {
             }
         }
         let width = self.offsets.len();
-        let mut costs = vec![
-            u32::MAX;
-            self.cells
-                .len()
-                .checked_mul(width)
-                .expect("linematch path cache too large")
-        ];
+        let Some(costs_len) = self.cells.len().checked_mul(width) else {
+            return false;
+        };
+        let mut costs = Vec::new();
+        if costs.try_reserve_exact(costs_len).is_err() {
+            return false;
+        }
+        costs.resize(costs_len, u32::MAX);
         let mut stack = vec![Frame::new(self.cells.len() - 1, 0)];
         while let Some(frame) = stack.last_mut() {
             let index = frame.index;
@@ -654,12 +667,16 @@ impl Tensor {
             }
             frame.next += 1;
         }
+        true
     }
 }
 
 /// The descriptors borrow xdiff input storage for this invocation only.
 pub(crate) unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -> Vec<i32> {
     debug_assert_eq!(files.len(), lengths.len());
+    if files.len() != lengths.len() || lengths.len() > 8 || lengths.iter().any(|&n| n < 0) {
+        return Vec::new();
+    }
     let only = lengths.iter().enumerate().filter(|(_, n)| **n > 0);
     if only.clone().count() <= 1 {
         return only
@@ -667,7 +684,9 @@ pub(crate) unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: 
             .next()
             .unwrap_or_default();
     }
-    let mut tensor = Tensor::new(lengths);
+    let Some(mut tensor) = Tensor::try_new(lengths) else {
+        return Vec::new();
+    };
     if white {
         let mut arena = Vec::new();
         let ranges: Vec<Vec<Option<(usize, usize)>>> = files
@@ -722,7 +741,9 @@ pub(crate) unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: 
             tensor.populate_nbuf(&buffers);
         }
     }
-    tensor.test_charmatch_paths();
+    if !tensor.test_charmatch_paths() {
+        return Vec::new();
+    }
     let mut index = tensor.cells.len() - 1;
     let mut decisions = Vec::new();
     while index != 0 {
@@ -744,6 +765,16 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
     out: *mut *mut i32,
     white: bool,
 ) -> usize {
+    if out.is_null() {
+        return 0;
+    }
+    if n == 0 || n > 8 || files.is_null() || lengths.is_null() {
+        // SAFETY: `out` was checked non-null above and points to caller-owned out-parameter storage.
+        unsafe {
+            *out = core::ptr::null_mut();
+        }
+        return 0;
+    }
     let mut input = [File {
         data: core::ptr::null_mut(),
         size: 0,
@@ -751,11 +782,8 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
     for (i, dst) in input[..n].iter_mut().enumerate() {
         *dst = unsafe { **files.add(i) };
     }
-    let lengths = if n == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(lengths, n) }
-    };
+    // SAFETY: `lengths` is non-null, `1 <= n <= 8`, and the C caller guarantees `n` valid `i32`s.
+    let lengths = unsafe { slice::from_raw_parts(lengths, n) };
     let decisions = unsafe { linematch_nbuffers(&input[..n], lengths, white) };
     unsafe {
         *out = crate::allocation::xmalloc(core::mem::size_of_val(decisions.as_slice())).cast();
@@ -1189,5 +1217,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn linematch_guards_tensor_overflow_and_invalid_counts() {
+        // Multi-buffer tensor product overflowing usize must return None/empty without panicking.
+        assert!(Tensor::try_new(&[100_000, 100_000, 100_000, 100_000]).is_none());
+        assert!(Tensor::try_new(&[-1, 2]).is_none());
+        assert!(Tensor::try_new(&[1; 9]).is_none());
+
+        let empty_files = [File {
+            data: core::ptr::null_mut(),
+            size: 0,
+        }; 9];
+        let overflow_lens = [100_000, 100_000, 100_000, 100_000];
+        // SAFETY: `empty_files[..4]` holds four null-data descriptors; overflow returns before reads.
+        let got = unsafe { linematch_nbuffers(&empty_files[..4], &overflow_lens, false) };
+        assert!(got.is_empty());
+
+        let mut out: *mut i32 = core::ptr::null_mut();
+        // SAFETY: `out` is a valid local pointer; `n = 9` triggers the early guard before pointer reads.
+        let count = unsafe {
+            reovim_linematch_nbuffers(core::ptr::null(), core::ptr::null(), 9, &mut out, false)
+        };
+        assert_eq!(count, 0);
+        assert!(out.is_null());
     }
 }

@@ -10,7 +10,20 @@ use crate::{
     highlight_group::{self, GroupHost, boundary},
     maps::{self, Map, Set},
 };
-use ::core::{ffi::c_void, mem, ptr};
+use ::core::{
+    ffi::c_void,
+    mem, ptr,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// Monotonic counter bumped whenever `clear_hl_tables` resets/recycles attr IDs.
+/// Starts at 1 so default-initialized caches (`epoch = 0`) miss on first lookup.
+static HL_TABLE_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+pub(crate) fn hl_table_epoch() -> u64 {
+    HL_TABLE_EPOCH.load(Ordering::Relaxed)
+}
 pub mod abi;
 pub mod dictionary;
 pub mod namespace;
@@ -389,6 +402,7 @@ pub unsafe fn highlight_use_hlstate(h: &Host) -> bool {
 /// # Safety
 /// Attribute/URL/maps and rebuild callbacks obey Native table ownership.
 pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
+    HL_TABLE_EPOCH.fetch_add(1, Ordering::Relaxed);
     unsafe {
         for i in 0..(*h.urls()).hash.keys {
             let text = *(*h.urls()).keys.cast::<*mut u8>().add(i as usize);

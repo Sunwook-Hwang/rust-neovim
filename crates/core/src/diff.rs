@@ -222,6 +222,13 @@ unsafe extern "C" fn reovim_run_linematch_algorithm(
             xfree(file.data.cast());
         }
     }
+    if decisions.is_empty() && lengths[..used].iter().any(|&n| n > 0) {
+        // SAFETY: `block` is a live diff block owned by the caller for the duration of this call.
+        unsafe {
+            (*block).matched = true;
+        }
+        return;
+    }
     unsafe {
         apply_linematch_results(block, buffers, &decisions, first);
     }

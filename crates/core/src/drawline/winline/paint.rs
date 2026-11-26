@@ -27,12 +27,12 @@ pub struct State {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct LowCombineCache {
-    pub(super) low: i32,
+    low: i32,
     high: i32,
-    background: i32,
     normal_bg: i32,
     normal_cterm_bg: i32,
     rgb: bool,
+    epoch: u64,
     combined: i32,
 }
 
@@ -81,7 +81,6 @@ pub(super) unsafe fn kernel_paint(
                         provider_end - 1,
                         decor,
                     );
-                    low_cache.low = 0;
                 }
                 if *position != 0
                     || (eol > 0 && eol_pending)
@@ -122,9 +121,10 @@ pub(super) unsafe fn kernel_paint(
                 let cur_normal_bg = *groups.normal_bg();
                 let cur_normal_cterm_bg = *groups.normal_cterm_bg();
                 let cur_rgb = crate::ui::reovim_ui_rgb_attached((*screen.messages()).ui());
+                let cur_epoch = crate::highlight::core::hl_table_epoch();
                 if orig_low == low_cache.low
                     && orig_high == low_cache.high
-                    && background == low_cache.background
+                    && cur_epoch == low_cache.epoch
                     && cur_normal_bg == low_cache.normal_bg
                     && cur_normal_cterm_bg == low_cache.normal_cterm_bg
                     && cur_rgb == low_cache.rgb
@@ -156,10 +156,10 @@ pub(super) unsafe fn kernel_paint(
                     line.character_attribute = combined;
                     low_cache.low = orig_low;
                     low_cache.high = orig_high;
-                    low_cache.background = background;
                     low_cache.normal_bg = cur_normal_bg;
                     low_cache.normal_cterm_bg = cur_normal_cterm_bg;
                     low_cache.rgb = cur_rgb;
+                    low_cache.epoch = cur_epoch;
                     low_cache.combined = combined;
                 }
             }
