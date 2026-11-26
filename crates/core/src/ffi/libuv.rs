@@ -369,6 +369,11 @@ unsafe extern "C" {
         flags: u32,
         callback: unsafe extern "C" fn(*mut c_void, i32),
     ) -> i32;
+    pub(crate) fn uv_tcp_getpeername(
+        handle: *const c_void,
+        address: *mut c_void,
+        len: *mut i32,
+    ) -> i32;
     pub(crate) fn uv_shutdown(
         request: *mut c_void,
         handle: *mut c_void,

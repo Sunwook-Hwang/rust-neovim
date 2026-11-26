@@ -8,8 +8,8 @@ pub(crate) use super::backend::libuv::os::{
 };
 
 pub(crate) use super::backend::libuv::os::{
-    AddrHints, InterfaceAddr, PasswdInfo, get_passwd, getaddrinfo_async, gethostname, getpid,
-    interface_addresses, random,
+    AddrHints, AddrInfo, DnsRequest, InterfaceAddr, PasswdInfo, get_passwd, getaddrinfo_async,
+    getaddrinfo_details, gethostname, getpid, interface_addresses, random,
 };
 #[cfg(unix)]
 pub(crate) use super::backend::libuv::os::{getgid, getuid};

@@ -198,6 +198,22 @@ pub(in crate::runtime_rs::uv) fn callback_boundary(callback: impl FnOnce()) {
     }
 }
 
+pub(super) fn fast_callback_boundary(callback: impl FnOnce()) {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let _fast = crate::script::FastCallbackGuard::enter();
+        callback();
+    }));
+    if let Err(payload) = result {
+        let message = crate::script::native::panic_message(payload.as_ref());
+        drop_panic_payload(payload);
+        if can_dispatch() {
+            callback_boundary(|| crate::script::queue_error("Rust UV callback", &message));
+        } else {
+            report_panic();
+        }
+    }
+}
+
 pub(in crate::runtime_rs::uv) fn register_handle(
     kind: HandleKind,
     init: impl FnOnce(*mut c_void, *mut c_void) -> i32,
@@ -335,7 +351,7 @@ fn dispatch<T>(
     else {
         return;
     };
-    callback_boundary(|| callback(&mut current));
+    fast_callback_boundary(|| callback(&mut current));
     let mut current = Some(current);
     MAIN.with_borrow_mut(|state| {
         let Some(entry) = state.handles.get_mut(id) else {

@@ -1271,7 +1271,7 @@ pub(super) fn render_extern_header_with_resolver(
 
     for (fname, sig @ (params, ret)) in extern_fns {
         if let Some(sym) = resolver.resolve_any_fn(fname)
-            && sym.mod_path.starts_with("crate::api")
+            && (sym.mod_path.starts_with("crate::api") || sym.mod_path.starts_with("crate::steel"))
         {
             let pstr = params
                 .iter()

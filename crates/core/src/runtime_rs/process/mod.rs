@@ -69,11 +69,8 @@ fn os_string(value: &OsStr) -> UvResult<CString> {
         value.as_bytes()
     };
     #[cfg(not(unix))]
-    let bytes = value
-        .to_str()
-        .ok_or_else(|| UvError::from_sys_error(22))?
-        .as_bytes();
-    CString::new(bytes).map_err(|_| UvError::from_sys_error(22))
+    let bytes = value.to_str().ok_or(UvError::INVALID)?.as_bytes();
+    CString::new(bytes).map_err(|_| UvError::INVALID)
 }
 
 fn environment(mode: EnvMode) -> UvResult<Option<Vec<CString>>> {
@@ -83,6 +80,7 @@ fn environment(mode: EnvMode) -> UvResult<Option<Vec<CString>>> {
         EnvMode::Merge(additions) => {
             let mut vars: BTreeMap<_, _> = std::env::vars_os().collect();
             vars.remove(OsStr::new("NVIM_LISTEN_ADDRESS"));
+            vars.insert("NVIM".into(), OsString::new());
             // SAFETY: spawn is a main-loop service. The editor owns the NUL-terminated server
             // address and the borrow ends before any callbacks or editor re-entry.
             unsafe {
@@ -192,6 +190,25 @@ fn spawn_pipes(
         .iter()
         .map(|arg| os_string(arg))
         .collect::<UvResult<Vec<_>>>()?;
+    #[cfg(windows)]
+    let argv = {
+        let mut argv = argv;
+        if let Some(file) = argv.first_mut() {
+            let mut resolved = std::ptr::null_mut();
+            // SAFETY: file is a live C string and the API writes an allocated path to resolved.
+            if unsafe {
+                crate::filesystem::reovim_os_can_exe(file.as_ptr().cast(), &mut resolved, true)
+            } && !resolved.is_null()
+            {
+                // SAFETY: the lookup returned an allocated NUL-terminated path.
+                unsafe {
+                    *file = CStr::from_ptr(resolved.cast()).to_owned();
+                    crate::allocation::xfree(resolved.cast());
+                }
+            }
+        }
+        argv
+    };
     let cwd = options
         .cwd
         .as_ref()
@@ -276,7 +293,7 @@ fn input(id: ProcessId) -> UvResult<PipeId> {
             .get(&id)
             .and_then(|state| state.borrow().input)
     })
-    .ok_or_else(|| UvError::from_sys_error(32))
+    .ok_or(UvError::BROKEN_PIPE)
 }
 
 pub(crate) fn process_write(id: ProcessId, data: &[u8]) -> UvResult<()> {
@@ -295,12 +312,15 @@ pub(crate) fn process_close_stdin(id: ProcessId) -> UvResult<()> {
 }
 
 pub(crate) fn process_kill(id: ProcessId, signal: i32) -> UvResult<()> {
+    if !LIVE.with(|active| active.borrow().contains_key(&id)) {
+        return Err(UvError::INVALID);
+    }
     process::kill(id, signal)
 }
 
 pub(crate) fn process_close(id: ProcessId) {
     close_pipes(id);
-    process::close(id);
+    // Keep libuv's child watcher until the exit callback reaps the process.
 }
 
 pub(crate) fn discard_processes() {
@@ -310,3 +330,6 @@ pub(crate) fn discard_processes() {
         drop(exit);
     }
 }
+
+#[cfg(feature = "steel")]
+pub(crate) mod steel;

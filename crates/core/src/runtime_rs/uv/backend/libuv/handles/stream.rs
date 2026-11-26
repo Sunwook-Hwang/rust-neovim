@@ -1,6 +1,6 @@
 use super::{
-    EventCallback, HandleKind, INVALID, ReadCallback, Request, active_kind, callback_boundary,
-    can_dispatch, close_handle, dispatch, ffi, handle_id, handle_ptr, is_closing_handle,
+    EventCallback, HandleKind, INVALID, ReadCallback, Request, active_kind, can_dispatch,
+    close_handle, dispatch, fast_callback_boundary, ffi, handle_id, handle_ptr, is_closing_handle,
     register_handle, status, update_callback,
 };
 use crate::runtime_rs::uv::{
@@ -8,13 +8,16 @@ use crate::runtime_rs::uv::{
     registry::HandleId,
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
 };
 use std::{
     ffi::CString,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
-    ptr, slice,
+    ptr,
+    rc::Rc,
+    slice,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -24,6 +27,60 @@ pub(crate) struct TcpId(HandleId);
 pub(crate) struct PipeId(pub(in crate::runtime_rs::uv) HandleId);
 
 pub(crate) type StreamCompletion = Box<dyn FnOnce(UvResult<()>)>;
+#[derive(Clone)]
+pub(crate) struct StreamRequest(Rc<Cell<bool>>);
+
+impl StreamRequest {
+    pub(crate) fn is_pending(&self) -> bool {
+        self.0.get()
+    }
+
+    pub(crate) fn same_request(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+struct PendingRequest(StreamRequest);
+
+impl Drop for PendingRequest {
+    fn drop(&mut self) {
+        self.0.0.set(false);
+    }
+}
+
+struct Completion {
+    callback: Option<StreamCompletion>,
+    pending: Option<PendingRequest>,
+}
+
+impl Completion {
+    fn untracked(callback: Option<StreamCompletion>) -> Self {
+        Self {
+            callback,
+            pending: None,
+        }
+    }
+
+    fn finish(self, code: i32) {
+        drop(self.pending);
+        if let Some(callback) = self.callback.filter(|_| can_dispatch()) {
+            callback(status(code));
+        }
+    }
+
+    fn track(
+        callback: Option<StreamCompletion>,
+        submit: impl FnOnce(Self) -> UvResult<()>,
+    ) -> UvResult<StreamRequest> {
+        let request = StreamRequest(Rc::new(Cell::new(true)));
+        submit(Self {
+            callback,
+            pending: Some(PendingRequest(request.clone())),
+        })?;
+        Ok(request)
+    }
+}
+
 const UV_CONNECT: i32 = 2;
 const UV_WRITE: i32 = 3;
 const UV_SHUTDOWN: i32 = 4;
@@ -163,6 +220,22 @@ pub(crate) fn tcp_new() -> UvResult<TcpId> {
     .map(TcpId)
 }
 
+pub(crate) fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
+    let mut storage = SocketStorage([0; 128]);
+    let address = storage.0.as_mut_ptr().cast();
+    // SAFETY: the host is a C string and the buffer is valid for either sockaddr type.
+    let len = unsafe {
+        if ffi::uv_ip4_addr(host.as_ptr(), port, address) == 0 {
+            16
+        } else {
+            status(ffi::uv_ip6_addr(host.as_ptr(), port, address))?;
+            28
+        }
+    };
+    // SAFETY: the successful libuv parser initialized the selected sockaddr.
+    unsafe { decode_sockaddr(storage.ptr(), len) }.ok_or(INVALID)
+}
+
 pub(crate) fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     let address = SocketStorage::for_address(address)?;
@@ -170,18 +243,40 @@ pub(crate) fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
     status(unsafe { ffi::uv_tcp_bind(handle, address.ptr(), 0) })
 }
 
-pub(crate) fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
+fn tcp_name(
+    id: TcpId,
+    get_name: impl FnOnce(*mut c_void, *mut c_void, *mut i32) -> i32,
+) -> UvResult<SocketAddr> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     let mut address = SocketStorage([0; 128]);
     let mut len = address.0.len() as i32;
-    // SAFETY: handle is live and libuv can write up to len bytes to address.
-    status(unsafe { ffi::uv_tcp_getsockname(handle, address.0.as_mut_ptr().cast(), &mut len) })?;
+    status(get_name(handle, address.0.as_mut_ptr().cast(), &mut len))?;
     // SAFETY: libuv reports the initialized address length on success.
     unsafe { decode_sockaddr(address.ptr(), len as usize) }.ok_or(INVALID)
 }
 
+pub(crate) fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
+    tcp_name(id, |handle, address, len| {
+        // SAFETY: tcp_name validates the handle and supplies a sockaddr_storage output.
+        unsafe { ffi::uv_tcp_getsockname(handle, address, len) }
+    })
+}
+
+pub(crate) fn tcp_getpeername(id: TcpId) -> UvResult<SocketAddr> {
+    tcp_name(id, |handle, address, len| {
+        // SAFETY: tcp_name validates the handle and supplies a sockaddr_storage output.
+        unsafe { ffi::uv_tcp_getpeername(handle, address, len) }
+    })
+}
+
+pub(crate) fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: the registry validated a live TCP stream on the main loop.
+    Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
+}
+
 unsafe extern "C" fn connection_ready(handle: *mut c_void, code: i32) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv passes the initialized TCP listener with its ID in the data field.
         let Some(id) = (unsafe { handle_id(handle) }) else {
             return;
@@ -226,13 +321,20 @@ pub(crate) fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
 }
 
 unsafe extern "C" fn completed(request: *mut c_void, code: i32) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv completes each successfully submitted request exactly once.
-        let request = unsafe { Request::<StreamCompletion>::take(request) };
-        if can_dispatch() {
-            (request.data)(status(code));
-        }
+        let request = unsafe { Request::<Completion>::take(request) };
+        request.data.finish(code);
     });
+}
+
+fn connect(id: TcpId, address: SocketAddr, completion: Completion) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    let address = SocketStorage::for_address(address)?;
+    Request::submit(UV_CONNECT, completion, |request| {
+        // SAFETY: this live TCP handle belongs to the main loop; libuv consumes address here.
+        unsafe { ffi::uv_tcp_connect(request, handle, address.ptr(), completed) }
+    })
 }
 
 pub(crate) fn tcp_connect(
@@ -240,16 +342,17 @@ pub(crate) fn tcp_connect(
     address: SocketAddr,
     callback: impl FnOnce(UvResult<()>) + 'static,
 ) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    let address = SocketStorage::for_address(address)?;
-    Request::submit(
-        UV_CONNECT,
-        Box::new(callback) as StreamCompletion,
-        |request| {
-            // SAFETY: this live TCP handle belongs to the main loop; libuv consumes address here.
-            unsafe { ffi::uv_tcp_connect(request, handle, address.ptr(), completed) }
-        },
-    )
+    connect(id, address, Completion::untracked(Some(Box::new(callback))))
+}
+
+pub(crate) fn tcp_connect_tracked(
+    id: TcpId,
+    address: SocketAddr,
+    callback: StreamCompletion,
+) -> UvResult<StreamRequest> {
+    Completion::track(Some(callback), |completion| {
+        connect(id, address, completion)
+    })
 }
 
 pub(crate) fn pipe_new() -> UvResult<PipeId> {
@@ -274,7 +377,7 @@ pub(crate) fn pipe_connect(
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     Request::submit(
         UV_CONNECT,
-        Box::new(callback) as StreamCompletion,
+        Completion::untracked(Some(Box::new(callback))),
         |request| {
             // SAFETY: the active pipe and connect storage outlive submission; libuv copies name.
             unsafe {
@@ -292,7 +395,7 @@ pub(crate) fn pipe_connect(
 }
 
 unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *mut c_void) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // Returning a smaller buffer than suggested is allowed by libuv.
         let len = suggested.clamp(1, 64 * 1024);
         let allocation = Box::<[u8]>::new_uninit_slice(len);
@@ -303,7 +406,7 @@ unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *m
 }
 
 unsafe extern "C" fn read_result(handle: *mut c_void, read: isize, input: *const c_void) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         let bytes = (!input.is_null())
             .then(|| {
                 // SAFETY: libuv passes the uv_buf_t for this read, previously set by allocate.
@@ -377,25 +480,18 @@ fn read_stop(id: HandleId, kind: HandleKind) -> UvResult<()> {
 
 struct WriteRequest {
     _bytes: Vec<u8>,
-    callback: Option<StreamCompletion>,
+    completion: Completion,
 }
 
 unsafe extern "C" fn written(request: *mut c_void, code: i32) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv completed this write; the box owns its buffer and completion.
         let request = unsafe { Request::<WriteRequest>::take(request) };
-        if let Some(callback) = request.data.callback.filter(|_| can_dispatch()) {
-            callback(status(code));
-        }
+        request.data.completion.finish(code);
     });
 }
 
-fn write(
-    id: HandleId,
-    kind: HandleKind,
-    bytes: &[u8],
-    callback: Option<StreamCompletion>,
-) -> UvResult<()> {
+fn write(id: HandleId, kind: HandleKind, bytes: &[u8], completion: Completion) -> UvResult<()> {
     let handle = handle_ptr(id, kind)?;
     if bytes.len() > u32::MAX as usize {
         return Err(INVALID);
@@ -406,7 +502,7 @@ fn write(
         UV_WRITE,
         WriteRequest {
             _bytes: bytes,
-            callback,
+            completion,
         },
         |request| {
             // SAFETY: libuv copies the descriptor before returning, and the request owns its bytes.
@@ -423,20 +519,12 @@ fn write(
     )
 }
 
-fn shutdown(
-    id: HandleId,
-    kind: HandleKind,
-    callback: impl FnOnce(UvResult<()>) + 'static,
-) -> UvResult<()> {
+fn shutdown(id: HandleId, kind: HandleKind, completion: Completion) -> UvResult<()> {
     let handle = handle_ptr(id, kind)?;
-    Request::submit(
-        UV_SHUTDOWN,
-        Box::new(callback) as StreamCompletion,
-        |request| {
-            // SAFETY: libuv owns the shutdown request until completed; handle belongs to the registry.
-            unsafe { ffi::uv_shutdown(request, handle, completed) }
-        },
-    )
+    Request::submit(UV_SHUTDOWN, completion, |request| {
+        // SAFETY: libuv owns the shutdown request until completed; handle belongs to the registry.
+        unsafe { ffi::uv_shutdown(request, handle, completed) }
+    })
 }
 
 pub(crate) fn tcp_read_start(
@@ -466,7 +554,22 @@ pub(crate) fn tcp_write(
     bytes: &[u8],
     callback: Option<StreamCompletion>,
 ) -> UvResult<()> {
-    write(id.0, HandleKind::Tcp, bytes, callback)
+    write(
+        id.0,
+        HandleKind::Tcp,
+        bytes,
+        Completion::untracked(callback),
+    )
+}
+
+pub(crate) fn tcp_write_tracked(
+    id: TcpId,
+    bytes: &[u8],
+    callback: Option<StreamCompletion>,
+) -> UvResult<StreamRequest> {
+    Completion::track(callback, |completion| {
+        write(id.0, HandleKind::Tcp, bytes, completion)
+    })
 }
 
 pub(crate) fn pipe_write(
@@ -474,21 +577,43 @@ pub(crate) fn pipe_write(
     bytes: &[u8],
     callback: Option<StreamCompletion>,
 ) -> UvResult<()> {
-    write(id.0, HandleKind::Pipe, bytes, callback)
+    write(
+        id.0,
+        HandleKind::Pipe,
+        bytes,
+        Completion::untracked(callback),
+    )
 }
 
 pub(crate) fn tcp_shutdown(
     id: TcpId,
     callback: impl FnOnce(UvResult<()>) + 'static,
 ) -> UvResult<()> {
-    shutdown(id.0, HandleKind::Tcp, callback)
+    shutdown(
+        id.0,
+        HandleKind::Tcp,
+        Completion::untracked(Some(Box::new(callback))),
+    )
+}
+
+pub(crate) fn tcp_shutdown_tracked(
+    id: TcpId,
+    callback: Option<StreamCompletion>,
+) -> UvResult<StreamRequest> {
+    Completion::track(callback, |completion| {
+        shutdown(id.0, HandleKind::Tcp, completion)
+    })
 }
 
 pub(crate) fn pipe_shutdown(
     id: PipeId,
     callback: impl FnOnce(UvResult<()>) + 'static,
 ) -> UvResult<()> {
-    shutdown(id.0, HandleKind::Pipe, callback)
+    shutdown(
+        id.0,
+        HandleKind::Pipe,
+        Completion::untracked(Some(Box::new(callback))),
+    )
 }
 
 pub(crate) fn tcp_is_closing(id: TcpId) -> bool {

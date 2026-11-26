@@ -167,13 +167,18 @@ fn emit_steel_api_fn(
         .entry(api_name.clone())
         .or_insert((extern_params, ret_rust_ty.clone()));
 
+    let arity_cond = if nargs == 0 {
+        "!args.is_empty()".to_owned()
+    } else {
+        format!("args.len() != {nargs}")
+    };
     writeln!(
         code,
         "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
          fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
          \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
          \x20   Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
-         \x20       if args.len() != {nargs} {{\n\
+         \x20       if {arity_cond} {{\n\
          \x20           return Err(SteelErr::new(\n\
          \x20               ErrorKind::ArityMismatch,\n\
          \x20               \"Expected {nargs} argument{plural}\".into(),\n\

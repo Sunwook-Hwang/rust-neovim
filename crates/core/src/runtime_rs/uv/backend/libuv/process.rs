@@ -79,7 +79,7 @@ fn stdio(spec: StdioSpec) -> UvResult<Stdio> {
 }
 
 unsafe extern "C" fn exited(raw: *mut c_void, code: i64, signal: i32) {
-    handles::callback_boundary(|| {
+    handles::fast_callback_boundary(|| {
         // SAFETY: libuv supplied the live registered process handle for this exit.
         let Some(id) = (unsafe { handles::handle_id(raw) }).map(ProcessId) else {
             return;
@@ -96,10 +96,7 @@ pub(crate) fn spawn(
     options: SpawnOptions<'_>,
     on_exit: impl FnOnce(ExitStatus) + 'static,
 ) -> UvResult<(ProcessId, i32)> {
-    let file = options
-        .argv
-        .first()
-        .ok_or_else(|| UvError::from_sys_error(22))?;
+    let file = options.argv.first().ok_or(UvError::INVALID)?;
     let args: Vec<_> = options
         .argv
         .iter()

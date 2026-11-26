@@ -60,6 +60,7 @@ struct State {
 pub(crate) struct System {
     id: ProcessId,
     pub(crate) pid: u32,
+    pub(crate) has_stdin: bool,
     timeout_ms: Option<u64>,
     state: Rc<RefCell<State>>,
 }
@@ -106,7 +107,9 @@ impl System {
                 }
                 None => -1,
             };
-            uv::poll_main(poll)?;
+            if !uv::poll_main(poll)? {
+                return Ok(None);
+            }
         }
     }
 }
@@ -166,6 +169,7 @@ pub(crate) fn system(
     };
 
     let completed = Rc::clone(&state);
+    let has_stdin = !matches!(options.stdin, SystemInput::Disabled);
     let (id, pid) = spawn_pipes(
         SpawnOptions {
             argv,
@@ -173,7 +177,7 @@ pub(crate) fn system(
             env,
             detached: options.detached,
         },
-        !matches!(options.stdin, SystemInput::Disabled),
+        has_stdin,
         [stdout, stderr],
         Box::new(move |mut code, signal| {
             let (timer, result) = {
@@ -201,6 +205,7 @@ pub(crate) fn system(
     let system = System {
         id,
         pid,
+        has_stdin,
         timeout_ms: options.timeout_ms,
         state,
     };

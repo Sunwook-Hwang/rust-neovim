@@ -1,1 +1,660 @@
-//! Owner B (f4): sole `SteelVal` <-> API object / typval converter.
+//! Owner B (f4): sole `SteelVal` <-> Neovim API `Object`/`KeyDict`/`typval` converter.
+//!
+//! Contract (locked for A, C, D, E, F, G):
+//! - `object_to_steel(&ApiObject) -> SteelVal` and
+//!   `steel_to_object_checked(&SteelVal, *mut Arena) -> Result<ApiObject, SteelErr>`
+//!   preserve empty dict (`HashMapV`) vs empty array (`VectorV`/`ListV`) strictly.
+//! - `ApiObject` Nil (`kObjectTypeNil` / JSON `null`) maps to `SteelVal::Void` and stays
+//!   distinct from an absent key in `HashMapV`.
+//! - Integers stay `i64`/`isize` (`IntV`, no float coercion); floats stay `f64` (`NumV`).
+
+#![allow(dead_code)]
+
+use core::ffi::{CStr, c_void};
+use core::ptr;
+use core::slice;
+
+use steel::HashMap as SteelMap;
+use steel::gc::Gc;
+use steel::rerrs::ErrorKind;
+use steel::rvals::{SteelHashMap, SteelString, SteelVector};
+use steel::{SteelErr, SteelVal};
+
+use crate::allocation::{self, Arena};
+use crate::api::helpers::{
+    self, Hash, Key, api_clear_error, entry_api_dict_to_keydict, entry_api_keydict_to_dict,
+    entry_api_set_error, reovim_api_helpers_host,
+};
+use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::value::Value;
+
+// Neovim `ObjectType` discriminant values (`api/private/defs.h`).
+const OBJ_NIL: i32 = 0;
+const OBJ_BOOLEAN: i32 = 1;
+const OBJ_INTEGER: i32 = 2;
+const OBJ_FLOAT: i32 = 3;
+const OBJ_STRING: i32 = 4;
+const OBJ_ARRAY: i32 = 5;
+const OBJ_DICT: i32 = 6;
+const OBJ_LUAREF: i32 = 7;
+const OBJ_BUFFER: i32 = 8;
+const OBJ_WINDOW: i32 = 9;
+const OBJ_TABPAGE: i32 = 10;
+
+/// RAII wrapper around Neovim's `Arena` that releases all arena blocks on drop,
+/// including early error returns and caught panics.
+pub(crate) struct ArenaGuard(pub(crate) Arena);
+
+impl ArenaGuard {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self(Arena {
+            block: ptr::null_mut(),
+            position: 0,
+            size: 0,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn as_mut_ptr(&mut self) -> *mut Arena {
+        &raw mut self.0
+    }
+}
+
+impl Drop for ArenaGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an exclusively owned `Arena` initialized by `ArenaGuard::new`.
+        unsafe {
+            let alloc = helpers::helpers_hf::allocation();
+            let mem = allocation::reovim_arena_finish(&raw mut self.0, alloc);
+            allocation::reovim_arena_mem_free(mem, alloc);
+        }
+    }
+}
+
+#[inline]
+fn nil_object() -> ApiObject {
+    ApiObject {
+        kind: OBJ_NIL,
+        data: ApiData { integer: 0 },
+    }
+}
+
+#[inline]
+unsafe fn set_validation_error(err: *mut ApiError, msg: &CStr) {
+    // SAFETY: Caller supplies a valid `ApiError` out-pointer and static NUL-terminated `msg`.
+    unsafe {
+        entry_api_set_error(err, 1, c"%s".as_ptr().cast(), msg.as_ptr().cast::<u8>());
+    }
+}
+
+/// Converts a Neovim `ApiError` (and optional parameter name) into `SteelErr`
+/// and clears `err`.
+pub(crate) unsafe fn api_error_to_steel(err: *mut ApiError, err_param: *const u8) -> SteelErr {
+    // SAFETY: `err` is caller-owned; `err.message` and `err_param` are NUL-terminated when non-null.
+    unsafe {
+        let detail = if !err.is_null() && !(*err).message.is_null() {
+            CStr::from_ptr((*err).message.cast())
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            "unknown Neovim API error".to_owned()
+        };
+        let message = if !err_param.is_null() {
+            let param = CStr::from_ptr(err_param.cast()).to_string_lossy();
+            format!("Invalid '{param}': {detail}")
+        } else {
+            detail
+        };
+        if !err.is_null() {
+            api_clear_error(err);
+        }
+        SteelErr::new(ErrorKind::Generic, message)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Steel -> Neovim API conversions (arena-allocated)
+// ---------------------------------------------------------------------------
+
+pub(crate) unsafe fn steel_to_bool(v: &SteelVal, err: *mut ApiError) -> bool {
+    match v {
+        SteelVal::BoolV(b) => *b,
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Expected boolean") };
+            false
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_integer(v: &SteelVal, err: *mut ApiError) -> i64 {
+    match v {
+        SteelVal::IntV(n) => *n as i64,
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Expected integer") };
+            0
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_handle(v: &SteelVal, err: *mut ApiError) -> i32 {
+    match v {
+        SteelVal::IntV(n) => match i32::try_from(*n) {
+            Ok(h) => h,
+            Err(_) => {
+                // SAFETY: `err` is caller-owned.
+                unsafe { set_validation_error(err, c"Handle out of i32 range") };
+                0
+            }
+        },
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Expected integer handle") };
+            0
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_float(v: &SteelVal, err: *mut ApiError) -> f64 {
+    match v {
+        SteelVal::NumV(f) => *f,
+        SteelVal::IntV(n) => *n as f64,
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Expected float") };
+            0.0
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_callback_ref(v: &SteelVal, err: *mut ApiError) -> i32 {
+    match crate::steel::register_ref(v.clone()) {
+        Ok(id) => id,
+        Err(e) => {
+            let msg = format!("{e}\0");
+            // SAFETY: `err` is caller-owned; `msg` is NUL-terminated.
+            unsafe {
+                entry_api_set_error(err, 1, c"%s".as_ptr().cast(), msg.as_ptr());
+            }
+            -2
+        }
+    }
+}
+
+unsafe fn bytes_to_arena_string(bytes: &[u8], arena: *mut Arena) -> ApiString {
+    // SAFETY: `arena` is live; `reovim_arena_memdupz` allocates `bytes.len() + 1` bytes with trailing NUL.
+    unsafe {
+        let alloc = helpers::helpers_hf::allocation();
+        let data =
+            allocation::reovim_arena_memdupz(arena, bytes.as_ptr().cast(), bytes.len(), alloc)
+                .cast::<u8>();
+        ApiString {
+            data,
+            size: bytes.len(),
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_string(
+    v: &SteelVal,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) -> ApiString {
+    match v {
+        SteelVal::StringV(s) => {
+            // SAFETY: `arena` is live for the call duration.
+            unsafe { bytes_to_arena_string(s.as_bytes(), arena) }
+        }
+        SteelVal::SymbolV(s) => {
+            // SAFETY: `arena` is live for the call duration.
+            unsafe { bytes_to_arena_string(s.as_bytes(), arena) }
+        }
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Expected string") };
+            ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            }
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_array(
+    v: &SteelVal,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) -> ApiArray {
+    match v {
+        SteelVal::VectorV(vec) => {
+            let len = vec.len();
+            if len == 0 {
+                return ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                };
+            }
+            // SAFETY: `arena` is live; `arena_array` allocates `len` `ApiObject` slots.
+            unsafe {
+                let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, len);
+                for (i, item) in vec.iter().enumerate() {
+                    let obj = steel_to_object(item, arena, err);
+                    if (*err).kind != -1 {
+                        return ApiArray {
+                            size: 0,
+                            capacity: 0,
+                            items: ptr::null_mut(),
+                        };
+                    }
+                    arr.items.add(i).write(obj);
+                }
+                arr.size = len;
+                arr
+            }
+        }
+        SteelVal::ListV(list) => {
+            let len = list.len();
+            if len == 0 {
+                return ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                };
+            }
+            // SAFETY: `arena` is live; `arena_array` allocates `len` `ApiObject` slots.
+            unsafe {
+                let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, len);
+                for (i, item) in list.iter().enumerate() {
+                    let obj = steel_to_object(item, arena, err);
+                    if (*err).kind != -1 {
+                        return ApiArray {
+                            size: 0,
+                            capacity: 0,
+                            items: ptr::null_mut(),
+                        };
+                    }
+                    arr.items.add(i).write(obj);
+                }
+                arr.size = len;
+                arr
+            }
+        }
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Expected array (vector or list)") };
+            ApiArray {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            }
+        }
+    }
+}
+
+pub(crate) unsafe fn steel_to_dict(v: &SteelVal, arena: *mut Arena, err: *mut ApiError) -> ApiDict {
+    let SteelVal::HashMapV(map) = v else {
+        // SAFETY: `err` is caller-owned.
+        unsafe { set_validation_error(err, c"Expected dict (hash)") };
+        return ApiDict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+    };
+    let len = map.len();
+    if len == 0 {
+        return ApiDict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+    }
+    // SAFETY: `arena` is live; `arena_dict` allocates `len` `ApiPair` slots.
+    unsafe {
+        let mut dict = helpers::arena_dict(&reovim_api_helpers_host, arena, len);
+        for (i, (k, val)) in map.iter().enumerate() {
+            let key = match k {
+                SteelVal::StringV(s) => bytes_to_arena_string(s.as_bytes(), arena),
+                SteelVal::SymbolV(s) => bytes_to_arena_string(s.as_bytes(), arena),
+                _ => {
+                    set_validation_error(err, c"Dict keys must be strings or symbols");
+                    return ApiDict {
+                        size: 0,
+                        capacity: 0,
+                        items: ptr::null_mut(),
+                    };
+                }
+            };
+            let value = steel_to_object(val, arena, err);
+            if (*err).kind != -1 {
+                return ApiDict {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                };
+            }
+            dict.items.add(i).write(ApiPair { key, value });
+        }
+        dict.size = len;
+        dict
+    }
+}
+
+pub(crate) unsafe fn steel_to_object(
+    v: &SteelVal,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) -> ApiObject {
+    match v {
+        SteelVal::Void => nil_object(),
+        SteelVal::BoolV(b) => ApiObject {
+            kind: OBJ_BOOLEAN,
+            data: ApiData { boolean: *b },
+        },
+        SteelVal::IntV(n) => ApiObject {
+            kind: OBJ_INTEGER,
+            data: ApiData { integer: *n as i64 },
+        },
+        SteelVal::NumV(f) => ApiObject {
+            kind: OBJ_FLOAT,
+            data: ApiData { floating: *f },
+        },
+        SteelVal::StringV(s) => ApiObject {
+            kind: OBJ_STRING,
+            // SAFETY: `arena` is live.
+            data: ApiData {
+                string: unsafe { bytes_to_arena_string(s.as_bytes(), arena) },
+            },
+        },
+        SteelVal::SymbolV(s) => ApiObject {
+            kind: OBJ_STRING,
+            // SAFETY: `arena` is live.
+            data: ApiData {
+                string: unsafe { bytes_to_arena_string(s.as_bytes(), arena) },
+            },
+        },
+        SteelVal::VectorV(_) | SteelVal::ListV(_) => {
+            // SAFETY: `arena` and `err` are caller-owned.
+            let arr = unsafe { steel_to_array(v, arena, err) };
+            ApiObject {
+                kind: OBJ_ARRAY,
+                data: ApiData { array: arr },
+            }
+        }
+        SteelVal::HashMapV(_) => {
+            // SAFETY: `arena` and `err` are caller-owned.
+            let dict = unsafe { steel_to_dict(v, arena, err) };
+            ApiObject {
+                kind: OBJ_DICT,
+                data: ApiData { dict },
+            }
+        }
+        SteelVal::Closure(_)
+        | SteelVal::FuncV(_)
+        | SteelVal::MutFunc(_)
+        | SteelVal::BuiltIn(_)
+        | SteelVal::BoxedFunction(_) => {
+            // SAFETY: `err` is caller-owned.
+            let id = unsafe { steel_to_callback_ref(v, err) };
+            ApiObject {
+                kind: OBJ_LUAREF,
+                data: ApiData { lua_ref: id },
+            }
+        }
+        _ => {
+            // SAFETY: `err` is caller-owned.
+            unsafe { set_validation_error(err, c"Unsupported Steel value for Neovim API Object") };
+            nil_object()
+        }
+    }
+}
+
+/// Checked `SteelVal -> ApiObject` entry point for Rust subsystems (e.g. E's LSP).
+pub(crate) unsafe fn steel_to_object_checked(
+    v: &SteelVal,
+    arena: *mut Arena,
+) -> Result<ApiObject, SteelErr> {
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `arena` is caller-owned; `err` is local.
+    unsafe {
+        let obj = steel_to_object(v, arena, &raw mut err);
+        if err.kind != -1 {
+            return Err(api_error_to_steel(&raw mut err, ptr::null()));
+        }
+        Ok(obj)
+    }
+}
+
+pub(crate) unsafe fn steel_to_keydict(
+    v: &SteelVal,
+    dict: *mut c_void,
+    get_field: Hash,
+    err_param: *mut *const u8,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) {
+    // SAFETY: `dict` is a zero-initialized `KeyDict_*`, `get_field` matches its layout,
+    // and `arena`/`err` are live for this API call.
+    unsafe {
+        let api_dict = steel_to_dict(v, arena, err);
+        if (*err).kind != -1 {
+            return;
+        }
+        let ok = entry_api_dict_to_keydict(dict, get_field, api_dict, err);
+        if !ok && !err_param.is_null() {
+            *err_param = ptr::null();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Neovim API -> Steel conversions
+// ---------------------------------------------------------------------------
+
+#[inline]
+pub(crate) unsafe fn bool_to_steel(v: bool) -> SteelVal {
+    SteelVal::BoolV(v)
+}
+
+#[inline]
+pub(crate) unsafe fn integer_to_steel(v: i64) -> SteelVal {
+    SteelVal::IntV(v as isize)
+}
+
+#[inline]
+pub(crate) unsafe fn handle_to_steel(v: i32) -> SteelVal {
+    SteelVal::IntV(v as isize)
+}
+
+#[inline]
+pub(crate) unsafe fn float_to_steel(v: f64) -> SteelVal {
+    SteelVal::NumV(v)
+}
+
+pub(crate) unsafe fn string_to_steel(v: ApiString) -> SteelVal {
+    if v.data.is_null() || v.size == 0 {
+        return SteelVal::StringV(SteelString::from(""));
+    }
+    // SAFETY: `v.data` is valid for `v.size` bytes per Neovim `String` contract.
+    let bytes = unsafe { slice::from_raw_parts(v.data, v.size) };
+    let text = String::from_utf8_lossy(bytes);
+    SteelVal::StringV(SteelString::from(text.as_ref()))
+}
+
+pub(crate) unsafe fn array_to_steel(v: ApiArray) -> SteelVal {
+    if v.items.is_null() || v.size == 0 {
+        return SteelVal::VectorV(SteelVector::from_iter(core::iter::empty()));
+    }
+    // SAFETY: `v.items` holds `v.size` initialized `ApiObject` values.
+    let items = unsafe { slice::from_raw_parts(v.items, v.size) };
+    let vec = SteelVector::from_iter(items.iter().map(|obj| unsafe { object_to_steel(obj) }));
+    SteelVal::VectorV(vec)
+}
+
+pub(crate) unsafe fn dict_to_steel(v: ApiDict) -> SteelVal {
+    let mut map: SteelMap<SteelVal, SteelVal> = SteelMap::new();
+    if !v.items.is_null() && v.size > 0 {
+        // SAFETY: `v.items` holds `v.size` initialized `ApiPair` values.
+        let pairs = unsafe { slice::from_raw_parts(v.items, v.size) };
+        for pair in pairs {
+            // SAFETY: Each `pair.key` and `pair.value` is initialized.
+            let key = unsafe { string_to_steel(pair.key) };
+            let val = unsafe { object_to_steel(&pair.value) };
+            map.insert(key, val);
+        }
+    }
+    SteelVal::HashMapV(SteelHashMap::from(Gc::new(map)))
+}
+
+pub(crate) unsafe fn object_to_steel(v: &ApiObject) -> SteelVal {
+    // SAFETY: `v.data` union variant matches `v.kind` per Neovim `Object` contract.
+    unsafe {
+        match v.kind {
+            OBJ_NIL => SteelVal::Void,
+            OBJ_BOOLEAN => bool_to_steel(v.data.boolean),
+            OBJ_INTEGER => integer_to_steel(v.data.integer),
+            OBJ_FLOAT => float_to_steel(v.data.floating),
+            OBJ_STRING => string_to_steel(v.data.string),
+            OBJ_ARRAY => array_to_steel(v.data.array),
+            OBJ_DICT => dict_to_steel(v.data.dict),
+            OBJ_BUFFER | OBJ_WINDOW | OBJ_TABPAGE => handle_to_steel(v.data.integer as i32),
+            OBJ_LUAREF => SteelVal::IntV(v.data.lua_ref as isize),
+            _ => SteelVal::Void,
+        }
+    }
+}
+
+pub(crate) unsafe fn keydict_to_steel(
+    dict: *const c_void,
+    table: *const Key,
+    table_len: usize,
+) -> SteelVal {
+    let mut arena = ArenaGuard::new();
+    // SAFETY: `dict` points to a valid `KeyDict_*` described by `table[..table_len]`.
+    unsafe {
+        let api_dict =
+            entry_api_keydict_to_dict(dict.cast_mut(), table, table_len, arena.as_mut_ptr());
+        dict_to_steel(api_dict)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vimscript `typval` (`Value`) bridge
+// ---------------------------------------------------------------------------
+
+pub(crate) unsafe fn steel_to_typval(v: &SteelVal, out: *mut Value) -> Result<(), SteelErr> {
+    let mut arena = ArenaGuard::new();
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `out` is a valid caller-owned `Value`; `arena` lives until after `object_to_vim`.
+    unsafe {
+        let mut obj = steel_to_object(v, arena.as_mut_ptr(), &raw mut err);
+        if err.kind != -1 {
+            return Err(api_error_to_steel(&raw mut err, ptr::null()));
+        }
+        crate::api::converter::object_to_vim(
+            &reovim_api_helpers_host,
+            &raw mut obj,
+            out,
+            false,
+            &raw mut err,
+        );
+        if err.kind != -1 {
+            return Err(api_error_to_steel(&raw mut err, ptr::null()));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) unsafe fn typval_to_steel(v: *mut Value) -> SteelVal {
+    let mut arena = ArenaGuard::new();
+    // SAFETY: `v` is a valid `Value`; `arena` lives across `object_to_steel`.
+    unsafe {
+        let obj = crate::api::converter::vim_to_object(
+            &reovim_api_helpers_host,
+            v,
+            arena.as_mut_ptr(),
+            false,
+        );
+        object_to_steel(&obj)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_dict_and_empty_array_stay_distinct_and_null_distinct_from_absent() {
+        let empty_arr = ApiObject {
+            kind: OBJ_ARRAY,
+            data: ApiData {
+                array: ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                },
+            },
+        };
+        let empty_dict = ApiObject {
+            kind: OBJ_DICT,
+            data: ApiData {
+                dict: ApiDict {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                },
+            },
+        };
+        // SAFETY: Both `ApiObject` values are well-formed empty containers.
+        let arr_val = unsafe { object_to_steel(&empty_arr) };
+        let dict_val = unsafe { object_to_steel(&empty_dict) };
+        assert!(matches!(arr_val, SteelVal::VectorV(ref v) if v.is_empty()));
+        assert!(matches!(dict_val, SteelVal::HashMapV(ref m) if m.is_empty()));
+        assert_ne!(arr_val, dict_val);
+
+        // Explicit `Void` in a map represents JSON `null` (`OBJ_NIL`), distinct from absent key.
+        let mut map = SteelMap::new();
+        map.insert(
+            SteelVal::StringV(SteelString::from("result")),
+            SteelVal::Void,
+        );
+        let map_val = SteelVal::HashMapV(SteelHashMap::from(Gc::new(map)));
+        if let SteelVal::HashMapV(m) = &map_val {
+            assert!(m.contains_key(&SteelVal::StringV(SteelString::from("result"))));
+            assert!(!m.contains_key(&SteelVal::StringV(SteelString::from("missing"))));
+            assert_eq!(
+                m.get(&SteelVal::StringV(SteelString::from("result"))),
+                Some(&SteelVal::Void)
+            );
+        } else {
+            panic!("expected HashMapV");
+        }
+    }
+
+    #[test]
+    fn integers_and_floats_preserve_exact_types() {
+        let big_int: i64 = (1i64 << 53) + 7;
+        let int_obj = ApiObject {
+            kind: OBJ_INTEGER,
+            data: ApiData { integer: big_int },
+        };
+        let flt_obj = ApiObject {
+            kind: OBJ_FLOAT,
+            data: ApiData { floating: 3.5 },
+        };
+        // SAFETY: Both scalar `ApiObject`s are initialized.
+        let sv_int = unsafe { object_to_steel(&int_obj) };
+        let sv_flt = unsafe { object_to_steel(&flt_obj) };
+        assert_eq!(sv_int, SteelVal::IntV(big_int as isize));
+        assert_eq!(sv_flt, SteelVal::NumV(3.5));
+    }
+}

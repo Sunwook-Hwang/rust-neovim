@@ -1,0 +1,448 @@
+//! Pure-Rust editor utilities for Steel & Rust subsystems (E-7 `glob_match`, E-8 `inspect_object`).
+//!
+//! Zero `unsafe`. Exposed both to Rust callers (`crate::steel::api::util::{glob_match, inspect_object}`)
+//! and to Steel as `BuiltInModule "rvim/util"` (`glob-match`, `inspect`).
+
+#![allow(dead_code)]
+
+use steel::rerrs::ErrorKind;
+use steel::rvals::SteelString;
+use steel::steel_vm::builtin::{
+    Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
+};
+use steel::{SteelErr, SteelVal};
+
+use crate::script::Object;
+
+// ---------------------------------------------------------------------------
+// E-7: LSP 3.17 / `vim.glob.to_lpeg` glob matcher
+// ---------------------------------------------------------------------------
+
+/// Matches `path` against an LSP 3.17 / `vim.glob.to_lpeg` glob pattern.
+///
+/// Supported syntax:
+/// - `*`: zero or more characters except `/`
+/// - `**`: zero or more path segments (matches across `/`; `/**/` also matches `/`)
+/// - `?`: any single character except `/`
+/// - `[abc]`, `[a-z]`, `[!x]`, `[^x]`: character class (never matches `/`)
+/// - `{a,b,c}`: nested brace alternation
+/// - `\x`: literal character `x`
+pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
+    let expanded = expand_braces(pattern);
+    expanded
+        .iter()
+        .any(|pat| glob_match_no_braces(pat.as_bytes(), path.as_bytes()))
+}
+
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let bytes = pattern.as_bytes();
+    let mut open = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{' {
+            open = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let Some(start) = open else {
+        return vec![pattern.to_owned()];
+    };
+
+    let mut depth = 0usize;
+    let mut parts = Vec::new();
+    let mut part_start = start + 1;
+    let mut close = None;
+    i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    parts.push(&pattern[part_start..i]);
+                    close = Some(i);
+                    break;
+                }
+            }
+            b',' if depth == 1 => {
+                parts.push(&pattern[part_start..i]);
+                part_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(end) = close else {
+        return vec![pattern.to_owned()];
+    };
+
+    let prefix = &pattern[..start];
+    let suffix = &pattern[end + 1..];
+    let mut out = Vec::new();
+    for part in parts {
+        let combined = format!("{prefix}{part}{suffix}");
+        out.extend(expand_braces(&combined));
+    }
+    out
+}
+
+fn glob_match_no_braces(pat: &[u8], text: &[u8]) -> bool {
+    let mut memo = vec![0u8; (pat.len() + 1) * (text.len() + 1)];
+    glob_dp(pat, text, 0, 0, &mut memo)
+}
+
+fn glob_dp(pat: &[u8], text: &[u8], pi: usize, ti: usize, memo: &mut [u8]) -> bool {
+    let stride = text.len() + 1;
+    let idx = pi * stride + ti;
+    if memo[idx] != 0 {
+        return memo[idx] == 2;
+    }
+    let matched = if pi == pat.len() {
+        ti == text.len()
+    } else if pat[pi] == b'*' {
+        if pi + 1 < pat.len() && pat[pi + 1] == b'*' {
+            // `**`: skip consecutive `*`
+            let mut next_pi = pi + 2;
+            while next_pi < pat.len() && pat[next_pi] == b'*' {
+                next_pi += 1;
+            }
+            // `**/` can match zero directory segments (e.g. `**/foo.rs` matches `foo.rs`).
+            (next_pi < pat.len()
+                && pat[next_pi] == b'/'
+                && glob_dp(pat, text, next_pi + 1, ti, memo))
+                || glob_dp(pat, text, next_pi, ti, memo)
+                || (ti < text.len() && glob_dp(pat, text, pi, ti + 1, memo))
+        } else {
+            // `*`: zero or more non-'/' bytes
+            glob_dp(pat, text, pi + 1, ti, memo)
+                || (ti < text.len() && text[ti] != b'/' && glob_dp(pat, text, pi, ti + 1, memo))
+        }
+    } else if pat[pi] == b'?' {
+        ti < text.len() && text[ti] != b'/' && glob_dp(pat, text, pi + 1, ti + 1, memo)
+    } else if pat[pi] == b'[' {
+        if let Some((end, ok)) = match_char_class(pat, pi, text.get(ti).copied()) {
+            ok && glob_dp(pat, text, end + 1, ti + 1, memo)
+        } else {
+            ti < text.len() && text[ti] == b'[' && glob_dp(pat, text, pi + 1, ti + 1, memo)
+        }
+    } else if pat[pi] == b'\\' && pi + 1 < pat.len() {
+        ti < text.len() && text[ti] == pat[pi + 1] && glob_dp(pat, text, pi + 2, ti + 1, memo)
+    } else {
+        ti < text.len() && text[ti] == pat[pi] && glob_dp(pat, text, pi + 1, ti + 1, memo)
+    };
+    memo[idx] = if matched { 2 } else { 1 };
+    matched
+}
+
+fn match_char_class(pat: &[u8], start: usize, ch: Option<u8>) -> Option<(usize, bool)> {
+    let mut i = start + 1;
+    if i >= pat.len() {
+        return None;
+    }
+    let negated = pat[i] == b'!' || pat[i] == b'^';
+    if negated {
+        i += 1;
+    }
+    let mut found = false;
+    let first = i;
+    while i < pat.len() {
+        if pat[i] == b']' && i > first {
+            let Some(c) = ch else {
+                return Some((i, false));
+            };
+            if c == b'/' {
+                return Some((i, false));
+            }
+            return Some((i, if negated { !found } else { found }));
+        }
+        let lo = pat[i];
+        if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] != b']' {
+            let hi = pat[i + 2];
+            if let Some(c) = ch
+                && c >= lo
+                && c <= hi
+            {
+                found = true;
+            }
+            i += 3;
+        } else {
+            if ch == Some(lo) {
+                found = true;
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// E-8: `vim.inspect(value)` exact text over `crate::script::Object`
+// ---------------------------------------------------------------------------
+
+/// Formats a `crate::script::Object` using `vim.inspect` conventions (used by
+/// `vim.lsp.rpc.format_rpc_error` and diagnostics/debugging).
+pub(crate) fn inspect_object(val: &Object) -> String {
+    let mut out = String::new();
+    write_inspect(val, 0, &mut out);
+    out
+}
+
+fn is_lua_identifier(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    if !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return false;
+    }
+    !matches!(
+        s,
+        "and"
+            | "break"
+            | "do"
+            | "else"
+            | "elseif"
+            | "end"
+            | "false"
+            | "for"
+            | "function"
+            | "goto"
+            | "if"
+            | "in"
+            | "local"
+            | "nil"
+            | "not"
+            | "or"
+            | "repeat"
+            | "return"
+            | "then"
+            | "true"
+            | "until"
+            | "while"
+    )
+}
+
+fn write_lua_quoted(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0' => out.push_str("\\0"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                use core::fmt::Write as _;
+                let _ = write!(out, "\\{}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_indent(depth: usize, out: &mut String) {
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
+
+fn write_inspect(val: &Object, depth: usize, out: &mut String) {
+    use core::fmt::Write as _;
+    match val {
+        Object::Nil => out.push_str("vim.NIL"),
+        Object::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Object::Int(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Object::Float(f) => {
+            if f.is_nan() {
+                out.push_str("0/0");
+            } else if f.is_infinite() {
+                out.push_str(if f.is_sign_positive() {
+                    "math.huge"
+                } else {
+                    "-math.huge"
+                });
+            } else {
+                let _ = write!(out, "{f}");
+            }
+        }
+        Object::Str(s) => {
+            write_lua_quoted(s, out);
+        }
+        Object::Array(items) => {
+            if items.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            let all_scalar = items.iter().all(|v| {
+                !matches!(v, Object::Array(a) if !a.is_empty())
+                    && !matches!(v, Object::Dict(d) if !d.is_empty())
+            });
+            if all_scalar {
+                out.push_str("{ ");
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    write_inspect(item, depth + 1, out);
+                }
+                out.push_str(" }");
+            } else {
+                out.push_str("{\n");
+                for (i, item) in items.iter().enumerate() {
+                    write_indent(depth + 1, out);
+                    write_inspect(item, depth + 1, out);
+                    if i + 1 < items.len() {
+                        out.push(',');
+                    }
+                    out.push('\n');
+                }
+                write_indent(depth, out);
+                out.push('}');
+            }
+        }
+        Object::Dict(pairs) => {
+            if pairs.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            let mut sorted: Vec<(&str, &Object)> =
+                pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            sorted.sort_by(|a, b| a.0.cmp(b.0));
+            out.push_str("{\n");
+            for (i, (k, v)) in sorted.iter().enumerate() {
+                write_indent(depth + 1, out);
+                if is_lua_identifier(k) {
+                    out.push_str(k);
+                } else {
+                    out.push('[');
+                    write_lua_quoted(k, out);
+                    out.push(']');
+                }
+                out.push_str(" = ");
+                write_inspect(v, depth + 1, out);
+                if i + 1 < sorted.len() {
+                    out.push(',');
+                }
+                out.push('\n');
+            }
+            write_indent(depth, out);
+            out.push('}');
+        }
+        Object::Fn(_) => out.push_str("<function>"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Steel BuiltInModule `"rvim/util"`
+// ---------------------------------------------------------------------------
+
+fn steel_glob_match(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.len() != 2 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "Expected 2 arguments (pattern, path)".into(),
+        ));
+    }
+    let (SteelVal::StringV(pat), SteelVal::StringV(path)) = (&args[0], &args[1]) else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "glob-match: pattern and path must be strings".into(),
+        ));
+    };
+    Ok(SteelVal::BoolV(glob_match(pat.as_str(), path.as_str())))
+}
+
+fn steel_inspect(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    if args.len() != 1 {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "Expected 1 argument (value)".into(),
+        ));
+    }
+    let obj = crate::steel::steel_to_object(&args[0])?;
+    Ok(SteelVal::StringV(SteelString::from(
+        inspect_object(&obj).as_str(),
+    )))
+}
+
+pub(crate) fn build_util_module() -> BuiltInModule {
+    let mut module = BuiltInModule::new("rvim/util");
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "glob-match",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_glob_match),
+        arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "inspect",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_inspect),
+        arity: Arity::Exact(1),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glob_match_covers_lsp_317_patterns() {
+        assert!(glob_match("*.rs", "main.rs"));
+        assert!(!glob_match("*.rs", "src/main.rs"));
+        assert!(glob_match("**/*.rs", "main.rs"));
+        assert!(glob_match("**/*.rs", "a/b/c/main.rs"));
+        assert!(glob_match("src/**/[a-z]?.{rs,toml}", "src/ab.rs"));
+        assert!(glob_match("src/**/[a-z]?.{rs,toml}", "src/x/y/z1.toml"));
+        assert!(!glob_match("src/**/[a-z]?.{rs,toml}", "src/1a.rs"));
+        assert!(glob_match("[!0-9].txt", "a.txt"));
+        assert!(!glob_match("[!0-9].txt", "5.txt"));
+        assert!(glob_match("a/{b,{c,d}}.lua", "a/d.lua"));
+    }
+
+    #[test]
+    fn inspect_object_matches_vim_inspect_format() {
+        assert_eq!(inspect_object(&Object::Nil), "vim.NIL");
+        assert_eq!(inspect_object(&Object::Bool(true)), "true");
+        assert_eq!(inspect_object(&Object::Int(42)), "42");
+        assert_eq!(
+            inspect_object(&Object::Str("a\"b\nc".to_owned())),
+            "\"a\\\"b\\nc\""
+        );
+        assert_eq!(inspect_object(&Object::Array(vec![])), "{}");
+        assert_eq!(
+            inspect_object(&Object::Array(vec![Object::Int(1), Object::Int(2)])),
+            "{ 1, 2 }"
+        );
+        let d = Object::Dict(vec![
+            ("b-key".to_owned(), Object::Nil),
+            ("alpha".to_owned(), Object::Int(7)),
+        ]);
+        assert_eq!(
+            inspect_object(&d),
+            "{\n  alpha = 7,\n  [\"b-key\"] = vim.NIL\n}"
+        );
+    }
+}

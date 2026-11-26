@@ -1,6 +1,6 @@
 use super::ffi;
 use super::{
-    EventCallback, HandleKind, INVALID, callback_boundary, close_handle, dispatch, handle_id,
+    EventCallback, HandleKind, INVALID, close_handle, dispatch, fast_callback_boundary, handle_id,
     handle_ptr, is_closing_handle, register_handle, status, update_callback,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
@@ -61,7 +61,7 @@ fn path_to_cstring(path: &Path) -> UvResult<CString> {
 }
 
 unsafe extern "C" fn changed(handle: *mut c_void, filename: *const c_char, events: i32, code: i32) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv invokes this with our initialized handle.
         let Some(id) = (unsafe { handle_id(handle) }) else {
             return;

@@ -26,3 +26,6 @@ pub(crate) use backend::libuv::handles::{attach_if_main, close_if_main};
 pub(crate) use backend::libuv::legacy;
 pub(crate) use connect::tcp_connect_host;
 pub(crate) use timer::timer_once;
+
+#[cfg(feature = "steel")]
+pub(crate) mod steel;

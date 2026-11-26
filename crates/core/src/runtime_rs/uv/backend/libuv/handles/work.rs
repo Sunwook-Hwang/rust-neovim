@@ -1,5 +1,8 @@
 use super::ffi;
-use super::{Request, callback_boundary, can_dispatch, drop_panic_payload, status, with_loop};
+use super::{
+    Request, callback_boundary, can_dispatch, drop_panic_payload, fast_callback_boundary, status,
+    with_loop,
+};
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::ffi::c_void;
 use std::{
@@ -44,7 +47,7 @@ unsafe extern "C" fn run_work<T: Send + 'static>(request: *mut c_void) {
 }
 
 unsafe extern "C" fn work_complete<T: Send + 'static>(request: *mut c_void, code: i32) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: after-work runs on the main thread once, after the worker has returned.
         let request = unsafe { Request::<Work<T>>::take(request) };
         if can_dispatch() {

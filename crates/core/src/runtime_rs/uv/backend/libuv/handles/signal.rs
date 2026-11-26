@@ -1,5 +1,5 @@
 use super::{
-    EventCallback, HandleKind, callback_boundary, close_handle, dispatch, ffi, handle_id,
+    EventCallback, HandleKind, close_handle, dispatch, fast_callback_boundary, ffi, handle_id,
     handle_ptr, register_handle, status, update_callback,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
@@ -19,7 +19,7 @@ pub(crate) fn signal_new() -> UvResult<SignalId> {
 }
 
 unsafe extern "C" fn received(handle: *mut c_void, signum: i32) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv passed our initialized handle and its stored ID.
         let Some(id) = (unsafe { handle_id(handle) }) else {
             return;

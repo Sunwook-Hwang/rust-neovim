@@ -27,7 +27,7 @@ pub(crate) fn tcp_connect_host(
             Ok(addrs) => connect_next(
                 addrs.into_iter(),
                 Rc::new(RefCell::new(Some(Box::new(callback)))),
-                UvError::from_sys_error(22),
+                UvError::INVALID,
             ),
             Err(error) => callback(Err(error)),
         },

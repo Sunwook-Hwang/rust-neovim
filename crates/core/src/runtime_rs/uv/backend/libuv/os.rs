@@ -2,10 +2,11 @@
 
 use super::{
     ffi,
-    handles::{Request, callback_boundary, can_dispatch, stream::decode_sockaddr, with_loop},
+    handles::{Request, can_dispatch, fast_callback_boundary, stream::decode_sockaddr, with_loop},
 };
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::{
+    cell::Cell,
     ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
     ptr,
@@ -13,6 +14,7 @@ use core::{
 use std::{
     ffi::CString,
     net::{IpAddr, SocketAddr},
+    rc::Rc,
 };
 
 const REALTIME_CLOCK: i32 = 1;
@@ -424,7 +426,33 @@ impl Drop for ResolvedAddresses {
 
 const GETADDRINFO_REQUEST: i32 = 8;
 const SOCK_STREAM: i32 = 1;
-type DnsCompletion = Box<dyn FnOnce(UvResult<Vec<SocketAddr>>)>;
+#[derive(Clone)]
+pub(crate) struct DnsRequest(Rc<Cell<bool>>);
+
+impl DnsRequest {
+    pub(crate) fn is_pending(&self) -> bool {
+        self.0.get()
+    }
+}
+
+pub(crate) struct AddrInfo {
+    pub(crate) address: SocketAddr,
+    pub(crate) socket_type: i32,
+    pub(crate) protocol: i32,
+    pub(crate) canonname: Option<CString>,
+}
+
+type DnsCallback = Box<dyn FnOnce(UvResult<Vec<AddrInfo>>)>;
+struct DnsCompletion {
+    request: DnsRequest,
+    callback: Option<DnsCallback>,
+}
+
+impl Drop for DnsCompletion {
+    fn drop(&mut self) {
+        self.request.0.set(false);
+    }
+}
 
 pub(crate) fn getaddrinfo_async(
     node: Option<&CStr>,
@@ -432,6 +460,18 @@ pub(crate) fn getaddrinfo_async(
     hints: AddrHints,
     callback: impl FnOnce(UvResult<Vec<SocketAddr>>) + 'static,
 ) -> UvResult<()> {
+    getaddrinfo_details(node, service, hints, move |result| {
+        callback(result.map(|items| items.into_iter().map(|item| item.address).collect()));
+    })
+    .map(drop)
+}
+
+pub(crate) fn getaddrinfo_details(
+    node: Option<&CStr>,
+    service: Option<&CStr>,
+    hints: AddrHints,
+    callback: impl FnOnce(UvResult<Vec<AddrInfo>>) + 'static,
+) -> UvResult<DnsRequest> {
     let hints = NativeAddrinfo {
         flags: 0,
         family: 0,
@@ -444,9 +484,13 @@ pub(crate) fn getaddrinfo_async(
     };
     let node = node.map_or(ptr::null(), |name| name.as_ptr().cast());
     let service = service.map_or(ptr::null(), |name| name.as_ptr().cast());
-    let callback: DnsCompletion = Box::new(callback);
+    let request = DnsRequest(Rc::new(Cell::new(true)));
+    let data = DnsCompletion {
+        request: request.clone(),
+        callback: Some(Box::new(callback)),
+    };
     with_loop(|loop_| {
-        Request::submit(GETADDRINFO_REQUEST, callback, |req| {
+        Request::submit(GETADDRINFO_REQUEST, data, |req| {
             // SAFETY: req is a UV_GETADDRINFO request. libuv copies the optional names and hints
             // before returning from submission and calls dns_complete on the loop owner thread.
             unsafe {
@@ -460,13 +504,15 @@ pub(crate) fn getaddrinfo_async(
                 )
             }
         })
-    })
+    })?;
+    Ok(request)
 }
 
 unsafe extern "C" fn dns_complete(request: *mut c_void, status: i32, addresses: *mut c_void) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv completes the submitted request once; take transfers it back to Rust.
-        let request = unsafe { Request::<DnsCompletion>::take(request) };
+        let mut request = unsafe { Request::<DnsCompletion>::take(request) };
+        request.data.request.0.set(false);
         let addresses = ResolvedAddresses(addresses);
         if !can_dispatch() {
             return;
@@ -479,13 +525,26 @@ unsafe extern "C" fn dns_complete(request: *mut c_void, status: i32, addresses: 
                 let info = unsafe { &*next };
                 // SAFETY: libuv provides a sockaddr pointer valid for ai_addrlen bytes.
                 if let Some(addr) = unsafe { decode_sockaddr(info.address, info.length as usize) } {
-                    found.push(addr);
+                    let canonname = if info.canonname.is_null() {
+                        None
+                    } else {
+                        // SAFETY: canonname is an optional owned string in the live addrinfo.
+                        Some(unsafe { CStr::from_ptr(info.canonname) }.to_owned())
+                    };
+                    found.push(AddrInfo {
+                        address: addr,
+                        socket_type: info.socket_type,
+                        protocol: info.protocol,
+                        canonname,
+                    });
                 }
                 next = info.next;
             }
             found
         });
         drop(addresses);
-        (request.data)(result);
+        if let Some(callback) = request.data.callback.take() {
+            callback(result);
+        }
     });
 }

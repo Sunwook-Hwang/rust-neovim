@@ -2,11 +2,11 @@
 
 use super::{
     Dirent, UV_EOF, UV_FS, ffi,
-    handles::{Request, callback_boundary, can_dispatch, with_loop},
+    handles::{Request, can_dispatch, fast_callback_boundary, with_loop},
     with_request,
 };
 use crate::{
-    filesystem::Stat,
+    filesystem::{Stat, operations::Owner},
     runtime_rs::uv::error::{UvError, UvResult},
 };
 use core::{
@@ -14,7 +14,7 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
-use std::ffi::CString;
+use std::{cell::Cell, ffi::CString, rc::Rc};
 
 #[repr(C)]
 struct Buffer {
@@ -86,6 +86,24 @@ unsafe fn link_target(req: *mut c_void) -> UvResult<CString> {
     unsafe {
         result(req)?;
         Ok(CStr::from_ptr(ffi::uv_fs_get_ptr(req).cast()).to_owned())
+    }
+}
+
+unsafe fn created_path(req: *mut c_void) -> UvResult<CString> {
+    // SAFETY: a successful mkdtemp stores a NUL-terminated generated path valid until cleanup.
+    unsafe {
+        result(req)?;
+        Ok(CStr::from_ptr(ffi::uv_fs_get_path(req).cast()).to_owned())
+    }
+}
+
+pub(crate) fn mkdtemp_owned(template: &CStr) -> UvResult<CString> {
+    // SAFETY: the path is copied before the completed request is cleaned up.
+    unsafe {
+        with_request(|req| {
+            ffi::uv_fs_mkdtemp(ptr::null_mut(), req, template.as_ptr().cast(), None);
+            created_path(req)
+        })
     }
 }
 
@@ -217,31 +235,61 @@ impl Drop for Cleanup {
     }
 }
 
+/// Identity of a submitted filesystem request. Copies observe the same completion.
+#[derive(Clone)]
+pub(crate) struct FsRequest(Rc<Cell<bool>>);
+
+impl FsRequest {
+    pub(crate) fn is_pending(&self) -> bool {
+        self.0.get()
+    }
+}
+
+struct ActiveRequest(Rc<Cell<bool>>);
+
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 type Finish = Box<dyn FnOnce(*mut c_void, Cleanup)>;
 type Call = unsafe extern "C" fn(*mut c_void);
+
+struct Pending {
+    active: ActiveRequest,
+    finish: Finish,
+}
 
 fn submit(
     call: impl FnOnce(*mut c_void, *mut c_void, Call) -> i32,
     finish: impl FnOnce(*mut c_void, Cleanup) + 'static,
-) -> UvResult<()> {
-    let finish: Finish = Box::new(finish);
+) -> UvResult<FsRequest> {
     with_loop(|loop_| {
-        Request::submit(UV_FS, finish, |req| {
+        let request = FsRequest(Rc::new(Cell::new(true)));
+        let pending = Pending {
+            active: ActiveRequest(Rc::clone(&request.0)),
+            finish: Box::new(finish),
+        };
+        Request::submit(UV_FS, pending, |req| {
             let status = call(loop_, req, complete);
             if status < 0 {
                 // A failed submission never completes, but libuv initialized its request.
                 drop(Cleanup(req));
             }
             status
-        })
+        })?;
+        Ok(request)
     })
 }
 
 unsafe extern "C" fn complete(req: *mut c_void) {
-    callback_boundary(|| {
+    fast_callback_boundary(|| {
         // SAFETY: libuv completes a successfully submitted request exactly once.
-        let request = unsafe { Request::<Finish>::take(req) };
-        (request.data)(req, Cleanup(req));
+        let request = unsafe { Request::<Pending>::take(req) };
+        let Pending { active, finish } = request.data;
+        drop(active);
+        finish(req, Cleanup(req));
     });
 }
 
@@ -251,7 +299,7 @@ fn queue<T: 'static>(
     call: impl FnOnce(*mut c_void, *mut c_void, Call) -> i32,
     decode: Decode<T>,
     callback: impl FnOnce(UvResult<T>) + 'static,
-) -> UvResult<()> {
+) -> UvResult<FsRequest> {
     submit(call, move |req, cleanup| {
         if can_dispatch() {
             // SAFETY: decode runs only for a completed request and before cleanup.
@@ -267,7 +315,7 @@ pub(crate) fn open_async(
     flags: i32,
     mode: i32,
     callback: impl FnOnce(UvResult<i32>) + 'static,
-) -> UvResult<()> {
+) -> UvResult<FsRequest> {
     submit(
         // SAFETY: libuv copies the NUL-terminated path for the worker.
         |loop_, req, done| unsafe {
@@ -292,7 +340,7 @@ pub(crate) fn read_async(
     len: usize,
     offset: i64,
     callback: impl FnOnce(UvResult<Vec<u8>>) + 'static,
-) -> UvResult<()> {
+) -> UvResult<FsRequest> {
     let mut bytes = read_buffer(len)?;
     let buf = Box::new(Buffer::new(bytes.as_mut_ptr(), len)?);
     let native = buf.native();
@@ -316,6 +364,33 @@ pub(crate) fn read_async(
     )
 }
 
+pub(crate) fn write_async(
+    fd: i32,
+    bytes: &[u8],
+    offset: i64,
+    callback: impl FnOnce(UvResult<usize>) + 'static,
+) -> UvResult<FsRequest> {
+    let bytes = bytes.to_vec();
+    let buf = Box::new(Buffer::new(bytes.as_ptr().cast_mut(), bytes.len())?);
+    let native = buf.native();
+    submit(
+        // SAFETY: finish owns buf and its backing bytes until libuv completes.
+        |loop_, req, done| unsafe {
+            ffi::uv_fs_write(loop_, req, fd, native, 1, offset, done as *const c_void)
+        },
+        move |req, cleanup| {
+            if can_dispatch() {
+                // SAFETY: libuv completed the request and stored the written byte count.
+                let value = unsafe { result(req) };
+                drop(cleanup);
+                drop(buf);
+                drop(bytes);
+                callback(value);
+            }
+        },
+    )
+}
+
 /// Decode a completed scan, including the error result before attempting to iterate.
 unsafe fn scan_result(req: *mut c_void) -> UvResult<Vec<DirEntry>> {
     // SAFETY: on success this scan owns a live directory listing until cleanup.
@@ -325,9 +400,9 @@ unsafe fn scan_result(req: *mut c_void) -> UvResult<Vec<DirEntry>> {
     }
 }
 
-// The listed libuv operations copy their paths before queuing work, use the same callback
-// signature, and differ only in their arguments and how they decode the completed request.
-macro_rules! path_request {
+// These operations use the same callback signature and differ only in their arguments
+// and how they decode the completed request. Libuv copies path arguments during submission.
+macro_rules! fs_request {
     (
         $name:ident($($arg:ident: $ty:ty),+) -> $result:ty,
         $decode:ident, $native:path, $($value:expr),+
@@ -335,7 +410,7 @@ macro_rules! path_request {
         pub(crate) fn $name(
             $($arg: $ty,)+
             callback: impl FnOnce(UvResult<$result>) + 'static,
-        ) -> UvResult<()> {
+        ) -> UvResult<FsRequest> {
             queue(
                 // SAFETY: the request and supplied C strings remain live through submission.
                 |loop_, req, done| unsafe { $native(loop_, req, $($value,)+ Some(done)) },
@@ -346,40 +421,40 @@ macro_rules! path_request {
     };
 }
 
-path_request!(
+fs_request!(
     stat_async(path: &CStr) -> Stat,
     metadata,
     ffi::uv_fs_stat,
     path.as_ptr().cast()
 );
-path_request!(
+fs_request!(
     lstat_async(path: &CStr) -> Stat,
     metadata,
     ffi::uv_fs_lstat,
     path.as_ptr().cast()
 );
-path_request!(
+fs_request!(
     access_async(path: &CStr, mode: i32) -> i32,
     scalar,
     ffi::uv_fs_access,
     path.as_ptr().cast(),
     mode
 );
-path_request!(
+fs_request!(
     scandir_async(path: &CStr) -> Vec<DirEntry>,
     scan_result,
     ffi::uv_fs_scandir,
     path.as_ptr().cast(),
     0
 );
-path_request!(
+fs_request!(
     chmod_async(path: &CStr, mode: i32) -> i32,
     scalar,
     ffi::uv_fs_chmod,
     path.as_ptr().cast(),
     mode
 );
-path_request!(
+fs_request!(
     copyfile_async(from: &CStr, to: &CStr, flags: i32) -> i32,
     scalar,
     ffi::uv_fs_copyfile,
@@ -387,13 +462,13 @@ path_request!(
     to.as_ptr().cast(),
     flags
 );
-path_request!(
+fs_request!(
     readlink_async(path: &CStr) -> CString,
     link_target,
     ffi::uv_fs_readlink,
     path.as_ptr().cast()
 );
-path_request!(
+fs_request!(
     symlink_async(from: &CStr, to: &CStr, flags: i32) -> i32,
     scalar,
     ffi::uv_fs_symlink,
@@ -401,22 +476,66 @@ path_request!(
     to.as_ptr().cast(),
     flags
 );
-path_request!(
+fs_request!(
     mkdir_async(path: &CStr, mode: i32) -> i32,
     scalar,
     ffi::uv_fs_mkdir,
     path.as_ptr().cast(),
     mode
 );
-path_request!(
+fs_request!(
     rmdir_async(path: &CStr) -> i32,
     scalar,
     ffi::uv_fs_rmdir,
     path.as_ptr().cast()
 );
-path_request!(
+fs_request!(
     unlink_async(path: &CStr) -> i32,
     scalar,
     ffi::uv_fs_unlink,
     path.as_ptr().cast()
+);
+
+fs_request!(
+    realpath_async(path: &CStr) -> CString,
+    link_target,
+    ffi::uv_fs_realpath,
+    path.as_ptr().cast()
+);
+fs_request!(
+    mkdtemp_async(template: &CStr) -> CString,
+    created_path,
+    ffi::uv_fs_mkdtemp,
+    template.as_ptr().cast()
+);
+fs_request!(
+    link_async(from: &CStr, to: &CStr) -> i32,
+    scalar,
+    ffi::uv_fs_link,
+    from.as_ptr().cast(),
+    to.as_ptr().cast()
+);
+fs_request!(
+    rename_async(from: &CStr, to: &CStr) -> i32,
+    scalar,
+    ffi::uv_fs_rename,
+    from.as_ptr().cast(),
+    to.as_ptr().cast()
+);
+fs_request!(close_async(fd: i32) -> i32, scalar, ffi::uv_fs_close, fd);
+fs_request!(fstat_async(fd: i32) -> Stat, metadata, ffi::uv_fs_fstat, fd);
+fs_request!(
+    fchmod_async(fd: i32, mode: i32) -> i32,
+    scalar,
+    ffi::uv_fs_fchmod,
+    fd,
+    mode
+);
+fs_request!(
+    fchown_async(fd: i32, uid: Owner, gid: Owner) -> i32,
+    scalar,
+    ffi::uv_fs_fchown,
+    fd,
+    uid,
+    gid
 );

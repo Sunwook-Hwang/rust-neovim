@@ -33,9 +33,7 @@ pub(crate) fn schedule(callback: impl FnOnce() + 'static) -> UvResult<()> {
         let id = SCHEDULED.with(|scheduled| {
             let mut scheduled = scheduled.borrow_mut();
             let id = scheduled.next;
-            scheduled.next = id
-                .checked_add(1)
-                .ok_or_else(|| UvError::from_sys_error(12))?;
+            scheduled.next = id.checked_add(1).ok_or(UvError::NO_MEMORY)?;
             scheduled.callbacks.insert(id, Box::new(callback));
             Ok(id)
         })?;
@@ -66,7 +64,7 @@ pub(crate) fn discard_scheduled() {
     drop(callbacks);
 }
 
-pub(crate) fn poll_main(timeout_ms: i64) -> UvResult<()> {
+pub(crate) fn poll_main(timeout_ms: i64) -> UvResult<bool> {
     handles::with_loop(|_| {
         let editor_loop = raw_main_loop();
         // SAFETY: the live main-loop registry guarantees access on this thread. Recursive poll
@@ -78,11 +76,27 @@ pub(crate) fn poll_main(timeout_ms: i64) -> UvResult<()> {
                 .read()
                 != 0
             {
-                return Err(UvError::from_sys_error(16));
+                return Err(UvError::BUSY);
             }
-            loop_state::entry_loop_poll_events(editor_loop, timeout_ms);
+            let interrupt = (&raw mut crate::startup::globals_retired::got_int).cast::<bool>();
+            let queue = editor_loop
+                .byte_add(runtime::LOOP_FAST_EVENTS)
+                .cast::<*mut multiqueue::Queue>()
+                .read();
+            if !*interrupt {
+                if multiqueue::entry_multiqueue_empty(queue) {
+                    loop_state::entry_loop_poll_events(editor_loop, timeout_ms);
+                } else {
+                    multiqueue::entry_multiqueue_process_events(queue);
+                }
+            }
+            if *interrupt {
+                *interrupt = false;
+                crate::input::buffer::vgetc();
+                return Ok(false);
+            }
         }
-        Ok(())
+        Ok(true)
     })
 }
 
