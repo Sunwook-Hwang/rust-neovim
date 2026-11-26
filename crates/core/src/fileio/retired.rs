@@ -129,7 +129,8 @@ pub static mut vim_tempdir_dp: *mut c_void = ptr::null_mut();
 pub(crate) static mut VIM_TEMPDIR: *mut u8 = ptr::null_mut();
 static mut ALREADY_WARNED: bool = false;
 
-#[repr(C)]
+// The scan writes an inline uv_fs_t and uv_dirent_t into this storage.
+#[repr(C, align(16))]
 struct Request {
     data: [u8; 512],
 }
