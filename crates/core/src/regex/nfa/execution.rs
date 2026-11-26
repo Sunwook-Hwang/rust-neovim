@@ -121,7 +121,7 @@ unsafe fn interrupted(h: &RegexHost) -> bool {
 /// allocating and freeing both on every call (upstream allocates them per call).
 ///
 /// A nested call (recursive assertion) finds a slot already taken and allocates its own buffer.
-/// `len` is only the list capacity, so a larger spare buffer is used as is.
+/// A spare buffer of another size is resized to the new list length (see `nfa_regmatch`).
 struct SpareList {
     threads: AtomicPtr<Thread>,
     len: AtomicI32,
@@ -169,12 +169,17 @@ pub(super) unsafe fn nfa_regmatch(
         let mut lists: [StateList; 2] = core::mem::zeroed();
         for (list, spare) in lists.iter_mut().zip(&SPARE_LISTS) {
             let (threads, capacity) = spare.take();
-            if !threads.is_null() && capacity >= len {
-                (list.threads, list.len) = (threads, capacity);
-                continue;
-            }
-            h.free(threads.cast());
-            list.threads = h.alloc(len as usize * size_of::<Thread>()).cast();
+            let bytes = len as usize * size_of::<Thread>();
+            // `len` stays upstream's `nstate + 1`: the list grows, and checks
+            // 'maxmempattern' (E363), from that length, so a spare buffer of another size is
+            // resized to it rather than used as is.
+            list.threads = if threads.is_null() {
+                h.alloc(bytes).cast()
+            } else if capacity == len {
+                threads
+            } else {
+                crate::regex::reovim_regex_realloc(threads.cast(), bytes).cast()
+            };
             list.len = len;
         }
         lists[0].id = (*h.rex()).listid + 1;
