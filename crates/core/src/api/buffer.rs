@@ -417,6 +417,37 @@ unsafe fn get_lines(
 }
 
 #[cfg(feature = "steel")]
+/// Checks whether any line in `[start, end)` of buffer `id` exceeds `max_bytes`
+/// without allocating intermediate `SteelString` or `SteelVector` objects.
+pub(crate) unsafe fn has_overlong_line_steel(
+    id: i32,
+    start: i64,
+    end: i64,
+    max_bytes: usize,
+) -> bool {
+    let mut error = Error {
+        kind: -1,
+        message: core::ptr::null_mut(),
+    };
+    // SAFETY: runs on the editor main thread with a stack-local error slot.
+    let Some((buffer, first, size)) = (unsafe { lines_range(id, start, end, false, &mut error) })
+    else {
+        unsafe { crate::api::helpers::api_clear_error(&mut error) };
+        return false;
+    };
+    let host = (&raw const reovim_memline_host).cast::<memline::Host>();
+    for offset in 0..size {
+        // SAFETY: `first + offset` is in the normalized loaded buffer range.
+        let (_data, len) =
+            unsafe { memline::ml_get_with_length(buffer, first + offset as i32, host) };
+        if (len as usize) > max_bytes {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(feature = "steel")]
 pub(crate) unsafe fn get_lines_steel(
     id: i32,
     start: i64,

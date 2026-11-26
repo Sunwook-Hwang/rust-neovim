@@ -15,12 +15,19 @@
   g/get
   g/set
   g/del
+  g/try-get
+  g/try-del
   b/get
   b/set
   b/del
+  b/try-get
+  b/try-del
   w/get
   w/set
   w/del
+  w/try-get
+  w/try-del
+  buf/has-overlong-line?
   env/get
   env/set)
 
@@ -44,6 +51,14 @@
 
 (define (g/del name)
   (nvim_del_var name))
+
+(define g/try-get fast-g-try-get)
+(define g/try-del fast-g-try-del)
+(define b/try-get fast-b-try-get)
+(define b/try-del fast-b-try-del)
+(define w/try-get fast-w-try-get)
+(define w/try-del fast-w-try-del)
+(define buf/has-overlong-line? fast-buf-has-overlong-line?)
 
 ;; Buffer variables (vim.b)
 

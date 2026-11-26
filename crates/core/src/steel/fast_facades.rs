@@ -1251,6 +1251,191 @@ fn fast_fn_call_inner(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVa
 }
 
 // ---------------------------------------------------------------------------
+// 4. Non-throwing scoped variable try-get / try-del + overlong-line scanner
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn clear_and_false(err: &mut ApiError) -> SteelVal {
+    // SAFETY: `err` is caller-owned and initialized.
+    unsafe { api_helpers::api_clear_error(err) };
+    SteelVal::BoolV(false)
+}
+
+#[inline]
+fn extract_handle_arg(args: &[SteelVal], idx: usize, fn_name: &str) -> Result<i32, SteelErr> {
+    match args.get(idx) {
+        None | Some(SteelVal::BoolV(false)) => Ok(0),
+        Some(SteelVal::IntV(n)) => Ok(*n as i32),
+        _ => Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            format!("{fn_name}: expected integer handle"),
+        )),
+    }
+}
+
+fn fast_g_try_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name_bytes = extract_str_bytes(&args[0], "fast-g-try-get: name must be a string")?;
+    let mut name = StackCString::from_bytes(name_bytes);
+    let mut arena = ArenaGuard::new();
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: runs on the main editor thread with stack-owned error and arena.
+    let obj = unsafe {
+        crate::api::vim::nvim_get_var(name.as_api_string(), arena.as_mut_ptr(), &mut err)
+    };
+    if err.kind != -1 {
+        return Ok(clear_and_false(&mut err));
+    }
+    // SAFETY: `obj` is valid until `arena` drops.
+    Ok(unsafe { object_to_steel(&obj) })
+}
+
+fn fast_g_try_del(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name_bytes = extract_str_bytes(&args[0], "fast-g-try-del: name must be a string")?;
+    let mut name = StackCString::from_bytes(name_bytes);
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: runs on the main editor thread with stack-owned error.
+    unsafe {
+        crate::api::vim::nvim_del_var(name.as_api_string(), &mut err);
+        if err.kind != -1 {
+            api_helpers::api_clear_error(&mut err);
+        }
+    }
+    Ok(SteelVal::Void)
+}
+
+fn fast_b_try_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name_bytes = extract_str_bytes(&args[0], "fast-b-try-get: name must be a string")?;
+    let buf = extract_handle_arg(args, 1, "fast-b-try-get")?;
+    let mut name = StackCString::from_bytes(name_bytes);
+    let mut arena = ArenaGuard::new();
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: runs on the main editor thread with stack-owned error and arena.
+    let obj = unsafe {
+        crate::api::buffer::entry_nvim_buf_get_var(
+            buf,
+            name.as_api_string(),
+            arena.as_mut_ptr(),
+            &mut err,
+        )
+    };
+    if err.kind != -1 {
+        return Ok(clear_and_false(&mut err));
+    }
+    // SAFETY: `obj` is valid until `arena` drops.
+    Ok(unsafe { object_to_steel(&obj) })
+}
+
+fn fast_b_try_del(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name_bytes = extract_str_bytes(&args[0], "fast-b-try-del: name must be a string")?;
+    let buf = extract_handle_arg(args, 1, "fast-b-try-del")?;
+    let mut name = StackCString::from_bytes(name_bytes);
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: runs on the main editor thread with stack-owned error.
+    unsafe {
+        crate::api::buffer::entry_nvim_buf_del_var(buf, name.as_api_string(), &mut err);
+        if err.kind != -1 {
+            api_helpers::api_clear_error(&mut err);
+        }
+    }
+    Ok(SteelVal::Void)
+}
+
+fn fast_w_try_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name_bytes = extract_str_bytes(&args[0], "fast-w-try-get: name must be a string")?;
+    let win = extract_handle_arg(args, 1, "fast-w-try-get")?;
+    let mut name = StackCString::from_bytes(name_bytes);
+    let mut arena = ArenaGuard::new();
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: runs on the main editor thread with stack-owned error and arena.
+    let obj = unsafe {
+        crate::api::window::entry_nvim_win_get_var(
+            win,
+            name.as_api_string(),
+            arena.as_mut_ptr(),
+            &mut err,
+        )
+    };
+    if err.kind != -1 {
+        return Ok(clear_and_false(&mut err));
+    }
+    // SAFETY: `obj` is valid until `arena` drops.
+    Ok(unsafe { object_to_steel(&obj) })
+}
+
+fn fast_w_try_del(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let name_bytes = extract_str_bytes(&args[0], "fast-w-try-del: name must be a string")?;
+    let win = extract_handle_arg(args, 1, "fast-w-try-del")?;
+    let mut name = StackCString::from_bytes(name_bytes);
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: runs on the main editor thread with stack-owned error.
+    unsafe {
+        crate::api::window::entry_nvim_win_del_var(win, name.as_api_string(), &mut err);
+        if err.kind != -1 {
+            api_helpers::api_clear_error(&mut err);
+        }
+    }
+    Ok(SteelVal::Void)
+}
+
+fn fast_buf_has_overlong_line(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::IntV(buf) = &args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fast-buf-has-overlong-line?: buf must be an integer".into(),
+        ));
+    };
+    let SteelVal::IntV(start) = &args[1] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fast-buf-has-overlong-line?: start must be an integer".into(),
+        ));
+    };
+    let SteelVal::IntV(end) = &args[2] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fast-buf-has-overlong-line?: end must be an integer".into(),
+        ));
+    };
+    let SteelVal::IntV(max_bytes) = &args[3] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fast-buf-has-overlong-line?: max_bytes must be an integer".into(),
+        ));
+    };
+    if *max_bytes < 0 {
+        return Ok(SteelVal::BoolV(true));
+    }
+    // SAFETY: runs on the main editor thread.
+    let found = unsafe {
+        crate::api::buffer::has_overlong_line_steel(
+            *buf as i32,
+            *start as i64,
+            *end as i64,
+            *max_bytes as usize,
+        )
+    };
+    Ok(SteelVal::BoolV(found))
+}
+
+// ---------------------------------------------------------------------------
 // BuiltInModule `"rvim/fast"`
 // ---------------------------------------------------------------------------
 
@@ -1355,5 +1540,32 @@ pub(crate) fn build_fast_module() -> BuiltInModule {
         is_const: false,
         signature: None,
     });
+    for &(name, func, arity) in &[
+        (
+            "fast-g-try-get",
+            fast_g_try_get as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+            Arity::Exact(1),
+        ),
+        ("fast-g-try-del", fast_g_try_del, Arity::Exact(1)),
+        ("fast-b-try-get", fast_b_try_get, Arity::Range(1, 2)),
+        ("fast-b-try-del", fast_b_try_del, Arity::Range(1, 2)),
+        ("fast-w-try-get", fast_w_try_get, Arity::Range(1, 2)),
+        ("fast-w-try-del", fast_w_try_del, Arity::Range(1, 2)),
+        (
+            "fast-buf-has-overlong-line?",
+            fast_buf_has_overlong_line,
+            Arity::Exact(4),
+        ),
+    ] {
+        module.register_native_fn_definition(NativeFunctionDefinition {
+            name,
+            aliases: &[],
+            func: BuiltInFunctionType::Reference(func),
+            arity,
+            doc: None,
+            is_const: false,
+            signature: None,
+        });
+    }
     module
 }
