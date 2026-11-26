@@ -595,6 +595,173 @@ fn steel_fs_read_bytes_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     Ok(SteelVal::ByteVector(SteelByteVector::new(bytes)))
 }
 
+fn collect_find_names(val: &SteelVal) -> Result<Vec<String>, SteelErr> {
+    match val {
+        SteelVal::StringV(s) => Ok(vec![s.as_str().to_owned()]),
+        SteelVal::ListV(list) => {
+            let mut out = Vec::with_capacity(list.len());
+            for item in list.iter() {
+                let SteelVal::StringV(s) = item else {
+                    return Err(SteelErr::new(
+                        ErrorKind::TypeMismatch,
+                        "fs-find-upward-raw: names list elements must be strings".into(),
+                    ));
+                };
+                out.push(s.as_str().to_owned());
+            }
+            Ok(out)
+        }
+        SteelVal::VectorV(vec) => {
+            let mut out = Vec::with_capacity(vec.len());
+            for item in vec.iter() {
+                let SteelVal::StringV(s) = item else {
+                    return Err(SteelErr::new(
+                        ErrorKind::TypeMismatch,
+                        "fs-find-upward-raw: names vector elements must be strings".into(),
+                    ));
+                };
+                out.push(s.as_str().to_owned());
+            }
+            Ok(out)
+        }
+        _ => Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-find-upward-raw: names must be a string, list, or vector of strings".into(),
+        )),
+    }
+}
+
+fn steel_fs_find_upward_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let names = collect_find_names(&args[0])?;
+    let SteelVal::StringV(start_raw) = &args[1] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-find-upward-raw: start path must be a string".into(),
+        ));
+    };
+    let stop: Option<&str> = match &args[2] {
+        SteelVal::BoolV(false) | SteelVal::Void => None,
+        SteelVal::StringV(s) => Some(s.as_str()),
+        _ => {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "fs-find-upward-raw: stop must be a string or #f".into(),
+            ));
+        }
+    };
+    let want_type: Option<&str> = match &args[3] {
+        SteelVal::BoolV(false) | SteelVal::Void => None,
+        SteelVal::StringV(s) => Some(s.as_str()),
+        _ => {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "fs-find-upward-raw: type must be a string or #f".into(),
+            ));
+        }
+    };
+    let limit: Option<usize> = match &args[4] {
+        SteelVal::BoolV(false) | SteelVal::Void => None,
+        SteelVal::IntV(n) => Some((*n).max(0) as usize),
+        SteelVal::NumV(f) => {
+            if f.is_infinite() && f.is_sign_positive() {
+                None
+            } else if f.is_nan() || *f <= 0.0 {
+                Some(0)
+            } else {
+                Some(*f as usize)
+            }
+        }
+        _ => {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "fs-find-upward-raw: limit must be a number or #f".into(),
+            ));
+        }
+    };
+
+    if limit == Some(0) || names.is_empty() {
+        return Ok(SteelVal::ListV(Vec::new().into()));
+    }
+
+    let mut cur = start_raw.as_str().to_owned();
+    let mut found: Vec<SteelVal> = Vec::new();
+    let mut candidate = String::with_capacity(cur.len() + 64);
+
+    loop {
+        for name in &names {
+            if let Some(lim) = limit {
+                if found.len() >= lim {
+                    break;
+                }
+            }
+            candidate.clear();
+            let clean_name = name.trim_start_matches('/');
+            if cur == "/" {
+                candidate.push('/');
+                candidate.push_str(clean_name);
+            } else {
+                candidate.push_str(&cur);
+                candidate.push('/');
+                candidate.push_str(clean_name);
+            }
+            if let Ok(meta) = std::fs::metadata(&candidate) {
+                let ft = meta.file_type();
+                let type_ok = match want_type {
+                    None => true,
+                    Some("file") => ft.is_file(),
+                    Some("directory") => ft.is_dir(),
+                    #[cfg(unix)]
+                    Some("fifo") => {
+                        use std::os::unix::fs::FileTypeExt;
+                        ft.is_fifo()
+                    }
+                    #[cfg(unix)]
+                    Some("socket") => {
+                        use std::os::unix::fs::FileTypeExt;
+                        ft.is_socket()
+                    }
+                    #[cfg(unix)]
+                    Some("char") => {
+                        use std::os::unix::fs::FileTypeExt;
+                        ft.is_char_device()
+                    }
+                    #[cfg(unix)]
+                    Some("block") => {
+                        use std::os::unix::fs::FileTypeExt;
+                        ft.is_block_device()
+                    }
+                    Some(_) => false,
+                };
+                if type_ok {
+                    found.push(SteelVal::StringV(SteelString::from(candidate.as_str())));
+                }
+            }
+        }
+        if let Some(lim) = limit {
+            if found.len() >= lim {
+                break;
+            }
+        }
+        match std::path::Path::new(&cur).parent() {
+            Some(parent) => {
+                let p = parent.to_string_lossy();
+                if p.is_empty() || p.as_ref() == cur {
+                    break;
+                }
+                if let Some(s) = stop {
+                    if p.as_ref() == s {
+                        break;
+                    }
+                }
+                cur = p.into_owned();
+            }
+            None => break,
+        }
+    }
+
+    Ok(SteelVal::ListV(found.into()))
+}
+
 pub(crate) fn build_util_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/util");
     module.register_native_fn_definition(NativeFunctionDefinition {
@@ -656,6 +823,15 @@ pub(crate) fn build_util_module() -> BuiltInModule {
         aliases: &[],
         func: BuiltInFunctionType::Reference(steel_fs_read_bytes_raw),
         arity: Arity::Exact(1),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fs-find-upward-raw",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_fs_find_upward_raw),
+        arity: Arity::Exact(5),
         doc: None,
         is_const: false,
         signature: None,
@@ -746,5 +922,60 @@ mod tests {
 
         let _ = std::fs::remove_file(&nul_path);
         let _ = std::fs::remove_file(&bin_path);
+    }
+
+    #[test]
+    fn fs_find_upward_raw_matches_markers_stop_type_and_limit() {
+        let base = std::env::temp_dir().join(format!("reovim_fs_find_up_{}", std::process::id()));
+        let nested = base.join("a/b/c");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&nested).unwrap();
+        let top_marker = base.join("Cargo.toml");
+        let mid_dir_marker = base.join("a/Cargo.toml");
+        let mid_file_marker = base.join("a/Makefile");
+        std::fs::write(&top_marker, "").unwrap();
+        std::fs::create_dir_all(&mid_dir_marker).unwrap();
+        std::fs::write(&mid_file_marker, "").unwrap();
+
+        let names = SteelVal::ListV(
+            vec![
+                SteelVal::StringV("Cargo.toml".into()),
+                SteelVal::StringV("Makefile".into()),
+            ]
+            .into(),
+        );
+        // type="file" skips directory a/Cargo.toml and hits a/Makefile first.
+        let res = steel_fs_find_upward_raw(&[
+            names.clone(),
+            SteelVal::StringV(nested.to_string_lossy().as_ref().into()),
+            SteelVal::BoolV(false),
+            SteelVal::StringV("file".into()),
+            SteelVal::IntV(1),
+        ])
+        .unwrap();
+        let SteelVal::ListV(list) = res else {
+            panic!("expected list");
+        };
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            list.first().unwrap(),
+            &SteelVal::StringV(mid_file_marker.to_string_lossy().as_ref().into())
+        );
+
+        // stop=base/a prevents reaching a/Makefile and base/Cargo.toml.
+        let stopped = steel_fs_find_upward_raw(&[
+            names,
+            SteelVal::StringV(nested.to_string_lossy().as_ref().into()),
+            SteelVal::StringV(base.join("a").to_string_lossy().as_ref().into()),
+            SteelVal::StringV("file".into()),
+            SteelVal::IntV(1),
+        ])
+        .unwrap();
+        let SteelVal::ListV(stopped_list) = stopped else {
+            panic!("expected list");
+        };
+        assert!(stopped_list.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

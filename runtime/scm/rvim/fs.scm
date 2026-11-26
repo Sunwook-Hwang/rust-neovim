@@ -221,9 +221,6 @@
                         (hash-get opts "path")
                         (nvim_call_function "getcwd" (vector))))
          (start (fs/normalize start-raw))
-         (start-dir (if (equal? (entry-type start) "directory")
-                        start
-                        (or (fs/dirname start) start)))
          (upward? (and (hash? opts)
                        (hash-contains? opts "upward")
                        (hash-get opts "upward")))
@@ -235,33 +232,38 @@
                         #f))
          (limit (if (and (hash? opts) (hash-contains? opts "limit"))
                     (hash-get opts "limit")
-                    1))
-         (matcher (make-name-matcher names)))
-    (if upward?
-        (begin
-          (define (walk-up dirs acc)
-            (cond
-              ((null? dirs) (reverse acc))
-              ((and limit (>= (length acc) limit)) (reverse acc))
-              ((and stop (equal? (car dirs) stop)) (reverse acc))
-              (else
-               (let ((acc1 (match-in-dir (car dirs) matcher want-type limit acc)))
-                 (walk-up (cdr dirs) acc1)))))
-          (walk-up (cons start-dir (fs/parents start-dir)) '()))
-        (begin
-          (define (walk-down queue acc)
-            (cond
-              ((null? queue) (reverse acc))
-              ((and limit (>= (length acc) limit)) (reverse acc))
-              (else
-               (let* ((dir (car queue))
-                      (acc1 (match-in-dir dir matcher want-type limit acc))
-                      (subdirs
-                       (filter
-                         (lambda (p) (equal? (entry-type p) "directory"))
-                         (map (lambda (n) (fs/joinpath dir n)) (read-dir-names dir)))))
-                 (walk-down (append (cdr queue) subdirs) acc1)))))
-          (walk-down (list start-dir) '())))))
+                    1)))
+    (if (and upward? (not (procedure? names)))
+        (fs-find-upward-raw names start stop want-type limit)
+        (let ((start-dir (if (equal? (entry-type start) "directory")
+                             start
+                             (or (fs/dirname start) start)))
+              (matcher (make-name-matcher names)))
+          (if upward?
+              (begin
+                (define (walk-up dirs acc)
+                  (cond
+                    ((null? dirs) (reverse acc))
+                    ((and limit (>= (length acc) limit)) (reverse acc))
+                    ((and stop (equal? (car dirs) stop)) (reverse acc))
+                    (else
+                     (let ((acc1 (match-in-dir (car dirs) matcher want-type limit acc)))
+                       (walk-up (cdr dirs) acc1)))))
+                (walk-up (cons start-dir (fs/parents start-dir)) '()))
+              (begin
+                (define (walk-down queue acc)
+                  (cond
+                    ((null? queue) (reverse acc))
+                    ((and limit (>= (length acc) limit)) (reverse acc))
+                    (else
+                     (let* ((dir (car queue))
+                            (acc1 (match-in-dir dir matcher want-type limit acc))
+                            (subdirs
+                             (filter
+                               (lambda (p) (equal? (entry-type p) "directory"))
+                               (map (lambda (n) (fs/joinpath dir n)) (read-dir-names dir)))))
+                       (walk-down (append (cdr queue) subdirs) acc1)))))
+                (walk-down (list start-dir) '())))))))
 
 ;; 7. fs/root
 (define (fs/root source marker)
