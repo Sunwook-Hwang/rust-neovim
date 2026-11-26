@@ -142,14 +142,18 @@ pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal
     })
 }
 
-/// Render an error with source spans when the engine is free to read its sources.
+/// Render an error with Lua E5108-style `<file>:<line>:<col>` and `stack traceback:`
+/// without ANSI escape codes.
 pub(crate) fn error_text(err: &SteelErr) -> String {
     let rendered = ENGINE.with(|cell| {
         let slot = cell.try_borrow().ok()?;
-        slot.as_ref()?.raise_error_to_string(err.clone())
+        let engine = slot.as_ref()?;
+        Some(super::error_format::format_steel_error_with_engine(
+            engine, err,
+        ))
     });
     rendered
-        .unwrap_or_else(|| err.to_string())
+        .unwrap_or_else(|| super::error_format::format_steel_error(err, |_| None))
         .trim_end()
         .to_owned()
 }

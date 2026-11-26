@@ -94,7 +94,8 @@ pub unsafe extern "C-unwind" fn nvim_exec_steel(
                 unsafe { steel_to_object(&val, arena, err) }
             }
             Err(e) => {
-                let msg = format!("{e}\0");
+                let mut msg = crate::steel::error_text(&e);
+                msg.push('\0');
                 // SAFETY: `err` is caller-owned; `msg` is NUL-terminated.
                 unsafe {
                     api_set_error(err, 0, c"%s".as_ptr().cast(), msg.as_ptr());

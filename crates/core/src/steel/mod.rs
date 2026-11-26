@@ -12,6 +12,7 @@ mod bridge;
 mod callbacks;
 pub(crate) mod commands;
 mod convert;
+mod error_format;
 mod loader;
 mod refs;
 mod runtime;
