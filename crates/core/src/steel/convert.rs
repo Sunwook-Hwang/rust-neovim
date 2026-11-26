@@ -577,6 +577,70 @@ pub(crate) unsafe fn steel_to_keydict(
     }
 }
 
+/// Validate all attach options before transferring any callback roots to the API.
+pub(crate) unsafe fn steel_to_buf_attach_keydict(
+    v: &SteelVal,
+    dict: *mut c_void,
+    get_field: Hash,
+    err_param: *mut *const u8,
+    arena: *mut Arena,
+    err: *mut ApiError,
+) {
+    // SAFETY: the generated adapter passes the buf_attach keyset, its zeroed
+    // destination and a live arena and error slot.
+    unsafe {
+        let SteelVal::HashMapV(map) = v else {
+            return steel_to_keydict(v, dict, get_field, err_param, arena, err);
+        };
+        let mut rest = (**map).clone();
+        let mut callbacks = Vec::new();
+        let mut present = 0u64;
+        for (key, value) in map.iter() {
+            let name = match key {
+                SteelVal::StringV(name) | SteelVal::SymbolV(name) => name.as_str(),
+                _ => continue,
+            };
+            let field = get_field(name.as_ptr(), name.len());
+            if field.is_null() || (*field).kind != OBJ_LUAREF {
+                continue;
+            }
+            if !value.is_function() {
+                set_validation_error(err, c"Buffer listener callback must be a function");
+                return;
+            }
+            let mask = 1u64 << (*field).optional;
+            if present & mask != 0 {
+                set_validation_error(err, c"Duplicate buffer listener callback");
+                return;
+            }
+            present |= mask;
+            rest.remove(key);
+            callbacks.push(((*field).offset, value));
+        }
+        let rest = SteelVal::HashMapV(SteelHashMap::from(Gc::new(rest)));
+        steel_to_keydict(&rest, dict, get_field, err_param, arena, err);
+        if (*err).kind != -1 {
+            return;
+        }
+
+        let mut roots = Vec::new();
+        for (offset, value) in callbacks {
+            let id = steel_to_callback_ref(value, err);
+            if (*err).kind != -1 {
+                for (_, previous) in roots {
+                    crate::steel::free_ref(previous);
+                }
+                return;
+            }
+            roots.push((offset, id));
+        }
+        for (offset, id) in roots {
+            dict.byte_add(offset).cast::<i32>().write(id);
+        }
+        *dict.cast::<u64>() |= present;
+    }
+}
+
 /// Convert keymap options and transfer their callback to the mapping registry.
 pub(crate) unsafe fn steel_to_keymap_keydict(
     v: &SteelVal,

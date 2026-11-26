@@ -170,8 +170,14 @@ unsafe fn listener_call(
                 let mut args = Vec::with_capacity(array.size + 1);
                 args.push(Object::Str(name.to_string_lossy().into_owned()));
                 args.extend(api_object::api_array(array));
-                crate::script::call_reported(ScriptEngine::Steel, reference, &args)
-                    .is_some_and(|r| matches!(r, Object::Bool(true)))
+                if mode == 0 {
+                    #[cfg(feature = "steel")]
+                    crate::steel::call_ref_discard(reference, &args);
+                    false
+                } else {
+                    crate::script::call_reported(ScriptEngine::Steel, reference, &args)
+                        .is_some_and(|result| result.is_truthy())
+                }
             }
         };
         *h.textlock() -= 1;

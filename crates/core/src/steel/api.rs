@@ -38,9 +38,9 @@ use crate::startup::globals_retired::{e_textlock, textlock};
 use super::convert::{
     ArenaGuard, api_error_to_steel, array_to_steel, bool_to_steel, dict_to_steel, float_to_steel,
     handle_to_steel, integer_to_steel, keydict_to_steel, object_to_steel, steel_to_array,
-    steel_to_bool, steel_to_callback_ref, steel_to_dict, steel_to_float, steel_to_handle,
-    steel_to_integer, steel_to_keydict, steel_to_keymap_keydict, steel_to_object, steel_to_string,
-    string_to_steel,
+    steel_to_bool, steel_to_buf_attach_keydict, steel_to_callback_ref, steel_to_dict,
+    steel_to_float, steel_to_handle, steel_to_integer, steel_to_keydict, steel_to_keymap_keydict,
+    steel_to_object, steel_to_string, string_to_steel,
 };
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;

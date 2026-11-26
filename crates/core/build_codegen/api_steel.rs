@@ -158,7 +158,14 @@ fn emit_steel_api_fn(
     let mut rust_call_args = Vec::new();
     if f.receives_channel_id {
         extern_params.push("u64".to_owned());
-        rust_call_args.push("LUA_INTERNAL_CALL".to_owned());
+        rust_call_args.push(
+            if api_name == "nvim_buf_attach" {
+                "crate::api::buffer::STEEL_BUF_ATTACH_CHANNEL"
+            } else {
+                "LUA_INTERNAL_CALL"
+            }
+            .to_owned(),
+        );
     }
     for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
         let pt = real_type(raw_ty, false);
@@ -277,10 +284,10 @@ fn emit_steel_api_fn(
     for kind in &arg_kinds {
         match kind {
             ArgKind::KeyDict { idx, kty } => {
-                let converter = if kty == "KeyDict_keymap" {
-                    "steel_to_keymap_keydict"
-                } else {
-                    "steel_to_keydict"
+                let converter = match kty.as_str() {
+                    "KeyDict_buf_attach" => "steel_to_buf_attach_keydict",
+                    "KeyDict_keymap" => "steel_to_keymap_keydict",
+                    _ => "steel_to_keydict",
                 };
                 writeln!(
                     code,

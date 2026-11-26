@@ -33,6 +33,9 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
+pub(crate) const STEEL_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 2;
+
 #[repr(C)]
 pub struct AttachOptions {
     pub present: u64,
@@ -125,10 +128,12 @@ unsafe fn count(id: i32, e: *mut Error) -> i64 {
 }
 unsafe fn attach(c: u64, id: i32, send: bool, opts: *mut AttachOptions, e: *mut Error) -> bool {
     unsafe {
-        let b = find(id, e);
-        if b.is_null() {
-            return false;
-        }
+        let engine = if c == STEEL_BUF_ATTACH_CHANNEL {
+            crate::script::ScriptEngine::Steel
+        } else {
+            crate::script::ScriptEngine::Lua
+        };
+        let local = matches!(c, LUA_BUF_ATTACH_CHANNEL | STEEL_BUF_ATTACH_CHANNEL);
         let mut cb = updates::Callbacks {
             lines: -2i32,
             bytes: -2i32,
@@ -137,9 +142,9 @@ unsafe fn attach(c: u64, id: i32, send: bool, opts: *mut AttachOptions, e: *mut 
             reload: -2i32,
             utf_sizes: false,
             preview: false,
-            engine: crate::script::ScriptEngine::Lua,
+            engine,
         };
-        if c == ((1u64 << 63) + 1) {
+        if local {
             let refs = [
                 ptr::addr_of_mut!((*opts).on_lines),
                 ptr::addr_of_mut!((*opts).on_bytes),
@@ -163,13 +168,20 @@ unsafe fn attach(c: u64, id: i32, send: bool, opts: *mut AttachOptions, e: *mut 
             cb.utf_sizes = (*opts).utf_sizes;
             cb.preview = (*opts).preview;
         }
-        updates::reovim_update_register(
-            b,
-            c,
-            cb,
-            send,
-            &raw const updates::reovim_storage_update_host,
-        )
+        let b = find(id, e);
+        let host = &raw const updates::reovim_storage_update_host;
+        let attached = !b.is_null()
+            && updates::reovim_update_register(
+                b,
+                if local { LUA_BUF_ATTACH_CHANNEL } else { c },
+                cb,
+                send,
+                host,
+            );
+        if !attached && local {
+            updates::reovim_update_free_callback(cb, host);
+        }
+        attached
     }
 }
 unsafe fn detach(c: u64, id: i32, e: *mut Error) -> bool {
