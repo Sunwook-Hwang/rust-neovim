@@ -128,7 +128,16 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
                 InitKind::Vim => true,
                 InitKind::Lua | InitKind::Scm => exists,
             };
-            if should_source && source(candidate.path.0, true) {
+            if !should_source {
+                continue;
+            }
+            let loaded = {
+                #[cfg(feature = "steel")]
+                let _cache =
+                    (candidate.kind == InitKind::Scm).then(crate::steel::startup_cache_scope);
+                source(candidate.path.0, true)
+            };
+            if loaded {
                 for other in &candidates[idx + 1..] {
                     if os_path_exists(other.path.0.cast()) {
                         host::startup_conflict(candidate.path.0, other.path.0);

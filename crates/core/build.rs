@@ -82,6 +82,18 @@ fn main() {
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
     let steel_enabled = env::var_os("CARGO_FEATURE_STEEL").is_some();
+    if steel_enabled {
+        println!("cargo:rerun-if-changed=../../vendor/steel");
+        println!("cargo:rerun-if-changed=../../Cargo.lock");
+        let built = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("build clock is after the Unix epoch");
+        println!(
+            "cargo:rustc-env=REOVIM_STEEL_IMAGE_BUILD_ID={}-{}",
+            built.as_nanos(),
+            std::process::id()
+        );
+    }
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
     let api_model = if api_dir.is_dir() {
         let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream_with_steel(

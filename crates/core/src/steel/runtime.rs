@@ -53,7 +53,10 @@ pub(crate) fn generic(message: impl Into<String>) -> SteelErr {
     SteelErr::new(ErrorKind::Generic, message.into())
 }
 
-fn caught<T>(what: &str, f: impl FnOnce() -> Result<T, SteelErr>) -> Result<T, SteelErr> {
+pub(super) fn caught<T>(
+    what: &str,
+    f: impl FnOnce() -> Result<T, SteelErr>,
+) -> Result<T, SteelErr> {
     crate::script::catch_panic(f)
         .unwrap_or_else(|message| Err(generic(format!("panic in {what}: {message}"))))
 }

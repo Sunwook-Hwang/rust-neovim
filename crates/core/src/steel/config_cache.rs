@@ -1,0 +1,172 @@
+use std::cell::Cell;
+use std::ffi::{CStr, CString, OsStr};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use steel::steel_vm::engine::StartupProgramImage;
+
+use super::{SteelErr, runtime};
+
+const MAGIC: &[u8] = b"RVISCM2";
+const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+
+thread_local! {
+    static CONFIG_STARTUP: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) struct StartupCacheScope(bool);
+
+impl Drop for StartupCacheScope {
+    fn drop(&mut self) {
+        CONFIG_STARTUP.set(self.0);
+    }
+}
+
+pub(crate) fn startup_cache_scope() -> StartupCacheScope {
+    StartupCacheScope(CONFIG_STARTUP.replace(true))
+}
+
+pub(super) fn should_cache() -> bool {
+    CONFIG_STARTUP.get() && !runtime::is_initialized()
+}
+
+fn cache_path() -> Option<PathBuf> {
+    // SAFETY: Steel startup runs on the main editor thread. The helper returns
+    // an owned NUL-terminated path that is freed with xfree.
+    let raw = unsafe {
+        crate::environment::stdpaths::entry_stdpaths_user_cache_subpath(
+            c"steel/init.image".as_ptr().cast(),
+        )
+    };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: raw was null-checked and the path is copied before it is freed.
+    let path = unsafe {
+        let bytes = CStr::from_ptr(raw.cast()).to_bytes();
+        let path = PathBuf::from(OsStr::from_bytes(bytes));
+        crate::allocation::xfree(raw.cast());
+        path
+    };
+    Some(path)
+}
+
+fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
+    let resolved = path.canonicalize().ok()?;
+    let mut inputs = Vec::new();
+    for item in [
+        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+        path.as_os_str().as_bytes(),
+        resolved.as_os_str().as_bytes(),
+        source.as_bytes(),
+    ] {
+        inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(item);
+    }
+    for name in [
+        "STEEL_HOME",
+        "STEEL_MODULE_INLINE",
+        "STEEL_CLOSURE_LIFTING",
+        "STEEL_INLINE",
+        "STEEL_INLINE_RECURSIVE",
+    ] {
+        let value = std::env::var_os(name);
+        inputs.push(u8::from(value.is_some()));
+        let value = value.as_deref().map(OsStrExt::as_bytes).unwrap_or(&[]);
+        inputs.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(value);
+    }
+    Some(StartupProgramImage::content_hash(&inputs))
+}
+
+fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let body = bytes.strip_prefix(MAGIC)?.strip_prefix(key.as_slice())?;
+    let (expected, payload) = body.split_at_checked(16)?;
+    if expected != StartupProgramImage::content_hash(payload) {
+        return None;
+    }
+    let mut image = StartupProgramImage::from_bytes(payload).ok()?;
+    let matches = image.dependencies_match(|require| {
+        // SAFETY: active startup runs on the main thread with runtimepath set.
+        let resolved = unsafe { crate::runtime::steel_loader::resolve_rtp_module(&require.spec) };
+        let candidate = resolved.or_else(|| {
+            let path = Path::new(&require.spec);
+            require.requester.parent().map(|parent| parent.join(path))
+        })?;
+        candidate.canonicalize().ok()
+    });
+    matches.then_some(image)
+}
+
+fn write_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| {
+        file.write_all(MAGIC)?;
+        file.write_all(&key)?;
+        file.write_all(&StartupProgramImage::content_hash(payload))?;
+        file.write_all(payload)?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
+    let (Some(cache), Some(key)) = (cache_path(), cache_key(path, &source)) else {
+        return runtime::eval(&source, Some(path)).map(drop);
+    };
+    let image = read_image(&cache, key);
+    runtime::with_engine(|engine| {
+        runtime::caught("Steel startup evaluation", || {
+            if let Some(image) = image {
+                crate::startup::trace_steel_startup(c"Steel init image hit");
+                return engine.run_startup_program(image).map(drop);
+            }
+            crate::startup::trace_steel_startup(c"Steel init compile");
+            let program = engine.compile_startup_program(source, path.to_path_buf())?;
+            let payload = engine.encode_startup_program(&program);
+            engine.run_compiled_startup(program)?;
+            match payload {
+                Ok(payload) if (MAGIC.len() + 32 + payload.len()) as u64 > MAX_IMAGE_BYTES => {
+                    trace_cache_skip(format!("image is {} bytes", payload.len()));
+                }
+                Ok(payload) => {
+                    if let Err(err) = write_image(&cache, key, &payload) {
+                        trace_cache_skip(err);
+                    }
+                }
+                Err(err) => trace_cache_skip(err),
+            }
+            Ok(())
+        })
+    })
+}
+
+fn trace_cache_skip(reason: impl std::fmt::Display) {
+    if let Ok(message) = CString::new(format!("Steel init image skipped: {reason}")) {
+        crate::startup::trace_steel_startup(&message);
+    }
+}

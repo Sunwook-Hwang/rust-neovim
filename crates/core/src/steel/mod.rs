@@ -11,6 +11,7 @@ pub(crate) mod api;
 mod bridge;
 mod callbacks;
 pub(crate) mod commands;
+mod config_cache;
 mod convert;
 mod error_format;
 mod loader;
@@ -27,6 +28,7 @@ use std::path::Path;
 pub(crate) use callbacks::{
     call_autocmd_ref, call_ref_discard, call_ref_object, object_to_steel, steel_to_object,
 };
+pub(crate) use config_cache::startup_cache_scope;
 #[allow(unused_imports)]
 pub(crate) use runtime::{VmCoreGuard, push_vm_core, shutdown};
 #[allow(unused_imports)]
@@ -136,6 +138,9 @@ pub(crate) fn eval_str(src: &str) -> Result<SteelVal, SteelErr> {
 pub(crate) fn eval_file(path: &Path) -> Result<(), SteelErr> {
     let src = std::fs::read_to_string(path)
         .map_err(|e| runtime::generic(format!("{}: {e}", path.display())))?;
+    if config_cache::should_cache() {
+        return config_cache::eval(path, src);
+    }
     runtime::eval(&src, Some(path)).map(drop)
 }
 
