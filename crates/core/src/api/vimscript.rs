@@ -200,6 +200,18 @@ unsafe fn command(cmd: String, e: *mut Error) {
         end(&s, e)
     }
 }
+const EVAL_ERROR_PREFIX: &[u8] = b"Failed to evaluate expression: '";
+const EVAL_ERROR_MAX_EXPR_BYTES: usize = 256;
+const EVAL_ERROR_BUF_LEN: usize = EVAL_ERROR_PREFIX.len() + EVAL_ERROR_MAX_EXPR_BYTES + 1;
+
+fn format_eval_error(expr: &[u8], out: &mut [u8; EVAL_ERROR_BUF_LEN]) -> usize {
+    let length = expr.len().min(EVAL_ERROR_MAX_EXPR_BYTES);
+    out[..EVAL_ERROR_PREFIX.len()].copy_from_slice(EVAL_ERROR_PREFIX);
+    out[EVAL_ERROR_PREFIX.len()..EVAL_ERROR_PREFIX.len() + length].copy_from_slice(&expr[..length]);
+    out[EVAL_ERROR_PREFIX.len() + length] = b'\'';
+    EVAL_ERROR_PREFIX.len() + length + 1
+}
+
 unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
     unsafe {
         reset(&raw mut EVAL_DEPTH);
@@ -222,14 +234,14 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
         let result = if (*e).kind != -1 {
             NIL
         } else if ok == 0 {
-            let text = CStr::from_ptr(expr.data.cast()).to_bytes();
-            let prefix = b"Failed to evaluate expression: '";
-            let length = text.len().min(256);
-            let mut message = [0u8; 288];
-            message[..prefix.len()].copy_from_slice(prefix);
-            message[prefix.len()..prefix.len() + length].copy_from_slice(&text[..length]);
-            message[prefix.len() + length] = b'\'';
-            helpers::set_error(helper(), e, 0, &message[..prefix.len() + length + 1]);
+            let text = if expr.data.is_null() {
+                &[][..]
+            } else {
+                CStr::from_ptr(expr.data.cast()).to_bytes()
+            };
+            let mut message = [0u8; EVAL_ERROR_BUF_LEN];
+            let message_len = format_eval_error(text, &mut message);
+            helpers::set_error(helper(), e, 0, &message[..message_len]);
             NIL
         } else {
             converter::vim_to_object(helper(), &mut value, a, false)
@@ -734,3 +746,27 @@ api_entry_export!("nvim_eval",nvim_eval,eval,(expr:String,a:*mut Arena,e:*mut Er
 api_entry!("nvim_call_function",nvim_call_function,call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
 api_entry!("nvim_call_dict_function",nvim_call_dict_function,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
 api_entry_export!("nvim_parse_expression",nvim_parse_expression,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        EVAL_ERROR_BUF_LEN, EVAL_ERROR_MAX_EXPR_BYTES, EVAL_ERROR_PREFIX, format_eval_error,
+    };
+
+    #[test]
+    fn format_eval_error_handles_boundary_lengths() {
+        for len in [0usize, 10, 255, 256, 257, 1000] {
+            let input = vec![b'!'; len];
+            let mut buf = [0u8; EVAL_ERROR_BUF_LEN];
+            let written = format_eval_error(&input, &mut buf);
+            let expected_expr = len.min(EVAL_ERROR_MAX_EXPR_BYTES);
+            assert_eq!(written, EVAL_ERROR_PREFIX.len() + expected_expr + 1);
+            assert_eq!(&buf[..EVAL_ERROR_PREFIX.len()], EVAL_ERROR_PREFIX);
+            assert_eq!(
+                &buf[EVAL_ERROR_PREFIX.len()..EVAL_ERROR_PREFIX.len() + expected_expr],
+                &input[..expected_expr]
+            );
+            assert_eq!(buf[EVAL_ERROR_PREFIX.len() + expected_expr], b'\'');
+        }
+    }
+}
