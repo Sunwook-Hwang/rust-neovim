@@ -448,10 +448,14 @@ mod tests {
             let [kind, id, name, value] = fields.as_slice() else {
                 panic!("invalid capability row {line:?}");
             };
-            let id = id.parse().unwrap();
+            let id = id.parse::<i32>().unwrap();
             match *kind {
                 "n" => {
-                    assert_eq!(term.get_num(id), value.parse().unwrap(), "{name} ({id})");
+                    assert_eq!(
+                        term.get_num(id),
+                        value.parse::<i32>().unwrap(),
+                        "{name} ({id})"
+                    );
                     numeric_count += 1;
                 }
                 "s" => {
