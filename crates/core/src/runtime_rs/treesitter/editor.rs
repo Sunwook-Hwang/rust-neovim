@@ -26,91 +26,19 @@ thread_local! {
     static TS_HL_NS: RefCell<Option<u32>> = const { RefCell::new(None) };
 }
 
-/// ABI-compatible `TSPredicateStep` (matches `tree_sitter/api.h`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct TsPredicateStep {
-    pub kind: u32,
-    pub value: u32,
-}
-
 #[cfg(not(test))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct TsPoint {
-    row: u32,
-    column: u32,
-}
-
+use crate::ffi::treesitter::{
+    ts_node_end_byte, ts_node_end_point, ts_node_named_child, ts_node_named_child_count,
+    ts_node_start_byte, ts_node_start_point, ts_node_type, ts_parser_delete, ts_parser_new,
+    ts_parser_parse_string, ts_parser_set_language, ts_query_capture_count,
+    ts_query_capture_name_for_id, ts_query_cursor_delete, ts_query_cursor_exec,
+    ts_query_cursor_new, ts_query_cursor_next_match, ts_query_delete, ts_query_new,
+    ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete,
+    ts_tree_root_node,
+};
+use crate::lua::converter::treesitter::PredicateStep;
 #[cfg(not(test))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct TsNode {
-    context: [u32; 4],
-    id: *const c_void,
-    tree: *const c_void,
-}
-
-#[cfg(not(test))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct TsQueryCapture {
-    node: TsNode,
-    index: u32,
-}
-
-#[cfg(not(test))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct TsQueryMatch {
-    id: u32,
-    pattern_index: u16,
-    capture_count: u16,
-    captures: *const TsQueryCapture,
-}
-
-#[cfg(not(test))]
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn ts_parser_new() -> *mut c_void;
-    fn ts_parser_delete(parser: *mut c_void);
-    fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
-    fn ts_parser_parse_string(
-        parser: *mut c_void,
-        old_tree: *const c_void,
-        text: *const u8,
-        length: u32,
-    ) -> *mut c_void;
-    fn ts_tree_delete(tree: *mut c_void);
-    fn ts_tree_root_node(tree: *const c_void) -> TsNode;
-    fn ts_node_type(node: TsNode) -> *const u8;
-    fn ts_node_start_byte(node: TsNode) -> u32;
-    fn ts_node_end_byte(node: TsNode) -> u32;
-    fn ts_node_start_point(node: TsNode) -> TsPoint;
-    fn ts_node_end_point(node: TsNode) -> TsPoint;
-    fn ts_node_named_child_count(node: TsNode) -> u32;
-    fn ts_node_named_child(node: TsNode, index: u32) -> TsNode;
-    fn ts_query_new(
-        language: *const c_void,
-        source: *const u8,
-        source_len: u32,
-        error_offset: *mut u32,
-        error_type: *mut i32,
-    ) -> *mut c_void;
-    fn ts_query_delete(query: *mut c_void);
-    fn ts_query_capture_count(query: *const c_void) -> u32;
-    fn ts_query_capture_name_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
-    fn ts_query_string_value_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
-    fn ts_query_predicates_for_pattern(
-        query: *const c_void,
-        pattern_index: u32,
-        step_count: *mut u32,
-    ) -> *const TsPredicateStep;
-    fn ts_query_cursor_new() -> *mut c_void;
-    fn ts_query_cursor_delete(cursor: *mut c_void);
-    fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: TsNode);
-    fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut TsQueryMatch) -> bool;
-}
+use crate::lua::converter::treesitter::{Node as TsNode, QueryMatch as TsQueryMatch};
 
 /// Pure-Rust representation of a rendered highlight + conceal span applied to a buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,8 +58,8 @@ pub struct AppliedSpan {
 /// Handles the standard upstream `queries/markdown*/highlights.scm` directives:
 /// - `(#set! conceal "")` or `(#set! conceal "•")`
 /// - `(#set! priority 105)`
-pub fn parse_pattern_directives(
-    steps: &[TsPredicateStep],
+pub(crate) fn parse_pattern_directives(
+    steps: &[PredicateStep],
     string_lookup: impl Fn(u32) -> String,
 ) -> (Option<String>, u16) {
     let mut conceal: Option<String> = None;
@@ -422,7 +350,7 @@ unsafe fn query_spans_on_text(
                     let mut step_len: u32 = 0;
                     let steps_ptr = ts_query_predicates_for_pattern(
                         query,
-                        u32::from(m.pattern_index),
+                        u32::from(m.pattern),
                         &raw mut step_len,
                     );
                     let (conceal, priority) = if !steps_ptr.is_null() && step_len > 0 {
@@ -447,8 +375,7 @@ unsafe fn query_spans_on_text(
                     if m.captures.is_null() {
                         continue;
                     }
-                    let caps =
-                        core::slice::from_raw_parts(m.captures, usize::from(m.capture_count));
+                    let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
                     for cap in caps {
                         let Some(cap_name) = capture_names.get(cap.index as usize) else {
                             continue;
@@ -673,14 +600,14 @@ mod tests {
     fn parses_markdown_conceal_and_priority_directives() {
         let strings = ["set!", "conceal", "", "priority", "105"];
         let steps = [
-            TsPredicateStep { kind: 2, value: 0 }, // "set!"
-            TsPredicateStep { kind: 2, value: 1 }, // "conceal"
-            TsPredicateStep { kind: 2, value: 2 }, // ""
-            TsPredicateStep { kind: 0, value: 0 }, // Done
-            TsPredicateStep { kind: 2, value: 0 }, // "set!"
-            TsPredicateStep { kind: 2, value: 3 }, // "priority"
-            TsPredicateStep { kind: 2, value: 4 }, // "105"
-            TsPredicateStep { kind: 0, value: 0 }, // Done
+            PredicateStep { kind: 2, value: 0 }, // "set!"
+            PredicateStep { kind: 2, value: 1 }, // "conceal"
+            PredicateStep { kind: 2, value: 2 }, // ""
+            PredicateStep { kind: 0, value: 0 }, // Done
+            PredicateStep { kind: 2, value: 0 }, // "set!"
+            PredicateStep { kind: 2, value: 3 }, // "priority"
+            PredicateStep { kind: 2, value: 4 }, // "105"
+            PredicateStep { kind: 0, value: 0 }, // Done
         ];
         let (conceal, priority) =
             parse_pattern_directives(&steps, |id| strings[id as usize].to_string());

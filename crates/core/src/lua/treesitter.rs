@@ -16,8 +16,8 @@ pub struct Node {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Point {
-    row: u32,
-    column: u32,
+    pub(crate) row: u32,
+    pub(crate) column: u32,
 }
 use crate::ffi::{
     libc_ext::{abort, isalnum, snprintf},
@@ -790,15 +790,15 @@ struct LoggerOptions {
 #[derive(Clone, Copy)]
 pub struct QueryMatch {
     id: u32,
-    pattern: u16,
-    count: u16,
-    captures: *const Capture,
+    pub(crate) pattern: u16,
+    pub(crate) count: u16,
+    pub(crate) captures: *const Capture,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Capture {
-    node: Node,
-    index: u32,
+pub(crate) struct Capture {
+    pub(crate) node: Node,
+    pub(crate) index: u32,
 }
 /// # Safety
 /// Logger payload uses the Native options layout if a callback is installed.
@@ -1048,8 +1048,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
 
 #[repr(C)]
 pub(crate) struct PredicateStep {
-    kind: i32,
-    value: u32,
+    pub(crate) kind: i32,
+    pub(crate) value: u32,
 }
 binding!(reovim_ts_querycursor_next_capture, (s), {
     let c = reovim_ts_querycursor_check(s, 1);
