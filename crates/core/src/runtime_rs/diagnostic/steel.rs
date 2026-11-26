@@ -1,9 +1,11 @@
 //! Steel bindings for `rvim/diagnostic` (Chunk G request §4).
 //!
-//! Exports `module() -> BuiltInModule` with `diagnostic-config`, `diagnostic-count`,
-//! `diagnostic-severity`, `diagnostic-open-float`, `diagnostic-jump`,
-//! `diagnostic-setloclist`, `diagnostic-setqflist`, plus `diagnostic-status` and
-//! `diagnostic-reset`. Every entry point catches panics so no unwind crosses `extern "C"`.
+//! Exports `module() -> BuiltInModule` with dashed names: `diagnostic-config`,
+//! `diagnostic-count`, `diagnostic-enable`, `diagnostic-get`, `diagnostic-is-enabled`,
+//! `diagnostic-is-enabled?`, `diagnostic-severity`, `diagnostic-open-float`,
+//! `diagnostic-jump`, `diagnostic-setloclist`, `diagnostic-setqflist`,
+//! `diagnostic-toqflist`, `diagnostic-status`, and `diagnostic-reset`.
+//! Every entry point catches panics so no unwind crosses `extern "C"`.
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -13,8 +15,9 @@ use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
 use super::{
-    FloatOpts, GetOpts, JumpOpts, Severity, SeverityFilter, SeveritySort, SignsConfig,
-    UnderlineConfig, VirtualLinesConfig, VirtualTextConfig, config, count, get, get_next, get_prev,
+    Diagnostic, DiagnosticCode, EnableFilter, FloatOpts, GetOpts, JumpOpts, Severity,
+    SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig, VirtualLinesConfig,
+    VirtualTextConfig, config, count, enable, get, get_next, get_prev, is_enabled,
     open_float_content, reset_in_editor, status, toqflist,
 };
 use crate::script::Object;
@@ -303,6 +306,177 @@ fn diagnostic_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn diagnostic_to_object(d: Diagnostic) -> Object {
+    let mut entries = vec![
+        ("bufnr".to_string(), Object::Int(i64::from(d.bufnr))),
+        ("lnum".to_string(), Object::Int(i64::from(d.lnum))),
+        ("end_lnum".to_string(), Object::Int(i64::from(d.end_lnum))),
+        ("col".to_string(), Object::Int(i64::from(d.col))),
+        ("end_col".to_string(), Object::Int(i64::from(d.end_col))),
+        (
+            "severity".to_string(),
+            Object::Int(i64::from(d.severity as u8)),
+        ),
+        ("message".to_string(), Object::Str(d.message)),
+        ("namespace".to_string(), Object::Int(i64::from(d.namespace))),
+    ];
+    if let Some(source) = d.source {
+        entries.push(("source".to_string(), Object::Str(source)));
+    }
+    if let Some(code) = d.code {
+        let code_obj = match code {
+            DiagnosticCode::Int(n) => Object::Int(n),
+            DiagnosticCode::Str(s) => Object::Str(s),
+        };
+        entries.push(("code".to_string(), code_obj));
+    }
+    Object::Dict(entries)
+}
+
+fn object_to_diagnostic(obj: &Object) -> Option<Diagnostic> {
+    let Object::Dict(entries) = obj else {
+        return None;
+    };
+    let mut bufnr = 0i32;
+    let mut lnum = 0u32;
+    let mut end_lnum: Option<u32> = None;
+    let mut col = 0u32;
+    let mut end_col: Option<u32> = None;
+    let mut severity = Severity::Error;
+    let mut message = String::new();
+    let mut source = None;
+    let mut code = None;
+    let mut namespace = 0u32;
+    for (k, v) in entries {
+        match (k.as_str(), v) {
+            ("bufnr", Object::Int(n)) => bufnr = *n as i32,
+            ("lnum", Object::Int(n)) => lnum = (*n).max(0) as u32,
+            ("end_lnum", Object::Int(n)) => end_lnum = Some((*n).max(0) as u32),
+            ("col", Object::Int(n)) => col = (*n).max(0) as u32,
+            ("end_col", Object::Int(n)) => end_col = Some((*n).max(0) as u32),
+            ("severity", Object::Int(n)) => {
+                if let Some(s) = Severity::from_u8(*n as u8) {
+                    severity = s;
+                }
+            }
+            ("message", Object::Str(s)) => message = s.clone(),
+            ("source", Object::Str(s)) => source = Some(s.clone()),
+            ("code", Object::Int(n)) => code = Some(DiagnosticCode::Int(*n)),
+            ("code", Object::Str(s)) => code = Some(DiagnosticCode::Str(s.clone())),
+            ("namespace", Object::Int(n)) => namespace = (*n).max(0) as u32,
+            _ => {}
+        }
+    }
+    let mut d = Diagnostic::new(bufnr, lnum, col, severity, message);
+    d.end_lnum = end_lnum.unwrap_or(lnum);
+    d.end_col = end_col.unwrap_or(col);
+    d.source = source;
+    d.code = code;
+    d.namespace = namespace;
+    Some(d)
+}
+
+fn qf_items_to_steel(items: Vec<super::QfItem>) -> Result<SteelVal, SteelErr> {
+    let arr = Object::Array(
+        items
+            .into_iter()
+            .map(|q| {
+                Object::Dict(vec![
+                    ("bufnr".to_string(), Object::Int(i64::from(q.bufnr))),
+                    ("lnum".to_string(), Object::Int(i64::from(q.lnum))),
+                    ("end_lnum".to_string(), Object::Int(i64::from(q.end_lnum))),
+                    ("col".to_string(), Object::Int(i64::from(q.col))),
+                    ("end_col".to_string(), Object::Int(i64::from(q.end_col))),
+                    ("text".to_string(), Object::Str(q.text)),
+                    ("type".to_string(), Object::Str(q.kind.to_string())),
+                ])
+            })
+            .collect(),
+    );
+    object_to_steel(&arr)
+}
+
+fn parse_enable_filter(val: Option<&SteelVal>) -> Result<EnableFilter, SteelErr> {
+    let mut filter = EnableFilter::default();
+    if let Some(val) = val
+        && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
+        && let Object::Dict(entries) = steel_to_object(val)?
+    {
+        for (k, v) in entries {
+            match (k.as_str(), v) {
+                ("bufnr", Object::Int(n)) => filter.bufnr = Some(n as i32),
+                ("ns_id" | "namespace", Object::Int(n)) => filter.ns_id = Some(n as u32),
+                _ => {}
+            }
+        }
+    }
+    Ok(filter)
+}
+
+fn diagnostic_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let bufnr = match args.first() {
+            Some(SteelVal::IntV(n)) => Some(*n as i32),
+            _ => None,
+        };
+        let mut opts = GetOpts::default();
+        if let Some(val) = args.get(1)
+            && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
+            && let Object::Dict(entries) = steel_to_object(val)?
+        {
+            for (k, v) in entries {
+                match (k.as_str(), v) {
+                    ("namespace" | "ns_id", Object::Int(n)) => opts.namespace = Some(n as u32),
+                    ("lnum", Object::Int(n)) => opts.lnum = Some(n.max(0) as u32),
+                    ("severity", sv) => opts.severity = parse_severity_filter(&sv),
+                    _ => {}
+                }
+            }
+        }
+        let arr = Object::Array(
+            get(bufnr, &opts)
+                .into_iter()
+                .map(diagnostic_to_object)
+                .collect(),
+        );
+        object_to_steel(&arr)
+    })
+}
+
+fn diagnostic_toqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let Some(val) = args.first() else {
+            return qf_items_to_steel(Vec::new());
+        };
+        let obj = steel_to_object(val)?;
+        let diags: Vec<Diagnostic> = match obj {
+            Object::Array(items) => items.iter().filter_map(object_to_diagnostic).collect(),
+            _ => Vec::new(),
+        };
+        qf_items_to_steel(toqflist(&diags))
+    })
+}
+
+fn diagnostic_enable(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let (enabled, filter_arg) = match args.first() {
+            Some(SteelVal::BoolV(b)) => (*b, args.get(1)),
+            Some(SteelVal::Void) | None => (true, args.get(1)),
+            Some(other) => (true, Some(other)),
+        };
+        let filter = parse_enable_filter(filter_arg)?;
+        enable(enabled, filter);
+        Ok(SteelVal::Void)
+    })
+}
+
+fn diagnostic_is_enabled(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let filter = parse_enable_filter(args.first())?;
+        Ok(SteelVal::BoolV(is_enabled(filter)))
+    })
+}
+
 fn diagnostic_qflist_items(
     args: &[SteelVal],
     default_buf: Option<i32>,
@@ -322,24 +496,7 @@ fn diagnostic_qflist_items(
                 }
             }
         }
-        let items = toqflist(&get(bufnr, &opts));
-        let arr = Object::Array(
-            items
-                .into_iter()
-                .map(|q| {
-                    Object::Dict(vec![
-                        ("bufnr".to_string(), Object::Int(i64::from(q.bufnr))),
-                        ("lnum".to_string(), Object::Int(i64::from(q.lnum))),
-                        ("end_lnum".to_string(), Object::Int(i64::from(q.end_lnum))),
-                        ("col".to_string(), Object::Int(i64::from(q.col))),
-                        ("end_col".to_string(), Object::Int(i64::from(q.end_col))),
-                        ("text".to_string(), Object::Str(q.text)),
-                        ("type".to_string(), Object::Str(q.kind.to_string())),
-                    ])
-                })
-                .collect(),
-        );
-        object_to_steel(&arr)
+        qf_items_to_steel(toqflist(&get(bufnr, &opts)))
     })
 }
 
@@ -377,6 +534,18 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("diagnostic-status", diagnostic_status);
     m.register_native_fn("diagnostic-config", diagnostic_config, Arity::Range(0, 2));
     m.register_native_fn("diagnostic-count", diagnostic_count, Arity::Range(0, 2));
+    m.register_native_fn("diagnostic-enable", diagnostic_enable, Arity::Range(0, 2));
+    m.register_native_fn("diagnostic-get", diagnostic_get, Arity::Range(0, 2));
+    m.register_native_fn(
+        "diagnostic-is-enabled",
+        diagnostic_is_enabled,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-is-enabled?",
+        diagnostic_is_enabled,
+        Arity::Range(0, 1),
+    );
     m.register_native_fn(
         "diagnostic-open-float",
         diagnostic_open_float,
@@ -393,6 +562,7 @@ pub(crate) fn module() -> BuiltInModule {
         diagnostic_setloclist,
         Arity::Range(0, 1),
     );
+    m.register_native_fn("diagnostic-toqflist", diagnostic_toqflist, Arity::Exact(1));
     m.register_native_fn("diagnostic-reset", diagnostic_reset, Arity::Range(0, 2));
     m
 }
@@ -425,6 +595,13 @@ mod tests {
                 (require-builtin rvim/diagnostic)
                 (define sev (diagnostic-severity))
                 (define cnt (diagnostic-count 9102))
+                (define got (diagnostic-get 9102 (hash 'namespace 9101)))
+                (define toqf (diagnostic-toqflist got))
+                (define en0 (diagnostic-is-enabled (hash 'bufnr 9102)))
+                (diagnostic-enable #f (hash 'bufnr 9102))
+                (define en1 (diagnostic-is-enabled? (hash 'bufnr 9102)))
+                (diagnostic-enable #t (hash 'bufnr 9102))
+                (define en2 (diagnostic-is-enabled (hash 'bufnr 9102)))
                 (define cfg (diagnostic-config (hash 'severity_sort #t) 9101))
                 (define qf (diagnostic-setqflist (hash 'bufnr 9102 'namespace 9101)))
                 (define ll (diagnostic-setloclist (hash 'bufnr 9102 'namespace 9101)))
@@ -433,6 +610,11 @@ mod tests {
                 (define st (diagnostic-status 9102))
                 (diagnostic-reset 9101 9102)
                 (list (hash-ref sev "ERROR")
+                      (vector-length got)
+                      (vector-length toqf)
+                      en0
+                      en1
+                      en2
                       (vector-length qf)
                       (vector-length ll)
                       (hash-ref jumped "message")
@@ -443,7 +625,10 @@ mod tests {
             .expect("steel diagnostic eval failed");
         let last = res.last().expect("result");
         let s = format!("{last:?}");
-        assert!(s.contains("1 2 2 \"warn two\""), "unexpected result: {s}");
+        assert!(
+            s.contains("1 2 2 #true #false #true 2 2 \"warn two\""),
+            "unexpected result: {s}"
+        );
         assert!(s.contains("err one"), "missing float content: {s}");
     }
 }

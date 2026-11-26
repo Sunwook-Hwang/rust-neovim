@@ -1,5 +1,7 @@
-;; rvim/diagnostic — Diagnostic facade (FLASH 8-symbol surface).
-;; Transitional rvim/bridge until Chunk F's native rvim/diagnostic lands (M5).
+;; rvim/diagnostic — Diagnostic facade (FLASH surface: slash + dashed aliases).
+;; Native Rust store exports live in builtin `rvim/diagnostic`; this facade keeps
+;; `rvim/bridge` for editor-UI operations (`open-float`, `jump`) until their editor
+;; adapters land, and exposes both `diagnostic/*` and `diagnostic-*` names.
 
 (require-builtin rvim/bridge)
 
@@ -11,7 +13,16 @@
   diagnostic/jump
   diagnostic/open-float
   diagnostic/severity
-  diagnostic/toqflist)
+  diagnostic/toqflist
+  diagnostic-count
+  diagnostic-enable
+  diagnostic-get
+  diagnostic-is-enabled
+  diagnostic-is-enabled?
+  diagnostic-jump
+  diagnostic-open-float
+  diagnostic-severity
+  diagnostic-toqflist)
 
 (define (diagnostic/count . rest)
   (lua/call "vim.diagnostic" "count" (apply vector rest)))
@@ -36,3 +47,13 @@
 
 (define (diagnostic/toqflist diagnostics)
   (lua/call "vim.diagnostic" "toqflist" (vector diagnostics)))
+
+(define diagnostic-count diagnostic/count)
+(define diagnostic-enable diagnostic/enable)
+(define diagnostic-get diagnostic/get)
+(define diagnostic-is-enabled diagnostic/is-enabled?)
+(define diagnostic-is-enabled? diagnostic/is-enabled?)
+(define diagnostic-jump diagnostic/jump)
+(define diagnostic-open-float diagnostic/open-float)
+(define diagnostic-severity diagnostic/severity)
+(define diagnostic-toqflist diagnostic/toqflist)
