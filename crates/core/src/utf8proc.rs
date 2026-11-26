@@ -1,5 +1,5 @@
 //! Pure-Rust, zero-`unsafe` Unicode property and case-mapping tables ported from
-//! `utf8proc` (pinned to v2.11.3 / Unicode 17.0.0, matching `upstream/neovim/cmake.deps/deps.txt`).
+//! `utf8proc` (pinned to v2.12.0 / Unicode 18.0.0).
 //!
 //! Uses a compact two-level (`STAGE1` -> `STAGE2` -> `PROPERTIES`) lookup table (~51 KiB)
 //! for O(1) allocation-free property queries, plus a sorted `CASE_RECORDS` table shared
@@ -370,14 +370,21 @@ mod tests {
 
     #[test]
     fn ascii_and_out_of_range_properties() {
-        assert_eq!(UTF8PROC_VERSION, "2.11.3");
-        assert_eq!(UTF8PROC_UNICODE_VERSION, "17.0.0");
+        assert_eq!(UTF8PROC_VERSION, "2.12.0");
+        assert_eq!(UTF8PROC_UNICODE_VERSION, "18.0.0");
 
         let p_a = get_property('A' as i32);
         assert_eq!(p_a.category, CATEGORY_LU);
         assert_eq!(p_a.charwidth(), 1);
         assert!(!p_a.ambiguous_width());
         assert_eq!(p_a.boundclass(), BOUNDCLASS_OTHER);
+
+        // Regression: U+1F6D9 (Unicode 18.0.0 emoji) must be Extended_Pictographic, width 2.
+        let p_1f6d9 = get_property(0x1f6d9);
+        assert_eq!(p_1f6d9.category, CATEGORY_SO);
+        assert_eq!(p_1f6d9.charwidth(), 2);
+        assert_eq!(p_1f6d9.boundclass(), BOUNDCLASS_EXTENDED_PICTOGRAPHIC);
+        assert_ne!(unicode_property_bits(0x1f6d9) & 8, 0);
 
         let p_comb = get_property(0x0301);
         assert_eq!(p_comb.category, CATEGORY_MN);
@@ -398,11 +405,11 @@ mod tests {
     #[test]
     fn exhaustive_all_codepoints_match_pinned_bin() {
         let bin_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/utf8proc_2_11_3.bin");
-        let data = std::fs::read(&bin_path).expect("read utf8proc_2_11_3.bin");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/utf8proc_2_12_0.bin");
+        let data = std::fs::read(&bin_path).expect("read utf8proc_2_12_0.bin");
         assert_eq!(&data[0..4], b"U8P1");
-        assert_eq!((data[4], data[5], data[6]), (2, 11, 3));
-        assert_eq!((data[8], data[9], data[10]), (17, 0, 0));
+        assert_eq!((data[4], data[5], data[6]), (2, 12, 0));
+        assert_eq!((data[8], data[9], data[10]), (18, 0, 0));
 
         let prop_count = u16::from_le_bytes(data[12..14].try_into().unwrap()) as usize;
         let page_count = u16::from_le_bytes(data[14..16].try_into().unwrap()) as usize;
