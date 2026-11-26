@@ -1,0 +1,125 @@
+//! Embedded Steel scripting core (feature `steel`, off by default).
+//!
+//! The functions below are the contract other workers build on. Owners: A (3면)
+//! runtime/snapshot/refs/callbacks/commands, B (f4) api/convert/bridge, C (f1) loader.
+//! Engine-neutral callback handles (`ScriptFn`, native callbacks) live in
+//! `crate::script`, which builds without this feature.
+
+#![allow(dead_code)]
+
+mod api;
+mod bridge;
+mod callbacks;
+mod commands;
+mod convert;
+mod loader;
+mod refs;
+mod runtime;
+mod snapshot;
+
+use std::path::Path;
+
+#[allow(unused_imports)]
+pub(crate) use callbacks::{call_ref_object, object_to_steel, steel_to_object};
+#[allow(unused_imports)]
+pub(crate) use runtime::{VmCoreGuard, push_vm_core, shutdown};
+#[allow(unused_imports)]
+pub(crate) use steel::steel_vm::VmCore;
+pub(crate) use steel::{SteelErr, SteelVal};
+
+/// Whether deferred-unsafe work may run now (false inside any fast callback). Same
+/// counter as Lua's `in_fast_callback`; see `crate::script::FastCallbackGuard`.
+pub(crate) fn is_deferred_safe() -> bool {
+    crate::script::is_deferred_safe()
+}
+
+/// Root `val` in the ref table and return its handle (`>= 1`). The caller owns the
+/// handle and releases it with [`free_ref`].
+pub(crate) fn register_ref(val: SteelVal) -> Result<i32, SteelErr> {
+    Ok(refs::insert(val.as_rooted()))
+}
+
+/// Release a handle. Unknown ids are ignored.
+pub(crate) fn free_ref(id: i32) {
+    refs::remove(id);
+}
+
+/// A second handle to the same value (`-2`, `LUA_NOREF`, for unknown ids).
+pub(crate) fn copy_ref(id: i32) -> i32 {
+    match refs::get(id) {
+        Some(val) => refs::insert(val.as_rooted()),
+        None => -2,
+    }
+}
+
+/// The value behind a handle, if live.
+pub(crate) fn ref_value(id: i32) -> Option<SteelVal> {
+    refs::get(id)
+}
+
+/// Number of live handles (leak checks).
+pub(crate) fn live_ref_count() -> usize {
+    refs::live_count()
+}
+
+/// Call the value rooted at `id`. Re-enters the running VM when called from inside a
+/// Steel builtin. Errors and panics come back as `Err`; the caller reports them.
+pub(crate) fn call_ref(id: i32, args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    call_ref_vec(id, args.to_vec())
+}
+
+/// [`call_ref`] taking ownership of the argument vector (no copy).
+pub(crate) fn call_ref_vec(id: i32, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
+    let func = refs::get(id).ok_or_else(|| runtime::generic(format!("invalid Steel ref {id}")))?;
+    runtime::call_value(&func, args)
+}
+
+/// [`call_ref`] from a fast (uv) callback: marks the fast context for its duration
+/// (so `is_deferred_safe()` / `vim.in_fast_event()` are false), and on error queues
+/// the report to the main loop instead of emitting it. The error is also returned.
+pub(crate) fn call_ref_fast(id: i32, args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let result = {
+        let _fast = crate::script::FastCallbackGuard::enter();
+        call_ref(id, args)
+    };
+    if let Err(err) = &result {
+        crate::script::queue_error("Steel callback", &runtime::error_text(err));
+    }
+    result
+}
+
+/// Evaluate an API chunk; backs `nvim_exec_steel(code, args, arena, err)`. `args` are
+/// bound to `...` as the list `rvim/args` while the chunk runs.
+pub(crate) fn eval_api_chunk(code: &[u8], args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let code = core::str::from_utf8(code)
+        .map_err(|_| runtime::generic("Steel source is not valid UTF-8"))?;
+    if !args.is_empty() {
+        runtime::with_engine(|engine| {
+            engine.register_value("rvim/args", SteelVal::ListV(args.iter().cloned().collect()));
+            Ok(())
+        })?;
+    }
+    runtime::eval(code, None)
+}
+
+/// Evaluate Steel source and return the last value; backs `:steel` and `steeleval()`.
+pub(crate) fn eval_str(src: &str) -> Result<SteelVal, SteelErr> {
+    runtime::eval(src, None)
+}
+
+/// Load and evaluate a `.scm` file; backs `:steelfile` and the rtp loader (C).
+pub(crate) fn eval_file(path: &Path) -> Result<(), SteelErr> {
+    let src = std::fs::read_to_string(path)
+        .map_err(|e| runtime::generic(format!("{}: {e}", path.display())))?;
+    runtime::eval(&src, Some(path)).map(drop)
+}
+
+/// Human-readable error text with source spans (for messages).
+pub(crate) fn error_text(err: &SteelErr) -> String {
+    runtime::error_text(err)
+}
+
+/// Report a Steel error through the Lua error message path, prefix `Steel: `.
+pub(crate) fn report(err: &SteelErr) {
+    crate::script::report_error("Steel", &runtime::error_text(err));
+}

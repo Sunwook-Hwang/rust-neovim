@@ -1,0 +1,287 @@
+//! [`Object`] <-> API `Object` (`ApiObject`) at the Lua and RPC edges.
+
+use core::{mem, ptr};
+
+use super::{Object, ScriptEngine, ScriptFn};
+use crate::allocation::{self, Arena};
+use crate::decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+
+const NIL: i32 = 0;
+const BOOLEAN: i32 = 1;
+const INTEGER: i32 = 2;
+const FLOAT: i32 = 3;
+const STRING: i32 = 4;
+const ARRAY: i32 = 5;
+const DICT: i32 = 6;
+const LUA_REF: i32 = 7;
+const BUFFER: i32 = 8;
+const TABPAGE: i32 = 10;
+/// rvi-only API object kind for a non-Lua callable: `data.integer` packs
+/// `(engine << 32) | id`. It never leaves the process (RPC rejects it like a LuaRef).
+pub(crate) const SCRIPT_REF: i32 = 11;
+
+/// Owns an arena for API objects built from [`Object`]s; frees it on drop.
+pub(crate) struct ApiArena(Arena);
+
+impl ApiArena {
+    pub(crate) fn new() -> Self {
+        Self(Arena {
+            block: ptr::null_mut(),
+            position: 0,
+            size: 0,
+        })
+    }
+
+    pub(crate) fn as_mut_ptr(&mut self) -> *mut Arena {
+        &mut self.0
+    }
+
+    fn alloc<T>(&mut self, count: usize) -> *mut T {
+        if count == 0 {
+            return ptr::null_mut();
+        }
+        // SAFETY: the arena hands out aligned, uninitialised memory valid until drop.
+        unsafe {
+            allocation::reovim_arena_alloc(
+                &mut self.0,
+                count * mem::size_of::<T>(),
+                true,
+                allocation::host(),
+            )
+            .cast()
+        }
+    }
+
+    fn string(&mut self, s: &str) -> ApiString {
+        let data = self.alloc::<u8>(s.len() + 1);
+        // SAFETY: `data` has room for the bytes and the NUL.
+        unsafe {
+            ptr::copy_nonoverlapping(s.as_ptr(), data, s.len());
+            *data.add(s.len()) = 0;
+        }
+        ApiString {
+            data,
+            size: s.len(),
+        }
+    }
+
+    /// Borrowing conversion: `Fn` values keep their refs (the API object does not own
+    /// them), as `nlua_pushref` and kind-7 arguments expect.
+    pub(crate) fn object(&mut self, o: &Object) -> ApiObject {
+        match o {
+            Object::Nil => ApiObject {
+                kind: NIL,
+                data: ApiData { integer: 0 },
+            },
+            Object::Bool(b) => ApiObject {
+                kind: BOOLEAN,
+                data: ApiData { boolean: *b },
+            },
+            Object::Int(i) => ApiObject {
+                kind: INTEGER,
+                data: ApiData { integer: *i },
+            },
+            Object::Float(f) => ApiObject {
+                kind: FLOAT,
+                data: ApiData { floating: *f },
+            },
+            Object::Str(s) => ApiObject {
+                kind: STRING,
+                data: ApiData {
+                    string: self.string(s),
+                },
+            },
+            Object::Array(items) => ApiObject {
+                kind: ARRAY,
+                data: ApiData {
+                    array: self.array(items),
+                },
+            },
+            Object::Dict(pairs) => {
+                let items = self.alloc::<ApiPair>(pairs.len());
+                for (i, (k, v)) in pairs.iter().enumerate() {
+                    let pair = ApiPair {
+                        key: self.string(k),
+                        value: self.object(v),
+                    };
+                    // SAFETY: `items` has `pairs.len()` slots.
+                    unsafe { items.add(i).write(pair) };
+                }
+                ApiObject {
+                    kind: DICT,
+                    data: ApiData {
+                        dict: ApiDict {
+                            size: pairs.len(),
+                            capacity: pairs.len(),
+                            items,
+                        },
+                    },
+                }
+            }
+            Object::Fn(f) => script_ref_object(f.engine(), f.id()),
+        }
+    }
+
+    pub(crate) fn array(&mut self, items: &[Object]) -> ApiArray {
+        let out = self.alloc::<ApiObject>(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let value = self.object(item);
+            // SAFETY: `out` has `items.len()` slots.
+            unsafe { out.add(i).write(value) };
+        }
+        ApiArray {
+            size: items.len(),
+            capacity: items.len(),
+            items: out,
+        }
+    }
+}
+
+impl Drop for ApiArena {
+    fn drop(&mut self) {
+        // SAFETY: every object built in this arena is dead once the owner drops it.
+        unsafe {
+            let memory = allocation::reovim_arena_finish(&mut self.0, allocation::host());
+            allocation::reovim_arena_mem_free(memory, allocation::host());
+        }
+    }
+}
+
+/// A borrowed API object naming `(engine, id)`: kind 7 for Lua, [`SCRIPT_REF`] otherwise.
+pub(crate) fn script_ref_object(engine: ScriptEngine, id: i32) -> ApiObject {
+    match engine {
+        ScriptEngine::Lua => ApiObject {
+            kind: LUA_REF,
+            data: ApiData { lua_ref: id },
+        },
+        _ => ApiObject {
+            kind: SCRIPT_REF,
+            data: ApiData {
+                integer: ((engine as i64) << 32) | i64::from(id as u32),
+            },
+        },
+    }
+}
+
+/// Decode a [`SCRIPT_REF`] or kind-7 object into `(engine, id)` without taking ownership.
+pub(crate) fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
+    // SAFETY: the union member read matches `kind`.
+    unsafe {
+        match o.kind {
+            LUA_REF => Some((ScriptEngine::Lua, o.data.lua_ref)),
+            SCRIPT_REF => {
+                let packed = o.data.integer;
+                let engine = match packed >> 32 {
+                    0 => ScriptEngine::Lua,
+                    1 => ScriptEngine::Steel,
+                    2 => ScriptEngine::Native,
+                    _ => return None,
+                };
+                Some((engine, packed as u32 as i32))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Copying conversion. Strings are decoded lossily; handles become integers; callables
+/// take a new reference.
+///
+/// # Safety
+/// `o` is a well-formed API object.
+pub(crate) unsafe fn from_api(o: &ApiObject) -> Object {
+    // SAFETY: each union read matches `kind`; containers hold `size` valid items.
+    unsafe {
+        match o.kind {
+            NIL => Object::Nil,
+            BOOLEAN => Object::Bool(o.data.boolean),
+            INTEGER | BUFFER..=TABPAGE => Object::Int(o.data.integer),
+            FLOAT => Object::Float(o.data.floating),
+            STRING => Object::Str(api_str(o.data.string)),
+            ARRAY => Object::Array(api_array(o.data.array)),
+            DICT => {
+                let d = o.data.dict;
+                Object::Dict(
+                    (0..d.size)
+                        .map(|i| {
+                            let pair = &*d.items.add(i);
+                            (api_str(pair.key), from_api(&pair.value))
+                        })
+                        .collect(),
+                )
+            }
+            _ => match script_ref_parts(o) {
+                Some((engine, id)) => Object::Fn(ScriptFn {
+                    engine,
+                    id: super::copy_ref(engine, id),
+                }),
+                None => Object::Nil,
+            },
+        }
+    }
+}
+
+/// # Safety
+/// `a` holds `size` valid objects.
+pub(crate) unsafe fn api_array(a: ApiArray) -> Vec<Object> {
+    // SAFETY: as documented.
+    unsafe { (0..a.size).map(|i| from_api(&*a.items.add(i))).collect() }
+}
+
+unsafe fn api_str(s: ApiString) -> String {
+    if s.size == 0 {
+        return String::new();
+    }
+    // SAFETY: an API string points at `size` readable bytes.
+    let bytes = unsafe { core::slice::from_raw_parts(s.data, s.size) };
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(not(test))]
+fn has_foreign_fn(args: &[Object]) -> bool {
+    args.iter().any(|o| match o {
+        Object::Fn(f) => f.engine() != ScriptEngine::Lua,
+        Object::Array(items) => has_foreign_fn(items),
+        Object::Dict(pairs) => pairs
+            .iter()
+            .any(|(_, v)| has_foreign_fn(core::slice::from_ref(v))),
+        _ => false,
+    })
+}
+
+#[cfg(not(test))]
+/// Call a Lua registry ref with `args` (`nlua_call_ref`, `kRetObject`).
+pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::ScriptError> {
+    use super::ScriptError;
+    use crate::decoration::ApiError;
+    use crate::lua::converter::executor::retired as lua;
+
+    if has_foreign_fn(args) {
+        return Err(ScriptError::new(
+            "cannot pass a Steel or native function to Lua",
+        ));
+    }
+    let mut arena = ApiArena::new();
+    let array = arena.array(args);
+    let mut err = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `array` lives in `arena` for the call; the result is copied out before the
+    // arena is freed; `err` is cleared below.
+    unsafe {
+        let result = lua::nlua_call_ref(id, ptr::null(), array, 0, arena.as_mut_ptr(), &mut err);
+        if err.kind != -1 {
+            let message = if err.message.is_null() {
+                String::from("Lua error")
+            } else {
+                core::ffi::CStr::from_ptr(err.message.cast())
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            crate::api::helpers::api_clear_error((&raw mut err).cast());
+            return Err(ScriptError::new(message));
+        }
+        Ok(from_api(&result))
+    }
+}

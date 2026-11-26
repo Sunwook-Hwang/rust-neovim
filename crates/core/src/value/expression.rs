@@ -960,7 +960,7 @@ expression!(tv_callback_equal, reovim_tv_callback_equal, (_e: *const ExpressionH
             0=>true,
             1=>std::ffi::CStr::from_ptr((*one).data.pointer.cast())==std::ffi::CStr::from_ptr((*two).data.pointer.cast()),
             2=>(*one).data.pointer==(*two).data.pointer,
-            3=>(*one).data.lua_ref==(*two).data.lua_ref,
+            3..=5=>(*one).data.lua_ref==(*two).data.lua_ref,
             _=>unreachable!(),
         }
     }
@@ -972,6 +972,7 @@ expression!(callback_free, reovim_callback_free, (e: *const ExpressionHost, cb: 
             1=>{ (crate::value::typval_retired::reovim_value_func_unref)((*cb).data.pointer.cast()); crate::allocation::xfree((*cb).data.pointer); },
             2=>(crate::value::typval_retired::reovim_value_partial_unref)((*cb).data.pointer),
             3=>(crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*cb).data.lua_ref)),
+            4|5=>crate::script::free_ref(crate::script::ScriptEngine::from_callback_kind((*cb).kind).expect("script kind"),(*cb).data.lua_ref),
             _=>{},
         }
         (*cb).kind=0; (*cb).data.pointer=ptr::null_mut();
@@ -985,6 +986,7 @@ expression!(callback_copy, reovim_callback_copy, (e: *const ExpressionHost, dest
             2=>{ let p=(*src).data.pointer; (*dest).data.pointer=p; (*p.cast::<Partial>()).refs+=1; },
             1=>{ let s=(*src).data.pointer.cast::<u8>(); (*dest).data.pointer=duplicate(values(e),s,garray::string_len(s)).cast(); (crate::value::typval_retired::reovim_value_func_ref)((*src).data.pointer.cast()); },
             3=>(*dest).data.lua_ref=crate::value::expression::evaluator::retired::hosts::api_new_luaref((*src).data.lua_ref),
+            4|5=>(*dest).data.lua_ref=crate::script::copy_ref(crate::script::ScriptEngine::from_callback_kind((*src).kind).expect("script kind"),(*src).data.lua_ref),
             _=>(*dest).data.pointer=ptr::null_mut(),
         }
     }
@@ -1003,6 +1005,13 @@ expression!(callback_to_string, reovim_callback_to_string, (e: *const Expression
     // SAFETY: the platform formatter retains truncation, byte strings and NULL partial-name handling.
     unsafe {
         if (*cb).kind==3 { return crate::value::expression::evaluator::retired::hosts::nlua_funcref_str((*cb).data.lua_ref,arena); }
+        if let Some(engine)=crate::script::ScriptEngine::from_callback_kind((*cb).kind) {
+            let label=engine.label((*cb).data.lua_ref);
+            // Same ownership as `nlua_funcref_str`: in `arena` when given, else xmalloc'd.
+            let out=crate::allocation::reovim_arena_alloc(arena.cast(),label.len()+1,false,crate::allocation::host()).cast::<u8>();
+            ptr::copy_nonoverlapping(label.as_ptr(),out,label.len()); *out.add(label.len())=0;
+            return out;
+        }
         let msg=crate::allocation::xmalloc(101).cast::<u8>(); *msg.add(100)=0;
         match (*cb).kind {
             1=>crate::value::expression::evaluator::retired::hosts::reovim_expression_callback_format(msg,100,c"<vim function: %s>".as_ptr().cast(),(*cb).data.pointer.cast()),

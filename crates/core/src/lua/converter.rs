@@ -493,6 +493,18 @@ unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32, hos
                 }
             }
             8..=10 => lua_pushnumber(state, f64::from((*object).data.integer as i32)),
+            // Steel/native callables have no Lua value; consumed ones are released.
+            crate::script::api_object::SCRIPT_REF => {
+                lua_pushnil(state);
+                if flags & 2 != 0 {
+                    if let Some((engine, id)) =
+                        crate::script::api_object::script_ref_parts(&*object)
+                    {
+                        crate::script::free_ref(engine, id);
+                    }
+                    (*object).kind = 0;
+                }
+            }
             _ => {}
         }
     }

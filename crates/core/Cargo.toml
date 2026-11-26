@@ -16,6 +16,11 @@ nvim-main = []
 # Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
 # `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
 alloc-hooks = []
+# Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
+steel = ["dep:steel-core"]
+# Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
+selftest = []
 
 [dependencies]
 xdiff = { path = "../xdiff" }
+steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std"], optional = true }

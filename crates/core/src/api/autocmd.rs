@@ -499,6 +499,22 @@ unsafe fn create(
                         callback.data.lua_ref = reference;
                         o.callback.data.lua_ref = LUA_NOREF;
                     }
+                    crate::script::api_object::SCRIPT_REF => {
+                        // Steel or native callable: the autocmd takes over the reference,
+                        // as with a Lua ref.
+                        let Some((engine, id)) =
+                            crate::script::api_object::script_ref_parts(&o.callback)
+                        else {
+                            invalid(e, c"callback", c"<not a function>".as_ptr().cast(), 0);
+                            break 'create;
+                        };
+                        callback.kind = engine.callback_kind();
+                        callback.data.lua_ref = id;
+                        o.callback = Object {
+                            kind: 0,
+                            data: ApiData { integer: 0 },
+                        };
+                    }
                     4 => {
                         callback.kind = 1;
                         callback.data.pointer = helpers::reovim_api_string_to_cstr(
@@ -970,6 +986,20 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                                 );
                             }
                             0 => std::process::abort(),
+                            4 | 5 => {
+                                let engine = crate::script::ScriptEngine::from_callback_kind(
+                                    ac.callback.kind,
+                                )
+                                .expect("script kind");
+                                put(
+                                    &mut info,
+                                    c"callback",
+                                    crate::script::api_object::script_ref_object(
+                                        engine,
+                                        crate::script::copy_ref(engine, ac.callback.data.lua_ref),
+                                    ),
+                                );
+                            }
                             _ => {}
                         }
                     }
@@ -1030,3 +1060,210 @@ entry!("nvim_create_augroup",entry_nvim_create_augroup,group_create,(channel:u64
 entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,group_del_id,(id:i64,e:*mut Error)->());
 entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,group_del_name,(name:String,e:*mut Error)->());
 entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,execute,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->());
+
+fn no_error() -> Error {
+    Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    }
+}
+
+/// `Ok` when `e` holds no error; otherwise its message (and `e` is cleared).
+fn take_error(e: &mut Error) -> Result<(), std::string::String> {
+    if e.kind == -1 {
+        return Ok(());
+    }
+    // SAFETY: a set API error owns a NUL-terminated message or null.
+    let message = unsafe {
+        if e.message.is_null() {
+            std::string::String::from("API call failed")
+        } else {
+            CStr::from_ptr(e.message.cast())
+                .to_string_lossy()
+                .into_owned()
+        }
+    };
+    // SAFETY: `e` is a live error record.
+    unsafe { helpers::api_clear_error(e) };
+    Err(message)
+}
+
+/// Safe `nvim_exec_autocmds(event, {buffer, pattern, modeline = false, data})` for
+/// Rust callers. Same validation and error messages as the API.
+#[allow(dead_code)] // consumer: runtime_rs/lsp (E)
+pub(crate) fn exec_autocmds(
+    event: &str,
+    buffer: Option<i32>,
+    pattern: Option<&str>,
+    data: crate::script::Object,
+) -> Result<(), std::string::String> {
+    use crate::script::Object as ScriptObject;
+    let mut arena = crate::script::api_object::ApiArena::new();
+    let ev = arena.object(&ScriptObject::Str(event.to_owned()));
+    let mut o = ExecOptions {
+        present: EXEC_BITS[3] | EXEC_BITS[5],
+        buffer: 0,
+        buf: 0,
+        group: Object {
+            kind: 0,
+            data: ApiData { integer: 0 },
+        },
+        modeline: false,
+        pattern: Object {
+            kind: 0,
+            data: ApiData { integer: 0 },
+        },
+        data: arena.object(&data),
+    };
+    if let Some(buffer) = buffer {
+        o.present |= EXEC_BITS[0];
+        o.buffer = buffer;
+    }
+    if let Some(pattern) = pattern {
+        o.present |= EXEC_BITS[4];
+        o.pattern = arena.object(&ScriptObject::Str(pattern.to_owned()));
+    }
+    let mut e = no_error();
+    // SAFETY: every object lives in `arena` until after the call; `execute` only reads
+    // them; `e` is cleared below.
+    unsafe {
+        execute(ev, &mut o, arena.as_mut_ptr(), &mut e);
+        take_error(&mut e)
+    }
+}
+
+/// Channel id of internal (Lua/Rust) API calls.
+const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
+
+/// Options of [`create_autocmd`]; the `nvim_create_autocmd` keys other than
+/// `callback`/`command`.
+#[derive(Default)]
+pub(crate) struct AutocmdOptions<'a> {
+    /// Augroup name (`Str`) or id (`Int`); `None` is the default group.
+    pub(crate) group: Option<crate::script::Object>,
+    pub(crate) pattern: &'a [&'a str],
+    pub(crate) buffer: Option<i32>,
+    pub(crate) desc: Option<&'a str>,
+    pub(crate) once: bool,
+    pub(crate) nested: bool,
+}
+
+/// Safe `nvim_create_autocmd(events, {callback = f, ..})` for Rust callers: the same
+/// validation, error messages and callback table as the API. The autocmd takes over
+/// `callback` (any engine; `ScriptFn::native(r)` for a Rust closure). Returns the id.
+#[allow(dead_code)] // consumers: runtime_rs/{lsp,treesitter} (E, F)
+pub(crate) fn create_autocmd(
+    events: &[&str],
+    opts: AutocmdOptions<'_>,
+    callback: crate::script::ScriptFn,
+) -> Result<i64, std::string::String> {
+    use crate::script::Object as ScriptObject;
+    let mut arena = crate::script::api_object::ApiArena::new();
+    let ev = arena.object(&ScriptObject::Array(
+        events
+            .iter()
+            .map(|e| ScriptObject::Str((*e).to_owned()))
+            .collect(),
+    ));
+    let (engine, id) = callback.into_raw();
+    let nil = || Object {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    };
+    let empty = String {
+        data: ptr::null_mut(),
+        size: 0,
+    };
+    let mut o = CreateOptions {
+        present: CREATE_BITS[2],
+        buffer: 0,
+        buf: 0,
+        callback: crate::script::api_object::script_ref_object(engine, id),
+        command: empty,
+        desc: empty,
+        group: nil(),
+        nested: opts.nested,
+        once: opts.once,
+        pattern: nil(),
+    };
+    if let Some(buffer) = opts.buffer {
+        o.present |= CREATE_BITS[0];
+        o.buffer = buffer;
+    }
+    if let Some(desc) = opts.desc {
+        o.present |= CREATE_BITS[4];
+        let obj = arena.object(&ScriptObject::Str(desc.to_owned()));
+        // SAFETY: `obj` is a string object.
+        o.desc = unsafe { obj.data.string };
+    }
+    if let Some(group) = &opts.group {
+        o.present |= CREATE_BITS[5];
+        o.group = arena.object(group);
+    }
+    if !opts.pattern.is_empty() {
+        o.present |= CREATE_BITS[8];
+        o.pattern = arena.object(&ScriptObject::Array(
+            opts.pattern
+                .iter()
+                .map(|p| ScriptObject::Str((*p).to_owned()))
+                .collect(),
+        ));
+    }
+    let mut e = no_error();
+    // SAFETY: every object lives in `arena` for the call. `create` takes over the
+    // callback ref by clearing `o.callback`; if it bailed out before that, the ref is
+    // still ours and is released here.
+    unsafe {
+        let id = create(LUA_INTERNAL_CALL, ev, &mut o, arena.as_mut_ptr(), &mut e);
+        if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o.callback)
+            && !(engine == crate::script::ScriptEngine::Lua && id == LUA_NOREF)
+        {
+            crate::script::free_ref(engine, id);
+        }
+        take_error(&mut e).map(|()| id)
+    }
+}
+
+/// Safe `nvim_create_augroup(name, {clear = clear})`.
+#[allow(dead_code)]
+pub(crate) fn create_augroup(name: &str, clear: bool) -> Result<i64, std::string::String> {
+    let mut arena = crate::script::api_object::ApiArena::new();
+    let name = arena.object(&crate::script::Object::Str(name.to_owned()));
+    let o = GroupOptions {
+        present: GROUP_CLEAR,
+        clear,
+    };
+    let mut e = no_error();
+    // SAFETY: `name` is a NUL-terminated string in `arena`, alive for the call.
+    let id = unsafe { group_create(LUA_INTERNAL_CALL, name.data.string, &o, &mut e) };
+    take_error(&mut e).map(|()| id)
+}
+
+/// Safe `nvim_del_autocmd(id)`.
+#[allow(dead_code)]
+pub(crate) fn del_autocmd(id: i64) -> Result<(), std::string::String> {
+    let mut e = no_error();
+    // SAFETY: `del` only reads the id and writes `e`.
+    unsafe { del(id, &mut e) };
+    take_error(&mut e)
+}
+
+/// Safe `nvim_del_augroup_by_id(id)`.
+#[allow(dead_code)]
+pub(crate) fn del_augroup_by_id(id: i64) -> Result<(), std::string::String> {
+    let mut e = no_error();
+    // SAFETY: as `del_autocmd`.
+    unsafe { group_del_id(id, &mut e) };
+    take_error(&mut e)
+}
+
+/// Safe `nvim_del_augroup_by_name(name)`.
+#[allow(dead_code)]
+pub(crate) fn del_augroup_by_name(name: &str) -> Result<(), std::string::String> {
+    let mut arena = crate::script::api_object::ApiArena::new();
+    let name = arena.object(&crate::script::Object::Str(name.to_owned()));
+    let mut e = no_error();
+    // SAFETY: `name` is a NUL-terminated string in `arena`, alive for the call.
+    unsafe { group_del_name(name.data.string, &mut e) };
+    take_error(&mut e)
+}

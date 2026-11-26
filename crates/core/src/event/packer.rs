@@ -299,6 +299,16 @@ unsafe fn inner(
                     (*current).data.lua_ref = super::packer_retired::LUA_NOREF;
                     byte(out, 0xc0);
                 }
+                // Steel/native callables serialize as nil, like Lua refs.
+                crate::script::api_object::SCRIPT_REF => {
+                    if let Some((engine, id)) =
+                        crate::script::api_object::script_ref_parts(&*current)
+                    {
+                        crate::script::free_ref(engine, id);
+                    }
+                    (*current).kind = 0;
+                    byte(out, 0xc0);
+                }
                 0 => byte(out, 0xc0),
                 1 => byte(out, 0xc2 | u8::from((*current).data.boolean)),
                 2 => integer(out, (*current).data.integer, h),

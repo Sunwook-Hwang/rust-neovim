@@ -151,7 +151,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
 unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
     unsafe {
         let mut cb = ac.callback;
-        if cb.kind == 3 {
+        if (3..=5).contains(&cb.kind) {
             let mut pairs = [MaybeUninit::<ApiPair>::uninit(); 7];
             let mut size = 0;
             let mut put = |key: &'static core::ffi::CStr, value: ApiObject| {
@@ -196,6 +196,9 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                     },
                 },
             };
+            if cb.kind != 3 {
+                return script_callback(cb, &arg);
+            }
             let result = super::retired::nlua_call_ref(
                 cb.data.lua_ref,
                 ptr::null(),
@@ -222,6 +225,44 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
             false
         }
     }
+}
+/// Steel (kind 4) and native (kind 5) autocmd callbacks receive the same table as Lua
+/// callbacks. A truthy result (or a native panic) deletes the autocmd.
+unsafe fn script_callback(cb: crate::value::Callback, arg: &ApiObject) -> bool {
+    use crate::script::{AutocmdEvent, NativeEvent, NativeRef, Object, ScriptEngine, native};
+    // SAFETY: `arg` is the dict built by `callback`, valid for this call.
+    let table = unsafe { crate::script::api_object::from_api(arg) };
+    // SAFETY: kinds 4 and 5 store their ref in `lua_ref`.
+    let id = unsafe { cb.data.lua_ref };
+    if cb.kind == crate::script::CALLBACK_NATIVE {
+        let Object::Dict(fields) = table else {
+            unreachable!("autocmd argument is a dict")
+        };
+        let mut event = AutocmdEvent {
+            id: -1,
+            event: String::new(),
+            group: None,
+            file: String::new(),
+            r#match: String::new(),
+            buf: 0,
+            data: Object::Nil,
+        };
+        for (key, value) in fields {
+            match (key.as_str(), value) {
+                ("id", Object::Int(i)) => event.id = i,
+                ("event", Object::Str(s)) => event.event = s,
+                ("group", Object::Int(i)) => event.group = Some(i),
+                ("file", Object::Str(s)) => event.file = s,
+                ("match", Object::Str(s)) => event.r#match = s,
+                ("buf", Object::Int(i)) => event.buf = i as i32,
+                ("data", value) => event.data = value,
+                _ => {}
+            }
+        }
+        return native::call(NativeRef(id), &NativeEvent::Autocmd(&event)).detaches();
+    }
+    crate::script::call_reported(ScriptEngine::Steel, id, &[table])
+        .is_some_and(|result| result.is_truthy())
 }
 unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
     unsafe {

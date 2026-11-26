@@ -2573,6 +2573,13 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
                 name = partial_name(e, partial);
             }
             3 => return crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_callback((*callback).data.lua_ref),
+            // Like Lua callbacks: called without arguments, result is its truthiness.
+            4 | 5 => {
+                let engine = crate::script::ScriptEngine::from_callback_kind((*callback).kind)
+                    .expect("script kind");
+                return crate::script::call_reported(engine, (*callback).data.lua_ref, &[])
+                    .is_some_and(|result| result.is_truthy());
+            }
             0 => return false,
             _ => unreachable!(),
         }

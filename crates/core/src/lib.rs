@@ -55,11 +55,14 @@ pub mod paths;
 pub mod quickfix;
 pub mod regex;
 pub mod render;
+pub(crate) mod script;
 pub mod search;
 mod shada;
 pub mod signs;
 pub mod spell;
 mod startup;
+#[cfg(feature = "steel")]
+pub(crate) mod steel;
 pub mod text;
 pub mod text_unicode;
 pub mod unicode;

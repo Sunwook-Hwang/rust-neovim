@@ -1,0 +1,282 @@
+//! Owner A (3면): Steel engine lifecycle and the VmCore re-entrancy stack.
+//!
+//! One engine per process, on the main thread, created on first use. While Steel code
+//! runs at depth 0 the engine is mutably borrowed; editor code reached from a host
+//! builtin calls back into Steel through the builtin's `VmCore` (the top of
+//! `VM_STACK`) instead of the engine.
+
+use core::cell::{Cell, RefCell};
+use core::marker::PhantomData;
+use std::mem::ManuallyDrop;
+
+use steel::rerrs::ErrorKind;
+use steel::steel_vm::VmCore;
+use steel::steel_vm::engine::Engine;
+use steel::{SteelErr, SteelVal};
+
+// Neither the engine nor rooted values may be dropped by thread-local teardown:
+// dropping a root touches Steel's own thread-locals, which may already be gone
+// ("thread local panicked on drop" abort). `shutdown` tears down in order instead.
+thread_local! {
+    static ENGINE: ManuallyDrop<RefCell<Option<Engine>>> =
+        const { ManuallyDrop::new(RefCell::new(None)) };
+    /// `VmCore` of each host builtin currently on the Rust stack, innermost last.
+    static VM_STACK: RefCell<Vec<*mut VmCore<'static>>> = const { RefCell::new(Vec::new()) };
+    static DISABLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Keeps a builtin's `VmCore` on the re-entrancy stack; pops on drop (also when the
+/// builtin returns early or a panic is caught). Borrows the `VmCore`, so the builtin
+/// cannot touch it while editor code may re-enter through the stack.
+pub(crate) struct VmCoreGuard<'g> {
+    _vm: PhantomData<&'g mut ()>,
+}
+
+pub(crate) fn push_vm_core<'g>(ctx: &'g mut VmCore<'_>) -> VmCoreGuard<'g> {
+    let ptr: *mut VmCore<'static> = (ctx as *mut VmCore<'_>).cast();
+    VM_STACK.with_borrow_mut(|s| s.push(ptr));
+    VmCoreGuard { _vm: PhantomData }
+}
+
+impl Drop for VmCoreGuard<'_> {
+    fn drop(&mut self) {
+        VM_STACK.with_borrow_mut(|s| s.pop());
+    }
+}
+
+/// Number of host builtins currently running (re-entrancy depth).
+pub(crate) fn depth() -> usize {
+    VM_STACK.with_borrow(|s| s.len())
+}
+
+pub(crate) fn generic(message: impl Into<String>) -> SteelErr {
+    SteelErr::new(ErrorKind::Generic, message.into())
+}
+
+fn caught<T>(what: &str, f: impl FnOnce() -> Result<T, SteelErr>) -> Result<T, SteelErr> {
+    crate::script::catch_panic(f)
+        .unwrap_or_else(|message| Err(generic(format!("panic in {what}: {message}"))))
+}
+
+/// Run `f` with the engine, creating it on first use. Fails while Steel already runs
+/// at depth 0; callers that may be nested use [`call_value`].
+pub(crate) fn with_engine<R>(
+    f: impl FnOnce(&mut Engine) -> Result<R, SteelErr>,
+) -> Result<R, SteelErr> {
+    if DISABLED.get() {
+        return Err(generic("Steel is disabled: engine creation failed"));
+    }
+    ENGINE.with(|cell| {
+        let mut slot = cell
+            .try_borrow_mut()
+            .map_err(|_| generic("Steel engine is busy (nested evaluation)"))?;
+        if slot.is_none() {
+            match caught("engine creation", super::snapshot::create_engine) {
+                Ok(engine) => *slot = Some(engine),
+                Err(err) => {
+                    DISABLED.set(true);
+                    return Err(generic(format!("engine creation failed: {err}")));
+                }
+            }
+        }
+        f(slot.as_mut().expect("engine just created"))
+    })
+}
+
+/// Whether the engine exists. Never creates it.
+pub(crate) fn is_initialized() -> bool {
+    ENGINE.with(|cell| cell.try_borrow().map(|e| e.is_some()).unwrap_or(true))
+}
+
+/// Call `func`: through the innermost running builtin's `VmCore` when Steel is on the
+/// stack, otherwise through the engine. Never unwinds.
+pub(crate) fn call_value(func: &SteelVal, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
+    match VM_STACK.with_borrow(|s| s.last().copied()) {
+        // SAFETY: the pointer was pushed by `push_vm_core` from the `&mut VmCore` the VM
+        // passed to a builtin that is still running further up this thread's stack; its
+        // `VmCoreGuard` borrows that reference, so nothing else touches the VmCore until
+        // the guard pops it. Builtins reached from this call push and pop their own
+        // pointers before we resume, so accesses stay properly nested. The vendored
+        // `call_function_reentrant` catches panics and restores the VM on error.
+        Some(vm) => unsafe { (*vm).call_function_reentrant(func, args) },
+        None => {
+            let func = func.clone();
+            with_engine(move |engine| {
+                caught("Steel call", || engine.call_function_with_args(func, args))
+            })
+        }
+    }
+}
+
+/// Evaluate `src` at depth 0 and return the last value (`Void` when empty).
+pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
+    if depth() > 0 {
+        return Err(generic(
+            "cannot evaluate Steel source while a Steel builtin is running",
+        ));
+    }
+    let src = src.to_owned();
+    let path = path.map(|p| p.to_path_buf());
+    with_engine(move |engine| {
+        caught("Steel evaluation", || {
+            let values = match path {
+                Some(path) => engine.compile_and_run_raw_program_with_path(src, path)?,
+                None => engine.compile_and_run_raw_program(src)?,
+            };
+            Ok(values.into_iter().last().unwrap_or(SteelVal::Void))
+        })
+    })
+}
+
+/// Render an error with source spans when the engine is free to read its sources.
+pub(crate) fn error_text(err: &SteelErr) -> String {
+    let rendered = ENGINE.with(|cell| {
+        let slot = cell.try_borrow().ok()?;
+        slot.as_ref()?.raise_error_to_string(err.clone())
+    });
+    rendered
+        .unwrap_or_else(|| err.to_string())
+        .trim_end()
+        .to_owned()
+}
+
+/// Orderly teardown: refs first, then the engine. Idempotent.
+pub(crate) fn shutdown() {
+    super::refs::clear();
+    let engine = ENGINE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut e| e.take()));
+    drop(engine);
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::Cell;
+
+    use steel::rvals::Result as SResult;
+
+    use super::*;
+
+    thread_local! {
+        static CALLBACK: Cell<i32> = const { Cell::new(0) };
+    }
+
+    /// A host builtin as the API codegen will emit it: push the `VmCore`, then run
+    /// editor code that calls a stored Steel callback, swallowing its error (what
+    /// autocmd and keymap dispatch do after reporting).
+    fn host_call_swallow(ctx: &mut VmCore, args: &[SteelVal]) -> Option<SResult<SteelVal>> {
+        let _guard = push_vm_core(ctx);
+        let arg = args.first().cloned().unwrap_or(SteelVal::IntV(0));
+        let id = CALLBACK.get();
+        Some(Ok(match super::super::call_ref(id, &[arg]) {
+            Ok(value) => value,
+            Err(_) => SteelVal::StringV("swallowed".into()),
+        }))
+    }
+
+    fn setup() {
+        shutdown();
+        with_engine(|engine| {
+            engine.register_value("host-call-swallow", SteelVal::BuiltIn(host_call_swallow));
+            Ok(())
+        })
+        .expect("engine");
+    }
+
+    fn last(src: &str) -> String {
+        match eval(src, None) {
+            Ok(v) => v.to_string(),
+            Err(e) => format!("ERR {e}"),
+        }
+    }
+
+    fn set_callback(src: &str) {
+        let f = eval(src, None).expect("callback");
+        CALLBACK.set(super::super::register_ref(f).expect("ref"));
+    }
+
+    /// Regression test for the vendored unwinder fix in `call_function_reentrant`:
+    /// upstream drops the builtin caller's frame when a re-entrant call fails, so the
+    /// caller's locals are gone (non-tail) or the VM indexes out of bounds (tail).
+    #[test]
+    fn caller_frame_survives_a_failed_reentrant_call() {
+        setup();
+        set_callback("(lambda (x) (if (= x 2) (car '()) (* x 10)))");
+        // Non-tail: locals around the failing call stay intact.
+        assert_eq!(
+            last("(let ([a 5] [b 6]) (define r (host-call-swallow 2)) (list a b r))"),
+            "(5 6 \"swallowed\")"
+        );
+        // Tail position, repeated: crashed or corrupted the VM without the patch.
+        assert_eq!(
+            last(
+                "(define (loop n acc) (if (= n 0) acc (loop (- n 1) (cons (host-call-swallow 2) acc)))) (length (loop 200 '()))"
+            ),
+            "200"
+        );
+        // Successful calls and plain code still work afterwards.
+        assert_eq!(
+            last("(list (host-call-swallow 1) (host-call-swallow 3))"),
+            "(10 30)"
+        );
+        assert_eq!(last("(map (lambda (x) (+ x 1)) (list 1 2))"), "(2 3)");
+        assert_eq!(depth(), 0);
+        shutdown();
+    }
+
+    #[test]
+    fn nested_three_levels_through_the_vm_stack() {
+        setup();
+        // The callback re-enters the host, which re-enters Steel, three levels deep.
+        set_callback(
+            "(lambda (level) (if (< level 3) (cons level (host-call-swallow (+ level 1))) (list level)))",
+        );
+        assert_eq!(last("(host-call-swallow 1)"), "(1 2 3)");
+        assert_eq!(depth(), 0);
+        shutdown();
+    }
+
+    #[test]
+    fn panic_in_a_callback_becomes_an_error() {
+        setup();
+        fn host_panic(_ctx: &mut VmCore, _args: &[SteelVal]) -> Option<SResult<SteelVal>> {
+            Some(crate::script::catch_panic(|| panic!("boom")).map_err(generic))
+        }
+        with_engine(|engine| {
+            engine.register_value("host-panic", SteelVal::BuiltIn(host_panic));
+            Ok(())
+        })
+        .unwrap();
+        set_callback("(lambda (x) (host-panic))");
+        assert_eq!(
+            last("(list 1 (host-call-swallow 0) 2)"),
+            "(1 \"swallowed\" 2)"
+        );
+        assert!(last("(host-panic)").contains("boom"));
+        assert_eq!(last("(+ 40 2)"), "42");
+        shutdown();
+    }
+
+    #[test]
+    fn refs_root_values_and_free_cleanly() {
+        setup();
+        let before = super::super::live_ref_count();
+        let f = eval(
+            "(let ([b (box 0)]) (lambda () (set-box! b (+ (unbox b) 1)) (unbox b)))",
+            None,
+        )
+        .unwrap();
+        let id = super::super::register_ref(f).unwrap();
+        let copy = super::super::copy_ref(id);
+        eval(
+            "(define junk (map (lambda (i) (box i)) (range 0 2000)))",
+            None,
+        )
+        .unwrap();
+        assert_eq!(super::super::call_ref(id, &[]).unwrap().to_string(), "1");
+        assert_eq!(super::super::call_ref(copy, &[]).unwrap().to_string(), "2");
+        super::super::free_ref(id);
+        super::super::free_ref(copy);
+        assert!(super::super::call_ref(id, &[]).is_err());
+        assert_eq!(super::super::live_ref_count(), before);
+        shutdown();
+    }
+}

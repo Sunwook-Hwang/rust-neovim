@@ -397,7 +397,7 @@ pub(crate) fn typename(kind: i32) -> *const u8 {
         4 => c"String",
         5 => c"Array",
         6 => c"Dict",
-        7 => c"Function",
+        7 | crate::script::api_object::SCRIPT_REF => c"Function",
         8 => c"Buffer",
         9 => c"Window",
         10 => c"Tabpage",
@@ -743,6 +743,11 @@ pub(crate) unsafe fn free_object(h: &Host, o: Object) {
                 o.data.lua_ref,
                 helpers_hf::lua(),
             ),
+            crate::script::api_object::SCRIPT_REF => {
+                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
+                    crate::script::free_ref(engine, id);
+                }
+            }
             0..=3 | 8..=10 => {}
             _ => std::process::abort(),
         }
@@ -805,6 +810,15 @@ pub(crate) unsafe fn copy_object(h: &Host, o: Object, arena: *mut Arena) -> Obje
                     ),
                 },
             },
+            crate::script::api_object::SCRIPT_REF => {
+                match crate::script::api_object::script_ref_parts(&o) {
+                    Some((engine, id)) => crate::script::api_object::script_ref_object(
+                        engine,
+                        crate::script::copy_ref(engine, id),
+                    ),
+                    None => o,
+                }
+            }
             0..=3 | 8..=10 => o,
             _ => std::process::abort(),
         }

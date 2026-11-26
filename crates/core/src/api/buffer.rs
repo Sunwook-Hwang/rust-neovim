@@ -137,6 +137,7 @@ unsafe fn attach(c: u64, id: i32, send: bool, opts: *mut AttachOptions, e: *mut 
             reload: -2i32,
             utf_sizes: false,
             preview: false,
+            engine: crate::script::ScriptEngine::Lua,
         };
         if c == ((1u64 << 63) + 1) {
             let refs = [
