@@ -1,9 +1,47 @@
-;; rvim/lsp — LSP facade (FLASH 17-symbol surface).
-;; Transitional rvim/bridge until Chunk E's native rvim/lsp lands (M6).
+;; rvim/lsp — native LSP exports and legacy slash-named wrappers.
 
+(require-builtin rvim/lsp)
 (require-builtin rvim/bridge)
 
 (provide
+  lsp-apply-text-edits
+  lsp-buf-attach-client!
+  lsp-buf-call
+  lsp-buf-code-action
+  lsp-buf-detach-client!
+  lsp-buf-is-attached?
+  lsp-buf-references
+  lsp-buf-request-all
+  lsp-buf-version
+  lsp-client-handler
+  lsp-client-set-settings!
+  lsp-client-wrap-requests!
+  lsp-completion-enable!
+  lsp-completion-extend-triggers!
+  lsp-completion-get
+  lsp-config!
+  lsp-diagnostic-has-refresh?
+  lsp-diagnostic-on-diagnostic
+  lsp-diagnostic-on-publish
+  lsp-diagnostic-on-refresh
+  lsp-diagnostic-refresh!
+  lsp-enable!
+  lsp-error-codes
+  lsp-get-client-by-id
+  lsp-get-clients
+  lsp-get-configs
+  lsp-locations-to-items
+  lsp-make-formatting-params
+  lsp-make-position-params
+  lsp-open-floating-preview
+  lsp-semantic-tokens-enabled?
+  lsp-show-document
+  lsp-start!
+  lsp-str-byteindex
+  lsp-str-utfindex
+  lsp-symbol-kind-name
+  lsp-uri-from-bufnr
+  lsp-uri-to-fname
   lsp/config
   lsp/enable
   lsp/start

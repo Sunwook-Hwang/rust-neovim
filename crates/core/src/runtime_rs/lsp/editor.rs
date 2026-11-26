@@ -1,0 +1,380 @@
+//! Editor and main-loop operations for the native LSP client.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use crate::api::autocmd::{self, AutocmdOptions};
+use crate::runtime_rs::uv;
+use crate::script::native::{self, BufUpdateEvent, NativeAttach, NativeEvent, NativeResult};
+use crate::script::{Object, ScriptFn};
+
+use super::api;
+use super::convert::json_to_object;
+use super::json::Json;
+use super::state::{self, Bufnr, CancelTimer, Choose, EditorPort, FormatChoice, LogLevel};
+use super::transport_uv::UvSpawner;
+
+const ENABLE_GROUP: &str = "nvim.lsp.enable";
+
+#[derive(Default)]
+struct RealEditor {
+    enable_autocmd: Cell<Option<i64>>,
+}
+
+pub(crate) fn install() {
+    let editor = Rc::new(RealEditor::default());
+    state::install(editor.clone(), Rc::new(UvSpawner));
+    if let Err(err) = create_autocmd(
+        "VimLeavePre",
+        AutocmdOptions {
+            desc: Some("vim.lsp: exit handler"),
+            ..Default::default()
+        },
+        |_| state::shutdown(),
+    ) {
+        editor.echo_err(&err);
+    }
+}
+
+fn option(buf: Bufnr, name: &str) -> Object {
+    api::buf_option(i64::from(buf.0), name).unwrap_or(Object::Nil)
+}
+
+fn string(v: Object) -> String {
+    match v {
+        Object::Str(s) => s,
+        _ => String::new(),
+    }
+}
+
+fn augroup(name: &str, clear: bool) -> Result<Object, String> {
+    api::call(
+        "nvim_create_augroup",
+        &[
+            Object::Str(name.into()),
+            Object::Dict(vec![("clear".into(), Object::Bool(clear))]),
+        ],
+    )
+}
+
+fn create_autocmd(event: &str, opts: AutocmdOptions<'_>, f: fn(Bufnr)) -> Result<i64, String> {
+    let callback = native::register(move |event| {
+        if let NativeEvent::Autocmd(event) = event {
+            f(Bufnr(event.buf));
+        }
+        NativeResult::Keep
+    });
+    autocmd::create_autocmd(&[event], opts, ScriptFn::native(callback))
+}
+
+impl EditorPort for RealEditor {
+    fn current_buf(&self) -> Bufnr {
+        Bufnr(api::current_buf() as i32)
+    }
+
+    fn buf_is_valid(&self, buf: Bufnr) -> bool {
+        api::call("nvim_buf_is_valid", &[Object::Int(buf.0.into())]).is_ok_and(|v| v.is_truthy())
+    }
+
+    fn buf_is_loaded(&self, buf: Bufnr) -> bool {
+        api::call("nvim_buf_is_loaded", &[Object::Int(buf.0.into())]).is_ok_and(|v| v.is_truthy())
+    }
+
+    fn buf_name(&self, buf: Bufnr) -> String {
+        api::str_of("nvim_buf_get_name", &[Object::Int(buf.0.into())]).unwrap_or_default()
+    }
+
+    fn buf_lines(&self, buf: Bufnr) -> Vec<String> {
+        api::buf_lines(buf.0.into(), 0, -1).unwrap_or_default()
+    }
+
+    fn filetype(&self, buf: Bufnr) -> String {
+        string(option(buf, "filetype"))
+    }
+
+    fn buftype(&self, buf: Bufnr) -> String {
+        string(option(buf, "buftype"))
+    }
+
+    fn fileformat(&self, buf: Bufnr) -> String {
+        string(option(buf, "fileformat"))
+    }
+
+    fn eol(&self, buf: Bufnr) -> bool {
+        option(buf, "eol").is_truthy()
+    }
+
+    fn cwd(&self) -> PathBuf {
+        string(api::call_function("getcwd", vec![]).unwrap_or(Object::Nil)).into()
+    }
+
+    fn executable(&self, command: &str) -> bool {
+        api::executable(command)
+    }
+
+    fn stdpath_log(&self) -> String {
+        string(
+            api::call_function("stdpath", vec![Object::Str("log".into())]).unwrap_or(Object::Nil),
+        )
+    }
+
+    fn exec_autocmds(&self, event: &str, buf: Option<Bufnr>, data: Json) {
+        let _ = autocmd::exec_autocmds(event, buf.map(|b| b.0), None, json_to_object(&data));
+    }
+
+    fn exec_autocmds_pattern(&self, event: &str, pattern: Option<&str>, data: Json) {
+        let _ = autocmd::exec_autocmds(event, None, pattern, json_to_object(&data));
+    }
+
+    fn create_namespace(&self, name: &str) -> u32 {
+        api::int_of("nvim_create_namespace", &[Object::Str(name.into())]).unwrap_or_default() as u32
+    }
+
+    fn notify(&self, msg: &str, level: Option<LogLevel>) {
+        api::notify(msg, level.unwrap_or(LogLevel::Info) as i64);
+    }
+
+    fn in_fast_event(&self) -> bool {
+        !crate::script::is_deferred_safe()
+    }
+
+    fn echo_err(&self, msg: &str) {
+        let _ = api::call(
+            "nvim_echo",
+            &[
+                Object::Array(vec![Object::Array(vec![Object::Str(msg.into())])]),
+                Object::Bool(true),
+                Object::Dict(vec![("err".into(), Object::Bool(true))]),
+            ],
+        );
+        self.redraw();
+    }
+
+    fn select(
+        &self,
+        items: Vec<Object>,
+        prompt: &str,
+        kind: &str,
+        format: FormatChoice,
+        on_choice: Choose,
+    ) -> Result<(), String> {
+        #[cfg(not(test))]
+        {
+            let opts = crate::runtime_rs::ui::UiSelectOpts {
+                prompt: Some(prompt.to_owned()),
+                kind: Some(kind.to_owned()),
+                format_item: Some(ScriptFn::from_closure(move |args| {
+                    let label = args.first().map_or_else(String::new, |item| format(item));
+                    Ok(Object::Str(label))
+                })),
+                ..Default::default()
+            };
+            crate::runtime_rs::ui::select_cb(items, opts, on_choice)
+        }
+        #[cfg(test)]
+        {
+            let _ = (items, prompt, kind, format, on_choice);
+            Err("vim.ui.select requires a running editor".into())
+        }
+    }
+
+    fn open_external(&self, uri: &str) -> Result<(), Option<String>> {
+        #[cfg(not(test))]
+        {
+            use crate::runtime_rs::ui::{UiOpenOutcome, open_system};
+            let system = match open_system(uri, Default::default()).map_err(Some)? {
+                UiOpenOutcome::System(system) => system,
+                UiOpenOutcome::Override(value) if value.is_truthy() => return Ok(()),
+                UiOpenOutcome::Override(_) => return Err(None),
+            };
+            let complete = system
+                .wait(Some(2000))
+                .map_err(|err| Some(super::transport_uv::uv_err_text(err)))?
+                .ok_or(None)?;
+            if complete.code == 0 {
+                Ok(())
+            } else {
+                Err(complete
+                    .stderr
+                    .map(|stderr| String::from_utf8_lossy(&stderr).into_owned()))
+            }
+        }
+        #[cfg(test)]
+        {
+            let _ = uri;
+            Err(None)
+        }
+    }
+
+    fn redraw(&self) {
+        let _ = api::command("redraw");
+    }
+
+    fn schedule(&self, f: Box<dyn FnOnce()>) {
+        let _ = uv::schedule(f);
+    }
+
+    fn defer(&self, ms: u64, f: Box<dyn FnOnce()>) {
+        let _ = self.start_timer(ms, f);
+    }
+
+    fn set_enable_autocmd(&self, on: bool) {
+        let result = match (on, self.enable_autocmd.get()) {
+            (true, None) => augroup(ENABLE_GROUP, true).and_then(|group| {
+                let id = create_autocmd(
+                    "FileType",
+                    AutocmdOptions {
+                        group: Some(group),
+                        ..Default::default()
+                    },
+                    state::on_filetype,
+                )?;
+                self.enable_autocmd.set(Some(id));
+                Ok(())
+            }),
+            (false, Some(id)) => {
+                self.enable_autocmd.set(None);
+                api::call("nvim_del_autocmd", &[Object::Int(id)]).map(drop)
+            }
+            _ => Ok(()),
+        };
+        if let Err(err) = result {
+            self.echo_err(&err);
+        }
+    }
+
+    fn redo_filetype_autocmds(&self) {
+        let entered = api::int_of("nvim_get_vvar", &[Object::Str("vim_did_enter".into())]) == Ok(1);
+        let filetype = api::call_function("did_filetype", vec![]).is_ok_and(|v| api::int(&v) == 1);
+        if entered || filetype {
+            let _ = api::command("doautoall nvim.lsp.enable FileType");
+        }
+    }
+
+    fn attach_buffer(&self, buf: Bufnr) {
+        let result = augroup(&format!("nvim.lsp.b_{}_save", buf.0), true).and_then(|group| {
+            for (event, f) in [
+                ("BufWritePre", state::on_buf_write_pre as fn(Bufnr)),
+                ("BufWritePost", state::on_buf_write_post),
+            ] {
+                create_autocmd(
+                    event,
+                    AutocmdOptions {
+                        group: Some(group.clone()),
+                        buffer: Some(buf.0),
+                        ..Default::default()
+                    },
+                    f,
+                )?;
+            }
+            Ok(())
+        });
+        if let Err(err) = result {
+            self.echo_err(&err);
+        }
+
+        let callback = native::register(move |event| {
+            match event {
+                NativeEvent::Buf(BufUpdateEvent::Lines {
+                    changedtick: Some(tick),
+                    first,
+                    last_old,
+                    last_new,
+                    ..
+                }) => {
+                    if state::on_lines(buf, *tick, *first, *last_old, *last_new) {
+                        return NativeResult::Detach;
+                    }
+                }
+                NativeEvent::Buf(BufUpdateEvent::Reload { .. }) => state::on_reload(buf),
+                NativeEvent::Buf(BufUpdateEvent::Detach { .. }) => state::on_buf_detach(buf),
+                _ => {}
+            }
+            NativeResult::Keep
+        });
+        native::buf_attach_native(
+            buf.0,
+            NativeAttach {
+                lines: true,
+                reload: true,
+                detach: true,
+                utf_sizes: true,
+                ..Default::default()
+            },
+            callback,
+        );
+    }
+
+    fn attach_pull_diagnostics(&self, buf: Bufnr) -> Result<(), String> {
+        use super::diagnostics;
+        let group = augroup("nvim.lsp.diagnostic", false)?;
+        let autocmd = native::register(move |event| {
+            if let NativeEvent::Autocmd(event) = event {
+                if event.event == "LspNotify" {
+                    if let Err(err) = diagnostics::notify(buf, &event.data) {
+                        state::editor().echo_err(&err);
+                    }
+                } else {
+                    diagnostics::detach(buf, &event.data);
+                }
+            }
+            NativeResult::Keep
+        });
+        autocmd::create_autocmd(
+            &["LspNotify", "LspDetach"],
+            AutocmdOptions {
+                group: Some(group),
+                buffer: Some(buf.0),
+                ..Default::default()
+            },
+            ScriptFn::native(autocmd),
+        )?;
+        let listener = native::register(move |event| {
+            match event {
+                NativeEvent::Buf(BufUpdateEvent::Reload { .. }) => {
+                    if let Err(err) = diagnostics::reload(buf) {
+                        state::editor().echo_err(&err);
+                    }
+                }
+                NativeEvent::Buf(BufUpdateEvent::Detach { .. }) => diagnostics::disable(buf),
+                _ => {}
+            }
+            NativeResult::Keep
+        });
+        native::buf_attach_native(
+            buf.0,
+            NativeAttach {
+                reload: true,
+                detach: true,
+                ..Default::default()
+            },
+            listener,
+        );
+        Ok(())
+    }
+
+    fn start_timer(&self, ms: u64, f: Box<dyn FnOnce()>) -> CancelTimer {
+        match uv::timer_once(ms, move || {
+            let _ = uv::schedule(f);
+        }) {
+            Ok(timer) => Box::new(move || uv::timer::timer_close(timer)),
+            Err(err) => {
+                self.echo_err(&super::transport_uv::uv_err_text(err));
+                Box::new(|| {})
+            }
+        }
+    }
+
+    fn wait(&self, ms: u64, interval: u64, cond: &mut dyn FnMut() -> bool) -> Result<bool, i32> {
+        #[cfg(not(test))]
+        {
+            crate::runtime_rs::wait::wait(ms, interval, cond)
+        }
+        #[cfg(test)]
+        {
+            let _ = (ms, interval, cond);
+            Err(-3)
+        }
+    }
+}

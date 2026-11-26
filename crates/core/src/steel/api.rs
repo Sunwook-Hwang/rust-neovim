@@ -241,6 +241,11 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(crate::runtime_rs::process::steel::build_system_module());
     engine.register_module(crate::runtime_rs::diagnostic::steel::module());
     engine.register_module(crate::runtime_rs::treesitter::steel::module());
-    // Subsystem module (uncommented as E merges `runtime_rs/lsp/steel.rs`):
-    // engine.register_module(crate::runtime_rs::lsp::steel::build_lsp_module());
+}
+
+/// Registers post-prelude Steel modules whose initialization compiles Scheme
+/// helper definitions against `steel::PRELUDE` (E's `rvim/lsp`).
+pub(crate) fn register_post_prelude_modules(engine: &mut Engine) -> Result<(), SteelErr> {
+    crate::runtime_rs::lsp::steel::register(engine)?;
+    Ok(())
 }

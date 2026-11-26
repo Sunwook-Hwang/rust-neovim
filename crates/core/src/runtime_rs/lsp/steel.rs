@@ -1,0 +1,646 @@
+//! Steel bindings for the Rust LSP client.
+
+mod clients;
+mod config;
+
+use std::rc::Rc;
+
+use ::steel::SteelVal;
+use ::steel::rvals::{FromSteelVal, IntoSteelVal, SteelVector};
+use ::steel::steel_vm::VmCore;
+use ::steel::steel_vm::builtin::{
+    Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
+};
+
+use crate::runtime_rs::uv::steel::{Result, absent, bytes, integer, invalid, record};
+use crate::script::Object;
+use crate::steel::{object_to_steel, push_vm_core, steel_to_object};
+
+use super::buf::{self, ListOpts, Params};
+use super::client::{Handler, HandlerContext, HandlerOutcome};
+use super::convert::{json_to_object, object_to_json};
+use super::json::Json;
+use super::rpc::ResponseError;
+use super::state::{self, Bufnr};
+use super::{
+    ClientId, OffsetEncoding, api, apply, diagnostics, editor, float, position, protocol, util,
+};
+
+type Method = fn(&mut VmCore<'_>, &[SteelVal]) -> Option<Result<SteelVal>>;
+
+fn register_builtin(
+    module: &mut BuiltInModule,
+    name: &'static str,
+    min: usize,
+    max: usize,
+    f: Method,
+) {
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name,
+        aliases: &[],
+        signature: None,
+        func: BuiltInFunctionType::Context(f),
+        arity: Arity::Range(min, max),
+        doc: None,
+        is_const: false,
+    });
+}
+
+macro_rules! bind {
+    ($module:expr, $name:literal, $min:literal, $max:literal, |$args:ident| $body:block) => {
+        register_builtin($module, $name, $min, $max, |ctx, $args| {
+            Some(invoke(ctx, $args, $min, $max, |$args| $body))
+        });
+    };
+}
+use bind;
+
+fn invoke(
+    ctx: &mut VmCore<'_>,
+    args: &[SteelVal],
+    min: usize,
+    max: usize,
+    f: impl FnOnce(&[SteelVal]) -> Result<SteelVal>,
+) -> Result<SteelVal> {
+    if !(min..=max).contains(&args.len()) {
+        return Err(invalid(format!("expected {min} to {max} arguments")));
+    }
+    let _guard = push_vm_core(ctx);
+    f(args)
+}
+
+fn with_editor() {
+    if !state::is_installed() {
+        editor::install();
+    }
+}
+
+fn value(args: &[SteelVal], i: usize) -> Option<&SteelVal> {
+    args.get(i).filter(|value| !absent(value))
+}
+
+fn text(value: &SteelVal) -> Result<String> {
+    String::from_steelval(value)
+}
+
+fn sequence<T: FromSteelVal>(value: &SteelVal) -> Result<Vec<T>> {
+    match value {
+        SteelVal::MutableVector(items) => {
+            items.borrow(|items| items.iter().map(T::from_steelval).collect())
+        }
+        value => Vec::from_steelval(value),
+    }
+}
+
+fn buf_nr(value: &SteelVal) -> Result<Bufnr> {
+    let nr: i32 = integer(value)?;
+    Ok(if nr == 0 {
+        state::editor().current_buf()
+    } else {
+        Bufnr(nr)
+    })
+}
+
+fn client_id(value: &SteelVal) -> Result<ClientId> {
+    let id = match value {
+        SteelVal::HashMapV(_) => crate::runtime_rs::uv::steel::field(value, "id")?
+            .ok_or_else(|| invalid("missing client id"))?,
+        value => value,
+    };
+    Ok(ClientId(integer(id)?))
+}
+
+fn data(value: &SteelVal) -> Result<Json> {
+    object_to_json(&steel_to_object(value)?).map_err(invalid)
+}
+
+fn opt_data(value: Option<&SteelVal>) -> Result<Option<Json>> {
+    value
+        .filter(|value| !matches!(value, SteelVal::Void))
+        .map(data)
+        .transpose()
+}
+
+fn to_val(value: &Json) -> Result<SteelVal> {
+    object_to_steel(&json_to_object(value))
+}
+
+fn enc(value: &SteelVal) -> Result<OffsetEncoding> {
+    OffsetEncoding::from_name(&text(value)?).ok_or_else(|| invalid("invalid position encoding"))
+}
+
+fn call_fn(id: i32, mut args: Vec<SteelVal>) -> Result<SteelVal> {
+    if let Some(SteelVal::Closure(closure)) = crate::steel::ref_value(id)
+        && !closure.is_multi_arity()
+    {
+        args.resize(closure.arity(), SteelVal::Void);
+    }
+    crate::steel::call_ref_vec(id, args)
+}
+
+fn procedure(value: &SteelVal) -> Result<crate::script::ScriptFn> {
+    match steel_to_object(value)? {
+        Object::Fn(f) => Ok(f),
+        _ => Err(invalid("expected a procedure")),
+    }
+}
+
+fn handler_args(
+    err: Option<&ResponseError>,
+    result: Option<&Json>,
+    ctx: &HandlerContext,
+) -> Result<Vec<SteelVal>> {
+    Ok(vec![
+        err.map(|err| to_val(&err.to_json()))
+            .transpose()?
+            .unwrap_or(SteelVal::BoolV(false)),
+        result
+            .filter(|result| **result != Json::Null)
+            .map(to_val)
+            .transpose()?
+            .unwrap_or(SteelVal::BoolV(false)),
+        object_to_steel(&buf::ctx_to_object(ctx))?,
+    ])
+}
+
+fn handler(f: crate::script::ScriptFn) -> Handler {
+    Rc::new(move |err, result, ctx| {
+        match handler_args(err, result, ctx).and_then(|args| call_fn(f.id(), args)) {
+            Ok(SteelVal::Void) => HandlerOutcome::Nothing,
+            Ok(value) => match data(&value) {
+                Ok(result) => HandlerOutcome::Result(result),
+                Err(err) => HandlerOutcome::Failed(err.to_string()),
+            },
+            Err(err) => HandlerOutcome::Failed(err.to_string()),
+        }
+    })
+}
+
+fn handler_context(value: &SteelVal) -> Result<HandlerContext> {
+    let ctx = data(value)?;
+    let num = |key| ctx.get(key).and_then(Json::as_i64);
+    Ok(HandlerContext {
+        method: ctx
+            .get("method")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        client_id: ClientId(num("client_id").unwrap_or_default() as u32),
+        request_id: num("request_id"),
+        bufnr: num("bufnr").map(|n| Bufnr(n as i32)),
+        params: ctx.get("params").cloned(),
+        version: num("version"),
+    })
+}
+
+fn response_error(value: &SteelVal) -> Result<ResponseError> {
+    let err = data(value)?;
+    Ok(ResponseError {
+        code: err
+            .get("code")
+            .and_then(Json::as_i64)
+            .ok_or_else(|| invalid("missing error code"))?,
+        message: err
+            .get("message")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        data: err.get("data").cloned(),
+    })
+}
+
+fn outcome(outcome: HandlerOutcome) -> Result<SteelVal> {
+    match outcome {
+        HandlerOutcome::Nothing => Ok(SteelVal::Void),
+        HandlerOutcome::Result(value) => to_val(&value),
+        HandlerOutcome::Error(err) => to_val(&err.to_json()),
+        HandlerOutcome::SelectMessageAction { .. } => Err(invalid(
+            "window/showMessageRequest actions require the LSP server request context",
+        )),
+        HandlerOutcome::Failed(err) => Err(invalid(err)),
+    }
+}
+
+#[derive(Clone)]
+struct CancelRequests(std::collections::BTreeMap<ClientId, i64>);
+impl ::steel::rvals::Custom for CancelRequests {}
+
+fn cancel_requests(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal>> {
+    Some(invoke(ctx, args, 1, 1, |args| {
+        let requests = CancelRequests::from_steelval(&args[0])?;
+        buf::cancel_all(&requests.0);
+        Ok(SteelVal::Void)
+    }))
+}
+
+/// Registers the native exports and the binder used by client method values.
+pub(crate) fn register(engine: &mut ::steel::steel_vm::engine::Engine) -> Result<()> {
+    engine.register_module(module());
+    clients::install(engine)
+}
+
+pub(crate) fn module() -> BuiltInModule {
+    let mut module = BuiltInModule::new("rvim/lsp");
+    let m = &mut module;
+    clients::register(m);
+    config::register(m);
+
+    bind!(m, "lsp-buf-attach-client!", 2, 2, |args| {
+        with_editor();
+        Ok(SteelVal::BoolV(state::buf_attach_client(
+            buf_nr(&args[0])?,
+            client_id(&args[1])?,
+        )))
+    });
+    bind!(m, "lsp-buf-detach-client!", 2, 2, |args| {
+        with_editor();
+        state::buf_detach_client(buf_nr(&args[0])?, client_id(&args[1])?);
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-is-attached?", 2, 2, |args| {
+        with_editor();
+        Ok(SteelVal::BoolV(state::buf_is_attached(
+            buf_nr(&args[0])?,
+            client_id(&args[1])?,
+        )))
+    });
+    bind!(m, "lsp-buf-version", 1, 1, |args| {
+        with_editor();
+        state::buf_version(buf_nr(&args[0])?).into_steelval()
+    });
+    bind!(m, "lsp-buf-call", 2, 2, |args| {
+        with_editor();
+        let buf = buf_nr(&args[0])?;
+        let callback = procedure(&args[1])?;
+        api::buf_call(buf.0, || {
+            call_fn(callback.id(), vec![]).map_err(|err| err.to_string())
+        })
+        .map_err(invalid)
+    });
+    bind!(m, "lsp-buf-request-all", 4, 4, |args| {
+        with_editor();
+        let bufnr = buf_nr(&args[0])?;
+        let method = text(&args[1])?;
+        let callback = procedure(&args[3])?;
+        let params = if args[2].is_function() {
+            let f = procedure(&args[2])?;
+            Params::PerClient(Rc::new(move |id, buf| {
+                let value = clients::client_value(id)
+                    .and_then(|client| {
+                        call_fn(f.id(), vec![client, SteelVal::IntV(buf.0 as isize)])
+                    })
+                    .map_err(|err| err.to_string())?;
+                opt_data((!absent(&value)).then_some(&value)).map_err(|err| err.to_string())
+            }))
+        } else {
+            Params::Value(opt_data(value(args, 2))?)
+        };
+        let ids = buf::buf_request_all(
+            Some(bufnr.0.into()),
+            &method,
+            &params,
+            Rc::new(move |results, ctx| {
+                let result = (|| -> Result<SteelVal> {
+                    let mut map = ::steel::HashMap::new();
+                    for (id, result) in results {
+                        let args = handler_args(
+                            result.err.as_ref(),
+                            result.result.as_ref(),
+                            &result.context,
+                        )?;
+                        map.insert(
+                            SteelVal::IntV(id.0 as isize),
+                            record([
+                                ("err", args[0].clone()),
+                                ("result", args[1].clone()),
+                                ("ctx", args[2].clone()),
+                            ])?,
+                        );
+                    }
+                    let map = SteelVal::HashMapV(::steel::rvals::SteelHashMap::from(
+                        ::steel::gc::Gc::new(map),
+                    ));
+                    call_fn(
+                        callback.id(),
+                        vec![map, object_to_steel(&buf::ctx_to_object(ctx))?],
+                    )
+                })();
+                if let Err(err) = result {
+                    crate::steel::report(&err);
+                }
+            }),
+        )
+        .map_err(invalid)?;
+        clients::bound_value(
+            CancelRequests(ids).into_steelval()?,
+            SteelVal::BuiltIn(cancel_requests),
+        )
+    });
+    bind!(m, "lsp-uri-from-bufnr", 1, 1, |args| {
+        Ok(util::uri_from_bufnr(integer(&args[0])?).into())
+    });
+    bind!(m, "lsp-uri-to-fname", 1, 1, |args| {
+        Ok(super::client::uri_to_fname(&text(&args[0])?).into())
+    });
+    bind!(m, "lsp-str-utfindex", 2, 4, |args| {
+        let bytes = bytes(&args[0])?;
+        let enc = enc(&args[1])?;
+        let index = value(args, 2)
+            .map(integer)
+            .transpose()?
+            .unwrap_or(bytes.len());
+        let strict = value(args, 3)
+            .map(bool::from_steelval)
+            .transpose()?
+            .unwrap_or(true);
+        if strict {
+            position::utf_index(&bytes, enc, index)
+                .ok_or_else(|| invalid("index out of range"))?
+                .into_steelval()
+        } else {
+            position::utf_index_lax(&bytes, enc, index).into_steelval()
+        }
+    });
+    bind!(m, "lsp-str-byteindex", 3, 4, |args| {
+        let bytes = bytes(&args[0])?;
+        let enc = enc(&args[1])?;
+        let index = integer(&args[2])?;
+        let strict = value(args, 3)
+            .map(bool::from_steelval)
+            .transpose()?
+            .unwrap_or(true);
+        if strict {
+            position::byte_index(&bytes, enc, index)
+                .ok_or_else(|| invalid("index out of range"))?
+                .into_steelval()
+        } else {
+            position::byte_index_lax(&bytes, enc, index).into_steelval()
+        }
+    });
+    bind!(m, "lsp-make-position-params", 0, 2, |args| {
+        with_editor();
+        to_val(
+            &util::make_position_params(
+                value(args, 0).map(integer).transpose()?,
+                value(args, 1).map(enc).transpose()?,
+            )
+            .map_err(invalid)?,
+        )
+    });
+    bind!(m, "lsp-make-formatting-params", 0, 1, |args| {
+        to_val(&util::make_formatting_params(opt_data(value(args, 0))?).map_err(invalid)?)
+    });
+    bind!(m, "lsp-apply-text-edits", 3, 4, |args| {
+        let items = data(&args[0])?;
+        let items = items
+            .as_array()
+            .ok_or_else(|| invalid("expected an array of edits"))?;
+        apply::apply_text_edits(
+            items,
+            integer(&args[1])?,
+            enc(&args[2])?,
+            opt_data(value(args, 3))?.as_ref(),
+        )
+        .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-locations-to-items", 2, 2, |args| {
+        let locations = data(&args[0])?;
+        let locations = locations
+            .as_array()
+            .ok_or_else(|| invalid("expected an array of locations"))?;
+        let items = util::locations_to_items(locations, Some(enc(&args[1])?)).map_err(invalid)?;
+        let items = items
+            .iter()
+            .map(object_to_steel)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(SteelVal::ListV(items.into_iter().collect()))
+    });
+    bind!(m, "lsp-show-document", 2, 3, |args| {
+        let location = data(&args[0])?;
+        let opts = opt_data(value(args, 2))?;
+        let option = |key| opts.as_ref().and_then(|v| v.get(key));
+        let reuse_win = protocol::truthy(option("reuse_win"));
+        let focus = option("focus").map(|v| protocol::truthy(Some(v)));
+        Ok(SteelVal::BoolV(
+            util::show_document(&location, Some(enc(&args[1])?), reuse_win, focus)
+                .map_err(invalid)?,
+        ))
+    });
+    bind!(m, "lsp-open-floating-preview", 2, 3, |args| {
+        let contents = sequence::<String>(&args[0])?;
+        let syntax = value(args, 1).map(text).transpose()?;
+        let opts = value(args, 2)
+            .map(steel_to_object)
+            .transpose()?
+            .unwrap_or(Object::Nil);
+        let (buf, win) = float::open_floating_preview(
+            &contents,
+            syntax.as_deref(),
+            float::PreviewOpts::from_object(&opts).map_err(invalid)?,
+        )
+        .map_err(invalid)?;
+        Ok(SteelVal::VectorV(SteelVector::from_iter([
+            buf.into_steelval()?,
+            win.into_steelval()?,
+        ])))
+    });
+    bind!(m, "lsp-symbol-kind-name", 1, 1, |args| {
+        Ok(protocol::symbol_kind_name(integer(&args[0])?)
+            .map_or(SteelVal::Void, |name| name.to_owned().into()))
+    });
+    m.register_value(
+        "lsp-error-codes",
+        record(
+            super::rpc::ERROR_CODES
+                .iter()
+                .map(|(name, code)| (*name, SteelVal::IntV(*code as isize))),
+        )
+        .expect("protocol error codes"),
+    );
+    bind!(m, "lsp-diagnostic-on-publish", 3, 3, |args| {
+        with_editor();
+        outcome(diagnostics::on_publish(
+            opt_data(value(args, 1))?.as_ref(),
+            &handler_context(&args[2])?,
+        ))
+    });
+    bind!(m, "lsp-diagnostic-on-diagnostic", 3, 3, |args| {
+        with_editor();
+        outcome(diagnostics::on_diagnostic(
+            value(args, 0).map(response_error).transpose()?.as_ref(),
+            opt_data(value(args, 1))?.as_ref(),
+            &handler_context(&args[2])?,
+        ))
+    });
+    bind!(m, "lsp-diagnostic-on-refresh", 3, 3, |args| {
+        with_editor();
+        outcome(diagnostics::on_refresh(
+            value(args, 0).map(response_error).transpose()?.as_ref(),
+            &handler_context(&args[2])?,
+        ))
+    });
+    bind!(m, "lsp-diagnostic-refresh!", 1, 3, |args| {
+        with_editor();
+        diagnostics::refresh(
+            buf_nr(&args[0])?,
+            value(args, 1).map(client_id).transpose()?,
+            value(args, 2)
+                .map(bool::from_steelval)
+                .transpose()?
+                .unwrap_or(false),
+        )
+        .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-diagnostic-has-refresh?", 0, 0, |args| {
+        let _ = args;
+        Ok(SteelVal::BoolV(true))
+    });
+    bind!(m, "lsp-buf-references", 0, 2, |args| {
+        with_editor();
+        let context = opt_data(value(args, 0))?;
+        let opts = value(args, 1).unwrap_or(&SteelVal::Void);
+        let field = |key| crate::runtime_rs::uv::steel::field(opts, key);
+        let on_list = field("on_list")?
+            .filter(|value| !absent(value))
+            .map(procedure)
+            .transpose()?
+            .map(|callback| -> buf::OnList {
+                Rc::new(move |list| {
+                    let run = || call_fn(callback.id(), vec![object_to_steel(&list)?]);
+                    run().map(drop).map_err(|err| err.to_string())
+                })
+            });
+        let loclist = field("loclist")?.is_some_and(|value| !absent(value));
+        buf::references(context, ListOpts { on_list, loclist }).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-code-action", 0, 1, |args| {
+        with_editor();
+        let opts = value(args, 0).unwrap_or(&SteelVal::Void);
+        let field = |key| crate::runtime_rs::uv::steel::field(opts, key);
+        let filter = field("filter")?
+            .filter(|value| !absent(value))
+            .map(procedure)
+            .transpose()?
+            .map(|callback| -> buf::ActionFilter {
+                Rc::new(move |action, id| {
+                    let run = || {
+                        call_fn(
+                            callback.id(),
+                            vec![to_val(action)?, SteelVal::IntV(id.0 as isize)],
+                        )
+                    };
+                    run()
+                        .map(|result| !absent(&result))
+                        .map_err(|err| err.to_string())
+                })
+            });
+        let range = opt_data(field("range")?)?
+            .map(|range| -> Result<buf::BufferRange> {
+                let point = |key: &str| -> Result<(i64, i64)> {
+                    let point = range
+                        .get(key)
+                        .and_then(Json::as_array)
+                        .ok_or_else(|| invalid("range positions must be arrays"))?;
+                    let [line, col] = point else {
+                        return Err(invalid("range positions must have a line and a column"));
+                    };
+                    let integer = |value: &Json| {
+                        value
+                            .as_i64()
+                            .ok_or_else(|| invalid("range positions must contain integers"))
+                    };
+                    Ok((integer(line)?, integer(col)?))
+                };
+                Ok((point("start")?, point("end")?))
+            })
+            .transpose()?;
+        let opts = buf::CodeActionOpts {
+            context: opt_data(field("context")?)?,
+            filter,
+            apply: field("apply")?.is_some_and(|value| !absent(value)),
+            range,
+        };
+        buf::code_action(opts).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-completion-get", 0, 1, |args| {
+        with_editor();
+        super::completion_editor::get(opt_data(value(args, 0))?.as_ref()).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-completion-enable!", 3, 4, |args| {
+        use super::completion_editor::{self, CompareItems, CompletionOpts, ConvertItem};
+        with_editor();
+        let opts = value(args, 3).unwrap_or(&SteelVal::Void);
+        let field = |key| crate::runtime_rs::uv::steel::field(opts, key);
+        let callback = |key| -> Result<_> {
+            field(key)?
+                .filter(|value| !absent(value))
+                .map(procedure)
+                .transpose()
+        };
+        let convert = callback("convert")?.map(|callback| -> ConvertItem {
+            Rc::new(move |item| {
+                let execute = || steel_to_object(&call_fn(callback.id(), vec![to_val(item)?])?);
+                execute().map_err(|err| err.to_string())
+            })
+        });
+        let compare = callback("cmp")?.map(|callback| -> CompareItems {
+            Rc::new(move |left, right| {
+                let run = || {
+                    call_fn(
+                        callback.id(),
+                        vec![object_to_steel(left)?, object_to_steel(right)?],
+                    )
+                };
+                run()
+                    .map(|result| !absent(&result))
+                    .map_err(|err| err.to_string())
+            })
+        });
+        completion_editor::enable(
+            bool::from_steelval(&args[0])?,
+            client_id(&args[1])?,
+            buf_nr(&args[2])?,
+            CompletionOpts {
+                autotrigger: field("autotrigger")?.is_some_and(|v| !absent(v)),
+                convert,
+                compare,
+            },
+        )
+        .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-completion-extend-triggers!", 2, 2, |args| {
+        with_editor();
+        let chars = match &args[1] {
+            SteelVal::StringV(s) => s.chars().map(|c| c.to_string()).collect(),
+            _ => sequence::<String>(&args[1])?,
+        };
+        super::completion_editor::extend_triggers(client_id(&args[0])?, chars).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-semantic-tokens-enabled?", 0, 1, |args| {
+        let opt = value(args, 0).unwrap_or(&SteelVal::Void);
+        let buf = crate::runtime_rs::uv::steel::field(opt, "bufnr")?
+            .map(integer)
+            .transpose()?;
+        let key = "_lsp_enabled_semantic_tokens";
+        let global = match super::api::global_var(key) {
+            Object::Nil => Object::Bool(true),
+            global => global,
+        };
+        let local = buf
+            .map(|buf| super::api::buf_var(buf, key))
+            .unwrap_or(Object::Nil);
+        let enabled = match local {
+            Object::Nil => global.is_truthy(),
+            local => !matches!(global, Object::Bool(false)) && local.is_truthy(),
+        };
+        Ok(SteelVal::BoolV(enabled))
+    });
+    module
+}
