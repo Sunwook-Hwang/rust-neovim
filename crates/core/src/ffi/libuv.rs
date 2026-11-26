@@ -138,6 +138,7 @@ unsafe extern "C" {
     pub(crate) fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
     pub(crate) fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     pub(crate) fn uv_os_unsetenv(name: *const u8) -> i32;
+    pub(crate) fn uv_fileno(handle: *const c_void, fd: *mut c_void) -> i32;
     pub(crate) fn uv_pipe_init(loop_: *mut c_void, pipe: *mut c_void, ipc: i32) -> i32;
     pub(crate) fn uv_pipe_open(pipe: *mut c_void, fd: i32) -> i32;
     pub(crate) fn uv_random(
@@ -168,6 +169,10 @@ unsafe extern "C" {
     ) -> i32;
     pub(crate) fn uv_disable_stdio_inheritance();
     pub(crate) fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
+    pub(crate) fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32;
+    pub(crate) fn uv_os_uname(name: *mut c_void) -> i32;
+    pub(crate) fn uv_cpu_info(info: *mut *mut c_void, count: *mut i32) -> i32;
+    pub(crate) fn uv_free_cpu_info(info: *mut c_void, count: i32);
     pub(crate) fn uv_uptime(uptime: *mut f64) -> i32;
     pub(crate) fn uv_accept(server: *mut c_void, client: *mut c_void) -> i32;
     pub(crate) fn uv_async_init(
@@ -265,6 +270,7 @@ unsafe extern "C" {
         name: *mut c_void,
         namelen: *mut core::ffi::c_int,
     ) -> i32;
+    pub(crate) fn uv_tcp_init_ex(loop_: *mut c_void, handle: *mut c_void, flags: u32) -> i32;
     pub(crate) fn uv_tcp_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub(crate) fn uv_tcp_nodelay(handle: *mut c_void, enable: i32) -> i32;
     pub(crate) fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32;

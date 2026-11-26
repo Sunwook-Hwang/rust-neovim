@@ -11,8 +11,8 @@ use ::steel::{
     gc::Gc,
     primitives::bytevectors::bytes_to_list,
     rerrs::ErrorKind,
-    rvals::{FromSteelVal, IntoSteelVal, SteelByteVector, SteelHashMap},
-    steel_vm::builtin::BuiltInModule,
+    rvals::{FromSteelVal, IntoSteelVal, SteelByteVector, SteelHashMap, SteelVector},
+    steel_vm::builtin::{Arity, BuiltInModule},
 };
 use std::ffi::{CStr, CString};
 
@@ -32,6 +32,41 @@ where
     T: TryFrom<i64>,
 {
     T::try_from(i64::from_steelval(value)?).map_err(|_| invalid("integer is out of range"))
+}
+
+fn lua_text_number(text: &str) -> Option<f64> {
+    let text = text.trim_ascii();
+    let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
+    if let Some(digits) = unsigned
+        .strip_prefix("0b")
+        .or_else(|| unsigned.strip_prefix("0B"))
+    {
+        let number = u64::from_str_radix(digits, 2).ok()? as f64;
+        return Some(if text.starts_with('-') {
+            -number
+        } else {
+            number
+        });
+    }
+    let text = CString::new(text).ok()?;
+    let mut end = std::ptr::null_mut();
+    // SAFETY: text is a live NUL-terminated string and end is writable for strtod.
+    let number = unsafe { crate::ffi::libc_ext::strtod(text.as_ptr().cast(), &mut end) };
+    (end.cast_const() == text.as_bytes_with_nul().last()?
+        && end.cast_const() != text.as_ptr().cast())
+    .then_some(number)
+}
+
+pub(super) fn signal_number(value: Option<&SteelVal>) -> Result<i32> {
+    match value {
+        Some(SteelVal::IntV(number)) => Ok(*number as f64 as i32),
+        Some(SteelVal::NumV(number)) => Ok(*number as i32),
+        Some(SteelVal::StringV(text)) => lua_text_number(text)
+            .map(|number| number as i32)
+            .or_else(|| os::named_signal(text))
+            .ok_or_else(|| invalid("bad argument #2 to '?' (Invalid Signal name)")),
+        _ => Ok(15),
+    }
 }
 
 pub(crate) fn bytes(value: &SteelVal) -> Result<Vec<u8>> {
@@ -232,10 +267,85 @@ fn string(value: &CStr) -> SteelVal {
     }
 }
 
+fn lua_number(number: f64) -> Result<SteelVal> {
+    let integer = number as i64;
+    if integer as f64 == number {
+        integer.into_steelval()
+    } else {
+        number.into_steelval()
+    }
+}
+
 pub(crate) fn build_uv_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/uv");
     files::register(&mut module);
     handles::register(&mut module);
+
+    // These luv calls ignore extra arguments.
+    let arity = Arity::AtLeast(0);
+    module.register_native_fn(
+        "uv-hrtime",
+        |_| lua_number((os::hrtime_ns() as i64) as f64),
+        arity,
+    );
+    module.register_native_fn(
+        "uv-cwd",
+        |_| luv_result(os::cwd(), &[], |path| Ok(lua_bytes(path))),
+        arity,
+    );
+    module.register_native_fn(
+        "uv-os-homedir",
+        |_| luv_result(os::homedir(), &[], |path| Ok(lua_bytes(path))),
+        arity,
+    );
+    module.register_native_fn(
+        "uv-os-tmpdir",
+        |_| luv_result(os::tmpdir(), &[], |path| Ok(lua_bytes(path))),
+        arity,
+    );
+    module.register_native_fn(
+        "uv-os-uname",
+        |_| {
+            luv_result(os::uname(), &[], |name| {
+                record([
+                    ("sysname", string(&name.sysname)),
+                    ("release", string(&name.release)),
+                    ("version", string(&name.version)),
+                    ("machine", string(&name.machine)),
+                ])
+            })
+        },
+        arity,
+    );
+    module.register_native_fn(
+        "uv-cpu-info",
+        |_| {
+            luv_result(os::cpu_info(), &[], |cpus| {
+                let cpus = cpus
+                    .into_iter()
+                    .map(|cpu| {
+                        let times = record([
+                            ("user", lua_number(cpu.times.user as f64)?),
+                            ("nice", lua_number(cpu.times.nice as f64)?),
+                            ("sys", lua_number(cpu.times.sys as f64)?),
+                            ("idle", lua_number(cpu.times.idle as f64)?),
+                            ("irq", lua_number(cpu.times.irq as f64)?),
+                        ])?;
+                        let mut fields = vec![
+                            ("speed", lua_number(f64::from(cpu.speed))?),
+                            ("times", times),
+                        ];
+                        if let Some(model) = cpu.model {
+                            fields.push(("model", string(&model)));
+                        }
+                        record(fields)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(SteelVal::VectorV(SteelVector::from_iter(cpus)))
+            })
+        },
+        arity,
+    );
 
     bind!(module, "uv-now", 0, 0, |args| {
         {
@@ -244,13 +354,34 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
             unsafe { os::now_ms() }.into_steelval()
         }
     });
-    bind!(module, "uv-kill", 2, 2, |args| {
-        luv_result(
-            os::kill(integer(&args[0])?, integer(&args[1])?),
-            &[],
-            |()| Ok(SteelVal::BoolV(true)),
-        )
-    });
+    module.register_native_fn(
+        "uv-kill",
+        |args| {
+            let pid = match args.first() {
+                Some(SteelVal::IntV(pid)) => Ok(*pid as i32),
+                Some(SteelVal::NumV(pid)) => Ok(*pid as i64 as i32),
+                Some(SteelVal::StringV(pid)) => lua_text_number(pid)
+                    .map(|pid| pid as i64 as i32)
+                    .ok_or("string"),
+                None => Err("no value"),
+                Some(SteelVal::Void) => Err("nil"),
+                Some(SteelVal::BoolV(_)) => Err("boolean"),
+                Some(SteelVal::HashMapV(_) | SteelVal::ListV(_) | SteelVal::VectorV(_)) => {
+                    Err("table")
+                }
+                _ => Err("userdata"),
+            }
+            .map_err(|kind| {
+                invalid(format!(
+                    "bad argument #1 to '?' (number expected, got {kind})"
+                ))
+            })?;
+            luv_result(os::kill(pid, signal_number(args.get(1))?), &[], |()| {
+                Ok(SteelVal::IntV(0))
+            })
+        },
+        arity,
+    );
     bind!(module, "uv-os-gethostname", 0, 0, |args| {
         Ok(string(&uv(os::gethostname())?))
     });

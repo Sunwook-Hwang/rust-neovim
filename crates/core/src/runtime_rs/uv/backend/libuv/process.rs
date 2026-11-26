@@ -7,6 +7,7 @@ use crate::runtime_rs::uv::{
 use core::{
     cell::RefCell,
     ffi::{c_char, c_void},
+    mem::MaybeUninit,
     ptr,
 };
 use std::ffi::CStr;
@@ -44,9 +45,13 @@ struct Options {
     gid: crate::filesystem::operations::Owner,
 }
 
+const SET_UID: u32 = 1;
+const SET_GID: u32 = 1 << 1;
+const VERBATIM: u32 = 1 << 2;
 const DETACHED: u32 = 1 << 3;
 const HIDE: u32 = 1 << 4;
 const INHERIT_FD: u32 = 0x02;
+const INHERIT_STREAM: u32 = 0x04;
 const CREATE_PIPE: u32 = 0x01;
 const READABLE_PIPE: u32 = 0x10;
 const WRITABLE_PIPE: u32 = 0x20;
@@ -63,6 +68,28 @@ fn stdio(spec: StdioSpec) -> UvResult<Stdio> {
             flags: INHERIT_FD,
             data: StdioData { fd },
         },
+        StdioSpec::Pipe(pipe) => {
+            let stream = handles::handle_ptr(pipe.0, HandleKind::Pipe)?;
+            let flags = if stream_has_fd(stream) {
+                INHERIT_STREAM
+            } else {
+                CREATE_PIPE | READABLE_PIPE | WRITABLE_PIPE
+            };
+            Stdio {
+                flags,
+                data: StdioData { stream },
+            }
+        }
+        StdioSpec::Tcp(tcp) => {
+            let stream = handles::handle_ptr(tcp.0, HandleKind::Tcp)?;
+            if !stream_has_fd(stream) {
+                return Err(UvError::INVALID);
+            }
+            Stdio {
+                flags: INHERIT_STREAM,
+                data: StdioData { stream },
+            }
+        }
         StdioSpec::ChildReads(pipe) | StdioSpec::ChildWrites(pipe) => {
             let direction = match spec {
                 StdioSpec::ChildReads(_) => READABLE_PIPE,
@@ -76,6 +103,13 @@ fn stdio(spec: StdioSpec) -> UvResult<Stdio> {
             }
         }
     })
+}
+
+fn stream_has_fd(stream: *const c_void) -> bool {
+    let mut fd = MaybeUninit::<isize>::uninit();
+    // SAFETY: called with a valid typed stream. An isize-sized slot fits uv_os_fd_t
+    // (a Windows HANDLE or Unix int), and only the status is inspected.
+    (unsafe { ffi::uv_fileno(stream, fd.as_mut_ptr().cast()) }) == 0
 }
 
 unsafe extern "C" fn exited(raw: *mut c_void, code: i64, signal: i32) {
@@ -110,19 +144,38 @@ pub(crate) fn spawn(
             .chain([ptr::null()])
             .collect()
     });
-    let [stdin, stdout, stderr] = options.stdio;
-    let mut streams = [stdio(stdin)?, stdio(stdout)?, stdio(stderr)?];
+    let mut streams = options
+        .stdio
+        .iter()
+        .copied()
+        .map(stdio)
+        .collect::<UvResult<Vec<_>>>()?;
+    let count = i32::try_from(streams.len()).map_err(|_| UvError::INVALID)?;
+    let flags = [
+        (options.uid.is_some(), SET_UID),
+        (options.gid.is_some(), SET_GID),
+        (options.verbatim, VERBATIM),
+        (options.detach, DETACHED),
+        (options.hide, HIDE),
+    ]
+    .into_iter()
+    .filter_map(|(set, flag)| set.then_some(flag))
+    .fold(0, core::ops::BitOr::bitor);
     let raw_options = Options {
         exit: exited,
         file: file.as_ptr(),
         args: args.as_ptr(),
         env: env.as_ref().map_or(ptr::null(), |env| env.as_ptr()),
         cwd: options.cwd.map_or(ptr::null(), CStr::as_ptr),
-        flags: (u32::from(options.detach) * DETACHED) | (u32::from(options.hide) * HIDE),
-        stdio_count: streams.len() as i32,
-        stdio: streams.as_mut_ptr(),
-        uid: 0,
-        gid: 0,
+        flags,
+        stdio_count: count,
+        stdio: if streams.is_empty() {
+            ptr::null_mut()
+        } else {
+            streams.as_mut_ptr()
+        },
+        uid: options.uid.unwrap_or_default(),
+        gid: options.gid.unwrap_or_default(),
     };
     let id = ProcessId(handles::register_handle(
         HandleKind::Process,

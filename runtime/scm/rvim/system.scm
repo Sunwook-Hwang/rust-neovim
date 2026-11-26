@@ -1,10 +1,8 @@
-;; rvim/system — Async process execution facade.
-;; Transitional rvim/bridge until Chunk D's native rvim/system lands (M4).
+;; rvim/system — Public facade for native process execution.
 
-(require-builtin rvim/bridge)
+(require-builtin rvim/system)
 
 (provide
   system)
 
-(define (system cmd . rest)
-  (lua/call "vim" "system" (apply vector (cons cmd rest))))
+(define system system-run)

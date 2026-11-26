@@ -232,13 +232,14 @@ fn spawn_pipes(
             argv: &argv,
             cwd: cwd.as_deref(),
             env: env.as_deref(),
-            stdio: [
+            stdio: &[
                 stdin.map_or(StdioSpec::Ignore, StdioSpec::ChildReads),
                 stdout.map_or(StdioSpec::Ignore, StdioSpec::ChildWrites),
                 stderr.map_or(StdioSpec::Ignore, StdioSpec::ChildWrites),
             ],
             detach: options.detached,
             hide: true,
+            ..process::SpawnOptions::default()
         },
         move |status| {
             let Some(id) = exit_id.get() else { return };

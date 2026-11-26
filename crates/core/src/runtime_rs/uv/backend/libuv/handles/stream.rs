@@ -21,7 +21,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct TcpId(HandleId);
+pub(crate) struct TcpId(pub(in crate::runtime_rs::uv) HandleId);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct PipeId(pub(in crate::runtime_rs::uv) HandleId);
@@ -220,6 +220,43 @@ pub(crate) fn tcp_new() -> UvResult<TcpId> {
     .map(TcpId)
 }
 
+pub(crate) fn tcp_new_with_flags(flags: u32) -> UvResult<TcpId> {
+    register_handle(HandleKind::Tcp, |loop_, tcp| {
+        // SAFETY: register_handle supplies stable storage on the live main loop.
+        unsafe { ffi::uv_tcp_init_ex(loop_, tcp, flags) }
+    })
+    .map(TcpId)
+}
+
+pub(crate) fn tcp_family_flag(name: &str) -> Option<u32> {
+    Some(match name {
+        "unix" => 1,
+        "inet" => 2,
+        "inet6" => u32::from(AF_INET6),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "as25" => 3,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "ipx" => 4,
+        #[cfg(target_os = "windows")]
+        "ipx" => 6,
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
+        "ipx" => 23,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "appletalk" => 5,
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        "appletalk" => 16,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "atmpvc" => 8,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "x25" => 9,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "netlink" => 16,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        "packet" => 17,
+        _ => return None,
+    })
+}
+
 pub(crate) fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
     let mut storage = SocketStorage([0; 128]);
     let address = storage.0.as_mut_ptr().cast();
@@ -277,21 +314,40 @@ pub(crate) fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
 
 unsafe extern "C" fn connection_ready(handle: *mut c_void, code: i32) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv passes the initialized TCP listener with its ID in the data field.
+        // SAFETY: libuv passes the initialized listener with its ID in the data field.
         let Some(id) = (unsafe { handle_id(handle) }) else {
             return;
         };
-        dispatch(
-            id,
-            HandleKind::Tcp,
-            |entry| &mut entry.event,
-            |event| {
-                if let EventCallback::Connection(callback) = event {
-                    callback(status(code));
-                }
-            },
-        );
+        if let Some(kind @ (HandleKind::Tcp | HandleKind::Pipe)) = active_kind(id) {
+            dispatch(
+                id,
+                kind,
+                |entry| &mut entry.event,
+                |event| {
+                    if let EventCallback::Connection(callback) = event {
+                        callback(status(code));
+                    }
+                },
+            );
+        }
     });
+}
+
+fn listen(
+    id: HandleId,
+    kind: HandleKind,
+    backlog: i32,
+    callback: impl FnMut(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    let handle = handle_ptr(id, kind)?;
+    // SAFETY: the registry owns the active stream and libuv defers connection_ready.
+    status(unsafe { ffi::uv_listen(handle, backlog, connection_ready) })?;
+    update_callback(
+        id,
+        kind,
+        |entry| &mut entry.event,
+        Some(EventCallback::Connection(Box::new(callback))),
+    )
 }
 
 pub(crate) fn tcp_listen(
@@ -299,25 +355,42 @@ pub(crate) fn tcp_listen(
     backlog: i32,
     callback: impl FnMut(UvResult<()>) + 'static,
 ) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: the registry owns the active TCP stream and libuv defers connection_ready.
-    status(unsafe { ffi::uv_listen(handle, backlog, connection_ready) })?;
-    update_callback(
-        id.0,
-        HandleKind::Tcp,
-        |entry| &mut entry.event,
-        Some(EventCallback::Connection(Box::new(callback))),
-    )
+    listen(id.0, HandleKind::Tcp, backlog, callback)
 }
 
-pub(crate) fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
-    let server = handle_ptr(server.0, HandleKind::Tcp)?;
-    let client = handle_ptr(client.0, HandleKind::Tcp)?;
+pub(crate) fn pipe_listen(
+    id: PipeId,
+    backlog: i32,
+    callback: impl FnMut(UvResult<()>) + 'static,
+) -> UvResult<()> {
+    listen(id.0, HandleKind::Pipe, backlog, callback)
+}
+
+fn accept(
+    server: HandleId,
+    server_kind: HandleKind,
+    client: HandleId,
+    client_kind: HandleKind,
+) -> UvResult<()> {
+    let server = handle_ptr(server, server_kind)?;
+    let client = handle_ptr(client, client_kind)?;
     if server == client {
         return Err(INVALID);
     }
-    // SAFETY: both handles are distinct TCP streams owned by the same main-loop registry.
+    // SAFETY: both handles are distinct streams owned by the same main-loop registry.
     status(unsafe { ffi::uv_accept(server, client) })
+}
+
+pub(crate) fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
+    accept(server.0, HandleKind::Tcp, client.0, HandleKind::Tcp)
+}
+
+pub(crate) fn pipe_accept(server: PipeId, client: PipeId) -> UvResult<()> {
+    accept(server.0, HandleKind::Pipe, client.0, HandleKind::Pipe)
+}
+
+pub(crate) fn pipe_accept_tcp(server: PipeId, client: TcpId) -> UvResult<()> {
+    accept(server.0, HandleKind::Pipe, client.0, HandleKind::Tcp)
 }
 
 unsafe extern "C" fn completed(request: *mut c_void, code: i32) {
@@ -356,9 +429,13 @@ pub(crate) fn tcp_connect_tracked(
 }
 
 pub(crate) fn pipe_new() -> UvResult<PipeId> {
+    pipe_new_with_ipc(false)
+}
+
+pub(crate) fn pipe_new_with_ipc(ipc: bool) -> UvResult<PipeId> {
     register_handle(HandleKind::Pipe, |loop_, pipe| {
         // SAFETY: register_handle provides a live loop and stable pipe storage.
-        unsafe { ffi::uv_pipe_init(loop_, pipe, 0) }
+        unsafe { ffi::uv_pipe_init(loop_, pipe, i32::from(ipc)) }
     })
     .map(PipeId)
 }
@@ -369,29 +446,48 @@ pub(crate) fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
     status(unsafe { ffi::uv_pipe_open(handle, fd) })
 }
 
+pub(crate) fn pipe_bind(id: PipeId, name: &CStr) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: the registry retains the live pipe, and bind borrows the name for this call.
+    status(unsafe { ffi::uv_pipe_bind2(handle, name.as_ptr().cast(), name.to_bytes().len(), 0) })
+}
+
+fn connect_pipe(id: PipeId, name: &CStr, flags: u32, completion: Completion) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    Request::submit(UV_CONNECT, completion, |request| {
+        // SAFETY: the active pipe and connect storage outlive submission; libuv copies name.
+        unsafe {
+            ffi::uv_pipe_connect2(
+                request,
+                handle,
+                name.as_ptr(),
+                name.to_bytes().len(),
+                flags,
+                completed,
+            )
+        }
+    })
+}
+
 pub(crate) fn pipe_connect(
     id: PipeId,
     name: &CStr,
     callback: impl FnOnce(UvResult<()>) + 'static,
 ) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    Request::submit(
-        UV_CONNECT,
+    connect_pipe(
+        id,
+        name,
+        UV_PIPE_NO_TRUNCATE,
         Completion::untracked(Some(Box::new(callback))),
-        |request| {
-            // SAFETY: the active pipe and connect storage outlive submission; libuv copies name.
-            unsafe {
-                ffi::uv_pipe_connect2(
-                    request,
-                    handle,
-                    name.as_ptr(),
-                    name.to_bytes().len(),
-                    UV_PIPE_NO_TRUNCATE,
-                    completed,
-                )
-            }
-        },
     )
+}
+
+pub(crate) fn pipe_connect_tracked(
+    id: PipeId,
+    name: &CStr,
+    callback: Option<StreamCompletion>,
+) -> UvResult<StreamRequest> {
+    Completion::track(callback, |completion| connect_pipe(id, name, 0, completion))
 }
 
 unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *mut c_void) {
@@ -572,6 +668,16 @@ pub(crate) fn tcp_write_tracked(
     })
 }
 
+pub(crate) fn pipe_write_tracked(
+    id: PipeId,
+    bytes: &[u8],
+    callback: Option<StreamCompletion>,
+) -> UvResult<StreamRequest> {
+    Completion::track(callback, |completion| {
+        write(id.0, HandleKind::Pipe, bytes, completion)
+    })
+}
+
 pub(crate) fn pipe_write(
     id: PipeId,
     bytes: &[u8],
@@ -602,6 +708,15 @@ pub(crate) fn tcp_shutdown_tracked(
 ) -> UvResult<StreamRequest> {
     Completion::track(callback, |completion| {
         shutdown(id.0, HandleKind::Tcp, completion)
+    })
+}
+
+pub(crate) fn pipe_shutdown_tracked(
+    id: PipeId,
+    callback: Option<StreamCompletion>,
+) -> UvResult<StreamRequest> {
+    Completion::track(callback, |completion| {
+        shutdown(id.0, HandleKind::Pipe, completion)
     })
 }
 

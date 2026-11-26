@@ -109,6 +109,115 @@ pub(crate) unsafe fn homedir_into(buf: *mut u8, size: &mut usize) -> i32 {
     unsafe { ffi::uv_os_homedir(buf, size) }
 }
 
+fn luv_path(query: unsafe extern "C" fn(*mut u8, *mut usize) -> i32) -> UvResult<Vec<u8>> {
+    // Luv uses a fixed 2048-byte buffer and returns ENOBUFS for longer paths.
+    let mut buffer = [0; 2048];
+    let mut size = buffer.len();
+    // SAFETY: The three libuv path queries initialize at most the input capacity bytes
+    // and update size to the byte length without the terminator on success.
+    UvError::from_status(unsafe { query(buffer.as_mut_ptr(), &mut size) })?;
+    Ok(buffer[..size].to_vec())
+}
+
+pub(crate) fn cwd() -> UvResult<Vec<u8>> {
+    luv_path(ffi::uv_cwd)
+}
+
+pub(crate) fn homedir() -> UvResult<Vec<u8>> {
+    luv_path(ffi::uv_os_homedir)
+}
+
+pub(crate) fn tmpdir() -> UvResult<Vec<u8>> {
+    luv_path(ffi::uv_os_tmpdir)
+}
+
+pub(crate) struct Uname {
+    pub(crate) sysname: CString,
+    pub(crate) release: CString,
+    pub(crate) version: CString,
+    pub(crate) machine: CString,
+}
+
+pub(crate) fn uname() -> UvResult<Uname> {
+    // uv_utsname_t contains four consecutive char[256] fields in this order.
+    let mut fields = [[0u8; 256]; 4];
+    // SAFETY: fields matches uv_utsname_t size and byte alignment.
+    UvError::from_status(unsafe { ffi::uv_os_uname(fields.as_mut_ptr().cast()) })?;
+    let [sysname, release, version, machine] = fields.map(|field| {
+        // SAFETY: On success uv_os_uname guarantees a NUL terminator in each field.
+        unsafe { CStr::from_ptr(field.as_ptr().cast()) }.to_owned()
+    });
+    Ok(Uname {
+        sysname,
+        release,
+        version,
+        machine,
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct CpuTimes {
+    pub(crate) user: u64,
+    pub(crate) nice: u64,
+    pub(crate) sys: u64,
+    pub(crate) idle: u64,
+    pub(crate) irq: u64,
+}
+
+#[repr(C)]
+struct NativeCpuInfo {
+    model: *const c_char,
+    speed: i32,
+    times: CpuTimes,
+}
+
+pub(crate) struct CpuInfo {
+    pub(crate) model: Option<CString>,
+    pub(crate) speed: i32,
+    pub(crate) times: CpuTimes,
+}
+
+struct NativeCpuList {
+    entries: *mut c_void,
+    count: i32,
+}
+
+impl Drop for NativeCpuList {
+    fn drop(&mut self) {
+        // SAFETY: Libuv's outputs are initially null/zero and freeable even on failure.
+        unsafe { ffi::uv_free_cpu_info(self.entries, self.count) };
+    }
+}
+
+pub(crate) fn cpu_info() -> UvResult<Vec<CpuInfo>> {
+    let mut list = NativeCpuList {
+        entries: ptr::null_mut(),
+        count: 0,
+    };
+    // SAFETY: Both output pointers are writable for uv_cpu_info.
+    UvError::from_status(unsafe { ffi::uv_cpu_info(&mut list.entries, &mut list.count) })?;
+    if list.count == 0 {
+        return Ok(Vec::new());
+    }
+    // SAFETY: A successful call returned count initialized uv_cpu_info_t entries.
+    // NativeCpuInfo has the C layout, and list frees the array after conversion.
+    let native = unsafe {
+        core::slice::from_raw_parts(list.entries.cast::<NativeCpuInfo>(), list.count as usize)
+    };
+    Ok(native
+        .iter()
+        .map(|cpu| CpuInfo {
+            model: (!cpu.model.is_null()).then(|| {
+                // SAFETY: The non-null model is a NUL-terminated string owned by list.
+                unsafe { CStr::from_ptr(cpu.model) }.to_owned()
+            }),
+            speed: cpu.speed,
+            times: cpu.times,
+        })
+        .collect())
+}
+
 /// # Safety
 /// name must be a C string and buf must be writable for the capacity passed in size.
 pub(crate) unsafe fn getenv_into(name: *const u8, buf: *mut u8, size: &mut usize) -> i32 {
