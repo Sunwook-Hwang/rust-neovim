@@ -435,21 +435,31 @@ pub(crate) unsafe fn get_lines_steel(
         return SteelVal::VectorV(SteelVector::from_iter(core::iter::empty()));
     };
     let host = (&raw const reovim_memline_host).cast::<memline::Host>();
-    SteelVal::VectorV(SteelVector::from_iter((0..size).map(|offset| {
+    let build_line = |offset: usize, pool: Option<&mut ::steel::rvals::string_pool::StringPool>| {
         // SAFETY: the line is in the normalized range. Its bytes are copied before the next read.
         let (data, len) =
             unsafe { memline::ml_get_with_length(buffer, first + offset as i32, host) };
-        let mut text = if data.is_null() || len == 0 {
-            std::string::String::new()
-        } else {
-            // SAFETY: The memline lookup supplies an initialized slice of this length.
-            let bytes = unsafe { core::slice::from_raw_parts(data, len as usize) };
-            match core::str::from_utf8(bytes) {
-                Ok(text) => text.to_owned(),
-                Err(_) => std::string::String::from_utf8_lossy(bytes).into_owned(),
-            }
+        if data.is_null() || len == 0 {
+            return SteelVal::StringV(match pool {
+                Some(p) => p.from_str(""),
+                None => SteelString::from(""),
+            });
+        }
+        // SAFETY: The memline lookup supplies an initialized slice of this length.
+        let bytes = unsafe { core::slice::from_raw_parts(data, len as usize) };
+        if !bytes.contains(&b'\n')
+            && let Ok(valid) = core::str::from_utf8(bytes)
+        {
+            return SteelVal::StringV(match pool {
+                Some(p) => p.from_str(valid),
+                None => SteelString::from(valid),
+            });
+        }
+        let mut text = match core::str::from_utf8(bytes) {
+            Ok(valid) => valid.to_owned(),
+            Err(_) => std::string::String::from_utf8_lossy(bytes).into_owned(),
         };
-        if let Some(first_newline) = text.find('\n')
+        if let Some(first_newline) = text.as_bytes().iter().position(|&b| b == b'\n')
             && !text.as_bytes()[..first_newline].contains(&0)
         {
             // SAFETY: replacing ASCII LF with ASCII NUL preserves UTF-8.
@@ -463,7 +473,16 @@ pub(crate) unsafe fn get_lines_steel(
             }
         }
         SteelVal::StringV(SteelString::from(text))
-    })))
+    };
+
+    if let Some(vec) = ::steel::rvals::string_pool::with_pool(|pool| {
+        SteelVector::from_iter((0..size).map(|offset| build_line(offset, Some(pool))))
+    }) {
+        return SteelVal::VectorV(vec);
+    }
+    SteelVal::VectorV(SteelVector::from_iter(
+        (0..size).map(|offset| build_line(offset, None)),
+    ))
 }
 
 unsafe fn get_text(

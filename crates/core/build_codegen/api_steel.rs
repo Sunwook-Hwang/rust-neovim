@@ -47,6 +47,7 @@ fn is_non_reentrant_leaf(api_name: &str) -> bool {
             | "nvim_get_mode"
             | "nvim_strwidth"
             | "nvim_get_option_value"
+            | "nvim_buf_get_lines"
     )
 }
 

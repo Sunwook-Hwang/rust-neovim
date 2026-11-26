@@ -7,20 +7,23 @@
 
 #![allow(dead_code)]
 
+use core::cell::RefCell;
 use core::mem::MaybeUninit;
 use core::ptr;
 
 use steel::rerrs::ErrorKind;
+use steel::rvals::SteelString;
 use steel::steel_vm::VmCore;
 use steel::steel_vm::builtin::{
     Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
 };
 use steel::{SteelErr, SteelVal};
 
-use crate::api::helpers::api_free_object;
+use crate::api::helpers::{self as api_helpers, api_free_object};
 use crate::api::options::Options as OptionOpts;
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::input::mapping::KeymapOptions;
+use crate::options::{self, OptionData, OptionString, OptionValue};
 
 use crate::steel::convert::{
     ArenaGuard, api_error_to_steel, object_to_steel, steel_to_keymap_ref, steel_to_object,
@@ -297,6 +300,91 @@ fn call_set_option_value(
     Ok(SteelVal::Void)
 }
 
+// 32-slot direct-mapped cache for `options::lookup::find(name_bytes)`.
+// Option indices are compile-time constants, so cached entries never go stale.
+// Each slot stores a NUL-terminated copy (`bytes[len] == 0`) so `fast_o_set`
+// avoids per-call `StackCString` copying for option names <= 32 bytes.
+#[derive(Clone, Copy)]
+struct OptIdxSlot {
+    bytes: [u8; 33],
+    len: u8,
+    idx: i32,
+}
+
+impl OptIdxSlot {
+    const EMPTY: Self = Self {
+        bytes: [0; 33],
+        len: 0,
+        idx: -1,
+    };
+}
+
+thread_local! {
+    static OPT_IDX_CACHE: RefCell<[OptIdxSlot; 32]> = const { RefCell::new([OptIdxSlot::EMPTY; 32]) };
+}
+
+#[inline]
+fn lookup_option_index_cached(name_bytes: &[u8]) -> i32 {
+    let len = name_bytes.len();
+    if len == 0 || len > 32 {
+        return options::lookup::find(name_bytes);
+    }
+    let slot_idx = (len ^ (name_bytes[0] as usize) ^ (name_bytes[len - 1] as usize)) & 31;
+    OPT_IDX_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let slot = &mut cache[slot_idx];
+        if slot.idx >= 0 && slot.len as usize == len && &slot.bytes[..len] == name_bytes {
+            return slot.idx;
+        }
+        let found = options::lookup::find(name_bytes);
+        if found >= 0 {
+            slot.bytes[..len].copy_from_slice(name_bytes);
+            slot.bytes[len] = 0;
+            slot.len = len as u8;
+            slot.idx = found;
+        }
+        found
+    })
+}
+
+#[inline]
+fn lookup_option_with_cstr<R>(name_bytes: &[u8], f: impl FnOnce(i32, *const u8) -> R) -> Option<R> {
+    let len = name_bytes.len();
+    if len == 0 || len > 32 {
+        let idx = options::lookup::find(name_bytes);
+        if idx < 0 {
+            return None;
+        }
+        let mut c = StackCString::from_bytes(name_bytes);
+        return Some(f(idx, c.as_api_string().data));
+    }
+    let slot_idx = (len ^ (name_bytes[0] as usize) ^ (name_bytes[len - 1] as usize)) & 31;
+    // Copy the 33-byte NUL-terminated buffer out before invoking `f` (which may trigger
+    // `OptionSet` autocmds and re-enter Steel).
+    let (idx, cbuf) = OPT_IDX_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let slot = &mut cache[slot_idx];
+        if slot.idx >= 0 && slot.len as usize == len && &slot.bytes[..len] == name_bytes {
+            return (slot.idx, slot.bytes);
+        }
+        let found = options::lookup::find(name_bytes);
+        if found >= 0 {
+            slot.bytes[..len].copy_from_slice(name_bytes);
+            slot.bytes[len] = 0;
+            slot.len = len as u8;
+            slot.idx = found;
+            (found, slot.bytes)
+        } else {
+            (-1, [0; 33])
+        }
+    });
+    if idx < 0 {
+        None
+    } else {
+        Some(f(idx, cbuf.as_ptr()))
+    }
+}
+
 fn fast_o_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() != 1 {
         return Err(SteelErr::new(
@@ -304,19 +392,179 @@ fn fast_o_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "o/get: expected 1 argument (name)".into(),
         ));
     }
-    call_get_option_value(&args[0], empty_option_dict())
+    if !crate::steel::is_deferred_safe() {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "E5560: nvim_get_option_value must not be called in a fast event context".into(),
+        ));
+    }
+    let name_bytes = extract_str_bytes(&args[0], "opt/get: name must be a string")?;
+    let idx = lookup_option_index_cached(name_bytes);
+    if idx < 0 {
+        return call_get_option_value(&args[0], empty_option_dict());
+    }
+    // SAFETY: Runs on the editor main thread; `idx` is a valid option index and
+    // `flags=0` directly reads the current buffer/window option value without context switch.
+    let (value, opts_host) = unsafe {
+        let host = (*crate::api::vim::vim_hf::grids()).options();
+        let val = options::reovim_get_option_value(idx, 0, host);
+        (val, host)
+    };
+    if value.kind == -1 {
+        // SAFETY: Free any partial option value and delegate to full API for exact error.
+        unsafe { options::reovim_optval_free(value, opts_host) };
+        return call_get_option_value(&args[0], empty_option_dict());
+    }
+    match value.kind {
+        // SAFETY: `value.kind == 0` is a boolean option.
+        0 => Ok(SteelVal::BoolV(unsafe { value.data.boolean } != 0)),
+        // SAFETY: `value.kind == 1` is an integer option.
+        1 => Ok(SteelVal::IntV(unsafe { value.data.number } as isize)),
+        2 => {
+            // SAFETY: `value.kind == 2` is an owned `OptionString`; copy into `SteelString`
+            // then free the option value.
+            let s = unsafe {
+                let raw = value.data.string;
+                let out = if raw.data.is_null() || raw.size == 0 {
+                    SteelString::from("")
+                } else {
+                    let bytes = core::slice::from_raw_parts(raw.data, raw.size);
+                    match core::str::from_utf8(bytes) {
+                        Ok(valid) => SteelString::from(valid),
+                        Err(_) => SteelString::from(String::from_utf8_lossy(bytes).into_owned()),
+                    }
+                };
+                options::reovim_optval_free(value, opts_host);
+                out
+            };
+            Ok(SteelVal::StringV(s))
+        }
+        _ => {
+            // SAFETY: Free unexpected kind and fall back to full API.
+            unsafe { options::reovim_optval_free(value, opts_host) };
+            call_get_option_value(&args[0], empty_option_dict())
+        }
+    }
+}
+
+#[inline(never)]
+fn fast_o_set_string(name_bytes: &[u8], s: &[u8]) -> Result<SteelVal, SteelErr> {
+    let mut val_c = StackCString::from_bytes(s);
+    let api_s = val_c.as_api_string();
+    let optval = OptionValue {
+        kind: 2,
+        data: OptionData {
+            string: OptionString {
+                data: api_s.data,
+                size: api_s.size,
+            },
+        },
+    };
+    let Some(res) = lookup_option_with_cstr(name_bytes, |idx, name_ptr| {
+        // SAFETY: Main thread; `name_ptr` and `optval` stay live across the call.
+        let msg = unsafe {
+            let host = (*crate::api::vim::vim_hf::grids()).options();
+            let saved = api_helpers::reovim_api_api_set_sctx(
+                crate::api::vim::vim_hf::helpers(),
+                LUA_INTERNAL_CALL,
+            );
+            let m = options::reovim_set_option_value_handle_tty(name_ptr, idx, optval, 0, host);
+            *api_helpers::helpers_hf::script() = saved;
+            m
+        };
+        if !msg.is_null() {
+            let mut err = ApiError {
+                kind: -1,
+                message: ptr::null_mut(),
+            };
+            // SAFETY: `msg` is a NUL-terminated option error string; `err` is stack-owned.
+            unsafe {
+                let host = (*crate::api::vim::vim_hf::grids()).options();
+                (*host).option_api_error(&mut err, msg);
+                return Err(api_error_to_steel(&mut err, ptr::null()));
+            }
+        }
+        Ok(SteelVal::Void)
+    }) else {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            format!("Unknown option '{}'", String::from_utf8_lossy(name_bytes)),
+        ));
+    };
+    res
 }
 
 fn fast_o_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
-    let _vm_guard = crate::steel::push_vm_core(ctx);
-    Some(if args.len() != 2 {
-        Err(SteelErr::new(
-            ErrorKind::ArityMismatch,
-            "o/set: expected 2 arguments (name, val)".into(),
-        ))
+    // Only push `VmCore` when `OptionSet` autocommands exist and could re-enter Steel.
+    // SAFETY: Main-thread read of the editor event bitmask.
+    let has_optionset = unsafe {
+        crate::value::window::eval_retired::reovim_window_has_event(crate::options::OPTIONSET_EVENT)
+    };
+    let _vm_guard = if has_optionset {
+        Some(crate::steel::push_vm_core(ctx))
     } else {
-        call_set_option_value(&args[0], &args[1], empty_option_dict())
-    })
+        None
+    };
+    Some((|| {
+        if args.len() != 2 {
+            return Err(SteelErr::new(
+                ErrorKind::ArityMismatch,
+                "o/set: expected 2 arguments (name, val)".into(),
+            ));
+        }
+        if !crate::steel::is_deferred_safe() {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                "E5560: nvim_set_option_value must not be called in a fast event context".into(),
+            ));
+        }
+        let name_bytes = extract_str_bytes(&args[0], "opt/set: name must be a string")?;
+        let optval = match &args[1] {
+            SteelVal::BoolV(b) => OptionValue {
+                kind: 0,
+                data: OptionData {
+                    boolean: i32::from(*b),
+                },
+            },
+            SteelVal::IntV(n) => OptionValue {
+                kind: 1,
+                data: OptionData { number: *n as i64 },
+            },
+            SteelVal::StringV(s) => return fast_o_set_string(name_bytes, s.as_bytes()),
+            _ => return call_set_option_value(&args[0], &args[1], empty_option_dict()),
+        };
+        let Some(res) = lookup_option_with_cstr(name_bytes, |idx, name_ptr| {
+            // SAFETY: Runs on the editor main thread; `name_ptr` and scalar `optval` remain
+            // live across `reovim_set_option_value_handle_tty` (`flags=0` on current context)
+            // and `sctx` is restored immediately.
+            let msg = unsafe {
+                let host = (*crate::api::vim::vim_hf::grids()).options();
+                let saved = api_helpers::reovim_api_api_set_sctx(
+                    crate::api::vim::vim_hf::helpers(),
+                    LUA_INTERNAL_CALL,
+                );
+                let m = options::reovim_set_option_value_handle_tty(name_ptr, idx, optval, 0, host);
+                *api_helpers::helpers_hf::script() = saved;
+                m
+            };
+            if !msg.is_null() {
+                let mut err = ApiError {
+                    kind: -1,
+                    message: ptr::null_mut(),
+                };
+                // SAFETY: `msg` is a NUL-terminated option error string; `err` is stack-owned.
+                unsafe {
+                    let host = (*crate::api::vim::vim_hf::grids()).options();
+                    (*host).option_api_error(&mut err, msg);
+                    return Err(api_error_to_steel(&mut err, ptr::null()));
+                }
+            }
+            Ok(SteelVal::Void)
+        }) else {
+            return call_set_option_value(&args[0], &args[1], empty_option_dict());
+        };
+        res
+    })())
 }
 
 fn fast_bo_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {

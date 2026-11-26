@@ -1524,7 +1524,7 @@ fn steel_overlay_on_and_api_steel_renderer_cover_all_public_apis() {
             names.contains(&required),
             "steel_api_bindings missing {required}"
         );
-        let kind = if required == "nvim_get_option_value" {
+        let kind = if matches!(required, "nvim_get_option_value" | "nvim_buf_get_lines") {
             "Reference"
         } else {
             "Context"
