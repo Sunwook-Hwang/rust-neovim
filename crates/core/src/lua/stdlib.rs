@@ -225,7 +225,7 @@ impl StdlibHost {
     }
     #[inline(always)]
     pub(crate) fn open_lpeg(&self) -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
-        retired::luaopen_lpeg
+        super::lpeg::open
     }
     #[inline(always)]
     pub(crate) fn diff(&self) -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
@@ -866,12 +866,12 @@ stdlib!(reovim_lua_std_add_stdlib,(h,state:*mut State,is_thread:bool)->(),{
     pop(state, 3);
     (h.open_lpeg())(state);
     lua_pushvalue(state, -1);
-    lua_setfield(state, -4, c"lpeg".as_ptr().cast());
+    lua_setfield(state, -3, c"lpeg".as_ptr().cast());
     lua_getfield(state, -10002, c"package".as_ptr().cast());
     lua_getfield(state, -1, c"loaded".as_ptr().cast());
     lua_pushvalue(state, -3);
     lua_setfield(state, -2, c"lpeg".as_ptr().cast());
-    pop(state, 4);
+    pop(state, 3);
     register(state, c"diff".as_ptr().cast(), h.diff());
     (h.new_json())(state);
     lua_setfield(state, -2, c"json".as_ptr().cast());

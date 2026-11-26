@@ -1,7 +1,7 @@
 //! Build script for the standalone `rvi` binary crate.
 //!
 //! Links ONLY the external C libraries (`luajit-5.1`, `uv`, `luv`,
-//! `tree-sitter`, `lpeg`, `iconv`, and platform system
+//! `tree-sitter`, `iconv`, and platform system
 //! libs). No Neovim core or vendored `.c` files are compiled or linked.
 
 use std::{env, path::PathBuf};
@@ -101,11 +101,9 @@ fn link_external_c_libraries(target_os: &str) {
     let dylib_ext = if target_os == "macos" { "dylib" } else { "so" };
 
     // External C libraries matching upstream Neovim's link list (zero Neovim core C).
-    // Prefer static archives for libraries that Homebrew/system builds ship statically,
-    // and dylib for libraries typically shipped dynamically (lpeg).
+    // Prefer static archives when both kinds are available.
     let external_libs: &[(&str, bool)] = &[
         ("luv", true),
-        ("lpeg", false),
         ("tree-sitter", true),
         ("luajit-5.1", true),
         ("uv", true),
