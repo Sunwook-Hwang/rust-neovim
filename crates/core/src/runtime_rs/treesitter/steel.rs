@@ -12,7 +12,7 @@ use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
-use super::{language, start, stop};
+use super::{language, start_in_editor, stop_in_editor};
 
 fn guard<T, F: FnOnce() -> Result<T, SteelErr>>(f: F) -> Result<T, SteelErr> {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
@@ -77,7 +77,8 @@ fn ts_start(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 ));
             }
         };
-        start(bufnr, lang.as_deref()).map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
+        start_in_editor(bufnr, lang.as_deref())
+            .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
         Ok(SteelVal::BoolV(true))
     })
 }
@@ -94,7 +95,7 @@ fn ts_stop(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 ));
             }
         };
-        Ok(SteelVal::BoolV(stop(bufnr)))
+        Ok(SteelVal::BoolV(stop_in_editor(bufnr)))
     })
 }
 

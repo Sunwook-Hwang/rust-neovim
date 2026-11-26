@@ -2,6 +2,7 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub mod editor;
 pub mod highlighter;
 pub mod language;
 pub mod languagetree;
@@ -9,6 +10,7 @@ pub mod query;
 #[cfg(feature = "steel")]
 pub(crate) mod steel;
 
+pub use editor::{AppliedSpan, start_in_editor, stop_in_editor};
 pub use highlighter::{DEFAULT_PRIORITY, HighlightSpan, Highlighter, resolve_capture_hl_groups};
 pub use language::LanguageRegistry;
 pub use languagetree::{ByteRange, InjectionSpec, InputEdit, LanguageTree, Point};

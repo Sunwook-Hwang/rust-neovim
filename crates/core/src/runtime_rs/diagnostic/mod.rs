@@ -10,12 +10,15 @@
 //! - Additional: [`count`], [`config`], [`enable`], [`is_enabled`], [`get_next`],
 //!   [`get_prev`], [`toqflist`], [`fromqflist`], [`status`]
 
+pub mod editor;
 pub mod float;
 pub mod render;
 #[cfg(feature = "steel")]
 pub(crate) mod steel;
 pub mod types;
 
+#[allow(unused_imports)]
+pub use editor::{DiagnosticChangedEvent, reset_in_editor, set_in_editor, show_in_editor};
 #[allow(unused_imports)]
 pub use float::{FloatContent, FloatHighlightSpan, FloatOpts, FloatScope, build_float_content};
 #[allow(unused_imports)]

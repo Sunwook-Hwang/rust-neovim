@@ -15,7 +15,7 @@ use steel::{SteelErr, SteelVal};
 use super::{
     FloatOpts, GetOpts, JumpOpts, Severity, SeverityFilter, SeveritySort, SignsConfig,
     UnderlineConfig, VirtualLinesConfig, VirtualTextConfig, config, count, get, get_next, get_prev,
-    open_float_content, reset, status, toqflist,
+    open_float_content, reset_in_editor, status, toqflist,
 };
 use crate::script::Object;
 use crate::steel::{object_to_steel, steel_to_object};
@@ -365,7 +365,7 @@ fn diagnostic_reset(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
         };
-        reset(ns, buf);
+        reset_in_editor(ns, buf);
         Ok(SteelVal::Void)
     })
 }
@@ -400,7 +400,7 @@ pub(crate) fn module() -> BuiltInModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime_rs::diagnostic::{Diagnostic, set};
+    use crate::runtime_rs::diagnostic::{Diagnostic, reset, set};
     use steel::steel_vm::engine::Engine;
 
     #[test]
