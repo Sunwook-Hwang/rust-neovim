@@ -140,6 +140,10 @@ pub(crate) const SWAPFILE_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
     action: AutocmdAction::Callback("defaults.swapfile_exists"),
 }];
 
+/// Action of the truecolor ('termguicolors') detection entry in [`TTY_AUTOCMDS`].
+pub(crate) const TTY_TRUECOLOR_ACTION: AutocmdAction =
+    AutocmdAction::Callback("defaults.tty_decrqss_truecolor");
+
 /// TTY capability detection autocmds (`nvim.tty`, `defaults.lua` L799-1091).
 pub(crate) const TTY_AUTOCMDS: &[AutocmdSpec] = &[
     AutocmdSpec {
@@ -169,7 +173,7 @@ pub(crate) const TTY_AUTOCMDS: &[AutocmdSpec] = &[
         desc: None,
         nested: true,
         once: false,
-        action: AutocmdAction::Callback("defaults.tty_decrqss_truecolor"),
+        action: TTY_TRUECOLOR_ACTION,
     },
 ];
 
@@ -191,7 +195,9 @@ pub(crate) fn apply_default_autocmds<H: DefaultsHost>(host: &mut H) {
         host.create_autocmd(spec);
     }
 
-    if !host.vim_did_enter() {
+    if host.vim_did_enter() {
+        host.check_log_file();
+    } else {
         host.create_autocmd(&VIMENTER_LOG_CHECK_AUTOCMD);
     }
 
@@ -212,8 +218,11 @@ pub(crate) fn apply_default_autocmds<H: DefaultsHost>(host: &mut H) {
 
     if host.has_stdout_tty() {
         host.create_augroup("nvim.tty");
-        if host.tty_fast() {
-            for spec in TTY_AUTOCMDS {
+        let tty_fast = host.tty_fast();
+        for spec in TTY_AUTOCMDS {
+            // Only the OSC 11 pair is gated on 'ttyfast'; the truecolor probe also covers
+            // `tty.rgb` / $COLORTERM and checks 'ttyfast' itself (`defaults.lua` L1000-1010).
+            if tty_fast || spec.action == TTY_TRUECOLOR_ACTION {
                 host.create_autocmd(spec);
             }
         }

@@ -35,7 +35,8 @@
   defaults/diag-jump-last
   defaults/diag-open-float
   defaults/diag-setqflist
-  defaults/popupmenu-enable)
+  defaults/popupmenu-enable
+  defaults/terminal-jump-prompt)
 
 (define (defaults/inspect bang)
   (if (equal? bang "!")
@@ -61,6 +62,22 @@
 (define (defaults/open target)
   (ui/open target))
 
+;; Searching backwards from a cursor that is not at the start of the selection would first
+;; find the selection itself, so upstream adds one to the count.
+(define (defaults/visual-search-count forward pos vpos mode)
+  (let* ((count (or (v/get "count1") 1))
+         (p (defaults/->list pos))
+         (v (defaults/->list vpos))
+         (line (list-ref p 1)) (col (list-ref p 2))
+         (vline (list-ref v 1)) (vcol (list-ref v 2)))
+    (if (and (= forward 0)
+             (or (> line vline)
+                 (and (equal? mode "v") (= line vline) (> col vcol))
+                 (and (equal? mode "V") (not (= col 1)))
+                 (and (equal? mode (string (integer->char 22))) (> col vcol))))
+        (+ count 1)
+        count)))
+
 (define (defaults/visual-search forward)
   (let* ((pos (fn/call "getpos" "."))
          (vpos (fn/call "getpos" "v"))
@@ -80,7 +97,9 @@
           (fn/call "histadd" "/" search)
           (v/set "searchforward" forward)
           (let ((keys (nvim_replace_termcodes
-                        (string-append "<Esc>" (number->string (or (v/get "count1") 1)) "n")
+                        (string-append "<Esc>"
+                                       (number->string (defaults/visual-search-count forward pos vpos mode))
+                                       "n")
                         #t #f #t)))
             (nvim_feedkeys keys "n" #f))))))
 
@@ -90,10 +109,10 @@
       (ui/open cfile))))
 
 (define (defaults/comment-toggle)
-  (void))
+  #t)
 
 (define (defaults/comment-line)
-  (void))
+  #t)
 
 (define (defaults/lsp-rename)
   (lsp-buf-rename))
@@ -102,7 +121,7 @@
   (lsp-buf-code-action))
 
 (define (defaults/lsp-codelens-run)
-  (void))
+  #t)
 
 (define (defaults/lsp-references)
   (lsp-buf-references))
@@ -119,7 +138,7 @@
 ;; No Steel signatureHelp client yet. Without clients Lua is silent too (the
 ;; `buf_request_all` handler never runs).
 (define (defaults/lsp-signature-help)
-  (void))
+  #t)
 
 (define (defaults/lsp-definition)
   (lsp-buf-definition))
@@ -165,3 +184,22 @@
                 (and (list? counts) (not (null? counts))))
         (cmd/exec "anoremenu enable PopUp.Show\\ All\\ Diagnostics")
         (cmd/exec "anoremenu enable PopUp.Configure\\ Diagnostics")))))
+
+(define (defaults/->list x)
+  (if (vector? x) (vector->list x) x))
+
+;; `jump_to_prompt` from `defaults.lua`: move to the [count]th OSC 133 prompt mark.
+(define (defaults/terminal-jump-prompt dir)
+  (let* ((count (* dir (or (v/get "count1") 1)))
+         (ns (nvim_create_namespace "nvim.terminal.prompt"))
+         (cur (defaults/->list (nvim_win_get_cursor 0)))
+         (row (car cur))
+         (col (cadr cur))
+         (start (cond ((> count 0) row) ((< count 0) (- row 2)) (else -1)))
+         (end (if (> count 0) -1 0)))
+    (when (>= start 0)
+      (let ((marks (defaults/->list
+                     (nvim_buf_get_extmarks 0 ns (list start col) end (hash "limit" (abs count))))))
+        (when (not (null? marks))
+          (let ((mark (defaults/->list (list-ref marks (- (min (length marks) (abs count)) 1)))))
+            (nvim_win_set_cursor 0 (list (+ (list-ref mark 1) 1) (list-ref mark 2)))))))))

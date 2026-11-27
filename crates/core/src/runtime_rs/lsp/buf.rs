@@ -449,6 +449,19 @@ pub(crate) fn type_definition(opts: LocationOpts) -> Result<(), String> {
 pub(crate) fn rename(new_name: Option<String>) -> Result<(), String> {
     let bufnr = api::current_buf();
     let win = api::current_win();
+    // Like `vim.lsp.buf.rename`: without a client there is nothing to ask the name for.
+    let clients = state::get_clients(&ClientFilter {
+        bufnr: Some(Bufnr(bufnr as i32)),
+        method: Some("textDocument/rename".into()),
+        ..Default::default()
+    });
+    if clients.is_empty() {
+        api::notify(
+            "[LSP] Rename, no matching language servers with rename capability.",
+            api::LOG_INFO,
+        );
+        return Ok(());
+    }
     let target_name = match new_name {
         Some(name) if !name.is_empty() => name,
         Some(_) => return Ok(()),

@@ -74,40 +74,51 @@ pub(crate) fn is_dark_rgb(r: f64, g: f64, b: f64) -> bool {
     (0.299 * r) + (0.587 * g) + (0.114 * b) < 0.5
 }
 
-/// Checks whether a DECRQSS SGR response echoes back the probed 24-bit background RGB
-/// triple (`defaults.lua` L1029-1065).
-pub(crate) fn parse_decrqss_truecolor(resp: &str, r: u8, g: u8, b: u8) -> bool {
+/// How the DECRQSS truecolor `TermResponse` callback treats a response (`defaults.lua` L1024-1065).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DecrqssVerdict {
+    /// Not a usable DECRQSS SGR reply: keep waiting (Lua returns `nil`/`false`).
+    Ignore,
+    /// A DECRQSS SGR reply without the probed color: stop waiting (Lua returns `true`).
+    Mismatch,
+    /// The reply echoes the probed RGB triple: enable 'termguicolors' and stop waiting.
+    Truecolor,
+}
+
+/// Classifies a DECRQSS SGR response against the probed 24-bit background RGB triple
+/// (`defaults.lua` L1029-1065).
+pub(crate) fn decrqss_truecolor_verdict(resp: &str, r: u8, g: u8, b: u8) -> DecrqssVerdict {
     let Some(interior) = resp
         .strip_prefix("\x1bP1$r")
         .and_then(|s| s.strip_suffix('m'))
     else {
-        return false;
+        return DecrqssVerdict::Ignore;
     };
     if interior.is_empty()
         || !interior
             .bytes()
             .all(|ch| ch.is_ascii_digit() || ch == b';' || ch == b':')
     {
-        return false;
+        return DecrqssVerdict::Ignore;
     }
 
     let attrs: Vec<&str> = interior.split(';').collect();
     if attrs.len() != 1 && !(attrs.len() == 2 && attrs[0] == "0") {
-        return false;
+        return DecrqssVerdict::Ignore;
     }
 
     let Some(sgr) = attrs.last().and_then(|last| last.strip_prefix("48:2:")) else {
-        return false;
+        return DecrqssVerdict::Ignore;
     };
     if sgr.is_empty() || !sgr.bytes().all(|ch| ch.is_ascii_digit() || ch == b':') {
-        return false;
+        return DecrqssVerdict::Ignore;
     }
 
     let params: Vec<&str> = sgr.split(':').collect();
     let valid_len =
         params.len() == 3 || (params.len() == 4 && (params[0].is_empty() || params[0] == "1"));
     if !valid_len {
-        return false;
+        return DecrqssVerdict::Mismatch;
     }
 
     let n = params.len();
@@ -118,16 +129,55 @@ pub(crate) fn parse_decrqss_truecolor(resp: &str, r: u8, g: u8, b: u8) -> bool {
         s.parse::<u8>().ok()
     };
 
-    parse_u8(params[n - 3]) == Some(r)
+    if parse_u8(params[n - 3]) == Some(r)
         && parse_u8(params[n - 2]) == Some(g)
         && parse_u8(params[n - 1]) == Some(b)
+    {
+        DecrqssVerdict::Truecolor
+    } else {
+        DecrqssVerdict::Mismatch
+    }
+}
+
+/// SGR reset + 24-bit background probe followed by the DECRQSS SGR request (`defaults.lua` L1067-1072).
+pub(crate) fn decrqss_probe_query() -> String {
+    let (r, g, b) = DECRQSS_PROBE_RGB;
+    format!("\x1b[0m\x1b[48;2;{r};{g};{b}m\x1bP$qm\x1b\\")
+}
+
+/// XTGETTCAP query for `caps`, hex-encoded upper case and `;`-separated (`tty.lua` query).
+pub(crate) fn xtgettcap_query(caps: &[&str]) -> String {
+    let encoded: Vec<String> = caps.iter().map(|cap| hex_encode(cap)).collect();
+    format!("\x1bP+q{}\x1b\\", encoded.join(";"))
+}
+
+/// Capability name from an XTGETTCAP reply `\x1bP1+r<hex>...` (`tty.lua` query callback).
+pub(crate) fn parse_xtgettcap_reply(resp: &str) -> Option<String> {
+    let rest = resp.strip_prefix("\x1bP1+r")?;
+    let hex_len = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
+    hex_decode(&rest[..hex_len])
+}
+
+fn hex_encode(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02X}")).collect()
+}
+
+fn hex_decode(hex: &str) -> Option<String> {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Formats an OSC 9;4 native terminal progress sequence (`defaults.lua` L1099-1103).
 ///
 /// - `Some(percent)` -> `"\x1b]9;4;1;<percent>\x1b\\"` (running)
 /// - `None` -> `"\x1b]9;4;0;0\x1b\\"` (cleared/idle)
-pub(crate) fn format_osc_progress(percent: Option<u8>) -> String {
+pub(crate) fn format_osc_progress(percent: Option<i64>) -> String {
     match percent {
         Some(p) => format!("\x1b]9;4;1;{p}\x1b\\"),
         None => "\x1b]9;4;0;0\x1b\\".to_string(),

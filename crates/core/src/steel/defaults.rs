@@ -11,6 +11,7 @@ use core::ptr;
 use std::collections::HashMap;
 use std::ffi::CString;
 
+use super::defaults_autocmds::{self, TtyInfo};
 use crate::api::autocmd::{AutocmdOptions, create_augroup, create_autocmd};
 use crate::api::command::{UserOptions, entry_nvim_create_user_command};
 use crate::api::keydict_masks::keymap::{
@@ -31,9 +32,7 @@ use crate::runtime_rs::defaults::{
     keymaps::{KeymapAction, KeymapSpec, UnimpairedAction},
 };
 use crate::script::{
-    NativeEvent, NativeResult, Object as ScriptObject, ScriptEngine, ScriptFn,
-    api_object::{ApiArena, script_ref_object},
-    native,
+    NativeEvent, NativeResult, Object as ScriptObject, ScriptFn, api_object::ApiArena, native,
 };
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
@@ -56,6 +55,19 @@ fn nil_object() -> ApiObject {
 /// every call into the module first runs this as its own top-level command.
 const REQUIRE_DEFAULTS: &str = r#"steel (require "rvim/defaults")"#;
 
+/// Keys that load `rvim/defaults` and evaluate `call` (a `rvim/defaults` Steel expression).
+///
+/// One `<Cmd>` running both commands: a second `<Cmd>` would start a new command, which
+/// drops the count (`3]]`) and ends a pending operator with an empty motion (`d]]`). The module
+/// loads on first use; `require` of a loaded module is a cache hit.
+pub(super) fn steel_keys(call: &str) -> String {
+    format!("<Cmd>execute '{REQUIRE_DEFAULTS}' <Bar> steel {call}<CR>")
+}
+
+/// `keys` as a Vimscript string literal, for `<expr>` mappings.
+fn expr_keys(keys: &str) -> String {
+    format!("'{}'", keys.replace('\'', "''"))
+}
 /// Loads `rvim/defaults` and evaluates `call` now.
 pub(super) fn run_steel(call: &str) {
     run_ex(REQUIRE_DEFAULTS);
@@ -69,40 +81,18 @@ fn run_ex(cmd: &str) {
     }
 }
 
-fn cmd_inspect(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_steel(r#"(defaults/inspect "")"#);
-    Ok(steel::SteelVal::Void)
-}
-
-fn cmd_inspect_tree(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_steel(r#"(defaults/inspect-tree "")"#);
-    Ok(steel::SteelVal::Void)
-}
-
-fn cmd_edit_query(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_steel(r#"(defaults/edit-query "")"#);
-    Ok(steel::SteelVal::Void)
-}
-
-fn cmd_open(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_steel(r#"(defaults/open "")"#);
-    Ok(steel::SteelVal::Void)
-}
-
-fn cmd_noop(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    Ok(steel::SteelVal::Void)
-}
-
-fn steel_command_fn(
-    name: &'static str,
-) -> fn(&[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    match name {
-        "Inspect" => cmd_inspect,
-        "InspectTree" => cmd_inspect_tree,
-        "EditQuery" => cmd_edit_query,
-        "Open" => cmd_open,
-        _ => cmd_noop,
-    }
+/// Ex replacement text for a default user command. A plain command line, not a Steel
+/// callback: a callback already runs inside the Steel engine, and `:steel` from there is a
+/// nested evaluation that the engine rejects.
+fn steel_command_ex(name: &str) -> Option<String> {
+    let call = match name {
+        "Inspect" => r#"(defaults/inspect "")"#,
+        "InspectTree" => r#"(defaults/inspect-tree "")"#,
+        "EditQuery" => r#"(defaults/edit-query "")"#,
+        "Open" => r#"(defaults/open "")"#,
+        _ => return None,
+    };
+    Some(format!("execute '{REQUIRE_DEFAULTS}' | steel {call}"))
 }
 
 fn unimpaired_rhs(action: UnimpairedAction) -> String {
@@ -166,23 +156,29 @@ fn delegate_rhs(lhs: &str, expr: bool, lua_target: &str) -> String {
         if lua_target.contains("snippet") {
             format!("'{lhs}'")
         } else {
-            format!(r#"'<Cmd>steel (begin (require "rvim/defaults") {steel_call})<CR>'"#)
+            expr_keys(&steel_keys(steel_call))
         }
     } else {
-        format!(r#"<Cmd>steel (begin (require "rvim/defaults") {steel_call})<CR>"#)
+        steel_keys(steel_call)
     }
 }
 
 fn menu_ex_for_steel(ex_cmd: &str) -> String {
     if ex_cmd.contains("vim.lsp.buf.definition()") {
-        r#"anoremenu PopUp.Go\ to\ definition      <Cmd>steel (begin (require "rvim/defaults") (defaults/lsp-definition))<CR>"#
-            .to_string()
+        format!(
+            r"anoremenu PopUp.Go\ to\ definition      {}",
+            steel_keys("(defaults/lsp-definition)")
+        )
     } else if ex_cmd.contains("vim.diagnostic.open_float()") {
-        r#"anoremenu PopUp.Show\ Diagnostics       <Cmd>steel (begin (require "rvim/defaults") (defaults/diag-open-float))<CR>"#
-            .to_string()
+        format!(
+            r"anoremenu PopUp.Show\ Diagnostics       {}",
+            steel_keys("(defaults/diag-open-float)")
+        )
     } else if ex_cmd.contains("vim.diagnostic.setqflist()") {
-        r#"anoremenu PopUp.Show\ All\ Diagnostics  <Cmd>steel (begin (require "rvim/defaults") (defaults/diag-setqflist))<CR>"#
-            .to_string()
+        format!(
+            r"anoremenu PopUp.Show\ All\ Diagnostics  {}",
+            steel_keys("(defaults/diag-setqflist)")
+        )
     } else {
         ex_cmd.to_string()
     }
@@ -198,7 +194,27 @@ fn find_in_path(name: &str) -> bool {
     })
 }
 
-struct SteelDefaultsHost;
+struct SteelDefaultsHost {
+    /// The first UI with `stdout_tty` (`defaults.lua` L790-797); `None` without a TTY.
+    tty: Option<TtyInfo>,
+}
+
+/// `nvim_list_uis()` lookup for the first UI attached to a terminal.
+fn stdout_tty() -> Option<TtyInfo> {
+    let ScriptObject::Array(uis) = crate::runtime_rs::lsp::api::call("nvim_list_uis", &[]).ok()?
+    else {
+        return None;
+    };
+    let flag = |ui: &ScriptObject, key: &str| match ui {
+        ScriptObject::Dict(pairs) => pairs.iter().any(|(k, v)| k == key && v.is_truthy()),
+        _ => false,
+    };
+    uis.iter()
+        .find(|ui| flag(ui, "stdout_tty"))
+        .map(|ui| TtyInfo {
+            rgb: flag(ui, "rgb"),
+        })
+}
 
 impl DefaultsHost for SteelDefaultsHost {
     fn create_user_command(&mut self, spec: &UserCommandSpec) {
@@ -211,12 +227,10 @@ impl DefaultsHost for SteelDefaultsHost {
             CommandNargs::One => arena.object(&ScriptObject::Int(1)),
         };
 
-        let Ok(cmd_ref) =
-            crate::steel::register_ref(steel::SteelVal::FuncV(steel_command_fn(spec.name)))
-        else {
+        let Some(command) = steel_command_ex(spec.name) else {
             return;
         };
-        let cmd_obj = script_ref_object(ScriptEngine::Steel, cmd_ref);
+        let cmd_obj = arena.object(&ScriptObject::Str(command));
 
         let mut present = CMD_BIT_DESC | CMD_BIT_NARGS;
         if spec.bang {
@@ -286,9 +300,7 @@ impl DefaultsHost for SteelDefaultsHost {
             KeymapAction::Rhs(rhs) => rhs.to_owned(),
             KeymapAction::VisualSearch { forward } => {
                 let dir = if forward { 1 } else { 0 };
-                format!(
-                    r#"'<Cmd>steel (begin (require "rvim/defaults") (defaults/visual-search {dir}))<CR>'"#
-                )
+                expr_keys(&steel_keys(&format!("(defaults/visual-search {dir})")))
             }
             KeymapAction::Unimpaired(action) => unimpaired_rhs(action),
             KeymapAction::Delegate { lua_target } => delegate_rhs(spec.lhs, spec.expr, lua_target),
@@ -357,47 +369,19 @@ impl DefaultsHost for SteelDefaultsHost {
     }
 
     fn create_autocmd(&mut self, spec: &AutocmdSpec) {
-        let patterns: Vec<&str> = spec.pattern.into_iter().collect();
-        let opts = AutocmdOptions {
-            group: spec.group.map(|g| ScriptObject::Str(g.to_owned())),
-            pattern: &patterns,
-            buffer: None,
-            desc: spec.desc,
-            once: spec.once,
-            nested: spec.nested,
-        };
-        let cb = match spec.action {
-            AutocmdAction::Command(cmd) => native::register(move |_ev: &NativeEvent<'_>| {
-                run_ex(cmd);
-                NativeResult::Value(ScriptObject::Nil)
-            }),
-            AutocmdAction::Callback(tag) => native::register(move |_ev: &NativeEvent<'_>| {
-                match tag {
-                    "defaults.enable_ctx_menu" => {
-                        run_ex(
-                            r#"steel (begin (require "rvim/defaults") (defaults/popupmenu-enable))"#,
-                        );
-                    }
-                    "defaults.cmdwin_syntax" => {
-                        run_ex("syntax sync maxlines=1");
-                    }
-                    "defaults.terminal_open" => {
-                        run_ex(
-                            "setlocal nomodifiable undolevels=-1 textwidth=0 nowrap nolist nonumber norelativenumber signcolumn=no foldcolumn=0",
-                        );
-                        run_ex(
-                            "let &l:scrollback = &scrollback < 0 ? 10000 : (&scrollback < 1 ? 1 : &scrollback)",
-                        );
-                        run_ex(
-                            "let &l:winhighlight = (empty(&winhighlight) ? '' : &winhighlight . ',') . 'StatusLine:StatusLineTerm,StatusLineNC:StatusLineTermNC'",
-                        );
-                    }
-                    _ => {}
+        match spec.action {
+            AutocmdAction::Command(cmd) => {
+                defaults_autocmds::from_spec(spec, move |_| {
+                    run_ex(cmd);
+                    NativeResult::Keep
+                });
+            }
+            AutocmdAction::Callback(tag) => {
+                if let Some(install) = defaults_autocmds::installer(tag) {
+                    install(spec, self.tty.unwrap_or_default());
                 }
-                NativeResult::Value(ScriptObject::Nil)
-            }),
-        };
-        let _ = create_autocmd(&[spec.event], opts, ScriptFn::native(cb));
+            }
+        }
     }
 
     fn is_executable(&self, name: &str) -> bool {
@@ -407,6 +391,18 @@ impl DefaultsHost for SteelDefaultsHost {
     fn set_string_option(&mut self, name: &str, value: &str) {
         let escaped = value.replace('\'', "''");
         run_ex(&format!("let &{name} = '{escaped}'"));
+    }
+
+    fn has_stdout_tty(&self) -> bool {
+        self.tty.is_some()
+    }
+
+    fn tty_fast(&self) -> bool {
+        crate::runtime_rs::lsp::api::global_option("ttyfast").is_ok_and(|v| v.is_truthy())
+    }
+
+    fn check_log_file(&mut self) {
+        defaults_autocmds::check_log_file();
     }
 
     fn vim_did_enter(&self) -> bool {
@@ -534,7 +530,7 @@ pub(crate) const STEEL_DEFAULT_STATUSLINE: &str = concat!(
 /// # Safety
 /// Must be called on the main editor thread during startup `configure()`.
 pub(crate) unsafe fn init_defaults() {
-    let mut host = SteelDefaultsHost;
+    let mut host = SteelDefaultsHost { tty: stdout_tty() };
     apply_defaults(&mut host);
     host.set_string_option("statusline", STEEL_DEFAULT_STATUSLINE);
     let group_id = create_augroup("nvim.ui.progress_status", true).unwrap_or(-1);
@@ -558,12 +554,46 @@ mod tests {
     use crate::runtime_rs::defaults::menus::POPUP_MENU_EX;
 
     #[test]
+    fn steel_keys_are_one_cmd_with_a_top_level_require() {
+        let keys = steel_keys("(defaults/gx)");
+        assert_eq!(
+            keys,
+            r#"<Cmd>execute 'steel (require "rvim/defaults")' <Bar> steel (defaults/gx)<CR>"#
+        );
+        // One command keeps the count and a pending operator.
+        assert_eq!(keys.matches("<Cmd>").count(), 1);
+        assert_eq!(
+            expr_keys(&keys),
+            r#"'<Cmd>execute ''steel (require "rvim/defaults")'' <Bar> steel (defaults/gx)<CR>'"#
+        );
+    }
+
+    #[test]
+    fn every_autocmd_callback_tag_has_a_native_installer() {
+        let tags = defaults_autocmds::all_callback_tags();
+        assert!(
+            tags.len() >= 12,
+            "expected all default callback tags, got {tags:?}"
+        );
+        for tag in tags {
+            assert!(
+                defaults_autocmds::installer(tag).is_some(),
+                "default autocmd callback {tag:?} has no native installer and would be dropped"
+            );
+        }
+    }
+
+    #[test]
     fn menu_translation_has_no_lua_commands() {
         for &line in POPUP_MENU_EX {
             let translated = menu_ex_for_steel(line);
             assert!(
                 !translated.contains("<Cmd>lua "),
                 "Steel popup menu must not invoke Lua: {translated}"
+            );
+            assert!(
+                !translated.contains("(begin (require"),
+                "`:steel` rejects a nested require: {translated}"
             );
         }
     }

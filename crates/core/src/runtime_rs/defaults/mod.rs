@@ -43,6 +43,9 @@ pub(crate) trait DefaultsHost {
     fn vim_did_enter(&self) -> bool {
         false
     }
+
+    /// `require('vim._core.log').check_log_file()` when defaults load after `VimEnter`.
+    fn check_log_file(&mut self) {}
 }
 
 /// Summary counts of all startup defaults defined in this module.
@@ -164,8 +167,9 @@ mod tests {
     use menus::{CtxMenuState, resolve_ctx_menu_ex};
     use options::{RG_GREPFORMAT, RG_GREPPRG};
     use termresponse::{
-        DECRQSS_PROBE_RGB, OSC11_DSR_QUERY, format_osc_progress, is_dark_rgb, parse_color,
-        parse_decrqss_truecolor, parse_osc11,
+        DECRQSS_PROBE_RGB, DecrqssVerdict, OSC11_DSR_QUERY, decrqss_probe_query,
+        decrqss_truecolor_verdict, format_osc_progress, is_dark_rgb, parse_color, parse_osc11,
+        parse_xtgettcap_reply, xtgettcap_query,
     };
 
     #[derive(Default)]
@@ -434,19 +438,38 @@ mod tests {
     }
 
     #[test]
-    fn parse_decrqss_truecolor_matches_upstream_variants() {
+    fn decrqss_verdict_matches_upstream_return_values() {
+        use DecrqssVerdict::{Ignore, Mismatch, Truecolor};
         let (r, g, b) = DECRQSS_PROBE_RGB;
-        assert!(parse_decrqss_truecolor("\x1bP1$r48:2:1:2:3m", r, g, b));
-        assert!(parse_decrqss_truecolor("\x1bP1$r0;48:2:1:2:3m", r, g, b));
-        assert!(parse_decrqss_truecolor("\x1bP1$r48:2::1:2:3m", r, g, b));
-        assert!(parse_decrqss_truecolor("\x1bP1$r0;48:2:1:1:2:3m", r, g, b));
+        let v = |resp: &str| decrqss_truecolor_verdict(resp, r, g, b);
+        assert_eq!(v("\x1bP1$r48:2:1:2:3m"), Truecolor);
+        assert_eq!(v("\x1bP1$r0;48:2:1:2:3m"), Truecolor);
+        assert_eq!(v("\x1bP1$r48:2::1:2:3m"), Truecolor);
+        assert_eq!(v("\x1bP1$r0;48:2:1:1:2:3m"), Truecolor);
 
-        // Rejects wrong color, extra attrs, invalid colorspace param, or wrong prefix
-        assert!(!parse_decrqss_truecolor("\x1bP1$r48:2:1:2:4m", r, g, b));
-        assert!(!parse_decrqss_truecolor("\x1bP1$r1;48:2:1:2:3m", r, g, b));
-        assert!(!parse_decrqss_truecolor("\x1bP1$r0;48:2:2:1:2:3m", r, g, b));
-        assert!(!parse_decrqss_truecolor("\x1bP0$r48:2:1:2:3m", r, g, b));
-        assert!(!parse_decrqss_truecolor("\x1bP1$r38:2:1:2:3m", r, g, b));
+        // Wrong color or bad colorspace param: Lua returns true (stop waiting).
+        assert_eq!(v("\x1bP1$r48:2:1:2:4m"), Mismatch);
+        assert_eq!(v("\x1bP1$r0;48:2:2:1:2:3m"), Mismatch);
+        // Extra attrs, other SGR, or not DECRQSS: Lua keeps the autocmd.
+        assert_eq!(v("\x1bP1$r1;48:2:1:2:3m"), Ignore);
+        assert_eq!(v("\x1bP0$r48:2:1:2:3m"), Ignore);
+        assert_eq!(v("\x1bP1$r38:2:1:2:3m"), Ignore);
+        assert_eq!(v("\x1b[0n"), Ignore);
+    }
+
+    #[test]
+    fn tty_queries_match_upstream_bytes() {
+        assert_eq!(
+            decrqss_probe_query(),
+            "\x1b[0m\x1b[48;2;1;2;3m\x1bP$qm\x1b\\"
+        );
+        assert_eq!(xtgettcap_query(&["Tc", "RGB"]), "\x1bP+q5463;524742\x1b\\");
+        assert_eq!(
+            parse_xtgettcap_reply("\x1bP1+r524742=31\x1b\\").as_deref(),
+            Some("RGB")
+        );
+        assert_eq!(parse_xtgettcap_reply("\x1bP0+r5463\x1b\\"), None);
+        assert_eq!(parse_xtgettcap_reply("\x1bP1+r546\x1b\\"), None);
     }
 
     #[test]

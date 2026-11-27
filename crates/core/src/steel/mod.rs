@@ -15,6 +15,7 @@ mod config_cache;
 mod convert;
 pub(crate) mod core_bindings;
 pub(crate) mod defaults;
+mod defaults_autocmds;
 mod error_format;
 pub(crate) mod ffi_bindings;
 pub(crate) mod filetype;
