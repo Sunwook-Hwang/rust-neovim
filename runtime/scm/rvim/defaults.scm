@@ -137,13 +137,15 @@
         cs)))
 
 ;; `{ left, right }` around the first `%s`; empty parts for an empty 'commentstring'.
+;; `stridx` returns a byte offset while Steel `substring`/`string-length` index characters,
+;; so convert via `charidx` before slicing multibyte commentstrings like `«%s»`.
 (define (defaults/comment-parts cs)
   (cond
     ((not cs) (list "" ""))
     ((< (fn/call "stridx" cs "%s") 0)
      (error (string-append (fn/call "string" cs) " is not a valid 'commentstring'.")))
     (else
-      (let ((i (fn/call "stridx" cs "%s")))
+      (let ((i (fn/call "charidx" cs (fn/call "stridx" cs "%s"))))
         (list (substring cs 0 i) (substring cs (+ i 2) (string-length cs)))))))
 
 (define (defaults/line-commented? line parts)
@@ -153,22 +155,30 @@
     (and (shared/startswith t l)
          (shared/endswith (substring t (string-length l) (string-length t)) r))))
 
-(define (defaults/vim-sq s)
-  (string-append "'" (fn/call "substitute" s "'" "''" "g") "'"))
+(define *comment-apply-args* #f)
 
-;; `toggle_lines(line_start, line_end)`, replacing the lines under 'lockmarks'.
+(define (defaults/comment-apply)
+  (let ((args *comment-apply-args*))
+    (set! *comment-apply-args* #f)
+    (when args
+      (fn/call "nvim_buf_set_lines" 0 (car args) (cadr args) #f (caddr args)))
+    0))
+
+(steel-export! 'rvim_comment_apply defaults/comment-apply)
+
+;; `toggle_lines(line_start, line_end)`, replacing the lines under 'lockmarks' without
+;; going through `json_encode` (which rejects non-UTF-8 buffer bytes with E474).
+;; Read and write through `fn/call` so raw non-UTF-8 bytes round-trip via Steel's PUA encoding.
 (define (defaults/comment-toggle-range from to)
-  (let* ((lines (defaults/->list (nvim_buf_get_lines 0 (- from 1) to #f)))
+  (let* ((lines (defaults/->list (fn/call "getline" from to)))
          (cs (defaults/commentstring))
          (_ (defaults/comment-parts cs))
          (new (if cs
                   (defaults/->list (comment-toggle-lines cs lines))
                   ;; Empty parts treat every line as commented: only blank lines change.
                   (map (lambda (l) (if (equal? (shared/trim l) "") "" l)) lines))))
-    (nvim_command
-      (string-append "lockmarks call nvim_buf_set_lines(0, "
-                     (number->string (- from 1)) ", " (number->string to)
-                     ", v:false, json_decode(" (defaults/vim-sq (fn/call "json_encode" new)) "))"))))
+    (set! *comment-apply-args* (list (- from 1) to new))
+    (nvim_command "lockmarks call v:steel.rvim_comment_apply()")))
 
 ;; 'operatorfunc' (`operator(mode)`).
 (define (defaults/comment-opfunc mode)
