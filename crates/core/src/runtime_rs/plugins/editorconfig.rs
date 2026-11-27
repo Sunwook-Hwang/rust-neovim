@@ -385,10 +385,13 @@ pub(crate) fn parse_content(filepath: &str, dir: &str, content: &str) -> ParsedF
 }
 
 /// Walks parent directories of `filepath`, collecting `.editorconfig` properties
-/// until `root = true` or the filesystem root is reached.
-pub(crate) fn resolve_for_path(filepath: &Path) -> BTreeMap<String, String> {
+/// and optional `root` boolean until `root = true` or the filesystem root is reached.
+pub(crate) fn resolve_for_path_with_root(
+    filepath: &Path,
+) -> (BTreeMap<String, String>, Option<bool>) {
     let filepath_str = filepath.to_string_lossy().replace('\\', "/");
     let mut opts = BTreeMap::new();
+    let mut root_val = None;
 
     for parent in filepath.ancestors().skip(1) {
         let ec_path = parent.join(".editorconfig");
@@ -399,12 +402,19 @@ pub(crate) fn resolve_for_path(filepath: &Path) -> BTreeMap<String, String> {
                 opts.entry(k).or_insert(v);
             }
             if parsed.root {
+                root_val.get_or_insert(true);
                 break;
             }
         }
     }
 
-    opts
+    (opts, root_val)
+}
+
+/// Walks parent directories of `filepath`, collecting `.editorconfig` properties
+/// until `root = true` or the filesystem root is reached.
+pub(crate) fn resolve_for_path(filepath: &Path) -> BTreeMap<String, String> {
+    resolve_for_path_with_root(filepath).0
 }
 
 // ---------------------------------------------------------------------------

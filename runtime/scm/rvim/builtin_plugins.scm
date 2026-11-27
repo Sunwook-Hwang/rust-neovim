@@ -396,6 +396,180 @@
                 2
                 (hash)))))))))
 
+;; ---------------------------------------------------------------------------
+;; 6. plugin/editorconfig.lua
+;; ---------------------------------------------------------------------------
+(define (bp-b-try-get buf name default)
+  (with-handler (lambda (_e) default)
+    (nvim_buf_get_var buf name)))
+
+(define (bp-parse-int s)
+  (let ((n (string->number s)))
+    (if (and (integer? n) (not (boolean? n)))
+        n
+        #f)))
+
+(define (bp-ascii-lower-2? s)
+  (and (= (string-length s) 2)
+       (let ((c0 (char->integer (string-ref s 0)))
+             (c1 (char->integer (string-ref s 1))))
+         (and (>= c0 97) (<= c0 122) (>= c1 97) (<= c1 122)))))
+
+(define (bp-apply-editorconfig-prop buf key val all-props)
+  (let ((buf-opts (hash "buf" buf)))
+    (cond
+      ((equal? key "root") #t)
+      ((equal? key "charset")
+       (cond
+         ((or (equal? val "utf-8") (equal? val "utf-8-bom"))
+          (nvim_set_option_value "fileencoding" "utf-8" buf-opts)
+          (nvim_set_option_value "bomb" (equal? val "utf-8-bom") buf-opts)
+          #t)
+         ((equal? val "utf-16be")
+          (nvim_set_option_value "fileencoding" "utf-16" buf-opts)
+          #t)
+         ((or (equal? val "latin1") (equal? val "utf-16le"))
+          (nvim_set_option_value "fileencoding" val buf-opts)
+          #t)
+         (else #f)))
+      ((equal? key "end_of_line")
+       (cond
+         ((equal? val "lf") (nvim_set_option_value "fileformat" "unix" buf-opts) #t)
+         ((equal? val "crlf") (nvim_set_option_value "fileformat" "dos" buf-opts) #t)
+         ((equal? val "cr") (nvim_set_option_value "fileformat" "mac" buf-opts) #t)
+         (else #f)))
+      ((equal? key "indent_style")
+       (cond
+         ((or (equal? val "tab") (equal? val "space"))
+          (nvim_set_option_value "expandtab" (equal? val "space") buf-opts)
+          (when (and (equal? val "tab") (not (hash-contains? all-props "indent_size")))
+            (nvim_set_option_value "shiftwidth" 0 buf-opts)
+            (nvim_set_option_value "softtabstop" 0 buf-opts))
+          #t)
+         (else #f)))
+      ((equal? key "indent_size")
+       (if (equal? val "tab")
+           (begin
+             (nvim_set_option_value "shiftwidth" 0 buf-opts)
+             (nvim_set_option_value "softtabstop" 0 buf-opts)
+             #t)
+           (let ((n (bp-parse-int val)))
+             (if n
+                 (begin
+                   (nvim_set_option_value "shiftwidth" n buf-opts)
+                   (nvim_set_option_value "softtabstop" -1 buf-opts)
+                   (unless (hash-contains? all-props "tab_width")
+                     (nvim_set_option_value "tabstop" n buf-opts))
+                   #t)
+                 #f))))
+      ((equal? key "tab_width")
+       (let ((n (bp-parse-int val)))
+         (if n
+             (begin
+               (nvim_set_option_value "tabstop" n buf-opts)
+               #t)
+             #f)))
+      ((equal? key "max_line_length")
+       (let ((n (bp-parse-int val)))
+         (cond
+           (n (nvim_set_option_value "textwidth" n buf-opts) #t)
+           ((equal? val "off") (nvim_set_option_value "textwidth" 0 buf-opts) #t)
+           (else #f))))
+      ((equal? key "trim_trailing_whitespace")
+       (cond
+         ((equal? val "true")
+          (nvim_create_autocmd
+            "BufWritePre"
+            (hash
+              "group" "nvim.editorconfig"
+              "buffer" buf
+              "callback"
+              (lambda (_ev)
+                (let ((view (nvim_call_function "winsaveview" (vector))))
+                  (nvim_command "silent! undojoin")
+                  (nvim_command "silent keepjumps keeppatterns %s/\\s\\+$//e")
+                  (nvim_call_function "winrestview" (vector view))))))
+          #t)
+         ((equal? val "false")
+          (nvim_clear_autocmds (hash "event" "BufWritePre" "group" "nvim.editorconfig" "buffer" buf))
+          #t)
+         (else #f)))
+      ((equal? key "insert_final_newline")
+       (cond
+         ((or (equal? val "true") (equal? val "false"))
+          (let* ((enabled (equal? val "true"))
+                 (cur-eol (nvim_get_option_value "endofline" buf-opts)))
+            (nvim_set_option_value "fixendofline" enabled buf-opts)
+            (when (not (equal? cur-eol enabled))
+              (nvim_create_autocmd
+                "BufWritePre"
+                (hash
+                  "group" "nvim.editorconfig"
+                  "buffer" buf
+                  "once" #t
+                  "callback"
+                  (lambda (_ev)
+                    (nvim_set_option_value "endofline" enabled buf-opts))))))
+          #t)
+         (else #f)))
+      ((equal? key "spelling_language")
+       (let ((len (string-length val)))
+         (cond
+           ((and (= len 2) (bp-ascii-lower-2? val))
+            (nvim_set_option_value "spelllang" val buf-opts)
+            #t)
+           ((and (= len 5)
+                 (equal? (substring val 2 3) "-")
+                 (bp-ascii-lower-2? (substring val 0 2))
+                 (bp-ascii-lower-2? (substring val 3 5)))
+            (nvim_set_option_value
+              "spelllang"
+              (string-append (substring val 0 2) "_" (substring val 3 5))
+              buf-opts)
+            #t)
+           (else #f))))
+      (else #f))))
+
+(define (bp-editorconfig-apply buf)
+  (when (nvim_buf_is_valid buf)
+    (let* ((buf-opts (hash "buf" buf))
+           (path (nvim_buf_get_name buf))
+           (bt (nvim_get_option_value "buftype" buf-opts))
+           (mod (nvim_get_option_value "modifiable" buf-opts)))
+      (when (and (equal? bt "") (equal? mod #t) (> (string-length path) 0))
+        (let* ((props (editorconfig-resolve path))
+               (keys (if (hash? props) (hash-keys->list props) '())))
+          (let loop ((ks keys) (applied (hash)))
+            (if (null? ks)
+                (nvim_buf_set_var buf "editorconfig" applied)
+                (let* ((k (car ks))
+                       (v (hash-get props k)))
+                  (if (equal? v "unset")
+                      (loop (cdr ks) applied)
+                      (let ((ok (with-handler (lambda (_e) #f)
+                                  (bp-apply-editorconfig-prop buf k v props))))
+                        (loop (cdr ks)
+                              (if ok (hash-insert applied k v) applied))))))))))))
+
+(define (bp-register-editorconfig)
+  (let ((augroup (nvim_create_augroup "nvim.editorconfig" (hash "clear" #t))))
+    (nvim_create_autocmd
+      (list "BufNewFile" "BufRead" "BufFilePost")
+      (hash
+        "group" augroup
+        "callback"
+        (lambda (ev)
+          (let* ((buf (bp-hash-get ev "buf" 0))
+                 (b-val (bp-b-try-get buf "editorconfig" void))
+                 (g-val (bp-g-try-get "editorconfig" void))
+                 (enabled (cond
+                            ((not (void? b-val)) (bp-truthy? b-val))
+                            ((not (void? g-val)) (bp-truthy? g-val))
+                            (else #t))))
+            (when enabled
+              (bp-editorconfig-apply buf))))))))
+
+(bp-register-editorconfig)
 (bp-register-man)
 (bp-register-net)
 (bp-register-osc52)

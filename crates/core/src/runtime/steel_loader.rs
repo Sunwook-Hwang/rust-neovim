@@ -28,7 +28,8 @@ pub(crate) fn is_steel_startup_mode() -> bool {
 }
 
 /// Upstream runtime Lua plugins replaced by native Steel/Rust implementations in Steel mode.
-const STEEL_REPLACED_RUNTIME_PLUGINS: [&[u8]; 5] = [
+const STEEL_REPLACED_RUNTIME_PLUGINS: [&[u8]; 6] = [
+    b"editorconfig.lua",
     b"man.lua",
     b"net.lua",
     b"osc52.lua",
@@ -411,8 +412,9 @@ mod tests {
     }
 
     #[test]
-    fn steel_replaced_runtime_plugins_matches_five_upstream_lua_files_only() {
+    fn steel_replaced_runtime_plugins_matches_six_upstream_lua_files_only() {
         for name in [
+            "editorconfig.lua",
             "man.lua",
             "net.lua",
             "osc52.lua",
@@ -433,7 +435,7 @@ mod tests {
             );
         }
         assert!(!is_steel_replaced_runtime_plugin_bytes(
-            b"/opt/nvim/runtime/plugin/editorconfig.lua"
+            b"/opt/nvim/runtime/plugin/other.lua"
         ));
         assert!(!is_steel_replaced_runtime_plugin_bytes(
             b"/opt/nvim/runtime/plugin/man.vim"

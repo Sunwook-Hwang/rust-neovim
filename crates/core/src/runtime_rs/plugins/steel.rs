@@ -15,7 +15,7 @@ use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{HashMap, SteelErr, SteelVal};
 
-use super::{comment, osc52, snippet, ui_open, version};
+use super::{comment, editorconfig, osc52, snippet, ui_open, version};
 
 thread_local! {
     static SNIPPET_SESSION: RefCell<snippet::SnippetSession> =
@@ -301,6 +301,20 @@ fn osc52_xtgettcap_ms_supports(seq: String) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn editorconfig_resolve(path: String) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let (props, root) = editorconfig::resolve_for_path_with_root(std::path::Path::new(&path));
+        let mut map = HashMap::new();
+        for (k, v) in props {
+            map.insert(SteelVal::StringV(k.into()), SteelVal::StringV(v.into()));
+        }
+        if let Some(root) = root {
+            map.insert(SteelVal::StringV("root".into()), SteelVal::BoolV(root));
+        }
+        Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))))
+    })
+}
+
 fn comment_toggle_lines(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let cs = expect_string(args.first(), "comment-toggle-lines")?;
@@ -374,6 +388,7 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("osc52-send", osc52_send);
     m.register_fn("osc52-da1-supports?", osc52_da1_supports);
     m.register_fn("osc52-xtgettcap-ms-supports?", osc52_xtgettcap_ms_supports);
+    m.register_fn("editorconfig-resolve", editorconfig_resolve);
     m.register_native_fn(
         "comment-toggle-lines",
         comment_toggle_lines,
