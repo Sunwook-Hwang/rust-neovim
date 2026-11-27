@@ -137,7 +137,45 @@ fn opt_data(value: Option<&SteelVal>) -> Result<Option<Json>> {
 }
 
 fn to_val(value: &Json) -> Result<SteelVal> {
-    object_to_steel(&json_to_object(value))
+    let mut keys = std::collections::HashMap::<&str, ::steel::rvals::SteelString>::new();
+    json_to_steel(value, &mut keys)
+}
+
+/// Convert wire JSON directly to `SteelVal`, skipping the intermediate `script::Object`
+/// tree and interning repeated object keys within the conversion.
+fn json_to_steel<'a>(
+    value: &'a Json,
+    keys: &mut std::collections::HashMap<&'a str, ::steel::rvals::SteelString>,
+) -> Result<SteelVal> {
+    Ok(match value {
+        Json::Null => SteelVal::Void,
+        Json::Bool(b) => SteelVal::BoolV(*b),
+        Json::Int(n) => SteelVal::IntV(
+            isize::try_from(*n).map_err(|_| invalid("integer out of range for Steel"))?,
+        ),
+        Json::Float(f) => SteelVal::NumV(*f),
+        Json::Str(s) => SteelVal::StringV(s.as_str().into()),
+        Json::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(json_to_steel(item, keys)?);
+            }
+            SteelVal::VectorV(SteelVector::from_iter(out))
+        }
+        Json::Object(pairs) => {
+            let mut map = ::steel::HashMap::new();
+            for (k, v) in pairs {
+                let key = keys
+                    .entry(k.as_str())
+                    .or_insert_with(|| ::steel::rvals::SteelString::from(k.as_str()))
+                    .clone();
+                map.insert(SteelVal::StringV(key), json_to_steel(v, keys)?);
+            }
+            SteelVal::HashMapV(::steel::rvals::SteelHashMap::from(::steel::gc::Gc::new(
+                map,
+            )))
+        }
+    })
 }
 
 fn enc(value: &SteelVal) -> Result<OffsetEncoding> {
@@ -1117,5 +1155,76 @@ mod tests {
         let nothing_val = outcome(HandlerOutcome::Nothing).unwrap();
         assert!(matches!(nothing_val, SteelVal::Void));
         assert!(!is_json_null(&nothing_val));
+    }
+
+    #[test]
+    fn to_val_matches_object_to_steel_for_all_json_variants() {
+        let json = Json::parse(
+            br#"{
+                "null": null,
+                "bool_t": true,
+                "bool_f": false,
+                "int": -42,
+                "float": 3.5,
+                "str": "hello",
+                "empty_arr": [],
+                "empty_obj": {},
+                "nested": [{"line": 1, "character": 2}, {"line": 3, "character": 4}]
+            }"#,
+        )
+        .unwrap();
+        let direct = to_val(&json).unwrap();
+        let via_object = object_to_steel(&json_to_object(&json)).unwrap();
+        assert_eq!(direct, via_object);
+        assert_eq!(to_val(&data(&direct).unwrap()).unwrap(), direct);
+    }
+
+    #[test]
+    fn to_val_interns_repeated_object_keys() {
+        let json = Json::parse(
+            br#"[
+                {"range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 5}}},
+                {"range": {"start": {"line": 2, "character": 3}, "end": {"line": 2, "character": 9}}}
+            ]"#,
+        )
+        .unwrap();
+        let SteelVal::VectorV(items) = to_val(&json).unwrap() else {
+            panic!("expected vector");
+        };
+        let key_ptr = |val: &SteelVal, target: &str| -> *const u8 {
+            let SteelVal::HashMapV(map) = val else {
+                panic!("expected hashmap");
+            };
+            map.iter()
+                .find_map(|(k, _)| match k {
+                    SteelVal::StringV(s) if s.as_str() == target => Some(s.as_str().as_ptr()),
+                    _ => None,
+                })
+                .expect("missing key")
+        };
+        let r0 = &items[0];
+        let r1 = &items[1];
+        assert_eq!(key_ptr(r0, "range"), key_ptr(r1, "range"));
+        let SteelVal::HashMapV(m0) = r0 else {
+            unreachable!()
+        };
+        let SteelVal::HashMapV(m1) = r1 else {
+            unreachable!()
+        };
+        let range0 = m0.get(&SteelVal::StringV("range".into())).unwrap();
+        let range1 = m1.get(&SteelVal::StringV("range".into())).unwrap();
+        assert_eq!(key_ptr(range0, "start"), key_ptr(range1, "start"));
+        let SteelVal::HashMapV(rm0) = range0 else {
+            unreachable!()
+        };
+        let SteelVal::HashMapV(rm1) = range1 else {
+            unreachable!()
+        };
+        let start0 = rm0.get(&SteelVal::StringV("start".into())).unwrap();
+        let end0 = rm0.get(&SteelVal::StringV("end".into())).unwrap();
+        let start1 = rm1.get(&SteelVal::StringV("start".into())).unwrap();
+        assert_eq!(key_ptr(start0, "line"), key_ptr(end0, "line"));
+        assert_eq!(key_ptr(start0, "line"), key_ptr(start1, "line"));
+        assert_eq!(key_ptr(start0, "character"), key_ptr(start1, "character"));
     }
 }
