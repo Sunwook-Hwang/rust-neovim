@@ -77,7 +77,6 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
     native_test_link_search();
-    configure_libuv_version();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let src_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
@@ -141,47 +140,6 @@ fn native_test_link_search() {
             if Path::new(dir).is_dir() {
                 println!("cargo:rustc-link-search=native={dir}");
             }
-        }
-    }
-}
-
-fn configure_libuv_version() {
-    println!("cargo:rustc-check-cfg=cfg(reovim_libuv_1_53)");
-    let prefixes = ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"]
-        .into_iter()
-        .filter_map(env::var_os)
-        .map(PathBuf::from);
-    let defaults: &[&str] = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        &["/opt/homebrew", "/usr/local"]
-    } else {
-        &["/usr/local", "/usr"]
-    };
-    let header = prefixes
-        .chain(defaults.iter().map(PathBuf::from))
-        .map(|prefix| prefix.join("include/uv/version.h"))
-        .find(|path| path.is_file());
-    if let Some(header) = header {
-        println!("cargo:rerun-if-changed={}", header.display());
-        let source = fs::read_to_string(&header).expect("read libuv version header");
-        let version_component = |name| {
-            source
-                .lines()
-                .find_map(|line| {
-                    let mut words = line.split_whitespace();
-                    if words.next() == Some("#define") && words.next() == Some(name) {
-                        words.next()?.parse::<u32>().ok()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0)
-        };
-        if (
-            version_component("UV_VERSION_MAJOR"),
-            version_component("UV_VERSION_MINOR"),
-        ) >= (1, 53)
-        {
-            println!("cargo:rustc-cfg=reovim_libuv_1_53");
         }
     }
 }

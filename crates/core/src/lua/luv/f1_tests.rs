@@ -58,7 +58,8 @@ assert(err_name == 'ENOENT' and err_msg:find('ENOENT', 1, true), tostring(err_ms
 assert(type(uv.version()) == 'number' and uv.version() > 0)
 assert(type(uv.version_string()) == 'string' and #uv.version_string() > 0)
 assert(uv.hrtime() > 0)
-assert(uv.uptime() > 0)
+local uptime, uptime_err = uv.uptime()
+assert((type(uptime) == 'number' and uptime > 0) or (uptime == nil and type(uptime_err) == 'string'))
 assert(uv.get_total_memory() > 0)
 assert(uv.resident_set_memory() > 0)
 local l1, l5, l15 = uv.loadavg()
@@ -412,31 +413,32 @@ local ok3, err3 = pcall(function()
 end)
 assert(not ok3 and tostring(err3):find('stack_size option must be a number if set', 1, true), tostring(err3))
 
--- 6. Official luv 1.53.0-1 TAP: tcp constructor invalid family
+-- 6. luv 1.52.1-0 tcp constructor invalid family
 for _, bad_fam in ipairs({ 'not-a-family', false }) do
   local ok_t, err_t = pcall(uv.new_tcp, bad_fam)
   assert(not ok_t and type(err_t) == 'string', 'new_tcp should reject ' .. tostring(bad_fam))
 end
 
--- 7. Official luv 1.53.0-1 TAP: thread join/detach state machine
+-- 7. luv 1.52.1-0 thread join/detach behavior
 local th1 = assert(uv.new_thread(function() end))
+assert(th1:join() == true)
+local rj1, ej1 = th1:join()
+assert(rj1 == nil and type(ej1) == 'string')
 assert(uv.run('default') == false)
-assert(th1:join() == true)
-assert(th1:join() == true)
 
 local th2 = assert(uv.new_thread(function() end))
 assert(th2:detach() == true)
 local rj, ej = th2:join()
-assert(rj == nil and ej:match('^EINVAL'), tostring(ej))
+assert(rj == nil and type(ej) == 'string')
 local rd, ed = th2:detach()
-assert(rd == nil and ed:match('^EINVAL'), tostring(ed))
+assert(rd == nil and type(ed) == 'string')
 assert(uv.run('default') == false)
 
 local th3 = assert(uv.new_thread(function() end))
-assert(uv.run('default') == false)
 assert(th3:detach() == true)
+assert(uv.run('default') == false)
 
--- 8. Official luv 1.53.0-1 TAP: start after close does not double unref callback
+-- 8. luv 1.52.1-0 timer start after close does not unref another handle
 local owner = assert(uv.new_timer())
 local closed = assert(uv.new_timer())
 assert(closed:start(1000, 0, function() end))

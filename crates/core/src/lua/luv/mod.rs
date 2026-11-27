@@ -194,21 +194,10 @@ pub(super) unsafe fn register_functions(l: *mut State, functions: &[Method]) {
     }
 }
 
-/// Read the terminated address string accepted by the configured luv version.
+/// Read an address string with the same C-string semantics as luv 1.52.1-0.
 pub(super) unsafe fn check_address_string(l: *mut State, index: i32) -> *const u8 {
     // SAFETY: The caller supplies a live Lua stack, which owns the returned bytes.
-    unsafe {
-        let mut size = 0;
-        let value = lua::luaL_checklstring(l, index, &mut size);
-        if cfg!(reovim_libuv_1_53) && core::slice::from_raw_parts(value, size).contains(&0) {
-            lua::luaL_argerror(
-                l,
-                index,
-                c"string cannot contain embedded NUL bytes".as_ptr().cast(),
-            );
-        }
-        value
-    }
+    unsafe { lua::luaL_checklstring(l, index, ptr::null_mut()) }
 }
 
 /// Raise a Lua argument error unless the value is callable.

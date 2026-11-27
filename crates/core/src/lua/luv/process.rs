@@ -251,11 +251,7 @@ pub(super) unsafe fn parse_signal(l: *mut State, index: i32) -> i32 {
             lua::lua_tonumber(l, index) as i32
         } else if lua::lua_isstring(l, index) != 0 {
             let name = CStr::from_ptr(lua::lua_tolstring(l, index, ptr::null_mut()).cast());
-            let number = signal::signal_number(name).unwrap_or(0);
-            if cfg!(reovim_libuv_1_53) && number == 0 {
-                return lua::luaL_argerror(l, index, c"Invalid Signal name".as_ptr().cast());
-            }
-            number
+            signal::signal_number(name).unwrap_or(0)
         } else {
             15
         }

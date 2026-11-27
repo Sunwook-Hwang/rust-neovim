@@ -232,29 +232,10 @@ pub(super) unsafe extern "C-unwind" fn get_type(l: *mut State) -> i32 {
     }
 }
 
-#[cfg(reovim_libuv_1_53)]
-pub(super) unsafe extern "C-unwind" fn nwritten(l: *mut State) -> i32 {
-    // SAFETY: The live Lua stack supplies a checked request. Its kind gates access
-    // to the write-request fields in libuv.
-    unsafe {
-        let req = check(l, 1);
-        if native::kind(req) != ReqKind::Write as i32 {
-            return lua::luaL_argerror(l, 1, c"Expected uv_write_t".as_ptr().cast());
-        }
-        lua::lua_pushinteger(l, native::nwritten(req) as isize);
-    }
-    1
-}
-
 /// # Safety
 /// `l` is a live Lua state. `scandir_gc` finalizes a luv scandir wrapper.
 pub(super) unsafe fn register_metatables(l: *mut State, scandir_gc: LuaFn) {
-    const METHODS: &[Method] = &[
-        (c"cancel", cancel),
-        (c"get_type", get_type),
-        #[cfg(reovim_libuv_1_53)]
-        (c"nwritten", nwritten),
-    ];
+    const METHODS: &[Method] = &[(c"cancel", cancel), (c"get_type", get_type)];
 
     // SAFETY: the caller provides a live Lua state and the scandir finalizer uses the C-unwind ABI.
     unsafe {

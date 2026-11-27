@@ -8,7 +8,6 @@ pub(crate) fn size(kind: i32) -> usize {
     unsafe { ffi::uv_req_size(kind) }
 }
 
-/// # Safety
 /// `req` points to live, aligned native request storage with its data slot initialized.
 pub(crate) unsafe fn data(req: *const c_void) -> *mut c_void {
     // SAFETY: the caller supplies live request storage with an initialized data slot.
@@ -38,12 +37,4 @@ pub(crate) fn kind_name(kind: i32) -> *const u8 {
 pub(crate) unsafe fn cancel(req: *mut c_void) -> i32 {
     // SAFETY: the caller supplies a live request and libuv may report it as busy.
     unsafe { ffi::uv_cancel(req) }
-}
-
-/// # Safety
-/// `req` must be a live UV_WRITE request.
-#[cfg(reovim_libuv_1_53)]
-pub(crate) unsafe fn nwritten(req: *const c_void) -> usize {
-    // SAFETY: The caller verifies the request kind before libuv reads its write fields.
-    unsafe { ffi::uv_write_nwritten(req) }
 }

@@ -755,22 +755,11 @@ unsafe extern "C-unwind" fn opendir(l: *mut State) -> i32 {
     }
 }
 
-unsafe fn open_directory(l: *mut State) -> *mut Directory {
-    // SAFETY: directory validates the userdata and the null handle marks a completed close.
-    unsafe {
-        let dir = directory(l);
-        if (*dir).handle.is_null() {
-            lua::luaL_argerror(l, 1, c"dir is closed".as_ptr().cast());
-        }
-        dir
-    }
-}
-
 unsafe extern "C-unwind" fn readdir(l: *mut State) -> i32 {
     // SAFETY: the request roots the open directory through native cleanup. Another read or
     // close cannot race with libuv's use of the dirent storage.
     unsafe {
-        let dir = open_directory(l);
+        let dir = directory(l);
         validate_callback(l, 2);
         if (*dir).reading {
             return super::error(l, UvError::BUSY.0);
@@ -788,7 +777,7 @@ unsafe extern "C-unwind" fn closedir(l: *mut State) -> i32 {
     // SAFETY: the initialized directory owns the open native handle. libuv takes ownership
     // after submission and no pending readdir can still use its entry storage.
     unsafe {
-        let dir = open_directory(l);
+        let dir = directory(l);
         validate_callback(l, 2);
         if (*dir).reading {
             return super::error(l, UvError::BUSY.0);

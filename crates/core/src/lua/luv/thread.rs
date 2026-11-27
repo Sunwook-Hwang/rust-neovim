@@ -105,7 +105,6 @@ struct ThreadStart {
 #[repr(C)]
 struct ThreadHandle {
     tid: usize,
-    detached: bool,
 }
 
 struct ThreadNotify {
@@ -174,10 +173,7 @@ unsafe fn new_thread_userdata(l: *mut State, id: usize) -> *mut ThreadHandle {
     // SAFETY: Lua owns the userdata and provides storage aligned for `ThreadHandle`.
     unsafe {
         let thread = luajit::lua_newuserdata(l, size_of::<ThreadHandle>()).cast::<ThreadHandle>();
-        thread.write(ThreadHandle {
-            tid: id,
-            detached: false,
-        });
+        thread.write(ThreadHandle { tid: id });
         luajit::lua_getfield(l, REGISTRY, THREAD_MT.as_ptr().cast());
         luajit::lua_setmetatable(l, -2);
         thread
@@ -343,28 +339,19 @@ unsafe extern "C-unwind" fn luv_thread_equal(l: *mut State) -> i32 {
 }
 
 unsafe fn finish_thread(l: *mut State, detach: bool) -> i32 {
-    // SAFETY: Lua checks the live `ThreadHandle`. Matches luv 1.53.0-1 `src/thread.c`:
-    // detached threads reject subsequent join/detach with EINVAL; already-joined threads
-    // (`tid == 0 && !detached`) succeed idempotently.
+    // SAFETY: Lua checks the live `ThreadHandle`. luv 1.52.1-0 forwards every join/detach
+    // call to libuv, including calls after the native thread ID has been cleared.
     unsafe {
         let th = check_thread(l, 1);
-        if (*th).detached {
-            return error(l, -libc::EINVAL);
+        let status = if detach {
+            native_thread::uv_thread_detach(&raw mut (*th).tid)
+        } else {
+            native_thread::uv_thread_join(&raw mut (*th).tid)
+        };
+        if status < 0 {
+            return error(l, status);
         }
-        if (*th).tid != 0 {
-            let status = if detach {
-                native_thread::uv_thread_detach(&raw mut (*th).tid)
-            } else {
-                native_thread::uv_thread_join(&raw mut (*th).tid)
-            };
-            if status < 0 {
-                return error(l, status);
-            }
-            (*th).tid = 0;
-            if detach {
-                (*th).detached = true;
-            }
-        }
+        (*th).tid = 0;
         luajit::lua_pushboolean(l, 1);
     }
     1

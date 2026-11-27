@@ -77,12 +77,7 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
         req::register_metatables(l, fs::scandir_gc);
         register_functions(
             l,
-            &[
-                (c"cancel", req::cancel),
-                (c"req_get_type", req::get_type),
-                #[cfg(reovim_libuv_1_53)]
-                (c"write_nwritten", req::nwritten),
-            ],
+            &[(c"cancel", req::cancel), (c"req_get_type", req::get_type)],
         );
         fs::register_dir_metatable(l);
         register_functions(l, fs::FUNCTIONS);

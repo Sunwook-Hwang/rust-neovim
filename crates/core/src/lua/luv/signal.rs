@@ -114,13 +114,7 @@ const NAMES: &[&CStr] = &[
 ];
 
 pub(super) fn signal_number(name: &CStr) -> Option<i32> {
-    let matches = |candidate: &CStr| {
-        if cfg!(reovim_libuv_1_53) {
-            candidate.to_bytes().eq_ignore_ascii_case(name.to_bytes())
-        } else {
-            candidate == name
-        }
-    };
+    let matches = |candidate: &CStr| candidate == name;
     #[cfg(unix)]
     if matches(c"sigiot") {
         return Some(6);

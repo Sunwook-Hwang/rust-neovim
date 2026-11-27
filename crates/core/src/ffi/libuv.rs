@@ -68,8 +68,6 @@ unsafe extern "C-unwind" {
         stream: *mut c_void,
         callback: unsafe extern "C-unwind" fn(*mut c_void, i32),
     ) -> i32;
-    #[cfg(reovim_libuv_1_53)]
-    pub(crate) fn uv_write_nwritten(req: *const c_void) -> usize;
     pub(crate) fn uv_write2(
         req: *mut c_void,
         stream: *mut c_void,
