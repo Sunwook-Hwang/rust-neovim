@@ -750,7 +750,58 @@ unsafe fn err(s: String) {
 unsafe fn errln(s: String) {
     unsafe { write(s, true, true) }
 }
+/// Upstream's default `vim.notify` (`_core/editor.lua`) through `nvim_echo`, without Lua.
+unsafe fn echo_notify(msg: String, level: i64, opts: Dict, e: *mut Error) {
+    // SAFETY: `msg`, `opts` and `e` follow the API dispatch contract; the chunk arrays
+    // live on this frame until `nvim_echo`, which copies them, returns.
+    unsafe {
+        let warning = c"WarningMsg";
+        let warning = String {
+            data: warning.as_ptr().cast_mut().cast(),
+            size: warning.to_bytes().len(),
+        };
+        let mut chunk = [string(msg), string(warning)];
+        let chunk = Array {
+            size: if level == 3 { 2 } else { 1 },
+            capacity: 2,
+            items: chunk.as_mut_ptr(),
+        };
+        let mut chunks = [array(chunk)];
+        let chunks = Array {
+            size: 1,
+            capacity: 1,
+            items: chunks.as_mut_ptr(),
+        };
+        // SAFETY: every `EchoOptions` field is valid zeroed (false, 0, nil, empty).
+        let mut echo_opts: crate::api::vim::EchoOptions = mem::zeroed();
+        echo_opts.err = level == 4;
+        echo_opts.truncate = (0..opts.size).any(|i| {
+            let pair = &*opts.items.add(i);
+            !pair.key.data.is_null()
+                && core::slice::from_raw_parts(pair.key.data, pair.key.size) == b"_truncate"
+                && pair.value.kind == 1
+                && pair.value.data.boolean
+        });
+        crate::api::vim::nvim_echo(chunks, true, &echo_opts, e);
+    }
+}
+/// A `set-notify-handler!` procedure takes every call. Otherwise Steel mode echoes
+/// natively and Lua mode keeps `vim.notify`, which users may override.
 unsafe fn notify(msg: String, level: i64, opts: Dict, a: *mut Arena, e: *mut Error) -> Object {
+    #[cfg(feature = "steel")]
+    // SAFETY: arguments follow the API dispatch contract for this call.
+    if let Some(result) = unsafe { crate::steel::commands::call_notify_handler(msg, level, opts) } {
+        if let Err(text) = result {
+            // SAFETY: `e` is the caller's live error slot.
+            unsafe { fail(e, text.as_bytes()) };
+        }
+        return NIL;
+    }
+    if crate::runtime::steel_loader::is_steel_startup_mode() {
+        // SAFETY: arguments follow the API dispatch contract for this call.
+        unsafe { echo_notify(msg, level, opts, e) };
+        return NIL;
+    }
     unsafe {
         let mut items = [
             string(msg),

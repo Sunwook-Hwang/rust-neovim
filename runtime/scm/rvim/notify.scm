@@ -1,6 +1,7 @@
 ;; rvim/notify — Notification facade over rvim/api (zero Lua bridge).
 
 (require-builtin rvim/api)
+(require-builtin rvim/steel)
 
 (provide
   log
@@ -21,19 +22,24 @@
 (define log
   (hash "levels" log-levels))
 
-(define *notify-handler* #f)
 (define *notified-once* (hash))
 
+;; The handler is held in Rust so every nvim_notify call reaches it; #f clears it.
 (define (set-notify-handler! handler)
-  (set! *notify-handler* handler)
+  (steel-notify-handler! handler)
   void)
 
+;; A handler gets the arguments as given (string levels, procedures in opts);
+;; nvim_notify gets a numeric level, mapping names like "WARN".
 (define (notify msg . rest)
   (let* ((level (if (null? rest) (hash-get log-levels "INFO") (car rest)))
-         (opts (if (or (null? rest) (null? (cdr rest))) (hash) (cadr rest))))
-    (if (procedure? *notify-handler*)
-        (*notify-handler* msg level opts)
-        (nvim_notify msg level opts))))
+         (opts (if (or (null? rest) (null? (cdr rest))) (hash) (cadr rest)))
+         (handled (steel-notify-call msg level opts)))
+    (if handled
+        (car handled)
+        (nvim_notify msg
+                     (if (string? level) (or (hash-try-get log-levels level) level) level)
+                     opts))))
 
 (define (notify-once msg . rest)
   (if (hash-contains? *notified-once* msg)

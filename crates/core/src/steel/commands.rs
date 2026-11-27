@@ -254,6 +254,80 @@ fn export(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 pub(super) fn clear_exports() {
     // Runtime shutdown clears the root table immediately after this.
     EXPORTS.with_borrow_mut(|exports| exports.clear());
+    NOTIFY_HANDLER.set(None);
+}
+
+thread_local! {
+    /// Root of the procedure given to `set-notify-handler!` (`rvim/notify`).
+    static NOTIFY_HANDLER: core::cell::Cell<Option<i32>> = const { core::cell::Cell::new(None) };
+    static NOTIFY_RUNNING: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// `(steel-notify-handler! proc-or-#f)`: the procedure every `nvim_notify` call goes to.
+fn set_notify_handler(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let new = if args[0].is_function() {
+        Some(super::register_ref(args[0].clone())?)
+    } else {
+        None
+    };
+    if let Some(old) = NOTIFY_HANDLER.replace(new) {
+        super::free_ref(old);
+    }
+    Ok(SteelVal::Void)
+}
+
+/// Calls the registered handler with `args` under the reentrancy flag. `None` when no
+/// handler is set or one is already running, so a handler that notifies again gets the
+/// default notify instead of recursing.
+fn call_notify_handler_with(args: Vec<SteelVal>) -> Option<Result<SteelVal, SteelErr>> {
+    let id = NOTIFY_HANDLER.get()?;
+    if NOTIFY_RUNNING.replace(true) {
+        return None;
+    }
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            NOTIFY_RUNNING.set(false);
+        }
+    }
+    let _done = Done;
+    Some(super::call_ref_vec(id, args))
+}
+
+/// `nvim_notify` through the registered handler, called with `(msg level opts)`.
+///
+/// # Safety
+/// `msg` and `opts` follow the API `String`/`Dict` contract for this call.
+pub(crate) unsafe fn call_notify_handler(
+    msg: crate::decoration::ApiString,
+    level: i64,
+    opts: crate::decoration::ApiDict,
+) -> Option<Result<(), String>> {
+    // SAFETY: the caller guarantees `msg` and `opts` are live API values.
+    let args = unsafe {
+        vec![
+            super::convert::string_to_steel(msg),
+            SteelVal::IntV(level as isize),
+            super::convert::dict_to_steel(opts),
+        ]
+    };
+    call_notify_handler_with(args)
+        .map(|result| result.map(|_| ()).map_err(|err| runtime::error_text(&err)))
+}
+
+/// `(steel-notify-call msg level opts)`: Steel `notify` hands its arguments to the
+/// handler unconverted (string levels, procedures in opts). `(list result)` when a
+/// handler ran, `#f` otherwise.
+fn notify_call(
+    ctx: &mut steel::steel_vm::VmCore<'_>,
+    args: &[SteelVal],
+) -> Option<Result<SteelVal, SteelErr>> {
+    // The handler runs on the suspended VM; without this the call is a nested evaluation.
+    let _vm = super::push_vm_core(ctx);
+    Some(match call_notify_handler_with(args.to_vec()) {
+        Some(result) => result.map(|value| SteelVal::ListV(vec![value].into())),
+        None => Ok(SteelVal::BoolV(false)),
+    })
 }
 
 pub(super) fn module() -> steel::steel_vm::builtin::BuiltInModule {
@@ -267,6 +341,24 @@ pub(super) fn module() -> steel::steel_vm::builtin::BuiltInModule {
         aliases: &[],
         func: BuiltInFunctionType::Reference(export),
         arity: Arity::Exact(2),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "steel-notify-handler!",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(set_notify_handler),
+        arity: Arity::Exact(1),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "steel-notify-call",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(notify_call),
+        arity: Arity::Exact(3),
         doc: None,
         is_const: false,
         signature: None,
