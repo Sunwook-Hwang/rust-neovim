@@ -441,6 +441,14 @@ pub unsafe fn apply_render_plan_extmarks(
                     },
                 },
             };
+            // Mirror Neovim's `vim.hl.range` on zero-width diagnostic spans (e.g. `lua_ls`
+            // `miss-name` where `lnum == end_lnum && col == end_col`): widen by 1 byte so the
+            // underline extmark covers the character at `col` instead of being invisible.
+            let end_col = if span.end_lnum == span.lnum && span.end_col <= span.col {
+                span.col.saturating_add(1)
+            } else {
+                span.end_col
+            };
             crate::extmark::extmark_set(
                 buf_ptr,
                 ns_id,
@@ -448,7 +456,7 @@ pub unsafe fn apply_render_plan_extmarks(
                 span.lnum as i32,
                 span.col as i32,
                 span.end_lnum as i32,
-                span.end_col as i32,
+                end_col as i32,
                 decor,
                 1 << 8,
                 true,
