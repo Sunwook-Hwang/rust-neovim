@@ -1250,23 +1250,23 @@ pub unsafe extern "C" fn reovim_ts_parser_progress(
 
 #[repr(C)]
 pub(crate) struct Input {
-    payload: *mut c_void,
-    read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
-    encoding: i32,
-    decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
+    pub(crate) payload: *mut c_void,
+    pub(crate) read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
+    pub(crate) encoding: i32,
+    pub(crate) decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
 }
 #[repr(C)]
-pub(super) struct ParseState {
+pub(crate) struct ParseState {
     pub(super) payload: *mut c_void,
     offset: u32,
     error: bool,
 }
 #[repr(C)]
 pub(crate) struct ParseOptions {
-    payload: *mut c_void,
-    progress: unsafe extern "C" fn(*mut ParseState) -> bool,
+    pub(crate) payload: *mut c_void,
+    pub(crate) progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
-unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
+pub(crate) unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
     unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }
 /// # Safety

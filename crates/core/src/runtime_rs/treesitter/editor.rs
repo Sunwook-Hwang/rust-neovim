@@ -46,10 +46,78 @@ struct InlineRange {
     start_col: u32,
     end_row: u32,
     end_col: u32,
+    start_byte: u32,
     /// Non-empty when the `(inline)` node has excluded named children (e.g. `block_continuation`
     /// indentation or blockquote `>` prefixes), matching Neovim's `included_ranges` clipping in
     /// `vim/treesitter/highlighter.lua`.
     included_subranges: Vec<(u32, u32, u32, u32)>,
+}
+
+/// Shifts relative inline spans (parsed with `row_offset = 0, col_offset_first_row = 0`)
+/// into buffer coordinates at `(row_offset, col_offset_first_row)`.
+fn shift_spans(
+    relative: &[AppliedSpan],
+    row_offset: u32,
+    col_offset_first_row: u32,
+) -> Vec<AppliedSpan> {
+    let mut out = Vec::with_capacity(relative.len());
+    for span in relative {
+        out.push(AppliedSpan {
+            start_row: row_offset + span.start_row,
+            start_col: if span.start_row == 0 {
+                col_offset_first_row + span.start_col
+            } else {
+                span.start_col
+            },
+            end_row: row_offset + span.end_row,
+            end_col: if span.end_row == 0 {
+                col_offset_first_row + span.end_col
+            } else {
+                span.end_col
+            },
+            capture: span.capture.clone(),
+            priority: span.priority,
+            conceal: span.conceal.clone(),
+            url: span.url.clone(),
+            pattern_index: span.pattern_index,
+        });
+    }
+    out
+}
+
+/// Shifts a buffer-global `TSInputEdit` into the local byte/point coordinates of an inline
+/// node starting at `(start_byte, start_row, start_col)`. Returns `None` if the edit touches
+/// bytes before `start_byte` (caller falls back to a fresh parse of that inline node).
+fn shift_edit_into_inline(
+    edit: &crate::lua::converter::treesitter::Edit,
+    start_byte: u32,
+    start_row: u32,
+    start_col: u32,
+) -> Option<crate::lua::converter::treesitter::Edit> {
+    use crate::lua::converter::treesitter::{Edit, Point};
+    if edit.start_byte < start_byte
+        || edit.old_end_byte < start_byte
+        || edit.new_end_byte < start_byte
+    {
+        return None;
+    }
+    let shift_pt = |pt: Point| -> Option<Point> {
+        let row = pt.row.checked_sub(start_row)?;
+        let column = if row == 0 {
+            pt.column.checked_sub(start_col)?
+        } else {
+            pt.column
+        };
+        Some(Point { row, column })
+    };
+    Some(Edit {
+        start_byte: edit.start_byte - start_byte,
+        old_end_byte: edit.old_end_byte - start_byte,
+        new_end_byte: edit.new_end_byte - start_byte,
+        start: shift_pt(edit.start)?,
+        old_end: shift_pt(edit.old_end)?,
+        new_end: shift_pt(edit.new_end)?,
+    })
 }
 
 /// Subtracts child `(start_row, start_col, end_row, end_col)` ranges from `outer`, returning
@@ -115,13 +183,112 @@ fn clip_spans_to_included_ranges(
 }
 
 #[cfg(not(test))]
+const INLINE_TREE_THRESHOLD: u32 = 64;
+#[cfg(not(test))]
+const MAX_INLINE_SPAN_CACHE: usize = 256;
+
+#[cfg(not(test))]
+struct CachedInlineTree {
+    cached_tick: i64,
+    start_row: u32,
+    start_col: u32,
+    start_byte: u32,
+    text: String,
+    tree: *mut c_void,
+}
+
+#[cfg(not(test))]
+impl Drop for CachedInlineTree {
+    fn drop(&mut self) {
+        if !self.tree.is_null() {
+            // SAFETY: `self.tree` was allocated by Tree-sitter and owned here.
+            unsafe { ts_tree_delete(self.tree) };
+        }
+    }
+}
+
+/// Time budget per synchronous parse slice (3 ms, matching upstream `languagetree.lua`).
+#[cfg(not(test))]
+const PARSE_TIMEOUT_NS: u64 = 3_000_000;
+
+/// Total time cap for an async parse job before giving up (2 s, matching `'redrawtime'`).
+#[cfg(not(test))]
+const MAX_ASYNC_PARSE_NS: u64 = 2_000_000_000;
+
+#[cfg(not(test))]
+enum AsyncParseStage {
+    Root {
+        ts_lang: *const c_void,
+        applied_edits: Vec<crate::lua::converter::treesitter::Edit>,
+    },
+    MarkdownInline {
+        inline_lang: *const c_void,
+        start_row: u32,
+        start_col: u32,
+        start_byte: u32,
+    },
+}
+
+/// Returns `true` only when the buffer is still actively highlighted with `job_lang`
+/// and the in-flight job's generation matches the scheduled callback's `expected_gen`.
+/// Guards against language switches (`markdown` -> `lua`) and stale `uv::schedule`
+/// callbacks after `stop_in_editor` / restart.
+fn should_resume_async_job(
+    active_lang: Option<&str>,
+    job_lang: &str,
+    job_gen: Option<u64>,
+    expected_gen: u64,
+) -> bool {
+    active_lang == Some(job_lang) && job_gen == Some(expected_gen)
+}
+
+/// Returns `true` when `current_tick` already hit `MAX_ASYNC_PARSE_NS`, preventing
+/// every subsequent redraw on the same unchanged buffer from restarting a 2 s parse.
+fn should_skip_timed_out_tick(timed_out_tick: Option<i64>, current_tick: i64) -> bool {
+    timed_out_tick == Some(current_tick)
+}
+
+#[cfg(not(test))]
+struct AsyncParseJob {
+    generation: u64,
+    stage: AsyncParseStage,
+    target_tick: i64,
+    parser: *mut c_void,
+    old_tree: *mut c_void,
+    text: Vec<u8>,
+    elapsed_ns: u64,
+}
+
+#[cfg(not(test))]
+impl Drop for AsyncParseJob {
+    fn drop(&mut self) {
+        if !self.parser.is_null() {
+            // SAFETY: `self.parser` is owned by this job.
+            unsafe { ts_parser_delete(self.parser) };
+        }
+        if !self.old_tree.is_null() {
+            // SAFETY: `self.old_tree` is owned by this job.
+            unsafe { ts_tree_delete(self.old_tree) };
+        }
+    }
+}
+
+#[cfg(not(test))]
 struct CachedBufTree {
     cached_tick: i64,
     /// Byte length of the text the tree was parsed from (checks the edit log is complete).
     text_len: usize,
     tree: *mut c_void,
-    inline_ranges: Vec<InlineRange>,
-    inline_spans_by_range: HashMap<usize, Vec<AppliedSpan>>,
+    /// Content-keyed cache of relative `markdown_inline` spans for small paragraphs (`<= 64` lines).
+    inline_span_cache: HashMap<String, Vec<AppliedSpan>>,
+    /// Incrementally-updated `markdown_inline` tree for oversized (`> 64`-line) inline nodes.
+    inline_tree_cache: Option<CachedInlineTree>,
+    /// Edits applied during the most recent block-level incremental re-parse (for inline reuse).
+    last_applied_edits: Vec<crate::lua::converter::treesitter::Edit>,
+    /// In-flight time-sliced async parse job when a single parse exceeds `PARSE_TIMEOUT_NS`.
+    async_job: Option<AsyncParseJob>,
+    /// Last `changedtick` that exceeded `MAX_ASYNC_PARSE_NS` and was abandoned.
+    timed_out_tick: Option<i64>,
 }
 
 #[cfg(not(test))]
@@ -298,6 +465,7 @@ fn range_already_rendered(
 }
 
 /// Selects indices of `InlineRange`s overlapping `[top, bot]` (inclusive).
+#[cfg(test)]
 fn overlapping_inline_indices(ranges: &[InlineRange], top: u32, bot: u32) -> Vec<usize> {
     ranges
         .iter()
@@ -336,17 +504,31 @@ thread_local! {
     /// Whether the shared `decoration_provider::set_on_win` callback is currently registered.
     #[cfg(not(test))]
     static ON_WIN_REGISTERED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// Monotonic generation token for `AsyncParseJob` to reject stale `uv::schedule` callbacks.
+    #[cfg(not(test))]
+    static ASYNC_JOB_GEN: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
+#[cfg(not(test))]
+fn next_async_job_gen() -> u64 {
+    ASYNC_JOB_GEN.with(|cell| {
+        let next = cell.get().wrapping_add(1).max(1);
+        cell.set(next);
+        next
+    })
 }
 
 #[cfg(not(test))]
 use crate::ffi::treesitter::{
     ts_node_end_byte, ts_node_end_point, ts_node_is_null, ts_node_named_child,
     ts_node_named_child_count, ts_node_parent, ts_node_start_byte, ts_node_start_point,
-    ts_node_string, ts_node_type, ts_parser_new, ts_parser_parse_string, ts_parser_set_language,
-    ts_query_capture_count, ts_query_capture_name_for_id, ts_query_cursor_exec,
-    ts_query_cursor_new, ts_query_cursor_next_match, ts_query_cursor_set_point_range,
-    ts_query_delete, ts_query_new, ts_query_pattern_count, ts_query_predicates_for_pattern,
-    ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit, ts_tree_root_node,
+    ts_node_string, ts_node_type, ts_parser_delete, ts_parser_language, ts_parser_new,
+    ts_parser_parse, ts_parser_parse_string, ts_parser_parse_with_options, ts_parser_reset,
+    ts_parser_set_language, ts_query_capture_count, ts_query_capture_name_for_id,
+    ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match,
+    ts_query_cursor_set_point_range, ts_query_delete, ts_query_new, ts_query_pattern_count,
+    ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit,
+    ts_tree_root_node,
 };
 use crate::lua::converter::treesitter::PredicateStep;
 #[cfg(not(test))]
@@ -1058,6 +1240,101 @@ unsafe fn parse_text_to_tree(ts_lang: *const c_void, text: &[u8]) -> *mut c_void
     unsafe { parse_text_to_tree_with_old(ts_lang, text, ptr::null_mut()) }
 }
 
+#[cfg(not(test))]
+fn force_sync_parsing() -> bool {
+    std::env::var_os("RVI_TS_VERIFY_INCREMENTAL").is_some()
+}
+
+#[cfg(not(test))]
+unsafe fn take_reusable_parser() -> *mut c_void {
+    REUSABLE_PARSER.with(|cell| {
+        let p = cell.replace(ptr::null_mut());
+        if p.is_null() {
+            // SAFETY: allocates a new `TSParser`.
+            unsafe { ts_parser_new() }
+        } else {
+            p
+        }
+    })
+}
+
+#[cfg(not(test))]
+unsafe fn return_reusable_parser(parser: *mut c_void) {
+    if parser.is_null() {
+        return;
+    }
+    REUSABLE_PARSER.with(|cell| {
+        let prev = cell.replace(parser);
+        if !prev.is_null() {
+            // SAFETY: `prev` was owned by `REUSABLE_PARSER`.
+            unsafe { ts_parser_delete(prev) };
+        }
+    });
+}
+
+#[cfg(not(test))]
+unsafe extern "C" fn slice_input_read(
+    payload: *mut c_void,
+    byte_index: u32,
+    _position: TsPoint,
+    bytes_read: *mut u32,
+) -> *const u8 {
+    // SAFETY: `payload` points to a live `&[u8]` for the duration of the parse call.
+    let slice = unsafe { &*payload.cast::<&[u8]>() };
+    let idx = byte_index as usize;
+    if idx >= slice.len() {
+        // SAFETY: `bytes_read` is a valid out-pointer from libtree-sitter.
+        unsafe { *bytes_read = 0 };
+        ptr::null()
+    } else {
+        // SAFETY: `bytes_read` is valid and `idx < slice.len()`.
+        unsafe {
+            *bytes_read = (slice.len() - idx) as u32;
+            slice.as_ptr().add(idx)
+        }
+    }
+}
+
+/// Parses `text` with `parser` and optional `old_tree`, yielding (`null_mut()`) if
+/// `timeout_ns` expires. Preserves `parser` state on timeout so a later call resumes.
+#[cfg(not(test))]
+unsafe fn parse_with_budget(
+    parser: *mut c_void,
+    ts_lang: *const c_void,
+    text: &[u8],
+    old_tree: *mut c_void,
+    timeout_ns: Option<u64>,
+) -> *mut c_void {
+    // SAFETY: `parser`, `ts_lang`, and `old_tree` (when non-null) are valid C handles.
+    unsafe {
+        if parser.is_null() {
+            return ptr::null_mut();
+        }
+        // Avoid `ts_parser_set_language` when already set: it resets in-progress parse state.
+        if ts_parser_language(parser) != ts_lang && !ts_parser_set_language(parser, ts_lang) {
+            return ptr::null_mut();
+        }
+        let mut slice_ref: &[u8] = text;
+        let input = crate::lua::converter::treesitter::Input {
+            payload: (&raw mut slice_ref).cast(),
+            read: slice_input_read,
+            encoding: 0,
+            decode: None,
+        };
+        match timeout_ns {
+            Some(budget) => {
+                let mut payload = [crate::os_time::reovim_os_hrtime(), budget];
+                let options = crate::lua::converter::treesitter::ParseOptions {
+                    payload: payload.as_mut_ptr().cast(),
+                    progress: crate::lua::converter::treesitter::parser_progress,
+                };
+                ts_parser_parse_with_options(parser, old_tree, input, options)
+            }
+            None => ts_parser_parse(parser, old_tree, input),
+        }
+    }
+}
+
 /// Parses `text`, reusing `old_tree` (already `ts_tree_edit`ed to match `text`) when non-null.
 #[cfg(not(test))]
 unsafe fn parse_text_to_tree_with_old(
@@ -1065,21 +1342,16 @@ unsafe fn parse_text_to_tree_with_old(
     text: &[u8],
     old_tree: *mut c_void,
 ) -> *mut c_void {
-    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `REUSABLE_PARSER` is editor-thread local;
-    // `old_tree` is null or a live tree owned by the caller.
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `old_tree` is null or live.
     unsafe {
-        let parser = REUSABLE_PARSER.with(|cell| {
-            let mut p = cell.get();
-            if p.is_null() {
-                p = ts_parser_new();
-                cell.set(p);
-            }
-            p
-        });
+        let parser = take_reusable_parser();
         if parser.is_null() || !ts_parser_set_language(parser, ts_lang) {
+            return_reusable_parser(parser);
             return ptr::null_mut();
         }
-        ts_parser_parse_string(parser, old_tree, text.as_ptr(), text.len() as u32)
+        let tree = ts_parser_parse_string(parser, old_tree, text.as_ptr(), text.len() as u32);
+        return_reusable_parser(parser);
+        tree
     }
 }
 
@@ -1227,16 +1499,24 @@ unsafe fn read_buffer_range_text(buf_ptr: *mut c_void, range: &InlineRange) -> S
 }
 
 #[cfg(not(test))]
-unsafe fn collect_inline_nodes(node: TsNode, out: &mut Vec<InlineRange>) {
+unsafe fn collect_inline_nodes_in_range(
+    node: TsNode,
+    top: u32,
+    bot: u32,
+    out: &mut Vec<InlineRange>,
+) {
     // SAFETY: `node` belongs to a live `TSTree` for the duration of this traversal.
     unsafe {
+        let sp = ts_node_start_point(node);
+        let ep = ts_node_end_point(node);
+        if ep.row < top || sp.row > bot {
+            return;
+        }
         let ty = ts_node_type(node);
         if !ty.is_null() && CStr::from_ptr(ty.cast()).to_bytes() == b"inline" {
             let sb = ts_node_start_byte(node);
             let eb = ts_node_end_byte(node);
             if sb < eb {
-                let sp = ts_node_start_point(node);
-                let ep = ts_node_end_point(node);
                 let n_children = ts_node_named_child_count(node);
                 let mut child_ranges = Vec::with_capacity(n_children as usize);
                 for i in 0..n_children {
@@ -1256,6 +1536,7 @@ unsafe fn collect_inline_nodes(node: TsNode, out: &mut Vec<InlineRange>) {
                     start_col: sp.column,
                     end_row: ep.row,
                     end_col: ep.column,
+                    start_byte: sb,
                     included_subranges,
                 });
             }
@@ -1263,7 +1544,7 @@ unsafe fn collect_inline_nodes(node: TsNode, out: &mut Vec<InlineRange>) {
         }
         let n = ts_node_named_child_count(node);
         for i in 0..n {
-            collect_inline_nodes(ts_node_named_child(node, i), out);
+            collect_inline_nodes_in_range(ts_node_named_child(node, i), top, bot, out);
         }
     }
 }
@@ -1406,68 +1687,178 @@ unsafe fn get_changedtick(buf_handle: i32) -> i64 {
 }
 
 #[cfg(not(test))]
-unsafe fn ensure_cached_tree_updated(
-    cached: &mut CachedBufTree,
-    buf_handle: i32,
-    buf_ptr: *mut c_void,
-    lang: &str,
-    ts_lang: *const c_void,
-    tick: i64,
-) -> bool {
-    if cached.cached_tick == tick && !cached.tree.is_null() {
-        return false;
-    }
-    // SAFETY: `buf_ptr` and `ts_lang` are live handles on the editor main thread.
+fn schedule_async_parse(buf_handle: i32, lang: String, expected_gen: u64) {
+    let _ = crate::runtime_rs::uv::schedule(move || {
+        // SAFETY: scheduled on the editor main loop thread.
+        unsafe { resume_async_parse(buf_handle, &lang, expected_gen) };
+    });
+}
+
+#[cfg(not(test))]
+unsafe fn trigger_async_redraw(buf_handle: i32, buf_ptr: *mut c_void) {
+    ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+        if let Some(entry) = cell.borrow_mut().get_mut(&buf_handle) {
+            entry.rendered_tick = -1;
+            entry.rendered_ranges_by_win.clear();
+        }
+    });
+    // SAFETY: `buf_ptr` is a live `buf_T`; `40` = `UPD_NOT_VALID`.
+    unsafe { crate::screen::retired::redraw_buf_later(buf_ptr, 40) };
+}
+
+#[cfg(not(test))]
+unsafe fn resume_async_parse(buf_handle: i32, lang: &str, expected_gen: u64) {
+    // SAFETY: Invoked on the editor main thread via `uv::schedule`.
     unsafe {
-        let text = read_buffer_text(buf_handle, buf_ptr);
-        let edits = take_edits(buf_handle);
-        let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
-        let old_len = cached.text_len;
-        let mut applied = Vec::new();
-        let reuse = match edits {
-            // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
-            // restore) would leave the edited tree out of sync: only reuse it when edits
-            // were logged and they account for the new length.
-            Some(edits)
-                if !old_tree.is_null()
-                    && !edits.is_empty()
-                    && cached.cached_tick >= 0
-                    && edits.iter().fold(cached.text_len as i64, |len, e| {
-                        len + e.new_end_byte as i64 - e.old_end_byte as i64
-                    }) == text.len() as i64 =>
-            {
-                for edit in &edits {
-                    ts_tree_edit(old_tree, edit);
-                }
-                applied = edits;
-                old_tree
-            }
-            _ => ptr::null_mut(),
-        };
-        if !old_tree.is_null() && reuse.is_null() {
-            ts_tree_delete(old_tree);
-        }
-        cached.inline_ranges.clear();
-        cached.inline_spans_by_range.clear();
-        cached.text_len = text.len();
-        if text.is_empty() {
-            if !reuse.is_null() {
-                ts_tree_delete(reuse);
-            }
+        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            cell.borrow()
+                .get(&buf_handle)
+                .map(|e| (e.lang.clone(), e.ts_lang))
+        });
+        let active_lang = active_meta.as_ref().map(|(l, _)| l.as_str());
+        let buf_ptr = if active_lang == Some(lang) {
+            find_buffer_ptr(buf_handle)
         } else {
-            let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
-            if !reuse.is_null() {
-                verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
-                ts_tree_delete(reuse);
-            }
-            if !tree.is_null() && lang == "markdown" {
-                collect_inline_nodes(ts_tree_root_node(tree), &mut cached.inline_ranges);
-            }
-            cached.tree = tree;
+            ptr::null_mut()
+        };
+        if buf_ptr.is_null() {
+            PARSED_TREE_CACHE.with(|cache_cell| {
+                if let Some(cached) = cache_cell
+                    .borrow_mut()
+                    .get_mut(&(buf_handle, lang.to_string()))
+                    && cached
+                        .async_job
+                        .as_ref()
+                        .is_some_and(|j| j.generation == expected_gen)
+                {
+                    cached.async_job = None;
+                }
+            });
+            return;
         }
-        cached.cached_tick = tick;
+        let Some((_, active_ts_lang)) = active_meta else {
+            return;
+        };
+        let current_tick = get_changedtick(buf_handle);
+        let mut reschedule_gen: Option<u64> = None;
+        let mut need_redraw = false;
+
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let Some(cached) = cache.get_mut(&(buf_handle, lang.to_string())) else {
+                return;
+            };
+            let current_gen = cached.async_job.as_ref().map(|j| j.generation);
+            if !should_resume_async_job(active_lang, lang, current_gen, expected_gen) {
+                return;
+            }
+            let Some(mut job) = cached.async_job.take() else {
+                return;
+            };
+
+            // If the buffer changed while we were waiting, reset and re-parse the latest tick.
+            if current_tick != job.target_tick {
+                let ts_lang = match &job.stage {
+                    AsyncParseStage::Root { ts_lang, .. } => *ts_lang,
+                    AsyncParseStage::MarkdownInline { .. } => active_ts_lang,
+                };
+                if !job.old_tree.is_null() {
+                    ts_tree_delete(job.old_tree);
+                    job.old_tree = ptr::null_mut();
+                }
+                ts_parser_reset(job.parser);
+                let _ = take_edits(buf_handle);
+                let text = read_buffer_text(buf_handle, buf_ptr);
+                cached.text_len = text.len();
+                cached.last_applied_edits.clear();
+                cached.timed_out_tick = None;
+                if text.is_empty() {
+                    if !cached.tree.is_null() {
+                        ts_tree_delete(cached.tree);
+                        cached.tree = ptr::null_mut();
+                    }
+                    cached.inline_tree_cache = None;
+                    cached.cached_tick = current_tick;
+                    need_redraw = true;
+                    return;
+                }
+                job.stage = AsyncParseStage::Root {
+                    ts_lang,
+                    applied_edits: Vec::new(),
+                };
+                job.target_tick = current_tick;
+                job.text = text;
+                job.elapsed_ns = 0;
+            }
+
+            let step_lang = match &job.stage {
+                AsyncParseStage::Root { ts_lang, .. } => *ts_lang,
+                AsyncParseStage::MarkdownInline { inline_lang, .. } => *inline_lang,
+            };
+            let t0 = crate::os_time::reovim_os_hrtime();
+            let tree = parse_with_budget(
+                job.parser,
+                step_lang,
+                &job.text,
+                job.old_tree,
+                Some(PARSE_TIMEOUT_NS),
+            );
+            job.elapsed_ns = job
+                .elapsed_ns
+                .saturating_add(crate::os_time::reovim_os_hrtime().saturating_sub(t0));
+
+            if tree.is_null() {
+                if job.elapsed_ns < MAX_ASYNC_PARSE_NS {
+                    reschedule_gen = Some(job.generation);
+                    cached.async_job = Some(job);
+                } else {
+                    cached.timed_out_tick = Some(job.target_tick);
+                }
+                return;
+            }
+
+            // Completed this stage!
+            cached.timed_out_tick = None;
+            let parser = core::mem::replace(&mut job.parser, ptr::null_mut());
+            return_reusable_parser(parser);
+            match &mut job.stage {
+                AsyncParseStage::Root { applied_edits, .. } => {
+                    if !cached.tree.is_null() {
+                        ts_tree_delete(cached.tree);
+                    }
+                    cached.tree = tree;
+                    cached.cached_tick = job.target_tick;
+                    cached.last_applied_edits = core::mem::take(applied_edits);
+                    need_redraw = true;
+                }
+                AsyncParseStage::MarkdownInline {
+                    start_row,
+                    start_col,
+                    start_byte,
+                    ..
+                } => {
+                    let inline_text = String::from_utf8_lossy(&job.text).into_owned();
+                    cached.inline_tree_cache = Some(CachedInlineTree {
+                        cached_tick: job.target_tick,
+                        start_row: *start_row,
+                        start_col: *start_col,
+                        start_byte: *start_byte,
+                        text: inline_text,
+                        tree,
+                    });
+                    need_redraw = true;
+                }
+            }
+            // `job` drops here, freeing `job.old_tree`.
+        });
+
+        if let Some(generation) = reschedule_gen {
+            schedule_async_parse(buf_handle, lang.to_string(), generation);
+        }
+        if need_redraw {
+            trigger_async_redraw(buf_handle, buf_ptr);
+        }
     }
-    true
 }
 
 /// Filters `spans` to non-empty capture names covering `(row, col)` (0-based, half-open).
@@ -1525,10 +1916,58 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
                     cached_tick: -1,
                     text_len: 0,
                     tree: ptr::null_mut(),
-                    inline_ranges: Vec::new(),
-                    inline_spans_by_range: HashMap::new(),
+                    inline_span_cache: HashMap::new(),
+                    inline_tree_cache: None,
+                    last_applied_edits: Vec::new(),
+                    async_job: None,
+                    timed_out_tick: None,
                 });
-            ensure_cached_tree_updated(cached, buf_handle, buf_ptr, &lang, ts_lang, tick);
+            if cached.cached_tick != tick || cached.tree.is_null() {
+                let text = read_buffer_text(buf_handle, buf_ptr);
+                let edits = take_edits(buf_handle);
+                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
+                let old_len = cached.text_len;
+                let mut applied = Vec::new();
+                let reuse = match edits {
+                    Some(edits)
+                        if !old_tree.is_null()
+                            && !edits.is_empty()
+                            && cached.cached_tick >= 0
+                            && edits.iter().fold(cached.text_len as i64, |len, e| {
+                                len + e.new_end_byte as i64 - e.old_end_byte as i64
+                            }) == text.len() as i64 =>
+                    {
+                        for edit in &edits {
+                            ts_tree_edit(old_tree, edit);
+                        }
+                        applied = edits;
+                        old_tree
+                    }
+                    _ => ptr::null_mut(),
+                };
+                if !old_tree.is_null() && reuse.is_null() {
+                    ts_tree_delete(old_tree);
+                }
+                cached.text_len = text.len();
+                cached.last_applied_edits.clear();
+                cached.async_job = None;
+                cached.timed_out_tick = None;
+                if text.is_empty() {
+                    if !reuse.is_null() {
+                        ts_tree_delete(reuse);
+                    }
+                    cached.inline_tree_cache = None;
+                } else {
+                    let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
+                    if !reuse.is_null() {
+                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                        ts_tree_delete(reuse);
+                    }
+                    cached.last_applied_edits = applied;
+                    cached.tree = tree;
+                }
+                cached.cached_tick = tick;
+            }
             if cached.tree.is_null() {
                 return;
             }
@@ -1544,25 +1983,31 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
             captures.extend(captures_covering_pos(&spans, row, col));
 
             if lang == "markdown"
-                && !cached.inline_ranges.is_empty()
                 && let Ok(inline_lang) = load_ts_language("markdown_inline")
             {
-                let matching = overlapping_inline_indices(&cached.inline_ranges, row, row);
-                for idx in matching {
-                    let inline_spans =
-                        cached.inline_spans_by_range.entry(idx).or_insert_with(|| {
-                            let range = &cached.inline_ranges[idx];
-                            let slice = read_buffer_range_text(buf_ptr, range);
-                            let raw_spans = query_spans_on_text(
-                                inline_lang,
-                                "markdown_inline",
-                                &slice,
-                                range.start_row,
-                                range.start_col,
-                            );
-                            clip_spans_to_included_ranges(raw_spans, &range.included_subranges)
-                        });
-                    captures.extend(captures_covering_pos(inline_spans, row, col));
+                let mut visible_inlines = Vec::new();
+                collect_inline_nodes_in_range(
+                    ts_tree_root_node(cached.tree),
+                    row,
+                    row,
+                    &mut visible_inlines,
+                );
+                for range in &visible_inlines {
+                    let slice = read_buffer_range_text(buf_ptr, range);
+                    let raw_spans = if let Some(rel) = cached.inline_span_cache.get(&slice) {
+                        shift_spans(rel, range.start_row, range.start_col)
+                    } else {
+                        let rel = query_spans_on_text(inline_lang, "markdown_inline", &slice, 0, 0);
+                        let shifted = shift_spans(&rel, range.start_row, range.start_col);
+                        if cached.inline_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                            cached.inline_span_cache.clear();
+                        }
+                        cached.inline_span_cache.insert(slice, rel);
+                        shifted
+                    };
+                    let clipped =
+                        clip_spans_to_included_ranges(raw_spans, &range.included_subranges);
+                    captures.extend(captures_covering_pos(&clipped, row, col));
                 }
             }
         });
@@ -1600,6 +2045,11 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
             return;
         };
 
+        let sync_only = force_sync_parsing();
+        let budget_ns = (!sync_only).then_some(PARSE_TIMEOUT_NS);
+        let mut tree_reparsed = false;
+        let mut deferred_async = false;
+        let mut spawned_async_gen: Option<u64> = None;
         PARSED_TREE_CACHE.with(|cache_cell| {
             let mut cache = cache_cell.borrow_mut();
             if cache.len() >= MAX_CACHED_TREES && !cache.contains_key(&(buf_handle, lang.clone())) {
@@ -1618,11 +2068,101 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                     cached_tick: -1,
                     text_len: 0,
                     tree: ptr::null_mut(),
-                    inline_ranges: Vec::new(),
-                    inline_spans_by_range: HashMap::new(),
+                    inline_span_cache: HashMap::new(),
+                    inline_tree_cache: None,
+                    last_applied_edits: Vec::new(),
+                    async_job: None,
+                    timed_out_tick: None,
                 });
-            let tree_reparsed =
-                ensure_cached_tree_updated(cached, buf_handle, buf_ptr, &lang, ts_lang, tick);
+            // While an async parse is already in flight for this buffer, skip starting a
+            // competing synchronous parse on rapid keystrokes (matches upstream
+            // `highlighter.lua`'s `if not highlighter.parsing` guard).
+            if cached.async_job.is_some() {
+                deferred_async = true;
+                return;
+            }
+            // If this exact tick already hit `MAX_ASYNC_PARSE_NS`, don't restart a 2 s
+            // parse on every subsequent redraw until the buffer actually changes again.
+            if should_skip_timed_out_tick(cached.timed_out_tick, tick) {
+                deferred_async = true;
+                return;
+            }
+            cached.timed_out_tick = None;
+
+            if cached.cached_tick != tick || cached.tree.is_null() {
+                let text = read_buffer_text(buf_handle, buf_ptr);
+                let edits = take_edits(buf_handle);
+                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
+                let old_len = cached.text_len;
+                let mut applied = Vec::new();
+                let reuse = match edits {
+                    // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
+                    // restore) would leave the edited tree out of sync: only reuse it when edits
+                    // were logged and they account for the new length.
+                    Some(edits)
+                        if !old_tree.is_null()
+                            && !edits.is_empty()
+                            && cached.cached_tick >= 0
+                            && edits.iter().fold(cached.text_len as i64, |len, e| {
+                                len + e.new_end_byte as i64 - e.old_end_byte as i64
+                            }) == text.len() as i64 =>
+                    {
+                        for edit in &edits {
+                            ts_tree_edit(old_tree, edit);
+                        }
+                        applied = edits;
+                        old_tree
+                    }
+                    _ => ptr::null_mut(),
+                };
+                if !old_tree.is_null() && reuse.is_null() {
+                    ts_tree_delete(old_tree);
+                }
+                cached.text_len = text.len();
+                cached.last_applied_edits.clear();
+                if text.is_empty() {
+                    if !reuse.is_null() {
+                        ts_tree_delete(reuse);
+                    }
+                    cached.inline_tree_cache = None;
+                } else {
+                    let parser = take_reusable_parser();
+                    if !parser.is_null() {
+                        ts_parser_reset(parser);
+                    }
+                    let t0 = crate::os_time::reovim_os_hrtime();
+                    let tree = parse_with_budget(parser, ts_lang, &text, reuse, budget_ns);
+                    let elapsed = crate::os_time::reovim_os_hrtime().saturating_sub(t0);
+                    if tree.is_null() && budget_ns.is_some() && !parser.is_null() {
+                        // Exceeded 3 ms frame budget: continue asynchronously in 3 ms slices.
+                        let generation = next_async_job_gen();
+                        cached.async_job = Some(AsyncParseJob {
+                            generation,
+                            stage: AsyncParseStage::Root {
+                                ts_lang,
+                                applied_edits: applied,
+                            },
+                            target_tick: tick,
+                            parser,
+                            old_tree: reuse,
+                            text,
+                            elapsed_ns: elapsed,
+                        });
+                        deferred_async = true;
+                        spawned_async_gen = Some(generation);
+                        return;
+                    }
+                    return_reusable_parser(parser);
+                    if !reuse.is_null() {
+                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                        ts_tree_delete(reuse);
+                    }
+                    cached.last_applied_edits = applied;
+                    cached.tree = tree;
+                }
+                cached.cached_tick = tick;
+                tree_reparsed = true;
+            }
 
             if tree_reparsed || prev_rendered_tick != tick {
                 crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
@@ -1651,28 +2191,167 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
             apply_spans_to_buffer(buf_ptr, ns_id, &lang, &spans);
 
             if lang == "markdown"
-                && !cached.inline_ranges.is_empty()
                 && let Ok(inline_lang) = load_ts_language("markdown_inline")
             {
-                let matching = overlapping_inline_indices(&cached.inline_ranges, top, bot);
-                for idx in matching {
-                    let inline_spans =
-                        cached.inline_spans_by_range.entry(idx).or_insert_with(|| {
-                            let range = &cached.inline_ranges[idx];
+                let mut visible_inlines = Vec::new();
+                collect_inline_nodes_in_range(
+                    ts_tree_root_node(cached.tree),
+                    top,
+                    bot,
+                    &mut visible_inlines,
+                );
+                let applied_edits = core::mem::take(&mut cached.last_applied_edits);
+                for range in &visible_inlines {
+                    let local_top = top.saturating_sub(range.start_row);
+                    let local_bot = bot.saturating_sub(range.start_row);
+                    let raw_spans = if range.end_row.saturating_sub(range.start_row)
+                        > INLINE_TREE_THRESHOLD
+                    {
+                        // Oversized inline node (e.g. 200-2000 line single paragraph):
+                        // keep an incremental `markdown_inline` TSTree with the same 3 ms
+                        // budget and query ONLY `[local_top, local_bot]`.
+                        let reuse_hit = cached.inline_tree_cache.as_ref().is_some_and(|it| {
+                            it.cached_tick == tick
+                                && it.start_row == range.start_row
+                                && it.start_col == range.start_col
+                                && it.start_byte == range.start_byte
+                                && !it.tree.is_null()
+                        });
+                        if !reuse_hit {
                             let slice = read_buffer_range_text(buf_ptr, range);
-                            let raw_spans = query_spans_on_text(
+                            let prev = cached.inline_tree_cache.take();
+                            let old_inline = match prev {
+                                Some(mut it)
+                                    if !it.tree.is_null()
+                                        && it.start_row == range.start_row
+                                        && it.start_col == range.start_col
+                                        && it.start_byte == range.start_byte
+                                        && !applied_edits.is_empty() =>
+                                {
+                                    let shifted: Option<Vec<_>> = applied_edits
+                                        .iter()
+                                        .map(|e| {
+                                            shift_edit_into_inline(
+                                                e,
+                                                range.start_byte,
+                                                range.start_row,
+                                                range.start_col,
+                                            )
+                                        })
+                                        .collect();
+                                    match shifted {
+                                        Some(edits)
+                                            if edits.iter().fold(
+                                                it.text.len() as i64,
+                                                |l, e| {
+                                                    l + e.new_end_byte as i64
+                                                        - e.old_end_byte as i64
+                                                },
+                                            ) == slice.len() as i64 =>
+                                        {
+                                            for edit in &edits {
+                                                ts_tree_edit(it.tree, edit);
+                                            }
+                                            core::mem::replace(&mut it.tree, ptr::null_mut())
+                                        }
+                                        _ => ptr::null_mut(),
+                                    }
+                                }
+                                _ => ptr::null_mut(),
+                            };
+                            let parser = take_reusable_parser();
+                            if !parser.is_null() {
+                                ts_parser_reset(parser);
+                            }
+                            let t0 = crate::os_time::reovim_os_hrtime();
+                            let new_tree = parse_with_budget(
+                                parser,
+                                inline_lang,
+                                slice.as_bytes(),
+                                old_inline,
+                                budget_ns,
+                            );
+                            let elapsed = crate::os_time::reovim_os_hrtime().saturating_sub(t0);
+                            if new_tree.is_null() && budget_ns.is_some() && !parser.is_null() {
+                                let generation = next_async_job_gen();
+                                cached.async_job = Some(AsyncParseJob {
+                                    generation,
+                                    stage: AsyncParseStage::MarkdownInline {
+                                        inline_lang,
+                                        start_row: range.start_row,
+                                        start_col: range.start_col,
+                                        start_byte: range.start_byte,
+                                    },
+                                    target_tick: tick,
+                                    parser,
+                                    old_tree: old_inline,
+                                    text: slice.into_bytes(),
+                                    elapsed_ns: elapsed,
+                                });
+                                deferred_async = true;
+                                spawned_async_gen = Some(generation);
+                                break;
+                            }
+                            return_reusable_parser(parser);
+                            if !old_inline.is_null() {
+                                ts_tree_delete(old_inline);
+                            }
+                            if !new_tree.is_null() {
+                                cached.inline_tree_cache = Some(CachedInlineTree {
+                                    cached_tick: tick,
+                                    start_row: range.start_row,
+                                    start_col: range.start_col,
+                                    start_byte: range.start_byte,
+                                    text: slice,
+                                    tree: new_tree,
+                                });
+                            }
+                        }
+                        if let Some(it) = cached.inline_tree_cache.as_ref()
+                            && !it.tree.is_null()
+                        {
+                            query_spans_on_tree(
+                                it.tree,
                                 inline_lang,
                                 "markdown_inline",
-                                &slice,
+                                NodeTextSource::Slice(&it.text),
+                                Some((local_top, local_bot)),
                                 range.start_row,
                                 range.start_col,
-                            );
-                            clip_spans_to_included_ranges(raw_spans, &range.included_subranges)
-                        });
-                    apply_spans_to_buffer(buf_ptr, ns_id, "markdown_inline", inline_spans);
+                            )
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        // Normal paragraph (`<= 64` lines): content-keyed relative span cache.
+                        // Unchanged visible paragraphs hit cache with zero parse/query.
+                        let slice = read_buffer_range_text(buf_ptr, range);
+                        if let Some(rel) = cached.inline_span_cache.get(&slice) {
+                            shift_spans(rel, range.start_row, range.start_col)
+                        } else {
+                            let rel =
+                                query_spans_on_text(inline_lang, "markdown_inline", &slice, 0, 0);
+                            let shifted = shift_spans(&rel, range.start_row, range.start_col);
+                            if cached.inline_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                                cached.inline_span_cache.clear();
+                            }
+                            cached.inline_span_cache.insert(slice, rel);
+                            shifted
+                        }
+                    };
+                    let clipped =
+                        clip_spans_to_included_ranges(raw_spans, &range.included_subranges);
+                    apply_spans_to_buffer(buf_ptr, ns_id, "markdown_inline", &clipped);
                 }
             }
         });
+
+        if deferred_async {
+            if let Some(generation) = spawned_async_gen {
+                schedule_async_parse(buf_handle, lang, generation);
+            }
+            return;
+        }
 
         ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
             if let Some(entry) = cell.borrow_mut().get_mut(&buf_handle) {
@@ -1805,6 +2484,14 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
             let mut map = cell.borrow_mut();
             map.remove(&buf_handle);
             map.is_empty()
+        });
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            for ((b, _), cached) in cache_cell.borrow_mut().iter_mut() {
+                if *b == buf_handle {
+                    cached.async_job = None;
+                    cached.timed_out_tick = None;
+                }
+            }
         });
         let buf_ptr = find_buffer_ptr(buf_handle);
         if !buf_ptr.is_null() {
@@ -2337,6 +3024,7 @@ mod tests {
                 start_col: 2,
                 end_row: 3,
                 end_col: 8,
+                start_byte: 0,
                 included_subranges: Vec::new(),
             },
             InlineRange {
@@ -2344,6 +3032,7 @@ mod tests {
                 start_col: 11,
                 end_row: 3,
                 end_col: 18,
+                start_byte: 0,
                 included_subranges: Vec::new(),
             },
             InlineRange {
@@ -2351,6 +3040,7 @@ mod tests {
                 start_col: 0,
                 end_row: 5,
                 end_col: 10,
+                start_byte: 0,
                 included_subranges: Vec::new(),
             },
             InlineRange {
@@ -2358,11 +3048,73 @@ mod tests {
                 start_col: 0,
                 end_row: 20,
                 end_col: 5,
+                start_byte: 0,
                 included_subranges: Vec::new(),
             },
         ];
         assert_eq!(overlapping_inline_indices(&ranges, 3, 10), vec![0, 1, 2]);
         assert_eq!(overlapping_inline_indices(&ranges, 4, 10), vec![2]);
+    }
+
+    #[test]
+    fn shift_spans_offsets_first_row_col_and_all_rows() {
+        let rel = vec![
+            AppliedSpan {
+                start_row: 0,
+                start_col: 1,
+                end_row: 0,
+                end_col: 5,
+                capture: "markup.strong".to_string(),
+                priority: 100,
+                conceal: None,
+                url: Some("https://example.com".to_string()),
+                pattern_index: 7,
+            },
+            AppliedSpan {
+                start_row: 0,
+                start_col: 4,
+                end_row: 2,
+                end_col: 3,
+                capture: "markup.italic".to_string(),
+                priority: 100,
+                conceal: None,
+                url: None,
+                pattern_index: 12,
+            },
+        ];
+        let shifted = shift_spans(&rel, 10, 2);
+        assert_eq!(
+            shifted
+                .iter()
+                .map(|s| (s.start_row, s.start_col, s.end_row, s.end_col))
+                .collect::<Vec<_>>(),
+            vec![(10, 3, 10, 7), (10, 6, 12, 3)]
+        );
+        assert_eq!(shifted[0].url.as_deref(), Some("https://example.com"));
+        assert_eq!(shifted[0].pattern_index, 7);
+        assert_eq!(shifted[1].url, None);
+        assert_eq!(shifted[1].pattern_index, 12);
+    }
+
+    #[test]
+    fn shift_edit_into_inline_translates_and_rejects_preceding_edits() {
+        use crate::lua::converter::treesitter::{Edit, Point};
+        let edit = Edit {
+            start_byte: 120,
+            old_end_byte: 121,
+            new_end_byte: 122,
+            start: Point { row: 10, column: 5 },
+            old_end: Point { row: 10, column: 6 },
+            new_end: Point { row: 10, column: 7 },
+        };
+        let shifted = shift_edit_into_inline(&edit, 100, 10, 2).expect("inside range");
+        assert_eq!(shifted.start_byte, 20);
+        assert_eq!(shifted.old_end_byte, 21);
+        assert_eq!(shifted.new_end_byte, 22);
+        assert_eq!(shifted.start.row, 0);
+        assert_eq!(shifted.start.column, 3);
+        assert_eq!(shifted.new_end.column, 5);
+        assert!(shift_edit_into_inline(&edit, 125, 11, 0).is_none());
     }
 
     #[test]
@@ -2394,6 +3146,48 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(12, 68, 13, 0), (13, 2, 13, 12)]
         );
+    }
+
+    #[test]
+    fn async_job_guard_rejects_language_switch_and_stale_generation() {
+        // Matching active language and generation -> resume allowed.
+        assert!(should_resume_async_job(
+            Some("markdown"),
+            "markdown",
+            Some(7),
+            7
+        ));
+        // Bug 1: buffer switched from markdown -> lua while async markdown job was queued.
+        assert!(!should_resume_async_job(
+            Some("lua"),
+            "markdown",
+            Some(7),
+            7
+        ));
+        // Buffer stopped highlighting (not in ACTIVE_HIGHLIGHT_BUFS).
+        assert!(!should_resume_async_job(None, "markdown", Some(7), 7));
+        // Bug 2: stop_in_editor cancelled job (job_gen = None) or restarted with newer gen.
+        assert!(!should_resume_async_job(
+            Some("markdown"),
+            "markdown",
+            None,
+            7
+        ));
+        assert!(!should_resume_async_job(
+            Some("markdown"),
+            "markdown",
+            Some(8),
+            7
+        ));
+    }
+
+    #[test]
+    fn timed_out_tick_guard_skips_same_tick_and_resumes_on_edit() {
+        // Bug 3: once tick 42 exceeds MAX_ASYNC_PARSE_NS, redraws at tick 42 must not
+        // restart a 2 s parse loop; editing to tick 43 resumes parsing.
+        assert!(!should_skip_timed_out_tick(None, 42));
+        assert!(should_skip_timed_out_tick(Some(42), 42));
+        assert!(!should_skip_timed_out_tick(Some(42), 43));
     }
 
     #[test]
