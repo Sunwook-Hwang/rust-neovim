@@ -51,6 +51,8 @@ mod codecs;
 pub(crate) mod explorer;
 #[path = "fast_facades.rs"]
 pub(crate) mod fast_facades;
+#[path = "lpeg.rs"]
+pub(crate) mod lpeg;
 #[path = "lua_string.rs"]
 pub(crate) mod lua_string;
 #[path = "picker.rs"]
@@ -278,6 +280,7 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(build_api_module());
     engine.register_module(super::bridge::build_bridge_module());
     engine.register_module(lua_string::build_string_module());
+    engine.register_module(lpeg::build_lpeg_module());
     engine.register_module(build_theme_module());
     engine.register_module(util::build_util_module());
     engine.register_module(fast_facades::build_fast_module());
