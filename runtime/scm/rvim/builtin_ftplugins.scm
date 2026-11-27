@@ -2,10 +2,11 @@
 ;; `runtime/ftplugin/{lua,markdown,help,query}.lua` replacements in Steel mode.
 ;; Loaded once during `load_builtin_plugins()` at Steel startup.
 
-(require-builtin rvim/api)
-(require-builtin rvim/steel)
-(require-builtin rvim/treesitter)
-(require-builtin rvim/stdlib-native)
+;; Prefixed so this unit binds its own globals. Plain requires here clobbered the
+;; user config's bindings to the same builtins.
+(require-builtin rvim/api as %ft.)
+(require-builtin rvim/steel as %ft.)
+(require-builtin rvim/treesitter as %ft.)
 
 (define (ft-seq->list x)
   (if (vector? x) (vector->list x) x))
@@ -16,11 +17,11 @@
          (string->list s))))
 
 (define (ft-file-exists? path)
-  (equal? (nvim_call_function "filereadable" (list path)) 1))
+  (equal? (%ft.nvim_call_function "filereadable" (list path)) 1))
 
 (define (rvim-ft-lua-includeexpr fname)
   (let* ((mod (ft-str-replace-dot (if (string? fname) fname "")))
-         (cwd (nvim_call_function "getcwd" '()))
+         (cwd (%ft.nvim_call_function "getcwd" '()))
          (candidates (list
                        (string-append mod ".lua")
                        (string-append mod "/init.lua")
@@ -39,8 +40,8 @@
   "0")
 
 (define (rvim-ft-ts-stop . _args)
-  (ts-stop 0)
-  (nvim_exec2 "unlet! b:ts_highlight | setlocal spelloptions-=noplainbuffer" (hash)))
+  (%ft.ts-stop 0)
+  (%ft.nvim_exec2 "unlet! b:ts_highlight | setlocal spelloptions-=noplainbuffer" (hash)))
 
 (define (rvim-ft-query-omnifunc findstart _base)
   (if (equal? findstart 1) -1 '()))
@@ -61,7 +62,7 @@
     (else #f)))
 
 (define (ft-collect-headings buf ft)
-  (let ((lines (ft-seq->list (nvim_buf_get_lines buf 0 -1 #f))))
+  (let ((lines (ft-seq->list (%ft.nvim_buf_get_lines buf 0 -1 #f))))
     (let loop ((xs lines) (lnum 1) (acc '()))
       (if (null? xs)
           (reverse acc)
@@ -72,15 +73,15 @@
                 (loop (cdr xs) (+ lnum 1) acc)))))))
 
 (define (rvim-ft-show-toc ft)
-  (let* ((buf (nvim_get_current_buf))
+  (let* ((buf (%ft.nvim_get_current_buf))
          (items (ft-collect-headings buf ft)))
     (when (not (null? items))
-      (nvim_call_function "setloclist" (list 0 items " "))
-      (nvim_exec2 "lopen" (hash)))))
+      (%ft.nvim_call_function "setloclist" (list 0 items " "))
+      (%ft.nvim_exec2 "lopen" (hash)))))
 
 (define (rvim-ft-jump-heading ft dir)
-  (let* ((buf (nvim_get_current_buf))
-         (cur (car (ft-seq->list (nvim_win_get_cursor 0))))
+  (let* ((buf (%ft.nvim_get_current_buf))
+         (cur (car (ft-seq->list (%ft.nvim_win_get_cursor 0))))
          (items (ft-collect-headings buf ft))
          (lnums (map (lambda (it) (hash-get it "lnum")) items)))
     (define target
@@ -96,16 +97,16 @@
               ((< (car xs) cur) (car xs))
               (else (loop (cdr xs)))))))
     (when target
-      (nvim_win_set_cursor 0 (list target 0)))))
+      (%ft.nvim_win_set_cursor 0 (list target 0)))))
 
 (define (rvim-ft-help-runnable . _args)
-  (nvim_notify "No code block found" 2 (hash)))
+  (%ft.nvim_notify "No code block found" 2 (hash)))
 
-(steel-export! "rvim_ft_lua_includeexpr" rvim-ft-lua-includeexpr)
-(steel-export! "rvim_ft_lua_omnifunc" rvim-ft-lua-omnifunc)
-(steel-export! "rvim_ft_ts_foldexpr" rvim-ft-ts-foldexpr)
-(steel-export! "rvim_ft_ts_stop" rvim-ft-ts-stop)
-(steel-export! "rvim_ft_query_omnifunc" rvim-ft-query-omnifunc)
-(steel-export! "rvim_ft_show_toc" rvim-ft-show-toc)
-(steel-export! "rvim_ft_jump_heading" rvim-ft-jump-heading)
-(steel-export! "rvim_ft_help_runnable" rvim-ft-help-runnable)
+(%ft.steel-export! "rvim_ft_lua_includeexpr" rvim-ft-lua-includeexpr)
+(%ft.steel-export! "rvim_ft_lua_omnifunc" rvim-ft-lua-omnifunc)
+(%ft.steel-export! "rvim_ft_ts_foldexpr" rvim-ft-ts-foldexpr)
+(%ft.steel-export! "rvim_ft_ts_stop" rvim-ft-ts-stop)
+(%ft.steel-export! "rvim_ft_query_omnifunc" rvim-ft-query-omnifunc)
+(%ft.steel-export! "rvim_ft_show_toc" rvim-ft-show-toc)
+(%ft.steel-export! "rvim_ft_jump_heading" rvim-ft-jump-heading)
+(%ft.steel-export! "rvim_ft_help_runnable" rvim-ft-help-runnable)
