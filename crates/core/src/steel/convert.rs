@@ -604,7 +604,53 @@ pub(crate) unsafe fn steel_to_object(
                 data: ApiData { array: arr },
             }
         }
-        SteelVal::HashMapV(_) => {
+        SteelVal::HashMapV(map) => {
+            if !map.is_empty() && map.keys().any(|k| matches!(k, SteelVal::IntV(_))) {
+                let mut max_idx: usize = 0;
+                let mut all_pos_int = true;
+                for k in map.keys() {
+                    match k {
+                        SteelVal::IntV(n) if *n >= 1 => {
+                            let idx = *n as usize;
+                            if idx > max_idx {
+                                max_idx = idx;
+                            }
+                        }
+                        _ => {
+                            all_pos_int = false;
+                            break;
+                        }
+                    }
+                }
+                if !all_pos_int {
+                    // SAFETY: `err` is caller-owned.
+                    unsafe {
+                        set_validation_error(err, c"Cannot convert given hash table");
+                    }
+                    return nil_object();
+                }
+                // SAFETY: `arena` is live; `arena_array` allocates `max_idx` `ApiObject` slots.
+                let arr = unsafe {
+                    let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, max_idx);
+                    for i in 0..max_idx {
+                        arr.items.add(i).write(nil_object());
+                    }
+                    for (k, val) in map.iter() {
+                        let SteelVal::IntV(n) = k else { continue };
+                        let obj = steel_to_object(val, arena, err);
+                        if (*err).kind != -1 {
+                            return nil_object();
+                        }
+                        arr.items.add((*n as usize) - 1).write(obj);
+                    }
+                    arr.size = max_idx;
+                    arr
+                };
+                return ApiObject {
+                    kind: OBJ_ARRAY,
+                    data: ApiData { array: arr },
+                };
+            }
             // SAFETY: `arena` and `err` are caller-owned.
             let dict = unsafe { steel_to_dict(v, arena, err) };
             ApiObject {
