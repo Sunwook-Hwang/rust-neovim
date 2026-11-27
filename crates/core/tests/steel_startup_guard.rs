@@ -192,3 +192,93 @@ fn config_program_image_cache_matches_cold_eval_and_is_faster() {
         "cached config image ({med_warm:.3}ms) must be faster than cold compile ({med_cold:.3}ms)"
     );
 }
+
+/// Writes `count` modules plus one `target.scm` with `defs` definitions and a provided macro, and
+/// returns an engine that has already loaded them all. More than 16 modules keeps the compiler's
+/// module map in its persistent (HAMT) form, as in a real config.
+fn engine_with_loaded_modules(
+    snap: &SnapshotArtifact,
+    dir: &std::path::Path,
+    count: usize,
+    defs: usize,
+) -> Engine {
+    std::fs::create_dir_all(dir).expect("create module dir");
+    let mut requires = String::new();
+    for i in 0..count {
+        let path = dir.join(format!("filler{i}.scm"));
+        std::fs::write(
+            &path,
+            format!("(provide filler-{i})\n(define (filler-{i}) {i})\n"),
+        )
+        .expect("write filler module");
+        requires.push_str(&format!("(require {:?})\n", path.display().to_string()));
+    }
+    let mut target = String::from("(provide target-twice target-0)\n");
+    target.push_str("(define-syntax target-twice (syntax-rules () [(_ x) (+ x x)]))\n");
+    // Few top-level names with large bodies: copying the AST grows with `defs`, while the
+    // compiler's own per-require work (collecting top-level names) stays nearly flat.
+    let body = (0..200)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for i in 0..defs {
+        target.push_str(&format!(
+            "(define (target-{i} x) (if (> x 1000000) (list {body}) (list x {i})))\n"
+        ));
+    }
+    let target_path = dir.join("target.scm");
+    std::fs::write(&target_path, target).expect("write target module");
+    requires.push_str(&format!(
+        "(require {:?})\n",
+        target_path.display().to_string()
+    ));
+
+    let mut engine = restore_from_snapshot(snap);
+    engine
+        .compile_and_run_raw_program(requires)
+        .expect("load modules");
+    engine
+}
+
+fn median_require_compile_ms(engine: &mut Engine, dir: &std::path::Path) -> f64 {
+    let program = format!(
+        "(require {:?}) (target-twice (car (target-0 21)))",
+        dir.join("target.scm").display().to_string()
+    );
+    let mut samples = Vec::with_capacity(15);
+    for _ in 0..15 {
+        let t0 = Instant::now();
+        let res = engine
+            .compile_and_run_raw_program(program.clone())
+            .expect("compile program requiring a loaded module");
+        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(format!("{:?}", res.last().unwrap()), "42");
+    }
+    median_ms(&mut samples)
+}
+
+/// Compiling a short program that requires an already-loaded module must not copy that module's
+/// AST, so its cost stays flat as the required module grows (colorschemes and runtime files that
+/// `require` config modules hit this on every startup).
+#[test]
+fn requiring_loaded_module_cost_does_not_scale_with_module_size() {
+    let root = std::env::temp_dir().join(format!("steel-require-cow-{}", std::process::id()));
+    let small_dir = root.join("small");
+    let large_dir = root.join("large");
+    let snap = build_snapshot();
+    let mut small = engine_with_loaded_modules(&snap, &small_dir, 20, 10);
+    let mut large = engine_with_loaded_modules(&snap, &large_dir, 20, 200);
+
+    let small_ms = median_require_compile_ms(&mut small, &small_dir);
+    let large_ms = median_require_compile_ms(&mut large, &large_dir);
+    let _ = std::fs::remove_dir_all(&root);
+
+    eprintln!(
+        "steel_startup_guard: require compile small={small_ms:.3}ms large(200 defs x 200-element bodies)={large_ms:.3}ms"
+    );
+    assert!(
+        large_ms < small_ms * 3.0 + 0.1,
+        "requiring a loaded module with large definition bodies ({large_ms:.3}ms) must cost about \
+         the same as a small one ({small_ms:.3}ms)"
+    );
+}
