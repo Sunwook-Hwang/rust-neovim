@@ -224,17 +224,11 @@ pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
 }
 
 /// # Safety
-/// The Lua service writes its result to the supplied native Object, whose
-/// owned reference is released after the synchronous message output.
-pub unsafe extern "C-unwind" fn reovim_list_lua_version(
-    result: *mut c_void,
-    query: unsafe extern "C-unwind" fn(*const u8, usize, *mut c_void) -> *const u8,
-    release: unsafe extern "C" fn(*mut c_void),
-) {
+/// `version` is a NUL-terminated string that outlives the call.
+pub unsafe extern "C-unwind" fn reovim_list_lua_version(version: *const u8) {
+    // SAFETY: the caller passes a live NUL-terminated string.
     unsafe {
-        let expr = c"return ((jit and jit.version) and jit.version or _VERSION)";
-        msg_puts(query(text(expr), expr.to_bytes().len(), result));
-        release(result);
+        msg_puts(version);
     }
 }
 

@@ -2,7 +2,6 @@
 //! name list, its static callbacks and the `has()` table wrapper.
 #![allow(non_upper_case_globals)]
 pub(super) use super::*;
-pub(super) use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
 pub(super) use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -158,33 +157,17 @@ pub static reovim_feature_names: Names<FEATURE_COUNT> = Names(pointers(FEATURES)
 /// `kNone` until the first `has("wsl")`.
 pub static mut reovim_feature_wsl_cache: i32 = -1;
 
-/// Whether the kernel release names Microsoft (WSL).
+/// Whether the kernel release names Microsoft (WSL): upstream's
+/// `vim.uv.os_uname()['release']:lower():match('microsoft')`, on the same `uv_os_uname`.
 pub unsafe extern "C" fn reovim_feature_wsl_probe() -> bool {
-    const CODE: &CStr = c"return vim.uv.os_uname()['release']:lower():match('microsoft')";
-    unsafe {
-        let mut err = ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let o: ApiObject = crate::lua::converter::executor::nlua_exec(
-            ApiString {
-                data: CODE.as_ptr().cast_mut().cast(),
-                size: CODE.count_bytes(),
-            },
-            ptr::null(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-            funcs_retired::K_RET_NIL_BOOL,
-            ptr::null_mut(),
-            &mut err,
-        );
-        debug_assert!(err.kind == -1);
-        // LUARET_TRUTHY
-        o.kind == funcs_retired::K_OBJECT_TYPE_BOOLEAN && o.data.boolean
-    }
+    crate::runtime_rs::uv::os::uname().is_ok_and(|uname| {
+        uname
+            .release
+            .to_bytes()
+            .to_ascii_lowercase()
+            .windows(9)
+            .any(|w| w == b"microsoft")
+    })
 }
 /// `STRICMP(a, b)`.
 pub unsafe extern "C" fn reovim_feature_compare(a: *const u8, b: *const u8) -> i32 {

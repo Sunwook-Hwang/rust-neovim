@@ -15,7 +15,7 @@ use crate::command::{
     ranges::{Exarg, RangeHost},
     services::{ServiceHost, reovim_do_cmdline_cmd},
 };
-use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::{ArrayHost, string_len};
 use core::{
@@ -122,8 +122,6 @@ pub(super) unsafe fn do_in_path(
 
 /// `kOptValTypeString` (option_defs.h).
 const OPT_VAL_STRING: i32 = 2;
-/// `kObjectTypeString` (api/private/defs.h).
-const OBJECT_STRING: i32 = 4;
 /// `kRetObject` and `kRetNilBool` (lua/executor.h).
 const RET_OBJECT: i32 = 0;
 const RET_NIL_BOOL: i32 = 1;
@@ -179,35 +177,15 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
 // `static` C callbacks of the retired file, ported one to one. `reovim_help_case_compare`
 // only called `STRICMP` (`strcasecmp`), so the table names `strcasecmp`.
 
-/// `reovim_help_lua`: run one of the three `vim._core.help` functions.
-pub(super) unsafe fn help_lua(kind: i32, subject: *const u8, error: *mut ApiError) -> ApiObject {
+/// `reovim_help_lua`: run `vim._core.help.resolve_tag()` (kind 0) or `.local_additions()`.
+/// Lua startup mode only; `escape_subject` and the Steel-mode paths are native (`native.rs`).
+pub(super) unsafe fn help_lua(kind: i32, error: *mut ApiError) -> ApiObject {
     unsafe {
         let empty = ApiArray {
             size: 0,
             capacity: 0,
             items: ptr::null_mut(),
         };
-        if kind == 1 {
-            let mut item = ApiObject {
-                kind: OBJECT_STRING,
-                data: ApiData {
-                    string: borrowed(subject),
-                },
-            };
-            let args = ApiArray {
-                size: 1,
-                capacity: 1,
-                items: &raw mut item,
-            };
-            return nlua_exec(
-                borrowed(s(c"return require'vim._core.help'.escape_subject(...)")),
-                ptr::null(),
-                args,
-                RET_OBJECT,
-                ptr::null_mut(),
-                error,
-            );
-        }
         if kind == 0 {
             return nlua_exec(
                 borrowed(s(c"return require'vim._core.help'.resolve_tag()")),

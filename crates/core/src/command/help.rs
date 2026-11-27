@@ -1,4 +1,5 @@
 //! Help subjects, windows and translated tag generation.
+mod native;
 pub(crate) mod retired;
 use super::ranges::{Exarg, RangeHost};
 use crate::ffi::libc_ext::fprintf;
@@ -315,20 +316,10 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let mut error = ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let result = retired::help_lua(1, arg, &mut error);
-        if error.kind != -1 {
-            help_error(0, error.message, ptr::null());
-            crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
-            return 0;
-        }
-        crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
-        assert_eq!(result.kind, 4);
-        crate::text::reovim_text_strlcpy(h.io(), result.data.string.data, h.io_size());
-        crate::api::incoming::reovim_api_direct_api_free_object(result);
+        // SAFETY: `arg` is the NUL-terminated `:help` argument the C caller passes.
+        let mut pattern = native::escape_subject(core::ffi::CStr::from_ptr(arg.cast()).to_bytes());
+        pattern.push(0);
+        crate::text::reovim_text_strlcpy(h.io(), pattern.as_ptr(), h.io_size());
         *matches = ptr::null_mut();
         *count = 0;
         let flags = id(h, 0) | if keep { id(h, 1) } else { 0 };
@@ -436,15 +427,27 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost
         crate::value::window::frame::direct::set_buflisted(0);
     }
 }
+/// Show a native port's error the way a Lua error from `vim._core.help` is shown.
+fn native_error(message: &str) {
+    let message = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
+    // SAFETY: `message` is a NUL-terminated string that outlives the call.
+    unsafe { help_error(0, message.as_ptr().cast(), ptr::null()) };
+}
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
 pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHost) {
+    if crate::runtime::steel_loader::is_steel_startup_mode() {
+        if let Err(message) = native::local_additions() {
+            native_error(&message);
+        }
+        return;
+    }
     unsafe {
         let mut error = ApiError {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let result = retired::help_lua(2, ptr::null(), &mut error);
+        let result = retired::help_lua(2, &mut error);
         if error.kind != -1 {
             help_error(0, error.message, ptr::null());
         }
@@ -505,12 +508,25 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
             arg = c"help.txt".as_ptr().cast_mut().cast();
         }
         let mut owned = ptr::null_mut();
-        if bang {
+        if bang && crate::runtime::steel_loader::is_steel_startup_mode() {
+            // Like the Lua call, a failed lookup reports only "no subject".
+            if let Ok(Some(tag)) = native::resolve_tag()
+                && !tag.is_empty()
+            {
+                let tag = std::ffi::CString::new(tag).unwrap_or_default();
+                owned = reovim_xstrdup(tag.as_ptr().cast(), allocation(h));
+                arg = owned;
+            }
+            if owned.is_null() {
+                help_error(1, ptr::null(), ptr::null());
+                return;
+            }
+        } else if bang {
             let mut error = ApiError {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            let result = retired::help_lua(0, ptr::null(), &mut error);
+            let result = retired::help_lua(0, &mut error);
             if error.kind == -1 && result.kind == 4 && result.data.string.size > 0 {
                 owned = reovim_xstrdup(result.data.string.data, allocation(h));
                 arg = owned;

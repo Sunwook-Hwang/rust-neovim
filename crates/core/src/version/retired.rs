@@ -6,11 +6,11 @@
 //! `intro_message`, `ex_intro`).
 
 use super::display::{self, IntroInfo, VersionInfo};
-use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
 use core::{
     ffi::{c_char, c_int, c_void},
     ptr,
 };
+use std::ffi::CString;
 
 const NVIM_VERSION_MAJOR: c_int = 0;
 const NVIM_VERSION_MINOR: c_int = 12;
@@ -21,8 +21,6 @@ const K_UI_MULTIGRID: i32 = 6;
 const HLF_8: usize = 1;
 const LOWEST_WIN_ID: i32 = 1000;
 const SHM_INTRO: u8 = b'I';
-const K_RET_OBJECT: i32 = 0;
-const K_OBJECT_TYPE_STRING: i32 = 4;
 
 const EXARG_ARG_OFFSET: usize = 0;
 const BUF_HANDLE_OFFSET: usize = 0;
@@ -31,12 +29,9 @@ const WIN_HANDLE_OFFSET: usize = 0;
 const WIN_GRID_OFFSET: usize = 10304;
 const FRAME_HEIGHT_OFFSET: usize = 12;
 
-use crate::api::helpers::api_free_object;
 use crate::grid::retired::entry_grid_line_start as grid_line_start;
 use crate::startup::globals_retired;
 use crate::text::strings_retired::reovim_text_gettext;
-
-use crate::lua::converter::executor::nlua_exec;
 
 #[unsafe(no_mangle)]
 pub static mut Versions: [*mut u8; 5] = [
@@ -101,41 +96,53 @@ static INTRO_LINES: IntroLines = IntroLines([
         .cast(),
 ]);
 
-unsafe extern "C-unwind" fn reovim_query_version_string(
-    code: *const u8,
-    len: usize,
-    ret: *mut c_void,
-) -> *const u8 {
-    unsafe {
-        let mut err = ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let obj = nlua_exec(
-            ApiString {
-                data: code.cast_mut(),
-                size: len,
-            },
-            ptr::null(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-            K_RET_OBJECT,
-            ptr::null_mut(),
-            &mut err,
-        );
-        let slot = ret.cast::<ApiObject>();
-        *slot = obj;
-        assert!(err.kind == -1 && (*slot).kind == K_OBJECT_TYPE_STRING);
-        (*slot).data.string.data.cast_const()
-    }
-}
+/// `LUA_GLOBALSINDEX` and `LUA_TTABLE`/`LUA_TSTRING` (lua.h).
+const LUA_GLOBALSINDEX: i32 = -10002;
+const LUA_TTABLE: i32 = 5;
+const LUA_TSTRING: i32 = 4;
 
-unsafe extern "C" fn reovim_release_version_object(ret: *mut c_void) {
+/// `(jit and jit.version) and jit.version or _VERSION`, read as fields of the editor's Lua
+/// state without running Lua code, so Steel mode's `:version` never enters Lua.
+unsafe fn lua_version() -> CString {
+    use crate::ffi::luajit::{
+        lua_gettop, lua_pushstring, lua_rawget, lua_settop, lua_tolstring, lua_type,
+    };
+    // SAFETY: the editor owns the global Lua state on this thread; every push is popped by
+    // `lua_settop(top)`, and the string is copied before that pop. Raw gets run no
+    // metamethods, so a user `__index` on `_G` or `jit` cannot raise through this frame.
     unsafe {
-        api_free_object(*ret.cast::<ApiObject>());
+        let state = crate::lua::converter::executor::reovim_lua_get_global(
+            crate::host_tables::lua_runtime(),
+        );
+        if state.is_null() {
+            return CString::default();
+        }
+        let top = lua_gettop(state);
+        lua_pushstring(state, c"jit".as_ptr().cast());
+        lua_rawget(state, LUA_GLOBALSINDEX);
+        let mut found = false;
+        if lua_type(state, -1) == LUA_TTABLE {
+            lua_pushstring(state, c"version".as_ptr().cast());
+            lua_rawget(state, -2);
+            found = lua_type(state, -1) == LUA_TSTRING;
+        }
+        if !found {
+            lua_pushstring(state, c"_VERSION".as_ptr().cast());
+            lua_rawget(state, LUA_GLOBALSINDEX);
+        }
+        let mut len = 0;
+        let text = if lua_type(state, -1) == LUA_TSTRING {
+            lua_tolstring(state, -1, &mut len)
+        } else {
+            core::ptr::null()
+        };
+        let version = if text.is_null() {
+            CString::default()
+        } else {
+            CString::new(core::slice::from_raw_parts(text, len)).unwrap_or_default()
+        };
+        lua_settop(state, top);
+        version
     }
 }
 
@@ -217,12 +224,8 @@ pub unsafe extern "C-unwind" fn list_in_columns(
 
 pub unsafe extern "C-unwind" fn list_lua_version() {
     unsafe {
-        let mut result: ApiObject = core::mem::zeroed();
-        display::reovim_list_lua_version(
-            (&raw mut result).cast(),
-            reovim_query_version_string,
-            reovim_release_version_object,
-        );
+        let version = lua_version();
+        display::reovim_list_lua_version(version.as_ptr().cast());
     }
 }
 
