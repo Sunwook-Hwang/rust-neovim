@@ -138,6 +138,9 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
                 source(candidate.path.0, true)
             };
             if loaded {
+                if candidate.kind == InitKind::Scm {
+                    crate::runtime::steel_loader::set_steel_startup_mode(true);
+                }
                 for other in &candidates[idx + 1..] {
                     if os_path_exists(other.path.0.cast()) {
                         host::startup_conflict(candidate.path.0, other.path.0);
@@ -231,10 +234,15 @@ pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
     unsafe {
         let vimrc = (*params).use_vimrc;
         if !vimrc.is_null() {
-            if !matches!(CStr::from_ptr(vimrc).to_bytes(), b"NONE" | b"NORC")
-                && !source(vimrc, false)
-            {
-                host::startup_unreadable(vimrc);
+            let vimrc_bytes = CStr::from_ptr(vimrc).to_bytes();
+            if !matches!(vimrc_bytes, b"NONE" | b"NORC") {
+                if source(vimrc, false) {
+                    if vimrc_bytes.ends_with(b".scm") {
+                        crate::runtime::steel_loader::set_steel_startup_mode(true);
+                    }
+                } else {
+                    host::startup_unreadable(vimrc);
+                }
             }
         } else if !*(&raw const globals_retired::silent_mode).cast::<bool>() {
             do_system_initialization();

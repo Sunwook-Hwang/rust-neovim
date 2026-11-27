@@ -231,6 +231,10 @@ pub(super) unsafe extern "C" fn reovim_load_plugins() {
         if *(&raw const crate::startup::globals_retired::p_lpl).cast::<i32>() == 0 {
             return;
         }
+        #[cfg(feature = "steel")]
+        if super::steel_loader::is_steel_startup_mode() {
+            crate::steel::load_builtin_plugins();
+        }
         let mut path = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
         let pattern = c"plugin/**/*".as_ptr().cast_mut().cast();
         let owns_path =

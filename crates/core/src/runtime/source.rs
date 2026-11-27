@@ -94,6 +94,13 @@ unsafe fn source_matching(
                     )
                 {
                     false
+                } else if ext == c"lua"
+                    && super::steel_loader::is_steel_startup_mode()
+                    && super::steel_loader::is_steel_replaced_runtime_plugin_bytes(
+                        CStr::from_ptr(name.cast()).to_bytes(),
+                    )
+                {
+                    false
                 } else {
                     super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
                 }

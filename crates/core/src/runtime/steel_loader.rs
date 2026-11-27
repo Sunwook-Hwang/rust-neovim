@@ -7,7 +7,7 @@
 use core::{
     ffi::CStr,
     ptr,
-    sync::atomic::{AtomicPtr, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
 use std::path::{Component, Path, PathBuf};
 
@@ -15,6 +15,75 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) type SteelFileExecutor = unsafe fn(*const u8) -> bool;
 
 static STEEL_FILE_EXECUTOR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+static STEEL_STARTUP_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Mark whether the current session initialized from a Steel (`.scm`) startup config.
+pub(crate) fn set_steel_startup_mode(active: bool) {
+    STEEL_STARTUP_MODE.store(active, Ordering::Release);
+}
+
+/// Returns `true` when the session started with a Steel (`.scm`) init config.
+pub(crate) fn is_steel_startup_mode() -> bool {
+    STEEL_STARTUP_MODE.load(Ordering::Acquire)
+}
+
+/// Upstream runtime Lua plugins replaced by native Steel/Rust implementations in Steel mode.
+const STEEL_REPLACED_RUNTIME_PLUGINS: [&[u8]; 5] = [
+    b"man.lua",
+    b"net.lua",
+    b"osc52.lua",
+    b"shada.lua",
+    b"spellfile.lua",
+];
+
+fn matches_replaced_plugin_under_root(path: &[u8], root: &[u8]) -> bool {
+    let trimmed = root
+        .iter()
+        .rposition(|&b| b != b'/' && b != b'\\')
+        .map_or(&root[..0], |idx| &root[..=idx]);
+    if trimmed.is_empty() || !path.starts_with(trimmed) {
+        return false;
+    }
+    let rest = &path[trimmed.len()..];
+    let Some(after_sep) = rest.strip_prefix(b"/").or_else(|| rest.strip_prefix(b"\\")) else {
+        return false;
+    };
+    let Some(after_plugin) = after_sep
+        .strip_prefix(b"plugin/")
+        .or_else(|| after_sep.strip_prefix(b"plugin\\"))
+    else {
+        return false;
+    };
+    STEEL_REPLACED_RUNTIME_PLUGINS.contains(&after_plugin)
+}
+
+/// Returns `true` if `raw` points to one of the upstream `$VIMRUNTIME/plugin/{man,net,osc52,shada,spellfile}.lua`
+/// files that Steel mode replaces with native Steel/Rust equivalents.
+pub(crate) fn is_steel_replaced_runtime_plugin_bytes(raw: &[u8]) -> bool {
+    if let Some(vimruntime) = std::env::var_os("VIMRUNTIME") {
+        #[cfg(unix)]
+        let root_bytes = {
+            use std::os::unix::ffi::OsStrExt as _;
+            vimruntime.as_bytes()
+        };
+        #[cfg(not(unix))]
+        let root_bytes = vimruntime.to_string_lossy().into_owned();
+        #[cfg(not(unix))]
+        let root_bytes = root_bytes.as_bytes();
+        if matches_replaced_plugin_under_root(raw, root_bytes) {
+            return true;
+        }
+    }
+    for name in STEEL_REPLACED_RUNTIME_PLUGINS {
+        let mut suffix = Vec::with_capacity(b"/runtime/plugin/".len() + name.len());
+        suffix.extend_from_slice(b"/runtime/plugin/");
+        suffix.extend_from_slice(name);
+        if raw.ends_with(&suffix) {
+            return true;
+        }
+    }
+    false
+}
 
 /// Register the Steel file executor provided by the Steel runtime crate/module.
 #[allow(dead_code)]
@@ -339,5 +408,42 @@ mod tests {
         assert!(ok);
         assert!(!blocked);
         assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn steel_replaced_runtime_plugins_matches_five_upstream_lua_files_only() {
+        for name in [
+            "man.lua",
+            "net.lua",
+            "osc52.lua",
+            "shada.lua",
+            "spellfile.lua",
+        ] {
+            let p = format!("/opt/nvim/runtime/plugin/{name}");
+            assert!(
+                is_steel_replaced_runtime_plugin_bytes(p.as_bytes()),
+                "expected {p} to be replaced in Steel mode"
+            );
+            assert!(
+                matches_replaced_plugin_under_root(
+                    format!("/tmp/vimrt/plugin/{name}").as_bytes(),
+                    b"/tmp/vimrt/",
+                ),
+                "expected trimmed VIMRUNTIME match for {name}"
+            );
+        }
+        assert!(!is_steel_replaced_runtime_plugin_bytes(
+            b"/opt/nvim/runtime/plugin/editorconfig.lua"
+        ));
+        assert!(!is_steel_replaced_runtime_plugin_bytes(
+            b"/opt/nvim/runtime/plugin/man.vim"
+        ));
+        assert!(!is_steel_replaced_runtime_plugin_bytes(
+            b"/opt/nvim/runtime/plugin/man.scm"
+        ));
+        assert!(!matches_replaced_plugin_under_root(
+            b"/home/user/.config/nvim/plugin/man.lua",
+            b"/tmp/vimrt",
+        ));
     }
 }

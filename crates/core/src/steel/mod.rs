@@ -137,6 +137,16 @@ pub(crate) fn eval_str(src: &str) -> Result<SteelVal, SteelErr> {
     runtime::eval(src, None)
 }
 
+/// Register native Steel built-in runtime plugins (`man`, `net`, `osc52`, `shada`, `spellfile`)
+/// in Steel startup mode, replacing `upstream/neovim/runtime/plugin/*.lua` without executing Lua.
+pub(crate) fn load_builtin_plugins() {
+    const BUILTIN_PLUGINS_SCM: &str =
+        include_str!("../../../../runtime/scm/rvim/builtin_plugins.scm");
+    if let Err(err) = eval_str(BUILTIN_PLUGINS_SCM) {
+        report(&err);
+    }
+}
+
 /// Load and evaluate a `.scm` file; backs `:steelfile` and the rtp loader (C).
 pub(crate) fn eval_file(path: &Path) -> Result<(), SteelErr> {
     let src = std::fs::read_to_string(path)

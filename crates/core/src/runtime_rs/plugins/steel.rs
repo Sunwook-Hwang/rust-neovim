@@ -287,6 +287,20 @@ fn osc52_send(sequence: String) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn osc52_da1_supports(seq: String) -> Result<SteelVal, SteelErr> {
+    guard(|| match osc52::da1_supports_osc52(&seq) {
+        Some(v) => Ok(SteelVal::BoolV(v)),
+        None => Ok(SteelVal::Void),
+    })
+}
+
+fn osc52_xtgettcap_ms_supports(seq: String) -> Result<SteelVal, SteelErr> {
+    guard(|| match osc52::xtgettcap_ms_supports_osc52(&seq) {
+        Some(v) => Ok(SteelVal::BoolV(v)),
+        None => Ok(SteelVal::Void),
+    })
+}
+
 fn comment_toggle_lines(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let cs = expect_string(args.first(), "comment-toggle-lines")?;
@@ -358,6 +372,8 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_native_fn("osc52-copy-sequence", osc52_copy_sequence, Arity::Exact(2));
     m.register_fn("osc52-parse-paste", osc52_parse_paste);
     m.register_fn("osc52-send", osc52_send);
+    m.register_fn("osc52-da1-supports?", osc52_da1_supports);
+    m.register_fn("osc52-xtgettcap-ms-supports?", osc52_xtgettcap_ms_supports);
     m.register_native_fn(
         "comment-toggle-lines",
         comment_toggle_lines,
