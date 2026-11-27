@@ -341,7 +341,10 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
             Object::Str(r"\k*$".to_owned()),
         ],
     )?) as usize;
-    let completeopt = api::buf_option(buf.0.into(), "completeopt")?;
+    let completeopt = match api::buf_option(buf.0.into(), "completeopt")? {
+        Object::Str(value) if !value.is_empty() => Object::Str(value),
+        _ => api::global_option("completeopt")?,
+    };
     let option = |name| matches!(&completeopt, Object::Str(value) if value.split(',').any(|option| option == name));
     let user_options = BUFFERS.with_borrow(|buffers| {
         buffers
