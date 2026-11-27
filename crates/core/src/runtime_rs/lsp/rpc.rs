@@ -160,6 +160,11 @@ pub(crate) enum Message {
     },
 }
 
+fn take_field(pairs: &mut Vec<(String, Json)>, key: &str) -> Option<Json> {
+    let idx = pairs.iter().position(|(k, _)| k == key)?;
+    Some(pairs.swap_remove(idx).1)
+}
+
 impl Message {
     /// Classifies a decoded body the way `Client:handle_body` does.
     /// `Err` hands the value back for `INVALID_SERVER_MESSAGE`.
@@ -167,42 +172,64 @@ impl Message {
         let Json::Object(_) = &value else {
             return Err(value);
         };
-        let method = value.get("method").and_then(Json::as_str);
-        let id = value.get("id").filter(|id| !id.is_null());
-        if let (Some(method), Some(id)) = (method, id) {
-            let Some(id) = RequestId::from_json(id) else {
+        let has_method = value.get("method").and_then(Json::as_str).is_some();
+        let has_id = value.get("id").is_some_and(|id| !id.is_null());
+        if has_method && has_id {
+            let Some(id) = value.get("id").and_then(RequestId::from_json) else {
                 return Err(value);
             };
-            return Ok(Message::Request {
-                id,
-                method: method.to_string(),
-                params: value.get("params").cloned(),
-            });
+            let Json::Object(mut pairs) = value else {
+                unreachable!()
+            };
+            let method = match take_field(&mut pairs, "method") {
+                Some(Json::Str(s)) => s,
+                _ => unreachable!(),
+            };
+            let params = take_field(&mut pairs, "params");
+            return Ok(Message::Request { id, method, params });
         }
-        if let Some(id) = id {
-            let result = match (value.get("result"), value.get("error")) {
-                (Some(result), None) => Ok(result.clone()),
-                (None, Some(error)) if !error.is_null() => match ResponseError::from_json(error) {
-                    Some(error) => Err(error),
-                    None => return Err(value),
-                },
+        if has_id {
+            let is_ok = match (value.get("result"), value.get("error")) {
+                (Some(_), None) => true,
+                (None, Some(error)) if !error.is_null() => false,
                 _ => return Err(value),
             };
-            let Some(id) = RequestId::from_json(id) else {
+            let Some(id) = value.get("id").and_then(RequestId::from_json) else {
                 return Err(value);
             };
-            return Ok(Message::Response { id, result });
+            if is_ok {
+                let Json::Object(mut pairs) = value else {
+                    unreachable!()
+                };
+                let result = take_field(&mut pairs, "result").expect("checked Some");
+                return Ok(Message::Response {
+                    id,
+                    result: Ok(result),
+                });
+            }
+            let Some(error) = value.get("error").and_then(ResponseError::from_json) else {
+                return Err(value);
+            };
+            return Ok(Message::Response {
+                id,
+                result: Err(error),
+            });
         }
         if value.get("id").is_some_and(Json::is_null) {
             return Err(value);
         }
-        match method {
-            Some(method) => Ok(Message::Notification {
-                method: method.to_string(),
-                params: value.get("params").cloned(),
-            }),
-            None => Err(value),
+        if has_method {
+            let Json::Object(mut pairs) = value else {
+                unreachable!()
+            };
+            let method = match take_field(&mut pairs, "method") {
+                Some(Json::Str(s)) => s,
+                _ => unreachable!(),
+            };
+            let params = take_field(&mut pairs, "params");
+            return Ok(Message::Notification { method, params });
         }
+        Err(value)
     }
 
     pub(crate) fn to_json(&self) -> Json {

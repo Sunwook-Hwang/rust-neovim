@@ -3,6 +3,7 @@
 mod clients;
 mod config;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use ::steel::SteelVal;
@@ -216,8 +217,48 @@ fn handler_args(
     ])
 }
 
+thread_local! {
+    /// Maps a Steel-backed `Handler`'s `Rc` data pointer to `(ScriptFn id, ignore_return)`
+    /// so `clients::invoke_handler` can forward `SteelVal` arguments directly without a
+    /// `SteelVal -> Object -> Json -> SteelVal` round-trip when wrappers like
+    /// `lsp-client-wrap-requests!` invoke a Steel callback.
+    static STEEL_HANDLERS: RefCell<std::collections::HashMap<usize, (i32, bool)>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+struct SteelHandlerGuard(Rc<Cell<usize>>);
+
+impl Drop for SteelHandlerGuard {
+    fn drop(&mut self) {
+        let key = self.0.get();
+        if key != 0 {
+            let _ = STEEL_HANDLERS.try_with(|m| m.borrow_mut().remove(&key));
+        }
+    }
+}
+
+fn register_steel_handler(
+    h: &Handler,
+    key_slot: &Rc<Cell<usize>>,
+    fn_id: i32,
+    ignore_return: bool,
+) {
+    let addr = Rc::as_ptr(h) as *const () as usize;
+    key_slot.set(addr);
+    STEEL_HANDLERS.with(|m| m.borrow_mut().insert(addr, (fn_id, ignore_return)));
+}
+
+pub(super) fn steel_handler_fn(h: &Handler) -> Option<(i32, bool)> {
+    let addr = Rc::as_ptr(h) as *const () as usize;
+    STEEL_HANDLERS.with(|m| m.borrow().get(&addr).copied())
+}
+
 fn handler(f: crate::script::ScriptFn) -> Handler {
-    Rc::new(move |err, result, ctx| {
+    let fn_id = f.id();
+    let key_slot = Rc::new(Cell::new(0usize));
+    let guard = SteelHandlerGuard(Rc::clone(&key_slot));
+    let h: Handler = Rc::new(move |err, result, ctx| {
+        let _keep = &guard;
         match handler_args(err, result, ctx).and_then(|args| call_fn(f.id(), args)) {
             Ok(value) if is_json_null(&value) => HandlerOutcome::Result(Json::Null),
             Ok(SteelVal::Void) => HandlerOutcome::Nothing,
@@ -227,18 +268,26 @@ fn handler(f: crate::script::ScriptFn) -> Handler {
             },
             Err(err) => HandlerOutcome::Failed(err.to_string()),
         }
-    })
+    });
+    register_steel_handler(&h, &key_slot, fn_id, false);
+    h
 }
 
 /// Response callback for client-initiated `client:request` / `buf_request`:
 /// matches Lua by ignoring the callback's return value instead of converting it to JSON.
 fn response_handler(f: crate::script::ScriptFn) -> Handler {
-    Rc::new(move |err, result, ctx| {
+    let fn_id = f.id();
+    let key_slot = Rc::new(Cell::new(0usize));
+    let guard = SteelHandlerGuard(Rc::clone(&key_slot));
+    let h: Handler = Rc::new(move |err, result, ctx| {
+        let _keep = &guard;
         match handler_args(err, result, ctx).and_then(|args| call_fn(f.id(), args)) {
             Ok(_) => HandlerOutcome::Nothing,
             Err(err) => HandlerOutcome::Failed(err.to_string()),
         }
-    })
+    });
+    register_steel_handler(&h, &key_slot, fn_id, true);
+    h
 }
 
 fn handler_context(value: &SteelVal) -> Result<HandlerContext> {
@@ -1226,5 +1275,21 @@ mod tests {
         assert_eq!(key_ptr(start0, "line"), key_ptr(end0, "line"));
         assert_eq!(key_ptr(start0, "line"), key_ptr(start1, "line"));
         assert_eq!(key_ptr(start0, "character"), key_ptr(start1, "character"));
+    }
+
+    #[test]
+    fn steel_handler_registry_cleans_up_on_drop() {
+        let key_slot = Rc::new(Cell::new(0usize));
+        let guard = SteelHandlerGuard(Rc::clone(&key_slot));
+        let h: Handler = Rc::new(move |_, _, _| {
+            let _keep = &guard;
+            HandlerOutcome::Nothing
+        });
+        register_steel_handler(&h, &key_slot, 42, true);
+        assert_eq!(steel_handler_fn(&h), Some((42, true)));
+        let addr = Rc::as_ptr(&h) as *const () as usize;
+        drop(h);
+        let still_present = STEEL_HANDLERS.with(|m| m.borrow().contains_key(&addr));
+        assert!(!still_present);
     }
 }

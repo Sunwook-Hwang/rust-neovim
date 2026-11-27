@@ -257,7 +257,22 @@ impl Parser<'_> {
 
     fn string(&mut self) -> Result<String, ParseError> {
         self.pos += 1;
-        let mut out = Vec::new();
+        let start = self.pos;
+        while let Some(&byte) = self.text.get(self.pos) {
+            match byte {
+                b'"' => {
+                    let slice = &self.text[start..self.pos];
+                    self.pos += 1;
+                    return std::str::from_utf8(slice)
+                        .map(str::to_owned)
+                        .map_err(|_| self.error("invalid utf-8 in string"));
+                }
+                b'\\' => break,
+                0x00..=0x1f => return Err(self.error("control character in string")),
+                _ => self.pos += 1,
+            }
+        }
+        let mut out = self.text[start..self.pos].to_vec();
         loop {
             let Some(&byte) = self.text.get(self.pos) else {
                 return Err(self.error("unterminated string"));

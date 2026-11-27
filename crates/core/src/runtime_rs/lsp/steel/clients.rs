@@ -272,6 +272,13 @@ pub(super) fn raw_handler(call: Option<Handler>) -> Result<SteelVal> {
 fn invoke_handler(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal>> {
     Some(invoke(ctx, args, 4, 4, |args| {
         let call = HandlerValue::from_steelval(&args[0])?.0;
+        if let Some((fn_id, ignore_return)) = steel_handler_fn(&call) {
+            let ret = call_fn(
+                fn_id,
+                vec![args[1].clone(), args[2].clone(), args[3].clone()],
+            )?;
+            return Ok(if ignore_return { SteelVal::Void } else { ret });
+        }
         outcome(call(
             value(args, 1).map(response_error).transpose()?.as_ref(),
             opt_data(value(args, 2))?.as_ref(),
