@@ -61,6 +61,10 @@ const STEEL_REPLACED_RUNTIME_FTPLUGINS: [(&[u8], &str); 18] = [
     (b"xs.lua", "xs"),
 ];
 
+/// Upstream runtime Lua ftplugins whose buffers only exist after running a Lua subsystem
+/// (`vim.health`, `vim.pack`), so blocking them would drop functionality without saving Lua entry.
+const STEEL_ALLOWED_LUA_ONLY_FTPLUGINS: [&[u8]; 2] = [b"checkhealth.lua", b"nvim-pack.lua"];
+
 fn matches_subdir_under_root<'a>(path: &'a [u8], root: &[u8], subdir: &[u8]) -> Option<&'a [u8]> {
     let trimmed = root
         .iter()
@@ -93,10 +97,42 @@ fn matches_replaced_ftplugin_under_root(path: &[u8], root: &[u8]) -> Option<&'st
     if matches_subdir_under_root(path, root, b"indent") == Some(b"query.lua") {
         return Some("indent/query");
     }
-    if matches_subdir_under_root(path, root, b"syntax") == Some(b"query.lua") {
-        return Some("syntax/query");
+    match matches_subdir_under_root(path, root, b"syntax") {
+        Some(b"query.lua") => Some("syntax/query"),
+        Some(b"tutor.lua") => Some("syntax/tutor"),
+        _ => None,
     }
-    None
+}
+
+fn is_upstream_runtime_ft_syntax_indent_under_root(path: &[u8], root: &[u8]) -> bool {
+    if let Some(file) = matches_subdir_under_root(path, root, b"ftplugin") {
+        return !STEEL_ALLOWED_LUA_ONLY_FTPLUGINS.contains(&file);
+    }
+    matches_subdir_under_root(path, root, b"indent").is_some()
+        || matches_subdir_under_root(path, root, b"syntax").is_some()
+}
+
+/// Returns `true` when `raw` points to an upstream `$VIMRUNTIME/{ftplugin,indent,syntax}/...`
+/// `.lua` file (excluding Lua-only ftplugins `checkhealth.lua` and `nvim-pack.lua`) so Steel
+/// mode never silently falls back to Lua runtime scripts. Only matches when `VIMRUNTIME` is set
+/// and `raw` starts with that exact prefix, so user paths outside `$VIMRUNTIME` are never blocked.
+pub(crate) fn is_upstream_runtime_ft_syntax_indent_lua_bytes(raw: &[u8]) -> bool {
+    if !raw.ends_with(b".lua") {
+        return false;
+    }
+    let Some(vimruntime) = std::env::var_os("VIMRUNTIME").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    #[cfg(unix)]
+    let root_bytes = {
+        use std::os::unix::ffi::OsStrExt as _;
+        vimruntime.as_bytes()
+    };
+    #[cfg(not(unix))]
+    let root_bytes = vimruntime.to_string_lossy().into_owned();
+    #[cfg(not(unix))]
+    let root_bytes = root_bytes.as_bytes();
+    is_upstream_runtime_ft_syntax_indent_under_root(raw, root_bytes)
 }
 
 /// Returns `true` if `raw` points to one of the upstream `$VIMRUNTIME/plugin/{editorconfig,man,net,osc52,shada,spellfile}.lua`
@@ -157,6 +193,9 @@ pub(crate) fn steel_replaced_runtime_ftplugin_name(raw: &[u8]) -> Option<&'stati
     }
     if raw.ends_with(b"/runtime/syntax/query.lua") {
         return Some("syntax/query");
+    }
+    if raw.ends_with(b"/runtime/syntax/tutor.lua") {
+        return Some("syntax/tutor");
     }
     None
 }
@@ -263,6 +302,14 @@ pub(crate) fn run_steel_replaced_ftplugin(ft: &str) {
             unsafe {
                 crate::command::services::do_cmdline_cmd(
                     c"runtime! syntax/lisp.vim".as_ptr().cast(),
+                );
+            }
+        }
+        "syntax/tutor" => {
+            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+            unsafe {
+                crate::command::services::do_cmdline_cmd(
+                    c"syntax match tutorExpect /^--->.*$/".as_ptr().cast(),
                 );
             }
         }
@@ -658,8 +705,13 @@ mod tests {
         assert_eq!(CALLS.load(Ordering::SeqCst), 1);
     }
 
+    static VIMRUNTIME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn syntax_qf_replacement_matches_only_vimruntime_file() {
+        let _guard = VIMRUNTIME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("VIMRUNTIME");
         // SAFETY: Test-only env restoration in single-threaded unit test.
         unsafe { std::env::set_var("VIMRUNTIME", "/opt/rvi/share/nvim/runtime") };
@@ -683,6 +735,9 @@ mod tests {
 
     #[test]
     fn steel_replaced_runtime_plugins_matches_six_upstream_lua_files_only() {
+        let _guard = VIMRUNTIME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for name in [
             "editorconfig.lua",
             "man.lua",
@@ -721,6 +776,9 @@ mod tests {
 
     #[test]
     fn steel_replaced_runtime_ftplugins_matches_upstream_only() {
+        let _guard = VIMRUNTIME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for (name, ft) in [
             ("lua.lua", "lua"),
             ("markdown.lua", "markdown"),
@@ -767,5 +825,72 @@ mod tests {
             b"/home/user/.local/share/pack/thirdparty/runtime/plugin/man.lua",
             b"/tmp/vimrt",
         ));
+        assert_eq!(
+            matches_replaced_ftplugin_under_root(b"/tmp/vimrt/syntax/tutor.lua", b"/tmp/vimrt"),
+            Some("syntax/tutor")
+        );
+        assert!(!is_upstream_runtime_ft_syntax_indent_under_root(
+            b"/tmp/vimrt/ftplugin/checkhealth.lua",
+            b"/tmp/vimrt"
+        ));
+        assert!(!is_upstream_runtime_ft_syntax_indent_under_root(
+            b"/tmp/vimrt/ftplugin/nvim-pack.lua",
+            b"/tmp/vimrt"
+        ));
+        assert!(is_upstream_runtime_ft_syntax_indent_under_root(
+            b"/tmp/vimrt/ftplugin/future_lang.lua",
+            b"/tmp/vimrt"
+        ));
+        assert!(is_upstream_runtime_ft_syntax_indent_under_root(
+            b"/tmp/vimrt/syntax/future_syn.lua",
+            b"/tmp/vimrt"
+        ));
+        assert!(is_upstream_runtime_ft_syntax_indent_under_root(
+            b"/tmp/vimrt/indent/future_ind.lua",
+            b"/tmp/vimrt"
+        ));
+        assert!(!is_upstream_runtime_ft_syntax_indent_under_root(
+            b"/home/user/my/runtime/ftplugin/c.lua",
+            b"/tmp/vimrt"
+        ));
+    }
+
+    #[test]
+    fn upstream_runtime_ft_syntax_indent_requires_nonempty_vimruntime() {
+        let _guard = VIMRUNTIME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("VIMRUNTIME");
+        // SAFETY: Test-only env restoration in unit test.
+        unsafe { std::env::remove_var("VIMRUNTIME") };
+        assert!(!is_upstream_runtime_ft_syntax_indent_lua_bytes(
+            b"/opt/nvim/runtime/ftplugin/future_lang.lua"
+        ));
+        // SAFETY: Test-only env restoration in unit test.
+        unsafe { std::env::set_var("VIMRUNTIME", "") };
+        assert!(!is_upstream_runtime_ft_syntax_indent_lua_bytes(
+            b"/opt/nvim/runtime/syntax/future_syn.lua"
+        ));
+        // SAFETY: Test-only env restoration in unit test.
+        unsafe { std::env::set_var("VIMRUNTIME", "/opt/rvi/share/nvim/runtime") };
+        assert!(is_upstream_runtime_ft_syntax_indent_lua_bytes(
+            b"/opt/rvi/share/nvim/runtime/ftplugin/future_lang.lua"
+        ));
+        assert!(!is_upstream_runtime_ft_syntax_indent_lua_bytes(
+            b"/opt/rvi/share/nvim/runtime/ftplugin/checkhealth.lua"
+        ));
+        assert!(!is_upstream_runtime_ft_syntax_indent_lua_bytes(
+            b"/opt/rvi/share/nvim/runtime/ftplugin/nvim-pack.lua"
+        ));
+        assert!(!is_upstream_runtime_ft_syntax_indent_lua_bytes(
+            b"/Users/dev/plugins/custom/runtime/ftplugin/future_lang.lua"
+        ));
+        // SAFETY: Test-only env restoration in unit test.
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("VIMRUNTIME", v),
+                None => std::env::remove_var("VIMRUNTIME"),
+            }
+        }
     }
 }

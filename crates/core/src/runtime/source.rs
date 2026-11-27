@@ -113,6 +113,9 @@ unsafe fn source_matching(
                     }
                     continue;
                 }
+                if super::steel_loader::is_upstream_runtime_ft_syntax_indent_lua_bytes(name_bytes) {
+                    continue;
+                }
             }
             let matches = if let Some(ext) = ext {
                 let skip = ext == c"scm" && super::steel_loader::is_queries_path_bytes(name_bytes);
