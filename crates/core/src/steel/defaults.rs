@@ -369,6 +369,17 @@ impl DefaultsHost for SteelDefaultsHost {
                     "defaults.cmdwin_syntax" => {
                         run_ex("syntax sync maxlines=1");
                     }
+                    "defaults.terminal_open" => {
+                        run_ex(
+                            "setlocal nomodifiable undolevels=-1 textwidth=0 nowrap nolist nonumber norelativenumber signcolumn=no foldcolumn=0",
+                        );
+                        run_ex(
+                            "let &l:scrollback = &scrollback < 0 ? 10000 : (&scrollback < 1 ? 1 : &scrollback)",
+                        );
+                        run_ex(
+                            "let &l:winhighlight = (empty(&winhighlight) ? '' : &winhighlight . ',') . 'StatusLine:StatusLineTerm,StatusLineNC:StatusLineTermNC'",
+                        );
+                    }
                     _ => {}
                 }
                 NativeResult::Value(ScriptObject::Nil)
