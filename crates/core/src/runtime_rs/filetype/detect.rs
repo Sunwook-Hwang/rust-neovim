@@ -274,20 +274,21 @@ fn contains_word(s: &str, word: &str, ignore_case: bool) -> bool {
 
 /// Checks if `s` starts with `word` followed by a word boundary (end or non-word char).
 fn starts_with_word(s: &str, word: &str, ignore_case: bool) -> bool {
-    if s.len() < word.len() {
+    let bytes = s.as_bytes();
+    let word_bytes = word.as_bytes();
+    let Some(prefix) = bytes.get(..word_bytes.len()) else {
         return false;
-    }
-    let prefix = &s[..word.len()];
+    };
     let eq = if ignore_case {
-        prefix.eq_ignore_ascii_case(word)
+        prefix.eq_ignore_ascii_case(word_bytes)
     } else {
-        prefix == word
+        prefix == word_bytes
     };
     if !eq {
         return false;
     }
-    s.as_bytes()
-        .get(word.len())
+    bytes
+        .get(word_bytes.len())
         .is_none_or(|&b| !is_word_char(b))
 }
 
@@ -2454,10 +2455,11 @@ fn detect_sgml(buf: Option<&dyn BufferLines>) -> Option<FiletypeMatch> {
 }
 
 fn hashbang_contains_word(line: &str, word: &str) -> bool {
-    if let Some(after) = line.strip_prefix("#!")
-        && after.len() >= 2
-    {
-        return contains_word(&after[2..], word, false);
+    if let Some(after) = line.strip_prefix("#!") {
+        let mut chars = after.chars();
+        if chars.next().is_some() && chars.next().is_some() {
+            return contains_word(chars.as_str(), word, false);
+        }
     }
     false
 }
@@ -3481,4 +3483,27 @@ fn cvs_diff_or_fdcc(path: Option<&str>, contents: &[String]) -> Option<FiletypeM
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_with_word_handles_multibyte_utf8_without_panicking() {
+        // "* $$ JOB" is 8 bytes; byte 8 falls inside '🙂' (bytes 7..11).
+        assert!(!starts_with_word("한글 🙂", "* $$ JOB", false));
+        assert!(!starts_with_word("한글 🙂", "* $$ JOB", true));
+        assert!(starts_with_word("* $$ JOB rest", "* $$ JOB", false));
+        assert!(starts_with_word("job rest", "JOB", true));
+        assert!(!starts_with_word("jobname", "job", false));
+    }
+
+    #[test]
+    fn hashbang_contains_word_handles_multibyte_utf8_without_panicking() {
+        // "#!한" has 3 bytes after "#!", so byte 2 falls inside '한'.
+        assert!(!hashbang_contains_word("#!한", "sh"));
+        assert!(!hashbang_contains_word("#!한글", "sh"));
+        assert!(hashbang_contains_word("#!/bin/sh", "sh"));
+    }
 }

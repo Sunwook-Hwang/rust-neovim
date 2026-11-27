@@ -54,6 +54,15 @@ pub fn find_captures(haystack: &str, pattern: &str) -> Option<(usize, usize, Vec
     }
 }
 
+fn slice_lossy(haystack: &str, start: usize, end: usize) -> String {
+    let clamped_end = end.min(haystack.len());
+    let clamped_start = start.min(clamped_end);
+    haystack.get(clamped_start..clamped_end).map_or_else(
+        || String::from_utf8_lossy(&haystack.as_bytes()[clamped_start..clamped_end]).into_owned(),
+        str::to_owned,
+    )
+}
+
 /// Matches `pattern` against `haystack`, returning the first capture if any captures
 /// exist, or the entire matched substring otherwise (matching Lua's `string.match`).
 pub fn match_first(haystack: &str, pattern: &str) -> Option<String> {
@@ -61,7 +70,7 @@ pub fn match_first(haystack: &str, pattern: &str) -> Option<String> {
     if let Some(first) = caps.into_iter().next() {
         Some(first)
     } else {
-        Some(haystack[start..end].to_owned())
+        Some(slice_lossy(haystack, start, end))
     }
 }
 
@@ -70,7 +79,7 @@ pub fn match_first(haystack: &str, pattern: &str) -> Option<String> {
 pub fn captures(haystack: &str, pattern: &str) -> Option<Vec<String>> {
     let (start, end, caps) = find_captures(haystack, pattern)?;
     if caps.is_empty() {
-        Some(vec![haystack[start..end].to_owned()])
+        Some(vec![slice_lossy(haystack, start, end)])
     } else {
         Some(caps)
     }
@@ -93,17 +102,21 @@ pub fn gsub(haystack: &str, pattern: &str, repl: &str, max_reps: Option<usize>) 
                 let next = bytes[i + 1];
                 if next == b'%' {
                     out.push('%');
+                    i += 2;
                 } else if next == b'0' {
                     out.push_str(whole);
+                    i += 2;
                 } else if next.is_ascii_digit() {
                     let idx = (next - b'1') as usize;
                     if let Some(c) = caps.get(idx) {
                         out.push_str(c);
                     }
+                    i += 2;
                 } else {
-                    out.push(next as char);
+                    let ch = repl[i + 1..].chars().next().unwrap();
+                    out.push(ch);
+                    i += 1 + ch.len_utf8();
                 }
-                i += 2;
             } else {
                 let ch = repl[i..].chars().next().unwrap();
                 out.push(ch);
@@ -127,7 +140,7 @@ where
         (false, 0)
     };
     let limit = max_reps.unwrap_or(usize::MAX);
-    let mut out = String::with_capacity(haystack.len());
+    let mut out = Vec::with_capacity(haystack.len());
     let mut pos = 0usize;
     let mut last_match_end: Option<usize> = None;
     let mut count = 0usize;
@@ -138,9 +151,9 @@ where
         if let Some(end) = matched {
             // Avoid matching empty string twice at the exact same position after a non-empty match.
             if Some(end) != last_match_end || end > pos {
-                let whole = &haystack[pos..end];
+                let whole = slice_lossy(haystack, pos, end);
                 let caps = ms.extract_captures(haystack);
-                out.push_str(&f(whole, &caps));
+                out.extend_from_slice(f(&whole, &caps).as_bytes());
                 count += 1;
                 last_match_end = Some(end);
                 if end > pos {
@@ -155,15 +168,14 @@ where
         if anchored || pos >= s.len() {
             break;
         }
-        let ch = haystack[pos..].chars().next().unwrap();
-        out.push(ch);
-        pos += ch.len_utf8();
+        out.push(s[pos]);
+        pos += 1;
     }
 
-    if pos < haystack.len() {
-        out.push_str(&haystack[pos..]);
+    if pos < s.len() {
+        out.extend_from_slice(&s[pos..]);
     }
-    out
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -491,4 +503,18 @@ fn match_class(c: u8, cl: u8) -> bool {
         _ => return c == cl,
     };
     if cl.is_ascii_lowercase() { res } else { !res }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_byte_matches_and_replacements_do_not_panic() {
+        assert!(match_first("한글", ".").is_some());
+        assert!(match_first("한글", "[^a]").is_some());
+        assert!(captures("한글", ".").is_some());
+        assert_eq!(gsub("한글", ".", "x", None), "xxxxxx");
+        assert_eq!(gsub("abc", "a", "%한", None), "한bc");
+    }
 }
