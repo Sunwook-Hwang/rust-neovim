@@ -340,4 +340,60 @@ mod tests {
         assert_eq!(super::super::live_ref_count(), before);
         shutdown();
     }
+
+    /// Regression: plain `(require-builtin ...)` in 2+ subsequent units triggers
+    /// `GlobalSlotRecycler`, which must trace `RootedSteelVal` callbacks in
+    /// `GLOBAL_ROOTS`/`ROOTS` and all global-referencing opcodes (`CALLPRIMITIVETAIL`,
+    /// `SET`, `READLOCAL0/1CALLGLOBAL`) instead of wiping their slots to `#<void>`.
+    #[test]
+    fn rooted_closure_survives_repeated_plain_require_builtin() {
+        setup();
+        with_engine(|engine| {
+            use steel::steel_vm::register_fn::RegisterFn as _;
+            let mut m = steel::steel_vm::builtin::BuiltInModule::new("test/many");
+            for i in 0..120 {
+                let name: &'static str = Box::leak(format!("many_fn_{i}").into_boxed_str());
+                m.register_fn(name, move || i as isize);
+            }
+            engine.register_module(m);
+            Ok(())
+        })
+        .unwrap();
+
+        let cb = eval(
+            "(require-builtin test/many) (lambda () (+ (many_fn_0) (many_fn_119)))",
+            None,
+        )
+        .unwrap();
+        let id = super::super::register_ref(cb).unwrap();
+
+        let tail_cb = eval("(lambda () (many_fn_42))", None).unwrap();
+        let tail_id = super::super::register_ref(tail_cb).unwrap();
+
+        let local_call_cb = eval("(lambda (x) (+ x (many_fn_7)))", None).unwrap();
+        let local_call_id = super::super::register_ref(local_call_cb).unwrap();
+
+        // Repeated plain requires shadow > 200 slots, crossing FreeList::threshold (100 -> 200)
+        // and reusing recycled slots if any were wrongly freed.
+        eval("(require-builtin test/many) (many_fn_1)", None).unwrap();
+        eval("(require-builtin test/many) (many_fn_2)", None).unwrap();
+        eval("(require-builtin test/many) (many_fn_3)", None).unwrap();
+
+        assert_eq!(super::super::call_ref(id, &[]).unwrap().to_string(), "119");
+        assert_eq!(
+            super::super::call_ref(tail_id, &[]).unwrap().to_string(),
+            "42"
+        );
+        assert_eq!(
+            super::super::call_ref(local_call_id, &[SteelVal::IntV(3)])
+                .unwrap()
+                .to_string(),
+            "10"
+        );
+
+        super::super::free_ref(id);
+        super::super::free_ref(tail_id);
+        super::super::free_ref(local_call_id);
+        shutdown();
+    }
 }
