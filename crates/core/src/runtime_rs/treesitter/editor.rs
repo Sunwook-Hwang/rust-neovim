@@ -2407,6 +2407,8 @@ mod tests {
                 capture: "keyword".to_string(),
                 priority: 100,
                 conceal: None,
+                url: None,
+                pattern_index: 0,
             },
             AppliedSpan {
                 start_row: 0,
@@ -2416,6 +2418,8 @@ mod tests {
                 capture: "string".to_string(),
                 priority: 100,
                 conceal: None,
+                url: None,
+                pattern_index: 0,
             },
             AppliedSpan {
                 start_row: 0,
@@ -2425,6 +2429,8 @@ mod tests {
                 capture: "string.special".to_string(),
                 priority: 100,
                 conceal: None,
+                url: None,
+                pattern_index: 0,
             },
             AppliedSpan {
                 start_row: 0,
@@ -2434,6 +2440,8 @@ mod tests {
                 capture: String::new(),
                 priority: 100,
                 conceal: None,
+                url: None,
+                pattern_index: 0,
             },
         ];
         assert_eq!(captures_covering_pos(&spans, 0, 0), vec!["keyword"]);
