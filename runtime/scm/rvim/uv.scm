@@ -199,3 +199,26 @@
   uv/new-check
   uv/check-start
   uv/check-stop)
+
+(require "rvim/uv_thread")
+(provide
+  uv/new-async
+  uv/async-send
+  uv/async-close
+  uv/async-is-closing
+  uv/new-thread
+  uv/thread-self
+  uv/thread-equal
+  uv/thread-join
+  uv/thread-detach
+  uv/thread-getpriority
+  uv/thread-setpriority
+  uv/thread-getaffinity
+  uv/thread-setaffinity
+  uv/thread-getcpu
+  uv/thread-getname
+  uv/thread-setname
+  uv/new-sem
+  uv/sem-post
+  uv/sem-wait
+  uv/sem-trywait)

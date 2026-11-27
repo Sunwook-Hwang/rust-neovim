@@ -10,6 +10,8 @@ mod loop_ops;
 mod net;
 #[path = "steel/sys.rs"]
 mod sys;
+#[path = "steel/threads.rs"]
+mod threads;
 #[path = "steel/udp_tty.rs"]
 mod udp_tty;
 
@@ -518,13 +520,13 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
             .collect::<Result<_>>()?;
         Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(pairs))))
     });
-    register_work(&mut module);
+    threads::register(&mut module);
     sys::register(&mut module);
     loop_ops::register(&mut module);
     module
 }
 
-fn filesystem_path(value: &SteelVal) -> Result<std::path::PathBuf> {
+pub(super) fn filesystem_path(value: &SteelVal) -> Result<std::path::PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
@@ -537,108 +539,3 @@ fn filesystem_path(value: &SteelVal) -> Result<std::path::PathBuf> {
             .map_err(|_| invalid("invalid path"))
     }
 }
-
-fn register_work(module: &mut BuiltInModule) {
-    // Named native work is Send. Scheme runs only in the main-loop completion.
-    bind!(module, "uv-new-work", 2, 2, |args| {
-        let operation = match String::from_steelval(&args[0])?.as_str() {
-            "merge-tags" => WorkOp::Tags,
-            "git-marks" => WorkOp::GitMarks,
-            _ => return Err(invalid("unknown native UV work operation")),
-        };
-        Work {
-            operation,
-            after: std::rc::Rc::new(RootedCallback::new(&args[1])?),
-        }
-        .into_steelval()
-    });
-    bind!(module, "uv-work-queue", 6, 6, |args| {
-        let worker = Work::from_steelval(&args[0])?;
-        let after = worker.after;
-        match worker.operation {
-            WorkOp::Tags => {
-                let content = bytes(&args[1])?;
-                let path = filesystem_path(&args[2])?;
-                let target = filesystem_path(&args[3])?;
-                let replaced = bytes(&args[4])?;
-                let replace_all = bool::from_steelval(&args[5])?;
-                uv(work::queue_work(
-                    move || {
-                        work::flash::merge_tags(&content, &path, &target, &replaced, replace_all)
-                    },
-                    move |result| match result {
-                        Ok(Ok(())) => after.fast(&[SteelVal::BoolV(true), String::new().into()]),
-                        Ok(Err(error)) => {
-                            after.fast(&[SteelVal::BoolV(false), error.to_string().into()])
-                        }
-                        Err(error) => {
-                            after.fast(&[SteelVal::BoolV(false), error_text(error).into()])
-                        }
-                    },
-                ))?;
-            }
-            WorkOp::GitMarks => {
-                let base = bytes(&args[1])?;
-                let current = bytes(&args[2])?;
-                let line_count = integer(&args[3])?;
-                let dos = bool::from_steelval(&args[4])?;
-                let bom = bool::from_steelval(&args[5])?;
-                uv(work::queue_work(
-                    move || work::flash::compute_git_marks(&base, &current, line_count, dos, bom),
-                    move |result| {
-                        let converted = uv(result).and_then(|result| {
-                            result
-                                .map_err(|error| invalid(format!("{error:?}")))
-                                .and_then(git_marks)
-                        });
-                        match converted {
-                            Ok(value) => after.fast(&[SteelVal::BoolV(true), value]),
-                            Err(error) => {
-                                after.fast(&[SteelVal::BoolV(false), error.to_string().into()])
-                            }
-                        }
-                    },
-                ))?;
-            }
-        }
-        Ok(SteelVal::BoolV(true))
-    });
-}
-
-fn git_marks(value: work::flash::GitMarks) -> Result<SteelVal> {
-    let marks = value
-        .marks
-        .into_iter()
-        .map(|(row, text, kind)| {
-            vec![
-                row.into_steelval()?,
-                text.to_owned().into(),
-                kind.to_owned().into(),
-            ]
-            .into_steelval()
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let hunks = value
-        .hunks
-        .into_iter()
-        .map(|hunk| hunk.to_vec())
-        .collect::<Vec<_>>();
-    record([
-        ("marks", marks.into_steelval()?),
-        ("hunks", hunks.into_steelval()?),
-    ])
-}
-
-#[derive(Clone, Copy)]
-enum WorkOp {
-    Tags,
-    GitMarks,
-}
-
-#[derive(Clone)]
-struct Work {
-    operation: WorkOp,
-    after: std::rc::Rc<RootedCallback>,
-}
-
-impl ::steel::rvals::Custom for Work {}
