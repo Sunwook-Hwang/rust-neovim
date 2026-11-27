@@ -163,57 +163,6 @@ unsafe extern "C" {
         termp: *const c_void,
         winp: *const c_void,
     ) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn openpty(
-        amaster: *mut i32,
-        aslave: *mut i32,
-        name: *mut u8,
-        termp: *const c_void,
-        winp: *const c_void,
-    ) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawn_file_actions_init(file_actions: *mut *mut c_void) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawn_file_actions_destroy(file_actions: *mut *mut c_void) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawn_file_actions_addopen(
-        file_actions: *mut *mut c_void,
-        fildes: i32,
-        path: *const u8,
-        oflag: i32,
-        mode: u16,
-    ) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawn_file_actions_adddup2(
-        file_actions: *mut *mut c_void,
-        fildes: i32,
-        newfildes: i32,
-    ) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawn_file_actions_addchdir_np(
-        file_actions: *mut *mut c_void,
-        path: *const u8,
-    ) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawnattr_init(attr: *mut *mut c_void) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawnattr_destroy(attr: *mut *mut c_void) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawnattr_setflags(attr: *mut *mut c_void, flags: i16) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawnattr_setsigdefault(
-        attr: *mut *mut c_void,
-        sigdefault: *const u32,
-    ) -> i32;
-    #[cfg(target_os = "macos")]
-    pub(crate) fn posix_spawnp(
-        pid: *mut i32,
-        file: *const u8,
-        file_actions: *const *mut c_void,
-        attrp: *const *mut c_void,
-        argv: *mut *mut u8,
-        envp: *mut *mut u8,
-    ) -> i32;
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) static mut environ: *mut c_void;
     #[cfg(unix)]
