@@ -366,6 +366,126 @@ pub(crate) fn module() -> BuiltInModule {
         }
         Ok(SteelVal::Void)
     });
+    bind!(m, "lsp-log-get-level", 0, 0, |args| {
+        let _ = args;
+        with_editor();
+        (super::log::get_level() as i64).into_steelval()
+    });
+    bind!(m, "lsp-log-write!", 2, 2, |args| {
+        with_editor();
+        let level = text(&args[0])?;
+        let msg = text(&args[1])?;
+        let arg = super::log::Arg::from(msg.as_str());
+        match level.to_ascii_lowercase().as_str() {
+            "trace" => super::log::trace(&[arg]),
+            "debug" => super::log::debug(&[arg]),
+            "info" => super::log::info(&[arg]),
+            "warn" => super::log::warn(&[arg]),
+            "error" => super::log::error(&[arg]),
+            _ => return Err(invalid(format!("invalid log level: {level}"))),
+        }
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-rpc-response-error", 1, 3, |args| {
+        let code: i64 = integer(&args[0])?;
+        let message = value(args, 1).map(text).transpose()?;
+        let data = opt_data(value(args, 2))?;
+        let mut err = ResponseError::new(code, message);
+        err.data = data;
+        to_val(&err.to_json())
+    });
+    bind!(m, "lsp-rpc-format-error", 1, 1, |args| {
+        Ok(super::client::format_rpc_error(&response_error(&args[0])?).into())
+    });
+    bind!(m, "lsp-sync-compute-diff", 6, 7, |args| {
+        let prev = sequence::<String>(&args[0])?;
+        let curr = sequence::<String>(&args[1])?;
+        let firstline: usize = integer(&args[2])?;
+        let lastline: usize = integer(&args[3])?;
+        let new_lastline: usize = integer(&args[4])?;
+        let encoding = enc(&args[5])?;
+        let line_ending = value(args, 6)
+            .map(text)
+            .transpose()?
+            .unwrap_or_else(|| "\n".to_owned());
+        let Some(diff) = super::sync::compute_diff(
+            &prev,
+            &curr,
+            firstline,
+            lastline,
+            new_lastline,
+            encoding,
+            line_ending.as_bytes(),
+        ) else {
+            return Ok(SteelVal::BoolV(false));
+        };
+        let obj = Json::Object(vec![
+            (
+                "range".into(),
+                Json::Object(vec![
+                    (
+                        "start".into(),
+                        Json::Object(vec![
+                            ("line".into(), Json::Int(i64::from(diff.start.line))),
+                            (
+                                "character".into(),
+                                Json::Int(i64::from(diff.start.character)),
+                            ),
+                        ]),
+                    ),
+                    (
+                        "end".into(),
+                        Json::Object(vec![
+                            ("line".into(), Json::Int(i64::from(diff.end.line))),
+                            ("character".into(), Json::Int(i64::from(diff.end.character))),
+                        ]),
+                    ),
+                ]),
+            ),
+            ("rangeLength".into(), Json::Int(diff.range_length as i64)),
+            (
+                "text".into(),
+                Json::Str(String::from_utf8_lossy(&diff.text).into_owned()),
+            ),
+        ]);
+        to_val(&obj)
+    });
+    bind!(m, "lsp-status", 0, 0, |args| {
+        let _ = args;
+        with_editor();
+        let clients = state::get_clients(&state::ClientFilter::default());
+        let mut parts = Vec::new();
+        for id in clients {
+            if let Some((name, titles)) = state::with_client_ref(id, |c| {
+                (
+                    c.name.clone(),
+                    c.progress_titles
+                        .iter()
+                        .filter_map(|(_, t)| t.as_str().map(str::to_owned))
+                        .collect::<Vec<_>>(),
+                )
+            }) && !titles.is_empty()
+            {
+                parts.push(format!("{name}: {}", titles.join(", ")));
+            }
+        }
+        Ok(parts.join(", ").into())
+    });
+    bind!(m, "lsp-health-check", 0, 0, |args| {
+        let _ = args;
+        with_editor();
+        let active = state::get_clients(&state::ClientFilter::default()).len() as i64;
+        let configs = state::get_configs(&state::ConfigFilter::default()).len() as i64;
+        record([
+            ("log_path", super::log::get_filename().into()),
+            (
+                "log_level",
+                SteelVal::IntV(super::log::get_level() as isize),
+            ),
+            ("active_clients", SteelVal::IntV(active as isize)),
+            ("configs", SteelVal::IntV(configs as isize)),
+        ])
+    });
     {
         let mut errs = ::steel::HashMap::new();
         for &(name, code) in &[

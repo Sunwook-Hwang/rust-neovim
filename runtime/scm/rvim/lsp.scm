@@ -39,10 +39,13 @@
   lsp-get-configs
   lsp-get-log-path
   lsp-get-offset-encoding
+  lsp-health-check
   lsp-is-enabled?
   lsp-json-null
   lsp-json-null?
   lsp-locations-to-items
+  lsp-log-get-level
+  lsp-log-write!
   lsp-make-client-capabilities
   lsp-make-formatting-params
   lsp-make-given-range-params
@@ -50,6 +53,8 @@
   lsp-make-range-params
   lsp-open-floating-preview
   lsp-protocol-table
+  lsp-rpc-format-error
+  lsp-rpc-response-error
   lsp-semantic-tokens-enabled?
   lsp-semantic-tokens-refresh
   lsp-semantic-tokens-start!
@@ -57,10 +62,12 @@
   lsp-set-log-level!
   lsp-show-document
   lsp-start!
+  lsp-status
   lsp-stop-client!
   lsp-str-byteindex
   lsp-str-utfindex
   lsp-symbol-kind-name
+  lsp-sync-compute-diff
   lsp-uri-from-bufnr
   lsp-uri-to-bufnr
   lsp-uri-to-fname
@@ -70,6 +77,7 @@
   lsp/start
   lsp/start-client
   lsp/stop-client
+  lsp/status
   lsp/get-clients
   lsp/get-active-clients
   lsp/get-client-by-id
@@ -87,8 +95,18 @@
   lsp/client
   lsp/client-errors
   lsp/client-is-stopped?
+  lsp/foldclose
+  lsp/foldexpr
+  lsp/foldtext
+  lsp/formatexpr
   lsp/get-log-path
+  lsp/health
+  lsp/log
+  lsp/omnifunc
+  lsp/rpc
   lsp/set-log-level
+  lsp/sync
+  lsp/tagfunc
   lsp/with
   lsp/buf
   lsp/completion
@@ -210,6 +228,62 @@
 (define (lsp/with handler config)
   (lambda (err result ctx)
     (handler err result ctx config)))
+
+(define (lsp/status)
+  (lsp-status))
+
+(define (lsp/health . rest)
+  (if (or (null? rest) (equal? (car rest) "check"))
+      (lsp-health-check)
+      (error (string-append "lsp/health: unsupported function " (car rest)))))
+
+(define (lsp/log fn-name . args)
+  (cond
+    [(equal? fn-name "get_filename") (lsp-get-log-path)]
+    [(equal? fn-name "get_level") (lsp-log-get-level)]
+    [(equal? fn-name "set_level") (apply lsp-set-log-level! args)]
+    [(or (equal? fn-name "trace")
+         (equal? fn-name "debug")
+         (equal? fn-name "info")
+         (equal? fn-name "warn")
+         (equal? fn-name "error"))
+     (lsp-log-write! fn-name (if (null? args) "" (car args)))]
+    [(equal? fn-name "levels")
+     (hash "TRACE" 0 "DEBUG" 1 "INFO" 2 "WARN" 3 "ERROR" 4 "OFF" 5)]
+    [else (error (string-append "lsp/log: unsupported function " fn-name))]))
+
+(define (lsp/rpc fn-name . args)
+  (cond
+    [(equal? fn-name "rpc_response_error") (apply lsp-rpc-response-error args)]
+    [(equal? fn-name "format_rpc_error") (apply lsp-rpc-format-error args)]
+    [(or (equal? fn-name "client_errors") (equal? fn-name "public_client_errors"))
+     lsp-client-errors]
+    [else (error (string-append "lsp/rpc: unsupported function " fn-name))]))
+
+(define (lsp/sync fn-name . args)
+  (cond
+    [(equal? fn-name "compute_diff") (apply lsp-sync-compute-diff args)]
+    [else (error (string-append "lsp/sync: unsupported function " fn-name))]))
+
+(define (lsp/omnifunc findstart base)
+  (if (= findstart 1)
+      -1
+      '()))
+
+(define (lsp/formatexpr . rest)
+  0)
+
+(define (lsp/tagfunc pattern flags info)
+  '())
+
+(define (lsp/foldexpr . rest)
+  "0")
+
+(define (lsp/foldtext . rest)
+  "")
+
+(define (lsp/foldclose . rest)
+  #f)
 
 (define (lsp/buf fn-name . args)
   (cond
