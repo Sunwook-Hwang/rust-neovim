@@ -241,6 +241,25 @@ unsafe fn emit_diagnostic_changed(buf_ptr: *mut c_void, items: &[Diagnostic]) {
             ptr::null_mut(),
             &raw mut data,
         );
+        // Mirror Neovim's `nvim.diagnostic.status` augroup (`nvim__redraw({buf, statusline=true})`):
+        // temporarily lift `redrawing_disabled`/`lazyredraw`, redraw statuslines for windows
+        // displaying `buf_ptr`, and flush UI.
+        let screen = crate::host_tables::screen();
+        if !screen.is_null() {
+            let s = &*screen;
+            let saved_lazy = *s.lazyredraw();
+            let saved_disabled = *s.redrawing_disabled();
+            *s.redrawing_disabled() = 0;
+            *s.lazyredraw().cast_mut() = 0;
+            crate::screen::reovim_status_redraw_buf(buf_ptr, screen);
+            crate::screen::reovim_redraw_statuslines(screen);
+            let ui = crate::host_tables::ui();
+            if !ui.is_null() {
+                crate::ui::reovim_ui_flush(ui);
+            }
+            *s.redrawing_disabled() = saved_disabled;
+            *s.lazyredraw().cast_mut() = saved_lazy;
+        }
     }
 }
 
