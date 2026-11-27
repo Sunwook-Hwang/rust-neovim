@@ -56,6 +56,35 @@ fn input_bytes(value: &SteelVal) -> Result<Vec<u8>> {
     Ok(joined)
 }
 
+/// Holds back a UTF-8 sequence split across pipe reads so each chunk reaches
+/// the callback whole. Invalid bytes pass through raw, as in `vim.system`.
+#[derive(Default)]
+struct Utf8StreamDecoder {
+    pending: Vec<u8>,
+}
+
+impl Utf8StreamDecoder {
+    fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let mut buf = std::mem::take(&mut self.pending);
+        buf.extend_from_slice(chunk);
+        let mut start = 0;
+        while let Err(err) = std::str::from_utf8(&buf[start..]) {
+            match err.error_len() {
+                Some(invalid_len) => start += err.valid_up_to() + invalid_len,
+                None => {
+                    self.pending = buf.split_off(start + err.valid_up_to());
+                    break;
+                }
+            }
+        }
+        buf
+    }
+
+    fn finish(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pending)
+    }
+}
+
 fn output(value: &SteelVal) -> Result<SystemOutput> {
     if absent(value) {
         return Ok(SystemOutput::Disabled);
@@ -64,10 +93,24 @@ fn output(value: &SteelVal) -> Result<SystemOutput> {
         return Ok(SystemOutput::Capture);
     }
     let callback = RootedCallback::new(value)?;
-    let handler: Output = Box::new(move |result| {
-        callback.result(result, |data| {
-            Ok(data.map_or(SteelVal::Void, |bytes| lua_bytes(bytes.to_vec())))
-        });
+    let mut decoder = Utf8StreamDecoder::default();
+    let handler: Output = Box::new(move |result| match result {
+        Ok(Some(chunk)) => {
+            let data = decoder.push(chunk);
+            if !data.is_empty() {
+                callback.fast(&[SteelVal::Void, lua_bytes(data)]);
+            }
+        }
+        Ok(None) => {
+            let tail = decoder.finish();
+            if !tail.is_empty() {
+                callback.fast(&[SteelVal::Void, lua_bytes(tail)]);
+            }
+            callback.fast(&[SteelVal::Void, SteelVal::Void]);
+        }
+        Err(error) => {
+            callback.result(Err(error), |_: Option<&[u8]>| Ok(SteelVal::Void));
+        }
     });
     Ok(SystemOutput::Callback(handler))
 }
@@ -237,4 +280,45 @@ fn system_wait(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVa
         }))
         .unwrap_or_else(|_| Err(invalid("panic in system-wait"))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Utf8StreamDecoder;
+
+    #[test]
+    fn decoder_reassembles_split_hangul_across_chunks() {
+        let mut dec = Utf8StreamDecoder::default();
+        let bytes = "한글테스트\n".as_bytes();
+        assert!(dec.push(&bytes[..2]).is_empty());
+        assert_eq!(dec.push(&bytes[2..]), bytes);
+        assert!(dec.finish().is_empty());
+    }
+
+    #[test]
+    fn decoder_reassembles_byte_by_byte_multibyte_utf8() {
+        let mut dec = Utf8StreamDecoder::default();
+        let mut out = Vec::new();
+        for b in "가😀나".as_bytes() {
+            out.extend(dec.push(std::slice::from_ref(b)));
+        }
+        assert!(dec.finish().is_empty());
+        assert_eq!(out, "가😀나".as_bytes());
+    }
+
+    #[test]
+    fn decoder_keeps_euckr_bytes_raw() {
+        let mut dec = Utf8StreamDecoder::default();
+        let raw = b"head\n\xc7\xd1\xb1\xdb\ntail\n";
+        assert_eq!(dec.push(raw), raw);
+        assert!(dec.finish().is_empty());
+    }
+
+    #[test]
+    fn decoder_flushes_truncated_utf8_tail_raw_on_eof() {
+        let mut dec = Utf8StreamDecoder::default();
+        assert_eq!(dec.push(b"ok\xed\x95"), b"ok");
+        assert_eq!(dec.finish(), b"\xed\x95");
+        assert!(dec.finish().is_empty());
+    }
 }
