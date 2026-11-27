@@ -9,11 +9,18 @@
   lsp-buf-attach-client!
   lsp-buf-call
   lsp-buf-code-action
+  lsp-buf-declaration
+  lsp-buf-definition
   lsp-buf-detach-client!
+  lsp-buf-document-symbol
+  lsp-buf-hover
+  lsp-buf-implementation
   lsp-buf-is-attached?
   lsp-buf-references
+  lsp-buf-rename
   lsp-buf-request
   lsp-buf-request-all
+  lsp-buf-type-definition
   lsp-buf-version
   lsp-character-offset
   lsp-client-errors
@@ -372,6 +379,13 @@
 
 (define (lsp/buf fn-name . args)
   (cond
+    [(equal? fn-name "hover") (apply lsp-buf-hover args)]
+    [(equal? fn-name "declaration") (apply lsp-buf-declaration args)]
+    [(equal? fn-name "definition") (apply lsp-buf-definition args)]
+    [(equal? fn-name "implementation") (apply lsp-buf-implementation args)]
+    [(equal? fn-name "type_definition") (apply lsp-buf-type-definition args)]
+    [(equal? fn-name "rename") (apply lsp-buf-rename args)]
+    [(equal? fn-name "document_symbol") (apply lsp-buf-document-symbol args)]
     [(equal? fn-name "references") (apply lsp-buf-references args)]
     [(equal? fn-name "code_action") (apply lsp-buf-code-action args)]
     [else (error (string-append "lsp/buf: unsupported function " fn-name))]))

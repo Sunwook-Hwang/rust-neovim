@@ -219,6 +219,371 @@ fn references_done(
     }
 }
 
+/// `vim.lsp.buf.LocationOpts` (`definition`/`declaration`/`implementation`/`type_definition`).
+#[derive(Default)]
+pub(crate) struct LocationOpts {
+    pub(crate) on_list: Option<OnList>,
+    pub(crate) loclist: bool,
+    pub(crate) reuse_win: bool,
+}
+
+fn dispatch_list(
+    title: &str,
+    method: &str,
+    bufnr: i64,
+    items: Vec<Object>,
+    opts: &ListOpts,
+) -> Result<(), String> {
+    let list = Object::Dict(vec![
+        ("title".into(), Object::Str(title.into())),
+        ("items".into(), Object::Array(items)),
+        (
+            "context".into(),
+            Object::Dict(vec![
+                ("method".into(), Object::Str(method.into())),
+                ("bufnr".into(), Object::Int(bufnr)),
+            ]),
+        ),
+    ]);
+    let empty = || Object::Array(Vec::new());
+    let replace = || Object::Str(" ".into());
+    if let Some(on_list) = &opts.on_list {
+        on_list(list)
+    } else if opts.loclist {
+        api::call_function("setloclist", vec![Object::Int(0), empty(), replace(), list])?;
+        api::command("lopen")
+    } else {
+        api::call_function("setqflist", vec![empty(), replace(), list])?;
+        api::command("botright copen")
+    }
+}
+
+fn collect_markdown_lines(contents: &Json, out: &mut Vec<String>) -> &'static str {
+    match contents {
+        Json::Str(s) => {
+            for line in s.split('\n') {
+                out.push(line.to_owned());
+            }
+            "markdown"
+        }
+        Json::Object(_) => {
+            if let Some(val) = contents.get("value").and_then(Json::as_str) {
+                if contents.get("kind").and_then(Json::as_str) == Some("plaintext") {
+                    for line in val.split('\n') {
+                        out.push(line.to_owned());
+                    }
+                    return "plaintext";
+                }
+                if let Some(lang) = contents.get("language").and_then(Json::as_str) {
+                    out.push(format!("```{lang}"));
+                    for line in val.split('\n') {
+                        out.push(line.to_owned());
+                    }
+                    out.push("```".to_owned());
+                } else {
+                    for line in val.split('\n') {
+                        out.push(line.to_owned());
+                    }
+                }
+            }
+            "markdown"
+        }
+        Json::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push("---".to_owned());
+                }
+                collect_markdown_lines(item, out);
+            }
+            "markdown"
+        }
+        _ => "markdown",
+    }
+}
+
+pub(crate) fn show_hover_result(
+    result: Option<&Json>,
+    bufnr: Option<Bufnr>,
+    mut preview: super::float::PreviewOpts,
+    silent: bool,
+) -> Result<(), String> {
+    if let Some(buf) = bufnr
+        && api::current_buf() != i64::from(buf.0)
+    {
+        return Ok(());
+    }
+    let Some(contents) = result.and_then(|r| r.get("contents")) else {
+        if !silent {
+            api::notify("No information available", 2);
+        }
+        return Ok(());
+    };
+    let mut lines = Vec::new();
+    let syntax = collect_markdown_lines(contents, &mut lines);
+    while lines.first().is_some_and(|l| l.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        if !silent {
+            api::notify("No information available", 2);
+        }
+        return Ok(());
+    }
+    if preview.focus_id.is_none() {
+        preview.focus_id = Some("textDocument/hover".to_owned());
+    }
+    super::float::open_floating_preview(&lines, Some(syntax), preview).map(drop)
+}
+
+/// `vim.lsp.buf.hover(config)`.
+pub(crate) fn hover(preview: super::float::PreviewOpts, silent: bool) -> Result<(), String> {
+    let bufnr = api::current_buf();
+    let win = api::current_win();
+    let params = Params::PerClient(Rc::new(move |id, _| {
+        Ok(Some(make_position_params(
+            Some(win),
+            Some(offset_encoding(id)),
+        )?))
+    }));
+    let handler: MultiHandler = Rc::new(move |results, _| {
+        let mut shown = false;
+        for res in results.values() {
+            if let Some(result) = res.result.as_ref()
+                && result.get("contents").is_some()
+            {
+                if let Err(err) = show_hover_result(
+                    Some(result),
+                    Some(Bufnr(bufnr as i32)),
+                    preview.clone(),
+                    silent,
+                ) {
+                    crate::script::report_error("vim.lsp.buf.hover", &err);
+                }
+                shown = true;
+                break;
+            }
+        }
+        if !shown && !silent {
+            api::notify("No information available", 2);
+        }
+    });
+    buf_request_all(Some(bufnr), "textDocument/hover", &params, handler).map(drop)
+}
+
+fn location_request(
+    method: &'static str,
+    title: &'static str,
+    opts: LocationOpts,
+) -> Result<(), String> {
+    let bufnr = api::current_buf();
+    let win = api::current_win();
+    let params = Params::PerClient(Rc::new(move |id, _| {
+        Ok(Some(make_position_params(
+            Some(win),
+            Some(offset_encoding(id)),
+        )?))
+    }));
+    let opts = Rc::new(opts);
+    let handler: MultiHandler = Rc::new(move |results, _| {
+        let run = || -> Result<(), String> {
+            let mut raw_locs: Vec<(ClientId, Json)> = Vec::new();
+            let mut all_items = Vec::new();
+            for (&id, res) in results {
+                let Some(result) = res.result.as_ref() else {
+                    continue;
+                };
+                let locs: Vec<Json> = match result {
+                    Json::Array(arr) => arr.clone(),
+                    Json::Object(_) => vec![result.clone()],
+                    _ => Vec::new(),
+                };
+                if !locs.is_empty() {
+                    all_items.extend(locations_to_items(&locs, Some(offset_encoding(id)))?);
+                    for loc in locs {
+                        raw_locs.push((id, loc));
+                    }
+                }
+            }
+            if all_items.is_empty() {
+                api::notify("No location found", 2);
+                return Ok(());
+            }
+            if opts.on_list.is_some() || all_items.len() > 1 {
+                let list_opts = ListOpts {
+                    on_list: opts.on_list.clone(),
+                    loclist: opts.loclist,
+                };
+                return dispatch_list(title, method, bufnr, all_items, &list_opts);
+            }
+            let (id, loc) = &raw_locs[0];
+            super::util::show_document(loc, Some(offset_encoding(*id)), opts.reuse_win, None)
+                .map(drop)
+        };
+        if let Err(err) = run() {
+            crate::script::report_error(method, &err);
+        }
+    });
+    buf_request_all(Some(bufnr), method, &params, handler).map(drop)
+}
+
+pub(crate) fn declaration(opts: LocationOpts) -> Result<(), String> {
+    location_request("textDocument/declaration", "Declarations", opts)
+}
+
+pub(crate) fn definition(opts: LocationOpts) -> Result<(), String> {
+    location_request("textDocument/definition", "Definitions", opts)
+}
+
+pub(crate) fn implementation(opts: LocationOpts) -> Result<(), String> {
+    location_request("textDocument/implementation", "Implementations", opts)
+}
+
+pub(crate) fn type_definition(opts: LocationOpts) -> Result<(), String> {
+    location_request("textDocument/typeDefinition", "Type Definitions", opts)
+}
+
+/// `vim.lsp.buf.rename(new_name)`.
+pub(crate) fn rename(new_name: Option<String>) -> Result<(), String> {
+    let bufnr = api::current_buf();
+    let win = api::current_win();
+    let target_name = match new_name {
+        Some(name) if !name.is_empty() => name,
+        Some(_) => return Ok(()),
+        None => {
+            let cword = match api::call_function("expand", vec![Object::Str("<cword>".into())])? {
+                Object::Str(s) => s,
+                _ => String::new(),
+            };
+            let entered = match api::call_function(
+                "input",
+                vec![Object::Str("New Name: ".into()), Object::Str(cword.clone())],
+            )? {
+                Object::Str(s) => s,
+                _ => String::new(),
+            };
+            if entered.is_empty() || entered == cword {
+                return Ok(());
+            }
+            entered
+        }
+    };
+    let params = Params::PerClient(Rc::new(move |id, _| {
+        let mut p = make_position_params(Some(win), Some(offset_encoding(id)))?;
+        if let Json::Object(map) = &mut p {
+            map.push(("newName".into(), Json::Str(target_name.clone())));
+        }
+        Ok(Some(p))
+    }));
+    let handler: MultiHandler = Rc::new(move |results, _| {
+        for (&id, res) in results {
+            if let Some(edit) = res.result.as_ref()
+                && !matches!(edit, Json::Null)
+                && let Err(err) =
+                    super::apply::apply_workspace_edit(edit, Some(offset_encoding(id)))
+            {
+                crate::script::report_error("vim.lsp.buf.rename", &err);
+            }
+        }
+    });
+    buf_request_all(Some(bufnr), "textDocument/rename", &params, handler).map(drop)
+}
+
+fn flatten_symbols(symbols: &[Json], default_filename: &str, out: &mut Vec<Object>) {
+    for sym in symbols {
+        let name = sym.get("name").and_then(Json::as_str).unwrap_or_default();
+        let kind_num = sym.get("kind").and_then(Json::as_i64).unwrap_or(0);
+        let kind_name = super::protocol::symbol_kind_name(kind_num).unwrap_or("Unknown");
+        let (filename, range) = if let Some(loc) = sym.get("location") {
+            let fname = loc
+                .get("uri")
+                .and_then(Json::as_str)
+                .map(super::client::uri_to_fname)
+                .unwrap_or_else(|| default_filename.to_owned());
+            (fname, loc.get("range"))
+        } else {
+            (
+                default_filename.to_owned(),
+                sym.get("selectionRange").or_else(|| sym.get("range")),
+            )
+        };
+        if let Some(range) = range {
+            let lnum = range
+                .get("start")
+                .and_then(|s| s.get("line"))
+                .and_then(Json::as_i64)
+                .unwrap_or(0)
+                + 1;
+            let col = range
+                .get("start")
+                .and_then(|s| s.get("character"))
+                .and_then(Json::as_i64)
+                .unwrap_or(0)
+                + 1;
+            let end_lnum = range
+                .get("end")
+                .and_then(|e| e.get("line"))
+                .and_then(Json::as_i64)
+                .unwrap_or(lnum - 1)
+                + 1;
+            let end_col = range
+                .get("end")
+                .and_then(|e| e.get("character"))
+                .and_then(Json::as_i64)
+                .unwrap_or(col - 1)
+                + 1;
+            out.push(Object::Dict(vec![
+                ("filename".into(), Object::Str(filename)),
+                ("lnum".into(), Object::Int(lnum)),
+                ("col".into(), Object::Int(col)),
+                ("end_lnum".into(), Object::Int(end_lnum)),
+                ("end_col".into(), Object::Int(end_col)),
+                ("kind".into(), Object::Str(kind_name.into())),
+                ("text".into(), Object::Str(format!("[{kind_name}] {name}"))),
+            ]));
+        }
+        if let Some(children) = sym.get("children").and_then(Json::as_array) {
+            flatten_symbols(children, default_filename, out);
+        }
+    }
+}
+
+/// `vim.lsp.buf.document_symbol(opts)`.
+pub(crate) fn document_symbol(opts: ListOpts) -> Result<(), String> {
+    let bufnr = api::current_buf();
+    let uri = super::util::uri_from_bufnr(bufnr);
+    let filename = super::client::uri_to_fname(&uri);
+    let params = Params::Value(Some(Json::Object(vec![(
+        "textDocument".into(),
+        Json::Object(vec![("uri".into(), Json::Str(uri))]),
+    )])));
+    let opts = Rc::new(opts);
+    let handler: MultiHandler = Rc::new(move |results, _| {
+        let mut items = Vec::new();
+        for res in results.values() {
+            if let Some(arr) = res.result.as_ref().and_then(Json::as_array) {
+                flatten_symbols(arr, &filename, &mut items);
+            }
+        }
+        if items.is_empty() {
+            api::notify("No symbols found", 2);
+            return;
+        }
+        if let Err(err) = dispatch_list(
+            "Document Symbols",
+            "textDocument/documentSymbol",
+            bufnr,
+            items,
+            &opts,
+        ) {
+            crate::script::report_error("vim.lsp.buf.document_symbol", &err);
+        }
+    });
+    buf_request_all(Some(bufnr), "textDocument/documentSymbol", &params, handler).map(drop)
+}
+
 /// An action offered by `code_action`: `{action, ctx}`.
 #[derive(Clone)]
 pub(crate) struct ActionItem {

@@ -822,6 +822,85 @@ pub(crate) fn module() -> BuiltInModule {
         buf::references(context, ListOpts { on_list, loclist }).map_err(invalid)?;
         Ok(SteelVal::Void)
     });
+    fn parse_list_opts(opts: &SteelVal) -> Result<ListOpts> {
+        let field = |key| crate::runtime_rs::uv::steel::field(opts, key);
+        let on_list = field("on_list")?
+            .filter(|value| !absent(value))
+            .map(procedure)
+            .transpose()?
+            .map(|callback| -> buf::OnList {
+                Rc::new(move |list| {
+                    let run = || call_fn(callback.id(), vec![object_to_steel(&list)?]);
+                    run().map(drop).map_err(|err| err.to_string())
+                })
+            });
+        let loclist = field("loclist")?.is_some_and(|value| !absent(value));
+        Ok(ListOpts { on_list, loclist })
+    }
+    fn parse_loc_opts(opts: &SteelVal) -> Result<buf::LocationOpts> {
+        let list = parse_list_opts(opts)?;
+        let reuse_win = crate::runtime_rs::uv::steel::field(opts, "reuse_win")?
+            .is_some_and(|value| !absent(value));
+        Ok(buf::LocationOpts {
+            on_list: list.on_list,
+            loclist: list.loclist,
+            reuse_win,
+        })
+    }
+    bind!(m, "lsp-buf-hover", 0, 1, |args| {
+        with_editor();
+        let opts_val = value(args, 0);
+        let opts_obj = opts_val
+            .map(steel_to_object)
+            .transpose()?
+            .unwrap_or(Object::Nil);
+        let silent = opts_val
+            .and_then(|v| {
+                crate::runtime_rs::uv::steel::field(v, "silent")
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|v| !absent(v));
+        let preview = float::PreviewOpts::from_object(&opts_obj).map_err(invalid)?;
+        buf::hover(preview, silent).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-declaration", 0, 1, |args| {
+        with_editor();
+        let opts = parse_loc_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;
+        buf::declaration(opts).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-definition", 0, 1, |args| {
+        with_editor();
+        let opts = parse_loc_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;
+        buf::definition(opts).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-implementation", 0, 1, |args| {
+        with_editor();
+        let opts = parse_loc_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;
+        buf::implementation(opts).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-type-definition", 0, 1, |args| {
+        with_editor();
+        let opts = parse_loc_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;
+        buf::type_definition(opts).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-rename", 0, 2, |args| {
+        with_editor();
+        let new_name = value(args, 0).map(text).transpose()?;
+        buf::rename(new_name).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-buf-document-symbol", 0, 1, |args| {
+        with_editor();
+        let opts = parse_list_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;
+        buf::document_symbol(opts).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
     bind!(m, "lsp-buf-code-action", 0, 1, |args| {
         with_editor();
         let opts = value(args, 0).unwrap_or(&SteelVal::Void);

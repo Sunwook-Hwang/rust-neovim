@@ -64,6 +64,16 @@ pub(crate) trait EditorPort {
     }
     /// Sets a string buffer-local option via `nvim_set_option_value(name, value, { buf })`.
     fn set_buf_option_str(&self, _buf: Bufnr, _name: &str, _value: &str) {}
+    /// Sets a buffer-local keymap if the buffer does not already define a buffer-local mapping for `(mode, lhs)`.
+    fn set_buf_keymap_if_unmapped(
+        &self,
+        _buf: Bufnr,
+        _mode: &str,
+        _lhs: &str,
+        _rhs: &str,
+        _desc: &str,
+    ) {
+    }
     fn cwd(&self) -> PathBuf;
     fn executable(&self, command: &str) -> bool;
     /// `stdpath('log')`.

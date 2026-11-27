@@ -25,6 +25,15 @@ pub(crate) fn default_handler(method: &str) -> Option<Handler> {
         "workspace/semanticTokens/refresh" => {
             |err, _, ctx| super::semantic_tokens_editor::refresh(err, ctx)
         }
+        "textDocument/hover" => |_, result, ctx| match super::buf::show_hover_result(
+            result,
+            ctx.bufnr,
+            super::float::PreviewOpts::default(),
+            false,
+        ) {
+            Ok(()) => HandlerOutcome::Nothing,
+            Err(err) => HandlerOutcome::Failed(err),
+        },
         _ => return None,
     };
     Some(Rc::new(move |err, result, ctx| {

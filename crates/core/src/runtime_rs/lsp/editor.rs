@@ -169,6 +169,38 @@ impl EditorPort for RealEditor {
         );
     }
 
+    fn set_buf_keymap_if_unmapped(&self, buf: Bufnr, mode: &str, lhs: &str, rhs: &str, desc: &str) {
+        let existing = api::call(
+            "nvim_buf_get_keymap",
+            &[Object::Int(buf.0.into()), Object::Str(mode.into())],
+        );
+        if let Ok(Object::Array(maps)) = existing {
+            for m in maps {
+                if let Object::Dict(entries) = m
+                    && entries
+                        .iter()
+                        .any(|(k, v)| k == "lhs" && matches!(v, Object::Str(s) if s == lhs))
+                {
+                    return;
+                }
+            }
+        }
+        let _ = api::call(
+            "nvim_buf_set_keymap",
+            &[
+                Object::Int(buf.0.into()),
+                Object::Str(mode.into()),
+                Object::Str(lhs.into()),
+                Object::Str(rhs.into()),
+                Object::Dict(vec![
+                    ("desc".into(), Object::Str(desc.into())),
+                    ("noremap".into(), Object::Bool(true)),
+                    ("silent".into(), Object::Bool(true)),
+                ]),
+            ],
+        );
+    }
+
     fn cwd(&self) -> PathBuf {
         string(api::call_function("getcwd", vec![]).unwrap_or(Object::Nil)).into()
     }

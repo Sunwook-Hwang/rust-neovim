@@ -116,6 +116,62 @@ fn set_defaults(id: ClientId, buf: Bufnr) {
     {
         ed.echo_err(&err);
     }
+    if supports_method(id, "textDocument/hover", Some(buf))
+        && ed.buf_option_is_empty_or_default(buf, "keywordprg")
+    {
+        ed.set_buf_keymap_if_unmapped(
+            buf,
+            "n",
+            "K",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-hover)<CR>",
+            "vim.lsp.buf.hover()",
+        );
+    }
+    // Route Neovim v0.12 default gr*/gO LSP keymaps on Steel-attached buffers to the native client.
+    ed.set_buf_keymap_if_unmapped(
+        buf,
+        "n",
+        "grn",
+        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-rename)<CR>",
+        "vim.lsp.buf.rename()",
+    );
+    for mode in ["n", "x"] {
+        ed.set_buf_keymap_if_unmapped(
+            buf,
+            mode,
+            "gra",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-code-action)<CR>",
+            "vim.lsp.buf.code_action()",
+        );
+    }
+    ed.set_buf_keymap_if_unmapped(
+        buf,
+        "n",
+        "grr",
+        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-references)<CR>",
+        "vim.lsp.buf.references()",
+    );
+    ed.set_buf_keymap_if_unmapped(
+        buf,
+        "n",
+        "gri",
+        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-implementation)<CR>",
+        "vim.lsp.buf.implementation()",
+    );
+    ed.set_buf_keymap_if_unmapped(
+        buf,
+        "n",
+        "grt",
+        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-type-definition)<CR>",
+        "vim.lsp.buf.type_definition()",
+    );
+    ed.set_buf_keymap_if_unmapped(
+        buf,
+        "n",
+        "gO",
+        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-document-symbol)<CR>",
+        "vim.lsp.buf.document_symbol()",
+    );
 }
 
 /// `Client:on_attach`.
