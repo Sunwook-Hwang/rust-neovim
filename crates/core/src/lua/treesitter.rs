@@ -510,12 +510,12 @@ pub struct Range {
 }
 #[repr(C)]
 pub(crate) struct Edit {
-    start_byte: u32,
-    old_end_byte: u32,
-    new_end_byte: u32,
-    start: Point,
-    old_end: Point,
-    new_end: Point,
+    pub(crate) start_byte: u32,
+    pub(crate) old_end_byte: u32,
+    pub(crate) new_end_byte: u32,
+    pub(crate) start: Point,
+    pub(crate) old_end: Point,
+    pub(crate) new_end: Point,
 }
 /// # Safety
 /// Tree ownership transfers to a Native Lua userdata with the original metatable.

@@ -112,6 +112,8 @@ fn clip_spans_to_included_ranges(
 #[cfg(not(test))]
 struct CachedBufTree {
     cached_tick: i64,
+    /// Byte length of the text the tree was parsed from (checks the edit log is complete).
+    text_len: usize,
     tree: *mut c_void,
     inline_ranges: Vec<InlineRange>,
     inline_spans_by_range: HashMap<usize, Vec<AppliedSpan>>,
@@ -129,6 +131,135 @@ impl Drop for CachedBufTree {
 
 #[cfg(not(test))]
 const MAX_CACHED_TREES: usize = 8;
+
+/// Edits recorded from `on_bytes` since the cached tree was parsed, so a changed buffer
+/// can be re-parsed incrementally (`ts_tree_edit` + old tree) like Lua's LanguageTree.
+/// `broken` forces a full parse (reload, listener gap, or too many pending edits).
+#[cfg(not(test))]
+#[derive(Default)]
+struct EditLog {
+    edits: Vec<crate::lua::converter::treesitter::Edit>,
+    broken: bool,
+}
+
+#[cfg(not(test))]
+const MAX_PENDING_EDITS: usize = 4096;
+
+#[cfg(not(test))]
+thread_local! {
+    static TS_EDIT_LOG: RefCell<HashMap<i32, EditLog>> = RefCell::new(HashMap::new());
+}
+
+/// Converts `on_bytes` (old/new extents relative to the start) to an absolute `TSInputEdit`,
+/// as `vim.treesitter.languagetree` does.
+#[cfg(not(test))]
+fn ts_edit_from_bytes(
+    ev: &crate::script::native::BufUpdateEvent,
+) -> Option<crate::lua::converter::treesitter::Edit> {
+    use crate::lua::converter::treesitter::{Edit, Point};
+    let crate::script::native::BufUpdateEvent::Bytes {
+        start_row,
+        start_col,
+        start_byte,
+        old_end_row,
+        old_end_col,
+        old_end_byte,
+        new_end_row,
+        new_end_col,
+        new_end_byte,
+        ..
+    } = *ev
+    else {
+        return None;
+    };
+    let end = |rows: i64, cols: i64| Point {
+        row: (start_row + rows) as u32,
+        column: if rows == 0 { start_col + cols } else { cols } as u32,
+    };
+    Some(Edit {
+        start_byte: start_byte as u32,
+        old_end_byte: (start_byte + old_end_byte) as u32,
+        new_end_byte: (start_byte + new_end_byte) as u32,
+        start: Point {
+            row: start_row as u32,
+            column: start_col as u32,
+        },
+        old_end: end(old_end_row, old_end_col),
+        new_end: end(new_end_row, new_end_col),
+    })
+}
+
+/// Starts recording edits for `buf`; without a listener every change is a full parse.
+#[cfg(not(test))]
+fn attach_edit_log(buf: i32) {
+    use crate::script::native::{self, BufUpdateEvent, NativeAttach, NativeEvent, NativeResult};
+    if TS_EDIT_LOG.with(|log| log.borrow().contains_key(&buf)) {
+        return;
+    }
+    let callback = native::register(move |event| {
+        let NativeEvent::Buf(ev) = event else {
+            return NativeResult::Keep;
+        };
+        TS_EDIT_LOG.with(|log| {
+            let mut log = log.borrow_mut();
+            match ev {
+                BufUpdateEvent::Detach { .. } => {
+                    log.remove(&buf);
+                    NativeResult::Detach
+                }
+                BufUpdateEvent::Reload { .. } => {
+                    let entry = log.entry(buf).or_default();
+                    entry.edits.clear();
+                    entry.broken = true;
+                    NativeResult::Keep
+                }
+                _ => {
+                    let entry = log.entry(buf).or_default();
+                    match ts_edit_from_bytes(ev) {
+                        Some(edit) if !entry.broken && entry.edits.len() < MAX_PENDING_EDITS => {
+                            entry.edits.push(edit)
+                        }
+                        Some(_) => {
+                            entry.edits.clear();
+                            entry.broken = true;
+                        }
+                        None => {}
+                    }
+                    NativeResult::Keep
+                }
+            }
+        })
+    });
+    let opts = NativeAttach {
+        bytes: true,
+        reload: true,
+        detach: true,
+        ..Default::default()
+    };
+    if native::buf_attach_native(buf, opts, callback) {
+        TS_EDIT_LOG.with(|log| {
+            log.borrow_mut().insert(
+                buf,
+                EditLog {
+                    edits: Vec::new(),
+                    broken: true,
+                },
+            )
+        });
+    }
+}
+
+/// Takes the edits recorded for `buf` since the last parse; `None` means a full parse is needed.
+#[cfg(not(test))]
+fn take_edits(buf: i32) -> Option<Vec<crate::lua::converter::treesitter::Edit>> {
+    TS_EDIT_LOG.with(|log| {
+        let mut log = log.borrow_mut();
+        let entry = log.get_mut(&buf)?;
+        let edits = core::mem::take(&mut entry.edits);
+        let broken = core::mem::replace(&mut entry.broken, false);
+        (!broken).then_some(edits)
+    })
+}
 
 #[cfg(not(test))]
 struct ActiveHighlightBuf {
@@ -205,12 +336,12 @@ thread_local! {
 #[cfg(not(test))]
 use crate::ffi::treesitter::{
     ts_node_end_byte, ts_node_end_point, ts_node_named_child, ts_node_named_child_count,
-    ts_node_start_byte, ts_node_start_point, ts_node_type, ts_parser_new, ts_parser_parse_string,
-    ts_parser_set_language, ts_query_capture_count, ts_query_capture_name_for_id,
-    ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match,
-    ts_query_cursor_set_point_range, ts_query_delete, ts_query_new, ts_query_pattern_count,
-    ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete,
-    ts_tree_root_node,
+    ts_node_start_byte, ts_node_start_point, ts_node_string, ts_node_type, ts_parser_new,
+    ts_parser_parse_string, ts_parser_set_language, ts_query_capture_count,
+    ts_query_capture_name_for_id, ts_query_cursor_exec, ts_query_cursor_new,
+    ts_query_cursor_next_match, ts_query_cursor_set_point_range, ts_query_delete, ts_query_new,
+    ts_query_pattern_count, ts_query_predicates_for_pattern, ts_query_string_value_for_id,
+    ts_tree_delete, ts_tree_edit, ts_tree_root_node,
 };
 use crate::lua::converter::treesitter::PredicateStep;
 #[cfg(not(test))]
@@ -310,8 +441,9 @@ unsafe fn find_buffer_ptr(bufnr: i32) -> *mut c_void {
     }
 }
 
+/// The buffer's bytes with a newline after every line, the text `on_bytes` offsets describe.
 #[cfg(not(test))]
-unsafe fn read_buffer_text(bufnr: i32, buf_ptr: *mut c_void) -> String {
+unsafe fn read_buffer_text(bufnr: i32, buf_ptr: *mut c_void) -> Vec<u8> {
     let mut err = crate::decoration::ApiError {
         kind: -1,
         message: ptr::null_mut(),
@@ -320,22 +452,19 @@ unsafe fn read_buffer_text(bufnr: i32, buf_ptr: *mut c_void) -> String {
     let count =
         unsafe { crate::api::buffer::entry_nvim_buf_line_count(bufnr, (&raw mut err).cast()) };
     if err.kind != -1 || count <= 0 {
-        return String::new();
+        return Vec::new();
     }
     const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
-    let mut out = String::new();
+    let mut out = Vec::new();
     for lnum in 1..=(count as i32) {
-        if lnum > 1 {
-            out.push('\n');
-        }
         // SAFETY: `buf_ptr` is a live `buf_T`, `lnum` is in `1..=count`, `MEMLINE_HOST` is ZST.
         let line_ptr =
             unsafe { crate::storage::memline::reovim_ml_get_buf(buf_ptr, lnum, &MEMLINE_HOST) };
         if !line_ptr.is_null() {
             // SAFETY: `reovim_ml_get_buf` returns a NUL-terminated line string.
-            let bytes = unsafe { CStr::from_ptr(line_ptr.cast()) }.to_bytes();
-            out.push_str(&String::from_utf8_lossy(bytes));
+            out.extend_from_slice(unsafe { CStr::from_ptr(line_ptr.cast()) }.to_bytes());
         }
+        out.push(b'\n');
     }
     out
 }
@@ -650,8 +779,20 @@ unsafe fn query_spans_on_tree(
 }
 
 #[cfg(not(test))]
-unsafe fn parse_text_to_tree(ts_lang: *const c_void, text: &str) -> *mut c_void {
-    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `REUSABLE_PARSER` is editor-thread local.
+unsafe fn parse_text_to_tree(ts_lang: *const c_void, text: &[u8]) -> *mut c_void {
+    // SAFETY: same contract as `parse_text_to_tree_with_old` with no old tree.
+    unsafe { parse_text_to_tree_with_old(ts_lang, text, ptr::null_mut()) }
+}
+
+/// Parses `text`, reusing `old_tree` (already `ts_tree_edit`ed to match `text`) when non-null.
+#[cfg(not(test))]
+unsafe fn parse_text_to_tree_with_old(
+    ts_lang: *const c_void,
+    text: &[u8],
+    old_tree: *mut c_void,
+) -> *mut c_void {
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `REUSABLE_PARSER` is editor-thread local;
+    // `old_tree` is null or a live tree owned by the caller.
     unsafe {
         let parser = REUSABLE_PARSER.with(|cell| {
             let mut p = cell.get();
@@ -664,7 +805,66 @@ unsafe fn parse_text_to_tree(ts_lang: *const c_void, text: &str) -> *mut c_void 
         if parser.is_null() || !ts_parser_set_language(parser, ts_lang) {
             return ptr::null_mut();
         }
-        ts_parser_parse_string(parser, ptr::null(), text.as_ptr(), text.len() as u32)
+        ts_parser_parse_string(parser, old_tree, text.as_ptr(), text.len() as u32)
+    }
+}
+
+/// Test hook: with `RVI_TS_VERIFY_INCREMENTAL=<file>`, compares each incremental tree with a
+/// full re-parse of the same text and appends `ok` or `mismatch` to that file. A mismatch line
+/// also lists the previous text length and the applied edits as
+/// `start_byte:old_end_byte:new_end_byte`, the evidence for which change the log missed.
+#[cfg(not(test))]
+unsafe fn verify_incremental_tree(
+    ts_lang: *const c_void,
+    text: &[u8],
+    tree: *mut c_void,
+    old_len: usize,
+    edits: &[crate::lua::converter::treesitter::Edit],
+) {
+    let Some(path) = std::env::var_os("RVI_TS_VERIFY_INCREMENTAL") else {
+        return;
+    };
+    // SAFETY: `tree` is null or live; the full tree is deleted before return; `ts_node_string`
+    // returns a malloc'd NUL-terminated string that is freed here.
+    let same = unsafe {
+        let full = parse_text_to_tree(ts_lang, text);
+        let sexp = |t: *mut c_void| {
+            if t.is_null() {
+                return String::new();
+            }
+            let raw = ts_node_string(ts_tree_root_node(t));
+            let out = core::ffi::CStr::from_ptr(raw.cast())
+                .to_string_lossy()
+                .into_owned();
+            crate::ffi::libc_ext::free(raw.cast());
+            out
+        };
+        let same = sexp(tree) == sexp(full);
+        if !full.is_null() {
+            ts_tree_delete(full);
+        }
+        same
+    };
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        if same {
+            let _ = writeln!(f, "ok");
+        } else {
+            let applied: Vec<String> = edits
+                .iter()
+                .map(|e| format!("{}:{}:{}", e.start_byte, e.old_end_byte, e.new_end_byte))
+                .collect();
+            let _ = writeln!(
+                f,
+                "mismatch old_len={old_len} new_len={} edits={}",
+                text.len(),
+                applied.join(",")
+            );
+        }
     }
 }
 
@@ -678,7 +878,7 @@ unsafe fn query_spans_on_text(
 ) -> Vec<AppliedSpan> {
     // SAFETY: `tree` is deleted before return.
     unsafe {
-        let tree = parse_text_to_tree(ts_lang, text);
+        let tree = parse_text_to_tree(ts_lang, text.as_bytes());
         if tree.is_null() {
             return Vec::new();
         }
@@ -919,20 +1119,53 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                 .entry((buf_handle, lang.clone()))
                 .or_insert_with(|| CachedBufTree {
                     cached_tick: -1,
+                    text_len: 0,
                     tree: ptr::null_mut(),
                     inline_ranges: Vec::new(),
                     inline_spans_by_range: HashMap::new(),
                 });
             if cached.cached_tick != tick || cached.tree.is_null() {
                 let text = read_buffer_text(buf_handle, buf_ptr);
-                if !cached.tree.is_null() {
-                    ts_tree_delete(cached.tree);
-                    cached.tree = ptr::null_mut();
+                let edits = take_edits(buf_handle);
+                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
+                let old_len = cached.text_len;
+                let mut applied = Vec::new();
+                let reuse = match edits {
+                    // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
+                    // restore) would leave the edited tree out of sync: only reuse it when edits
+                    // were logged and they account for the new length.
+                    Some(edits)
+                        if !old_tree.is_null()
+                            && !edits.is_empty()
+                            && cached.cached_tick >= 0
+                            && edits.iter().fold(cached.text_len as i64, |len, e| {
+                                len + e.new_end_byte as i64 - e.old_end_byte as i64
+                            }) == text.len() as i64 =>
+                    {
+                        for edit in &edits {
+                            ts_tree_edit(old_tree, edit);
+                        }
+                        applied = edits;
+                        old_tree
+                    }
+                    _ => ptr::null_mut(),
+                };
+                if !old_tree.is_null() && reuse.is_null() {
+                    ts_tree_delete(old_tree);
                 }
                 cached.inline_ranges.clear();
                 cached.inline_spans_by_range.clear();
-                if !text.is_empty() {
-                    let tree = parse_text_to_tree(ts_lang, &text);
+                cached.text_len = text.len();
+                if text.is_empty() {
+                    if !reuse.is_null() {
+                        ts_tree_delete(reuse);
+                    }
+                } else {
+                    let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
+                    if !reuse.is_null() {
+                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                        ts_tree_delete(reuse);
+                    }
                     if !tree.is_null() && lang == "markdown" {
                         collect_inline_nodes(ts_tree_root_node(tree), &mut cached.inline_ranges);
                     }
@@ -1076,6 +1309,7 @@ pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
 
         let ts_lang = load_ts_language(&resolved)?;
         let _ = get_or_compile_query(ts_lang, &resolved);
+        attach_edit_log(buf_handle);
 
         ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
             cell.borrow_mut().insert(
