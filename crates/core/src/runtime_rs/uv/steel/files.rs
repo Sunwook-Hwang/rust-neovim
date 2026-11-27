@@ -1,6 +1,6 @@
 use super::{
     Result, RootedCallback, absent, bind, bytes, field, integer, invalid, lua_bytes, luv_result,
-    path, record, string,
+    luv_result_or_false, path, record, string,
 };
 use crate::steel::{free_ref, ref_value, register_ref};
 use crate::{
@@ -65,12 +65,15 @@ impl Drop for RootedScan {
     }
 }
 
-fn scandir(args: &[SteelVal]) -> Result<SteelVal> {
+fn scandir(args: &[SteelVal], triple_error: bool) -> Result<SteelVal> {
     let path = path(&args[0])?;
     let Some(callback) = args.get(1).filter(|value| !absent(value)) else {
-        return luv_result(fs::scan(&path), &[&path], |entries| {
-            Scan::new(entries).into_steelval()
-        });
+        let res = fs::scan(&path);
+        return if triple_error {
+            luv_result(res, &[&path], |entries| Scan::new(entries).into_steelval())
+        } else {
+            luv_result_or_false(res, |entries| Scan::new(entries).into_steelval())
+        };
     };
     let callback = RootedCallback::new(callback)?;
     let scan = Scan::new(Vec::new());
@@ -84,10 +87,17 @@ fn scandir(args: &[SteelVal]) -> Result<SteelVal> {
             rooted.value()
         });
     });
-    luv_result(submitted, &[&path], |request| {
-        scan.0.borrow_mut().request = Some(request);
-        Ok(value)
-    })
+    if triple_error {
+        luv_result(submitted, &[&path], |request| {
+            scan.0.borrow_mut().request = Some(request);
+            Ok(value)
+        })
+    } else {
+        luv_result_or_false(submitted, |request| {
+            scan.0.borrow_mut().request = Some(request);
+            Ok(value)
+        })
+    }
 }
 
 fn kind(mode: u64) -> &'static str {
@@ -138,15 +148,22 @@ fn path_value(path: CString) -> Result<SteelVal> {
 
 type Complete<T> = Box<dyn FnOnce(UvResult<T>)>;
 
-fn operation<T: 'static>(
+fn operation_with<T: 'static>(
     callback: Option<&SteelVal>,
     paths: &[&CStr],
     sync: impl FnOnce() -> UvResult<T>,
     dispatch: impl FnOnce(Complete<T>) -> UvResult<FsRequest>,
     convert: fn(T) -> Result<SteelVal>,
+    triple_error: bool,
 ) -> Result<SteelVal> {
     match callback.filter(|value| !absent(value)) {
-        None => luv_result(sync(), paths, convert),
+        None => {
+            if triple_error {
+                luv_result(sync(), paths, convert)
+            } else {
+                luv_result_or_false(sync(), convert)
+            }
+        }
         Some(callback) => {
             let callback = RootedCallback::new(callback)?;
             let owned_paths: Vec<CString> = paths.iter().map(|path| (*path).to_owned()).collect();
@@ -154,9 +171,33 @@ fn operation<T: 'static>(
                 let paths: Vec<&CStr> = owned_paths.iter().map(CString::as_c_str).collect();
                 callback.luv_result(result, &paths, convert);
             }));
-            luv_result(submitted, paths, IntoSteelVal::into_steelval)
+            if triple_error {
+                luv_result(submitted, paths, IntoSteelVal::into_steelval)
+            } else {
+                luv_result_or_false(submitted, IntoSteelVal::into_steelval)
+            }
         }
     }
+}
+
+fn operation<T: 'static>(
+    callback: Option<&SteelVal>,
+    paths: &[&CStr],
+    sync: impl FnOnce() -> UvResult<T>,
+    dispatch: impl FnOnce(Complete<T>) -> UvResult<FsRequest>,
+    convert: fn(T) -> Result<SteelVal>,
+) -> Result<SteelVal> {
+    operation_with(callback, paths, sync, dispatch, convert, false)
+}
+
+fn operation_result<T: 'static>(
+    callback: Option<&SteelVal>,
+    paths: &[&CStr],
+    sync: impl FnOnce() -> UvResult<T>,
+    dispatch: impl FnOnce(Complete<T>) -> UvResult<FsRequest>,
+    convert: fn(T) -> Result<SteelVal>,
+) -> Result<SteelVal> {
+    operation_with(callback, paths, sync, dispatch, convert, true)
 }
 
 fn optional_argument<T>(
@@ -252,6 +293,16 @@ macro_rules! path_operation {
                 $value,
             )
         });
+        bind!($module, concat!($name, "-result"), 1, 2, |args| {
+            let path = path(&args[0])?;
+            operation_result(
+                args.get(1),
+                &[&path],
+                || fs::$sync(&path),
+                |cb| fs::$async(&path, cb),
+                $value,
+            )
+        });
     };
 }
 
@@ -261,6 +312,17 @@ macro_rules! path_mode_operation {
             let path = path(&args[0])?;
             let mode = $mode(&args[1])?;
             operation(
+                args.get(2),
+                &[&path],
+                || fs::$sync(&path, mode),
+                |cb| fs::$async(&path, mode, cb),
+                scalar,
+            )
+        });
+        bind!($module, concat!($name, "-result"), 2, 3, |args| {
+            let path = path(&args[0])?;
+            let mode = $mode(&args[1])?;
+            operation_result(
                 args.get(2),
                 &[&path],
                 || fs::$sync(&path, mode),
@@ -284,6 +346,17 @@ macro_rules! path_pair_operation {
                 scalar,
             )
         });
+        bind!($module, concat!($name, "-result"), 2, 3, |args| {
+            let from = path(&args[0])?;
+            let to = path(&args[1])?;
+            operation_result(
+                args.get(2),
+                &[&from, &to],
+                || fs::$sync(&from, &to),
+                |cb| fs::$async(&from, &to, cb),
+                scalar,
+            )
+        });
     };
 }
 
@@ -298,7 +371,12 @@ fn owner(value: &SteelVal) -> Result<Owner> {
 pub(super) fn register(module: &mut BuiltInModule) {
     path_operation!(module, "uv-fs-stat", stat, stat_async, stat);
     path_operation!(module, "uv-fs-lstat", lstat, lstat_async, stat);
-    bind!(module, "uv-fs-scandir", 1, 2, |args| { scandir(args) });
+    bind!(module, "uv-fs-scandir", 1, 2, |args| {
+        scandir(args, false)
+    });
+    bind!(module, "uv-fs-scandir-result", 1, 2, |args| {
+        scandir(args, true)
+    });
     path_operation!(
         module,
         "uv-fs-readlink",
@@ -350,95 +428,116 @@ pub(super) fn register(module: &mut BuiltInModule) {
             }
         }
     });
-    bind!(module, "uv-fs-open", 3, 4, |args| {
+    macro_rules! fs_op {
+        ($name:literal, $min:literal, $max:literal, |$args:ident, $triple:ident| $body:block) => {
+            bind!(module, $name, $min, $max, |$args| {
+                let $triple = false;
+                $body
+            });
+            bind!(module, concat!($name, "-result"), $min, $max, |$args| {
+                let $triple = true;
+                $body
+            });
+        };
+    }
+
+    fs_op!("uv-fs-open", 3, 4, |args, triple| {
         let path = path(&args[0])?;
         let flags = open_flags(&args[1])?;
         let mode = integer(&args[2])?;
-        operation(
+        operation_with(
             args.get(3),
             &[&path],
             || fs::open(&path, flags, mode),
             |cb| fs::open_async(&path, flags, mode, cb),
             |fd| i64::from(fd).into_steelval(),
+            triple,
         )
     });
-    bind!(module, "uv-fs-close", 1, 2, |args| {
+    fs_op!("uv-fs-close", 1, 2, |args, triple| {
         let fd = integer(&args[0])?;
-        operation(
+        operation_with(
             args.get(1),
             &[],
             || fs::close(fd),
             |cb| fs::close_async(fd, cb),
             scalar,
+            triple,
         )
     });
-    bind!(module, "uv-fs-read", 2, 4, |args| {
+    fs_op!("uv-fs-read", 2, 4, |args, triple| {
         let fd = integer(&args[0])?;
         let len = integer(&args[1])?;
         let (offset, callback) = optional_argument(args, 2, integer)?;
         let offset = offset.unwrap_or(-1);
-        operation(
+        operation_with(
             callback,
             &[],
             || fs::read(fd, len, offset),
             |cb| fs::read_async(fd, len, offset, cb),
             |result| Ok(lua_bytes(result)),
+            triple,
         )
     });
-    bind!(module, "uv-fs-write", 2, 4, |args| {
+    fs_op!("uv-fs-write", 2, 4, |args, triple| {
         let fd = integer(&args[0])?;
         let data = write_bytes(&args[1])?;
         let (offset, callback) = optional_argument(args, 2, integer)?;
         let offset = offset.unwrap_or(-1);
-        operation(
+        operation_with(
             callback,
             &[],
             || fs::write(fd, &data, offset),
             |cb| fs::write_async(fd, &data, offset, cb),
             IntoSteelVal::into_steelval,
+            triple,
         )
     });
-    bind!(module, "uv-fs-fstat", 1, 2, |args| {
+    fs_op!("uv-fs-fstat", 1, 2, |args, triple| {
         let fd = integer(&args[0])?;
-        operation(
+        operation_with(
             args.get(1),
             &[],
             || fs::fstat(fd),
             |cb| fs::fstat_async(fd, cb),
             stat,
+            triple,
         )
     });
-    bind!(module, "uv-fs-fchmod", 2, 3, |args| {
+    fs_op!("uv-fs-fchmod", 2, 3, |args, triple| {
         let fd = integer(&args[0])?;
         let mode = integer(&args[1])?;
-        operation(
+        operation_with(
             args.get(2),
             &[],
             || fs::fchmod(fd, mode),
             |cb| fs::fchmod_async(fd, mode, cb),
             scalar,
+            triple,
         )
     });
-    bind!(module, "uv-fs-fchown", 3, 4, |args| {
+    fs_op!("uv-fs-fchown", 3, 4, |args, triple| {
         let fd = integer(&args[0])?;
         let uid = owner(&args[1])?;
         let gid = owner(&args[2])?;
-        operation(
+        operation_with(
             args.get(3),
             &[],
             || fs::fchown(fd, uid, gid),
             |cb| fs::fchown_async(fd, uid, gid, cb),
             scalar,
+            triple,
         )
     });
-    bind!(module, "uv-fs-realpath", 1, 2, |args| {
+    fs_op!("uv-fs-realpath", 1, 2, |args, triple| {
         let path = path(&args[0])?;
-        operation(
+        operation_with(
             args.get(1),
             &[&path],
             || fs::realpath(&path, CStr::to_owned),
             |cb| fs::realpath_async(&path, cb),
             path_value,
+            triple,
         )
     });
     path_operation!(
@@ -448,34 +547,36 @@ pub(super) fn register(module: &mut BuiltInModule) {
         mkdtemp_async,
         path_value
     );
-    bind!(module, "uv-fs-copyfile", 2, 4, |args| {
+    fs_op!("uv-fs-copyfile", 2, 4, |args, triple| {
         let from = path(&args[0])?;
         let to = path(&args[1])?;
         let (flags, callback) = optional_argument(args, 2, |value| {
             flags(value, &[("excl", 1), ("ficlone", 2), ("ficlone_force", 4)])
         })?;
         let flags = flags.unwrap_or(0);
-        operation(
+        operation_with(
             callback,
             &[&from, &to],
             || fs::copyfile(&from, &to, flags),
             |cb| fs::copyfile_async(&from, &to, flags, cb),
             scalar,
+            triple,
         )
     });
-    bind!(module, "uv-fs-symlink", 2, 4, |args| {
+    fs_op!("uv-fs-symlink", 2, 4, |args, triple| {
         let from = path(&args[0])?;
         let to = path(&args[1])?;
         let (flags, callback) = optional_argument(args, 2, |value| {
             flags(value, &[("dir", 1), ("junction", 2)])
         })?;
         let flags = flags.unwrap_or(0);
-        operation(
+        operation_with(
             callback,
             &[&from, &to],
             || fs::symlink(&from, &to, flags),
             |cb| fs::symlink_async(&from, &to, flags, cb),
             scalar,
+            triple,
         )
     });
 }

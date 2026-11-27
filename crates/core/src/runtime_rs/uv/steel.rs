@@ -148,6 +148,19 @@ fn luv_result<T>(
     }
 }
 
+/// Falsy-on-error variant of [`luv_result`] for `uv-fs-*` operations: returns `#f`
+/// on failure so idiomatic Scheme `(if (uv-fs-stat path) ...)` matches Lua's `nil`.
+/// Callers needing `(values void err-msg err-code)` use the `*-result` variant.
+fn luv_result_or_false<T>(
+    result: UvResult<T>,
+    convert: impl FnOnce(T) -> Result<SteelVal>,
+) -> Result<SteelVal> {
+    match result {
+        Ok(value) => convert(value),
+        Err(_) => Ok(SteelVal::BoolV(false)),
+    }
+}
+
 pub(crate) fn uv<T>(result: UvResult<T>) -> Result<T> {
     result.map_err(|error| invalid(error_text(error)))
 }
@@ -209,14 +222,14 @@ impl Drop for RootedCallback {
 }
 
 macro_rules! bind {
-    ($module:expr, $name:literal, $min:literal, $max:literal, |$args:ident| $body:block) => {
+    ($module:expr, $name:expr, $min:literal, $max:literal, |$args:ident| $body:block) => {
         $module.register_native_fn(
             $name,
             |$args| {
                 if !($min..=$max).contains(&$args.len()) {
-                    return Err($crate::runtime_rs::uv::steel::invalid(concat!(
-                        $name,
-                        ": incorrect argument count"
+                    return Err($crate::runtime_rs::uv::steel::invalid(format!(
+                        "{}: incorrect argument count",
+                        $name
                     )));
                 }
                 $body
