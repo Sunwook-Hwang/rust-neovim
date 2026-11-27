@@ -1001,10 +1001,17 @@ pub(crate) fn register_autocmds() -> Result<(), String> {
         }
         NativeResult::Keep
     });
+    let ft_group = api::call(
+        "nvim_create_augroup",
+        &[
+            Object::Str("rvim.man_ftplugin".to_string()),
+            Object::Dict(vec![("clear".to_string(), Object::Bool(true))]),
+        ],
+    )?;
     autocmd::create_autocmd(
         &["FileType"],
         AutocmdOptions {
-            group: Some(group),
+            group: Some(ft_group),
             pattern: &["man"],
             ..Default::default()
         },
