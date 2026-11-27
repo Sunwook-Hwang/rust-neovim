@@ -73,6 +73,12 @@ pub(crate) fn timer_set_repeat(id: TimerId, repeat_ms: u64) -> UvResult<()> {
     Ok(())
 }
 
+pub(crate) fn timer_get_repeat(id: TimerId) -> UvResult<u64> {
+    let timer = handle_ptr(id.0, KIND)?;
+    // SAFETY: the registry keeps the active timer live.
+    Ok(unsafe { ffi::uv_timer_get_repeat(timer) })
+}
+
 pub(crate) fn timer_due_in(id: TimerId) -> UvResult<u64> {
     let timer = handle_ptr(id.0, KIND)?;
     // SAFETY: the registry keeps the active timer live.

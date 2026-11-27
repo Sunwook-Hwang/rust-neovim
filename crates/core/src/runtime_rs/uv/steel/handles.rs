@@ -52,6 +52,16 @@ impl Id {
             Self::FsEvent(id) => fs_event::fs_event_is_closing(id),
         }
     }
+
+    fn kind_name(self) -> &'static str {
+        match self {
+            Self::Timer(_) => "timer",
+            Self::Tcp(_) => "tcp",
+            Self::Pipe(_) => "pipe",
+            Self::Process(_, _) => "process",
+            Self::FsEvent(_) => "fs_event",
+        }
+    }
 }
 
 struct Owner(Id);
@@ -361,18 +371,55 @@ fn write_bytes(value: &SteelVal) -> Result<Vec<u8>> {
 }
 
 pub(super) fn register(module: &mut BuiltInModule) {
-    bind!(module, "uv-close", 1, 1, |args| {
+    bind!(module, "uv-close", 1, 2, |args| {
+        if let Ok(loop_handle) = super::loop_ops::LoopHandle::from_steelval(&args[0]) {
+            if loop_handle.is_closing() {
+                return Err(invalid("handle is already closing"));
+            }
+            loop_handle.close();
+            if let Some(cb_val) = args.get(1).filter(|v| !absent(v)) {
+                let cb = RootedCallback::new(cb_val)?;
+                let _ = uv::schedule(move || {
+                    cb.fast(&[]);
+                });
+            }
+            return Ok(SteelVal::Void);
+        }
         let id = Handle::from_steelval(&args[0])?.0.0;
         if id.is_closing() {
             return Err(invalid("handle is already closing"));
         }
         id.close();
+        if let Some(cb_val) = args.get(1).filter(|v| !absent(v)) {
+            let cb = RootedCallback::new(cb_val)?;
+            let _ = uv::schedule(move || {
+                cb.fast(&[]);
+            });
+        }
         Ok(SteelVal::Void)
     });
     bind!(module, "uv-is-closing", 1, 1, |args| {
+        if let Ok(loop_handle) = super::loop_ops::LoopHandle::from_steelval(&args[0]) {
+            return Ok(SteelVal::BoolV(loop_handle.is_closing()));
+        }
         Ok(SteelVal::BoolV(
             Handle::from_steelval(&args[0])?.0.0.is_closing(),
         ))
+    });
+    fn handle_type_fn(args: &[SteelVal]) -> Result<SteelVal> {
+        if let Ok(loop_handle) = super::loop_ops::LoopHandle::from_steelval(&args[0]) {
+            return Ok(loop_handle.kind_name().to_owned().into());
+        }
+        Ok(Handle::from_steelval(&args[0])?
+            .0
+            .0
+            .kind_name()
+            .to_owned()
+            .into())
+    }
+    bind!(module, "uv-get-type", 1, 1, |args| { handle_type_fn(args) });
+    bind!(module, "uv-handle-get-type", 1, 1, |args| {
+        handle_type_fn(args)
     });
     module.register_native_fn("uv-spawn", spawn, Arity::AtLeast(2));
     bind!(module, "uv-process-get-pid", 1, 1, |args| {
@@ -419,6 +466,11 @@ pub(super) fn register(module: &mut BuiltInModule) {
         }
         luv_result(timer::timer_set_repeat(id, repeat), &[], |()| {
             Ok(SteelVal::Void)
+        })
+    });
+    bind!(module, "uv-timer-get-repeat", 1, 1, |args| {
+        luv_result(timer::timer_get_repeat(timer_id(&args[0])?), &[], |rep| {
+            (rep as i64).into_steelval()
         })
     });
     bind!(module, "uv-timer-due-in", 1, 1, |args| {
@@ -473,6 +525,13 @@ pub(super) fn register(module: &mut BuiltInModule) {
             return status(Ok(()));
         }
         status(fs_event::fs_event_stop(id))
+    });
+    bind!(module, "uv-fs-event-getpath", 1, 1, |args| {
+        luv_result(
+            fs_event::fs_event_getpath(fs_event_id(&args[0])?),
+            &[],
+            |bytes| Ok(lua_bytes(bytes)),
+        )
     });
 
     module.register_native_fn(

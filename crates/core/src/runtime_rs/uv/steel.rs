@@ -4,6 +4,8 @@
 mod files;
 #[path = "steel/handles.rs"]
 mod handles;
+#[path = "steel/loop_ops.rs"]
+mod loop_ops;
 #[path = "steel/net.rs"]
 mod net;
 #[path = "steel/sys.rs"]
@@ -518,6 +520,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
     });
     register_work(&mut module);
     sys::register(&mut module);
+    loop_ops::register(&mut module);
     module
 }
 

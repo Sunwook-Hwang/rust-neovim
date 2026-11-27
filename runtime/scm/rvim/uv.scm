@@ -165,3 +165,37 @@
   uv/wtf8-length-as-utf16
   uv/wtf8-to-utf16
   loop)
+
+(require "rvim/uv_loop")
+(provide
+  uv/backend-fd
+  uv/backend-timeout
+  uv/loop-alive
+  uv/loop-close
+  uv/loop-configure
+  uv/loop-mode
+  uv/metrics-idle-time
+  uv/metrics-info
+  uv/print-active-handles
+  uv/print-all-handles
+  uv/run
+  uv/stop
+  uv/update-time
+  uv/walk
+  uv/get-type
+  uv/handle-get-type
+  uv/timer-get-repeat
+  uv/fs-event-getpath
+  uv/new-fs-poll
+  uv/fs-poll-start
+  uv/fs-poll-stop
+  uv/fs-poll-getpath
+  uv/new-idle
+  uv/idle-start
+  uv/idle-stop
+  uv/new-prepare
+  uv/prepare-start
+  uv/prepare-stop
+  uv/new-check
+  uv/check-start
+  uv/check-stop)
