@@ -147,8 +147,8 @@ const BUILTIN_PLUGINS_ENTRY: &str = "rvim/%builtin-plugins-register!";
 /// The module source this binary was built with.
 const BUILTIN_PLUGINS_SCM: &str = include_str!("../../../../runtime/scm/rvim/builtin_plugins.scm");
 
-/// Register native Steel built-in runtime plugins (`man`, `net`, `osc52`, `shada`, `spellfile`)
-/// in Steel startup mode, replacing `upstream/neovim/runtime/plugin/*.lua` without executing Lua.
+/// Register native Steel built-in runtime plugins (`man`, `net`, `osc52`, `shada`, `spellfile`,
+/// `editorconfig`) and `v:steel.*` ftplugin callbacks in Steel startup mode without executing Lua.
 /// Calls the register function `init.scm` already compiled; compiles the embedded source only
 /// when `init.scm` did not bind it (`-u file.scm`, the module on runtimepath missing or not this
 /// build's, or an error).
@@ -166,6 +166,11 @@ pub(crate) fn load_builtin_plugins() {
         }
     };
     if let Err(err) = result {
+        report(&err);
+    }
+    const BUILTIN_FTPLUGINS_SCM: &str =
+        include_str!("../../../../runtime/scm/rvim/builtin_ftplugins.scm");
+    if let Err(err) = eval_str(BUILTIN_FTPLUGINS_SCM) {
         report(&err);
     }
 }

@@ -497,6 +497,11 @@ pub enum Directive {
         key: String,
         value: String,
     },
+    SetFromCapture {
+        capture_id: Option<u32>,
+        key: String,
+        value_capture_id: u32,
+    },
     Offset {
         capture_id: u32,
         start_row: i32,
@@ -555,6 +560,13 @@ pub fn parse_directive(raw_name: &str, args: Vec<Arg>) -> Result<Directive, Quer
                 key: key.clone(),
                 value: val.clone(),
             }),
+            [Arg::Capture(cid), Arg::Literal(key), Arg::Capture(val_cid)] => {
+                Ok(Directive::SetFromCapture {
+                    capture_id: Some(*cid),
+                    key: key.clone(),
+                    value_capture_id: *val_cid,
+                })
+            }
             [Arg::Capture(cid), Arg::Literal(key)] => Ok(Directive::Set {
                 capture_id: Some(*cid),
                 key: key.clone(),
@@ -564,6 +576,11 @@ pub fn parse_directive(raw_name: &str, args: Vec<Arg>) -> Result<Directive, Quer
                 capture_id: None,
                 key: key.clone(),
                 value: val.clone(),
+            }),
+            [Arg::Literal(key), Arg::Capture(val_cid)] => Ok(Directive::SetFromCapture {
+                capture_id: None,
+                key: key.clone(),
+                value_capture_id: *val_cid,
             }),
             [Arg::Literal(key)] => Ok(Directive::Set {
                 capture_id: None,
@@ -826,6 +843,49 @@ pub fn apply_directive(directive: &Directive, query_match: &mut QueryMatch) {
                     .metadata
                     .properties
                     .insert(key.clone(), value.clone());
+            }
+        }
+        Directive::SetFromCapture {
+            capture_id,
+            key,
+            value_capture_id,
+        } => {
+            let Some(node) = query_match.nodes_for_capture(*value_capture_id).next() else {
+                return;
+            };
+            let raw = query_match.node_text(node);
+            let value = if let Some(off) = query_match
+                .metadata
+                .captures
+                .get(value_capture_id)
+                .and_then(|c| c.offset)
+            {
+                let start = off[1].max(0) as usize;
+                let end_trim = (-off[3]).max(0) as usize;
+                let end = raw.len().saturating_sub(end_trim);
+                if off[0] == 0
+                    && off[2] == 0
+                    && start <= end
+                    && raw.is_char_boundary(start)
+                    && raw.is_char_boundary(end)
+                {
+                    raw[start..end].to_string()
+                } else {
+                    raw.to_string()
+                }
+            } else {
+                raw.to_string()
+            };
+            if let Some(cid) = capture_id {
+                query_match
+                    .metadata
+                    .captures
+                    .entry(*cid)
+                    .or_default()
+                    .properties
+                    .insert(key.clone(), value);
+            } else {
+                query_match.metadata.properties.insert(key.clone(), value);
             }
         }
         Directive::Offset {
@@ -1359,13 +1419,78 @@ fn expand_lua_replacement(out: &mut String, replacement: &str, chars: &[char], m
 // ---------------------------------------------------------------------------
 
 /// Matches `text` against a basic regex pattern supporting `^`, `$`, `.`,
-/// `[...]`, `[^...]`, `*`, `+`, `?`, `|`, `(...)`, and `\d`/`\w`/`\s` escapes.
+/// `[...]`, `[^...]`, `*`, `+`, `?`, `|`, `(...)`, `(...)?`, and `\d`/`\w`/`\s` escapes.
 pub fn basic_regex_match(text: &str, pattern: &str) -> bool {
     let alternatives = split_top_level_alternatives(pattern);
     alternatives.into_iter().any(|alt| {
-        let lua_equiv = translate_basic_regex_to_lua(&alt);
-        lua_pattern_match(text, &lua_equiv)
+        expand_optional_groups(&alt).into_iter().any(|expanded| {
+            let lua_equiv = translate_basic_regex_to_lua(&expanded);
+            lua_pattern_match(text, &lua_equiv)
+        })
     })
+}
+
+/// Expands optional parenthesized groups `(...)?` into concrete alternatives
+/// (absent vs present) so Lua pattern matching handles regexes like `^[-+]?[0-9]+(.[0-9]+)?$`.
+fn expand_optional_groups(pattern: &str) -> Vec<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut in_bracket = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if c == '[' && !in_bracket {
+            in_bracket = true;
+        } else if c == ']' && in_bracket {
+            in_bracket = false;
+        } else if c == '(' && !in_bracket {
+            let start = i;
+            let mut depth = 1usize;
+            let mut j = i + 1;
+            let mut inner_bracket = false;
+            let mut inner_escaped = false;
+            while j < chars.len() && depth > 0 {
+                let cj = chars[j];
+                if inner_escaped {
+                    inner_escaped = false;
+                } else if cj == '\\' {
+                    inner_escaped = true;
+                } else if cj == '[' && !inner_bracket {
+                    inner_bracket = true;
+                } else if cj == ']' && inner_bracket {
+                    inner_bracket = false;
+                } else if cj == '(' && !inner_bracket {
+                    depth += 1;
+                } else if cj == ')' && !inner_bracket {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            if depth == 0 && j < chars.len() && chars[j] == '?' {
+                let prefix: String = chars[..start].iter().collect();
+                let inner: String = chars[start + 1..j - 1].iter().collect();
+                let suffix: String = chars[j + 1..].iter().collect();
+                let mut out = Vec::new();
+                for tail in expand_optional_groups(&suffix) {
+                    out.push(format!("{prefix}{tail}"));
+                    out.push(format!("{prefix}{inner}{tail}"));
+                }
+                return out;
+            }
+        }
+        i += 1;
+    }
+    vec![pattern.to_string()]
 }
 
 fn split_top_level_alternatives(pattern: &str) -> Vec<String> {

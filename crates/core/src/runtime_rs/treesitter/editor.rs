@@ -14,7 +14,10 @@ use std::path::PathBuf;
 #[cfg(not(test))]
 use std::ptr;
 
-use super::highlighter::{DEFAULT_PRIORITY, resolve_capture_hl_groups};
+use super::highlighter::DEFAULT_PRIORITY;
+use super::query::{
+    self, Arg, CaptureRange, CapturedNode, Directive, Predicate, PredicateKind, QueryMatch,
+};
 use super::{language, start, stop};
 
 const TS_HL_NAMESPACE_NAME: &str = "reovim.treesitter.highlighter";
@@ -24,7 +27,7 @@ struct CachedHighlightQuery {
     query: *mut c_void,
     capture_names: Vec<String>,
     capture_ignored: Vec<bool>,
-    pattern_directives: Vec<(Option<String>, u16)>,
+    pattern_rules: Vec<PatternRules>,
 }
 
 #[cfg(not(test))]
@@ -102,6 +105,8 @@ fn clip_spans_to_included_ranges(
                     capture: span.capture.clone(),
                     priority: span.priority,
                     conceal: span.conceal.clone(),
+                    url: span.url.clone(),
+                    pattern_index: span.pattern_index,
                 });
             }
         }
@@ -335,13 +340,13 @@ thread_local! {
 
 #[cfg(not(test))]
 use crate::ffi::treesitter::{
-    ts_node_end_byte, ts_node_end_point, ts_node_named_child, ts_node_named_child_count,
-    ts_node_start_byte, ts_node_start_point, ts_node_string, ts_node_type, ts_parser_new,
-    ts_parser_parse_string, ts_parser_set_language, ts_query_capture_count,
-    ts_query_capture_name_for_id, ts_query_cursor_exec, ts_query_cursor_new,
-    ts_query_cursor_next_match, ts_query_cursor_set_point_range, ts_query_delete, ts_query_new,
-    ts_query_pattern_count, ts_query_predicates_for_pattern, ts_query_string_value_for_id,
-    ts_tree_delete, ts_tree_edit, ts_tree_root_node,
+    ts_node_end_byte, ts_node_end_point, ts_node_is_null, ts_node_named_child,
+    ts_node_named_child_count, ts_node_parent, ts_node_start_byte, ts_node_start_point,
+    ts_node_string, ts_node_type, ts_parser_new, ts_parser_parse_string, ts_parser_set_language,
+    ts_query_capture_count, ts_query_capture_name_for_id, ts_query_cursor_exec,
+    ts_query_cursor_new, ts_query_cursor_next_match, ts_query_cursor_set_point_range,
+    ts_query_delete, ts_query_new, ts_query_pattern_count, ts_query_predicates_for_pattern,
+    ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit, ts_tree_root_node,
 };
 use crate::lua::converter::treesitter::PredicateStep;
 #[cfg(not(test))]
@@ -349,7 +354,7 @@ use crate::lua::converter::treesitter::{
     Node as TsNode, Point as TsPoint, QueryMatch as TsQueryMatch,
 };
 
-/// Pure-Rust representation of a rendered highlight + conceal span applied to a buffer.
+/// Pure-Rust representation of a rendered highlight + conceal + URL span applied to a buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedSpan {
     pub start_row: u32,
@@ -359,20 +364,54 @@ pub struct AppliedSpan {
     pub capture: String,
     pub priority: u16,
     pub conceal: Option<String>,
+    pub url: Option<String>,
+    pub pattern_index: u16,
 }
 
-/// Parses a `#set!` predicate/directive step list from a Tree-sitter query pattern
-/// into `(conceal, priority)` overrides.
+/// Pre-parsed predicates and directives for a single Tree-sitter query pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternRules {
+    pub(crate) conceal: Option<String>,
+    pub(crate) priority: u16,
+    pub(crate) predicates: Vec<Predicate>,
+    pub(crate) directives: Vec<Directive>,
+    pub(crate) has_capture_directives: bool,
+    pub(crate) needs_parent: bool,
+    pub(crate) needs_ancestors: bool,
+}
+
+impl Default for PatternRules {
+    fn default() -> Self {
+        Self {
+            conceal: None,
+            priority: DEFAULT_PRIORITY,
+            predicates: Vec::new(),
+            directives: Vec::new(),
+            has_capture_directives: false,
+            needs_parent: false,
+            needs_ancestors: false,
+        }
+    }
+}
+
+impl PatternRules {
+    /// Returns `true` when this pattern requires per-match `QueryMatch` evaluation
+    /// (predicates or capture-scoped directives like `#offset!`, `#trim!`, or `#set! @cap ...`).
+    pub(crate) fn needs_match_eval(&self) -> bool {
+        !self.predicates.is_empty() || self.has_capture_directives
+    }
+}
+
+/// Parses a Tree-sitter query pattern's predicate/directive step list into [`PatternRules`].
 ///
-/// Handles the standard upstream `queries/markdown*/highlights.scm` directives:
-/// - `(#set! conceal "")` or `(#set! conceal "•")`
-/// - `(#set! priority 105)`
-pub(crate) fn parse_pattern_directives(
+/// Supports all standard Neovim predicates (`#eq?`, `#not-eq?`, `#any-of?`, `#not-any-of?`,
+/// `#contains?`, `#any-contains?`, `#match?`, `#lua-match?`, `#has-ancestor?`, `#has-parent?`)
+/// and directives (`#set!`, `#offset!`, `#trim!`, `#gsub!`) via `treesitter::query`.
+pub(crate) fn parse_pattern_rules(
     steps: &[PredicateStep],
     string_lookup: impl Fn(u32) -> String,
-) -> (Option<String>, u16) {
-    let mut conceal: Option<String> = None;
-    let mut priority: u16 = DEFAULT_PRIORITY;
+) -> PatternRules {
+    let mut rules = PatternRules::default();
 
     // Split predicate steps by Done (kind == 0).
     let mut i = 0;
@@ -384,27 +423,122 @@ pub(crate) fn parse_pattern_directives(
         let slice = &steps[start..i];
         i += 1; // skip Done
 
-        if slice.len() >= 3 && slice[0].kind == 2 {
-            let name = string_lookup(slice[0].value);
-            if name == "set!" && slice[1].kind == 2 {
-                let key = string_lookup(slice[1].value);
-                if key == "conceal" {
-                    let val = if slice[2].kind == 2 {
-                        string_lookup(slice[2].value)
-                    } else {
-                        String::new()
-                    };
-                    conceal = Some(val);
-                } else if key == "priority"
-                    && slice[2].kind == 2
-                    && let Ok(p) = string_lookup(slice[2].value).parse::<u16>()
-                {
-                    priority = p;
+        if slice.is_empty() || slice[0].kind != 2 {
+            continue;
+        }
+        let name = string_lookup(slice[0].value);
+        let args: Vec<Arg> = slice[1..]
+            .iter()
+            .filter_map(|step| match step.kind {
+                1 => Some(Arg::Capture(step.value)),
+                2 => Some(Arg::Literal(string_lookup(step.value))),
+                _ => None,
+            })
+            .collect();
+
+        if name.ends_with('?') {
+            if let Ok(pred) = query::parse_predicate(&name, args) {
+                match pred.kind {
+                    PredicateKind::HasParent => rules.needs_parent = true,
+                    PredicateKind::HasAncestor => rules.needs_ancestors = true,
+                    _ => {}
+                }
+                rules.predicates.push(pred);
+            }
+        } else if name.ends_with('!')
+            && let Ok(dir) = query::parse_directive(&name, args)
+        {
+            match &dir {
+                Directive::Set {
+                    capture_id: None,
+                    key,
+                    value,
+                } => {
+                    if key == "conceal" {
+                        rules.conceal = Some(value.clone());
+                    } else if key == "priority"
+                        && let Ok(p) = value.parse::<u16>()
+                    {
+                        rules.priority = p;
+                    }
+                }
+                Directive::Set {
+                    capture_id: Some(_),
+                    ..
+                }
+                | Directive::SetFromCapture { .. }
+                | Directive::Offset { .. }
+                | Directive::Trim { .. }
+                | Directive::Gsub { .. } => {
+                    rules.has_capture_directives = true;
                 }
             }
+            rules.directives.push(dir);
         }
     }
-    (conceal, priority)
+    rules
+}
+
+fn is_spell_capture(capture: &str) -> bool {
+    capture == "spell" || capture == "nospell"
+}
+
+/// Stably sorts `spans` by ascending `pattern_index` and coalesces spans sharing the exact
+/// same `(start_row, start_col, end_row, end_col, priority)` so later patterns in `highlights.scm`
+/// win cleanly without hitting marktree's `[0, 2, 1]` lower-bound insertion order for 3+ marks
+/// at the same `(row, col)`. Preserves `conceal` and `url` metadata across merged spans, and
+/// keeps `@spell` / `@nospell` separate so they never overwrite highlight captures like
+/// `(comment) @comment @spell` or `(code_span) @markup.raw @nospell`.
+pub(crate) fn finalize_query_spans(mut spans: Vec<AppliedSpan>) -> Vec<AppliedSpan> {
+    spans.sort_by_key(|s| s.pattern_index);
+    let mut index_by_key: HashMap<(u32, u32, u32, u32, u16), usize> =
+        HashMap::with_capacity(spans.len());
+    let mut out: Vec<AppliedSpan> = Vec::with_capacity(spans.len());
+    for span in spans {
+        if is_spell_capture(&span.capture) {
+            out.push(span);
+            continue;
+        }
+        let key = (
+            span.start_row,
+            span.start_col,
+            span.end_row,
+            span.end_col,
+            span.priority,
+        );
+        if let Some(&idx) = index_by_key.get(&key) {
+            let slot = &mut out[idx];
+            if !span.capture.is_empty() {
+                slot.capture = span.capture;
+            }
+            if span.conceal.is_some() {
+                slot.conceal = span.conceal;
+            }
+            if span.url.is_some() {
+                slot.url = span.url;
+            }
+            slot.pattern_index = span.pattern_index;
+        } else {
+            index_by_key.insert(key, out.len());
+            out.push(span);
+        }
+    }
+    out
+}
+
+/// Evaluates `rules` against a constructed [`QueryMatch`], returning `None` if any predicate fails,
+/// or `Some(updated_match)` with all directives applied.
+pub(crate) fn evaluate_pattern_match(
+    rules: &PatternRules,
+    mut qmatch: QueryMatch,
+) -> Option<QueryMatch> {
+    if !rules.predicates.is_empty() && !query::evaluate_predicates(&rules.predicates, &qmatch) {
+        return None;
+    }
+    if rules.has_capture_directives {
+        query::apply_directives(&rules.directives, &mut qmatch);
+    }
+    Some(qmatch)
 }
 
 #[cfg(not(test))]
@@ -633,13 +767,13 @@ unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
                 capture_names.push(name);
             }
             let pattern_count = ts_query_pattern_count(query);
-            let mut pattern_directives = Vec::with_capacity(pattern_count as usize);
+            let mut pattern_rules = Vec::with_capacity(pattern_count as usize);
             for pid in 0..pattern_count {
                 let mut step_len: u32 = 0;
                 let steps_ptr = ts_query_predicates_for_pattern(query, pid, &raw mut step_len);
-                let dir = if !steps_ptr.is_null() && step_len > 0 {
+                let rules = if !steps_ptr.is_null() && step_len > 0 {
                     let steps = core::slice::from_raw_parts(steps_ptr, step_len as usize);
-                    parse_pattern_directives(steps, |sid| {
+                    parse_pattern_rules(steps, |sid| {
                         let mut slen: u32 = 0;
                         let sptr = ts_query_string_value_for_id(query, sid, &raw mut slen);
                         if sptr.is_null() {
@@ -653,15 +787,15 @@ unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
                         }
                     })
                 } else {
-                    (None, DEFAULT_PRIORITY)
+                    PatternRules::default()
                 };
-                pattern_directives.push(dir);
+                pattern_rules.push(rules);
             }
             Some(CachedHighlightQuery {
                 query,
                 capture_names,
                 capture_ignored,
-                pattern_directives,
+                pattern_rules,
             })
         }
     };
@@ -673,10 +807,60 @@ unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
 }
 
 #[cfg(not(test))]
+#[derive(Clone, Copy)]
+enum NodeTextSource<'a> {
+    Slice(&'a str),
+    Buffer(*mut c_void),
+}
+
+#[cfg(not(test))]
+unsafe fn read_node_text(
+    source: NodeTextSource<'_>,
+    node: TsNode,
+    sp: TsPoint,
+    ep: TsPoint,
+) -> String {
+    match source {
+        NodeTextSource::Slice(text) => {
+            // SAFETY: `node` belongs to a live `TSTree` parsed from `text`.
+            let (sb, eb) = unsafe {
+                (
+                    (ts_node_start_byte(node) as usize).min(text.len()),
+                    (ts_node_end_byte(node) as usize).min(text.len()),
+                )
+            };
+            if sb <= eb && text.is_char_boundary(sb) && text.is_char_boundary(eb) {
+                text[sb..eb].to_string()
+            } else {
+                String::new()
+            }
+        }
+        NodeTextSource::Buffer(buf_ptr) => {
+            // SAFETY: `buf_ptr` is a live `buf_T` for the current highlight pass.
+            unsafe { read_buffer_points_text(buf_ptr, sp.row, sp.column, ep.row, ep.column) }
+        }
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn node_type_string(node: TsNode) -> String {
+    // SAFETY: `ts_node_type` returns a static NUL-terminated string for a non-null node.
+    let ty = unsafe { ts_node_type(node) };
+    if ty.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(ty.cast()) }
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[cfg(not(test))]
 unsafe fn query_spans_on_tree(
     tree: *const c_void,
     ts_lang: *const c_void,
     lang: &str,
+    source: NodeTextSource<'_>,
     row_range: Option<(u32, u32)>,
     row_offset: u32,
     col_offset_first_row: u32,
@@ -729,36 +913,124 @@ unsafe fn query_spans_on_tree(
             ts_query_cursor_exec(cursor, cached.query, root);
             let mut m: TsQueryMatch = core::mem::zeroed();
             while ts_query_cursor_next_match(cursor, &raw mut m) {
-                let (conceal, priority) = cached
-                    .pattern_directives
-                    .get(usize::from(m.pattern))
-                    .map_or((None, DEFAULT_PRIORITY), |(c, p)| (c.clone(), *p));
-
                 if m.captures.is_null() {
                     continue;
                 }
                 let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
+                let default_rules = PatternRules::default();
+                let rules = cached
+                    .pattern_rules
+                    .get(usize::from(m.pattern))
+                    .unwrap_or(&default_rules);
+
+                let evaluated_match = if rules.needs_match_eval() {
+                    let mut captured_nodes = Vec::with_capacity(caps.len());
+                    for cap in caps {
+                        let cid = cap.index;
+                        let cap_name = cached
+                            .capture_names
+                            .get(cid as usize)
+                            .cloned()
+                            .unwrap_or_default();
+                        let sp = ts_node_start_point(cap.node);
+                        let ep = ts_node_end_point(cap.node);
+                        let text = read_node_text(source, cap.node, sp, ep);
+                        let (parent_type, ancestor_types) =
+                            if rules.needs_parent || rules.needs_ancestors {
+                                let mut p = ts_node_parent(cap.node);
+                                let first_parent = if ts_node_is_null(p) {
+                                    None
+                                } else {
+                                    Some(node_type_string(p))
+                                };
+                                let mut ancestors = Vec::new();
+                                if rules.needs_ancestors {
+                                    while !ts_node_is_null(p) {
+                                        ancestors.push(node_type_string(p));
+                                        p = ts_node_parent(p);
+                                    }
+                                }
+                                (first_parent, ancestors)
+                            } else {
+                                (None, Vec::new())
+                            };
+                        captured_nodes.push(CapturedNode {
+                            capture_id: cid,
+                            capture_name: cap_name,
+                            range: CaptureRange::new(sp.row, sp.column, ep.row, ep.column),
+                            text,
+                            node_type: String::new(),
+                            parent_type,
+                            ancestor_types,
+                        });
+                    }
+                    let qmatch = QueryMatch::new(usize::from(m.pattern), captured_nodes);
+                    let Some(updated) = evaluate_pattern_match(rules, qmatch) else {
+                        continue;
+                    };
+                    Some(updated)
+                } else {
+                    None
+                };
+
                 for cap in caps {
                     let cid = cap.index as usize;
-                    if cached.capture_ignored.get(cid).copied().unwrap_or(true) {
+                    let ignored = cached.capture_ignored.get(cid).copied().unwrap_or(true);
+                    let url = evaluated_match
+                        .as_ref()
+                        .and_then(|em| em.metadata.url(cap.index))
+                        .filter(|u| !u.is_empty())
+                        .map(str::to_string);
+                    if ignored && url.is_none() {
                         continue;
                     }
-                    let Some(cap_name) = cached.capture_names.get(cid) else {
-                        continue;
+                    let cap_name = if ignored {
+                        String::new()
+                    } else {
+                        let Some(name) = cached.capture_names.get(cid) else {
+                            continue;
+                        };
+                        name.clone()
                     };
                     let sp = ts_node_start_point(cap.node);
                     let ep = ts_node_end_point(cap.node);
-                    let srow = row_offset + sp.row;
-                    let scol = if sp.row == 0 {
-                        col_offset_first_row + sp.column
+                    let mut local_range = CaptureRange::new(sp.row, sp.column, ep.row, ep.column);
+                    let (conceal, priority) = if let Some(ref em) = evaluated_match {
+                        if let Some(cm) = em.metadata.captures.get(&cap.index) {
+                            if let Some(r) = cm.range {
+                                local_range = r;
+                            } else if let Some(off) = cm.offset {
+                                local_range = local_range.apply_offset(off);
+                            }
+                        }
+                        let c = if ignored {
+                            None
+                        } else {
+                            em.metadata
+                                .conceal(cap.index)
+                                .map(str::to_string)
+                                .or_else(|| rules.conceal.clone())
+                        };
+                        let p = em.metadata.priority(cap.index).unwrap_or(rules.priority);
+                        (c, p)
                     } else {
-                        sp.column
+                        (
+                            if ignored { None } else { rules.conceal.clone() },
+                            rules.priority,
+                        )
                     };
-                    let erow = row_offset + ep.row;
-                    let ecol = if ep.row == 0 {
-                        col_offset_first_row + ep.column
+
+                    let srow = row_offset + local_range.start_row;
+                    let scol = if local_range.start_row == 0 {
+                        col_offset_first_row + local_range.start_col
                     } else {
-                        ep.column
+                        local_range.start_col
+                    };
+                    let erow = row_offset + local_range.end_row;
+                    let ecol = if local_range.end_row == 0 {
+                        col_offset_first_row + local_range.end_col
+                    } else {
+                        local_range.end_col
                     };
                     if (srow, scol) < (erow, ecol) {
                         spans.push(AppliedSpan {
@@ -766,16 +1038,18 @@ unsafe fn query_spans_on_tree(
                             start_col: scol,
                             end_row: erow,
                             end_col: ecol,
-                            capture: cap_name.clone(),
+                            capture: cap_name,
                             priority,
-                            conceal: conceal.clone(),
+                            conceal,
+                            url,
+                            pattern_index: m.pattern,
                         });
                     }
                 }
             }
         });
     }
-    spans
+    finalize_query_spans(spans)
 }
 
 #[cfg(not(test))]
@@ -882,19 +1156,32 @@ unsafe fn query_spans_on_text(
         if tree.is_null() {
             return Vec::new();
         }
-        let spans =
-            query_spans_on_tree(tree, ts_lang, lang, None, row_offset, col_offset_first_row);
+        let spans = query_spans_on_tree(
+            tree,
+            ts_lang,
+            lang,
+            NodeTextSource::Slice(text),
+            None,
+            row_offset,
+            col_offset_first_row,
+        );
         ts_tree_delete(tree);
         spans
     }
 }
 
 #[cfg(not(test))]
-unsafe fn read_buffer_range_text(buf_ptr: *mut c_void, range: &InlineRange) -> String {
+unsafe fn read_buffer_points_text(
+    buf_ptr: *mut c_void,
+    start_row: u32,
+    start_col: u32,
+    end_row: u32,
+    end_col: u32,
+) -> String {
     const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
     let mut out = String::new();
-    for row in range.start_row..=range.end_row {
-        if row > range.start_row {
+    for row in start_row..=end_row {
+        if row > start_row {
             out.push('\n');
         }
         // SAFETY: `buf_ptr` is a live `buf_T`; `row + 1` is a 1-based line number; `MEMLINE_HOST` is ZST.
@@ -910,19 +1197,33 @@ unsafe fn read_buffer_range_text(buf_ptr: *mut c_void, range: &InlineRange) -> S
         }
         // SAFETY: `reovim_ml_get_buf` returns a NUL-terminated line string.
         let bytes = unsafe { CStr::from_ptr(line_ptr.cast()) }.to_bytes();
-        let start = if row == range.start_row {
-            (range.start_col as usize).min(bytes.len())
+        let start = if row == start_row {
+            (start_col as usize).min(bytes.len())
         } else {
             0
         };
-        let end = if row == range.end_row {
-            (range.end_col as usize).min(bytes.len()).max(start)
+        let end = if row == end_row {
+            (end_col as usize).min(bytes.len()).max(start)
         } else {
             bytes.len()
         };
         out.push_str(&String::from_utf8_lossy(&bytes[start..end]));
     }
     out
+}
+
+#[cfg(not(test))]
+unsafe fn read_buffer_range_text(buf_ptr: *mut c_void, range: &InlineRange) -> String {
+    // SAFETY: Caller guarantees `buf_ptr` is a live `buf_T`.
+    unsafe {
+        read_buffer_points_text(
+            buf_ptr,
+            range.start_row,
+            range.start_col,
+            range.end_row,
+            range.end_col,
+        )
+    }
 }
 
 #[cfg(not(test))]
@@ -969,20 +1270,25 @@ unsafe fn collect_inline_nodes(node: TsNode, out: &mut Vec<InlineRange>) {
 
 #[cfg(not(test))]
 fn resolve_capture_hl_id(capture: &str, lang: &str) -> i32 {
-    for candidate in resolve_capture_hl_groups(capture, lang) {
-        // SAFETY: `candidate` is valid UTF-8 and `reovim_highlight_group_host` is process-lifetime.
-        let id = unsafe {
-            crate::highlight_group::reovim_syn_name2id_len(
-                candidate.as_ptr(),
-                candidate.len(),
-                &raw const crate::highlight_group::retired::reovim_highlight_group_host,
-            )
-        };
-        if id > 0 {
-            return id;
-        }
+    let trimmed = capture.strip_prefix('@').unwrap_or(capture);
+    if trimmed.is_empty() || trimmed.starts_with('_') {
+        return 0;
     }
-    0
+    let group_name = if lang.is_empty() {
+        format!("@{trimmed}")
+    } else {
+        format!("@{trimmed}.{lang}")
+    };
+    // SAFETY: `group_name` is valid UTF-8 and `reovim_highlight_group_host` is process-lifetime.
+    // Using `reovim_syn_check_group` matches upstream `nvim_get_hl_id_by_name("@" .. name .. "." .. lang)`,
+    // which links cleared/empty sub-groups to their dot-parent chain automatically.
+    unsafe {
+        crate::highlight_group::reovim_syn_check_group(
+            group_name.as_ptr(),
+            group_name.len(),
+            &raw const crate::highlight_group::retired::reovim_highlight_group_host,
+        )
+    }
 }
 
 #[cfg(not(test))]
@@ -998,9 +1304,13 @@ unsafe fn apply_spans_to_buffer(
             .cast::<crate::decoration::DecorationHost>();
         let mut hl_cache: HashMap<&str, i32> = HashMap::new();
         for span in spans {
-            let hl = *hl_cache
-                .entry(span.capture.as_str())
-                .or_insert_with(|| resolve_capture_hl_id(&span.capture, lang));
+            let hl = if span.capture.is_empty() || is_spell_capture(&span.capture) {
+                0
+            } else {
+                *hl_cache
+                    .entry(span.capture.as_str())
+                    .or_insert_with(|| resolve_capture_hl_id(&span.capture, lang))
+            };
             let mut flags: u16 = 0;
             let mut conceal_char: u32 = 0;
             if let Some(ref c) = span.conceal {
@@ -1015,19 +1325,42 @@ unsafe fn apply_spans_to_buffer(
                     );
                 }
             }
-            if hl <= 0 && (flags & 64) == 0 {
+            if hl <= 0 && (flags & 64) == 0 && span.url.is_none() {
                 continue;
             }
-            let decor = crate::decoration::InlineDecoration {
-                ext: false,
-                data: crate::decoration::InlineData {
-                    highlight: crate::decoration::InlineHighlight {
-                        flags,
-                        priority: span.priority,
-                        highlight: hl,
-                        conceal_char,
+            let inline_hl = crate::decoration::InlineHighlight {
+                flags,
+                priority: span.priority,
+                highlight: hl,
+                conceal_char,
+            };
+            let decor = if let Some(ref url_str) = span.url {
+                let mut sh = crate::decoration::reovim_decor_sh_from_inline(inline_hl, decor_host);
+                let url_ptr = crate::allocation::reovim_xmemdupz(
+                    url_str.as_ptr().cast(),
+                    url_str.len(),
+                    &raw const crate::foundations::memory_retired::reovim_allocation_host,
+                )
+                .cast::<u8>();
+                sh.url = url_ptr;
+                sh.next = u32::MAX;
+                let sign_index = crate::decoration::reovim_decor_put_sh(sh, decor_host);
+                crate::decoration::InlineDecoration {
+                    ext: true,
+                    data: crate::decoration::InlineData {
+                        ext: crate::decoration::ExtDecoration {
+                            sign_index,
+                            virtual_text: ptr::null_mut(),
+                        },
                     },
-                },
+                }
+            } else {
+                crate::decoration::InlineDecoration {
+                    ext: false,
+                    data: crate::decoration::InlineData {
+                        highlight: inline_hl,
+                    },
+                }
             };
             crate::extmark::extmark_set(
                 buf_ptr,
@@ -1199,7 +1532,15 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
             if cached.tree.is_null() {
                 return;
             }
-            let spans = query_spans_on_tree(cached.tree, ts_lang, &lang, Some((row, row)), 0, 0);
+            let spans = query_spans_on_tree(
+                cached.tree,
+                ts_lang,
+                &lang,
+                NodeTextSource::Buffer(buf_ptr),
+                Some((row, row)),
+                0,
+                0,
+            );
             captures.extend(captures_covering_pos(&spans, row, col));
 
             if lang == "markdown"
@@ -1298,7 +1639,15 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
             if cached.tree.is_null() {
                 return;
             }
-            let spans = query_spans_on_tree(cached.tree, ts_lang, &lang, Some((top, bot)), 0, 0);
+            let spans = query_spans_on_tree(
+                cached.tree,
+                ts_lang,
+                &lang,
+                NodeTextSource::Buffer(buf_ptr),
+                Some((top, bot)),
+                0,
+                0,
+            );
             apply_spans_to_buffer(buf_ptr, ns_id, &lang, &spans);
 
             if lang == "markdown"
@@ -1487,10 +1836,475 @@ mod tests {
             PredicateStep { kind: 2, value: 4 }, // "105"
             PredicateStep { kind: 0, value: 0 }, // Done
         ];
-        let (conceal, priority) =
-            parse_pattern_directives(&steps, |id| strings[id as usize].to_string());
-        assert_eq!(conceal.as_deref(), Some(""));
-        assert_eq!(priority, 105);
+        let rules = parse_pattern_rules(&steps, |id| strings[id as usize].to_string());
+        assert_eq!(rules.conceal.as_deref(), Some(""));
+        assert_eq!(rules.priority, 105);
+        assert!(!rules.needs_match_eval());
+    }
+
+    fn make_node(
+        capture_id: u32,
+        capture_name: &str,
+        text: &str,
+        range: CaptureRange,
+        parent_type: Option<&str>,
+        ancestor_types: &[&str],
+    ) -> CapturedNode {
+        CapturedNode {
+            capture_id,
+            capture_name: capture_name.to_string(),
+            range,
+            text: text.to_string(),
+            node_type: String::new(),
+            parent_type: parent_type.map(str::to_string),
+            ancestor_types: ancestor_types.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn lua_string_regexp_predicate_blocks_debug_getinfo_and_allows_string_match() {
+        // Mirrors queries/lua/highlights.scm:233:
+        //   (#any-of? @_method "find" "match" "gmatch" "gsub")
+        // Regression from boot-lua/01-lua row 20: `debug.getinfo(1, "S")`.
+        let strings = ["any-of?", "find", "match", "gmatch", "gsub"];
+        let steps = [
+            PredicateStep { kind: 2, value: 0 }, // "any-of?"
+            PredicateStep { kind: 1, value: 0 }, // @_method (capture 0)
+            PredicateStep { kind: 2, value: 1 }, // "find"
+            PredicateStep { kind: 2, value: 2 }, // "match"
+            PredicateStep { kind: 2, value: 3 }, // "gmatch"
+            PredicateStep { kind: 2, value: 4 }, // "gsub"
+            PredicateStep { kind: 0, value: 0 }, // Done
+        ];
+        let rules = parse_pattern_rules(&steps, |id| strings[id as usize].to_string());
+        assert!(rules.needs_match_eval());
+        assert_eq!(rules.predicates.len(), 1);
+
+        let r = CaptureRange::new(19, 44, 19, 51);
+        let getinfo_match = QueryMatch::new(
+            0,
+            vec![
+                make_node(0, "_method", "getinfo", r, None, &[]),
+                make_node(
+                    1,
+                    "string.regexp",
+                    "S",
+                    CaptureRange::new(19, 56, 19, 57),
+                    None,
+                    &[],
+                ),
+            ],
+        );
+        assert!(
+            evaluate_pattern_match(&rules, getinfo_match).is_none(),
+            "debug.getinfo(1, \"S\") must not match @string.regexp"
+        );
+
+        let string_match = QueryMatch::new(
+            0,
+            vec![
+                make_node(0, "_method", "match", r, None, &[]),
+                make_node(
+                    1,
+                    "string.regexp",
+                    "S",
+                    CaptureRange::new(19, 56, 19, 57),
+                    None,
+                    &[],
+                ),
+            ],
+        );
+        assert!(
+            evaluate_pattern_match(&rules, string_match).is_some(),
+            "string.match(x, \"S\") must match @string.regexp"
+        );
+    }
+
+    #[test]
+    fn evaluates_all_upstream_predicate_kinds() {
+        let r = CaptureRange::new(0, 0, 0, 5);
+
+        // #eq? (lua _VERSION, markdown_inline &nbsp;)
+        let eq_strings = ["eq?", "_VERSION"];
+        let eq_steps = [
+            PredicateStep { kind: 2, value: 0 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 1 },
+            PredicateStep { kind: 0, value: 0 },
+        ];
+        let eq_rules = parse_pattern_rules(&eq_steps, |id| eq_strings[id as usize].to_string());
+        assert!(
+            evaluate_pattern_match(
+                &eq_rules,
+                QueryMatch::new(
+                    0,
+                    vec![make_node(0, "constant.builtin", "_VERSION", r, None, &[])]
+                )
+            )
+            .is_some()
+        );
+        assert!(
+            evaluate_pattern_match(
+                &eq_rules,
+                QueryMatch::new(
+                    0,
+                    vec![make_node(0, "constant.builtin", "lower", r, None, &[])]
+                )
+            )
+            .is_none()
+        );
+
+        // #lua-match? (lua @constant, @comment.documentation)
+        let lua_strings = ["lua-match?", "^[A-Z][A-Z_0-9]*$"];
+        let lua_steps = [
+            PredicateStep { kind: 2, value: 0 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 1 },
+            PredicateStep { kind: 0, value: 0 },
+        ];
+        let lua_rules = parse_pattern_rules(&lua_steps, |id| lua_strings[id as usize].to_string());
+        assert!(
+            evaluate_pattern_match(
+                &lua_rules,
+                QueryMatch::new(0, vec![make_node(0, "constant", "MAX_LEN", r, None, &[])])
+            )
+            .is_some()
+        );
+        assert!(
+            evaluate_pattern_match(
+                &lua_rules,
+                QueryMatch::new(0, vec![make_node(0, "constant", "lower", r, None, &[])])
+            )
+            .is_none()
+        );
+
+        // #match? (query/highlights.scm:58)
+        let match_strings = ["match?", "^[-+]?[0-9]+(.[0-9]+)?$"];
+        let match_steps = [
+            PredicateStep { kind: 2, value: 0 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 1 },
+            PredicateStep { kind: 0, value: 0 },
+        ];
+        let match_rules =
+            parse_pattern_rules(&match_steps, |id| match_strings[id as usize].to_string());
+        assert!(
+            evaluate_pattern_match(
+                &match_rules,
+                QueryMatch::new(0, vec![make_node(0, "number", "42", r, None, &[])])
+            )
+            .is_some()
+        );
+        assert!(
+            evaluate_pattern_match(
+                &match_rules,
+                QueryMatch::new(0, vec![make_node(0, "number", "abc", r, None, &[])])
+            )
+            .is_none()
+        );
+
+        // #contains?
+        let contains_strings = ["contains?", "foo", "bar"];
+        let contains_steps = [
+            PredicateStep { kind: 2, value: 0 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 1 },
+            PredicateStep { kind: 2, value: 2 },
+            PredicateStep { kind: 0, value: 0 },
+        ];
+        let contains_rules = parse_pattern_rules(&contains_steps, |id| {
+            contains_strings[id as usize].to_string()
+        });
+        assert!(
+            evaluate_pattern_match(
+                &contains_rules,
+                QueryMatch::new(0, vec![make_node(0, "string", "xfoobar", r, None, &[])])
+            )
+            .is_some()
+        );
+        assert!(
+            evaluate_pattern_match(
+                &contains_rules,
+                QueryMatch::new(0, vec![make_node(0, "string", "xfoo", r, None, &[])])
+            )
+            .is_none()
+        );
+
+        // #has-ancestor? + #not-has-ancestor? + #not-has-parent? (c/highlights.scm:152,157,158)
+        let anc_strings = [
+            "has-ancestor?",
+            "field_declaration",
+            "not-has-ancestor?",
+            "function_declarator",
+            "not-has-parent?",
+            "call_expression",
+        ];
+        let anc_steps = [
+            PredicateStep { kind: 2, value: 0 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 1 },
+            PredicateStep { kind: 0, value: 0 },
+            PredicateStep { kind: 2, value: 2 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 3 },
+            PredicateStep { kind: 0, value: 0 },
+            PredicateStep { kind: 2, value: 4 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 5 },
+            PredicateStep { kind: 0, value: 0 },
+        ];
+        let anc_rules = parse_pattern_rules(&anc_steps, |id| anc_strings[id as usize].to_string());
+        assert!(anc_rules.needs_ancestors);
+        assert!(anc_rules.needs_parent);
+        assert!(
+            evaluate_pattern_match(
+                &anc_rules,
+                QueryMatch::new(
+                    0,
+                    vec![make_node(
+                        0,
+                        "property",
+                        "x",
+                        r,
+                        Some("field_declaration"),
+                        &["field_declaration", "struct_specifier"],
+                    )]
+                )
+            )
+            .is_some()
+        );
+        assert!(
+            evaluate_pattern_match(
+                &anc_rules,
+                QueryMatch::new(
+                    0,
+                    vec![make_node(
+                        0,
+                        "property",
+                        "x",
+                        r,
+                        Some("call_expression"),
+                        &["call_expression", "field_declaration"],
+                    )]
+                )
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn applies_capture_scoped_set_and_offset_directives() {
+        let strings = ["offset!", "0", "1", "0", "-1", "set!", "priority", "120"];
+        let steps = [
+            PredicateStep { kind: 2, value: 0 }, // "offset!"
+            PredicateStep { kind: 1, value: 0 }, // @cap 0
+            PredicateStep { kind: 2, value: 1 }, // "0"
+            PredicateStep { kind: 2, value: 2 }, // "1"
+            PredicateStep { kind: 2, value: 3 }, // "0"
+            PredicateStep { kind: 2, value: 4 }, // "-1"
+            PredicateStep { kind: 0, value: 0 }, // Done
+            PredicateStep { kind: 2, value: 5 }, // "set!"
+            PredicateStep { kind: 1, value: 0 }, // @cap 0
+            PredicateStep { kind: 2, value: 6 }, // "priority"
+            PredicateStep { kind: 2, value: 7 }, // "120"
+            PredicateStep { kind: 0, value: 0 }, // Done
+        ];
+        let rules = parse_pattern_rules(&steps, |id| strings[id as usize].to_string());
+        assert!(rules.has_capture_directives);
+        assert!(rules.needs_match_eval());
+
+        let base = CaptureRange::new(2, 5, 2, 15);
+        let updated = evaluate_pattern_match(
+            &rules,
+            QueryMatch::new(
+                0,
+                vec![make_node(0, "string", "<https://x>", base, None, &[])],
+            ),
+        )
+        .expect("directive-only pattern must match");
+        let off = updated.metadata.captures.get(&0).and_then(|c| c.offset);
+        assert_eq!(off, Some([0, 1, 0, -1]));
+        assert_eq!(
+            base.apply_offset(off.unwrap()),
+            CaptureRange::new(2, 6, 2, 14)
+        );
+        assert_eq!(updated.metadata.priority(0), Some(120));
+    }
+
+    #[test]
+    fn sets_url_metadata_from_capture_with_and_without_offset() {
+        // Mirrors markdown_inline/highlights.scm:45: (#set! @_label url @_url)
+        let strings = ["set!", "url"];
+        let steps = [
+            PredicateStep { kind: 2, value: 0 }, // "set!"
+            PredicateStep { kind: 1, value: 0 }, // @_label (capture 0)
+            PredicateStep { kind: 2, value: 1 }, // "url"
+            PredicateStep { kind: 1, value: 1 }, // @_url (capture 1)
+            PredicateStep { kind: 0, value: 0 }, // Done
+        ];
+        let rules = parse_pattern_rules(&steps, |id| strings[id as usize].to_string());
+        assert!(rules.has_capture_directives);
+        let updated = evaluate_pattern_match(
+            &rules,
+            QueryMatch::new(
+                0,
+                vec![
+                    make_node(
+                        0,
+                        "_label",
+                        "[agent tools](agents/README.md)",
+                        CaptureRange::new(19, 40, 19, 71),
+                        None,
+                        &[],
+                    ),
+                    make_node(
+                        1,
+                        "_url",
+                        "agents/README.md",
+                        CaptureRange::new(19, 54, 19, 70),
+                        None,
+                        &[],
+                    ),
+                ],
+            ),
+        )
+        .expect("url directive must match");
+        assert_eq!(updated.metadata.url(0), Some("agents/README.md"));
+
+        // Mirrors markdown_inline/highlights.scm:95-96:
+        //   (#offset! @_url 0 1 0 -1)
+        //   (#set! @_url url @_url)
+        let off_strings = ["offset!", "0", "1", "0", "-1", "set!", "url"];
+        let off_steps = [
+            PredicateStep { kind: 2, value: 0 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 1 },
+            PredicateStep { kind: 2, value: 2 },
+            PredicateStep { kind: 2, value: 3 },
+            PredicateStep { kind: 2, value: 4 },
+            PredicateStep { kind: 0, value: 0 },
+            PredicateStep { kind: 2, value: 5 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 2, value: 6 },
+            PredicateStep { kind: 1, value: 0 },
+            PredicateStep { kind: 0, value: 0 },
+        ];
+        let off_rules = parse_pattern_rules(&off_steps, |id| off_strings[id as usize].to_string());
+        let off_updated = evaluate_pattern_match(
+            &off_rules,
+            QueryMatch::new(
+                0,
+                vec![make_node(
+                    0,
+                    "_url",
+                    "<https://example.com>",
+                    CaptureRange::new(0, 0, 0, 21),
+                    None,
+                    &[],
+                )],
+            ),
+        )
+        .expect("autolink url directive must match");
+        assert_eq!(off_updated.metadata.url(0), Some("https://example.com"));
+    }
+
+    #[test]
+    fn finalize_query_spans_coalesces_three_way_overlaps_to_latest_pattern() {
+        // Regression for leader-Lls/01-after:
+        // - `vim.fn.has`: @variable(19), @variable.member(31), @function.call(39) -> @function.call
+        // - `error(...)`: @variable(19), @function.call(39), @function.builtin(40) -> @function.builtin
+        // Marktree's lower-bound insertion turns 3 equal-(row,col) marks [0, 1, 2] into [0, 2, 1],
+        // causing the middle mark to win unless identical-range spans are coalesced.
+        let mk = |row, c0, c1, cap: &str, pid, url: Option<&str>| AppliedSpan {
+            start_row: row,
+            start_col: c0,
+            end_row: row,
+            end_col: c1,
+            capture: cap.to_string(),
+            priority: DEFAULT_PRIORITY,
+            conceal: None,
+            url: url.map(str::to_string),
+            pattern_index: pid,
+        };
+        let finalized = finalize_query_spans(vec![
+            mk(13, 10, 13, "function.call", 39, None),
+            mk(13, 10, 13, "variable", 19, None),
+            mk(13, 10, 13, "variable.member", 31, None),
+            mk(14, 1, 6, "function.builtin", 40, None),
+            mk(14, 1, 6, "variable", 19, None),
+            mk(14, 1, 6, "function.call", 39, None),
+            mk(19, 40, 71, "markup.link.label", 10, None),
+            mk(19, 40, 71, "", 12, Some("agents/README.md")),
+            mk(2, 0, 18, "comment", 42, None),
+            mk(2, 0, 18, "spell", 42, None),
+            mk(11, 2, 8, "markup.raw", 15, None),
+            mk(11, 2, 8, "nospell", 15, None),
+        ]);
+        assert_eq!(finalized.len(), 7);
+        assert_eq!(finalized[0].capture, "markup.link.label");
+        assert_eq!(finalized[0].url.as_deref(), Some("agents/README.md"));
+        assert_eq!(finalized[1].capture, "markup.raw");
+        assert_eq!(finalized[2].capture, "nospell");
+        assert_eq!(finalized[3].capture, "function.call");
+        assert_eq!(finalized[4].capture, "function.builtin");
+        assert_eq!(finalized[5].capture, "comment");
+        assert_eq!(finalized[6].capture, "spell");
+    }
+
+    #[test]
+    fn all_upstream_highlights_query_predicates_and_directives_are_supported() {
+        let queries_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../upstream/neovim/runtime/queries");
+        if !queries_dir.is_dir() {
+            return;
+        }
+        let mut checked_files = 0usize;
+        let mut checked_preds = 0usize;
+        for entry in std::fs::read_dir(&queries_dir)
+            .expect("read queries dir")
+            .flatten()
+        {
+            let hl_path = entry.path().join("highlights.scm");
+            if !hl_path.is_file() {
+                continue;
+            }
+            checked_files += 1;
+            let content = std::fs::read_to_string(&hl_path).expect("read highlights.scm");
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with(';') {
+                    continue;
+                }
+                let mut rest = trimmed;
+                while let Some(idx) = rest.find("(#") {
+                    let after = &rest[idx + 2..];
+                    let end = after
+                        .find(|c: char| c.is_whitespace() || c == ')')
+                        .unwrap_or(after.len());
+                    let name = &after[..end];
+                    if name.ends_with('?') {
+                        checked_preds += 1;
+                        assert!(
+                            query::parse_predicate(name, Vec::new()).is_ok(),
+                            "unsupported upstream predicate #{name} in {}",
+                            hl_path.display()
+                        );
+                    } else if name.ends_with('!') {
+                        assert!(
+                            matches!(name, "set!" | "offset!" | "trim!" | "gsub!"),
+                            "unsupported upstream directive #{name} in {}",
+                            hl_path.display()
+                        );
+                    }
+                    rest = &after[end..];
+                }
+            }
+        }
+        assert!(checked_files >= 5, "expected upstream highlights.scm files");
+        assert!(
+            checked_preds >= 20,
+            "expected upstream predicates to be checked"
+        );
     }
 
     #[test]
@@ -1569,6 +2383,8 @@ mod tests {
             capture: "markup.strong".to_string(),
             priority: 100,
             conceal: None,
+            url: None,
+            pattern_index: 0,
         }];
         let clipped = clip_spans_to_included_ranges(raw, &included);
         assert_eq!(

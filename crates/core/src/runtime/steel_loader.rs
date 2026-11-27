@@ -37,31 +37,74 @@ const STEEL_REPLACED_RUNTIME_PLUGINS: [&[u8]; 6] = [
     b"spellfile.lua",
 ];
 
-fn matches_replaced_plugin_under_root(path: &[u8], root: &[u8]) -> bool {
+/// Upstream runtime Lua ftplugins replaced by native Rust/Vimscript implementations in Steel mode
+/// so opening `.lua`/`.md`/`.c`/help/query buffers never invokes Lua or registers a duplicate Lua
+/// `vim.treesitter.highlighter` decoration provider.
+const STEEL_REPLACED_RUNTIME_FTPLUGINS: [(&[u8], &str); 18] = [
+    (b"arduino.lua", "arduino"),
+    (b"c.lua", "c"),
+    (b"ch.lua", "ch"),
+    (b"cs.lua", "cs"),
+    (b"d.lua", "d"),
+    (b"dot.lua", "dot"),
+    (b"faust.lua", "faust"),
+    (b"glsl.lua", "glsl"),
+    (b"help.lua", "help"),
+    (b"indent.lua", "indent"),
+    (b"lua.lua", "lua"),
+    (b"markdown.lua", "markdown"),
+    (b"objc.lua", "objc"),
+    (b"query.lua", "query"),
+    (b"stata.lua", "stata"),
+    (b"supercollider.lua", "supercollider"),
+    (b"swift.lua", "swift"),
+    (b"xs.lua", "xs"),
+];
+
+fn matches_subdir_under_root<'a>(path: &'a [u8], root: &[u8], subdir: &[u8]) -> Option<&'a [u8]> {
     let trimmed = root
         .iter()
         .rposition(|&b| b != b'/' && b != b'\\')
         .map_or(&root[..0], |idx| &root[..=idx]);
     if trimmed.is_empty() || !path.starts_with(trimmed) {
-        return false;
+        return None;
     }
     let rest = &path[trimmed.len()..];
-    let Some(after_sep) = rest.strip_prefix(b"/").or_else(|| rest.strip_prefix(b"\\")) else {
-        return false;
-    };
-    let Some(after_plugin) = after_sep
-        .strip_prefix(b"plugin/")
-        .or_else(|| after_sep.strip_prefix(b"plugin\\"))
-    else {
-        return false;
-    };
-    STEEL_REPLACED_RUNTIME_PLUGINS.contains(&after_plugin)
+    let after_sep = rest
+        .strip_prefix(b"/")
+        .or_else(|| rest.strip_prefix(b"\\"))?;
+    let after_subdir = after_sep.strip_prefix(subdir)?;
+    after_subdir
+        .strip_prefix(b"/")
+        .or_else(|| after_subdir.strip_prefix(b"\\"))
 }
 
-/// Returns `true` if `raw` points to one of the upstream `$VIMRUNTIME/plugin/{man,net,osc52,shada,spellfile}.lua`
+fn matches_replaced_plugin_under_root(path: &[u8], root: &[u8]) -> bool {
+    matches_subdir_under_root(path, root, b"plugin")
+        .is_some_and(|file| STEEL_REPLACED_RUNTIME_PLUGINS.contains(&file))
+}
+
+fn matches_replaced_ftplugin_under_root(path: &[u8], root: &[u8]) -> Option<&'static str> {
+    if let Some(file) = matches_subdir_under_root(path, root, b"ftplugin") {
+        return STEEL_REPLACED_RUNTIME_FTPLUGINS
+            .iter()
+            .find_map(|&(name, ft)| (name == file).then_some(ft));
+    }
+    if matches_subdir_under_root(path, root, b"indent") == Some(b"query.lua") {
+        return Some("indent/query");
+    }
+    if matches_subdir_under_root(path, root, b"syntax") == Some(b"query.lua") {
+        return Some("syntax/query");
+    }
+    None
+}
+
+/// Returns `true` if `raw` points to one of the upstream `$VIMRUNTIME/plugin/{editorconfig,man,net,osc52,shada,spellfile}.lua`
 /// files that Steel mode replaces with native Steel/Rust equivalents.
 pub(crate) fn is_steel_replaced_runtime_plugin_bytes(raw: &[u8]) -> bool {
-    if let Some(vimruntime) = std::env::var_os("VIMRUNTIME") {
+    if let Some(vimruntime) = std::env::var_os("VIMRUNTIME")
+        && !vimruntime.is_empty()
+    {
         #[cfg(unix)]
         let root_bytes = {
             use std::os::unix::ffi::OsStrExt as _;
@@ -71,9 +114,7 @@ pub(crate) fn is_steel_replaced_runtime_plugin_bytes(raw: &[u8]) -> bool {
         let root_bytes = vimruntime.to_string_lossy().into_owned();
         #[cfg(not(unix))]
         let root_bytes = root_bytes.as_bytes();
-        if matches_replaced_plugin_under_root(raw, root_bytes) {
-            return true;
-        }
+        return matches_replaced_plugin_under_root(raw, root_bytes);
     }
     for name in STEEL_REPLACED_RUNTIME_PLUGINS {
         let mut suffix = Vec::with_capacity(b"/runtime/plugin/".len() + name.len());
@@ -84,6 +125,171 @@ pub(crate) fn is_steel_replaced_runtime_plugin_bytes(raw: &[u8]) -> bool {
         }
     }
     false
+}
+
+/// Returns `Some(ft)` if `raw` points to an upstream `$VIMRUNTIME/ftplugin/<ft>.lua`
+/// file replaced by native Rust/Vimscript handling in Steel mode.
+pub(crate) fn steel_replaced_runtime_ftplugin_name(raw: &[u8]) -> Option<&'static str> {
+    if let Some(vimruntime) = std::env::var_os("VIMRUNTIME")
+        && !vimruntime.is_empty()
+    {
+        #[cfg(unix)]
+        let root_bytes = {
+            use std::os::unix::ffi::OsStrExt as _;
+            vimruntime.as_bytes()
+        };
+        #[cfg(not(unix))]
+        let root_bytes = vimruntime.to_string_lossy().into_owned();
+        #[cfg(not(unix))]
+        let root_bytes = root_bytes.as_bytes();
+        return matches_replaced_ftplugin_under_root(raw, root_bytes);
+    }
+    for &(name, ft) in &STEEL_REPLACED_RUNTIME_FTPLUGINS {
+        let mut suffix = Vec::with_capacity(b"/runtime/ftplugin/".len() + name.len());
+        suffix.extend_from_slice(b"/runtime/ftplugin/");
+        suffix.extend_from_slice(name);
+        if raw.ends_with(&suffix) {
+            return Some(ft);
+        }
+    }
+    if raw.ends_with(b"/runtime/indent/query.lua") {
+        return Some("indent/query");
+    }
+    if raw.ends_with(b"/runtime/syntax/query.lua") {
+        return Some("syntax/query");
+    }
+    None
+}
+
+fn start_steel_ts_ftplugin(lang: &str) {
+    if crate::runtime_rs::treesitter::start_in_editor(0, Some(lang)).is_ok() {
+        // Match upstream `vim/treesitter/highlighter.lua:171-189`:
+        // clear Vim regex syntax and set `b:ts_highlight = v:true` so
+        // `syntax.vim`'s `syntaxset` FileType autocmd skips `set syntax=<ft>`.
+        for cmd in [
+            c"setlocal syntax=",
+            c"let b:ts_highlight = v:true",
+            c"setlocal spelloptions+=noplainbuffer",
+        ] {
+            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+            unsafe {
+                crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+            }
+        }
+    }
+}
+
+/// Execute the native Rust/Steel/Vimscript equivalent of an upstream `$VIMRUNTIME/ftplugin/<ft>.lua`
+/// (or `indent/query.lua`, `syntax/query.lua`) file in Steel mode without invoking Lua.
+pub(crate) fn run_steel_replaced_ftplugin(ft: &str) {
+    match ft {
+        "lua" => {
+            start_steel_ts_ftplugin("lua");
+            for cmd in [
+                c"let &l:includeexpr = 'v:steel.rvim_ft_lua_includeexpr(v:fname)'",
+                c"let &l:omnifunc = 'v:steel.rvim_ft_lua_omnifunc'",
+                c"let &l:foldexpr = 'v:steel.rvim_ft_ts_foldexpr()'",
+                c"let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n call v:steel.rvim_ft_ts_stop()\\n setl omnifunc< foldexpr< includeexpr<\"",
+            ] {
+                // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+                unsafe {
+                    crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+                }
+            }
+        }
+        "markdown" => {
+            start_steel_ts_ftplugin("markdown");
+            for cmd in [
+                c"nnoremap <buffer><silent> gO <Cmd>call v:steel.rvim_ft_show_toc('markdown')<CR>",
+                c"nnoremap <buffer> ]] <Cmd>call v:steel.rvim_ft_jump_heading('markdown', 1)<CR>",
+                c"nnoremap <buffer> [[ <Cmd>call v:steel.rvim_ft_jump_heading('markdown', -1)<CR>",
+                c"let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n call v:steel.rvim_ft_ts_stop()\\n sil! exe 'nunmap <buffer> gO'\\n sil! exe 'nunmap <buffer> ]]' | sil! exe 'nunmap <buffer> [['\"",
+            ] {
+                // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+                unsafe {
+                    crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+                }
+            }
+        }
+        "help" => {
+            start_steel_ts_ftplugin("vimdoc");
+            for cmd in [
+                c"nnoremap <buffer><silent> gO <Cmd>call v:steel.rvim_ft_show_toc('help')<CR>",
+                c"nnoremap <buffer> ]] <Cmd>call v:steel.rvim_ft_jump_heading('help', 1)<CR>",
+                c"nnoremap <buffer> [[ <Cmd>call v:steel.rvim_ft_jump_heading('help', -1)<CR>",
+                c"nnoremap <buffer> g== <Cmd>call v:steel.rvim_ft_help_runnable()<CR>",
+                c"let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n sil! exe 'nunmap <buffer> gO' | sil! exe 'nunmap <buffer> g=='\\n sil! exe 'nunmap <buffer> ]]' | sil! exe 'nunmap <buffer> [['\\n call v:steel.rvim_ft_ts_stop()\"",
+            ] {
+                // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+                unsafe {
+                    crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+                }
+            }
+        }
+        "query" => {
+            // SAFETY: Static NUL-terminated Vimscript expression evaluated on the editor thread.
+            let did = unsafe {
+                crate::value::expression::evaluator::retired::eval_to_number(
+                    c"get(b:, 'did_ftplugin', 0)".as_ptr().cast_mut().cast(),
+                    false,
+                )
+            };
+            if did == 1 {
+                return;
+            }
+            start_steel_ts_ftplugin("query");
+            for cmd in [
+                c"let &l:omnifunc = 'v:steel.rvim_ft_query_omnifunc'",
+                c"setlocal iskeyword+=.",
+                c"runtime! ftplugin/lisp.vim",
+                c"let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n setl omnifunc< iskeyword< | call v:steel.rvim_ft_ts_stop()\"",
+            ] {
+                // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+                unsafe {
+                    crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+                }
+            }
+        }
+        "indent/query" => {
+            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+            unsafe {
+                crate::command::services::do_cmdline_cmd(
+                    c"runtime! indent/lisp.vim".as_ptr().cast(),
+                );
+            }
+        }
+        "syntax/query" => {
+            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+            unsafe {
+                crate::command::services::do_cmdline_cmd(
+                    c"runtime! syntax/lisp.vim".as_ptr().cast(),
+                );
+            }
+        }
+        "c" => {
+            let cmd = if Path::new("/usr/include").is_dir() {
+                c"let &l:commentstring = '// %s' | let &l:define = '^\\s*#\\s*define' | let &l:include = '^\\s*#\\s*include' | setlocal path^=/usr/include path-=. path^=. | let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n setl commentstring< define< include< path<\""
+            } else {
+                c"let &l:commentstring = '// %s' | let &l:define = '^\\s*#\\s*define' | let &l:include = '^\\s*#\\s*include' | let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n setl commentstring< define< include< path<\""
+            };
+            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+            unsafe {
+                crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+            }
+        }
+        "arduino" | "ch" | "cs" | "d" | "dot" | "faust" | "glsl" | "indent" | "objc" | "stata"
+        | "supercollider" | "swift" | "xs" => {
+            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+            unsafe {
+                crate::command::services::do_cmdline_cmd(
+                    c"setlocal commentstring=//\\ %s | let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n setl commentstring<\""
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Returns `true` if `raw` points to upstream `$VIMRUNTIME/syntax/qf.lua`, which Steel mode
@@ -509,6 +715,56 @@ mod tests {
         ));
         assert!(!matches_replaced_plugin_under_root(
             b"/home/user/.config/nvim/plugin/man.lua",
+            b"/tmp/vimrt",
+        ));
+    }
+
+    #[test]
+    fn steel_replaced_runtime_ftplugins_matches_upstream_only() {
+        for (name, ft) in [
+            ("lua.lua", "lua"),
+            ("markdown.lua", "markdown"),
+            ("help.lua", "help"),
+            ("query.lua", "query"),
+            ("c.lua", "c"),
+            ("swift.lua", "swift"),
+        ] {
+            let p = format!("/opt/nvim/runtime/ftplugin/{name}");
+            assert_eq!(
+                steel_replaced_runtime_ftplugin_name(p.as_bytes()),
+                Some(ft),
+                "expected {p} to match {ft}"
+            );
+            assert_eq!(
+                matches_replaced_ftplugin_under_root(
+                    format!("/tmp/vimrt/ftplugin/{name}").as_bytes(),
+                    b"/tmp/vimrt/",
+                ),
+                Some(ft)
+            );
+        }
+        assert_eq!(
+            steel_replaced_runtime_ftplugin_name(b"/opt/nvim/runtime/ftplugin/lua.vim"),
+            None
+        );
+        assert_eq!(
+            matches_replaced_ftplugin_under_root(
+                b"/home/user/.config/rvim/ftplugin/lua.lua",
+                b"/tmp/vimrt",
+            ),
+            None
+        );
+        // When VIMRUNTIME is set, third-party paths containing `/runtime/ftplugin/*.lua`
+        // must NOT be intercepted via suffix fallback.
+        assert_eq!(
+            matches_replaced_ftplugin_under_root(
+                b"/home/user/.local/share/pack/thirdparty/runtime/ftplugin/c.lua",
+                b"/tmp/vimrt",
+            ),
+            None
+        );
+        assert!(!matches_replaced_plugin_under_root(
+            b"/home/user/.local/share/pack/thirdparty/runtime/plugin/man.lua",
             b"/tmp/vimrt",
         ));
     }

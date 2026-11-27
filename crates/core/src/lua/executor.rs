@@ -721,7 +721,7 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
     if let Some(id) = crate::script::steel_keymap_ref(ref_) {
         return crate::steel::call_lua_ref_compat(fast, id, name, args, mode, arena, error);
     }
-    entry_trace::record_cstr("nlua_call_ref", name);
+    entry_trace::record_cstr(if fast { "nlua_call_ref_ctx" } else { "nlua_call_ref" }, name);
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     let top = lua_gettop(state);
     lua_rawgeti(state, REGISTRY, ref_);

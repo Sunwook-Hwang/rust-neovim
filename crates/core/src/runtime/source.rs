@@ -90,21 +90,32 @@ unsafe fn source_matching(
             let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
             if ext == Some(c"lua")
                 && super::steel_loader::is_steel_startup_mode()
-                && super::steel_loader::is_steel_replaced_runtime_syntax_qf_bytes(name_bytes)
+                && super::search::native_paths().path_with_extension(name, c"lua".as_ptr().cast())
             {
-                super::steel_loader::run_steel_replaced_syntax_qf();
-                sourced = true;
-                if !all {
-                    break;
+                if super::steel_loader::is_steel_replaced_runtime_plugin_bytes(name_bytes) {
+                    continue;
                 }
-                continue;
+                if super::steel_loader::is_steel_replaced_runtime_syntax_qf_bytes(name_bytes) {
+                    super::steel_loader::run_steel_replaced_syntax_qf();
+                    sourced = true;
+                    if !all {
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(ft) =
+                    super::steel_loader::steel_replaced_runtime_ftplugin_name(name_bytes)
+                {
+                    super::steel_loader::run_steel_replaced_ftplugin(ft);
+                    sourced = true;
+                    if !all {
+                        break;
+                    }
+                    continue;
+                }
             }
             let matches = if let Some(ext) = ext {
-                let skip = (ext == c"scm"
-                    && super::steel_loader::is_queries_path_bytes(name_bytes))
-                    || (ext == c"lua"
-                        && super::steel_loader::is_steel_startup_mode()
-                        && super::steel_loader::is_steel_replaced_runtime_plugin_bytes(name_bytes));
+                let skip = ext == c"scm" && super::steel_loader::is_queries_path_bytes(name_bytes);
                 !skip
                     && super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
             } else {
