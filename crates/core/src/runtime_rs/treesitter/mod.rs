@@ -9,6 +9,8 @@ pub mod languagetree;
 pub mod query;
 #[cfg(feature = "steel")]
 pub(crate) mod steel;
+#[cfg(feature = "steel")]
+pub(crate) mod steel_nodes;
 
 pub use editor::{AppliedSpan, start_in_editor, stop_in_editor};
 pub use highlighter::{DEFAULT_PRIORITY, HighlightSpan, Highlighter, resolve_capture_hl_groups};
