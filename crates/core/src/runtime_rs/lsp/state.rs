@@ -74,6 +74,13 @@ pub(crate) trait EditorPort {
         _desc: &str,
     ) {
     }
+    /// Batched version of [`set_buf_keymap_if_unmapped`] so `RealEditor` queries existing
+    /// buffer keymaps once per distinct mode instead of once per mapping.
+    fn set_buf_keymaps_if_unmapped(&self, buf: Bufnr, entries: &[(&str, &str, &str, &str)]) {
+        for &(mode, lhs, rhs, desc) in entries {
+            self.set_buf_keymap_if_unmapped(buf, mode, lhs, rhs, desc);
+        }
+    }
     fn cwd(&self) -> PathBuf;
     fn executable(&self, command: &str) -> bool;
     /// `stdpath('log')`.

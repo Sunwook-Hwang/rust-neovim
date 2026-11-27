@@ -151,10 +151,12 @@ impl EditorPort for RealEditor {
         let Some(script_name) = script_name else {
             return false;
         };
-        let vimruntime = string(
-            api::call_function("expand", vec![Object::Str("$VIMRUNTIME".into())])
-                .unwrap_or(Object::Nil),
-        );
+        let vimruntime = resolve_vimruntime(std::env::var("VIMRUNTIME").ok(), || {
+            string(
+                api::call_function("expand", vec![Object::Str("$VIMRUNTIME".into())])
+                    .unwrap_or(Object::Nil),
+            )
+        });
         !vimruntime.is_empty() && script_name.starts_with(&vimruntime)
     }
 
@@ -170,35 +172,56 @@ impl EditorPort for RealEditor {
     }
 
     fn set_buf_keymap_if_unmapped(&self, buf: Bufnr, mode: &str, lhs: &str, rhs: &str, desc: &str) {
-        let existing = api::call(
-            "nvim_buf_get_keymap",
-            &[Object::Int(buf.0.into()), Object::Str(mode.into())],
-        );
-        if let Ok(Object::Array(maps)) = existing {
-            for m in maps {
-                if let Object::Dict(entries) = m
-                    && entries
-                        .iter()
-                        .any(|(k, v)| k == "lhs" && matches!(v, Object::Str(s) if s == lhs))
-                {
-                    return;
+        self.set_buf_keymaps_if_unmapped(buf, &[(mode, lhs, rhs, desc)]);
+    }
+
+    fn set_buf_keymaps_if_unmapped(&self, buf: Bufnr, entries: &[(&str, &str, &str, &str)]) {
+        let mut existing_by_mode: Vec<(&str, Vec<String>)> = Vec::new();
+        for &(mode, lhs, rhs, desc) in entries {
+            let mapped = if let Some((_, list)) = existing_by_mode.iter().find(|(m, _)| *m == mode)
+            {
+                list.iter().any(|s| s == lhs)
+            } else {
+                let mut list = Vec::new();
+                if let Ok(Object::Array(maps)) = api::call(
+                    "nvim_buf_get_keymap",
+                    &[Object::Int(buf.0.into()), Object::Str(mode.into())],
+                ) {
+                    for m in maps {
+                        if let Object::Dict(entries) = m {
+                            for (k, v) in entries {
+                                if k == "lhs"
+                                    && let Object::Str(s) = v
+                                {
+                                    list.push(s);
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
+                let found = list.iter().any(|s| s == lhs);
+                existing_by_mode.push((mode, list));
+                found
+            };
+            if mapped {
+                continue;
             }
+            let _ = api::call(
+                "nvim_buf_set_keymap",
+                &[
+                    Object::Int(buf.0.into()),
+                    Object::Str(mode.into()),
+                    Object::Str(lhs.into()),
+                    Object::Str(rhs.into()),
+                    Object::Dict(vec![
+                        ("desc".into(), Object::Str(desc.into())),
+                        ("noremap".into(), Object::Bool(true)),
+                        ("silent".into(), Object::Bool(true)),
+                    ]),
+                ],
+            );
         }
-        let _ = api::call(
-            "nvim_buf_set_keymap",
-            &[
-                Object::Int(buf.0.into()),
-                Object::Str(mode.into()),
-                Object::Str(lhs.into()),
-                Object::Str(rhs.into()),
-                Object::Dict(vec![
-                    ("desc".into(), Object::Str(desc.into())),
-                    ("noremap".into(), Object::Bool(true)),
-                    ("silent".into(), Object::Bool(true)),
-                ]),
-            ],
-        );
     }
 
     fn cwd(&self) -> PathBuf {
@@ -472,5 +495,32 @@ impl EditorPort for RealEditor {
             let _ = (ms, interval, cond);
             Err(-3)
         }
+    }
+}
+
+fn resolve_vimruntime(env_val: Option<String>, fallback: impl FnOnce() -> String) -> String {
+    env_val.filter(|v| !v.is_empty()).unwrap_or_else(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_vimruntime;
+
+    #[test]
+    fn empty_vimruntime_env_falls_back_like_unset() {
+        assert_eq!(
+            resolve_vimruntime(Some(String::new()), || "/fallback/runtime".into()),
+            "/fallback/runtime"
+        );
+        assert_eq!(
+            resolve_vimruntime(None, || "/fallback/runtime".into()),
+            "/fallback/runtime"
+        );
+        assert_eq!(
+            resolve_vimruntime(Some("/env/runtime".into()), || {
+                panic!("non-empty VIMRUNTIME should not call fallback")
+            }),
+            "/env/runtime"
+        );
     }
 }

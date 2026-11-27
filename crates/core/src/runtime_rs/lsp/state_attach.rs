@@ -53,6 +53,11 @@ fn text_document_uri(buf: Bufnr) -> Json {
 
 /// `Client:_text_document_did_open_handler`.
 pub(crate) fn did_open(id: ClientId, buf: Bufnr) {
+    let lang = language_id(id, buf);
+    did_open_with_lang(id, buf, &lang);
+}
+
+fn did_open_with_lang(id: ClientId, buf: Bufnr, lang: &str) {
     changetracking::init(id, buf);
     if !supports_method(id, "textDocument/didOpen", None) || !editor().buf_is_loaded(buf) {
         return;
@@ -63,7 +68,7 @@ pub(crate) fn did_open(id: ClientId, buf: Bufnr) {
             "uri".into(),
             Json::Str(uri_from_bufname(&editor().buf_name(buf))),
         ),
-        ("languageId".into(), Json::Str(language_id(id, buf))),
+        ("languageId".into(), Json::Str(lang.to_owned())),
         ("text".into(), Json::Str(buf_full_text(buf))),
     ];
     let params = Json::Object(vec![("textDocument".into(), Json::Object(document))]);
@@ -120,67 +125,69 @@ fn set_defaults(id: ClientId, buf: Bufnr) {
     {
         ed.echo_err(&err);
     }
+    let mut keymaps: Vec<(&str, &str, &str, &str)> = Vec::with_capacity(8);
     if supports_method(id, "textDocument/hover", Some(buf))
         && ed.buf_option_is_empty_or_default(buf, "keywordprg")
     {
-        ed.set_buf_keymap_if_unmapped(
-            buf,
+        keymaps.push((
             "n",
             "K",
             "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-hover)<CR>",
             "vim.lsp.buf.hover()",
-        );
+        ));
     }
     // Route Neovim v0.12 default gr*/gO LSP keymaps on Steel-attached buffers to the native client.
-    ed.set_buf_keymap_if_unmapped(
-        buf,
-        "n",
-        "grn",
-        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-rename)<CR>",
-        "vim.lsp.buf.rename()",
-    );
-    for mode in ["n", "x"] {
-        ed.set_buf_keymap_if_unmapped(
-            buf,
-            mode,
+    keymaps.extend_from_slice(&[
+        (
+            "n",
+            "grn",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-rename)<CR>",
+            "vim.lsp.buf.rename()",
+        ),
+        (
+            "n",
             "gra",
             "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-code-action)<CR>",
             "vim.lsp.buf.code_action()",
-        );
-    }
-    ed.set_buf_keymap_if_unmapped(
-        buf,
-        "n",
-        "grr",
-        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-references)<CR>",
-        "vim.lsp.buf.references()",
-    );
-    ed.set_buf_keymap_if_unmapped(
-        buf,
-        "n",
-        "gri",
-        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-implementation)<CR>",
-        "vim.lsp.buf.implementation()",
-    );
-    ed.set_buf_keymap_if_unmapped(
-        buf,
-        "n",
-        "grt",
-        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-type-definition)<CR>",
-        "vim.lsp.buf.type_definition()",
-    );
-    ed.set_buf_keymap_if_unmapped(
-        buf,
-        "n",
-        "gO",
-        "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-document-symbol)<CR>",
-        "vim.lsp.buf.document_symbol()",
-    );
+        ),
+        (
+            "x",
+            "gra",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-code-action)<CR>",
+            "vim.lsp.buf.code_action()",
+        ),
+        (
+            "n",
+            "grr",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-references)<CR>",
+            "vim.lsp.buf.references()",
+        ),
+        (
+            "n",
+            "gri",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-implementation)<CR>",
+            "vim.lsp.buf.implementation()",
+        ),
+        (
+            "n",
+            "grt",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-type-definition)<CR>",
+            "vim.lsp.buf.type_definition()",
+        ),
+        (
+            "n",
+            "gO",
+            "<Cmd>steel (require \"rvim/lsp\") (lsp-buf-document-symbol)<CR>",
+            "vim.lsp.buf.document_symbol()",
+        ),
+    ]);
+    ed.set_buf_keymaps_if_unmapped(buf, &keymaps);
 }
 
 /// `Client:on_attach`.
 pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
-    did_open(id, buf);
+    let lang = language_id(id, buf);
+    did_open_with_lang(id, buf, &lang);
     set_defaults(id, buf);
     editor().exec_autocmds("LspAttach", Some(buf), client_data(id));
     let callbacks = with_client(id, |c| c.config.on_attach.clone().unwrap_or_default());
@@ -189,7 +196,6 @@ pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
             write_error(id, ClientErrorKind::OnAttachError, &Json::Str(err));
         }
     }
-    let lang = language_id(id, buf);
     with_client(id, |c| c.attached_buffers.insert(buf, lang));
     #[cfg(not(test))] // The editor integration test supplies the native redraw provider.
     editor().schedule(Box::new(move || {

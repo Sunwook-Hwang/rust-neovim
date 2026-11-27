@@ -2,7 +2,8 @@
 //! user-command script refs, schedule, defer, on_key) and the `Object` boundary used
 //! by `ScriptFn`.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
+use std::collections::HashMap as StdHashMap;
 
 use steel::gc::{Gc, ShareableMut};
 use steel::rvals::{AsRefSteelVal, Custom, IntoSteelVal, SteelHashMap, SteelVector};
@@ -14,14 +15,16 @@ use crate::script::{Object, ScriptError, ScriptFn};
 
 use super::runtime::generic;
 
-type AutocmdMapTemplate = ([SteelVal; 7], HashMap<SteelVal, SteelVal>);
+type AutocmdMapTemplate = ([SteelVal; 7], HashMap<SteelVal, SteelVal>, SteelVal);
 
 thread_local! {
     static FOREIGN_FACTORY: Cell<Option<i32>> = const { Cell::new(None) };
     static AUTOCMD_MAP_TEMPLATE: AutocmdMapTemplate = (
         ["id", "event", "file", "match", "buf", "data", "group"].map(|key| SteelVal::StringV(key.into())),
         HashMap::new(),
+        SteelVal::StringV("".into()),
     );
+    static EVENT_NAME_CACHE: RefCell<StdHashMap<usize, SteelVal>> = RefCell::new(StdHashMap::new());
 }
 
 #[derive(Clone, Debug)]
@@ -215,36 +218,62 @@ fn type_name(v: &SteelVal) -> &'static str {
 /// `args` is the live argument dictionary built by the autocmd dispatcher.
 pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
     let result: Result<bool, SteelErr> = (|| {
-        let args = AUTOCMD_MAP_TEMPLATE.with(|(keys, template)| -> Result<SteelVal, SteelErr> {
-            let mut map = template.new_from();
-            // SAFETY: entries and keys are readable until we invoke the callback.
-            for field in unsafe { core::slice::from_raw_parts(args.items, args.size) } {
-                // SAFETY: the dispatcher uses static NUL-terminated field names.
-                let index = match unsafe { crate::options::bytes(field.key.data) } {
-                    b"id" => 0,
-                    b"event" => 1,
-                    b"file" => 2,
-                    b"match" => 3,
-                    b"buf" => 4,
-                    b"data" => 5,
-                    b"group" => 6,
-                    _ => unreachable!("unexpected autocmd argument field"),
-                };
-                // SAFETY: the object is still live. Only data can contain arbitrary
-                // editor values, including callbacks owned by another engine.
-                let value = unsafe {
-                    if index == 5 {
-                        object_to_steel(&crate::script::api_object::from_api(&field.value))?
-                    } else {
-                        super::convert::object_to_steel(&field.value)
-                    }
-                };
-                map.insert(keys[index].clone(), value);
-            }
-            Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))))
-        })?;
+        let (func, ignores_arg0) = super::refs::get_autocmd(id)
+            .ok_or_else(|| generic(format!("invalid Steel ref {id}")))?;
+        if ignores_arg0 {
+            return Ok(matches!(
+                super::runtime::call_value_1(func, SteelVal::Void)?,
+                SteelVal::BoolV(true)
+            ));
+        }
+        let args = AUTOCMD_MAP_TEMPLATE.with(
+            |(keys, template, empty_str)| -> Result<SteelVal, SteelErr> {
+                let mut map = template.new_from();
+                // SAFETY: entries and keys are readable until we invoke the callback.
+                for field in unsafe { core::slice::from_raw_parts(args.items, args.size) } {
+                    // SAFETY: the dispatcher uses static NUL-terminated field names.
+                    let index = match unsafe { crate::options::bytes(field.key.data) } {
+                        b"id" => 0,
+                        b"event" => 1,
+                        b"file" => 2,
+                        b"match" => 3,
+                        b"buf" => 4,
+                        b"data" => 5,
+                        b"group" => 6,
+                        _ => unreachable!("unexpected autocmd argument field"),
+                    };
+                    // SAFETY: the object is still live. Only data can contain arbitrary
+                    // editor values, including callbacks owned by another engine.
+                    let value = unsafe {
+                        if index == 5 {
+                            object_to_steel(&crate::script::api_object::from_api(&field.value))?
+                        } else if index == 1 && field.value.kind == 4 {
+                            let ptr = field.value.data.string.data as usize;
+                            EVENT_NAME_CACHE.with(|cache| {
+                                let mut cache = cache.borrow_mut();
+                                cache
+                                    .entry(ptr)
+                                    .or_insert_with(|| {
+                                        super::convert::object_to_steel(&field.value)
+                                    })
+                                    .clone()
+                            })
+                        } else if (index == 2 || index == 3)
+                            && field.value.kind == 4
+                            && field.value.data.string.size == 0
+                        {
+                            empty_str.clone()
+                        } else {
+                            super::convert::object_to_steel(&field.value)
+                        }
+                    };
+                    map.insert(keys[index].clone(), value);
+                }
+                Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))))
+            },
+        )?;
         Ok(matches!(
-            super::call_ref_vec(id, vec![args])?,
+            super::runtime::call_value_1(func, args)?,
             SteelVal::BoolV(true)
         ))
     })();
@@ -285,11 +314,14 @@ pub(crate) fn call_user_complete(
 }
 
 pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
-    let result = args
-        .iter()
-        .map(object_to_steel)
-        .collect::<Result<Vec<_>, _>>()
-        .and_then(|args| super::call_ref_vec(id, args));
+    let result = if args.is_empty() {
+        super::call_ref_0(id)
+    } else {
+        args.iter()
+            .map(object_to_steel)
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|args| super::call_ref_vec(id, args))
+    };
     if let Err(error) = result {
         crate::script::report_error("Steel callback", &super::error_text(&error));
     }
@@ -337,26 +369,35 @@ pub(crate) unsafe fn call_lua_ref_compat(
         data: ApiData { integer: 0 },
     };
 
-    let mut steel_args = Vec::with_capacity(args.size + usize::from(!name.is_null()));
-    if !name.is_null() {
-        // SAFETY: `name` is a NUL-terminated static callback name from the dispatcher.
-        let s = unsafe { CStr::from_ptr(name.cast()) }.to_string_lossy();
-        steel_args.push(SteelVal::StringV(s.as_ref().into()));
-    }
-    if !args.items.is_null() && args.size > 0 {
-        // SAFETY: `args.items` holds `args.size` live `ApiObject` entries.
-        let items = unsafe { core::slice::from_raw_parts(args.items, args.size) };
-        for item in items {
-            // SAFETY: each `item` is a live `ApiObject`.
-            steel_args.push(unsafe { super::convert::object_to_steel(item) });
+    let result = if name.is_null() && args.size == 0 {
+        if fast {
+            let _fast = crate::script::FastCallbackGuard::enter();
+            super::call_ref_0(id)
+        } else {
+            super::call_ref_0(id)
         }
-    }
-
-    let result = if fast {
-        let _fast = crate::script::FastCallbackGuard::enter();
-        super::call_ref_vec(id, steel_args)
     } else {
-        super::call_ref_vec(id, steel_args)
+        let mut steel_args = Vec::with_capacity(args.size + usize::from(!name.is_null()));
+        if !name.is_null() {
+            // SAFETY: `name` is a NUL-terminated static callback name from the dispatcher.
+            let s = unsafe { CStr::from_ptr(name.cast()) }.to_string_lossy();
+            steel_args.push(SteelVal::StringV(s.as_ref().into()));
+        }
+        if !args.items.is_null() && args.size > 0 {
+            // SAFETY: `args.items` holds `args.size` live `ApiObject` entries.
+            let items = unsafe { core::slice::from_raw_parts(args.items, args.size) };
+            for item in items {
+                // SAFETY: each `item` is a live `ApiObject`.
+                steel_args.push(unsafe { super::convert::object_to_steel(item) });
+            }
+        }
+
+        if fast {
+            let _fast = crate::script::FastCallbackGuard::enter();
+            super::call_ref_vec(id, steel_args)
+        } else {
+            super::call_ref_vec(id, steel_args)
+        }
     };
 
     let val = match result {
@@ -509,6 +550,42 @@ mod tests {
             SteelVal::IntV(42)
         );
         drop(callable);
+        super::super::shutdown();
+    }
+
+    #[test]
+    fn autocmd_ignores_arg0_detection_is_sound() {
+        let unused = super::super::eval_str("(lambda (_) 42)").unwrap();
+        let used = super::super::eval_str("(lambda (ev) ev)").unwrap();
+        let captured = super::super::eval_str("(lambda (ev) (lambda () ev))").unwrap();
+        let zero_arg = super::super::eval_str("(lambda () 42)").unwrap();
+        let sub_imm = super::super::eval_str("(lambda (n) (- n 1))").unwrap();
+        let add_imm = super::super::eval_str("(lambda (n) (+ n 1))").unwrap();
+        let lte_imm = super::super::eval_str("(lambda (n) (if (<= n 1) 0 1))").unwrap();
+
+        let id_unused = super::super::register_ref(unused).unwrap();
+        let id_used = super::super::register_ref(used).unwrap();
+        let id_captured = super::super::register_ref(captured).unwrap();
+        let id_zero = super::super::register_ref(zero_arg).unwrap();
+        let id_sub = super::super::register_ref(sub_imm).unwrap();
+        let id_add = super::super::register_ref(add_imm).unwrap();
+        let id_lte = super::super::register_ref(lte_imm).unwrap();
+
+        assert!(super::super::refs::get_autocmd(id_unused).unwrap().1);
+        assert!(!super::super::refs::get_autocmd(id_used).unwrap().1);
+        assert!(!super::super::refs::get_autocmd(id_captured).unwrap().1);
+        assert!(!super::super::refs::get_autocmd(id_zero).unwrap().1);
+        assert!(!super::super::refs::get_autocmd(id_sub).unwrap().1);
+        assert!(!super::super::refs::get_autocmd(id_add).unwrap().1);
+        assert!(!super::super::refs::get_autocmd(id_lte).unwrap().1);
+
+        super::super::free_ref(id_unused);
+        super::super::free_ref(id_used);
+        super::super::free_ref(id_captured);
+        super::super::free_ref(id_zero);
+        super::super::free_ref(id_sub);
+        super::super::free_ref(id_add);
+        super::super::free_ref(id_lte);
         super::super::shutdown();
     }
 }

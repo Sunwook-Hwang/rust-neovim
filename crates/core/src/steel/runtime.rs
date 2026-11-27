@@ -114,6 +114,66 @@ pub(crate) fn call_value(func: SteelVal, args: Vec<SteelVal>) -> Result<SteelVal
     }
 }
 
+/// Zero-argument fast path for [`call_value`] (avoids `Vec` allocation at depth 0).
+pub(crate) fn call_value_0(func: SteelVal) -> Result<SteelVal, SteelErr> {
+    if let SteelVal::FuncV(native) = func {
+        return caught("Steel call", || native(&[]));
+    }
+    match VM_STACK.with_borrow(|s| s.last().copied()) {
+        // SAFETY: same nesting contract as `call_value`.
+        Some(vm) => unsafe { (*vm).call_function_reentrant(&func, Vec::new()) },
+        None => {
+            with_engine(move |engine| caught("Steel call", || engine.call_function_zero_args(func)))
+        }
+    }
+}
+
+/// Single-argument fast path for [`call_value`] (avoids `Vec` allocation at depth 0).
+pub(crate) fn call_value_1(func: SteelVal, arg: SteelVal) -> Result<SteelVal, SteelErr> {
+    if let SteelVal::FuncV(native) = func {
+        return caught("Steel call", || native(&[arg]));
+    }
+    match VM_STACK.with_borrow(|s| s.last().copied()) {
+        // SAFETY: same nesting contract as `call_value`.
+        Some(vm) => unsafe { (*vm).call_function_reentrant(&func, vec![arg]) },
+        None => with_engine(move |engine| {
+            caught("Steel call", || engine.call_function_one_arg(func, arg))
+        }),
+    }
+}
+
+/// Look up a global procedure by `name` and call it with zero arguments in a single
+/// engine borrow (`v:steel.<name>()` fast path).
+pub(crate) fn call_named_zero_args(name: &str) -> Result<SteelVal, SteelErr> {
+    if let Some(vm) = VM_STACK.with_borrow(|s| s.last().copied()) {
+        // SAFETY: the top entry belongs to the suspended builtin on this thread.
+        let func = unsafe { (*vm).extract_global(name) }?;
+        if !func.is_function() {
+            return Err(generic(format!("v:steel.{name} is not a procedure")));
+        }
+        return call_value_0(func);
+    }
+    enum Target {
+        Native(fn(&[SteelVal]) -> steel::rvals::Result<SteelVal>),
+        Done(SteelVal),
+    }
+    match with_engine(|engine| {
+        let func = engine.extract_value(name)?;
+        if !func.is_function() {
+            return Err(generic(format!("v:steel.{name} is not a procedure")));
+        }
+        // Release the engine borrow before invoking a plain native function so editor
+        // code it triggers (`:steel`, autocmds) can re-enter Steel without hitting busy.
+        if let SteelVal::FuncV(native) = func {
+            return Ok(Target::Native(native));
+        }
+        caught("Steel call", || engine.call_function_zero_args(func)).map(Target::Done)
+    })? {
+        Target::Native(native) => caught("Steel call", || native(&[])),
+        Target::Done(val) => Ok(val),
+    }
+}
+
 /// Look up a global without compiling source or interrupting a running VM.
 pub(crate) fn global(name: &str) -> Result<SteelVal, SteelErr> {
     match VM_STACK.with_borrow(|s| s.last().copied()) {
@@ -394,6 +454,26 @@ mod tests {
         super::super::free_ref(id);
         super::super::free_ref(tail_id);
         super::super::free_ref(local_call_id);
+        shutdown();
+    }
+
+    #[test]
+    fn call_named_zero_args_releases_engine_for_funcv() {
+        setup();
+        fn reentrant_native(_args: &[SteelVal]) -> SResult<SteelVal> {
+            eval("(+ 20 22)", None)
+        }
+        with_engine(|engine| {
+            engine.register_value("reentrant-native", SteelVal::FuncV(reentrant_native));
+            Ok(())
+        })
+        .expect("register");
+        assert_eq!(
+            call_named_zero_args("reentrant-native")
+                .expect("FuncV must not hit engine busy on re-entry")
+                .to_string(),
+            "42"
+        );
         shutdown();
     }
 }

@@ -109,6 +109,12 @@ pub(crate) fn call_ref_vec(id: i32, args: Vec<SteelVal>) -> Result<SteelVal, Ste
     runtime::call_value(func, args)
 }
 
+/// Zero-argument [`call_ref`] fast path (no `Vec` allocation at depth 0).
+pub(crate) fn call_ref_0(id: i32) -> Result<SteelVal, SteelErr> {
+    let func = refs::get(id).ok_or_else(|| runtime::generic(format!("invalid Steel ref {id}")))?;
+    runtime::call_value_0(func)
+}
+
 /// [`call_ref`] from a fast (uv) callback: marks the fast context for its duration
 /// (so `is_deferred_safe()` / `vim.in_fast_event()` are false), and on error queues
 /// the report to the main loop instead of emitting it. The error is also returned.

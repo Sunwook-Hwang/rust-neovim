@@ -434,6 +434,23 @@ pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *
                 return Ok(());
             }
         }
+        if argc == 0 {
+            let exported = EXPORTS
+                .with_borrow(|exports| exports.get(fn_name).and_then(|&id| super::ref_value(id)));
+            let result = match exported {
+                Some(function) => {
+                    if !function.is_function() {
+                        return Err(runtime::generic(format!(
+                            "v:steel.{fn_name} is not a procedure"
+                        )));
+                    }
+                    runtime::call_value_0(function)?
+                }
+                None => runtime::call_named_zero_args(fn_name)?,
+            };
+            // SAFETY: caller owns writable `ret`.
+            return unsafe { write_typval_result(result, ret) };
+        }
         let function = named_function(fn_name)?;
         // SAFETY: arguments remain valid until the synchronous editor call returns.
         unsafe { call_typvals(function, args, argc, ret) }
@@ -489,19 +506,10 @@ pub(crate) fn function_exists(name: &[u8]) -> bool {
     runtime::is_initialized() && source_text(name).and_then(named_function).is_ok()
 }
 
-/// SAFETY: arguments and result follow the Vimscript function call contract.
-unsafe fn call_typvals(
-    function: SteelVal,
-    args: *mut Value,
-    argc: i32,
-    ret: *mut Value,
-) -> Result<(), SteelErr> {
-    // SAFETY: the caller owns all argument slots and the writable return slot.
+/// SAFETY: caller owns writable `ret`.
+unsafe fn write_typval_result(result: SteelVal, ret: *mut Value) -> Result<(), SteelErr> {
+    // SAFETY: caller owns writable `ret`.
     unsafe {
-        let values = (0..argc)
-            .map(|i| object_to_steel(&crate::api::converter::script_arg(args.add(i as usize))))
-            .collect::<Result<Vec<_>, _>>()?;
-        let result = runtime::call_value(function, values)?;
         if let SteelVal::StringV(text) = result {
             let bytes = text.as_bytes();
             *ret = crate::value::decode::reovim_decode_string(
@@ -514,6 +522,27 @@ unsafe fn call_typvals(
         } else {
             crate::api::converter::script_result(&steel_to_object(&result)?, ret);
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+/// SAFETY: arguments and result follow the Vimscript function call contract.
+unsafe fn call_typvals(
+    function: SteelVal,
+    args: *mut Value,
+    argc: i32,
+    ret: *mut Value,
+) -> Result<(), SteelErr> {
+    // SAFETY: the caller owns all argument slots and the writable return slot.
+    unsafe {
+        let result = if argc == 0 {
+            runtime::call_value_0(function)?
+        } else {
+            let values = (0..argc)
+                .map(|i| object_to_steel(&crate::api::converter::script_arg(args.add(i as usize))))
+                .collect::<Result<Vec<_>, _>>()?;
+            runtime::call_value(function, values)?
+        };
+        write_typval_result(result, ret)
     }
 }

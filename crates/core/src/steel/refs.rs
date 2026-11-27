@@ -9,10 +9,21 @@ use std::mem::ManuallyDrop;
 
 use steel::{RootedSteelVal, SteelVal};
 
+struct Entry {
+    rooted: RootedSteelVal,
+    /// True when this ref is a single-argument closure whose bytecode never reads,
+    /// mutates, or captures local slot 0 (e.g. `(lambda (_) ...)` autocmd callbacks).
+    ignores_arg0: bool,
+}
+
 #[derive(Default)]
 struct Table {
-    slots: Vec<Option<RootedSteelVal>>,
+    slots: Vec<Option<Entry>>,
     free: Vec<usize>,
+}
+
+fn closure_ignores_arg0(val: &SteelVal) -> bool {
+    matches!(val, SteelVal::Closure(closure) if closure.ignores_arg0())
 }
 
 thread_local! {
@@ -26,15 +37,19 @@ fn index(id: i32) -> Option<usize> {
 }
 
 pub(crate) fn insert(value: RootedSteelVal) -> i32 {
+    let entry = Entry {
+        ignores_arg0: closure_ignores_arg0(value.value()),
+        rooted: value,
+    };
     TABLE.with(|t| {
         let mut t = t.borrow_mut();
         let index = match t.free.pop() {
             Some(index) => {
-                t.slots[index] = Some(value);
+                t.slots[index] = Some(entry);
                 index
             }
             None => {
-                t.slots.push(Some(value));
+                t.slots.push(Some(entry));
                 t.slots.len() - 1
             }
         };
@@ -45,7 +60,20 @@ pub(crate) fn insert(value: RootedSteelVal) -> i32 {
 pub(crate) fn get(id: i32) -> Option<SteelVal> {
     TABLE.with(|t| {
         let t = t.borrow();
-        t.slots.get(index(id)?)?.as_ref().map(|r| r.value().clone())
+        t.slots
+            .get(index(id)?)?
+            .as_ref()
+            .map(|e| e.rooted.value().clone())
+    })
+}
+
+pub(crate) fn get_autocmd(id: i32) -> Option<(SteelVal, bool)> {
+    TABLE.with(|t| {
+        let t = t.borrow();
+        t.slots
+            .get(index(id)?)?
+            .as_ref()
+            .map(|e| (e.rooted.value().clone(), e.ignores_arg0))
     })
 }
 
