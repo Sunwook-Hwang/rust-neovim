@@ -689,10 +689,10 @@ fn steel_fs_find_upward_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
     loop {
         for name in &names {
-            if let Some(lim) = limit {
-                if found.len() >= lim {
-                    break;
-                }
+            if let Some(lim) = limit
+                && found.len() >= lim
+            {
+                break;
             }
             candidate.clear();
             let clean_name = name.trim_start_matches('/');
@@ -737,10 +737,10 @@ fn steel_fs_find_upward_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 }
             }
         }
-        if let Some(lim) = limit {
-            if found.len() >= lim {
-                break;
-            }
+        if let Some(lim) = limit
+            && found.len() >= lim
+        {
+            break;
         }
         match std::path::Path::new(&cur).parent() {
             Some(parent) => {
@@ -748,10 +748,10 @@ fn steel_fs_find_upward_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 if p.is_empty() || p.as_ref() == cur {
                     break;
                 }
-                if let Some(s) = stop {
-                    if p.as_ref() == s {
-                        break;
-                    }
+                if let Some(s) = stop
+                    && p.as_ref() == s
+                {
+                    break;
                 }
                 cur = p.into_owned();
             }

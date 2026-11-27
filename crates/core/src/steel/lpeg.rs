@@ -351,10 +351,10 @@ impl<'a> MatchCtx<'a> {
                 }
             }
             PatNode::Set(table) => {
-                if let Some(&b) = self.subject.get(pos) {
-                    if table[b as usize] {
-                        return Ok(Some(pos + 1));
-                    }
+                if let Some(&b) = self.subject.get(pos)
+                    && table[b as usize]
+                {
+                    return Ok(Some(pos + 1));
                 }
                 Ok(None)
             }
@@ -930,7 +930,8 @@ fn lpeg_locale(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     } else {
         SteelMap::new()
     };
-    let classes: [(&str, fn(u8) -> bool); 11] = [
+    type CharClass = (&'static str, fn(u8) -> bool);
+    let classes: [CharClass; 11] = [
         ("alnum", |b| b.is_ascii_alphanumeric()),
         ("alpha", |b| b.is_ascii_alphabetic()),
         ("cntrl", |b| b.is_ascii_control()),

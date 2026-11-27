@@ -863,8 +863,13 @@ fn explorer_wipeout(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
 /// Builds the `"rvim/explorer"` Steel built-in module.
 pub(crate) fn build_explorer_module() -> BuiltInModule {
+    type BuiltinEntry = (
+        &'static str,
+        fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+        Arity,
+    );
     let mut module = BuiltInModule::new("rvim/explorer");
-    let defs: &[(&str, fn(&[SteelVal]) -> Result<SteelVal, SteelErr>, Arity)] = &[
+    let defs: &[BuiltinEntry] = &[
         ("explorer-render", explorer_render, Arity::Exact(2)),
         ("explorer-parse-rows", explorer_parse_rows, Arity::Exact(2)),
         (

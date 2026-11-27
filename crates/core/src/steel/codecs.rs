@@ -587,7 +587,7 @@ mod tests {
             ]
             .into(),
         );
-        let enc = steel_mpack_encode(&[sample.clone()]).unwrap();
+        let enc = steel_mpack_encode(std::slice::from_ref(&sample)).unwrap();
         let dec = steel_mpack_decode(&[enc]).unwrap();
         assert_eq!(dec, sample);
     }

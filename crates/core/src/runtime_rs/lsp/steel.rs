@@ -543,7 +543,7 @@ pub(crate) fn module() -> BuiltInModule {
                     ),
                 ]),
             ),
-            ("rangeLength".into(), Json::Int(diff.range_length as i64)),
+            ("rangeLength".into(), Json::Int(diff.range_length)),
             (
                 "text".into(),
                 Json::Str(String::from_utf8_lossy(&diff.text).into_owned()),

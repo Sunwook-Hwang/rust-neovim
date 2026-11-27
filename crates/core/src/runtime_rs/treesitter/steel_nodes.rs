@@ -537,7 +537,7 @@ fn parse_doc(lang: &str, source: &str) -> Result<NodeSnap, String> {
     }
 }
 
-fn find_deepest_node<'a>(node: &'a NodeSnap, row: usize, col: usize) -> Option<&'a NodeSnap> {
+fn find_deepest_node(node: &NodeSnap, row: usize, col: usize) -> Option<&NodeSnap> {
     let inside = (row > node.start_row || (row == node.start_row && col >= node.start_col))
         && (row < node.end_row || (row == node.end_row && col < node.end_col));
     if !inside {

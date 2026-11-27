@@ -209,8 +209,10 @@ fn guess_handle_name(kind: i32) -> Option<&'static str> {
 }
 
 fn utf16_units_from_bytes(raw: &[u8]) -> Vec<u16> {
-    raw.chunks_exact(2)
-        .map(|chunk| u16::from_ne_bytes([chunk[0], chunk[1]]))
+    raw.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&chunk| u16::from_ne_bytes(chunk))
         .collect()
 }
 

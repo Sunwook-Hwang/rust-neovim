@@ -145,17 +145,17 @@ struct PollOwner(std::cell::RefCell<Option<PollInner>>);
 
 impl Drop for PollOwner {
     fn drop(&mut self) {
-        if let Some(mut inner) = self.0.borrow_mut().take() {
-            if !inner.closing {
-                inner.closing = true;
-                let raw_ptr = Box::into_raw(inner.raw).cast::<c_void>();
-                // SAFETY: `raw_ptr` is an initialized `uv_poll_t` on the main loop; clear data
-                // before closing so no callback fires after `inner.callback` is dropped.
-                unsafe {
-                    ffi::uv_handle_set_data(raw_ptr, ptr::null_mut());
-                    let _ = ffi::uv_poll_stop(raw_ptr);
-                    ffi::uv_close(raw_ptr, Some(poll_close_cb));
-                }
+        if let Some(mut inner) = self.0.borrow_mut().take()
+            && !inner.closing
+        {
+            inner.closing = true;
+            let raw_ptr = Box::into_raw(inner.raw).cast::<c_void>();
+            // SAFETY: `raw_ptr` is an initialized `uv_poll_t` on the main loop; clear data
+            // before closing so no callback fires after `inner.callback` is dropped.
+            unsafe {
+                ffi::uv_handle_set_data(raw_ptr, ptr::null_mut());
+                let _ = ffi::uv_poll_stop(raw_ptr);
+                ffi::uv_close(raw_ptr, Some(poll_close_cb));
             }
         }
     }
@@ -418,7 +418,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
             .map(RootedCallback::new)
             .transpose()?;
         if let Some(callback) = cb {
-            let _ = uv(work::queue_work(
+            uv(work::queue_work(
                 move || posix_getnameinfo(ip, port, 0),
                 move |res| match res {
                     Ok(Ok((host, serv))) => {
@@ -561,10 +561,10 @@ pub(super) fn register(module: &mut BuiltInModule) {
             .map(RootedCallback::new)
             .transpose()?;
         let res = stream::tcp_close_reset(id);
-        if res.is_ok() {
-            if let Some(callback) = cb {
-                callback.fast(&[]);
-            }
+        if res.is_ok()
+            && let Some(callback) = cb
+        {
+            callback.fast(&[]);
         }
         luv_result(res, &[], |()| Ok(SteelVal::IntV(0)))
     });

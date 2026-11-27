@@ -103,13 +103,16 @@ impl DiagKeys {
     }
 }
 
+type DiagCacheKey = (Option<i32>, Option<u32>);
+type DiagCacheEntry = (SteelVal, Option<SteelVal>);
+
 #[derive(Default)]
 struct SteelDiagCache {
     generation: u64,
     /// `(bufnr, namespace) -> (owned VectorV from diagnostic_get, optional cached toqflist result)`.
     /// Owning the `SteelVal::VectorV` strong reference for the entire generation prevents pointer
     /// reuse (ABA), and temporary caller vectors are never cached.
-    get_vectors: HashMap<(Option<i32>, Option<u32>), (SteelVal, Option<SteelVal>)>,
+    get_vectors: HashMap<DiagCacheKey, DiagCacheEntry>,
 }
 
 thread_local! {

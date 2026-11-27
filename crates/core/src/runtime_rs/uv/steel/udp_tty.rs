@@ -330,16 +330,16 @@ struct UdpOwner(RefCell<Option<UdpInner>>);
 
 impl Drop for UdpOwner {
     fn drop(&mut self) {
-        if let Some(mut inner) = self.0.borrow_mut().take() {
-            if !inner.closing {
-                inner.closing = true;
-                let raw_ptr = Box::into_raw(inner.raw).cast::<c_void>();
-                // SAFETY: `raw_ptr` is an initialized `uv_udp_t` on the main loop.
-                unsafe {
-                    ffi::uv_handle_set_data(raw_ptr, ptr::null_mut());
-                    let _ = ffi::uv_udp_recv_stop(raw_ptr);
-                    ffi::uv_close(raw_ptr, Some(udp_close_cb));
-                }
+        if let Some(mut inner) = self.0.borrow_mut().take()
+            && !inner.closing
+        {
+            inner.closing = true;
+            let raw_ptr = Box::into_raw(inner.raw).cast::<c_void>();
+            // SAFETY: `raw_ptr` is an initialized `uv_udp_t` on the main loop.
+            unsafe {
+                ffi::uv_handle_set_data(raw_ptr, ptr::null_mut());
+                let _ = ffi::uv_udp_recv_stop(raw_ptr);
+                ffi::uv_close(raw_ptr, Some(udp_close_cb));
             }
         }
     }
