@@ -1,6 +1,8 @@
 //! Pure-Rust diagnostic floating-window content formatter (`vim.diagnostic.open_float`).
 
-use super::types::{Diagnostic, NamespaceId, Severity, SeverityFilter, SeveritySort};
+use super::types::{
+    Diagnostic, DiagnosticCode, NamespaceId, Severity, SeverityFilter, SeveritySort,
+};
 
 /// Scope of diagnostics to include in a floating window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -149,21 +151,23 @@ pub fn build_float_content(
             first_prefix.push_str(": ");
         }
 
-        let mut msg_lines = d.message.split('\n');
-        if let Some(first) = msg_lines.next() {
+        let code_suffix = match &d.code {
+            Some(DiagnosticCode::Str(s)) if !s.is_empty() => format!(" [{s}]"),
+            Some(DiagnosticCode::Int(n)) => format!(" [{n}]"),
+            _ => String::new(),
+        };
+
+        let msg_lines: Vec<&str> = d.message.split('\n').collect();
+        let last_idx = msg_lines.len().saturating_sub(1);
+        for (i, part) in msg_lines.into_iter().enumerate() {
             let line_idx = lines.len() as u32;
-            let text = format!("{first_prefix}{first}");
-            highlights.push(FloatHighlightSpan {
-                line: line_idx,
-                col_start: 0,
-                col_end: text.len() as u32,
-                hl_group,
-            });
-            lines.push(text);
-        }
-        for cont in msg_lines {
-            let line_idx = lines.len() as u32;
-            let text = cont.to_string();
+            let prefix = if i == 0 { first_prefix.as_str() } else { "" };
+            let suffix = if i == last_idx {
+                code_suffix.as_str()
+            } else {
+                ""
+            };
+            let text = format!("{prefix}{part}{suffix}");
             highlights.push(FloatHighlightSpan {
                 line: line_idx,
                 col_start: 0,

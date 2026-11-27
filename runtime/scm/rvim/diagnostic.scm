@@ -133,13 +133,41 @@
                      (width (max 1 (apply max (map string-length all-lines))))
                      (height (max 1 (length all-lines)))
                      (fbuf (nvim_create_buf #f #t))
-                     (border (if (hash-contains? opts "border") (hash-get opts "border") "none"))
+                     (border
+                       (if (hash-contains? opts "border")
+                           (hash-get opts "border")
+                           (let ((wb (nvim_get_option_value "winborder" (hash))))
+                             (if (and (string? wb) (> (string-length wb) 0)) wb "none"))))
+                     (border-height (if (or (equal? border "none") (equal? border "")) 0 2))
+                     (lines-above (max 0 (- (nvim_call_function "winline" (vector)) 1)))
+                     (lines-below (max 0 (- (nvim_call_function "winheight" (vector 0)) lines-above)))
+                     (anchor-bias
+                       (if (and (hash-contains? opts "anchor_bias")
+                                (string? (hash-get opts "anchor_bias")))
+                           (hash-get opts "anchor_bias")
+                           "auto"))
+                     (anchor-below?
+                       (cond
+                         [(equal? anchor-bias "below")
+                          (or (> lines-below lines-above) (<= height lines-below))]
+                         [(equal? anchor-bias "above")
+                          (not (or (> lines-above lines-below) (<= height lines-above)))]
+                         [else (> lines-below lines-above)]))
+                     (anchor-v (if anchor-below? "N" "S"))
+                     (row (if anchor-below? 1 0))
+                     (avail-h (max 1 (- (if anchor-below? lines-below lines-above) border-height)))
+                     (eff-height (max 1 (min avail-h height)))
+                     (wincol (nvim_call_function "wincol" (vector)))
+                     (columns (nvim_get_option_value "columns" (hash)))
+                     (anchor-h (if (<= (+ wincol width) columns) "W" "E"))
+                     (col (if (equal? anchor-h "W") 0 1))
                      (win-opts (hash
                                  "relative" "cursor"
-                                 "row" 1
-                                 "col" 0
+                                 "anchor" (string-append anchor-v anchor-h)
+                                 "row" row
+                                 "col" col
                                  "width" width
-                                 "height" height
+                                 "height" eff-height
                                  "style" "minimal"
                                  "border" border
                                  "focusable" #t)))
