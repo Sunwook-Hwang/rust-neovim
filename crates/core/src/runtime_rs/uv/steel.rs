@@ -6,6 +6,8 @@ mod files;
 mod handles;
 #[path = "steel/net.rs"]
 mod net;
+#[path = "steel/udp_tty.rs"]
+mod udp_tty;
 
 use crate::steel::{call_ref, call_ref_fast, free_ref, register_ref};
 use ::steel::{
@@ -300,6 +302,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
     files::register(&mut module);
     handles::register(&mut module);
     net::register(&mut module);
+    udp_tty::register(&mut module);
 
     // These luv calls ignore extra arguments.
     let arity = Arity::AtLeast(0);
