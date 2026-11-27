@@ -5,6 +5,7 @@
 //! virtual lines) and emits the upstream `DiagnosticChanged` autocmd with
 //! `{ diagnostics = [...] }`.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 #[cfg(not(test))]
 use std::ffi::{CString, c_void};
@@ -263,8 +264,40 @@ unsafe fn emit_diagnostic_changed(buf_ptr: *mut c_void, items: &[Diagnostic]) {
     }
 }
 
-/// Applies the diagnostic display plan for `(namespace, bufnr)` to the live editor buffer (E-13).
-pub fn show_in_editor(namespace: NamespaceId, bufnr: BufHandle, opts: Option<&DiagnosticConfig>) {
+thread_local! {
+    /// Diagnostics deferred during Insert mode when `update_in_insert` is `false`.
+    static DEFERRED_INSERT_SHOWS: RefCell<BTreeSet<(NamespaceId, BufHandle)>> =
+        const { RefCell::new(BTreeSet::new()) };
+}
+
+#[cfg(not(test))]
+unsafe fn is_insert_mode() -> bool {
+    let mut buf = [0u8; 16];
+    // SAFETY: `host_tables::state` returns the process state host; `buf` has 16 bytes (>= `MODE_CAPACITY`).
+    unsafe {
+        let state = crate::host_tables::state();
+        if state.is_null() {
+            return false;
+        }
+        crate::input::state::reovim_get_mode(buf.as_mut_ptr(), state);
+    }
+    buf[0] == b'i'
+}
+
+/// Flushes diagnostic displays deferred during Insert mode (called on `InsertLeave`).
+pub fn flush_deferred_insert_shows() {
+    let pending: Vec<(NamespaceId, BufHandle)> = DEFERRED_INSERT_SHOWS.with(|cell| {
+        let mut set = cell.borrow_mut();
+        let items: Vec<_> = set.iter().copied().collect();
+        set.clear();
+        items
+    });
+    for (namespace, bufnr) in pending {
+        apply_show_in_editor(namespace, bufnr, None);
+    }
+}
+
+fn apply_show_in_editor(namespace: NamespaceId, bufnr: BufHandle, opts: Option<&DiagnosticConfig>) {
     #[cfg(not(test))]
     // SAFETY: `find_buffer_ptr` returns null or a valid live `buf_T`; `apply_render_plan_extmarks`
     // is a no-op on null and requires initialized native hosts.
@@ -281,6 +314,27 @@ pub fn show_in_editor(namespace: NamespaceId, bufnr: BufHandle, opts: Option<&Di
     {
         let _ = (namespace, bufnr, opts);
     }
+}
+
+/// Applies the diagnostic display plan for `(namespace, bufnr)` to the live editor buffer (E-13).
+/// When `update_in_insert` is `false` (the default) and the editor is in Insert mode, display is
+/// deferred until `InsertLeave`, matching Neovim's `vim.diagnostic.show`.
+pub fn show_in_editor(namespace: NamespaceId, bufnr: BufHandle, opts: Option<&DiagnosticConfig>) {
+    let update_in_insert = opts
+        .map(|cfg| cfg.update_in_insert)
+        .unwrap_or_else(|| super::config(None, Some(namespace)).update_in_insert);
+    #[cfg(not(test))]
+    if !update_in_insert && unsafe { is_insert_mode() } {
+        DEFERRED_INSERT_SHOWS.with(|cell| {
+            cell.borrow_mut().insert((namespace, bufnr));
+        });
+        return;
+    }
+    let _ = update_in_insert;
+    DEFERRED_INSERT_SHOWS.with(|cell| {
+        cell.borrow_mut().remove(&(namespace, bufnr));
+    });
+    apply_show_in_editor(namespace, bufnr, opts);
 }
 
 /// Stores diagnostics for `(namespace, bufnr)`, applies the display plan to the editor,
@@ -332,6 +386,12 @@ pub fn hide_in_editor(namespace: Option<NamespaceId>, bufnr: Option<BufHandle>) 
     if let (Some(ns), Some(buf)) = (namespace, bufnr) {
         affected_pairs.insert((ns, buf));
     }
+
+    DEFERRED_INSERT_SHOWS.with(|cell| {
+        cell.borrow_mut().retain(|&(ns, buf)| {
+            !(namespace.is_none_or(|n| n == ns) && bufnr.is_none_or(|b| b == buf))
+        });
+    });
 
     #[cfg(not(test))]
     // SAFETY: `find_buffer_ptr` returns null or a live `buf_T`; `extmark_clear` operates

@@ -255,6 +255,9 @@ pub unsafe extern "C" fn reovim_ins_apply_autocmds(
             false,
             super::buffer(e).cast(),
         );
+        if event == LEAVE_EVENT {
+            crate::runtime_rs::diagnostic::flush_deferred_insert_shows();
+        }
         if event != LEAVE_EVENT && tick != *super::buffer(e).add(CHANGED_TICK_OFFSET).cast::<i64>()
         {
             let line = (*super::cursor(e)).line;

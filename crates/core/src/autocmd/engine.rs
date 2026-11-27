@@ -366,7 +366,12 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     data: *mut ApiObject,
     host: *const EngineHost,
 ) -> bool {
-    unsafe { apply(&*host, event, fname, io, force, group, buf, eap, data) }
+    let fired = unsafe { apply(&*host, event, fname, io, force, group, buf, eap, data) };
+    if event == 74 {
+        // EVENT_INSERTLEAVE: flush diagnostics deferred while `update_in_insert == false`.
+        crate::runtime_rs::diagnostic::flush_deferred_insert_shows();
+    }
+    fired
 }
 
 /// # Safety
