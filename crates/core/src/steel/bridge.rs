@@ -21,6 +21,7 @@ use super::convert::{ArenaGuard, api_error_to_steel, object_to_steel, steel_to_a
 
 /// Runs a Lua chunk with an array of arguments via `nvim_exec_lua` (under `lua_pcall`).
 fn run_lua_chunk(code: &str, args_val: &SteelVal) -> Result<SteelVal, SteelErr> {
+    crate::lua::converter::executor::entry_trace::record("steel_bridge", Some(code));
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut arena = ArenaGuard::new();
         let mut err = ApiError {
