@@ -128,20 +128,13 @@ pub fn build_render_plan(
     // when true, sort descending by `(severity, lnum, col, end_lnum, end_col)` so ERROR is last;
     // when `{ reverse = true }`, sort ascending so HINT is last.
     let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
-    match cfg.severity_sort {
-        SeveritySort::Disabled => {}
-        SeveritySort::Ascending => {
-            ordered.sort_by(|a, b| {
-                (b.severity, b.lnum, b.col, b.end_lnum, b.end_col)
-                    .cmp(&(a.severity, a.lnum, a.col, a.end_lnum, a.end_col))
-            });
-        }
-        SeveritySort::Descending => {
-            ordered.sort_by(|a, b| {
-                (a.severity, a.lnum, a.col, a.end_lnum, a.end_col)
-                    .cmp(&(b.severity, b.lnum, b.col, b.end_lnum, b.end_col))
-            });
-        }
+    if cfg.severity_sort != SeveritySort::Disabled {
+        let ascending = cfg.severity_sort == SeveritySort::Ascending;
+        ordered.sort_by(|a, b| {
+            let ord = (a.severity, a.lnum, a.col, a.end_lnum, a.end_col)
+                .cmp(&(b.severity, b.lnum, b.col, b.end_lnum, b.end_col));
+            if ascending { ord.reverse() } else { ord }
+        });
     }
 
     // 1. Signs: emit one sign extmark per matching diagnostic in `ordered` order with

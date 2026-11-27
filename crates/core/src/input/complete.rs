@@ -2991,12 +2991,41 @@ pub unsafe extern "C" fn reovim_sort_filename_indices(
         return;
     }
     // No callbacks occur here; the two allocations remain live and do not alias.
+    // Compact O(n log n) heapsort avoids monomorphizing a dedicated ~4.8 KiB `ipnsort` instance.
+    // SAFETY: Caller guarantees `indices` has `length` entries indexing valid `scores`.
     unsafe {
-        core::slice::from_raw_parts_mut(indices, length).sort_unstable_by(|left, right| {
-            (*scores.add(*right as usize))
-                .cmp(&*scores.add(*left as usize))
-                .then_with(|| left.cmp(right))
-        });
+        let slice = core::slice::from_raw_parts_mut(indices, length);
+        let greater = |a: i32, b: i32| -> bool {
+            let sa = *scores.add(a as usize);
+            let sb = *scores.add(b as usize);
+            sa < sb || (sa == sb && a > b)
+        };
+        let sift_down = |arr: &mut [i32], mut root: usize, end: usize| {
+            loop {
+                let child = 2 * root + 1;
+                if child >= end {
+                    break;
+                }
+                let swap = if child + 1 < end && greater(arr[child + 1], arr[child]) {
+                    child + 1
+                } else {
+                    child
+                };
+                if greater(arr[swap], arr[root]) {
+                    arr.swap(root, swap);
+                    root = swap;
+                } else {
+                    break;
+                }
+            }
+        };
+        for start in (0..length / 2).rev() {
+            sift_down(slice, start, length);
+        }
+        for end in (1..length).rev() {
+            slice.swap(0, end);
+            sift_down(slice, 0, end);
+        }
     }
 }
 

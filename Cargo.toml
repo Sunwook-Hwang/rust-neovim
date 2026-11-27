@@ -9,3 +9,25 @@ lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
 panic = "unwind"
+
+# Keep `reovim-core` and `reovim-lpeg` at opt-level=3 while optimizing mlua glue and xdiff for size.
+[profile.release.package.mlua]
+opt-level = "s"
+
+[profile.release.package.mlua-sys]
+opt-level = "s"
+
+[profile.release.package.parking_lot]
+opt-level = "s"
+
+[profile.release.package.parking_lot_core]
+opt-level = "s"
+
+[profile.release.package.bstr]
+opt-level = "s"
+
+[profile.release.package.smallvec]
+opt-level = "s"
+
+[profile.release.package.xdiff]
+opt-level = "s"

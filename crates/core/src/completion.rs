@@ -991,17 +991,24 @@ export!(reovim_ExpandGeneric, (pattern:*const u8,xp:*mut c_void,expression:*mut 
     let sort = !fuzzy && ![3,28,2,17,14].iter().any(|&index| current == context(h,index));
     let function_sort = [11,30,10].iter().any(|&index| current == context(h,index));
     if sort {
-        let entries = core::slice::from_raw_parts_mut(array.data.cast::<*mut u8>(),array.len as usize);
-        entries.sort_unstable_by(|left,right| {
-            if function_sort {
-                match (**left==b'<',**right==b'<') {
-                    (false,true) => return core::cmp::Ordering::Less,
-                    (true,false) => return core::cmp::Ordering::Greater,
-                    _ => {},
+        fn cmp_plain(left: &*mut u8, right: &*mut u8) -> core::cmp::Ordering {
+            // SAFETY: Both pointers are valid NUL-terminated expansion entries owned by `array`.
+            unsafe { bytes(*left).cmp(bytes(*right)) }
+        }
+        fn cmp_function(left: &*mut u8, right: &*mut u8) -> core::cmp::Ordering {
+            // SAFETY: Both pointers are valid NUL-terminated expansion entries owned by `array`.
+            unsafe {
+                match (**left == b'<', **right == b'<') {
+                    (false, true) => core::cmp::Ordering::Less,
+                    (true, false) => core::cmp::Ordering::Greater,
+                    _ => bytes(*left).cmp(bytes(*right)),
                 }
             }
-            bytes(*left).cmp(bytes(*right))
-        });
+        }
+        let entries = core::slice::from_raw_parts_mut(array.data.cast::<*mut u8>(), array.len as usize);
+        let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering =
+            if function_sort { cmp_function } else { cmp_plain };
+        entries.sort_unstable_by(cmp);
     }
     if fuzzy { h.fuzzy_string_convert(array.data.cast(),matches,array.len,function_sort); }
     else { *matches = array.data.cast(); }

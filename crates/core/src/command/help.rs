@@ -335,11 +335,16 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
         if retired::find_tags(h.io(), count, matches, flags, i32::MAX, ptr::null_mut()) == 1
             && *count > 0
         {
+            fn cmp_help_tag(a: &*mut u8, b: &*mut u8) -> core::cmp::Ordering {
+                // SAFETY: `a` and `b` point to valid NUL-terminated tag entries in `*matches`.
+                unsafe {
+                    reovim_help_compare((a as *const *mut u8).cast(), (b as *const *mut u8).cast())
+                        .cmp(&0)
+                }
+            }
             let slice = core::slice::from_raw_parts_mut(*matches, *count as usize);
-            slice.sort_unstable_by(|a, b| {
-                reovim_help_compare((a as *const *mut u8).cast(), (b as *const *mut u8).cast())
-                    .cmp(&0)
-            });
+            let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering = cmp_help_tag;
+            slice.sort_unstable_by(cmp);
             while *count > id(h, 2) {
                 *count -= 1;
                 reovim_xfree((*(*matches).add(*count as usize)).cast(), allocation(h));

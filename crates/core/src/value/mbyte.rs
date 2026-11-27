@@ -935,7 +935,20 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
             index += 1;
             item = (*item).next;
         }
-        rows.sort_unstable_by_key(|row| (*(*(*row)).first).value.data.number);
+        fn cmp_cellwidth_row(a: &*mut u8, b: &*mut u8) -> core::cmp::Ordering {
+            // SAFETY: Both pointers are valid `*mut List` entries with initialized `first` items.
+            unsafe {
+                let ka = (*(*a.cast::<List>()).first).value.data.number;
+                let kb = (*(*b.cast::<List>()).first).value.data.number;
+                ka.cmp(&kb)
+            }
+        }
+        // SAFETY: `*mut List` and `*mut u8` have identical pointer layout; sharing the
+        // `fn(&*mut u8, &*mut u8)` comparator avoids a dedicated `core::slice::sort` instantiation.
+        let raw_rows =
+            core::slice::from_raw_parts_mut(rows.as_mut_ptr().cast::<*mut u8>(), rows.len());
+        let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering = cmp_cellwidth_row;
+        raw_rows.sort_unstable_by(cmp);
         let _v = &*h.values();
         let table = if len == 0 {
             ptr::null_mut()

@@ -2329,11 +2329,18 @@ impl WindowHost {
         unsafe {
             let slice = core::slice::from_raw_parts_mut(buffers, count);
             let off = crate::value::window::BUFFER_LAST_USED;
-            slice.sort_by(|a, b| {
-                let la = load::<i64>(*a, off);
-                let lb = load::<i64>(*b, off);
-                lb.cmp(&la)
-            });
+            // Stable descending insertion sort over the buffer list; avoids monomorphizing
+            // `alloc::slice::sort_by` for this small cold list.
+            for i in 1..slice.len() {
+                let item = slice[i];
+                let key = load::<i64>(item, off);
+                let mut j = i;
+                while j > 0 && load::<i64>(slice[j - 1], off) < key {
+                    slice[j] = slice[j - 1];
+                    j -= 1;
+                }
+                slice[j] = item;
+            }
         }
     }
     #[inline]
@@ -2385,11 +2392,21 @@ impl WindowHost {
         unsafe {
             let slice = core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count);
             let off = crate::value::window::BUFFER_LAST_USED;
-            slice.sort_by(|a, b| {
-                let la = load::<i64>(a.buffer, off);
-                let lb = load::<i64>(b.buffer, off);
-                lb.cmp(&la)
-            });
+            // Stable descending insertion sort over buffer completions.
+            for i in 1..slice.len() {
+                let item = Entry {
+                    buffer: slice[i].buffer,
+                    name: slice[i].name,
+                };
+                let key = load::<i64>(item.buffer, off);
+                let mut j = i;
+                while j > 0 && load::<i64>(slice[j - 1].buffer, off) < key {
+                    slice[j].buffer = slice[j - 1].buffer;
+                    slice[j].name = slice[j - 1].name;
+                    j -= 1;
+                }
+                slice[j] = item;
+            }
         }
     }
     #[inline]

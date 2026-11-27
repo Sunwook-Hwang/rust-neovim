@@ -596,8 +596,9 @@ fn string_order<const FUNCTIONS: bool>(a: &StringMatch, b: &StringMatch) -> core
 unsafe fn sort_strings<const FUNCTIONS: bool>(matches: *mut StringMatch, count: i32) {
     unsafe {
         if count > 1 {
-            core::slice::from_raw_parts_mut(matches, count as usize)
-                .sort_unstable_by(string_order::<FUNCTIONS>);
+            let cmp: fn(&StringMatch, &StringMatch) -> core::cmp::Ordering =
+                string_order::<FUNCTIONS>;
+            core::slice::from_raw_parts_mut(matches, count as usize).sort_unstable_by(cmp);
         }
     }
 }

@@ -22,7 +22,18 @@ pub unsafe extern "C" fn reovim_init_normal_cmds(
     for (row, entry) in index.iter_mut().enumerate() {
         *entry = row as i16;
     }
-    index.sort_unstable_by_key(|&row| commands[row as usize].key.unsigned_abs());
+    // One-time startup sort over the static normal-mode table (~150 entries); insertion sort
+    // avoids monomorphizing `core::slice::sort` (~8 KiB) for this cold init path.
+    for i in 1..index.len() {
+        let row = index[i];
+        let key = commands[row as usize].key.unsigned_abs();
+        let mut j = i;
+        while j > 0 && commands[index[j - 1] as usize].key.unsigned_abs() > key {
+            index[j] = index[j - 1];
+            j -= 1;
+        }
+        index[j] = row;
+    }
     let linear = index
         .iter()
         .enumerate()
