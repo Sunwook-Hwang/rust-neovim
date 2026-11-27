@@ -467,6 +467,11 @@ runtime!(reovim_lua_unref_global,(_h,state:*mut State,ref_:i32)->(),{
     unreference(state, *(&raw mut crate::startup::globals_retired::nlua_global_refs).cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
 });
 runtime!(reovim_lua_free_ref,(_h,ref_:i32)->(),{
+    #[cfg(feature = "steel")]
+    if let Some(id) = crate::script::steel_keymap_ref(ref_) {
+        crate::steel::free_ref(id);
+        return;
+    }
     unreference(*(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>(), *(&raw mut crate::startup::globals_retired::nlua_global_refs).cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
 });
 runtime!(reovim_lua_push_ref,(h,state:*mut State,ref_:i32)->(),{
@@ -476,6 +481,17 @@ runtime!(reovim_lua_push_ref,(h,state:*mut State,ref_:i32)->(),{
 runtime!(reovim_lua_copy_ref,(_h,original:i32)->i32,{
     if original == -2 {
         return -2;
+    }
+    #[cfg(feature = "steel")]
+    if let Some(id) = crate::script::steel_keymap_ref(original) {
+        let copy = crate::steel::copy_ref(id);
+        if copy <= 0 {
+            return -2;
+        }
+        return crate::script::steel_keymap_slot(copy).unwrap_or_else(|| {
+            crate::steel::free_ref(copy);
+            -2
+        });
     }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     lua_rawgeti(state, REGISTRY, original);
@@ -583,6 +599,10 @@ runtime!(reovim_lua_table_callable,(_h,value:*const Value)->*mut u8,{
     name
 });
 runtime!(reovim_lua_ref_is_function,(_h,ref_:i32)->bool,{
+    #[cfg(feature = "steel")]
+    if let Some(id) = crate::script::steel_keymap_ref(ref_) {
+        return crate::steel::ref_value(id).is_some_and(|v| v.is_function());
+    }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     lua_rawgeti(state, REGISTRY, ref_);
     let result = lua_type(state, -1) == 6;
@@ -691,6 +711,10 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
     pop_result(state, mode, arena, top, error)
 });
 runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
+    #[cfg(feature = "steel")]
+    if let Some(id) = crate::script::steel_keymap_ref(ref_) {
+        return crate::steel::call_lua_ref_compat(fast, id, name, args, mode, arena, error);
+    }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     let top = lua_gettop(state);
     lua_rawgeti(state, REGISTRY, ref_);

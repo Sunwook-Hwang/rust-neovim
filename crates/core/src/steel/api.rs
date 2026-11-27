@@ -64,6 +64,42 @@ mod generated {
 }
 pub(crate) use generated::build_api_module;
 
+/// Native Steel implementation of `nvim_buf_call(buffer, fun)`.
+///
+/// Switches the current buffer context to `buf_id`, invokes `fun` directly in
+/// Steel (preserving arbitrary `SteelVal` return values without LuaJIT), and
+/// restores buffer context on return, error, or panic.
+pub(crate) fn buf_call_steel(buf_id: i32, fun: &SteelVal) -> Result<SteelVal, SteelErr> {
+    if !fun.is_function() {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "Invalid 'fun': expected function".into(),
+        ));
+    }
+    crate::api::buffer::buf_call(buf_id, || {
+        crate::steel::call_value(fun.clone(), Vec::new()).map_err(|e| crate::steel::error_text(&e))
+    })
+    .map_err(|msg| SteelErr::new(ErrorKind::Generic, msg))
+}
+
+/// Native Steel implementation of `nvim_win_call(window, fun)`.
+///
+/// Switches the current window context to `win_id`, invokes `fun` directly in
+/// Steel (preserving arbitrary `SteelVal` return values without LuaJIT), and
+/// restores window context on return, error, or panic.
+pub(crate) fn win_call_steel(win_id: i32, fun: &SteelVal) -> Result<SteelVal, SteelErr> {
+    if !fun.is_function() {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "Invalid 'fun': expected function".into(),
+        ));
+    }
+    crate::api::window::win_call(win_id, || {
+        crate::steel::call_value(fun.clone(), Vec::new()).map_err(|e| crate::steel::error_text(&e))
+    })
+    .map_err(|msg| SteelErr::new(ErrorKind::Generic, msg))
+}
+
 /// Implementation backing the `nvim_exec_steel(code, args)` API method across
 /// RPC, Lua, and Steel.
 ///

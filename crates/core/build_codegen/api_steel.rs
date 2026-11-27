@@ -108,6 +108,7 @@ fn emit_steel_api_fn(
     let api_name = &f.name;
     let direct_buffer_lines = api_name == "nvim_buf_get_lines";
     let borrowed_buffer_lines = api_name == "nvim_buf_set_lines";
+    let direct_context_call = matches!(api_name.as_str(), "nvim_buf_call" | "nvim_win_call");
     let nargs = f.parameters.len();
     let plural = if nargs == 1 { "" } else { "s" };
 
@@ -198,7 +199,7 @@ fn emit_steel_api_fn(
     }
 
     let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    if !direct_buffer_lines && !borrowed_buffer_lines {
+    if !direct_buffer_lines && !borrowed_buffer_lines && !direct_context_call {
         extern_fns
             .entry(api_name.clone())
             .or_insert((extern_params, ret_rust_ty.clone()));
@@ -266,7 +267,7 @@ fn emit_steel_api_fn(
     )
     .unwrap();
 
-    if !direct_buffer_lines {
+    if !direct_buffer_lines && !direct_context_call {
         code.push_str("            let mut arena = ArenaGuard::new();\n");
     }
 
@@ -318,6 +319,9 @@ fn emit_steel_api_fn(
                 takes_arena,
                 err_param,
             } => {
+                if direct_context_call && *idx == 1 {
+                    continue;
+                }
                 let arena_arg = if *takes_arena {
                     "arena.as_mut_ptr(), "
                 } else {
@@ -355,7 +359,14 @@ fn emit_steel_api_fn(
         api_name.as_str()
     };
     let call_expr = format!("{callee}({})", rust_call_args.join(", "));
-    if direct_buffer_lines {
+    if direct_context_call {
+        let helper = if api_name == "nvim_buf_call" {
+            "buf_call_steel"
+        } else {
+            "win_call_steel"
+        };
+        writeln!(code, "            {helper}(arg0, &args[1])").unwrap();
+    } else if direct_buffer_lines {
         code.push_str(
             "            let ret = crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, &mut err);\n\
              \x20           if err.kind != -1 {\n\

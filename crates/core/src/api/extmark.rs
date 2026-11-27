@@ -768,7 +768,7 @@ unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
         ];
         for (i, offset) in offsets.iter().enumerate() {
             let v = ptr::addr_of_mut!((*opts).refs[i]);
-            if *v > 0 {
+            if *v != 0 && *v != -2 {
                 p.cast::<u8>().add(*offset).cast::<i32>().write(*v);
                 *v = -2;
             }

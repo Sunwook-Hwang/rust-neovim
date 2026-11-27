@@ -280,6 +280,159 @@ pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, Script
     steel_to_object(&result).map_err(to_script)
 }
 
+/// Dispatch a Steel callback stored behind a negative `LuaRef` slot (`< -2`),
+/// matching `reovim_lua_call_ref_ctx` semantics for decoration providers,
+/// `nvim_open_term` `on_input`, and any other `KeyDict_*` `LuaRef` callback.
+///
+/// # Safety
+/// `name` (when non-null) is a valid NUL-terminated C string; `args.items`
+/// holds `args.size` live `ApiObject` values; `arena` and `error` obey the
+/// `reovim_lua_call_ref_ctx` contract.
+pub(crate) unsafe fn call_lua_ref_compat(
+    fast: bool,
+    id: i32,
+    name: *const u8,
+    args: crate::decoration::ApiArray,
+    mode: i32,
+    arena: *mut crate::allocation::Arena,
+    error: *mut crate::decoration::ApiError,
+) -> crate::decoration::ApiObject {
+    use core::ffi::CStr;
+    use core::ptr;
+
+    use crate::api::helpers::{
+        self, entry_api_set_error as api_set_error, reovim_api_helpers_host,
+    };
+    use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject};
+
+    let nil = ApiObject {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    };
+
+    let mut steel_args = Vec::with_capacity(args.size + usize::from(!name.is_null()));
+    if !name.is_null() {
+        // SAFETY: `name` is a NUL-terminated static callback name from the dispatcher.
+        let s = unsafe { CStr::from_ptr(name.cast()) }.to_string_lossy();
+        steel_args.push(SteelVal::StringV(s.as_ref().into()));
+    }
+    if !args.items.is_null() && args.size > 0 {
+        // SAFETY: `args.items` holds `args.size` live `ApiObject` entries.
+        let items = unsafe { core::slice::from_raw_parts(args.items, args.size) };
+        for item in items {
+            // SAFETY: each `item` is a live `ApiObject`.
+            steel_args.push(unsafe { super::convert::object_to_steel(item) });
+        }
+    }
+
+    let result = if fast {
+        let _fast = crate::script::FastCallbackGuard::enter();
+        super::call_ref_vec(id, steel_args)
+    } else {
+        super::call_ref_vec(id, steel_args)
+    };
+
+    let val = match result {
+        Ok(val) => val,
+        Err(err) => {
+            let text = super::error_text(&err);
+            if !error.is_null() {
+                let mut msg = text;
+                msg.push('\0');
+                // SAFETY: `error` is caller-owned and `msg` is NUL-terminated.
+                unsafe {
+                    api_set_error(error, 0, c"%s".as_ptr().cast(), msg.as_ptr());
+                }
+            } else if fast {
+                crate::script::queue_error("Steel callback", &text);
+            } else {
+                crate::script::report_error("Steel callback", &text);
+            }
+            return nil;
+        }
+    };
+
+    // Match `pop_result` in `lua/executor.rs`: `nil`/`void` returns `kObjectTypeNil`
+    // for all modes except `mode == 3` (multi-return array).
+    if mode != 3 && matches!(val, SteelVal::Void) {
+        return nil;
+    }
+
+    let mut dummy = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let err_out = if error.is_null() {
+        &raw mut dummy
+    } else {
+        error
+    };
+
+    match mode {
+        0 => {
+            // SAFETY: `arena` and `err_out` are live for this call.
+            let obj = unsafe { super::convert::steel_to_object(&val, arena, err_out) };
+            if dummy.kind != -1 {
+                // SAFETY: `dummy` is local and was populated by `steel_to_object`.
+                unsafe { helpers::api_clear_error(&raw mut dummy) };
+                return nil;
+            }
+            obj
+        }
+        1 => ApiObject {
+            kind: 1,
+            data: ApiData {
+                boolean: !matches!(val, SteelVal::Void | SteelVal::BoolV(false)),
+            },
+        },
+        2 => {
+            // SAFETY: `err_out` is live.
+            let slot = unsafe { super::convert::steel_to_keymap_ref(&val, err_out) };
+            if dummy.kind != -1 {
+                // SAFETY: `dummy` is local.
+                unsafe { helpers::api_clear_error(&raw mut dummy) };
+                return nil;
+            }
+            ApiObject {
+                kind: 7,
+                data: ApiData { lua_ref: slot },
+            }
+        }
+        3 => {
+            if matches!(val, SteelVal::Void) {
+                return ApiObject {
+                    kind: 5,
+                    data: ApiData {
+                        array: ApiArray {
+                            size: 0,
+                            capacity: 0,
+                            items: ptr::null_mut(),
+                        },
+                    },
+                };
+            }
+            // SAFETY: `arena` and `err_out` are live.
+            unsafe {
+                let mut arr = helpers::arena_array(&reovim_api_helpers_host, arena, 1);
+                let item = super::convert::steel_to_object(&val, arena, err_out);
+                if (*err_out).kind != -1 {
+                    if dummy.kind != -1 {
+                        helpers::api_clear_error(&raw mut dummy);
+                    }
+                    return nil;
+                }
+                arr.items.write(item);
+                arr.size = 1;
+                ApiObject {
+                    kind: 5,
+                    data: ApiData { array: arr },
+                }
+            }
+        }
+        _ => nil,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::script::{Object, ScriptError, ScriptFn};

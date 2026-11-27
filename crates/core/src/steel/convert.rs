@@ -555,6 +555,8 @@ pub(crate) unsafe fn steel_to_keydict(
     if len == 0 {
         return;
     }
+    let mut luaref_fields: Vec<(usize, i32, &SteelVal)> = Vec::new();
+    let mut present_luarefs = 0u64;
     // Fast path for common small option dicts (<= 8 keys): stack `ApiPair` array with
     // borrowed key slices (keys are only hashed by `get_field`, never stored), avoiding
     // arena `ApiDict` allocation and key-string copies.
@@ -566,10 +568,11 @@ pub(crate) unsafe fn steel_to_keydict(
             },
             value: nil_object(),
         }; 8];
+        let mut api_len = 0usize;
         // SAFETY: `dict` is a zero-initialized `KeyDict_*`, `get_field` matches its layout,
         // and `arena`/`err` are live for this API call.
         unsafe {
-            for (i, (k, val)) in map.iter().enumerate() {
+            for (k, val) in map.iter() {
                 let key_bytes = match k {
                     SteelVal::StringV(s) => s.as_bytes(),
                     SteelVal::SymbolV(s) => s.as_bytes(),
@@ -578,40 +581,125 @@ pub(crate) unsafe fn steel_to_keydict(
                         return;
                     }
                 };
+                let field = get_field(key_bytes.as_ptr(), key_bytes.len());
+                if !field.is_null() && (*field).kind == OBJ_LUAREF {
+                    if !val.is_function() {
+                        set_validation_error(err, c"Expected function for callback option");
+                        return;
+                    }
+                    if (*field).optional >= 0 {
+                        let mask = 1u64 << (*field).optional;
+                        if present_luarefs & mask != 0 {
+                            set_validation_error(err, c"Duplicate callback option");
+                            return;
+                        }
+                        present_luarefs |= mask;
+                    }
+                    luaref_fields.push(((*field).offset, (*field).optional, val));
+                    continue;
+                }
                 let value = steel_to_object(val, arena, err);
                 if (*err).kind != -1 {
                     return;
                 }
-                stack_pairs[i] = ApiPair {
+                stack_pairs[api_len] = ApiPair {
                     key: ApiString {
                         data: key_bytes.as_ptr().cast_mut(),
                         size: key_bytes.len(),
                     },
                     value,
                 };
+                api_len += 1;
             }
-            let api_dict = ApiDict {
-                size: len,
-                capacity: 8,
-                items: stack_pairs.as_mut_ptr(),
-            };
-            let ok = entry_api_dict_to_keydict(dict, get_field, api_dict, err);
-            if !ok && !err_param.is_null() {
-                *err_param = ptr::null();
+            if api_len > 0 {
+                let api_dict = ApiDict {
+                    size: api_len,
+                    capacity: 8,
+                    items: stack_pairs.as_mut_ptr(),
+                };
+                let ok = entry_api_dict_to_keydict(dict, get_field, api_dict, err);
+                if !ok {
+                    if !err_param.is_null() {
+                        *err_param = ptr::null();
+                    }
+                    return;
+                }
             }
         }
-        return;
+    } else {
+        // SAFETY: `dict` is a zero-initialized `KeyDict_*`, `get_field` matches its layout,
+        // and `arena`/`err` are live for this API call.
+        unsafe {
+            let mut api_dict = helpers::arena_dict(&reovim_api_helpers_host, arena, len);
+            let mut api_len = 0usize;
+            for (k, val) in map.iter() {
+                let key_bytes = match k {
+                    SteelVal::StringV(s) => s.as_bytes(),
+                    SteelVal::SymbolV(s) => s.as_bytes(),
+                    _ => {
+                        set_validation_error(err, c"Dict keys must be strings or symbols");
+                        return;
+                    }
+                };
+                let field = get_field(key_bytes.as_ptr(), key_bytes.len());
+                if !field.is_null() && (*field).kind == OBJ_LUAREF {
+                    if !val.is_function() {
+                        set_validation_error(err, c"Expected function for callback option");
+                        return;
+                    }
+                    if (*field).optional >= 0 {
+                        let mask = 1u64 << (*field).optional;
+                        if present_luarefs & mask != 0 {
+                            set_validation_error(err, c"Duplicate callback option");
+                            return;
+                        }
+                        present_luarefs |= mask;
+                    }
+                    luaref_fields.push(((*field).offset, (*field).optional, val));
+                    continue;
+                }
+                let key = bytes_to_arena_string(key_bytes, arena);
+                let value = steel_to_object(val, arena, err);
+                if (*err).kind != -1 {
+                    return;
+                }
+                api_dict.items.add(api_len).write(ApiPair { key, value });
+                api_len += 1;
+            }
+            api_dict.size = api_len;
+            if api_len > 0 {
+                let ok = entry_api_dict_to_keydict(dict, get_field, api_dict, err);
+                if !ok {
+                    if !err_param.is_null() {
+                        *err_param = ptr::null();
+                    }
+                    return;
+                }
+            }
+        }
     }
-    // SAFETY: `dict` is a zero-initialized `KeyDict_*`, `get_field` matches its layout,
-    // and `arena`/`err` are live for this API call.
-    unsafe {
-        let api_dict = steel_to_dict(v, arena, err);
-        if (*err).kind != -1 {
-            return;
-        }
-        let ok = entry_api_dict_to_keydict(dict, get_field, api_dict, err);
-        if !ok && !err_param.is_null() {
-            *err_param = ptr::null();
+
+    if !luaref_fields.is_empty() {
+        // SAFETY: All non-LuaRef fields passed validation; register Steel callback
+        // roots behind negative `LuaRef` slots and clean up if any registration fails.
+        unsafe {
+            let mut registered: Vec<(usize, i32)> = Vec::with_capacity(luaref_fields.len());
+            for (offset, _, val) in luaref_fields {
+                let slot = steel_to_keymap_ref(val, err);
+                if (*err).kind != -1 {
+                    for (_, prev_slot) in registered {
+                        if let Some(id) = crate::script::steel_keymap_ref(prev_slot) {
+                            crate::steel::free_ref(id);
+                        }
+                    }
+                    return;
+                }
+                registered.push((offset, slot));
+            }
+            for (offset, slot) in registered {
+                dict.byte_add(offset).cast::<i32>().write(slot);
+            }
+            *dict.cast::<u64>() |= present_luarefs;
         }
     }
 }
@@ -822,7 +910,10 @@ pub(crate) unsafe fn object_to_steel(v: &ApiObject) -> SteelVal {
             OBJ_ARRAY => array_to_steel(v.data.array),
             OBJ_DICT => dict_to_steel(v.data.dict),
             OBJ_BUFFER | OBJ_WINDOW | OBJ_TABPAGE => handle_to_steel(v.data.integer as i32),
-            OBJ_LUAREF => SteelVal::IntV(v.data.lua_ref as isize),
+            OBJ_LUAREF => match crate::script::steel_keymap_ref(v.data.lua_ref) {
+                Some(id) => crate::steel::ref_value(id).unwrap_or(SteelVal::Void),
+                None => SteelVal::IntV(v.data.lua_ref as isize),
+            },
             SCRIPT_REF => match script_ref_parts(v) {
                 Some((ScriptEngine::Steel, id)) => {
                     crate::steel::ref_value(id).unwrap_or(SteelVal::Void)
