@@ -38,11 +38,7 @@ fn format_record(entry: &str, detail: Option<&str>) -> String {
         let trimmed = d.trim();
         if !trimmed.is_empty() {
             out.push_str(",\"detail\":\"");
-            let mut count = 0usize;
-            for ch in trimmed.chars() {
-                if count >= 160 {
-                    break;
-                }
+            for ch in trimmed.chars().take(160) {
                 match ch {
                     '"' => out.push_str("\\\""),
                     '\\' => out.push_str("\\\\"),
@@ -50,7 +46,6 @@ fn format_record(entry: &str, detail: Option<&str>) -> String {
                     c if (c as u32) < 0x20 => {}
                     c => out.push(c),
                 }
-                count += 1;
             }
             out.push('"');
         }
