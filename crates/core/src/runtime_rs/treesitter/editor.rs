@@ -437,6 +437,19 @@ fn take_edits(buf: i32) -> Option<Vec<crate::lua::converter::treesitter::Edit>> 
 struct ActiveHighlightBuf {
     lang: String,
     ts_lang: *const c_void,
+    orig_spelloptions: Option<String>,
+}
+
+/// Appends a comma-separated option token (e.g. `noplainbuffer`) to `current` if absent.
+fn append_comma_option(current: &str, token: &str) -> String {
+    if current.split(',').any(|part| part == token) {
+        return current.to_string();
+    }
+    if current.is_empty() {
+        token.to_string()
+    } else {
+        format!("{current},{token}")
+    }
 }
 
 /// Decides whether a highlight span `[span_start, span_end)` should be emitted during an
@@ -3033,15 +3046,72 @@ pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
         let _ = get_or_compile_query(ts_lang, &resolved);
         attach_edit_log(buf_handle);
 
+        let existing_spellopts = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            cell.borrow()
+                .get(&buf_handle)
+                .and_then(|e| e.orig_spelloptions.clone())
+        });
+        let orig_spelloptions = existing_spellopts.or_else(|| {
+            match crate::runtime_rs::lsp::api::call(
+                "nvim_get_option_value",
+                &[
+                    crate::script::Object::Str("spelloptions".to_string()),
+                    crate::script::Object::Dict(vec![(
+                        "buf".to_string(),
+                        crate::script::Object::Int(i64::from(buf_handle)),
+                    )]),
+                ],
+            ) {
+                Ok(crate::script::Object::Str(s)) => Some(s),
+                _ => None,
+            }
+        });
+
         ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
             cell.borrow_mut().insert(
                 buf_handle,
                 ActiveHighlightBuf {
                     lang: resolved.clone(),
                     ts_lang,
+                    orig_spelloptions: orig_spelloptions.clone(),
                 },
             );
         });
+
+        // Match upstream `vim/treesitter/highlighter.lua:171-189`: clear Vim regex syntax
+        // and mark `b:ts_highlight = v:true` so regex syntax and Tree-sitter never run
+        // simultaneously on the same buffer.
+        let buf_opt_scope = crate::script::Object::Dict(vec![(
+            "buf".to_string(),
+            crate::script::Object::Int(i64::from(buf_handle)),
+        )]);
+        let _ = crate::runtime_rs::lsp::api::call(
+            "nvim_set_option_value",
+            &[
+                crate::script::Object::Str("syntax".to_string()),
+                crate::script::Object::Str(String::new()),
+                buf_opt_scope.clone(),
+            ],
+        );
+        let _ = crate::runtime_rs::lsp::api::call(
+            "nvim_buf_set_var",
+            &[
+                crate::script::Object::Int(i64::from(buf_handle)),
+                crate::script::Object::Str("ts_highlight".to_string()),
+                crate::script::Object::Bool(true),
+            ],
+        );
+        let updated_spell =
+            append_comma_option(orig_spelloptions.as_deref().unwrap_or(""), "noplainbuffer");
+        let _ = crate::runtime_rs::lsp::api::call(
+            "nvim_set_option_value",
+            &[
+                crate::script::Object::Str("spelloptions".to_string()),
+                crate::script::Object::Str(updated_spell),
+                buf_opt_scope,
+            ],
+        );
+
         ensure_providers_registered(ns_id);
         crate::screen::retired::redraw_buf_later(buf_ptr, 40);
     }
@@ -3058,10 +3128,10 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
         FOLD_LEVEL_CACHE.with(|cell| {
             cell.borrow_mut().remove(&buf_handle);
         });
-        let became_empty = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+        let (removed, became_empty) = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
             let mut map = cell.borrow_mut();
-            map.remove(&buf_handle);
-            map.is_empty()
+            let removed = map.remove(&buf_handle);
+            (removed, map.is_empty())
         });
         PARSED_TREE_CACHE.with(|cache_cell| {
             for ((b, _), cached) in cache_cell.borrow_mut().iter_mut() {
@@ -3073,6 +3143,28 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
         });
         let buf_ptr = find_buffer_ptr(buf_handle);
         if !buf_ptr.is_null() {
+            if let Some(entry) = removed {
+                if let Some(orig) = entry.orig_spelloptions {
+                    let _ = crate::runtime_rs::lsp::api::call(
+                        "nvim_set_option_value",
+                        &[
+                            crate::script::Object::Str("spelloptions".to_string()),
+                            crate::script::Object::Str(orig),
+                            crate::script::Object::Dict(vec![(
+                                "buf".to_string(),
+                                crate::script::Object::Int(i64::from(buf_handle)),
+                            )]),
+                        ],
+                    );
+                }
+                let _ = crate::runtime_rs::lsp::api::call(
+                    "nvim_buf_del_var",
+                    &[
+                        crate::script::Object::Int(i64::from(buf_handle)),
+                        crate::script::Object::Str("ts_highlight".to_string()),
+                    ],
+                );
+            }
             let ns_id = get_hl_namespace();
             crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
             crate::screen::retired::redraw_buf_later(buf_ptr, 40);
@@ -3918,6 +4010,19 @@ mod tests {
         assert_eq!(
             compute_fold_levels_from_ranges(&[(0, 2, 1), (2, 4, 1)], 5, 1, 20),
             vec![">1", "1", ">1", "1", "1"]
+        );
+    }
+
+    #[test]
+    fn append_comma_option_avoids_duplicates() {
+        assert_eq!(append_comma_option("", "noplainbuffer"), "noplainbuffer");
+        assert_eq!(
+            append_comma_option("camel", "noplainbuffer"),
+            "camel,noplainbuffer"
+        );
+        assert_eq!(
+            append_comma_option("camel,noplainbuffer", "noplainbuffer"),
+            "camel,noplainbuffer"
         );
     }
 }

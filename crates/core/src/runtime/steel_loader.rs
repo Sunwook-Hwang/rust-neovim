@@ -219,21 +219,7 @@ pub(crate) fn steel_replaced_runtime_ftplugin_name(raw: &[u8]) -> Option<&'stati
 }
 
 fn start_steel_ts_ftplugin(lang: &str) {
-    if crate::runtime_rs::treesitter::start_in_editor(0, Some(lang)).is_ok() {
-        // Match upstream `vim/treesitter/highlighter.lua:171-189`:
-        // clear Vim regex syntax and set `b:ts_highlight = v:true` so
-        // `syntax.vim`'s `syntaxset` FileType autocmd skips `set syntax=<ft>`.
-        for cmd in [
-            c"setlocal syntax=",
-            c"let b:ts_highlight = v:true",
-            c"setlocal spelloptions+=noplainbuffer",
-        ] {
-            // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
-            unsafe {
-                crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
-            }
-        }
-    }
+    let _ = crate::runtime_rs::treesitter::start_in_editor(0, Some(lang));
 }
 
 /// Execute the native Rust/Steel/Vimscript equivalent of an upstream `$VIMRUNTIME/ftplugin/<ft>.lua`
