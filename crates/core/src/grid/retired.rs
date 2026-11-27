@@ -121,7 +121,7 @@ entry!("schar_len",entry_schar_len,(sc:u32)->usize,abi::reovim_grid_schar_len(sc
 entry!("schar_cells",entry_schar_cells,(sc:u32)->i32,abi::reovim_grid_schar_cells(sc,H));
 entry!("schar_get_first_codepoint",entry_schar_get_first_codepoint,(sc:u32)->i32,
     abi::reovim_grid_schar_get_first_codepoint(sc,H));
-entry!("schar_get_ascii",entry_schar_get_ascii,(sc:u32)->c_char,abi::reovim_grid_schar_get_ascii(sc,H));
+entry!("schar_get_ascii",entry_schar_get_ascii,(sc:u32)->c_char,abi::reovim_grid_schar_get_ascii(sc,H) as c_char);
 entry!("line_do_arabic_shape",entry_line_do_arabic_shape,(buf:*mut u32,cols:i32)->(),
     abi::reovim_grid_line_do_arabic_shape(buf,cols,H));
 entry!("grid_clear_line",entry_grid_clear_line,(grid:*mut Grid,off:usize,width:i32,valid:bool)->(),
@@ -173,3 +173,24 @@ entry!("grid_draw_border",entry_grid_draw_border,(grid:*mut Grid,config:*mut c_v
 entry!("get_win_by_grid_handle",entry_get_win_by_grid_handle,(handle:i32)->Window,
     abi::reovim_grid_get_win_by_grid_handle(handle,H));
 entry!("schar_from_char",entry_schar_from_char,(c:i32)->u32,abi::reovim_grid_schar_from_char(c,H));
+
+#[cfg(test)]
+mod tests {
+    use super::entry_schar_get_ascii;
+    use core::ffi::c_char;
+
+    #[test]
+    fn entry_schar_get_ascii_returns_platform_c_char() {
+        for b in 1u8..128 {
+            let sc = u32::from_ne_bytes([b, 0, 0, 0]);
+            // SAFETY: `entry_schar_get_ascii` is pure and ignores the host table.
+            let got: c_char = unsafe { entry_schar_get_ascii(sc) };
+            assert_eq!(got, b as c_char);
+        }
+        // SAFETY: `entry_schar_get_ascii` is pure and ignores the host table.
+        assert_eq!(unsafe { entry_schar_get_ascii(0) }, 0 as c_char);
+        let non_ascii = u32::from_ne_bytes([0xc3, 0xa9, 0, 0]);
+        // SAFETY: `entry_schar_get_ascii` is pure and ignores the host table.
+        assert_eq!(unsafe { entry_schar_get_ascii(non_ascii) }, 0 as c_char);
+    }
+}

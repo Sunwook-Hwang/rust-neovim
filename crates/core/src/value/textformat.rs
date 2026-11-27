@@ -1,6 +1,6 @@
 //! Text formatting: gq/gw, auto-wrap while typing and 'formatexpr'.
 use crate::value::mbyte::Position;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::ptr;
 
 const INSCHAR_FORMAT: i32 = 1;
@@ -105,7 +105,7 @@ unsafe fn internal_format(
             cc = retired::gchar_cursor();
             if white(cc) {
                 save_char = cc;
-                retired::pchar_cursor(b'x' as i8);
+                retired::pchar_cursor(b'x' as c_char);
             }
         }
 
@@ -489,7 +489,7 @@ unsafe fn internal_format(
 
         if save_char != 0 {
             // put back space after cursor
-            retired::pchar_cursor(save_char as i8);
+            retired::pchar_cursor(save_char as c_char);
         }
 
         *field::<i32>(*retired::curwin(), retired::W_P_LBR) = has_lbr;

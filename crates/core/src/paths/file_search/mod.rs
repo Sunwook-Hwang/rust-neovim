@@ -397,7 +397,7 @@ static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
     exists: crate::filesystem::reovim_os_path_exists,
     suffixes: fs_suffixes,
     simplify: simplify_filename,
-    signed_char: core::ffi::c_char::MIN < 0,
+    signed_char: core::ffi::c_char::MIN != 0,
     trace: None,
 };
 

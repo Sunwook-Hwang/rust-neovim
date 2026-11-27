@@ -409,11 +409,11 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub(crate) fn sched_get_priority_max(policy: c_int) -> c_int;
     #[cfg(unix)]
-    pub(crate) fn pthread_getname_np(thread: usize, name: *mut i8, len: usize) -> c_int;
+    pub(crate) fn pthread_getname_np(thread: usize, name: *mut c_char, len: usize) -> c_int;
     #[cfg(target_os = "macos")]
-    pub(crate) fn pthread_setname_np(name: *const i8) -> c_int;
+    pub(crate) fn pthread_setname_np(name: *const c_char) -> c_int;
     #[cfg(target_os = "linux")]
-    pub(crate) fn pthread_setname_np(thread: usize, name: *const i8) -> c_int;
+    pub(crate) fn pthread_setname_np(thread: usize, name: *const c_char) -> c_int;
     #[cfg(target_os = "linux")]
     pub(crate) fn sched_getcpu() -> c_int;
     #[cfg(target_os = "linux")]
