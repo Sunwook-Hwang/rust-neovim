@@ -487,3 +487,60 @@ assert(e_count >= 80, 'errno count=' .. tostring(e_count))
         lua::lua_close(l);
     }
 }
+
+#[test]
+fn f1_released_thread_id_returns_esrch_without_fault() {
+    // SAFETY: Owns an isolated LuaJIT state with its own libuv loop.
+    unsafe {
+        let l = lua::luaL_newstate();
+        assert!(!l.is_null());
+        lua::luaL_openlibs(l);
+        assert_eq!(super::module::open_common(l), 1);
+        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
+        eval_lua(
+            l,
+            br#"
+local function released(th, label)
+  for _, m in ipairs({ 'join', 'detach', 'getpriority' }) do
+    local r, msg, name = th[m](th)
+    assert(r == nil and name == 'ESRCH' and msg:match('^ESRCH: '), label .. ':' .. m .. ' -> ' .. tostring(msg))
+  end
+  local r1, _, n1 = th:setpriority(0)
+  assert(r1 == nil and n1 == 'ESRCH', label .. ':setpriority')
+  local r2, _, n2 = th:getaffinity()
+  assert(r2 == nil and n2 == 'ESRCH', label .. ':getaffinity')
+  local r3, _, n3 = th:setaffinity({ true })
+  assert(r3 == nil and n3 == 'ESRCH', label .. ':setaffinity')
+  assert(tostring(th):find('uv_thread_t', 1, true), label .. ':tostring')
+  assert(th == th, label .. ':eq')
+end
+
+-- join twice
+local a = assert(uv.new_thread(function() end))
+assert(a:join() == true)
+released(a, 'join+join')
+
+-- detach then join, detach twice
+local b = assert(uv.new_thread(function() end))
+assert(b:detach() == true)
+released(b, 'detach+*')
+assert(uv.run('default') == false)
+
+-- unjoined thread is joined by its exit notification, then user calls must not reuse the ID
+local c = assert(uv.new_thread(function() end))
+assert(uv.run('default') == false)
+released(c, 'auto-joined')
+
+-- module-level aliases take the same guard
+local d = assert(uv.new_thread(function() end))
+assert(uv.thread_join(d) == true)
+local r, _, n = uv.thread_join(d)
+assert(r == nil and n == 'ESRCH', 'uv.thread_join twice')
+r, _, n = uv.thread_detach(d)
+assert(r == nil and n == 'ESRCH', 'uv.thread_detach after join')
+collectgarbage('collect')
+"#,
+        );
+        lua::lua_close(l);
+    }
+}

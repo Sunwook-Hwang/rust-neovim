@@ -169,6 +169,22 @@ unsafe fn check_thread(l: *mut State, index: i32) -> *mut ThreadHandle {
     unsafe { luajit::luaL_checkudata(l, index, THREAD_MT.as_ptr().cast()).cast() }
 }
 
+/// Returns the thread handle at `index`, or raises `ESRCH` once its native ID was released.
+///
+/// `join`, `detach`, and the exit notification clear `tid` to 0. Passing that 0 (or the
+/// stale ID) to `pthread_join`/`pthread_detach`/`pthread_*sched*`/`pthread_*affinity_np` is
+/// undefined: macOS returns `ESRCH`, glibc dereferences the descriptor and faults.
+unsafe fn check_live_thread(l: *mut State, index: i32) -> Result<*mut ThreadHandle, i32> {
+    // SAFETY: The caller provides a live Lua state with the thread metatable registered.
+    unsafe {
+        let th = check_thread(l, index);
+        if (*th).tid == 0 {
+            return Err(error(l, -libc::ESRCH));
+        }
+        Ok(th)
+    }
+}
+
 unsafe fn new_thread_userdata(l: *mut State, id: usize) -> *mut ThreadHandle {
     // SAFETY: Lua owns the userdata and provides storage aligned for `ThreadHandle`.
     unsafe {
@@ -339,10 +355,13 @@ unsafe extern "C-unwind" fn luv_thread_equal(l: *mut State) -> i32 {
 }
 
 unsafe fn finish_thread(l: *mut State, detach: bool) -> i32 {
-    // SAFETY: Lua checks the live `ThreadHandle`. luv 1.52.1-0 forwards every join/detach
-    // call to libuv, including calls after the native thread ID has been cleared.
+    // SAFETY: Lua checks the `ThreadHandle`; `check_live_thread` rejects a released ID
+    // before it reaches `pthread_join`/`pthread_detach`.
     unsafe {
-        let th = check_thread(l, 1);
+        let th = match check_live_thread(l, 1) {
+            Ok(th) => th,
+            Err(ret) => return ret,
+        };
         let status = if detach {
             native_thread::uv_thread_detach(&raw mut (*th).tid)
         } else {
@@ -370,7 +389,10 @@ unsafe extern "C-unwind" fn luv_thread_detach(l: *mut State) -> i32 {
 unsafe extern "C-unwind" fn luv_thread_getpriority(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state with a `uv_thread` userdata at index 1.
     unsafe {
-        let th = check_thread(l, 1);
+        let th = match check_live_thread(l, 1) {
+            Ok(th) => th,
+            Err(ret) => return ret,
+        };
         let mut prio = 0i32;
         let ret = native_thread::uv_thread_getpriority((*th).tid, &mut prio);
         if ret < 0 {
@@ -384,7 +406,10 @@ unsafe extern "C-unwind" fn luv_thread_getpriority(l: *mut State) -> i32 {
 unsafe extern "C-unwind" fn luv_thread_setpriority(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state with a `uv_thread` userdata at index 1.
     unsafe {
-        let th = check_thread(l, 1);
+        let th = match check_live_thread(l, 1) {
+            Ok(th) => th,
+            Err(ret) => return ret,
+        };
         let prio = luajit::luaL_checkinteger(l, 2) as i32;
         let ret = native_thread::uv_thread_setpriority((*th).tid, prio);
         if ret < 0 {
@@ -398,7 +423,10 @@ unsafe extern "C-unwind" fn luv_thread_setpriority(l: *mut State) -> i32 {
 unsafe extern "C-unwind" fn luv_thread_getaffinity(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state with a `uv_thread` userdata at index 1.
     unsafe {
-        let th = check_thread(l, 1);
+        let th = match check_live_thread(l, 1) {
+            Ok(th) => th,
+            Err(ret) => return ret,
+        };
         let default_size = native_thread::uv_cpumask_size();
         if default_size < 0 {
             return error(l, default_size);
@@ -430,7 +458,10 @@ unsafe extern "C-unwind" fn luv_thread_getaffinity(l: *mut State) -> i32 {
 unsafe extern "C-unwind" fn luv_thread_setaffinity(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state with `uv_thread` at 1 and mask table at 2.
     unsafe {
-        let th = check_thread(l, 1);
+        let th = match check_live_thread(l, 1) {
+            Ok(th) => th,
+            Err(ret) => return ret,
+        };
         luajit::luaL_checktype(l, 2, 5);
         let get_old = luajit::lua_toboolean(l, 3) != 0;
         let min_size = native_thread::uv_cpumask_size();
@@ -491,7 +522,10 @@ unsafe extern "C-unwind" fn luv_thread_getcpu(l: *mut State) -> i32 {
 unsafe extern "C-unwind" fn luv_thread_getname(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state with a `uv_thread` userdata at index 1.
     unsafe {
-        let th = check_thread(l, 1);
+        let th = match check_live_thread(l, 1) {
+            Ok(th) => th,
+            Err(ret) => return ret,
+        };
         let mut buf = [0u8; 64];
         let ret = native_thread::uv_thread_getname(
             &raw mut (*th).tid,
