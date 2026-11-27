@@ -1832,6 +1832,7 @@ runtime!(reovim_lua_init,(h,args:*mut *mut u8,count:i32,arg0:i32)->(),{
     *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>() = state;
     *(&raw mut crate::lua::converter::executor::retired::active_lstate).cast::<*mut crate::lua::converter::State>() = state;
     retired::reovim_lua_record_main_thread();
+    crate::api::paste::remember_stock_lua_paste(state);
     reovim_lua_init_argv(state, args, count, arg0, h);
 });
 

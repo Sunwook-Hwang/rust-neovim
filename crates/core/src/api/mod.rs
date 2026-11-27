@@ -7,6 +7,7 @@ pub mod dispatch_retired;
 pub mod extmark;
 pub mod helpers;
 pub mod options;
+pub(crate) mod paste;
 pub mod vim;
 pub mod win_config;
 pub mod window;
