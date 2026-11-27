@@ -29,7 +29,7 @@ const DIAG_NONE: u8 = 5;
 #[derive(Clone)]
 struct IndexedItem {
     label: String,
-    label_lower: Vec<u8>,
+    label_c: Vec<u8>,
     sanitized: String,
     diag_rank: u8,
     order: i64,
@@ -82,116 +82,55 @@ fn sanitize_control_chars(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-#[inline]
-fn is_separator(b: u8) -> bool {
-    matches!(
-        b,
-        b'/' | b'\\' | b'_' | b'-' | b'.' | b' ' | b':' | b'(' | b')' | b'[' | b']'
-    )
+const FUZZY_MAX_MATCHES: usize = 256;
+
+fn to_c_bytes(s: &[u8]) -> Vec<u8> {
+    let end = s.iter().position(|&b| b == 0).unwrap_or(s.len());
+    let mut out = Vec::with_capacity(end + 1);
+    out.extend_from_slice(&s[..end]);
+    out.push(0);
+    out
 }
 
-/// Fast Vim-like fuzzy subsequence scorer on UTF-8 bytes.
-///
-/// Rejects non-matching candidates in a single forward pass with zero heap
-/// allocation, then scores boundary, camelCase, consecutive, and exact-case
-/// matches while penalizing gaps and leading offset.
+/// Runs Neovim's native `fuzzy_match` (`crates/core/src/fuzzy.rs`) on NUL-terminated
+/// UTF-8 byte buffers, returning `(score, first_match_byte_offset)` on match.
+fn native_fuzzy_match(text_c: &[u8], pat_c: &[u8], sequence: bool) -> Option<(i32, usize)> {
+    let mut score: i32 = 0;
+    let mut matches = [0u32; FUZZY_MAX_MATCHES];
+    // SAFETY: `text_c` and `pat_c` are valid NUL-terminated buffers, `matches` holds
+    // `FUZZY_MAX_MATCHES` entries, and `reovim_fuzzy_host` is a process-lifetime static table.
+    let ok = unsafe {
+        crate::fuzzy::reovim_fuzzy_match(
+            text_c.as_ptr().cast_mut(),
+            pat_c.as_ptr(),
+            sequence,
+            &mut score,
+            matches.as_mut_ptr(),
+            FUZZY_MAX_MATCHES as i32,
+            &raw const crate::fuzzy::retired::reovim_fuzzy_host,
+        )
+    };
+    if ok {
+        Some((score, matches[0] as usize))
+    } else {
+        None
+    }
+}
+
+/// Scores a single candidate against a query using Neovim's `vim.fn.matchfuzzy` kernel.
+#[cfg(test)]
 pub(crate) fn fuzzy_score(
     haystack_orig: &[u8],
-    haystack_lower: &[u8],
+    _haystack_lower: &[u8],
     needle_orig: &[u8],
-    needle_lower: &[u8],
+    _needle_lower: &[u8],
 ) -> Option<i32> {
-    if needle_lower.is_empty() {
+    if needle_orig.is_empty() {
         return Some(0);
     }
-    if needle_lower.len() > haystack_lower.len() {
-        return None;
-    }
-
-    // Fast greedy forward match + score. For short queries (<= 64 bytes),
-    // compute exact match positions on the stack.
-    let mut score: i32 = 0;
-    let mut h_idx: usize = 0;
-    let mut prev_match: Option<usize> = None;
-
-    for (n_idx, &nb) in needle_lower.iter().enumerate() {
-        let mut found = None;
-        let mut best_pos = None;
-        let mut best_local = i32::MIN;
-
-        // Scan forward from h_idx; prefer boundary/consecutive hits on the first
-        // few occurrences to keep O(N) worst-case cost.
-        let mut scan = h_idx;
-        let mut seen = 0usize;
-        while scan < haystack_lower.len() {
-            if haystack_lower[scan] == nb {
-                if found.is_none() {
-                    found = Some(scan);
-                }
-                let mut local = 10;
-                if let Some(prev) = prev_match {
-                    if scan == prev + 1 {
-                        local += 15;
-                    } else {
-                        let gap = (scan - prev - 1).min(12) as i32;
-                        local -= gap * 2;
-                    }
-                } else {
-                    local -= (scan.min(20)) as i32;
-                }
-                if scan == 0 {
-                    local += 20;
-                } else {
-                    let prev_b = haystack_orig[scan - 1];
-                    if is_separator(prev_b) {
-                        local += 18;
-                    } else if prev_b.is_ascii_lowercase()
-                        && haystack_orig[scan].is_ascii_uppercase()
-                    {
-                        local += 14;
-                    }
-                }
-                if haystack_orig[scan] == needle_orig[n_idx] {
-                    local += 2;
-                }
-                if local > best_local {
-                    best_local = local;
-                    best_pos = Some(scan);
-                }
-                seen += 1;
-                if seen >= 4 || local >= 35 {
-                    break;
-                }
-            }
-            scan += 1;
-        }
-
-        let pos = best_pos.or(found)?;
-        // Verify remaining needle bytes still fit after `pos`; if not, fall back
-        // to the earliest occurrence `found`.
-        let remaining = needle_lower.len() - n_idx - 1;
-        let chosen = if pos + remaining < haystack_lower.len() {
-            pos
-        } else {
-            let first = found?;
-            if first + remaining >= haystack_lower.len() {
-                return None;
-            }
-            first
-        };
-
-        score += if chosen == pos { best_local } else { 10 };
-        prev_match = Some(chosen);
-        h_idx = chosen + 1;
-    }
-
-    // Mild preference for shorter candidates on tie.
-    score -= (haystack_lower.len().min(512) / 16) as i32;
-    Some(score)
-}
-
-fn to_ascii_lower_bytes(s: &str) -> Vec<u8> {
-    s.bytes().map(|b| b.to_ascii_lowercase()).collect()
+    let text_c = to_c_bytes(haystack_orig);
+    let pat_c = to_c_bytes(needle_orig);
+    native_fuzzy_match(&text_c, &pat_c, false).map(|(score, _)| score)
 }
 
 fn extract_hash_string<'a>(val: &'a SteelVal, key: &str) -> Option<&'a str> {
@@ -252,7 +191,7 @@ fn index_items(raw: &[SteelVal], key: &str) -> Vec<IndexedItem> {
             _ => Cow::Borrowed(""),
         };
         let label = label_str.into_owned();
-        let label_lower = to_ascii_lower_bytes(&label);
+        let label_c = to_c_bytes(label.as_bytes());
         let sanitized = sanitize_control_chars(&label).into_owned();
         let diag_rank = extract_hash_string(val, "type")
             .map(diag_rank_of)
@@ -260,7 +199,7 @@ fn index_items(raw: &[SteelVal], key: &str) -> Vec<IndexedItem> {
         let order = extract_hash_int(val, "order").unwrap_or(idx as i64);
         out.push(IndexedItem {
             label,
-            label_lower,
+            label_c,
             sanitized,
             diag_rank,
             order,
@@ -281,34 +220,31 @@ fn match_indexed_items(
         return (0..items.len().min(cap)).collect();
     }
 
-    let needle_orig = query.as_bytes();
-    let needle_lower = to_ascii_lower_bytes(query);
+    let pat_c = to_c_bytes(query.as_bytes());
+    let pat_bytes = &pat_c[..pat_c.len() - 1];
 
-    let mut scored: Vec<(i32, usize)> = Vec::with_capacity(items.len().min(cap.saturating_mul(2)));
+    // Mirror `vim.fn.matchfuzzy` (`reovim_fuzzy_match_in_list`): collect up to `limit`
+    // matching items in input order, then sort by score desc, exact-case prefix match at
+    // `matches[0]` desc, and original index asc.
+    let mut scored: Vec<(i32, bool, usize)> = Vec::with_capacity(items.len().min(cap));
     for (idx, item) in items.iter().enumerate() {
-        if let Some(sc) = fuzzy_score(
-            item.label.as_bytes(),
-            &item.label_lower,
-            needle_orig,
-            &needle_lower,
-        ) {
-            scored.push((sc, idx));
+        if limit > 0 && scored.len() >= limit {
+            break;
+        }
+        if let Some((sc, start)) = native_fuzzy_match(&item.label_c, &pat_c, false) {
+            let text_bytes = &item.label_c[..item.label_c.len() - 1];
+            let exact_prefix = text_bytes.get(start..start + pat_bytes.len()) == Some(pat_bytes);
+            scored.push((sc, exact_prefix, idx));
         }
     }
 
-    let cmp_score = |a: &(i32, usize), b: &(i32, usize)| -> Ordering {
+    scored.sort_unstable_by(|a, b| {
         b.0.cmp(&a.0)
-            .then_with(|| items[a.1].label.len().cmp(&items[b.1].label.len()))
-            .then_with(|| a.1.cmp(&b.1))
-    };
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
 
-    if cap < scored.len() {
-        scored.select_nth_unstable_by(cap, cmp_score);
-        scored.truncate(cap);
-    }
-    scored.sort_unstable_by(cmp_score);
-
-    let mut indices: Vec<usize> = scored.into_iter().map(|(_, idx)| idx).collect();
+    let mut indices: Vec<usize> = scored.into_iter().map(|(_, _, idx)| idx).collect();
     let should_sort_diag = match sort_diagnostics {
         Some(flag) => flag,
         None => indices
