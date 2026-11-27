@@ -19,26 +19,204 @@ use super::{language, start, stop};
 
 const TS_HL_NAMESPACE_NAME: &str = "reovim.treesitter.highlighter";
 
+#[cfg(not(test))]
+struct CachedHighlightQuery {
+    query: *mut c_void,
+    capture_names: Vec<String>,
+    capture_ignored: Vec<bool>,
+    pattern_directives: Vec<(Option<String>, u16)>,
+}
+
+#[cfg(not(test))]
+impl Drop for CachedHighlightQuery {
+    fn drop(&mut self) {
+        if !self.query.is_null() {
+            // SAFETY: `self.query` was allocated by `ts_query_new` and owned by this cache entry.
+            unsafe { ts_query_delete(self.query) };
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InlineRange {
+    start_row: u32,
+    start_col: u32,
+    end_row: u32,
+    end_col: u32,
+    /// Non-empty when the `(inline)` node has excluded named children (e.g. `block_continuation`
+    /// indentation or blockquote `>` prefixes), matching Neovim's `included_ranges` clipping in
+    /// `vim/treesitter/highlighter.lua`.
+    included_subranges: Vec<(u32, u32, u32, u32)>,
+}
+
+/// Subtracts child `(start_row, start_col, end_row, end_col)` ranges from `outer`, returning
+/// empty when `children` is empty (fast path: full `outer` range is included).
+fn compute_included_subranges(
+    outer: (u32, u32, u32, u32),
+    children: &[(u32, u32, u32, u32)],
+) -> Vec<(u32, u32, u32, u32)> {
+    if children.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(children.len() + 1);
+    let mut cur = (outer.0, outer.1);
+    let end = (outer.2, outer.3);
+    for &(cs_row, cs_col, ce_row, ce_col) in children {
+        let c_start = (cs_row, cs_col);
+        let c_end = (ce_row, ce_col);
+        if cur < c_start {
+            out.push((cur.0, cur.1, c_start.0, c_start.1));
+        }
+        if c_end > cur {
+            cur = c_end;
+        }
+    }
+    if cur < end {
+        out.push((cur.0, cur.1, end.0, end.1));
+    }
+    out
+}
+
+/// Clips `spans` against `included_subranges` (when non-empty), matching Neovim's
+/// `Range.intersection(range, outer_range)` in `vim/treesitter/highlighter.lua`.
+fn clip_spans_to_included_ranges(
+    spans: Vec<AppliedSpan>,
+    included_subranges: &[(u32, u32, u32, u32)],
+) -> Vec<AppliedSpan> {
+    if included_subranges.is_empty() {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        let s_pos = (span.start_row, span.start_col);
+        let e_pos = (span.end_row, span.end_col);
+        for &(rs_row, rs_col, re_row, re_col) in included_subranges {
+            let start = s_pos.max((rs_row, rs_col));
+            let end = e_pos.min((re_row, re_col));
+            if start < end {
+                out.push(AppliedSpan {
+                    start_row: start.0,
+                    start_col: start.1,
+                    end_row: end.0,
+                    end_col: end.1,
+                    capture: span.capture.clone(),
+                    priority: span.priority,
+                    conceal: span.conceal.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(test))]
+struct CachedBufTree {
+    cached_tick: i64,
+    tree: *mut c_void,
+    inline_ranges: Vec<InlineRange>,
+    inline_spans_by_range: HashMap<usize, Vec<AppliedSpan>>,
+}
+
+#[cfg(not(test))]
+impl Drop for CachedBufTree {
+    fn drop(&mut self) {
+        if !self.tree.is_null() {
+            // SAFETY: `self.tree` was allocated by `ts_parser_parse_string` and owned here.
+            unsafe { ts_tree_delete(self.tree) };
+        }
+    }
+}
+
+#[cfg(not(test))]
+const MAX_CACHED_TREES: usize = 8;
+
+#[cfg(not(test))]
+struct ActiveHighlightBuf {
+    lang: String,
+    ts_lang: *const c_void,
+    rendered_tick: i64,
+    rendered_ranges_by_win: HashMap<i32, (u32, u32)>,
+}
+
+/// Checks whether `(top, bot)` is already covered for `win_id` (or another window on the same tick).
+fn range_already_rendered(
+    rendered_tick: i64,
+    tick: i64,
+    rendered_ranges_by_win: &HashMap<i32, (u32, u32)>,
+    win_id: i32,
+    top: u32,
+    bot: u32,
+) -> bool {
+    if rendered_tick != tick {
+        return false;
+    }
+    if let Some(&(rtop, rbot)) = rendered_ranges_by_win.get(&win_id)
+        && top >= rtop
+        && bot <= rbot
+    {
+        return true;
+    }
+    rendered_ranges_by_win
+        .values()
+        .any(|&(rtop, rbot)| top >= rtop && bot <= rbot)
+}
+
+/// Selects indices of `InlineRange`s overlapping `[top, bot]` (inclusive).
+fn overlapping_inline_indices(ranges: &[InlineRange], top: u32, bot: u32) -> Vec<usize> {
+    ranges
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, r)| (r.end_row >= top && r.start_row <= bot).then_some(idx))
+        .collect()
+}
+
+#[cfg(not(test))]
+const EAGER_LINE_THRESHOLD: i64 = 64;
+
 thread_local! {
     /// Cached `TSLanguage *` pointers loaded via `DynamicLibrary::keep_loaded`.
     static LOADED_LANGS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
     /// Cached `nvim_create_namespace("reovim.treesitter.highlighter")` id.
     static TS_HL_NS: RefCell<Option<u32>> = const { RefCell::new(None) };
+    /// Cached compiled `highlights.scm` queries, capture tables, and pre-parsed pattern directives.
+    #[cfg(not(test))]
+    static COMPILED_QUERIES: RefCell<HashMap<String, Option<CachedHighlightQuery>>> =
+        RefCell::new(HashMap::new());
+    /// Reusable `TSParser *` handle avoiding per-call parser allocation.
+    #[cfg(not(test))]
+    static REUSABLE_PARSER: core::cell::Cell<*mut c_void> = const { core::cell::Cell::new(ptr::null_mut()) };
+    /// Reusable `TSQueryCursor *` handle avoiding per-call cursor allocation.
+    #[cfg(not(test))]
+    static REUSABLE_CURSOR: core::cell::Cell<*mut c_void> = const { core::cell::Cell::new(ptr::null_mut()) };
+    /// Parsed `TSTree` cache keyed by `(buf_handle, lang)`, retained across `stop`/`start`
+    /// while `changedtick` matches (matching Lua `vim.treesitter.get_parser` caching).
+    #[cfg(not(test))]
+    static PARSED_TREE_CACHE: RefCell<HashMap<(i32, String), CachedBufTree>> =
+        RefCell::new(HashMap::new());
+    /// Active highlighted buffers keyed by resolved positive `buf_handle`.
+    #[cfg(not(test))]
+    static ACTIVE_HIGHLIGHT_BUFS: RefCell<HashMap<i32, ActiveHighlightBuf>> =
+        RefCell::new(HashMap::new());
+    /// Whether the shared `decoration_provider::set_on_win` callback is currently registered.
+    #[cfg(not(test))]
+    static ON_WIN_REGISTERED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 #[cfg(not(test))]
 use crate::ffi::treesitter::{
     ts_node_end_byte, ts_node_end_point, ts_node_named_child, ts_node_named_child_count,
-    ts_node_start_byte, ts_node_start_point, ts_node_type, ts_parser_delete, ts_parser_new,
-    ts_parser_parse_string, ts_parser_set_language, ts_query_capture_count,
-    ts_query_capture_name_for_id, ts_query_cursor_delete, ts_query_cursor_exec,
-    ts_query_cursor_new, ts_query_cursor_next_match, ts_query_delete, ts_query_new,
+    ts_node_start_byte, ts_node_start_point, ts_node_type, ts_parser_new, ts_parser_parse_string,
+    ts_parser_set_language, ts_query_capture_count, ts_query_capture_name_for_id,
+    ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match,
+    ts_query_cursor_set_point_range, ts_query_delete, ts_query_new, ts_query_pattern_count,
     ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete,
     ts_tree_root_node,
 };
 use crate::lua::converter::treesitter::PredicateStep;
 #[cfg(not(test))]
-use crate::lua::converter::treesitter::{Node as TsNode, QueryMatch as TsQueryMatch};
+use crate::lua::converter::treesitter::{
+    Node as TsNode, Point as TsPoint, QueryMatch as TsQueryMatch,
+};
 
 /// Pure-Rust representation of a rendered highlight + conceal span applied to a buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,7 +371,7 @@ fn find_runtime_files(pattern: &str, all: bool) -> Vec<PathBuf> {
     let Ok(cpat) = CString::new(pattern) else {
         return paths;
     };
-    let flags: i32 = if all { 2 } else { 0 }; // DIP_ALL = 2
+    let flags: i32 = if all { 1 } else { 0 }; // DIP_ALL = 1
     // SAFETY: `cpat` is NUL-terminated and `paths` stays pinned on the stack across the callback.
     unsafe {
         crate::runtime::reovim_do_in_runtimepath(
@@ -284,43 +462,20 @@ fn load_highlights_query(lang: &str) -> Option<String> {
 }
 
 #[cfg(not(test))]
-type QuerySpanResult = (Vec<AppliedSpan>, Vec<(u32, u32, u32, u32)>);
-
-#[cfg(not(test))]
-unsafe fn query_spans_on_text(
-    ts_lang: *const c_void,
-    query_src: &str,
-    lang: &str,
-    text: &str,
-    row_offset: u32,
-    col_offset_first_row: u32,
-) -> QuerySpanResult {
-    let mut spans = Vec::new();
-    let mut inline_ranges = Vec::new();
-
-    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; all C tree-sitter objects
-    // created here (`parser`, `tree`, `query`, `cursor`) are deleted before return.
-    unsafe {
-        let parser = ts_parser_new();
-        if parser.is_null() {
-            return (spans, inline_ranges);
-        }
-        if !ts_parser_set_language(parser, ts_lang) {
-            ts_parser_delete(parser);
-            return (spans, inline_ranges);
-        }
-        let tree = ts_parser_parse_string(parser, ptr::null(), text.as_ptr(), text.len() as u32);
-        if tree.is_null() {
-            ts_parser_delete(parser);
-            return (spans, inline_ranges);
-        }
-
-        let root = ts_tree_root_node(tree);
-
-        if lang == "markdown" {
-            collect_inline_nodes(root, &mut inline_ranges);
-        }
-
+unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
+    let already = COMPILED_QUERIES.with(|cache| cache.borrow().contains_key(lang));
+    if already {
+        return COMPILED_QUERIES
+            .with(|cache| cache.borrow().get(lang).is_some_and(Option::is_some));
+    }
+    let Some(query_src) = load_highlights_query(lang) else {
+        COMPILED_QUERIES.with(|cache| {
+            cache.borrow_mut().insert(lang.to_string(), None);
+        });
+        return false;
+    };
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `query_src` is valid UTF-8.
+    let compiled = unsafe {
         let mut err_offset: u32 = 0;
         let mut err_type: i32 = 0;
         let query = ts_query_new(
@@ -330,9 +485,12 @@ unsafe fn query_spans_on_text(
             &raw mut err_offset,
             &raw mut err_type,
         );
-        if !query.is_null() {
+        if query.is_null() {
+            None
+        } else {
             let capture_count = ts_query_capture_count(query);
             let mut capture_names = Vec::with_capacity(capture_count as usize);
+            let mut capture_ignored = Vec::with_capacity(capture_count as usize);
             for cid in 0..capture_count {
                 let mut len: u32 = 0;
                 let ptr = ts_query_capture_name_for_id(query, cid, &raw mut len);
@@ -342,99 +500,263 @@ unsafe fn query_spans_on_text(
                     String::from_utf8_lossy(core::slice::from_raw_parts(ptr, len as usize))
                         .into_owned()
                 };
+                capture_ignored.push(name.starts_with('_'));
                 capture_names.push(name);
             }
-
-            let cursor = ts_query_cursor_new();
-            if !cursor.is_null() {
-                ts_query_cursor_exec(cursor, query, root);
-                let mut m: TsQueryMatch = core::mem::zeroed();
-                while ts_query_cursor_next_match(cursor, &raw mut m) {
-                    let mut step_len: u32 = 0;
-                    let steps_ptr = ts_query_predicates_for_pattern(
-                        query,
-                        u32::from(m.pattern),
-                        &raw mut step_len,
-                    );
-                    let (conceal, priority) = if !steps_ptr.is_null() && step_len > 0 {
-                        let steps = core::slice::from_raw_parts(steps_ptr, step_len as usize);
-                        parse_pattern_directives(steps, |sid| {
-                            let mut slen: u32 = 0;
-                            let sptr = ts_query_string_value_for_id(query, sid, &raw mut slen);
-                            if sptr.is_null() {
-                                String::new()
-                            } else {
-                                String::from_utf8_lossy(core::slice::from_raw_parts(
-                                    sptr,
-                                    slen as usize,
-                                ))
-                                .into_owned()
-                            }
-                        })
-                    } else {
-                        (None, DEFAULT_PRIORITY)
-                    };
-
-                    if m.captures.is_null() {
-                        continue;
-                    }
-                    let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
-                    for cap in caps {
-                        let Some(cap_name) = capture_names.get(cap.index as usize) else {
-                            continue;
-                        };
-                        if cap_name.starts_with('_') {
-                            continue;
-                        }
-                        let sp = ts_node_start_point(cap.node);
-                        let ep = ts_node_end_point(cap.node);
-                        let srow = row_offset + sp.row;
-                        let scol = if sp.row == 0 {
-                            col_offset_first_row + sp.column
+            let pattern_count = ts_query_pattern_count(query);
+            let mut pattern_directives = Vec::with_capacity(pattern_count as usize);
+            for pid in 0..pattern_count {
+                let mut step_len: u32 = 0;
+                let steps_ptr = ts_query_predicates_for_pattern(query, pid, &raw mut step_len);
+                let dir = if !steps_ptr.is_null() && step_len > 0 {
+                    let steps = core::slice::from_raw_parts(steps_ptr, step_len as usize);
+                    parse_pattern_directives(steps, |sid| {
+                        let mut slen: u32 = 0;
+                        let sptr = ts_query_string_value_for_id(query, sid, &raw mut slen);
+                        if sptr.is_null() {
+                            String::new()
                         } else {
-                            sp.column
-                        };
-                        let erow = row_offset + ep.row;
-                        let ecol = if ep.row == 0 {
-                            col_offset_first_row + ep.column
-                        } else {
-                            ep.column
-                        };
-                        if (srow, scol) < (erow, ecol) {
-                            spans.push(AppliedSpan {
-                                start_row: srow,
-                                start_col: scol,
-                                end_row: erow,
-                                end_col: ecol,
-                                capture: cap_name.clone(),
-                                priority,
-                                conceal: conceal.clone(),
-                            });
+                            String::from_utf8_lossy(core::slice::from_raw_parts(
+                                sptr,
+                                slen as usize,
+                            ))
+                            .into_owned()
                         }
-                    }
-                }
-                ts_query_cursor_delete(cursor);
+                    })
+                } else {
+                    (None, DEFAULT_PRIORITY)
+                };
+                pattern_directives.push(dir);
             }
-            ts_query_delete(query);
+            Some(CachedHighlightQuery {
+                query,
+                capture_names,
+                capture_ignored,
+                pattern_directives,
+            })
         }
-        ts_tree_delete(tree);
-        ts_parser_delete(parser);
-    }
-
-    (spans, inline_ranges)
+    };
+    let ok = compiled.is_some();
+    COMPILED_QUERIES.with(|cache| {
+        cache.borrow_mut().insert(lang.to_string(), compiled);
+    });
+    ok
 }
 
 #[cfg(not(test))]
-unsafe fn collect_inline_nodes(node: TsNode, out: &mut Vec<(u32, u32, u32, u32)>) {
+unsafe fn query_spans_on_tree(
+    tree: *const c_void,
+    ts_lang: *const c_void,
+    lang: &str,
+    row_range: Option<(u32, u32)>,
+    row_offset: u32,
+    col_offset_first_row: u32,
+) -> Vec<AppliedSpan> {
+    let mut spans = Vec::new();
+    // SAFETY: `tree` and `ts_lang` are valid live C tree-sitter handles.
+    unsafe {
+        if tree.is_null() || !get_or_compile_query(ts_lang, lang) {
+            return spans;
+        }
+        let root = ts_tree_root_node(tree);
+        let cursor = REUSABLE_CURSOR.with(|cell| {
+            let mut c = cell.get();
+            if c.is_null() {
+                c = ts_query_cursor_new();
+                cell.set(c);
+            }
+            c
+        });
+        if cursor.is_null() {
+            return spans;
+        }
+        if let Some((start_row, end_row)) = row_range {
+            ts_query_cursor_set_point_range(
+                cursor,
+                TsPoint {
+                    row: start_row,
+                    column: 0,
+                },
+                TsPoint {
+                    row: end_row.saturating_add(1),
+                    column: 0,
+                },
+            );
+        } else {
+            ts_query_cursor_set_point_range(
+                cursor,
+                TsPoint { row: 0, column: 0 },
+                TsPoint {
+                    row: u32::MAX,
+                    column: u32::MAX,
+                },
+            );
+        }
+        COMPILED_QUERIES.with(|cache| {
+            let borrow = cache.borrow();
+            let Some(Some(cached)) = borrow.get(lang) else {
+                return;
+            };
+            ts_query_cursor_exec(cursor, cached.query, root);
+            let mut m: TsQueryMatch = core::mem::zeroed();
+            while ts_query_cursor_next_match(cursor, &raw mut m) {
+                let (conceal, priority) = cached
+                    .pattern_directives
+                    .get(usize::from(m.pattern))
+                    .map_or((None, DEFAULT_PRIORITY), |(c, p)| (c.clone(), *p));
+
+                if m.captures.is_null() {
+                    continue;
+                }
+                let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
+                for cap in caps {
+                    let cid = cap.index as usize;
+                    if cached.capture_ignored.get(cid).copied().unwrap_or(true) {
+                        continue;
+                    }
+                    let Some(cap_name) = cached.capture_names.get(cid) else {
+                        continue;
+                    };
+                    let sp = ts_node_start_point(cap.node);
+                    let ep = ts_node_end_point(cap.node);
+                    let srow = row_offset + sp.row;
+                    let scol = if sp.row == 0 {
+                        col_offset_first_row + sp.column
+                    } else {
+                        sp.column
+                    };
+                    let erow = row_offset + ep.row;
+                    let ecol = if ep.row == 0 {
+                        col_offset_first_row + ep.column
+                    } else {
+                        ep.column
+                    };
+                    if (srow, scol) < (erow, ecol) {
+                        spans.push(AppliedSpan {
+                            start_row: srow,
+                            start_col: scol,
+                            end_row: erow,
+                            end_col: ecol,
+                            capture: cap_name.clone(),
+                            priority,
+                            conceal: conceal.clone(),
+                        });
+                    }
+                }
+            }
+        });
+    }
+    spans
+}
+
+#[cfg(not(test))]
+unsafe fn parse_text_to_tree(ts_lang: *const c_void, text: &str) -> *mut c_void {
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `REUSABLE_PARSER` is editor-thread local.
+    unsafe {
+        let parser = REUSABLE_PARSER.with(|cell| {
+            let mut p = cell.get();
+            if p.is_null() {
+                p = ts_parser_new();
+                cell.set(p);
+            }
+            p
+        });
+        if parser.is_null() || !ts_parser_set_language(parser, ts_lang) {
+            return ptr::null_mut();
+        }
+        ts_parser_parse_string(parser, ptr::null(), text.as_ptr(), text.len() as u32)
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn query_spans_on_text(
+    ts_lang: *const c_void,
+    lang: &str,
+    text: &str,
+    row_offset: u32,
+    col_offset_first_row: u32,
+) -> Vec<AppliedSpan> {
+    // SAFETY: `tree` is deleted before return.
+    unsafe {
+        let tree = parse_text_to_tree(ts_lang, text);
+        if tree.is_null() {
+            return Vec::new();
+        }
+        let spans =
+            query_spans_on_tree(tree, ts_lang, lang, None, row_offset, col_offset_first_row);
+        ts_tree_delete(tree);
+        spans
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn read_buffer_range_text(buf_ptr: *mut c_void, range: &InlineRange) -> String {
+    const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
+    let mut out = String::new();
+    for row in range.start_row..=range.end_row {
+        if row > range.start_row {
+            out.push('\n');
+        }
+        // SAFETY: `buf_ptr` is a live `buf_T`; `row + 1` is a 1-based line number; `MEMLINE_HOST` is ZST.
+        let line_ptr = unsafe {
+            crate::storage::memline::reovim_ml_get_buf(
+                buf_ptr,
+                row.saturating_add(1) as i32,
+                &MEMLINE_HOST,
+            )
+        };
+        if line_ptr.is_null() {
+            continue;
+        }
+        // SAFETY: `reovim_ml_get_buf` returns a NUL-terminated line string.
+        let bytes = unsafe { CStr::from_ptr(line_ptr.cast()) }.to_bytes();
+        let start = if row == range.start_row {
+            (range.start_col as usize).min(bytes.len())
+        } else {
+            0
+        };
+        let end = if row == range.end_row {
+            (range.end_col as usize).min(bytes.len()).max(start)
+        } else {
+            bytes.len()
+        };
+        out.push_str(&String::from_utf8_lossy(&bytes[start..end]));
+    }
+    out
+}
+
+#[cfg(not(test))]
+unsafe fn collect_inline_nodes(node: TsNode, out: &mut Vec<InlineRange>) {
     // SAFETY: `node` belongs to a live `TSTree` for the duration of this traversal.
     unsafe {
         let ty = ts_node_type(node);
         if !ty.is_null() && CStr::from_ptr(ty.cast()).to_bytes() == b"inline" {
             let sb = ts_node_start_byte(node);
             let eb = ts_node_end_byte(node);
-            let sp = ts_node_start_point(node);
             if sb < eb {
-                out.push((sb, eb, sp.row, sp.column));
+                let sp = ts_node_start_point(node);
+                let ep = ts_node_end_point(node);
+                let n_children = ts_node_named_child_count(node);
+                let mut child_ranges = Vec::with_capacity(n_children as usize);
+                for i in 0..n_children {
+                    let child = ts_node_named_child(node, i);
+                    let csp = ts_node_start_point(child);
+                    let cep = ts_node_end_point(child);
+                    if (csp.row, csp.column) < (cep.row, cep.column) {
+                        child_ranges.push((csp.row, csp.column, cep.row, cep.column));
+                    }
+                }
+                let included_subranges = compute_included_subranges(
+                    (sp.row, sp.column, ep.row, ep.column),
+                    &child_ranges,
+                );
+                out.push(InlineRange {
+                    start_row: sp.row,
+                    start_col: sp.column,
+                    end_row: ep.row,
+                    end_col: ep.column,
+                    included_subranges,
+                });
             }
             return;
         }
@@ -474,8 +796,11 @@ unsafe fn apply_spans_to_buffer(
     unsafe {
         let decor_host = (&raw const crate::decoration_retired::reovim_decoration_host)
             .cast::<crate::decoration::DecorationHost>();
+        let mut hl_cache: HashMap<&str, i32> = HashMap::new();
         for span in spans {
-            let hl = resolve_capture_hl_id(&span.capture, lang);
+            let hl = *hl_cache
+                .entry(span.capture.as_str())
+                .or_insert_with(|| resolve_capture_hl_id(&span.capture, lang));
             let mut flags: u16 = 0;
             let mut conceal_char: u32 = 0;
             if let Some(ref c) = span.conceal {
@@ -524,8 +849,213 @@ unsafe fn apply_spans_to_buffer(
     }
 }
 
+#[cfg(not(test))]
+unsafe fn resolve_buf_handle(bufnr: i32) -> i32 {
+    if bufnr == 0 {
+        // SAFETY: Editor current buffer is initialized on the main thread.
+        unsafe { crate::api::vim::nvim_get_current_buf() }
+    } else {
+        bufnr
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn get_changedtick(buf_handle: i32) -> i64 {
+    let mut err = crate::decoration::ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `err` is valid on stack.
+    let tick = unsafe {
+        crate::api::buffer::entry_nvim_buf_get_changedtick(buf_handle, (&raw mut err).cast())
+    };
+    if err.kind == -1 { tick } else { -1 }
+}
+
+#[cfg(not(test))]
+unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u32) {
+    // SAFETY: Editor hosts are initialized on the main thread.
+    unsafe {
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return;
+        }
+        let ns_id = get_hl_namespace();
+        let tick = get_changedtick(buf_handle);
+
+        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let map = cell.borrow();
+            let entry = map.get(&buf_handle)?;
+            if range_already_rendered(
+                entry.rendered_tick,
+                tick,
+                &entry.rendered_ranges_by_win,
+                win_id,
+                top,
+                bot,
+            ) {
+                return None;
+            }
+            Some((entry.lang.clone(), entry.ts_lang, entry.rendered_tick))
+        });
+        let Some((lang, ts_lang, prev_rendered_tick)) = active_meta else {
+            return;
+        };
+
+        let mut tree_reparsed = false;
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            if cache.len() >= MAX_CACHED_TREES && !cache.contains_key(&(buf_handle, lang.clone())) {
+                // Evict inactive buffers first; if still at capacity, drop all stale entries.
+                ACTIVE_HIGHLIGHT_BUFS.with(|active_cell| {
+                    let active = active_cell.borrow();
+                    cache.retain(|(b, _), _| active.contains_key(b));
+                });
+                if cache.len() >= MAX_CACHED_TREES {
+                    cache.clear();
+                }
+            }
+            let cached = cache
+                .entry((buf_handle, lang.clone()))
+                .or_insert_with(|| CachedBufTree {
+                    cached_tick: -1,
+                    tree: ptr::null_mut(),
+                    inline_ranges: Vec::new(),
+                    inline_spans_by_range: HashMap::new(),
+                });
+            if cached.cached_tick != tick || cached.tree.is_null() {
+                let text = read_buffer_text(buf_handle, buf_ptr);
+                if !cached.tree.is_null() {
+                    ts_tree_delete(cached.tree);
+                    cached.tree = ptr::null_mut();
+                }
+                cached.inline_ranges.clear();
+                cached.inline_spans_by_range.clear();
+                if !text.is_empty() {
+                    let tree = parse_text_to_tree(ts_lang, &text);
+                    if !tree.is_null() && lang == "markdown" {
+                        collect_inline_nodes(ts_tree_root_node(tree), &mut cached.inline_ranges);
+                    }
+                    cached.tree = tree;
+                }
+                cached.cached_tick = tick;
+                tree_reparsed = true;
+            }
+
+            if tree_reparsed || prev_rendered_tick != tick {
+                crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
+            } else {
+                crate::extmark::extmark_clear(
+                    buf_ptr,
+                    ns_id,
+                    top as i32,
+                    0,
+                    bot.saturating_add(1) as i32,
+                    0,
+                );
+            }
+            if cached.tree.is_null() {
+                return;
+            }
+            let spans = query_spans_on_tree(cached.tree, ts_lang, &lang, Some((top, bot)), 0, 0);
+            apply_spans_to_buffer(buf_ptr, ns_id, &lang, &spans);
+
+            if lang == "markdown"
+                && !cached.inline_ranges.is_empty()
+                && let Ok(inline_lang) = load_ts_language("markdown_inline")
+            {
+                let matching = overlapping_inline_indices(&cached.inline_ranges, top, bot);
+                for idx in matching {
+                    let inline_spans =
+                        cached.inline_spans_by_range.entry(idx).or_insert_with(|| {
+                            let range = &cached.inline_ranges[idx];
+                            let slice = read_buffer_range_text(buf_ptr, range);
+                            let raw_spans = query_spans_on_text(
+                                inline_lang,
+                                "markdown_inline",
+                                &slice,
+                                range.start_row,
+                                range.start_col,
+                            );
+                            clip_spans_to_included_ranges(raw_spans, &range.included_subranges)
+                        });
+                    apply_spans_to_buffer(buf_ptr, ns_id, "markdown_inline", inline_spans);
+                }
+            }
+        });
+
+        ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            if let Some(entry) = cell.borrow_mut().get_mut(&buf_handle) {
+                if entry.rendered_tick != tick {
+                    entry.rendered_ranges_by_win.clear();
+                    entry.rendered_tick = tick;
+                }
+                if entry.rendered_ranges_by_win.len() >= 32
+                    && !entry.rendered_ranges_by_win.contains_key(&win_id)
+                {
+                    entry.rendered_ranges_by_win.clear();
+                }
+                entry.rendered_ranges_by_win.insert(win_id, (top, bot));
+            }
+        });
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn ensure_on_win_registered(ns_id: u32) {
+    if ON_WIN_REGISTERED.get() {
+        return;
+    }
+    let cb = crate::script::ScriptFn::from_closure(|args| {
+        if let [
+            _,
+            crate::script::Object::Int(win),
+            crate::script::Object::Int(buf),
+            crate::script::Object::Int(top),
+            crate::script::Object::Int(bot),
+        ] = args
+        {
+            let top = (*top).max(0) as u32;
+            let bot = (*bot).max(0) as u32;
+            // SAFETY: Invoked on the editor main thread from `reovim_decor_providers_invoke_win`.
+            unsafe { highlight_buffer_range(*buf as i32, *win as i32, top, bot) };
+        }
+        Ok(crate::script::Object::Nil)
+    });
+    if crate::decoration_provider::set_on_win(ns_id, Some(cb)).is_ok() {
+        ON_WIN_REGISTERED.set(true);
+    }
+}
+
+/// Frees all cached Tree-sitter state and parsed `TSTree` handles for `bufnr`
+/// when the buffer is unloaded, deleted, or wiped out (`buf_freeall`).
+pub fn on_buffer_unload(bufnr: i32) {
+    #[cfg(not(test))]
+    {
+        let became_empty = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let mut map = cell.borrow_mut();
+            let existed = map.remove(&bufnr).is_some();
+            existed && map.is_empty()
+        });
+        PARSED_TREE_CACHE.with(|cell| {
+            cell.borrow_mut().retain(|(b, _), _| *b != bufnr);
+        });
+        if became_empty && ON_WIN_REGISTERED.get() {
+            // SAFETY: Editor main thread; unregisters shared `on_win` callback.
+            let ns_id = unsafe { get_hl_namespace() };
+            let _ = crate::decoration_provider::set_on_win(ns_id, None);
+            ON_WIN_REGISTERED.set(false);
+        }
+    }
+    let _ = stop(bufnr);
+}
+
 /// Starts Tree-sitter highlighting (including markdown `conceal` and `markdown_inline`
 /// injections) on a live editor buffer (E-14).
+///
+/// Small buffers (`<= 64` lines, e.g. LSP hover floats) are highlighted immediately;
+/// larger buffers highlight lazily per visible viewport via `decoration_provider::set_on_win`
+/// with `(bufnr, changedtick)` `TSTree` caching.
 pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
     let raw_lang = lang
         .filter(|l| !l.is_empty())
@@ -536,7 +1066,8 @@ pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
     #[cfg(not(test))]
     // SAFETY: Editor hosts are initialized; null `buf_ptr` is handled safely.
     unsafe {
-        let buf_ptr = find_buffer_ptr(bufnr);
+        let buf_handle = resolve_buf_handle(bufnr);
+        let buf_ptr = find_buffer_ptr(buf_handle);
         if buf_ptr.is_null() {
             return Ok(());
         }
@@ -544,37 +1075,29 @@ pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
         crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
 
         let ts_lang = load_ts_language(&resolved)?;
-        let Some(query_src) = load_highlights_query(&resolved) else {
-            return Ok(());
+        let _ = get_or_compile_query(ts_lang, &resolved);
+
+        ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            cell.borrow_mut().insert(
+                buf_handle,
+                ActiveHighlightBuf {
+                    lang: resolved.clone(),
+                    ts_lang,
+                    rendered_tick: -1,
+                    rendered_ranges_by_win: HashMap::new(),
+                },
+            );
+        });
+        ensure_on_win_registered(ns_id);
+
+        let mut err = crate::decoration::ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
         };
-        let text = read_buffer_text(bufnr, buf_ptr);
-        if text.is_empty() {
-            return Ok(());
-        }
-
-        let (spans, inline_ranges) =
-            query_spans_on_text(ts_lang, &query_src, &resolved, &text, 0, 0);
-        apply_spans_to_buffer(buf_ptr, ns_id, &resolved, &spans);
-
-        // Markdown float previews rely on `markdown_inline` for inline code/bold/link conceal.
-        if resolved == "markdown"
-            && !inline_ranges.is_empty()
-            && let Ok(inline_lang) = load_ts_language("markdown_inline")
-            && let Some(inline_query) = load_highlights_query("markdown_inline")
-        {
-            for (sb, eb, srow, scol) in inline_ranges {
-                if let Some(slice) = text.get(sb as usize..eb as usize) {
-                    let (inline_spans, _) = query_spans_on_text(
-                        inline_lang,
-                        &inline_query,
-                        "markdown_inline",
-                        slice,
-                        srow,
-                        scol,
-                    );
-                    apply_spans_to_buffer(buf_ptr, ns_id, "markdown_inline", &inline_spans);
-                }
-            }
+        let line_count =
+            crate::api::buffer::entry_nvim_buf_line_count(buf_handle, (&raw mut err).cast());
+        if err.kind == -1 && line_count > 0 && line_count <= EAGER_LINE_THRESHOLD {
+            highlight_buffer_range(buf_handle, 0, 0, (line_count - 1) as u32);
         }
     }
 
@@ -586,10 +1109,20 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
     #[cfg(not(test))]
     // SAFETY: Clears extmarks only when `buf_ptr` is valid and non-null.
     unsafe {
-        let buf_ptr = find_buffer_ptr(bufnr);
+        let buf_handle = resolve_buf_handle(bufnr);
+        let became_empty = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let mut map = cell.borrow_mut();
+            map.remove(&buf_handle);
+            map.is_empty()
+        });
+        let buf_ptr = find_buffer_ptr(buf_handle);
         if !buf_ptr.is_null() {
             let ns_id = get_hl_namespace();
             crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
+            if became_empty && ON_WIN_REGISTERED.get() {
+                let _ = crate::decoration_provider::set_on_win(ns_id, None);
+                ON_WIN_REGISTERED.set(false);
+            }
         }
     }
     stop(bufnr)
@@ -624,5 +1157,84 @@ mod tests {
         assert!(super::super::is_active(77));
         assert!(stop_in_editor(77));
         assert!(!super::super::is_active(77));
+        on_buffer_unload(77);
+        assert!(!super::super::is_active(77));
+    }
+
+    #[test]
+    fn split_windows_track_rendered_ranges_independently() {
+        let mut by_win = HashMap::new();
+        by_win.insert(1001, (0, 40));
+        by_win.insert(1002, (500, 540));
+
+        assert!(range_already_rendered(5, 5, &by_win, 1001, 0, 40));
+        assert!(range_already_rendered(5, 5, &by_win, 1002, 500, 540));
+        assert!(!range_already_rendered(5, 5, &by_win, 1002, 510, 560));
+        assert!(!range_already_rendered(5, 6, &by_win, 1001, 0, 40));
+    }
+
+    #[test]
+    fn multiple_markdown_inline_nodes_on_same_row_are_all_selected_once() {
+        let ranges = vec![
+            InlineRange {
+                start_row: 3,
+                start_col: 2,
+                end_row: 3,
+                end_col: 8,
+                included_subranges: Vec::new(),
+            },
+            InlineRange {
+                start_row: 3,
+                start_col: 11,
+                end_row: 3,
+                end_col: 18,
+                included_subranges: Vec::new(),
+            },
+            InlineRange {
+                start_row: 1,
+                start_col: 0,
+                end_row: 5,
+                end_col: 10,
+                included_subranges: Vec::new(),
+            },
+            InlineRange {
+                start_row: 20,
+                start_col: 0,
+                end_row: 20,
+                end_col: 5,
+                included_subranges: Vec::new(),
+            },
+        ];
+        assert_eq!(overlapping_inline_indices(&ranges, 3, 10), vec![0, 1, 2]);
+        assert_eq!(overlapping_inline_indices(&ranges, 4, 10), vec![2]);
+    }
+
+    #[test]
+    fn multiline_markdown_inline_excludes_block_continuation_indent() {
+        // Mirrors README.md lines 13-14: `- ... **standalone\n  terminal**.`
+        // where `(block_continuation)` occupies `(13, 0)..(13, 2)`.
+        let included =
+            compute_included_subranges((12, 2, 14, 40), &[(13, 0, 13, 2), (14, 0, 14, 2)]);
+        assert_eq!(
+            included,
+            vec![(12, 2, 13, 0), (13, 2, 14, 0), (14, 2, 14, 40)]
+        );
+        let raw = vec![AppliedSpan {
+            start_row: 12,
+            start_col: 68,
+            end_row: 13,
+            end_col: 12,
+            capture: "markup.strong".to_string(),
+            priority: 100,
+            conceal: None,
+        }];
+        let clipped = clip_spans_to_included_ranges(raw, &included);
+        assert_eq!(
+            clipped
+                .iter()
+                .map(|s| (s.start_row, s.start_col, s.end_row, s.end_col))
+                .collect::<Vec<_>>(),
+            vec![(12, 68, 13, 0), (13, 2, 13, 12)]
+        );
     }
 }

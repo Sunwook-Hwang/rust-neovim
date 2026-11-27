@@ -10,7 +10,7 @@ pub(crate) use crate::decoration_retired::reovim_decoration_host;
 pub(crate) use crate::marktree::retired::REOVIM_MARKTREE_HOST as reovim_marktree_host;
 pub(crate) use crate::script::{Object, ScriptFn};
 pub(crate) use crate::startup::globals_retired::curbuf_splice_pending;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use std::collections::BTreeMap;
 
@@ -23,6 +23,8 @@ struct NativeOnWinEntry {
 thread_local! {
     static NATIVE_ON_WIN: RefCell<BTreeMap<u32, NativeOnWinEntry>> =
         const { RefCell::new(BTreeMap::new()) };
+    static ACTIVE_NATIVE_ON_WIN: Cell<usize> = const { Cell::new(0) };
+    static ON_WIN_SNAPSHOT: RefCell<Vec<(u32, ScriptFn, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Registers or clears a native/Steel/Lua `on_win` decoration provider callback for `ns` (E-18).
@@ -39,7 +41,7 @@ pub(crate) fn set_on_win(ns: u32, callback: Option<ScriptFn>) -> Result<(), Stri
         let mut map = cell.borrow_mut();
         match callback {
             Some(cb) => {
-                map.insert(
+                let prev = map.insert(
                     ns,
                     NativeOnWinEntry {
                         callback: cb,
@@ -47,9 +49,16 @@ pub(crate) fn set_on_win(ns: u32, callback: Option<ScriptFn>) -> Result<(), Stri
                         disabled: false,
                     },
                 );
+                if prev.is_none_or(|e| e.disabled) {
+                    ACTIVE_NATIVE_ON_WIN.set(ACTIVE_NATIVE_ON_WIN.get().saturating_add(1));
+                }
             }
             None => {
-                map.remove(&ns);
+                if let Some(prev) = map.remove(&ns)
+                    && !prev.disabled
+                {
+                    ACTIVE_NATIVE_ON_WIN.set(ACTIVE_NATIVE_ON_WIN.get().saturating_sub(1));
+                }
             }
         }
     });
@@ -57,8 +66,9 @@ pub(crate) fn set_on_win(ns: u32, callback: Option<ScriptFn>) -> Result<(), Stri
 }
 
 /// Returns `true` if any active native `on_win` decoration provider is registered.
+#[inline]
 pub(crate) fn has_native_on_win() -> bool {
-    NATIVE_ON_WIN.with(|cell| cell.borrow().values().any(|e| !e.disabled))
+    ACTIVE_NATIVE_ON_WIN.get() > 0
 }
 
 /// Invokes all active native `on_win` providers with `[ns, win, buf, top, bot]`.
@@ -66,14 +76,23 @@ pub(crate) fn has_native_on_win() -> bool {
 /// Snapshots cloned `ScriptFn` handles before invoking so callbacks may re-entrantly
 /// register/unregister providers, set persistent extmarks, or fire `LspTokenUpdate`.
 pub(crate) fn invoke_native_on_win(win: i32, buf: i32, top: i32, bot: i32) {
-    let snapshot: Vec<(u32, ScriptFn)> = NATIVE_ON_WIN.with(|cell| {
-        cell.borrow()
-            .iter()
-            .filter(|(_, e)| !e.disabled)
-            .map(|(&ns, e)| (ns, e.callback.clone()))
-            .collect()
+    if ACTIVE_NATIVE_ON_WIN.get() == 0 {
+        return;
+    }
+    let mut snapshot = ON_WIN_SNAPSHOT.with(|cell| {
+        cell.try_borrow_mut()
+            .map(|mut v| core::mem::take(&mut *v))
+            .unwrap_or_default()
     });
-    for (ns, cb) in snapshot {
+    snapshot.clear();
+    NATIVE_ON_WIN.with(|cell| {
+        for (&ns, e) in cell.borrow().iter() {
+            if !e.disabled {
+                snapshot.push((ns, e.callback.clone(), e.error_count != 0));
+            }
+        }
+    });
+    for (ns, cb, had_error) in snapshot.drain(..) {
         let args = [
             Object::Int(i64::from(ns)),
             Object::Int(i64::from(win)),
@@ -83,19 +102,22 @@ pub(crate) fn invoke_native_on_win(win: i32, buf: i32, top: i32, bot: i32) {
         ];
         match cb.call(&args) {
             Ok(_) => {
-                NATIVE_ON_WIN.with(|cell| {
-                    if let Some(entry) = cell.borrow_mut().get_mut(&ns) {
-                        entry.error_count = 0;
-                    }
-                });
+                if had_error {
+                    NATIVE_ON_WIN.with(|cell| {
+                        if let Some(entry) = cell.borrow_mut().get_mut(&ns) {
+                            entry.error_count = 0;
+                        }
+                    });
+                }
             }
             Err(err) => {
                 let should_report = NATIVE_ON_WIN.with(|cell| {
                     if let Some(entry) = cell.borrow_mut().get_mut(&ns) {
                         let report = entry.error_count < 3;
                         entry.error_count = entry.error_count.saturating_add(1);
-                        if entry.error_count >= 3 {
+                        if entry.error_count >= 3 && !entry.disabled {
                             entry.disabled = true;
+                            ACTIVE_NATIVE_ON_WIN.set(ACTIVE_NATIVE_ON_WIN.get().saturating_sub(1));
                         }
                         report
                     } else {
@@ -111,6 +133,13 @@ pub(crate) fn invoke_native_on_win(win: i32, buf: i32, top: i32, bot: i32) {
             }
         }
     }
+    ON_WIN_SNAPSHOT.with(|cell| {
+        if let Ok(mut buf) = cell.try_borrow_mut()
+            && buf.capacity() < snapshot.capacity()
+        {
+            *buf = snapshot;
+        }
+    });
 }
 
 #[repr(transparent)]

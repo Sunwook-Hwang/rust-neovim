@@ -38,7 +38,7 @@ pub use types::{
     UnderlineConfig, VirtualLinesConfig, VirtualTextConfig, clamp_line,
 };
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default)]
@@ -110,6 +110,17 @@ impl DiagnosticStore {
 
 thread_local! {
     static STORE: RefCell<DiagnosticStore> = RefCell::new(DiagnosticStore::new());
+    static STORE_GEN: Cell<u64> = const { Cell::new(1) };
+}
+
+#[inline]
+pub(crate) fn store_generation() -> u64 {
+    STORE_GEN.get()
+}
+
+#[inline]
+fn bump_store_generation() {
+    STORE_GEN.set(STORE_GEN.get().wrapping_add(1));
 }
 
 /// Replaces all diagnostics for `(namespace, bufnr)` using the namespace/global config (F1).
@@ -144,6 +155,7 @@ pub fn set_with_opts(
         } else {
             store.entries.insert((namespace, bufnr), diagnostics);
         }
+        bump_store_generation();
     });
 }
 
@@ -189,6 +201,64 @@ pub fn reset(namespace: Option<NamespaceId>, bufnr: Option<BufHandle>) {
             let match_buf = bufnr.is_none_or(|b| b == buf);
             !(match_ns && match_buf)
         });
+        bump_store_generation();
+    });
+}
+
+fn matches_get_opts(d: &Diagnostic, opts: &GetOpts) -> bool {
+    if let Some(lnum) = opts.lnum
+        && d.lnum != lnum
+    {
+        return false;
+    }
+    if let Some((start_lnum, end_lnum)) = opts.line_range
+        && (d.end_lnum < start_lnum || d.lnum > end_lnum)
+    {
+        return false;
+    }
+    if let Some(sev) = opts.severity
+        && !sev.matches(d.severity)
+    {
+        return false;
+    }
+    true
+}
+
+/// Visits diagnostics matching `bufnr` and `opts` in-place without cloning.
+pub(crate) fn for_each_matching(
+    bufnr: Option<BufHandle>,
+    opts: &GetOpts,
+    mut f: impl FnMut(&Diagnostic),
+) {
+    STORE.with(|cell| {
+        let store = cell.borrow();
+        if let (Some(target_ns), Some(target_buf)) = (opts.namespace, bufnr) {
+            if let Some(list) = store.entries.get(&(target_ns, target_buf)) {
+                for d in list {
+                    if matches_get_opts(d, opts) {
+                        f(d);
+                    }
+                }
+            }
+            return;
+        }
+        for (&(ns, buf), list) in &store.entries {
+            if let Some(target_buf) = bufnr
+                && buf != target_buf
+            {
+                continue;
+            }
+            if let Some(target_ns) = opts.namespace
+                && ns != target_ns
+            {
+                continue;
+            }
+            for d in list {
+                if matches_get_opts(d, opts) {
+                    f(d);
+                }
+            }
+        }
     });
 }
 
@@ -196,6 +266,21 @@ pub fn reset(namespace: Option<NamespaceId>, bufnr: Option<BufHandle>) {
 pub fn get(bufnr: Option<BufHandle>, opts: &GetOpts) -> Vec<Diagnostic> {
     STORE.with(|cell| {
         let store = cell.borrow();
+        if let (Some(target_ns), Some(target_buf)) = (opts.namespace, bufnr) {
+            let Some(list) = store.entries.get(&(target_ns, target_buf)) else {
+                return Vec::new();
+            };
+            if opts.lnum.is_none() && opts.line_range.is_none() && opts.severity.is_none() {
+                return list.clone();
+            }
+            let mut out = Vec::with_capacity(list.len());
+            for d in list {
+                if matches_get_opts(d, opts) {
+                    out.push(d.clone());
+                }
+            }
+            return out;
+        }
         let mut out = Vec::new();
         for (&(ns, buf), list) in &store.entries {
             if let Some(target_buf) = bufnr
@@ -209,22 +294,9 @@ pub fn get(bufnr: Option<BufHandle>, opts: &GetOpts) -> Vec<Diagnostic> {
                 continue;
             }
             for d in list {
-                if let Some(lnum) = opts.lnum
-                    && d.lnum != lnum
-                {
-                    continue;
+                if matches_get_opts(d, opts) {
+                    out.push(d.clone());
                 }
-                if let Some((start_lnum, end_lnum)) = opts.line_range
-                    && (d.end_lnum < start_lnum || d.lnum > end_lnum)
-                {
-                    continue;
-                }
-                if let Some(sev) = opts.severity
-                    && !sev.matches(d.severity)
-                {
-                    continue;
-                }
-                out.push(d.clone());
             }
         }
         out
@@ -251,9 +323,9 @@ pub fn get_in_range(
 /// Counts diagnostics per severity (index `1..=4` corresponds to `Severity` 1..=4).
 pub fn count(bufnr: Option<BufHandle>, opts: &GetOpts) -> [usize; 5] {
     let mut counts = [0usize; 5];
-    for d in get(bufnr, opts) {
+    for_each_matching(bufnr, opts, |d| {
         counts[d.severity as usize] += 1;
-    }
+    });
     counts
 }
 

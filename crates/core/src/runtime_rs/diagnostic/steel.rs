@@ -7,9 +7,14 @@
 //! `diagnostic-toqflist`, `diagnostic-status`, and `diagnostic-reset`.
 //! Every entry point catches panics so no unwind crosses `extern "C"`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 
+use steel::HashMap as SteelMap;
+use steel::gc::Gc;
 use steel::rerrs::ErrorKind;
+use steel::rvals::{SteelHashMap, SteelString, SteelVector};
 use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
@@ -17,12 +22,100 @@ use steel::{SteelErr, SteelVal};
 use super::{
     Diagnostic, DiagnosticCode, DiagnosticConfig, EnableFilter, FloatOpts, GetOpts, JumpOpts,
     QfItem, Severity, SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig,
-    VirtualLinesConfig, VirtualTextConfig, active_entries, config, count, enable, fromqflist, get,
-    get_next, get_prev, hide_in_editor, is_enabled, match_pattern, namespace_ids,
-    open_float_content, reset_in_editor, set_in_editor, show_in_editor, status, toqflist,
+    VirtualLinesConfig, VirtualTextConfig, active_entries, config, count, enable,
+    for_each_matching, fromqflist, get, get_next, get_prev, hide_in_editor, is_enabled,
+    match_pattern, namespace_ids, open_float_content, reset_in_editor, set_in_editor,
+    show_in_editor, status, store_generation, toqflist,
 };
 use crate::script::Object;
 use crate::steel::{object_to_steel, steel_to_object};
+
+struct KeyPair {
+    str_key: SteelVal,
+    sym_key: SteelVal,
+}
+
+impl KeyPair {
+    fn new(name: &str) -> Self {
+        Self {
+            str_key: SteelVal::StringV(SteelString::from(name)),
+            sym_key: SteelVal::SymbolV(SteelString::from(name)),
+        }
+    }
+
+    #[inline]
+    fn get<'a>(&self, map: &'a SteelMap<SteelVal, SteelVal>) -> Option<&'a SteelVal> {
+        map.get(&self.str_key).or_else(|| map.get(&self.sym_key))
+    }
+}
+
+struct DiagKeys {
+    bufnr: KeyPair,
+    lnum: KeyPair,
+    end_lnum: KeyPair,
+    col: KeyPair,
+    end_col: KeyPair,
+    severity: KeyPair,
+    message: KeyPair,
+    namespace: KeyPair,
+    ns_id: KeyPair,
+    source: KeyPair,
+    code: KeyPair,
+    text: SteelVal,
+    kind: SteelVal,
+    qf_e: SteelVal,
+    qf_w: SteelVal,
+    qf_i: SteelVal,
+    qf_n: SteelVal,
+}
+
+impl DiagKeys {
+    fn new() -> Self {
+        let s = |k: &str| SteelVal::StringV(SteelString::from(k));
+        Self {
+            bufnr: KeyPair::new("bufnr"),
+            lnum: KeyPair::new("lnum"),
+            end_lnum: KeyPair::new("end_lnum"),
+            col: KeyPair::new("col"),
+            end_col: KeyPair::new("end_col"),
+            severity: KeyPair::new("severity"),
+            message: KeyPair::new("message"),
+            namespace: KeyPair::new("namespace"),
+            ns_id: KeyPair::new("ns_id"),
+            source: KeyPair::new("source"),
+            code: KeyPair::new("code"),
+            text: s("text"),
+            kind: s("type"),
+            qf_e: s("E"),
+            qf_w: s("W"),
+            qf_i: s("I"),
+            qf_n: s("N"),
+        }
+    }
+
+    fn qf_type(&self, sev: Severity) -> SteelVal {
+        match sev {
+            Severity::Error => self.qf_e.clone(),
+            Severity::Warn => self.qf_w.clone(),
+            Severity::Info => self.qf_i.clone(),
+            Severity::Hint => self.qf_n.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SteelDiagCache {
+    generation: u64,
+    /// `(bufnr, namespace) -> (owned VectorV from diagnostic_get, optional cached toqflist result)`.
+    /// Owning the `SteelVal::VectorV` strong reference for the entire generation prevents pointer
+    /// reuse (ABA), and temporary caller vectors are never cached.
+    get_vectors: HashMap<(Option<i32>, Option<u32>), (SteelVal, Option<SteelVal>)>,
+}
+
+thread_local! {
+    static DIAG_KEYS: DiagKeys = DiagKeys::new();
+    static DIAG_STEEL_CACHE: RefCell<SteelDiagCache> = RefCell::new(SteelDiagCache::default());
+}
 
 fn resolve_bufnr(bufnr: i32) -> i32 {
     if bufnr != 0 {
@@ -268,33 +361,58 @@ fn diagnostic_config(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn parse_get_opts_steel(val: Option<&SteelVal>) -> Result<GetOpts, SteelErr> {
+    let mut opts = GetOpts::default();
+    let Some(val) = val else {
+        return Ok(opts);
+    };
+    if matches!(val, SteelVal::Void | SteelVal::BoolV(false)) {
+        return Ok(opts);
+    }
+    if let SteelVal::HashMapV(map) = val {
+        DIAG_KEYS.with(|k| {
+            if let Some(SteelVal::IntV(n)) = k.namespace.get(map).or_else(|| k.ns_id.get(map)) {
+                opts.namespace = Some(*n as u32);
+            }
+            if let Some(SteelVal::IntV(n)) = k.lnum.get(map) {
+                opts.lnum = Some((*n).max(0) as u32);
+            }
+            if let Some(sv) = k.severity.get(map)
+                && let Ok(obj) = steel_to_object(sv)
+            {
+                opts.severity = parse_severity_filter(&obj);
+            }
+        });
+        return Ok(opts);
+    }
+    if let Object::Dict(entries) = steel_to_object(val)? {
+        for (k, v) in entries {
+            match (k.as_str(), v) {
+                ("namespace" | "ns_id", Object::Int(n)) => opts.namespace = Some(n as u32),
+                ("lnum", Object::Int(n)) => opts.lnum = Some(n.max(0) as u32),
+                ("severity", sv) => opts.severity = parse_severity_filter(&sv),
+                _ => {}
+            }
+        }
+    }
+    Ok(opts)
+}
+
 fn diagnostic_count(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let bufnr = resolve_opt_bufnr(match args.first() {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
         });
-        let mut opts = GetOpts::default();
-        if let Some(val) = args.get(1)
-            && let Object::Dict(entries) = steel_to_object(val)?
-        {
-            for (k, v) in entries {
-                match (k.as_str(), v) {
-                    ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
-                    ("lnum", Object::Int(n)) => opts.lnum = Some(n.max(0) as u32),
-                    ("severity", sv) => opts.severity = parse_severity_filter(&sv),
-                    _ => {}
-                }
-            }
-        }
+        let opts = parse_get_opts_steel(args.get(1))?;
         let counts = count(bufnr, &opts);
-        let arr = Object::Array(vec![
-            Object::Int(counts[1] as i64),
-            Object::Int(counts[2] as i64),
-            Object::Int(counts[3] as i64),
-            Object::Int(counts[4] as i64),
+        let vec = SteelVector::from_iter([
+            SteelVal::IntV(counts[1] as isize),
+            SteelVal::IntV(counts[2] as isize),
+            SteelVal::IntV(counts[3] as isize),
+            SteelVal::IntV(counts[4] as isize),
         ]);
-        object_to_steel(&arr)
+        Ok(SteelVal::VectorV(vec))
     })
 }
 
@@ -410,94 +528,153 @@ fn diagnostic_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn diagnostic_to_object(d: Diagnostic) -> Object {
-    let mut entries = vec![
-        ("bufnr".to_string(), Object::Int(i64::from(d.bufnr))),
-        ("lnum".to_string(), Object::Int(i64::from(d.lnum))),
-        ("end_lnum".to_string(), Object::Int(i64::from(d.end_lnum))),
-        ("col".to_string(), Object::Int(i64::from(d.col))),
-        ("end_col".to_string(), Object::Int(i64::from(d.end_col))),
-        (
-            "severity".to_string(),
-            Object::Int(i64::from(d.severity as u8)),
-        ),
-        ("message".to_string(), Object::Str(d.message)),
-        ("namespace".to_string(), Object::Int(i64::from(d.namespace))),
-    ];
-    if let Some(source) = d.source {
-        entries.push(("source".to_string(), Object::Str(source)));
+fn diagnostic_to_steel(d: &Diagnostic, k: &DiagKeys) -> SteelVal {
+    let mut map: SteelMap<SteelVal, SteelVal> = SteelMap::new();
+    map.insert(k.bufnr.str_key.clone(), SteelVal::IntV(d.bufnr as isize));
+    map.insert(k.lnum.str_key.clone(), SteelVal::IntV(d.lnum as isize));
+    map.insert(
+        k.end_lnum.str_key.clone(),
+        SteelVal::IntV(d.end_lnum as isize),
+    );
+    map.insert(k.col.str_key.clone(), SteelVal::IntV(d.col as isize));
+    map.insert(
+        k.end_col.str_key.clone(),
+        SteelVal::IntV(d.end_col as isize),
+    );
+    map.insert(
+        k.severity.str_key.clone(),
+        SteelVal::IntV(d.severity as isize),
+    );
+    map.insert(
+        k.message.str_key.clone(),
+        SteelVal::StringV(SteelString::from(d.message.as_str())),
+    );
+    map.insert(
+        k.namespace.str_key.clone(),
+        SteelVal::IntV(d.namespace as isize),
+    );
+    if let Some(ref source) = d.source {
+        map.insert(
+            k.source.str_key.clone(),
+            SteelVal::StringV(SteelString::from(source.as_str())),
+        );
     }
-    if let Some(code) = d.code {
-        let code_obj = match code {
-            DiagnosticCode::Int(n) => Object::Int(n),
-            DiagnosticCode::Str(s) => Object::Str(s),
+    if let Some(ref code) = d.code {
+        let code_val = match code {
+            DiagnosticCode::Int(n) => SteelVal::IntV(*n as isize),
+            DiagnosticCode::Str(s) => SteelVal::StringV(SteelString::from(s.as_str())),
         };
-        entries.push(("code".to_string(), code_obj));
+        map.insert(k.code.str_key.clone(), code_val);
     }
-    Object::Dict(entries)
+    SteelVal::HashMapV(SteelHashMap::from(Gc::new(map)))
 }
 
-fn object_to_diagnostic(obj: &Object) -> Option<Diagnostic> {
-    let Object::Dict(entries) = obj else {
+fn steel_to_diagnostic(val: &SteelVal, k: &DiagKeys) -> Option<Diagnostic> {
+    let SteelVal::HashMapV(map) = val else {
         return None;
     };
-    let mut bufnr = 0i32;
-    let mut lnum = 0u32;
-    let mut end_lnum: Option<u32> = None;
-    let mut col = 0u32;
-    let mut end_col: Option<u32> = None;
-    let mut severity = Severity::Error;
-    let mut message = String::new();
-    let mut source = None;
-    let mut code = None;
-    let mut namespace = 0u32;
-    for (k, v) in entries {
-        match (k.as_str(), v) {
-            ("bufnr", Object::Int(n)) => bufnr = *n as i32,
-            ("lnum", Object::Int(n)) => lnum = (*n).max(0) as u32,
-            ("end_lnum", Object::Int(n)) => end_lnum = Some((*n).max(0) as u32),
-            ("col", Object::Int(n)) => col = (*n).max(0) as u32,
-            ("end_col", Object::Int(n)) => end_col = Some((*n).max(0) as u32),
-            ("severity", Object::Int(n)) => {
-                if let Some(s) = Severity::from_u8(*n as u8) {
-                    severity = s;
-                }
-            }
-            ("message", Object::Str(s)) => message = s.clone(),
-            ("source", Object::Str(s)) => source = Some(s.clone()),
-            ("code", Object::Int(n)) => code = Some(DiagnosticCode::Int(*n)),
-            ("code", Object::Str(s)) => code = Some(DiagnosticCode::Str(s.clone())),
-            ("namespace", Object::Int(n)) => namespace = (*n).max(0) as u32,
-            _ => {}
-        }
-    }
+    let int_field = |key: &KeyPair| match key.get(map) {
+        Some(SteelVal::IntV(n)) => Some(*n),
+        _ => None,
+    };
+    let bufnr = int_field(&k.bufnr).unwrap_or(0) as i32;
+    let lnum = int_field(&k.lnum).unwrap_or(0).max(0) as u32;
+    let end_lnum = int_field(&k.end_lnum).map_or(lnum, |n| n.max(0) as u32);
+    let col = int_field(&k.col).unwrap_or(0).max(0) as u32;
+    let end_col = int_field(&k.end_col).map_or(col, |n| n.max(0) as u32);
+    let severity = int_field(&k.severity)
+        .and_then(|n| Severity::from_u8(n as u8))
+        .unwrap_or(Severity::Error);
+    let message = match k.message.get(map) {
+        Some(SteelVal::StringV(s)) => s.to_string(),
+        _ => String::new(),
+    };
     let mut d = Diagnostic::new(bufnr, lnum, col, severity, message);
-    d.end_lnum = end_lnum.unwrap_or(lnum);
-    d.end_col = end_col.unwrap_or(col);
-    d.source = source;
-    d.code = code;
-    d.namespace = namespace;
+    d.end_lnum = end_lnum;
+    d.end_col = end_col;
+    if let Some(SteelVal::StringV(s)) = k.source.get(map) {
+        d.source = Some(s.to_string());
+    }
+    match k.code.get(map) {
+        Some(SteelVal::IntV(n)) => d.code = Some(DiagnosticCode::Int(*n as i64)),
+        Some(SteelVal::StringV(s)) => d.code = Some(DiagnosticCode::Str(s.to_string())),
+        _ => {}
+    }
+    if let Some(ns) = int_field(&k.namespace) {
+        d.namespace = ns.max(0) as u32;
+    }
     Some(d)
 }
 
+fn steel_diag_to_qf_steel(
+    val: &SteelVal,
+    k: &DiagKeys,
+) -> Option<((isize, isize, isize), SteelVal)> {
+    let SteelVal::HashMapV(src) = val else {
+        return None;
+    };
+    let int_field = |key: &KeyPair| match key.get(src) {
+        Some(SteelVal::IntV(n)) => Some(*n),
+        _ => None,
+    };
+    let bufnr = int_field(&k.bufnr).unwrap_or(0);
+    let lnum = int_field(&k.lnum).unwrap_or(0).max(0);
+    let end_lnum = int_field(&k.end_lnum).map_or(lnum, |n| n.max(0));
+    let col = int_field(&k.col).unwrap_or(0).max(0);
+    let end_col = int_field(&k.end_col).map_or(col, |n| n.max(0));
+    let severity = int_field(&k.severity)
+        .and_then(|n| Severity::from_u8(n as u8))
+        .unwrap_or(Severity::Error);
+    let text = match k.message.get(src) {
+        Some(SteelVal::StringV(s)) => SteelVal::StringV(s.clone()),
+        _ => SteelVal::StringV(SteelString::from("")),
+    };
+    let lnum1 = lnum + 1;
+    let col1 = col + 1;
+    let mut map: SteelMap<SteelVal, SteelVal> = SteelMap::new();
+    map.insert(k.bufnr.str_key.clone(), SteelVal::IntV(bufnr));
+    map.insert(k.lnum.str_key.clone(), SteelVal::IntV(lnum1));
+    map.insert(k.end_lnum.str_key.clone(), SteelVal::IntV(end_lnum + 1));
+    map.insert(k.col.str_key.clone(), SteelVal::IntV(col1));
+    map.insert(k.end_col.str_key.clone(), SteelVal::IntV(end_col + 1));
+    map.insert(k.text.clone(), text);
+    map.insert(k.kind.clone(), k.qf_type(severity));
+    Some((
+        (bufnr, lnum1, col1),
+        SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))),
+    ))
+}
+
 fn qf_items_to_steel(items: Vec<super::QfItem>) -> Result<SteelVal, SteelErr> {
-    let arr = Object::Array(
-        items
-            .into_iter()
-            .map(|q| {
-                Object::Dict(vec![
-                    ("bufnr".to_string(), Object::Int(i64::from(q.bufnr))),
-                    ("lnum".to_string(), Object::Int(i64::from(q.lnum))),
-                    ("end_lnum".to_string(), Object::Int(i64::from(q.end_lnum))),
-                    ("col".to_string(), Object::Int(i64::from(q.col))),
-                    ("end_col".to_string(), Object::Int(i64::from(q.end_col))),
-                    ("text".to_string(), Object::Str(q.text)),
-                    ("type".to_string(), Object::Str(q.kind.to_string())),
-                ])
-            })
-            .collect(),
-    );
-    object_to_steel(&arr)
+    DIAG_KEYS.with(|k| {
+        let vec = SteelVector::from_iter(items.into_iter().map(|q| {
+            let mut map: SteelMap<SteelVal, SteelVal> = SteelMap::new();
+            map.insert(k.bufnr.str_key.clone(), SteelVal::IntV(q.bufnr as isize));
+            map.insert(k.lnum.str_key.clone(), SteelVal::IntV(q.lnum as isize));
+            map.insert(
+                k.end_lnum.str_key.clone(),
+                SteelVal::IntV(q.end_lnum as isize),
+            );
+            map.insert(k.col.str_key.clone(), SteelVal::IntV(q.col as isize));
+            map.insert(
+                k.end_col.str_key.clone(),
+                SteelVal::IntV(q.end_col as isize),
+            );
+            map.insert(
+                k.text.clone(),
+                SteelVal::StringV(SteelString::from(q.text.as_str())),
+            );
+            let kind_val = match q.kind {
+                'E' => k.qf_e.clone(),
+                'W' => k.qf_w.clone(),
+                'I' => k.qf_i.clone(),
+                _ => k.qf_n.clone(),
+            };
+            map.insert(k.kind.clone(), kind_val);
+            SteelVal::HashMapV(SteelHashMap::from(Gc::new(map)))
+        }));
+        Ok(SteelVal::VectorV(vec))
+    })
 }
 
 fn parse_enable_filter(val: Option<&SteelVal>) -> Result<EnableFilter, SteelErr> {
@@ -523,41 +700,126 @@ fn diagnostic_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
         });
-        let mut opts = GetOpts::default();
-        if let Some(val) = args.get(1)
-            && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
-            && let Object::Dict(entries) = steel_to_object(val)?
-        {
-            for (k, v) in entries {
-                match (k.as_str(), v) {
-                    ("namespace" | "ns_id", Object::Int(n)) => opts.namespace = Some(n as u32),
-                    ("lnum", Object::Int(n)) => opts.lnum = Some(n.max(0) as u32),
-                    ("severity", sv) => opts.severity = parse_severity_filter(&sv),
-                    _ => {}
+        let opts = parse_get_opts_steel(args.get(1))?;
+        let cacheable = opts.lnum.is_none() && opts.line_range.is_none() && opts.severity.is_none();
+        let store_gen = store_generation();
+        if cacheable {
+            let hit = DIAG_STEEL_CACHE.with(|cell| {
+                let mut cache = cell.borrow_mut();
+                if cache.generation != store_gen {
+                    cache.generation = store_gen;
+                    cache.get_vectors.clear();
+                    return None;
                 }
+                cache
+                    .get_vectors
+                    .get(&(bufnr, opts.namespace))
+                    .map(|(vec_val, _)| vec_val.clone())
+            });
+            if let Some(val) = hit {
+                return Ok(val);
             }
         }
-        let arr = Object::Array(
-            get(bufnr, &opts)
-                .into_iter()
-                .map(diagnostic_to_object)
-                .collect(),
-        );
-        object_to_steel(&arr)
+        let val = DIAG_KEYS.with(|k| {
+            let mut out = Vec::new();
+            for_each_matching(bufnr, &opts, |d| {
+                out.push(diagnostic_to_steel(d, k));
+            });
+            SteelVal::VectorV(SteelVector::from_iter(out))
+        });
+        if cacheable {
+            DIAG_STEEL_CACHE.with(|cell| {
+                let mut cache = cell.borrow_mut();
+                if cache.generation != store_gen {
+                    cache.generation = store_gen;
+                    cache.get_vectors.clear();
+                }
+                cache
+                    .get_vectors
+                    .insert((bufnr, opts.namespace), (val.clone(), None));
+            });
+        }
+        Ok(val)
     })
 }
 
 fn diagnostic_toqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let Some(val) = args.first() else {
-            return qf_items_to_steel(Vec::new());
+            return Ok(SteelVal::VectorV(SteelVector::from_iter(
+                core::iter::empty(),
+            )));
         };
-        let obj = steel_to_object(val)?;
-        let diags: Vec<Diagnostic> = match obj {
-            Object::Array(items) => items.iter().filter_map(object_to_diagnostic).collect(),
-            _ => Vec::new(),
-        };
-        qf_items_to_steel(toqflist(&diags))
+        let store_gen = store_generation();
+        if let SteelVal::VectorV(v) = val {
+            // Only cache quickfix conversion when `v` is the exact `Gc`-owned vector stored in
+            // `DIAG_STEEL_CACHE.get_vectors` for the current `store_gen`. Because `get_vectors`
+            // holds a strong `Gc` reference, its address cannot be recycled (no ABA), and
+            // temporary caller vectors are never pinned in the cache.
+            let matched_key = DIAG_STEEL_CACHE.with(|cell| {
+                let mut cache = cell.borrow_mut();
+                if cache.generation != store_gen {
+                    cache.generation = store_gen;
+                    cache.get_vectors.clear();
+                    return Ok(None);
+                }
+                for (key, (cached_vec, cached_qf)) in &cache.get_vectors {
+                    if let SteelVal::VectorV(cv) = cached_vec
+                        && core::ptr::eq(&**cv, &**v)
+                    {
+                        if let Some(qf) = cached_qf {
+                            return Err(qf.clone());
+                        }
+                        return Ok(Some(*key));
+                    }
+                }
+                Ok(None)
+            });
+            let cache_key = match matched_key {
+                Err(qf) => return Ok(qf),
+                Ok(key) => key,
+            };
+            let out = DIAG_KEYS.with(|k| {
+                let mut keyed: Vec<((isize, isize, isize), SteelVal)> = v
+                    .iter()
+                    .filter_map(|item| steel_diag_to_qf_steel(item, k))
+                    .collect();
+                // Match upstream `vim.diagnostic.toqflist` (`vim/diagnostic.lua` L2937-2947):
+                // sort stably by `(bufnr, lnum, col)`.
+                keyed.sort_by_key(|(sort_key, _)| *sort_key);
+                SteelVal::VectorV(SteelVector::from_iter(keyed.into_iter().map(|(_, v)| v)))
+            });
+            if let Some(key) = cache_key {
+                DIAG_STEEL_CACHE.with(|cell| {
+                    let mut cache = cell.borrow_mut();
+                    if cache.generation == store_gen
+                        && let Some((_, cached_qf)) = cache.get_vectors.get_mut(&key)
+                    {
+                        *cached_qf = Some(out.clone());
+                    }
+                });
+            }
+            return Ok(out);
+        }
+        DIAG_KEYS.with(|k| {
+            let mut keyed: Vec<((isize, isize, isize), SteelVal)> = match val {
+                SteelVal::MutableVector(mv) => mv.borrow(|slice| {
+                    slice
+                        .iter()
+                        .filter_map(|item| steel_diag_to_qf_steel(item, k))
+                        .collect()
+                }),
+                SteelVal::ListV(list) => list
+                    .iter()
+                    .filter_map(|item| steel_diag_to_qf_steel(item, k))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            keyed.sort_by_key(|(sort_key, _)| *sort_key);
+            Ok(SteelVal::VectorV(SteelVector::from_iter(
+                keyed.into_iter().map(|(_, v)| v),
+            )))
+        })
     })
 }
 
@@ -651,19 +913,28 @@ fn diagnostic_set(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 ));
             }
         });
-        let obj = steel_to_object(&args[2])?;
-        let diags: Vec<Diagnostic> = match obj {
-            Object::Array(items) => items
-                .iter()
-                .filter_map(|item| {
-                    let mut d = object_to_diagnostic(item)?;
-                    d.bufnr = buf;
-                    d.namespace = ns;
-                    Some(d)
-                })
-                .collect(),
-            _ => Vec::new(),
+        let Some(val) = args.get(2) else {
+            return Err(SteelErr::new(
+                ErrorKind::ArityMismatch,
+                "diagnostic-set expects (ns bufnr diagnostics)".to_string(),
+            ));
         };
+        let diags: Vec<Diagnostic> = DIAG_KEYS.with(|k| {
+            let convert = |item: &SteelVal| {
+                let mut d = steel_to_diagnostic(item, k)?;
+                d.bufnr = buf;
+                d.namespace = ns;
+                Some(d)
+            };
+            match val {
+                SteelVal::VectorV(v) => v.iter().filter_map(convert).collect(),
+                SteelVal::MutableVector(mv) => {
+                    mv.borrow(|slice| slice.iter().filter_map(convert).collect())
+                }
+                SteelVal::ListV(list) => list.iter().filter_map(convert).collect(),
+                _ => Vec::new(),
+            }
+        });
         let opts_cfg = if let Some(val) = args.get(3)
             && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
             && let Object::Dict(entries) = steel_to_object(val)?
@@ -765,7 +1036,7 @@ fn diagnostic_get_next(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let opts = parse_jump_opts(args.first(), 1)?;
         match get_next(&opts) {
-            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
             None => Ok(SteelVal::BoolV(false)),
         }
     })
@@ -775,7 +1046,7 @@ fn diagnostic_get_prev(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let opts = parse_jump_opts(args.first(), 1)?;
         match get_prev(&opts) {
-            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
             None => Ok(SteelVal::BoolV(false)),
         }
     })
@@ -811,7 +1082,7 @@ fn diagnostic_goto_next(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let opts = parse_jump_opts(args.first(), 1)?;
         match get_next(&opts) {
-            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
             None => Ok(SteelVal::BoolV(false)),
         }
     })
@@ -821,7 +1092,7 @@ fn diagnostic_goto_prev(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let opts = parse_jump_opts(args.first(), 1)?;
         match get_prev(&opts) {
-            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
             None => Ok(SteelVal::BoolV(false)),
         }
     })
@@ -882,13 +1153,14 @@ fn diagnostic_fromqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 .collect(),
             _ => Vec::new(),
         };
-        let arr = Object::Array(
-            fromqflist(&qf_items)
-                .into_iter()
-                .map(diagnostic_to_object)
-                .collect(),
-        );
-        object_to_steel(&arr)
+        let vec = DIAG_KEYS.with(|k| {
+            SteelVector::from_iter(
+                fromqflist(&qf_items)
+                    .iter()
+                    .map(|d| diagnostic_to_steel(d, k)),
+            )
+        });
+        Ok(SteelVal::VectorV(vec))
     })
 }
 
@@ -942,7 +1214,7 @@ fn diagnostic_match_line(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             _ => None,
         };
         match match_pattern(line, bufnr, source) {
-            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
             None => Ok(SteelVal::BoolV(false)),
         }
     })
@@ -1104,5 +1376,44 @@ mod tests {
             "unexpected result: {s}"
         );
         assert!(s.contains("err one"), "missing float content: {s}");
+    }
+
+    #[test]
+    fn symbol_keys_and_temp_vector_toqflist_no_aba() {
+        let ns = 9199;
+        let buf = 9198;
+        reset(Some(ns), Some(buf));
+
+        let mut vm = Engine::new();
+        vm.register_module(module());
+        let res = vm
+            .run(
+                r#"
+                (require-builtin rvim/diagnostic)
+                (diagnostic-set 9199 9198
+                  (list (hash 'lnum 9 'col 3 'severity 2 'message "sym-warn" 'source "sym-src")
+                        (hash "lnum" 2 'col 1 'severity 1 "message" "mixed-err")))
+                (define got-lnum (diagnostic-get 9198 (hash "namespace" 9199 'lnum 9)))
+                (define cnt-lnum (diagnostic-count 9198 (hash 'namespace 9199 "lnum" 2)))
+                (define qf1 (diagnostic-toqflist
+                              (vector (hash 'bufnr 9198 'lnum 10 'col 0 'severity 1 'message "tmp-a"))))
+                (define qf2 (diagnostic-toqflist
+                              (vector (hash 'bufnr 9198 'lnum 20 'col 0 'severity 2 'message "tmp-b"))))
+                (diagnostic-reset 9199 9198)
+                (list (vector-length got-lnum)
+                      (hash-ref (vector-ref got-lnum 0) "message")
+                      (vector-ref cnt-lnum 0)
+                      (hash-ref (vector-ref qf1 0) "text")
+                      (hash-ref (vector-ref qf2 0) "text")
+                      (hash-ref (vector-ref qf2 0) "lnum"))
+                "#,
+            )
+            .expect("symbol keys / temp vector eval failed");
+        let last = res.last().expect("result");
+        let s = format!("{last:?}");
+        assert!(
+            s.contains("1 \"sym-warn\" 1 \"tmp-a\" \"tmp-b\" 21"),
+            "unexpected result: {s}"
+        );
     }
 }
