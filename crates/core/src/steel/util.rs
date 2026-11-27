@@ -836,7 +836,71 @@ pub(crate) fn build_util_module() -> BuiltInModule {
         is_const: false,
         signature: None,
     });
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "fs-rm-raw",
+        aliases: &[],
+        func: BuiltInFunctionType::Reference(steel_fs_rm_raw),
+        arity: Arity::Exact(3),
+        doc: None,
+        is_const: false,
+        signature: None,
+    });
     module
+}
+
+fn steel_fs_rm_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let [path_val, recursive_val, force_val] = args else {
+        return Err(SteelErr::new(
+            ErrorKind::ArityMismatch,
+            "fs-rm-raw: expected 3 arguments (path recursive force)".into(),
+        ));
+    };
+    let SteelVal::StringV(path_s) = path_val else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "fs-rm-raw: path must be a string".into(),
+        ));
+    };
+    let recursive = !matches!(recursive_val, SteelVal::BoolV(false) | SteelVal::Void);
+    let force = !matches!(force_val, SteelVal::BoolV(false) | SteelVal::Void);
+    let path = std::path::Path::new(path_s.as_str());
+
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if force && e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SteelVal::Void);
+        }
+        Err(e) => {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                format!("fs/rm: {path_s}: {e}"),
+            ));
+        }
+    };
+
+    let res = if meta.is_dir() {
+        if recursive {
+            std::fs::remove_dir_all(path)
+        } else if !force {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                format!("{path_s} is a directory"),
+            ));
+        } else {
+            std::fs::remove_dir(path)
+        }
+    } else {
+        std::fs::remove_file(path)
+    };
+
+    match res {
+        Ok(()) => Ok(SteelVal::Void),
+        Err(e) if force && e.kind() == std::io::ErrorKind::NotFound => Ok(SteelVal::Void),
+        Err(e) => Err(SteelErr::new(
+            ErrorKind::Generic,
+            format!("fs/rm: {path_s}: {e}"),
+        )),
+    }
 }
 
 #[cfg(test)]

@@ -4,22 +4,30 @@
 (require-builtin rvim/util)
 
 (provide
+  fs/abspath
   fs/basename
   fs/dirname
+  fs/ext
   fs/joinpath
   fs/normalize
   fs/parents
+  fs/relpath
+  fs/rm
   fs/find
   fs/root
   fs/dir
   fs/read-file
   fs/write-file
   fs/read-bytes
+  fs-abspath
   fs-basename
   fs-dirname
+  fs-ext
   fs-joinpath
   fs-normalize
   fs-parents
+  fs-relpath
+  fs-rm
   fs-find
   fs-root
   fs-dir
@@ -281,11 +289,72 @@
         #f
         (fs/dirname (car found)))))
 
+;; 9. fs/abspath (matches vim.fs.abspath)
+(define (expand-home-prefix path)
+  (let ((len (string-length path)))
+    (if (and (> len 0) (equal? (substring path 0 1) "~"))
+        (if (or (= len 1)
+                (equal? (substring path 1 2) "/")
+                (equal? (substring path 1 2) "\\"))
+            (let ((home (nvim_call_function "expand" (vector "~"))))
+              (if (= len 1)
+                  home
+                  (string-append home (substring path 1 len))))
+            path)
+        path)))
+
+(define (fs/abspath path)
+  (unless (string? path)
+    (error! "fs/abspath: path must be a string"))
+  (let* ((p0 (replace-backslashes (expand-home-prefix path))))
+    (if (path-absolute? p0)
+        p0
+        (let ((cwd (replace-backslashes (nvim_call_function "getcwd" (vector)))))
+          (if (equal? p0 ".")
+              cwd
+              (fs/joinpath cwd p0))))))
+
+;; 10. fs/relpath (matches vim.fs.relpath)
+(define (fs/relpath base target . _rest)
+  (unless (string? base)
+    (error! "fs/relpath: base must be a string"))
+  (unless (string? target)
+    (error! "fs/relpath: target must be a string"))
+  (let ((b (fs/normalize (fs/abspath base)))
+        (t (fs/normalize (fs/abspath target))))
+    (if (equal? b t)
+        "."
+        (let* ((prefix (if (equal? b "/") "/" (string-append b "/")))
+               (plen (string-length prefix))
+               (tlen (string-length t)))
+          (if (and (>= tlen plen) (equal? (substring t 0 plen) prefix))
+              (substring t plen tlen)
+              #f)))))
+
+;; 11. fs/ext (matches vim.fs.ext)
+(define (fs/ext file . _rest)
+  (unless (string? file)
+    (error! "fs/ext: file must be a string"))
+  (nvim_call_function "fnamemodify" (vector file ":e")))
+
+;; 12. fs/rm (matches vim.fs.rm)
+(define (fs/rm path . rest)
+  (unless (string? path)
+    (error! "fs/rm: path must be a string"))
+  (let* ((opts (if (or (null? rest) (not (hash? (car rest)))) (hash) (car rest)))
+         (recursive? (if (and (hash-contains? opts "recursive") (hash-get opts "recursive")) #t #f))
+         (force? (if (and (hash-contains? opts "force") (hash-get opts "force")) #t #f)))
+    (fs-rm-raw path recursive? force?)))
+
+(define fs-abspath fs/abspath)
 (define fs-basename fs/basename)
 (define fs-dirname fs/dirname)
+(define fs-ext fs/ext)
 (define fs-joinpath fs/joinpath)
 (define fs-normalize fs/normalize)
 (define fs-parents fs/parents)
+(define fs-relpath fs/relpath)
+(define fs-rm fs/rm)
 (define fs-find fs/find)
 (define fs-root fs/root)
 (define fs-dir fs/dir)

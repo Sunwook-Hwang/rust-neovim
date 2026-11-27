@@ -6,12 +6,18 @@
 (provide
   opt/get
   opt/set
+  opt-local/get
+  opt-local/set
+  opt-global/get
+  opt-global/set
   o/get
   o/set
   bo/get
   bo/set
   wo/get
   wo/set
+  go/get
+  go/set
   g/get
   g/set
   g/del
@@ -27,19 +33,40 @@
   w/del
   w/try-get
   w/try-del
+  t/get
+  t/set
+  t/del
+  v/get
+  v/set
   buf/has-overlong-line?
   env/get
   env/set)
 
-;; Options (vim.opt / vim.o / vim.bo / vim.wo) — direct Rust builtins (zero hash allocation).
+;; Options (vim.opt / vim.opt_local / vim.opt_global / vim.o / vim.bo / vim.wo / vim.go)
 (define opt/get fast-opt-get)
 (define opt/set fast-opt-set)
+(define (opt-local/get name . rest)
+  (let ((opts (if (or (null? rest) (not (hash? (car rest)))) (hash) (car rest))))
+    (fast-opt-get name (hash-insert opts "scope" "local"))))
+(define (opt-local/set name val . rest)
+  (let ((opts (if (or (null? rest) (not (hash? (car rest)))) (hash) (car rest))))
+    (fast-opt-set name val (hash-insert opts "scope" "local"))))
+(define (opt-global/get name . rest)
+  (let ((opts (if (or (null? rest) (not (hash? (car rest)))) (hash) (car rest))))
+    (fast-opt-get name (hash-insert opts "scope" "global"))))
+(define (opt-global/set name val . rest)
+  (let ((opts (if (or (null? rest) (not (hash? (car rest)))) (hash) (car rest))))
+    (fast-opt-set name val (hash-insert opts "scope" "global"))))
 (define o/get fast-o-get)
 (define o/set fast-o-set)
 (define bo/get fast-bo-get)
 (define bo/set fast-bo-set)
 (define wo/get fast-wo-get)
 (define wo/set fast-wo-set)
+(define (go/get name)
+  (fast-opt-get name (hash "scope" "global")))
+(define (go/set name val)
+  (fast-opt-set name val (hash "scope" "global")))
 
 ;; Global variables (vim.g)
 
@@ -87,6 +114,28 @@
 (define (w/del name . rest)
   (let ((win (if (null? rest) 0 (car rest))))
     (nvim_win_del_var win name)))
+
+;; Tabpage variables (vim.t)
+
+(define (t/get name . rest)
+  (let ((tab (if (null? rest) 0 (car rest))))
+    (nvim_tabpage_get_var tab name)))
+
+(define (t/set name val . rest)
+  (let ((tab (if (null? rest) 0 (car rest))))
+    (nvim_tabpage_set_var tab name val)))
+
+(define (t/del name . rest)
+  (let ((tab (if (null? rest) 0 (car rest))))
+    (nvim_tabpage_del_var tab name)))
+
+;; Vim variables (vim.v)
+
+(define (v/get name)
+  (nvim_get_vvar name))
+
+(define (v/set name val)
+  (nvim_set_vvar name val))
 
 ;; Environment variables (vim.env)
 
