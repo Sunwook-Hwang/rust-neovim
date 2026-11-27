@@ -1,0 +1,599 @@
+//! Native Steel builtins (`rvim/codecs`) for `vim.base64`, `vim.mpack`,
+//! `vim.regex`, and `vim.spell` — reusing the pure-Rust Neovim core engines
+//! without routing through LuaJIT.
+
+use core::ffi::c_void;
+use core::ptr;
+use std::ffi::CString;
+
+use steel::rerrs::ErrorKind;
+use steel::rvals::{SteelByteVector, SteelHashMap, SteelString, SteelVector};
+use steel::steel_vm::builtin::{
+    Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
+};
+use steel::{SteelErr, SteelVal};
+
+use crate::codec::{self, REOVIM_BINARY_CODEC_HOST};
+use crate::regex::{Match as RegexMatch, entry_vim_regcomp, entry_vim_regexec, entry_vim_regfree};
+use crate::spell::{
+    characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
+    retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR},
+};
+
+/// `RE_AUTO | RE_MAGIC | RE_STRICT | RE_NOBREAK` matching `vim.regex` (`lua/stdlib_retired.rs`).
+const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
+const HLF_COUNT: i32 = 76;
+
+fn err_generic(msg: impl Into<String>) -> SteelErr {
+    SteelErr::new(ErrorKind::Generic, msg.into())
+}
+
+fn err_type(msg: impl Into<String>) -> SteelErr {
+    SteelErr::new(ErrorKind::TypeMismatch, msg.into())
+}
+
+fn extract_bytes(val: &SteelVal, label: &str) -> Result<Vec<u8>, SteelErr> {
+    match val {
+        SteelVal::StringV(s) => Ok(s.as_bytes().to_vec()),
+        SteelVal::ByteVector(bv) => Ok(bv.to_vec()),
+        SteelVal::ListV(list) => {
+            let mut out = Vec::with_capacity(list.len());
+            for item in list.iter() {
+                let SteelVal::IntV(b) = item else {
+                    return Err(err_type(format!(
+                        "{label}: list must contain byte integers"
+                    )));
+                };
+                if !(0..=255).contains(b) {
+                    return Err(err_type(format!("{label}: byte out of range 0..=255")));
+                }
+                out.push(*b as u8);
+            }
+            Ok(out)
+        }
+        _ => Err(err_type(format!(
+            "{label}: expected string, bytevector, or byte list"
+        ))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Base64 (`vim.base64.encode` / `vim.base64.decode`)
+// ---------------------------------------------------------------------------
+
+fn steel_base64_encode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let bytes = extract_bytes(&args[0], "base64-encode")?;
+    let host = &raw const REOVIM_BINARY_CODEC_HOST;
+    // SAFETY: `bytes` is a valid buffer of length `bytes.len()` and `host` points
+    // to the static `REOVIM_BINARY_CODEC_HOST` allocator adapter.
+    let encoded = unsafe { codec::reovim_base64_encode(bytes.as_ptr(), bytes.len(), host) };
+    if encoded.is_null() {
+        return Err(err_generic("base64-encode: allocation failed"));
+    }
+    let out_len = bytes.len().div_ceil(3) * 4;
+    // SAFETY: `reovim_base64_encode` writes `out_len` ASCII base64 bytes and
+    // transfers ownership to the caller to release via `(*host).free`.
+    let out = unsafe {
+        let slice = core::slice::from_raw_parts(encoded, out_len);
+        let s = String::from_utf8_lossy(slice).into_owned();
+        (*host).free(encoded.cast());
+        s
+    };
+    Ok(SteelVal::StringV(SteelString::from(out.as_str())))
+}
+
+fn steel_base64_decode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let bytes = extract_bytes(&args[0], "base64-decode")?;
+    let host = &raw const REOVIM_BINARY_CODEC_HOST;
+    let mut out_len = 0usize;
+    // SAFETY: `bytes` is a valid buffer of length `bytes.len()`, `out_len` is
+    // writable, and `host` points to the static codec host.
+    let decoded =
+        unsafe { codec::reovim_base64_decode(bytes.as_ptr(), bytes.len(), &mut out_len, host) };
+    if decoded.is_null() {
+        return Err(err_generic("Invalid input"));
+    }
+    // SAFETY: `reovim_base64_decode` returns an owned buffer of `out_len` bytes
+    // allocated via `host` that must be freed with `(*host).free`.
+    let out_bytes = unsafe {
+        let slice = core::slice::from_raw_parts(decoded, out_len).to_vec();
+        (*host).free(decoded.cast());
+        slice
+    };
+    match String::from_utf8(out_bytes) {
+        Ok(s) => Ok(SteelVal::StringV(SteelString::from(s.as_str()))),
+        Err(e) => Ok(SteelVal::ByteVector(SteelByteVector::new(e.into_bytes()))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MessagePack (`vim.mpack.encode` / `vim.mpack.decode`)
+// ---------------------------------------------------------------------------
+
+fn mpack_write_val(val: &SteelVal, out: &mut Vec<u8>, depth: usize) -> Result<(), SteelErr> {
+    if depth > 64 {
+        return Err(err_generic("mpack-encode: maximum nesting depth exceeded"));
+    }
+    match val {
+        SteelVal::Void => out.push(0xc0),
+        SteelVal::BoolV(false) => out.push(0xc2),
+        SteelVal::BoolV(true) => out.push(0xc3),
+        SteelVal::IntV(n) => {
+            let v = *n as i64;
+            if (0..=127).contains(&v) {
+                out.push(v as u8);
+            } else if (-32..0).contains(&v) {
+                out.push(v as i8 as u8);
+            } else if (0..=u8::MAX as i64).contains(&v) {
+                out.push(0xcc);
+                out.push(v as u8);
+            } else if (0..=u16::MAX as i64).contains(&v) {
+                out.push(0xcd);
+                out.extend_from_slice(&(v as u16).to_be_bytes());
+            } else if (0..=u32::MAX as i64).contains(&v) {
+                out.push(0xce);
+                out.extend_from_slice(&(v as u32).to_be_bytes());
+            } else if v >= 0 {
+                out.push(0xcf);
+                out.extend_from_slice(&(v as u64).to_be_bytes());
+            } else if (i8::MIN as i64..=i8::MAX as i64).contains(&v) {
+                out.push(0xd0);
+                out.push(v as i8 as u8);
+            } else if (i16::MIN as i64..=i16::MAX as i64).contains(&v) {
+                out.push(0xd1);
+                out.extend_from_slice(&(v as i16).to_be_bytes());
+            } else if (i32::MIN as i64..=i32::MAX as i64).contains(&v) {
+                out.push(0xd2);
+                out.extend_from_slice(&(v as i32).to_be_bytes());
+            } else {
+                out.push(0xd3);
+                out.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        SteelVal::NumV(f) => {
+            out.push(0xcb);
+            out.extend_from_slice(&f.to_be_bytes());
+        }
+        SteelVal::StringV(s) => {
+            let b = s.as_bytes();
+            let len = b.len();
+            if len <= 31 {
+                out.push(0xa0 | (len as u8));
+            } else if len <= u8::MAX as usize {
+                out.push(0xd9);
+                out.push(len as u8);
+            } else if len <= u16::MAX as usize {
+                out.push(0xda);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            } else {
+                out.push(0xdb);
+                out.extend_from_slice(&(len as u32).to_be_bytes());
+            }
+            out.extend_from_slice(b);
+        }
+        SteelVal::ByteVector(bv) => {
+            let bytes = bv.to_vec();
+            let len = bytes.len();
+            if len <= u8::MAX as usize {
+                out.push(0xc4);
+                out.push(len as u8);
+            } else if len <= u16::MAX as usize {
+                out.push(0xc5);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            } else {
+                out.push(0xc6);
+                out.extend_from_slice(&(len as u32).to_be_bytes());
+            }
+            out.extend_from_slice(&bytes);
+        }
+        SteelVal::ListV(list) => {
+            mpack_write_array_header(list.len(), out);
+            for item in list.iter() {
+                mpack_write_val(item, out, depth + 1)?;
+            }
+        }
+        SteelVal::VectorV(vec) => {
+            mpack_write_array_header(vec.len(), out);
+            for item in vec.iter() {
+                mpack_write_val(item, out, depth + 1)?;
+            }
+        }
+        SteelVal::HashMapV(map) => {
+            let len = map.len();
+            if len <= 15 {
+                out.push(0x80 | (len as u8));
+            } else if len <= u16::MAX as usize {
+                out.push(0xde);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            } else {
+                out.push(0xdf);
+                out.extend_from_slice(&(len as u32).to_be_bytes());
+            }
+            for (k, v) in map.iter() {
+                mpack_write_val(k, out, depth + 1)?;
+                mpack_write_val(v, out, depth + 1)?;
+            }
+        }
+        _ => {
+            return Err(err_type(format!(
+                "mpack-encode: unsupported value type: {val:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn mpack_write_array_header(len: usize, out: &mut Vec<u8>) {
+    if len <= 15 {
+        out.push(0x90 | (len as u8));
+    } else if len <= u16::MAX as usize {
+        out.push(0xdc);
+        out.extend_from_slice(&(len as u16).to_be_bytes());
+    } else {
+        out.push(0xdd);
+        out.extend_from_slice(&(len as u32).to_be_bytes());
+    }
+}
+
+struct MpackReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> MpackReader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], SteelErr> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| err_generic("mpack-decode: integer overflow"))?;
+        if end > self.data.len() {
+            return Err(err_generic("mpack-decode: unexpected end of input"));
+        }
+        let slice = &self.data[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, SteelErr> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn read_u16(&mut self) -> Result<u16, SteelErr> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, SteelErr> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, SteelErr> {
+        let b = self.take(8)?;
+        Ok(u64::from_be_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+
+    fn read_val(&mut self, depth: usize) -> Result<SteelVal, SteelErr> {
+        if depth > 64 {
+            return Err(err_generic("mpack-decode: maximum nesting depth exceeded"));
+        }
+        let tag = self.read_u8()?;
+        match tag {
+            0x00..=0x7f => Ok(SteelVal::IntV(tag as isize)),
+            0xe0..=0xff => Ok(SteelVal::IntV((tag as i8) as isize)),
+            0xc0 => Ok(SteelVal::Void),
+            0xc2 => Ok(SteelVal::BoolV(false)),
+            0xc3 => Ok(SteelVal::BoolV(true)),
+            0xcc => Ok(SteelVal::IntV(self.read_u8()? as isize)),
+            0xcd => Ok(SteelVal::IntV(self.read_u16()? as isize)),
+            0xce => Ok(SteelVal::IntV(self.read_u32()? as isize)),
+            0xcf => Ok(SteelVal::IntV(self.read_u64()? as isize)),
+            0xd0 => Ok(SteelVal::IntV((self.read_u8()? as i8) as isize)),
+            0xd1 => Ok(SteelVal::IntV((self.read_u16()? as i16) as isize)),
+            0xd2 => Ok(SteelVal::IntV((self.read_u32()? as i32) as isize)),
+            0xd3 => Ok(SteelVal::IntV((self.read_u64()? as i64) as isize)),
+            0xca => {
+                let b = self.take(4)?;
+                Ok(SteelVal::NumV(f64::from(f32::from_be_bytes([
+                    b[0], b[1], b[2], b[3],
+                ]))))
+            }
+            0xcb => {
+                let b = self.take(8)?;
+                Ok(SteelVal::NumV(f64::from_be_bytes([
+                    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                ])))
+            }
+            0xa0..=0xbf => self.read_str((tag & 0x1f) as usize),
+            0xd9 => {
+                let len = self.read_u8()? as usize;
+                self.read_str(len)
+            }
+            0xda => {
+                let len = self.read_u16()? as usize;
+                self.read_str(len)
+            }
+            0xdb => {
+                let len = self.read_u32()? as usize;
+                self.read_str(len)
+            }
+            0xc4 => {
+                let len = self.read_u8()? as usize;
+                Ok(SteelVal::ByteVector(SteelByteVector::new(
+                    self.take(len)?.to_vec(),
+                )))
+            }
+            0xc5 => {
+                let len = self.read_u16()? as usize;
+                Ok(SteelVal::ByteVector(SteelByteVector::new(
+                    self.take(len)?.to_vec(),
+                )))
+            }
+            0xc6 => {
+                let len = self.read_u32()? as usize;
+                Ok(SteelVal::ByteVector(SteelByteVector::new(
+                    self.take(len)?.to_vec(),
+                )))
+            }
+            0x90..=0x9f => self.read_array((tag & 0x0f) as usize, depth),
+            0xdc => {
+                let len = self.read_u16()? as usize;
+                self.read_array(len, depth)
+            }
+            0xdd => {
+                let len = self.read_u32()? as usize;
+                self.read_array(len, depth)
+            }
+            0x80..=0x8f => self.read_map((tag & 0x0f) as usize, depth),
+            0xde => {
+                let len = self.read_u16()? as usize;
+                self.read_map(len, depth)
+            }
+            0xdf => {
+                let len = self.read_u32()? as usize;
+                self.read_map(len, depth)
+            }
+            _ => Err(err_generic(format!(
+                "mpack-decode: unsupported format byte 0x{tag:02x}"
+            ))),
+        }
+    }
+
+    fn read_str(&mut self, len: usize) -> Result<SteelVal, SteelErr> {
+        let bytes = self.take(len)?;
+        match core::str::from_utf8(bytes) {
+            Ok(s) => Ok(SteelVal::StringV(SteelString::from(s))),
+            Err(_) => Ok(SteelVal::ByteVector(SteelByteVector::new(bytes.to_vec()))),
+        }
+    }
+
+    fn read_array(&mut self, len: usize, depth: usize) -> Result<SteelVal, SteelErr> {
+        let mut items = Vec::with_capacity(len.min(1024));
+        for _ in 0..len {
+            items.push(self.read_val(depth + 1)?);
+        }
+        Ok(SteelVal::ListV(items.into()))
+    }
+
+    fn read_map(&mut self, len: usize, depth: usize) -> Result<SteelVal, SteelErr> {
+        let mut map = steel::HashMap::new();
+        for _ in 0..len {
+            let k = self.read_val(depth + 1)?;
+            let v = self.read_val(depth + 1)?;
+            map.insert(k, v);
+        }
+        Ok(SteelVal::HashMapV(SteelHashMap::from(steel::gc::Gc::new(
+            map,
+        ))))
+    }
+}
+
+fn steel_mpack_encode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let mut out = Vec::new();
+    mpack_write_val(&args[0], &mut out, 0)?;
+    Ok(SteelVal::ByteVector(SteelByteVector::new(out)))
+}
+
+fn steel_mpack_decode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let bytes = extract_bytes(&args[0], "mpack-decode")?;
+    let mut reader = MpackReader {
+        data: &bytes,
+        pos: 0,
+    };
+    reader.read_val(0)
+}
+
+// ---------------------------------------------------------------------------
+// Vim Regex (`vim.regex`)
+// ---------------------------------------------------------------------------
+
+fn steel_vim_regex_match_str(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::StringV(pat) = &args[0] else {
+        return Err(err_type("vim-regex-match-str: pattern must be a string"));
+    };
+    let SteelVal::StringV(text) = &args[1] else {
+        return Err(err_type("vim-regex-match-str: text must be a string"));
+    };
+    let c_pat =
+        CString::new(pat.as_str()).map_err(|_| err_generic("vim-regex: NUL byte in pattern"))?;
+    let c_text =
+        CString::new(text.as_str()).map_err(|_| err_generic("vim-regex: NUL byte in text"))?;
+
+    // SAFETY: `c_pat` and `c_text` are NUL-terminated strings; `entry_vim_regcomp`
+    // returns an owned `Prog` pointer that is unconditionally released via
+    // `entry_vim_regfree` before returning.
+    unsafe {
+        let prog = entry_vim_regcomp(c_pat.as_ptr().cast(), REGCOMP_FLAGS);
+        if prog.is_null() {
+            return Err(err_generic(format!("vim-regex: failed to compile {pat}")));
+        }
+        let mut rm = RegexMatch {
+            prog,
+            start: [ptr::null_mut(); 10],
+            end: [ptr::null_mut(); 10],
+            col: 0,
+            ic: false,
+        };
+        let base = c_text.as_ptr().cast::<u8>();
+        let matched = entry_vim_regexec(&mut rm, base, 0);
+        let result = if matched && !rm.start[0].is_null() && !rm.end[0].is_null() {
+            let s = rm.start[0].offset_from(base);
+            let e = rm.end[0].offset_from(base);
+            Ok(SteelVal::VectorV(SteelVector::from_iter([
+                SteelVal::IntV(s),
+                SteelVal::IntV(e),
+            ])))
+        } else {
+            Ok(SteelVal::Void)
+        };
+        entry_vim_regfree(rm.prog);
+        result
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Spell Check (`vim.spell.check`)
+// ---------------------------------------------------------------------------
+
+fn steel_spell_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::StringV(input) = &args[0] else {
+        return Err(err_type("spell-check: expected string"));
+    };
+    let c_text =
+        CString::new(input.as_str()).map_err(|_| err_generic("spell-check: NUL byte in text"))?;
+
+    // SAFETY: Mirrors `crates/core/src/lua/spell.rs::reovim_lua_spell_check`.
+    // Runs on the main editor thread with valid `curwin` and audited window/syntax offsets;
+    // temporarily enables `w_p_spell` and restores its previous value before returning.
+    unsafe {
+        let window_ptr = (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>();
+        let win = *window_ptr;
+        if win.is_null() {
+            return Ok(SteelVal::ListV(Vec::new().into()));
+        }
+        let saved = *win.byte_add(OFF_W_P_SPELL).cast::<i32>();
+        if saved == 0 {
+            crate::spell::language::reovim_spell_language_parse_direct(win);
+            *win.byte_add(OFF_W_P_SPELL).cast::<i32>() = 1;
+        }
+        let syntax = *win.byte_add(OFF_W_S).cast::<*mut c_void>();
+        let language = *syntax.byte_add(OFF_B_P_SPL).cast::<*const u8>();
+        if *language == 0 {
+            crate::spell::characters::no_spell_error();
+            *win.byte_add(OFF_W_P_SPELL).cast::<i32>() = saved;
+            return Ok(SteelVal::Void);
+        }
+
+        let mut text = c_text.as_ptr().cast::<u8>();
+        let mut position = 0usize;
+        let mut capital_column = -1i32;
+        let mut out: Vec<SteelVal> = Vec::new();
+
+        while *text != 0 {
+            let mut attribute = HLF_COUNT;
+            let length = crate::spell::incoming::reovim_spell_lookup_check_direct(
+                win,
+                text.cast_mut(),
+                &mut attribute,
+                &mut capital_column,
+                false,
+            );
+            if attribute != HLF_COUNT {
+                let word_slice = core::slice::from_raw_parts(text, length);
+                let word = String::from_utf8_lossy(word_slice);
+                let kind = if attribute == HLF_SPB {
+                    "bad"
+                } else if attribute == HLF_SPR {
+                    "rare"
+                } else if attribute == HLF_SPL {
+                    "local"
+                } else if attribute == HLF_SPC {
+                    "caps"
+                } else {
+                    "bad"
+                };
+                out.push(SteelVal::ListV(
+                    vec![
+                        SteelVal::StringV(SteelString::from(word.as_ref())),
+                        SteelVal::StringV(SteelString::from(kind)),
+                        SteelVal::IntV(position as isize + 1),
+                    ]
+                    .into(),
+                ));
+            }
+            text = text.add(length);
+            position += length;
+            capital_column = capital_column.wrapping_sub(length as i32);
+        }
+
+        *win.byte_add(OFF_W_P_SPELL).cast::<i32>() = saved;
+        Ok(SteelVal::ListV(out.into()))
+    }
+}
+
+type BuiltinFn = fn(&[SteelVal]) -> Result<SteelVal, SteelErr>;
+
+/// Builds the `"rvim/codecs"` Steel builtin module.
+pub(crate) fn build_codecs_module() -> BuiltInModule {
+    let mut module = BuiltInModule::new("rvim/codecs");
+    let defs: &[(&'static str, BuiltinFn, Arity)] = &[
+        ("base64-encode", steel_base64_encode, Arity::Exact(1)),
+        ("base64-decode", steel_base64_decode, Arity::Exact(1)),
+        ("mpack-encode", steel_mpack_encode, Arity::Exact(1)),
+        ("mpack-decode", steel_mpack_decode, Arity::Exact(1)),
+        (
+            "vim-regex-match-str",
+            steel_vim_regex_match_str,
+            Arity::Exact(2),
+        ),
+        ("spell-check", steel_spell_check, Arity::Exact(1)),
+    ];
+    for &(name, func, arity) in defs {
+        module.register_native_fn_definition(NativeFunctionDefinition {
+            name,
+            aliases: &[],
+            func: BuiltInFunctionType::Reference(func),
+            arity,
+            doc: None,
+            is_const: false,
+            signature: None,
+        });
+    }
+    module
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_roundtrip_and_invalid_input() {
+        let enc = steel_base64_encode(&[SteelVal::StringV("hello world".into())]).unwrap();
+        assert_eq!(enc, SteelVal::StringV("aGVsbG8gd29ybGQ=".into()));
+        let dec = steel_base64_decode(&[enc]).unwrap();
+        assert_eq!(dec, SteelVal::StringV("hello world".into()));
+        assert!(steel_base64_decode(&[SteelVal::StringV("!!!".into())]).is_err());
+    }
+
+    #[test]
+    fn mpack_roundtrip_primitives_and_containers() {
+        let sample = SteelVal::ListV(
+            vec![
+                SteelVal::Void,
+                SteelVal::BoolV(true),
+                SteelVal::BoolV(false),
+                SteelVal::IntV(0),
+                SteelVal::IntV(-42),
+                SteelVal::IntV(100_000),
+                SteelVal::NumV(3.25),
+                SteelVal::StringV("neovim".into()),
+            ]
+            .into(),
+        );
+        let enc = steel_mpack_encode(&[sample.clone()]).unwrap();
+        let dec = steel_mpack_decode(&[enc]).unwrap();
+        assert_eq!(dec, sample);
+    }
+}

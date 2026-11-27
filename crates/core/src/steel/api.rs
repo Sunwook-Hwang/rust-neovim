@@ -45,6 +45,8 @@ use super::convert::{
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
 
+#[path = "codecs.rs"]
+mod codecs;
 #[path = "explorer.rs"]
 pub(crate) mod explorer;
 #[path = "fast_facades.rs"]
@@ -282,6 +284,7 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(picker::build_picker_module());
     engine.register_module(explorer::build_explorer_module());
     engine.register_module(text_diff::module());
+    engine.register_module(codecs::build_codecs_module());
     engine.register_module(crate::runtime_rs::ui::build_ui_module());
     engine.register_module(crate::runtime_rs::wait::build_wait_module());
     engine.register_module(crate::runtime_rs::uv::steel::build_uv_module());
