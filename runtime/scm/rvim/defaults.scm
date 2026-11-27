@@ -74,6 +74,11 @@
 (define (defaults/open target)
   (ui/open target))
 
+(steel-export! 'rvim_defaults_inspect defaults/inspect)
+(steel-export! 'rvim_defaults_inspect_tree defaults/inspect-tree)
+(steel-export! 'rvim_defaults_edit_query defaults/edit-query)
+(steel-export! 'rvim_defaults_open defaults/open)
+
 ;; Searching backwards from a cursor that is not at the start of the selection would first
 ;; find the selection itself, so upstream adds one to the count.
 (define (defaults/visual-search-count forward pos vpos mode)

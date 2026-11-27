@@ -81,18 +81,19 @@ fn run_ex(cmd: &str) {
     }
 }
 
-/// Ex replacement text for a default user command. A plain command line, not a Steel
-/// callback: a callback already runs inside the Steel engine, and `:steel` from there is a
-/// nested evaluation that the engine rejects.
+/// Ex replacement text for a default user command. Loads `rvim/defaults` lazily and invokes
+/// the exported `v:steel.*` handler with `<q-args>` or `<q-bang>` so arbitrary strings
+/// (quotes, pipes, backslashes, UTF-8) pass directly without string interpolation or nested
+/// `:steel` evaluation.
 fn steel_command_ex(name: &str) -> Option<String> {
     let call = match name {
-        "Inspect" => r#"(defaults/inspect "")"#,
-        "InspectTree" => r#"(defaults/inspect-tree "")"#,
-        "EditQuery" => r#"(defaults/edit-query "")"#,
-        "Open" => r#"(defaults/open "")"#,
+        "Inspect" => "v:steel.rvim_defaults_inspect(<q-bang>)",
+        "InspectTree" => "v:steel.rvim_defaults_inspect_tree(<q-args>)",
+        "EditQuery" => "v:steel.rvim_defaults_edit_query(<q-args>)",
+        "Open" => "v:steel.rvim_defaults_open(<q-args>)",
         _ => return None,
     };
-    Some(format!("execute '{REQUIRE_DEFAULTS}' | steel {call}"))
+    Some(format!("execute '{REQUIRE_DEFAULTS}' | call {call}"))
 }
 
 fn unimpaired_rhs(action: UnimpairedAction) -> String {
