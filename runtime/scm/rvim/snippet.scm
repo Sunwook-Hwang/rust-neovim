@@ -1,6 +1,6 @@
-;; rvim/snippet — Snippet facade over transitional rvim/bridge (M4).
+;; rvim/snippet — Native snippet facade backed by Rust `runtime_rs::plugins::snippet`.
 
-(require-builtin rvim/bridge)
+(require-builtin rvim/stdlib-native)
 
 (provide
   snippet/active?
@@ -10,17 +10,8 @@
   snippet-active?
   snippet-jump!)
 
-(define (snippet/active? . rest)
-  (lua/call "vim.snippet" "active" (apply vector rest)))
-
-(define (snippet/jump direction)
-  (lua/call "vim.snippet" "jump" (vector direction)))
-
-(define (snippet/expand input)
-  (lua/call "vim.snippet" "expand" (vector input)))
-
-(define (snippet/stop)
-  (lua/call "vim.snippet" "stop" (vector)))
-
-(define snippet-active? snippet/active?)
-(define snippet-jump! snippet/jump)
+(define snippet/active? snippet-active?)
+(define snippet/jump snippet-jump)
+(define snippet/expand snippet-expand)
+(define snippet/stop snippet-stop)
+(define snippet-jump! snippet-jump)

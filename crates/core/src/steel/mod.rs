@@ -17,7 +17,7 @@ mod error_format;
 mod loader;
 mod refs;
 mod runtime;
-mod schedule;
+pub(crate) mod schedule;
 mod snapshot;
 
 use std::ffi::{CStr, OsStr};

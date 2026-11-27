@@ -287,6 +287,8 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(crate::runtime_rs::uv::steel::build_uv_module());
     engine.register_module(crate::runtime_rs::process::steel::build_system_module());
     engine.register_module(crate::runtime_rs::diagnostic::steel::module());
+    engine.register_module(crate::runtime_rs::filetype::steel::module());
+    engine.register_module(crate::runtime_rs::plugins::steel::module());
     engine.register_module(crate::runtime_rs::treesitter::steel::module());
     engine.register_module(crate::runtime_rs::breadcrumbs::module());
     engine.register_module(crate::runtime_rs::statusline::module());

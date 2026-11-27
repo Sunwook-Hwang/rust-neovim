@@ -1,13 +1,14 @@
-;; rvim/schedule — Main loop scheduling facade.
+;; rvim/schedule — Native main-loop scheduling, wait, and on-key facade.
 
-(require-builtin rvim/bridge)
 (require-builtin rvim/schedule-native)
 (require-builtin rvim/uv)
+(require-builtin rvim/wait)
 
 (provide
   schedule
   defer-fn
   wait
+  wait-until
   on-key)
 
 (define (defer-fn callback timeout)
@@ -33,9 +34,3 @@
         (uv-close timer)
         (error "defer-fn: could not start timer" (cadr status))))
     timer))
-
-(define (wait time . rest)
-  (lua/call "vim" "wait" (apply vector (cons time rest))))
-
-(define (on-key callback . rest)
-  (lua/call "vim" "on_key" (apply vector (cons callback rest))))

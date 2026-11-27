@@ -1,7 +1,6 @@
 ;; rvim/uv — Public aliases for the native uv module.
 
 (require-builtin rvim/uv)
-(require-builtin rvim/bridge)
 
 (provide
   uv/fs-stat
@@ -27,6 +26,7 @@
   uv/new-fs-event
   uv/new-timer
   uv/new-work
+  uv/work-queue
   uv/new-pipe
   uv/spawn
   uv/kill
@@ -86,8 +86,9 @@
 
 (define uv/new-timer uv-new-timer)
 
-(define (uv/new-work . args)
-  (lua/call "vim.uv" "new_work" (apply vector args)))
+(define uv/new-work uv-new-work)
+
+(define uv/work-queue uv-work-queue)
 
 (define uv/new-pipe uv-new-pipe)
 

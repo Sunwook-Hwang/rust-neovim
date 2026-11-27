@@ -1,7 +1,6 @@
-;; rvim/treesitter — Tree-sitter facade (FLASH 3-symbol surface).
-;; Transitional rvim/bridge until Chunk F's native rvim/treesitter lands (M5).
+;; rvim/treesitter — Native Tree-sitter facade backed by Rust `runtime_rs::treesitter`.
 
-(require-builtin rvim/bridge)
+(require-builtin rvim/treesitter)
 
 (provide
   treesitter/start
@@ -9,10 +8,15 @@
   treesitter/language)
 
 (define (treesitter/start . rest)
-  (lua/call "vim.treesitter" "start" (apply vector rest)))
+  (apply ts-start rest))
 
 (define (treesitter/stop . rest)
-  (lua/call "vim.treesitter" "stop" (apply vector rest)))
+  (apply ts-stop rest))
 
 (define (treesitter/language fn-name . args)
-  (lua/call "vim.treesitter.language" fn-name (apply vector args)))
+  (cond
+    [(equal? fn-name "get_lang") (apply ts-get-lang args)]
+    [(equal? fn-name "add") (apply ts-language-add args)]
+    [(equal? fn-name "register") (apply ts-language-register args)]
+    [(equal? fn-name "get_filetypes") (apply ts-language-get-filetypes args)]
+    [else (error "treesitter/language: unsupported function" fn-name)]))

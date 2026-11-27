@@ -212,6 +212,21 @@ fn filetype_match(opts_val: SteelVal) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn filetype_match_user(opts_val: SteelVal) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let (filename, contents) = parse_match_args(&opts_val)?;
+        let buf_lines: Option<&dyn BufferLines> = contents.as_ref().map(|c| c as &dyn BufferLines);
+        let matched = REGISTRY.with(|reg| {
+            reg.borrow()
+                .match_user_filetype(filename.as_deref(), buf_lines, &DefaultFiletypeHost)
+        });
+        match matched {
+            Some(m) => Ok(SteelVal::StringV(m.filetype.into())),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
 fn filetype_known() -> Result<SteelVal, SteelErr> {
     guard(|| {
         let known = REGISTRY.with(|reg| reg.borrow().known_filetypes(&[]));
@@ -228,6 +243,8 @@ pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/filetype-native");
     m.register_fn("filetype-add!", filetype_add);
     m.register_fn("filetype-match", filetype_match);
+    m.register_fn("filetype-match-native", filetype_match);
+    m.register_fn("filetype-match-user", filetype_match_user);
     m.register_fn("filetype-known", filetype_known);
     m
 }

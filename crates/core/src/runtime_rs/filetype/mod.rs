@@ -401,6 +401,65 @@ impl FiletypeRegistry {
         None
     }
 
+    /// Matches only user-registered rules (`filetype.add` extension, filename,
+    /// and pattern entries), skipping built-in tables and content fallback.
+    #[cfg(feature = "steel")]
+    pub fn match_user_filetype(
+        &self,
+        filename: Option<&str>,
+        buf_lines: Option<&dyn BufferLines>,
+        host: &dyn FiletypeHost,
+    ) -> Option<FiletypeMatch> {
+        let raw_name = filename.filter(|s| !s.is_empty())?;
+        let abs = normalize_path(raw_name, false, host);
+        let name = abs.clone();
+
+        if let Some(user_rule) = self.user_filename.get(&abs)
+            && let Some(m) = dispatch_user_rule(user_rule, &abs, buf_lines, &[], host)
+        {
+            return Some(m);
+        }
+
+        let tail = name.rsplit('/').next().unwrap_or(&name);
+        if let Some(user_rule) = self.user_filename.get(tail)
+            && let Some(m) = dispatch_user_rule(user_rule, &abs, buf_lines, &[], host)
+        {
+            return Some(m);
+        }
+
+        let mut parent_cache = vec![None; tables::PATTERN_PARENTS.len()];
+        if let Some(m) = self.match_patterns(
+            &name,
+            &abs,
+            tail,
+            &[],
+            &self.user_pattern_pos,
+            &mut parent_cache,
+            buf_lines,
+            host,
+        ) {
+            return Some(m);
+        }
+
+        let ext = lua_pat::match_first(&name, "%.([^.]-)$").unwrap_or_default();
+        if let Some(user_rule) = self.user_extension.get(&ext)
+            && let Some(m) = dispatch_user_rule(user_rule, &abs, buf_lines, &[], host)
+        {
+            return Some(m);
+        }
+
+        self.match_patterns(
+            &name,
+            &abs,
+            tail,
+            &[],
+            &self.user_pattern_neg,
+            &mut parent_cache,
+            buf_lines,
+            host,
+        )
+    }
+
     /// Collects all known static filetype names from built-in tables, user rules,
     /// and any extra runtime completions.
     pub fn known_filetypes(&self, extra_completions: &[String]) -> BTreeSet<String> {

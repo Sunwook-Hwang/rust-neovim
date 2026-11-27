@@ -170,6 +170,10 @@ impl RootedCallback {
         call_ref(self.0, args)
     }
 
+    pub(crate) fn ref_id(&self) -> i32 {
+        self.0
+    }
+
     fn luv_result<T>(
         &self,
         result: UvResult<T>,

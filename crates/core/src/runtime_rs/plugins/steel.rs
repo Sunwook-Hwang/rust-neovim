@@ -134,8 +134,30 @@ fn snippet_active(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let direction = match args.first() {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
+            Some(SteelVal::HashMapV(map)) => {
+                let mut dir = None;
+                for (k, v) in map.iter() {
+                    if hash_key_str(k) == Some("direction")
+                        && !matches!(v, SteelVal::Void | SteelVal::BoolV(false))
+                    {
+                        match v {
+                            SteelVal::IntV(n) => dir = Some(*n as i32),
+                            _ => {
+                                return Err(type_err(
+                                    "snippet-active? filter.direction must be an integer",
+                                ));
+                            }
+                        }
+                    }
+                }
+                dir
+            }
             Some(SteelVal::Void) | Some(SteelVal::BoolV(false)) | None => None,
-            _ => return Err(type_err("snippet-active? direction must be an integer")),
+            _ => {
+                return Err(type_err(
+                    "snippet-active? direction must be an integer or filter hash",
+                ));
+            }
         };
         let active = SNIPPET_SESSION.with(|cell| cell.borrow().active(direction));
         Ok(SteelVal::BoolV(active))
@@ -234,6 +256,37 @@ fn osc52_parse_paste(response: String) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn osc52_send(sequence: String) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let nul = format!("{sequence}\0");
+        let content = crate::decoration::ApiString {
+            data: nul.as_ptr().cast_mut(),
+            size: sequence.len(),
+        };
+        let mut err = crate::decoration::ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        // SAFETY: `content` points to a NUL-terminated buffer live across `nvim_ui_send`;
+        // `err` is locally owned.
+        unsafe {
+            crate::api::ui::nvim_ui_send(u64::MAX - 1, content, &raw mut err);
+        }
+        if err.kind != -1 {
+            let msg = if err.message.is_null() {
+                "osc52-send: nvim_ui_send failed".to_owned()
+            } else {
+                // SAFETY: `err.message` is a NUL-terminated C string from `nvim_ui_send`.
+                unsafe { core::ffi::CStr::from_ptr(err.message.cast()) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            return Err(generic_err(msg));
+        }
+        Ok(SteelVal::Void)
+    })
+}
+
 fn comment_toggle_lines(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let cs = expect_string(args.first(), "comment-toggle-lines")?;
@@ -304,6 +357,7 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("ui-get-urls", ui_get_urls);
     m.register_native_fn("osc52-copy-sequence", osc52_copy_sequence, Arity::Exact(2));
     m.register_fn("osc52-parse-paste", osc52_parse_paste);
+    m.register_fn("osc52-send", osc52_send);
     m.register_native_fn(
         "comment-toggle-lines",
         comment_toggle_lines,

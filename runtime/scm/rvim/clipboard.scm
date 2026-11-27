@@ -1,9 +1,12 @@
-;; OSC 52 clipboard facade (`rvim/clipboard`).
-;; Transitional bridge to `vim.ui.clipboard.osc52` until C's `runtime_rs/plugins` lands.
+;; OSC 52 clipboard facade (`rvim/clipboard`), backed by Rust `runtime_rs::plugins::osc52`.
 
-(require-builtin rvim/bridge)
+(require-builtin rvim/stdlib-native)
 
-(provide osc52-copy)
+(provide
+  osc52-copy
+  osc52-copy-sequence
+  osc52-parse-paste)
 
 (define (osc52-copy reg)
-  (lua/eval "return require('vim.ui.clipboard.osc52').copy(...)" (vector reg)))
+  (lambda (lines)
+    (osc52-send (osc52-copy-sequence reg lines))))
