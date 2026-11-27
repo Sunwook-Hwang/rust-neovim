@@ -2,17 +2,18 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use steel::steel_vm::engine::StartupProgramImage;
-use xxhash_rust::xxh3::xxh3_128;
+use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCM6";
+const MAGIC: &[u8] = b"RVISCM7";
+const HEADER_LEN: u64 = 7 + 16 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 thread_local! {
@@ -85,21 +86,40 @@ fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
 }
 
 fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(MAX_IMAGE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+    let mut file = File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if !(HEADER_LEN..=MAX_IMAGE_BYTES).contains(&file_len) {
         return None;
     }
-    let body = bytes.strip_prefix(MAGIC)?.strip_prefix(key.as_slice())?;
-    let (expected, payload) = body.split_at_checked(16)?;
-    if expected != xxh3_128(payload).to_le_bytes() {
+    let mut header = [0u8; HEADER_LEN as usize];
+    file.read_exact(&mut header).ok()?;
+    if &header[..7] != MAGIC || header[7..23] != key {
         return None;
     }
-    let mut image = StartupProgramImage::from_bytes(payload).ok()?;
+    let expected = &header[23..39];
+    let payload_len = file_len - HEADER_LEN;
+
+    // Stream payload in 64 KiB stack chunks to verify xxh3_128 without allocating
+    // a multi-megabyte buffer that lingers in macOS's Malloc Large cache.
+    let mut hasher = Xxh3::new();
+    let mut chunk = [0u8; 64 * 1024];
+    let mut remaining = payload_len;
+    while remaining > 0 {
+        let to_read = (remaining as usize).min(chunk.len());
+        let n = file.read(&mut chunk[..to_read]).ok()?;
+        if n == 0 {
+            return None;
+        }
+        hasher.update(&chunk[..n]);
+        remaining -= n as u64;
+    }
+    if expected != hasher.digest128().to_le_bytes() {
+        return None;
+    }
+
+    file.seek(SeekFrom::Start(HEADER_LEN)).ok()?;
+    let reader = BufReader::with_capacity(64 * 1024, file);
+    let mut image = StartupProgramImage::from_reader(reader, payload_len).ok()?;
     // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
     let mut runtime_paths = HashMap::new();
@@ -200,8 +220,11 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     runtime::with_engine(|engine| {
         runtime::caught("Steel startup evaluation", || {
             if let Some(image) = image {
-                crate::startup::trace_steel_startup(c"Steel init image hit");
-                return engine.run_startup_program(image).map(drop);
+                if engine.prepare_startup_image(&image) {
+                    crate::startup::trace_steel_startup(c"Steel init image hit");
+                    return engine.run_startup_program(image).map(drop);
+                }
+                trace_cache_skip("symbol map base mismatch");
             }
             crate::startup::trace_steel_startup(c"Steel init compile");
             let program = engine.compile_startup_program(source, path.to_path_buf())?;
@@ -248,6 +271,54 @@ mod bytecode_dump_tests {
         fn resolve_path(&self, name: &str) -> Option<PathBuf> {
             crate::runtime::steel_loader::resolve_module_in_roots(&self.0, name)
         }
+    }
+
+    #[test]
+    fn base_hash_mismatch_falls_back_cleanly_and_rewrites_image() {
+        let dir =
+            std::env::temp_dir().join(format!("rvi-b52-base-mismatch-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let init_path = dir.join("init.scm");
+        let cache_file = dir.join("init.image");
+        let src = "(define b52-fallback-ok 42)\nb52-fallback-ok\n";
+        fs::write(&init_path, src).expect("write init.scm");
+        let key = cache_key(&init_path, src).expect("cache key");
+
+        let mut writer = super::super::snapshot::create_engine().expect("writer engine");
+        let program = writer
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("compile");
+        let mut payload = writer.encode_startup_program(&program).expect("encode");
+        // Corrupt 1 bit of `symbol_map_base_hash` (first 16 bytes right after the symbol table)
+        // while keeping MAGIC, key, and xxh3_128 completely valid.
+        let sym_len = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
+        payload[4 + sym_len] ^= 0xff;
+        write_image(&cache_file, key, &payload).expect("write tampered image");
+
+        // Reader sees a valid RVISCM7 image (magic/key/xxh3 all pass), detects base mismatch
+        // BEFORE mutating engine state, and falls back to fresh compile + overwrite.
+        let image = read_image(&cache_file, key).expect("tampered image passes xxh3");
+        let mut reader = super::super::snapshot::create_engine().expect("reader engine");
+        assert!(
+            !reader.prepare_startup_image(&image),
+            "tampered base hash must be rejected before run_startup_program"
+        );
+        let fresh = reader
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("fresh compile after base mismatch");
+        let fresh_payload = reader.encode_startup_program(&fresh).expect("fresh encode");
+        let vals = reader.run_compiled_startup(fresh).expect("run fresh");
+        assert_eq!(vals.last().map(ToString::to_string).as_deref(), Some("42"));
+        write_image(&cache_file, key, &fresh_payload).expect("overwrite image");
+
+        // Rewritten image now matches a fresh engine cleanly.
+        let reloaded = read_image(&cache_file, key).expect("reloaded image");
+        let mut reader2 = super::super::snapshot::create_engine().expect("reader2 engine");
+        assert!(reader2.prepare_startup_image(&reloaded));
+        let vals2 = reader2.run_startup_program(reloaded).expect("run reloaded");
+        assert_eq!(vals2.last().map(ToString::to_string).as_deref(), Some("42"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Dump compiled VM instructions for `runtime/scm/rvim/*.scm` and (optionally)
