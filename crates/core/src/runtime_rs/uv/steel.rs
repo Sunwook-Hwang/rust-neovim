@@ -6,6 +6,8 @@ mod files;
 mod handles;
 #[path = "steel/net.rs"]
 mod net;
+#[path = "steel/sys.rs"]
+mod sys;
 #[path = "steel/udp_tty.rs"]
 mod udp_tty;
 
@@ -445,7 +447,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
         ])
     });
     bind!(module, "uv-random", 1, 1, |args| {
-        Ok(bytevector(uv(os::random(integer(&args[0])?))?))
+        Ok(lua_bytes(uv(os::random(integer(&args[0])?))?))
     });
     bind!(module, "uv-getaddrinfo", 4, 4, |args| {
         let node = (!absent(&args[0])).then(|| path(&args[0])).transpose()?;
@@ -468,7 +470,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
                         .collect::<Result<Vec<_>>>()
                         .and_then(IntoSteelVal::into_steelval)
                     {
-                        Ok(addrs) => callback.fast(&[SteelVal::Void, addrs]),
+                        Ok(addrs) => callback.fast(&[SteelVal::BoolV(false), addrs]),
                         Err(error) => callback.fast(&[error.to_string().into()]),
                     },
                     Err(error) => {
@@ -515,6 +517,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
         Ok(SteelVal::HashMapV(SteelHashMap::from(Gc::new(pairs))))
     });
     register_work(&mut module);
+    sys::register(&mut module);
     module
 }
 

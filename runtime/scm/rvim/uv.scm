@@ -1,7 +1,11 @@
-;; rvim/uv — Public aliases for the native uv module.
+;; rvim/uv — Umbrella module re-exporting per-area `rvim/uv_<area>` submodules.
+;; Add new vim.uv exports in `runtime/scm/rvim/uv_<area>.scm` (uv_fs, uv_handles,
+;; uv_misc, uv_loop, uv_net, uv_thread, etc.) and add a `(require "rvim/uv_<area>")`
+;; + `(provide ...)` block below so parallel PRs do not conflict on this file.
+;; (Flat `uv_<area>.scm` avoids POSIX file-vs-dir collisions with extensionless
+;; `STEEL_HOME/cogs/rvim/uv` symlinks used by test harnesses and benchmarks.)
 
-(require-builtin rvim/uv)
-
+(require "rvim/uv_fs")
 (provide
   uv/fs-stat
   uv/fs-stat-result
@@ -39,111 +43,125 @@
   uv/fs-access
   uv/fs-chmod
   uv/fs-chmod-result
+  uv/fs-fchmod
+  uv/fs-fchown
+  uv/fs-chown
+  uv/fs-lchown
+  uv/fs-link
+  uv/fs-mkdtemp
+  uv/fs-mkstemp
+  uv/fs-fsync
+  uv/fs-fdatasync
+  uv/fs-ftruncate
+  uv/fs-utime
+  uv/fs-futime
+  uv/fs-lutime
+  uv/fs-opendir
+  uv/fs-readdir
+  uv/fs-closedir
+  uv/fs-sendfile
+  uv/fs-statfs)
+
+(require "rvim/uv_handles")
+(provide
+  uv/close
+  uv/is-closing
   uv/new-tcp
+  uv/tcp-bind
+  uv/tcp-connect
+  uv/tcp-connect-host
+  uv/tcp-getsockname
+  uv/tcp-getpeername
+  uv/tcp-listen
+  uv/tcp-accept
+  uv/tcp-read-start
+  uv/tcp-read-stop
+  uv/tcp-write
+  uv/tcp-shutdown
+  uv/tcp-write-queue-size
   uv/new-fs-event
+  uv/fs-event-start
+  uv/fs-event-stop
   uv/new-timer
+  uv/timer-start
+  uv/timer-stop
+  uv/timer-again
+  uv/timer-set-repeat
+  uv/timer-get-due-in
   uv/new-work
   uv/work-queue
+  uv/queue-work
   uv/new-pipe
+  uv/pipe-open
+  uv/pipe-bind
+  uv/pipe-connect
+  uv/pipe-listen
+  uv/pipe-accept
+  uv/pipe-read-start
+  uv/pipe-read-stop
+  uv/pipe-write
+  uv/pipe-shutdown
   uv/spawn
-  uv/kill
+  uv/process-get-pid
+  uv/process-kill
+  uv/kill)
+
+(require "rvim/uv_misc")
+(provide
   uv/now
   uv/hrtime
+  uv/sleep
+  uv/gettimeofday
+  uv/clock-gettime
+  uv/uptime
+  uv/loadavg
   uv/cwd
+  uv/chdir
+  uv/exepath
   uv/os-homedir
   uv/os-tmpdir
   uv/os-uname
+  uv/os-gethostname
+  uv/os-getpid
+  uv/os-getppid
+  uv/os-get-passwd
+  uv/os-getenv
+  uv/os-setenv
+  uv/os-unsetenv
+  uv/os-environ
+  uv/os-getpriority
+  uv/os-setpriority
+  uv/getpid
+  uv/getuid
+  uv/getgid
+  uv/setuid
+  uv/setgid
+  uv/get-process-title
+  uv/set-process-title
   uv/cpu-info
+  uv/available-parallelism
+  uv/cpumask-size
+  uv/resident-set-memory
+  uv/get-free-memory
+  uv/get-total-memory
+  uv/get-constrained-memory
+  uv/get-available-memory
+  uv/getrusage
+  uv/getrusage-thread
+  uv/version
+  uv/version-string
+  uv/disable-stdio-inheritance
+  uv/guess-handle
+  uv/translate-sys-error
+  uv/pipe
+  uv/socketpair
+  uv/random
+  uv/getaddrinfo
+  uv/interface-addresses
+  uv/if-indextoname
+  uv/if-indextoiid
+  uv/utf16-length-as-wtf8
+  uv/utf16-to-wtf8
+  uv/wtf8-length-as-utf16
+  uv/wtf8-to-utf16
   loop)
-
-(define loop
-  (hash "cwd" uv-cwd "now" uv-now "hrtime" uv-hrtime))
-
-;; Filesystem operations (19)
-
-(define uv/fs-stat uv-fs-stat)
-(define uv/fs-stat-result uv-fs-stat-result)
-
-(define uv/fs-lstat uv-fs-lstat)
-(define uv/fs-lstat-result uv-fs-lstat-result)
-
-(define uv/fs-fstat uv-fs-fstat)
-(define uv/fs-fstat-result uv-fs-fstat-result)
-
-(define uv/fs-scandir uv-fs-scandir)
-(define uv/fs-scandir-result uv-fs-scandir-result)
-
-(define uv/fs-scandir-next uv-fs-scandir-next)
-
-(define uv/fs-open uv-fs-open)
-(define uv/fs-open-result uv-fs-open-result)
-
-(define uv/fs-close uv-fs-close)
-(define uv/fs-close-result uv-fs-close-result)
-
-(define uv/fs-read uv-fs-read)
-(define uv/fs-read-result uv-fs-read-result)
-
-(define uv/fs-write uv-fs-write)
-(define uv/fs-write-result uv-fs-write-result)
-
-(define uv/fs-mkdir uv-fs-mkdir)
-(define uv/fs-mkdir-result uv-fs-mkdir-result)
-
-(define uv/fs-rmdir uv-fs-rmdir)
-(define uv/fs-rmdir-result uv-fs-rmdir-result)
-
-(define uv/fs-unlink uv-fs-unlink)
-(define uv/fs-unlink-result uv-fs-unlink-result)
-
-(define uv/fs-rename uv-fs-rename)
-(define uv/fs-rename-result uv-fs-rename-result)
-
-(define uv/fs-copyfile uv-fs-copyfile)
-(define uv/fs-copyfile-result uv-fs-copyfile-result)
-
-(define uv/fs-realpath uv-fs-realpath)
-(define uv/fs-realpath-result uv-fs-realpath-result)
-
-(define uv/fs-readlink uv-fs-readlink)
-(define uv/fs-readlink-result uv-fs-readlink-result)
-
-(define uv/fs-symlink uv-fs-symlink)
-(define uv/fs-symlink-result uv-fs-symlink-result)
-
-(define uv/fs-access uv-fs-access)
-
-(define uv/fs-chmod uv-fs-chmod)
-(define uv/fs-chmod-result uv-fs-chmod-result)
-
-;; Handles, processes, timers, and system utilities (14)
-
-(define uv/new-tcp uv-new-tcp)
-
-(define uv/new-fs-event uv-new-fs-event)
-
-(define uv/new-timer uv-new-timer)
-
-(define uv/new-work uv-new-work)
-
-(define uv/work-queue uv-work-queue)
-
-(define uv/new-pipe uv-new-pipe)
-
-(define uv/spawn uv-spawn)
-
-(define uv/kill uv-kill)
-
-(define uv/now uv-now)
-
-(define uv/hrtime uv-hrtime)
-
-(define uv/cwd uv-cwd)
-
-(define uv/os-homedir uv-os-homedir)
-
-(define uv/os-tmpdir uv-os-tmpdir)
-
-(define uv/os-uname uv-os-uname)
-
-(define uv/cpu-info uv-cpu-info)

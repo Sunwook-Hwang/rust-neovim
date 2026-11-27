@@ -214,6 +214,11 @@ pub(crate) unsafe fn steel_to_string(
             // SAFETY: `arena` is live for the call duration.
             unsafe { bytes_to_arena_string(s.as_bytes(), arena) }
         }
+        SteelVal::ByteVector(bv) => {
+            let bytes = bv.to_vec();
+            // SAFETY: `arena` is live for the call duration.
+            unsafe { bytes_to_arena_string(&bytes, arena) }
+        }
         SteelVal::SymbolV(s) => {
             // SAFETY: `arena` is live for the call duration.
             unsafe { bytes_to_arena_string(s.as_bytes(), arena) }
@@ -261,6 +266,15 @@ pub(crate) unsafe fn steel_to_line_array(
                     },
                 },
             },
+            SteelVal::ByteVector(bv) => {
+                let bytes = bv.to_vec();
+                ApiObject {
+                    kind: OBJ_STRING,
+                    data: ApiData {
+                        string: bytes_to_arena_string(&bytes, arena),
+                    },
+                }
+            }
             _ => steel_to_object(item, arena, err),
         })
     }
@@ -475,6 +489,16 @@ pub(crate) unsafe fn steel_to_object(
                 string: unsafe { bytes_to_arena_string(s.as_bytes(), arena) },
             },
         },
+        SteelVal::ByteVector(bv) => {
+            let bytes = bv.to_vec();
+            ApiObject {
+                kind: OBJ_STRING,
+                // SAFETY: `arena` is live.
+                data: ApiData {
+                    string: unsafe { bytes_to_arena_string(&bytes, arena) },
+                },
+            }
+        }
         SteelVal::SymbolV(s) => ApiObject {
             kind: OBJ_STRING,
             // SAFETY: `arena` is live.
