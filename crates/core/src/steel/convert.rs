@@ -21,25 +21,53 @@ use std::borrow::Cow;
 /// Neovim API / Vimscript round-trips (PEP 383 surrogateescape analog using valid
 /// Unicode scalar values outside BMP / SPUA-A Nerd Font icon ranges).
 ///
-/// Known limitation: because `SteelString` carries no out-of-band tag, literal
-/// Unicode characters in `U+10FE80..=U+10FEFF` present in valid UTF-8 source text
-/// collide with this sentinel range and are decoded back to raw bytes `0x80..=0xFF`
-/// when converted from Steel to Neovim/Vimscript.
+/// Literal Unicode scalar values in `U+10FE7F..=U+10FEFF` present in valid UTF-8
+/// source text are escaped with `RAW_BYTE_PUA_ESCAPE` (`U+10FE7F`) during
+/// `bytes_to_steel_string` and unescaped in `steel_str_to_bytes`, forming a total
+/// lossless bijection over all `&[u8]` inputs with zero overhead on strings that
+/// do not contain UTF-8 lead byte `0xF4`.
 const RAW_BYTE_PUA_BASE: u32 = 0x10_FE00;
+const RAW_BYTE_PUA_ESCAPE: char = '\u{10FE7F}';
 const RAW_BYTE_PUA_START: char = '\u{10FE80}';
 const RAW_BYTE_PUA_END: char = '\u{10FEFF}';
 
+#[inline]
+fn push_valid_utf8_escaped(out: &mut String, valid: &str) {
+    if !valid.as_bytes().contains(&0xF4) {
+        out.push_str(valid);
+        return;
+    }
+    for ch in valid.chars() {
+        if (RAW_BYTE_PUA_ESCAPE..=RAW_BYTE_PUA_END).contains(&ch) {
+            out.push(RAW_BYTE_PUA_ESCAPE);
+        }
+        out.push(ch);
+    }
+}
+
 /// Encodes arbitrary Neovim/Vimscript bytes into a `SteelString` without losing
 /// non-UTF-8 bytes (such as `K_SPECIAL` `0x80` sequences in `lhsraw` or binary
-/// register contents). Valid UTF-8 is copied verbatim with zero overhead.
+/// register contents) or colliding with literal `U+10FE7F..=U+10FEFF` codepoints.
+/// Valid UTF-8 without byte `0xF4` is copied verbatim with zero scan overhead.
 #[inline]
 pub(crate) fn bytes_to_steel_string(bytes: &[u8]) -> SteelString {
     match core::str::from_utf8(bytes) {
-        Ok(s) => SteelString::from(s),
+        Ok(s) => {
+            if !s.as_bytes().contains(&0xF4)
+                || !s
+                    .chars()
+                    .any(|ch| (RAW_BYTE_PUA_ESCAPE..=RAW_BYTE_PUA_END).contains(&ch))
+            {
+                return SteelString::from(s);
+            }
+            let mut out = String::with_capacity(s.len() + 8);
+            push_valid_utf8_escaped(&mut out, s);
+            SteelString::from(out)
+        }
         Err(_) => {
             let mut out = String::with_capacity(bytes.len() + 8);
             for chunk in bytes.utf8_chunks() {
-                out.push_str(chunk.valid());
+                push_valid_utf8_escaped(&mut out, chunk.valid());
                 for &b in chunk.invalid() {
                     // Every byte in `Utf8Chunk::invalid()` is >= 0x80 because ASCII
                     // bytes (`0x00..=0x7F`) always form valid UTF-8 chunks.
@@ -55,24 +83,37 @@ pub(crate) fn bytes_to_steel_string(bytes: &[u8]) -> SteelString {
 }
 
 /// Decodes a `SteelString` back to raw Neovim/Vimscript bytes, restoring any
-/// `U+10FE80..=U+10FEFF` raw-byte sentinels back to `0x80..=0xFF`.
+/// unescaped `U+10FE80..=U+10FEFF` raw-byte sentinels back to `0x80..=0xFF` and
+/// unescaping `U+10FE7F` + `U+10FE7F..=U+10FEFF` back to the literal 4-byte UTF-8.
 /// Borrows `s.as_bytes()` with zero allocation on normal UTF-8 strings.
 #[inline]
 pub(crate) fn steel_str_to_bytes(s: &str) -> Cow<'_, [u8]> {
-    // All sentinels `U+10FE80..=U+10FEFF` start with UTF-8 lead byte `0xF4`.
+    // All sentinels `U+10FE7F..=U+10FEFF` start with UTF-8 lead byte `0xF4`.
     if !s.as_bytes().contains(&0xF4) {
         return Cow::Borrowed(s.as_bytes());
     }
     if !s
         .chars()
-        .any(|ch| (RAW_BYTE_PUA_START..=RAW_BYTE_PUA_END).contains(&ch))
+        .any(|ch| (RAW_BYTE_PUA_ESCAPE..=RAW_BYTE_PUA_END).contains(&ch))
     {
         return Cow::Borrowed(s.as_bytes());
     }
     let mut out = Vec::with_capacity(s.len());
     let mut buf = [0u8; 4];
-    for ch in s.chars() {
-        if (RAW_BYTE_PUA_START..=RAW_BYTE_PUA_END).contains(&ch) {
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == RAW_BYTE_PUA_ESCAPE {
+            if let Some(next) = chars.next() {
+                if (RAW_BYTE_PUA_ESCAPE..=RAW_BYTE_PUA_END).contains(&next) {
+                    out.extend_from_slice(next.encode_utf8(&mut buf).as_bytes());
+                } else {
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                    out.extend_from_slice(next.encode_utf8(&mut buf).as_bytes());
+                }
+            } else {
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            }
+        } else if (RAW_BYTE_PUA_START..=RAW_BYTE_PUA_END).contains(&ch) {
             out.push((ch as u32 - RAW_BYTE_PUA_BASE) as u8);
         } else {
             out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
@@ -1309,16 +1350,25 @@ mod tests {
     }
 
     #[test]
-    fn literal_sentinel_pua_codepoints_decode_as_raw_bytes() {
-        // Known limitation: literal SPUA-B characters in `U+10FE80..=U+10FEFF` share the
-        // sentinel range with raw non-UTF-8 bytes `0x80..=0xFF`, so round-tripping them
-        // through `steel_str_to_bytes` decodes them to single bytes rather than 4-byte UTF-8.
-        let literal = "a\u{10FE80}\u{10FEFD}\u{10FEFF}b";
+    fn literal_sentinel_pua_codepoints_round_trip_losslessly() {
+        // Literal SPUA-B characters in `U+10FE7F..=U+10FEFF` must round-trip as their
+        // original 4-byte UTF-8 sequences without colliding with raw bytes `0x80..=0xFF`.
+        let literal = "a\u{10FE7F}\u{10FE80}\u{10FEFD}\u{10FEFF}b";
         let encoded = bytes_to_steel_string(literal.as_bytes());
-        assert_eq!(encoded.as_str(), literal);
         assert_eq!(
             steel_str_to_bytes(encoded.as_str()).as_ref(),
-            &[b'a', 0x80, 0xFD, 0xFF, b'b']
+            literal.as_bytes()
+        );
+
+        // Mixed raw non-UTF-8 bytes + literal escape + literal sentinel all round-trip cleanly.
+        let mut mixed = b"raw".to_vec();
+        mixed.extend_from_slice(&[0x80, 0xFD, 0xFF]);
+        mixed.extend_from_slice("\u{10FE7F}\u{10FE80}".as_bytes());
+        mixed.extend_from_slice(b"end");
+        let encoded_mixed = bytes_to_steel_string(&mixed);
+        assert_eq!(
+            steel_str_to_bytes(encoded_mixed.as_str()).as_ref(),
+            mixed.as_slice()
         );
     }
 

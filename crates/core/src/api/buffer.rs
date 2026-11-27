@@ -482,20 +482,23 @@ pub(crate) unsafe fn get_lines_steel(
         let has_newline = unsafe {
             !crate::ffi::libc_ext::memchr(data.cast(), i32::from(b'\n'), len as usize).is_null()
         };
-        if !has_newline && let Ok(valid) = core::str::from_utf8(bytes) {
+        if !has_newline
+            && !bytes.contains(&0xF4)
+            && let Ok(valid) = core::str::from_utf8(bytes)
+        {
             return SteelVal::StringV(match pool {
                 Some(p) => p.from_str(valid),
                 None => SteelString::from(valid),
             });
         }
-        let mut text = crate::steel::bytes_to_steel_string(bytes)
-            .as_str()
-            .to_owned();
-        if let Some(first_newline) = text.as_bytes().iter().position(|&b| b == b'\n')
-            && !text.as_bytes()[..first_newline].contains(&0)
+        if !has_newline {
+            return SteelVal::StringV(crate::steel::convert::bytes_to_steel_string(bytes));
+        }
+        let mut owned = bytes.to_vec();
+        if let Some(first_newline) = owned.iter().position(|&b| b == b'\n')
+            && !owned[..first_newline].contains(&0)
         {
-            // SAFETY: replacing ASCII LF with ASCII NUL preserves UTF-8.
-            for byte in &mut unsafe { text.as_bytes_mut() }[first_newline..] {
+            for byte in &mut owned[first_newline..] {
                 if *byte == 0 {
                     break;
                 }
@@ -504,7 +507,7 @@ pub(crate) unsafe fn get_lines_steel(
                 }
             }
         }
-        SteelVal::StringV(SteelString::from(text))
+        SteelVal::StringV(crate::steel::convert::bytes_to_steel_string(&owned))
     };
 
     if let Some(vec) = ::steel::rvals::string_pool::with_pool(|pool| {
