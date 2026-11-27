@@ -336,6 +336,12 @@ unsafe extern "C" {
 // Consolidated libc declarations moved from os_pty/os_proc/os_signal/os_time/tag/ex_session.
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
+    #[cfg(feature = "steel")]
+    pub(crate) fn mi_collect(force: bool);
+    #[cfg(feature = "steel")]
+    pub(crate) fn mi_option_set(option: i32, value: core::ffi::c_long);
+    #[cfg(all(test, feature = "steel"))]
+    pub(crate) fn mi_option_get(option: i32) -> core::ffi::c_long;
     pub(crate) fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
     pub(crate) fn putc(character: i32, file: *mut c_void) -> i32;
     #[cfg(not(windows))]

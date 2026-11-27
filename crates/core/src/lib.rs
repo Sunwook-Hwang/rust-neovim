@@ -1,5 +1,12 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
+/// Steel builds put the Rust heap (Steel VM, compiler, startup image) on
+/// mimalloc so pages freed after init go back to the OS. See
+/// `docs/steel/m3-allocator.md`.
+#[cfg(feature = "steel")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod allocation;
 pub mod api;
 pub mod arglist;

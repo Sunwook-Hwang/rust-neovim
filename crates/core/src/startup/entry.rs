@@ -320,6 +320,8 @@ unsafe fn enter(params: *mut Params, remote: bool) {
         do_autochdir();
         host::entry_vim_enter();
         host::startup_time_msg(c"VimEnter autocommands".as_ptr());
+        #[cfg(feature = "steel")]
+        crate::allocation::release_startup_heap();
         if remote {
             do_autocmd_uienter_all();
             host::startup_time_msg(c"UIEnter autocommands".as_ptr());
@@ -351,6 +353,8 @@ unsafe fn enter(params: *mut Params, remote: bool) {
 
 pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: *mut Params) {
     unsafe {
+        #[cfg(feature = "steel")]
+        crate::allocation::purge_freed_heap_immediately();
         initialize(argc, argv, params);
         let fname = connect(argc, argv, params);
         let remote = prepare_screen(params);
