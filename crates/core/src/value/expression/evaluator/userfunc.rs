@@ -910,6 +910,10 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                                 &raw const crate::foundations::memory_retired::reovim_allocation_host,
                             )
                             .cast();
+                        } else if crate::runtime_rs::man::try_call_native_man_fn(
+                            steel_name, args, count, result,
+                        ) {
+                            // Handled directly in Rust without locking the Steel VM.
                         } else {
                             crate::steel::commands::call_named(steel_name, args, count, result);
                         }
@@ -963,6 +967,8 @@ pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
                 &raw const crate::foundations::memory_retired::reovim_allocation_host,
             )
             .cast();
+        } else if crate::runtime_rs::man::try_call_native_man_fn(name, ptr::null_mut(), 0, ret) {
+            // Handled directly in Rust without locking the Steel VM.
         } else {
             crate::steel::commands::call_named(name, ptr::null_mut(), 0, ret);
         }

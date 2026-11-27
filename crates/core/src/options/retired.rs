@@ -1739,6 +1739,49 @@ pub(crate) unsafe extern "C" fn cmdline_expression_parser_init(
         )
     }
 }
+fn strings_to_api_object(items: Vec<String>) -> ApiObject {
+    let count = items.len();
+    if count == 0 {
+        return ApiObject {
+            kind: 5, // kObjectTypeArray
+            data: ApiData {
+                array: ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                },
+            },
+        };
+    }
+    // SAFETY: Matches `api_free_object`'s `xfree` contract for kObjectTypeArray/String.
+    unsafe {
+        let buf = crate::allocation::xcalloc(count, core::mem::size_of::<ApiObject>())
+            .cast::<ApiObject>();
+        for (i, s) in items.iter().enumerate() {
+            let dup = crate::allocation::xmemdupz(s.as_ptr().cast(), s.len()).cast::<u8>();
+            *buf.add(i) = ApiObject {
+                kind: 4, // kObjectTypeString
+                data: ApiData {
+                    string: ApiString {
+                        data: dup,
+                        size: s.len(),
+                    },
+                },
+            };
+        }
+        ApiObject {
+            kind: 5, // kObjectTypeArray
+            data: ApiData {
+                array: ApiArray {
+                    size: count,
+                    capacity: count,
+                    items: buf,
+                },
+            },
+        }
+    }
+}
+
 /// `NLUA_EXEC_STATIC("return vim.health._complete()", ...)` for kind 0, otherwise
 /// `require'vim._core.ex_cmd'.lsp_complete(line)`; `kRetObject`, no arena.
 pub(crate) unsafe extern "C" fn completion_lua_names(
@@ -1746,6 +1789,21 @@ pub(crate) unsafe extern "C" fn completion_lua_names(
     line: *const u8,
     error: *mut ApiError,
 ) -> ApiObject {
+    if crate::runtime::steel_loader::is_steel_startup_mode() {
+        let names = if kind == 0 {
+            crate::runtime_rs::health::complete_names()
+        } else {
+            let line_str = if line.is_null() {
+                ""
+            } else {
+                // SAFETY: `line` is a non-null NUL-terminated command-line buffer from ex completion.
+                let raw = unsafe { bytes(line) };
+                core::str::from_utf8(raw).unwrap_or("")
+            };
+            crate::runtime_rs::lsp::ex_cmd::lsp_complete(line_str)
+        };
+        return strings_to_api_object(names);
+    }
     let mut argument = ApiObject {
         kind: 4, // kObjectTypeString
         data: ApiData {

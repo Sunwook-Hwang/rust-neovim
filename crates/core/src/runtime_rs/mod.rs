@@ -13,7 +13,10 @@ pub(crate) mod diagnostic;
     expect(dead_code, reason = "the native filetype registry has test callers")
 )]
 pub(crate) mod filetype;
+pub(crate) mod health;
 pub(crate) mod lsp;
+#[cfg(feature = "steel")]
+pub(crate) mod man;
 pub(crate) mod plugins;
 pub(crate) mod process;
 #[cfg(feature = "steel")]

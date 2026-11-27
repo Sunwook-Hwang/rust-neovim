@@ -386,6 +386,75 @@ fn version_gt(a: String, b: String) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn man_open_page(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let count = match args.first() {
+            Some(SteelVal::IntV(n)) => *n as i64,
+            _ => -1,
+        };
+        let mods = match args.get(1) {
+            Some(SteelVal::StringV(s)) => s.as_str().to_string(),
+            _ => String::new(),
+        };
+        let fargs = match args.get(2) {
+            Some(SteelVal::ListV(list)) => list
+                .iter()
+                .filter_map(|v| match v {
+                    SteelVal::StringV(s) => Some(s.as_str().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            Some(SteelVal::VectorV(vec)) => vec
+                .iter()
+                .filter_map(|v| match v {
+                    SteelVal::StringV(s) => Some(s.as_str().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        match crate::runtime_rs::man::open_page(count, &mods, &fargs) {
+            Ok(()) => Ok(SteelVal::StringV("".into())),
+            Err(e) => Ok(SteelVal::StringV(e.into())),
+        }
+    })
+}
+
+fn man_read_page(ref_str: String) -> Result<SteelVal, SteelErr> {
+    guard(|| match crate::runtime_rs::man::read_page(&ref_str) {
+        Ok(()) => Ok(SteelVal::StringV("".into())),
+        Err(e) => Ok(SteelVal::StringV(e.into())),
+    })
+}
+
+fn man_refresh_page() -> Result<SteelVal, SteelErr> {
+    guard(|| match crate::runtime_rs::man::refresh_page() {
+        Ok(()) => Ok(SteelVal::StringV("".into())),
+        Err(e) => Ok(SteelVal::StringV(e.into())),
+    })
+}
+
+fn man_init_pager() -> Result<SteelVal, SteelErr> {
+    guard(|| match crate::runtime_rs::man::init_pager() {
+        Ok(()) => Ok(SteelVal::StringV("".into())),
+        Err(e) => Ok(SteelVal::StringV(e.into())),
+    })
+}
+
+fn man_show_toc() -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let _ = crate::runtime_rs::man::show_toc();
+        Ok(SteelVal::Void)
+    })
+}
+
+fn man_register_autocmds() -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let _ = crate::runtime_rs::man::register_autocmds();
+        Ok(SteelVal::Void)
+    })
+}
+
 /// Builds the `rvim/stdlib-native` Steel `BuiltInModule`.
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/stdlib-native");
@@ -402,6 +471,12 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("osc52-da1-supports?", osc52_da1_supports);
     m.register_fn("osc52-xtgettcap-ms-supports?", osc52_xtgettcap_ms_supports);
     m.register_fn("editorconfig-resolve", editorconfig_resolve);
+    m.register_native_fn("man-open-page", man_open_page, Arity::Range(0, 3));
+    m.register_fn("man-read-page", man_read_page);
+    m.register_fn("man-refresh-page", man_refresh_page);
+    m.register_fn("man-init-pager", man_init_pager);
+    m.register_fn("man-show-toc", man_show_toc);
+    m.register_fn("man-register-autocmds", man_register_autocmds);
     m.register_native_fn(
         "comment-toggle-lines",
         comment_toggle_lines,

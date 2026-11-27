@@ -18,6 +18,7 @@ pub(crate) mod convert;
 mod diagnostics;
 pub(crate) mod editor;
 pub(crate) mod edits;
+pub(crate) mod ex_cmd;
 pub(crate) mod float;
 pub(crate) mod handlers;
 pub(crate) mod inspect;

@@ -57,10 +57,11 @@ const STEEL_REPLACED_RUNTIME_PLUGINS: [&[u8]; 6] = [
 /// Upstream runtime Lua ftplugins replaced by native Rust/Vimscript implementations in Steel mode
 /// so opening `.lua`/`.md`/`.c`/help/query buffers never invokes Lua or registers a duplicate Lua
 /// `vim.treesitter.highlighter` decoration provider.
-const STEEL_REPLACED_RUNTIME_FTPLUGINS: [(&[u8], &str); 18] = [
+const STEEL_REPLACED_RUNTIME_FTPLUGINS: [(&[u8], &str); 19] = [
     (b"arduino.lua", "arduino"),
     (b"c.lua", "c"),
     (b"ch.lua", "ch"),
+    (b"checkhealth.lua", "checkhealth"),
     (b"cs.lua", "cs"),
     (b"d.lua", "d"),
     (b"dot.lua", "dot"),
@@ -275,6 +276,20 @@ pub(crate) fn run_steel_replaced_ftplugin(ft: &str) {
                 c"nnoremap <buffer> [[ <Cmd>call v:steel.rvim_ft_jump_heading('help', -1)<CR>",
                 c"nnoremap <buffer> g== <Cmd>call v:steel.rvim_ft_help_runnable()<CR>",
                 c"let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n sil! exe 'nunmap <buffer> gO' | sil! exe 'nunmap <buffer> g=='\\n sil! exe 'nunmap <buffer> ]]' | sil! exe 'nunmap <buffer> [['\\n call v:steel.rvim_ft_ts_stop()\"",
+            ] {
+                // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+                unsafe {
+                    crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+                }
+            }
+        }
+        "checkhealth" => {
+            for cmd in [
+                c"nnoremap <buffer><silent> gO <Cmd>call v:steel.rvim_ft_show_toc('checkhealth')<CR>",
+                c"nnoremap <buffer> ]] <Cmd>call v:steel.rvim_ft_jump_heading('checkhealth', 1)<CR>",
+                c"nnoremap <buffer> [[ <Cmd>call v:steel.rvim_ft_jump_heading('checkhealth', -1)<CR>",
+                c"let &l:tags = join(map(nvim_get_runtime_file('doc/tags doc/tags-??', v:true), {_, p -> escape(fnameescape(p), ',')}), ',')",
+                c"let b:undo_ftplugin = get(b:, 'undo_ftplugin', '') .. \"\\n sil! exe 'nunmap <buffer> gO'\\n sil! exe 'nunmap <buffer> ]]' | sil! exe 'nunmap <buffer> [['\\n setlocal tags<\"",
             ] {
                 // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
                 unsafe {
@@ -800,6 +815,7 @@ mod tests {
             ("lua.lua", "lua"),
             ("markdown.lua", "markdown"),
             ("help.lua", "help"),
+            ("checkhealth.lua", "checkhealth"),
             ("query.lua", "query"),
             ("c.lua", "c"),
             ("swift.lua", "swift"),

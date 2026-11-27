@@ -202,7 +202,7 @@
     ((equal? ft "markdown")
      (and (> (string-length line) 1)
           (equal? (substring line 0 1) "#")))
-    ((equal? ft "help")
+    ((or (equal? ft "help") (equal? ft "checkhealth"))
      (or (ft-startswith? line "====")
          (ft-startswith? line "----")))
     (else #f)))

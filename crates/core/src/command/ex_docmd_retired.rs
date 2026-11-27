@@ -1121,6 +1121,25 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
     err: *mut ApiError,
 ) {
     unsafe {
+        if crate::runtime::steel_loader::is_steel_startup_mode() {
+            let arg_str = if arg.is_null() {
+                ""
+            } else {
+                let s = borrowed(arg);
+                core::str::from_utf8(core::slice::from_raw_parts(s.data, s.size)).unwrap_or("")
+            };
+            if kind == 0 {
+                let mods_str = if mods.is_null() || modslen == 0 {
+                    ""
+                } else {
+                    core::str::from_utf8(core::slice::from_raw_parts(mods, modslen)).unwrap_or("")
+                };
+                crate::runtime_rs::health::run_checkhealth(mods_str, arg_str);
+            } else {
+                crate::runtime_rs::lsp::ex_cmd::ex_lsp(arg_str);
+            }
+            return;
+        }
         if kind == 0 {
             let mut items = [
                 ApiObject {

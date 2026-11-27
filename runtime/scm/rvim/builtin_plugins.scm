@@ -68,37 +68,9 @@
   (unless (bp-g-exists? "loaded_man")
     (nvim_set_var "loaded_man" #t)
 
-    (define (man-open-args fargs)
-      (let* ((args (if (list? fargs) fargs '()))
-             (argv (cons "man" args))
-             (res (with-handler (lambda (_e) #f)
-                    (system-run argv (hash "text" #t)))))
-        (if (and (hash? res) (= (bp-hash-get res "code" 1) 0))
-            (let* ((out (bp-hash-get res "stdout" ""))
-                   (lines (bp-split-lines out))
-                   (buf (nvim_create_buf #t #t)))
-              (nvim_buf_set_lines buf 0 -1 #f lines)
-              (nvim_set_option_value "filetype" "man" (hash "buf" buf))
-              (nvim_set_option_value "buftype" "nofile" (hash "buf" buf))
-              (nvim_set_option_value "modifiable" #f (hash "buf" buf))
-              (nvim_set_current_buf buf))
-            (nvim_notify
-              (string-append "man: failed to open manpage"
-                             (if (and (hash? res) (string? (bp-hash-get res "stderr" #f)))
-                                 (string-append ": " (bp-hash-get res "stderr" ""))
-                                 ""))
-              4
-              (hash)))))
-
     (nvim_create_user_command
       "Man"
-      (lambda (params)
-        (if (bp-truthy? (bp-hash-get params "bang" #f))
-            (begin
-              (nvim_set_option_value "filetype" "man" (hash "buf" 0))
-              (nvim_set_option_value "buftype" "nofile" (hash "buf" 0))
-              (nvim_set_option_value "modifiable" #f (hash "buf" 0)))
-            (man-open-args (bp-hash-get params "fargs" '()))))
+      "call v:steel._rvim_man_cmd(<bang>0, <range> ? <count> : -1, <q-mods>, [<f-args>])"
       (hash
         "bang" #t
         "bar" #t
@@ -106,25 +78,7 @@
         "addr" "other"
         "nargs" "*"))
 
-    (let ((augroup (nvim_create_augroup "nvim.man" (hash "clear" #t))))
-      (nvim_create_autocmd
-        "BufReadCmd"
-        (hash
-          "group" augroup
-          "pattern" "man://*"
-          "nested" #t
-          "callback" (lambda (params)
-                       (let* ((m (bp-hash-get params "match" ""))
-                              (page (if (bp-startswith? m "man://")
-                                        (substring m 6 (string-length m))
-                                        m)))
-                         (man-open-args (list page))))))
-      (nvim_create_autocmd
-        "BufWinEnter"
-        (hash
-          "group" augroup
-          "pattern" "man://*"
-          "callback" (lambda (_params) void))))))
+    (man-register-autocmds)))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. plugin/net.lua
