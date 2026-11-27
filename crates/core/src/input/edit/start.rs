@@ -16,14 +16,8 @@ pub(crate) unsafe fn update_folds() {
 }
 #[inline]
 unsafe fn warning(buffer: *mut c_void, column: i32) {
-    unsafe {
-        crate::storage::change::notify::reovim_change_warning(
-            buffer,
-            column,
-            (&raw const crate::storage::change::retired::reovim_storage_notify_host)
-                .cast::<crate::storage::change::notify::NotifyHost>(),
-        )
-    }
+    // SAFETY: Caller guarantees `buffer` is a valid live `buf_T` pointer.
+    unsafe { crate::storage::change::notify::reovim_change_warning(buffer, column) }
 }
 
 #[inline]

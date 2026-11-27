@@ -13,7 +13,7 @@ use steel::steel_vm::builtin::{
 };
 use steel::{SteelErr, SteelVal};
 
-use crate::codec::{self, REOVIM_BINARY_CODEC_HOST};
+use crate::codec;
 use crate::regex::{Match as RegexMatch, entry_vim_regcomp, entry_vim_regexec, entry_vim_regfree};
 use crate::spell::{
     characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
@@ -63,20 +63,18 @@ fn extract_bytes(val: &SteelVal, label: &str) -> Result<Vec<u8>, SteelErr> {
 
 fn steel_base64_encode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let bytes = extract_bytes(&args[0], "base64-encode")?;
-    let host = &raw const REOVIM_BINARY_CODEC_HOST;
-    // SAFETY: `bytes` is a valid buffer of length `bytes.len()` and `host` points
-    // to the static `REOVIM_BINARY_CODEC_HOST` allocator adapter.
-    let encoded = unsafe { codec::reovim_base64_encode(bytes.as_ptr(), bytes.len(), host) };
+    // SAFETY: `bytes` is a valid buffer of length `bytes.len()`.
+    let encoded = unsafe { codec::reovim_base64_encode(bytes.as_ptr(), bytes.len()) };
     if encoded.is_null() {
         return Err(err_generic("base64-encode: allocation failed"));
     }
     let out_len = bytes.len().div_ceil(3) * 4;
     // SAFETY: `reovim_base64_encode` writes `out_len` ASCII base64 bytes and
-    // transfers ownership to the caller to release via `(*host).free`.
+    // transfers ownership to the caller to release via `codec::free`.
     let out = unsafe {
         let slice = core::slice::from_raw_parts(encoded, out_len);
         let s = String::from_utf8_lossy(slice).into_owned();
-        (*host).free(encoded.cast());
+        codec::free(encoded.cast());
         s
     };
     Ok(SteelVal::StringV(SteelString::from(out.as_str())))
@@ -84,20 +82,17 @@ fn steel_base64_encode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
 fn steel_base64_decode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let bytes = extract_bytes(&args[0], "base64-decode")?;
-    let host = &raw const REOVIM_BINARY_CODEC_HOST;
     let mut out_len = 0usize;
-    // SAFETY: `bytes` is a valid buffer of length `bytes.len()`, `out_len` is
-    // writable, and `host` points to the static codec host.
-    let decoded =
-        unsafe { codec::reovim_base64_decode(bytes.as_ptr(), bytes.len(), &mut out_len, host) };
+    // SAFETY: `bytes` is a valid buffer of length `bytes.len()` and `out_len` is writable.
+    let decoded = unsafe { codec::reovim_base64_decode(bytes.as_ptr(), bytes.len(), &mut out_len) };
     if decoded.is_null() {
         return Err(err_generic("Invalid input"));
     }
     // SAFETY: `reovim_base64_decode` returns an owned buffer of `out_len` bytes
-    // allocated via `host` that must be freed with `(*host).free`.
+    // that must be freed with `codec::free`.
     let out_bytes = unsafe {
         let slice = core::slice::from_raw_parts(decoded, out_len).to_vec();
-        (*host).free(decoded.cast());
+        codec::free(decoded.cast());
         slice
     };
     match String::from_utf8(out_bytes) {

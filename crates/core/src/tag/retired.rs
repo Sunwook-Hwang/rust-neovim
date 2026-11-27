@@ -100,11 +100,11 @@ pub(super) fn option_host() -> &'static OptionHost {
 }
 #[inline]
 pub(super) fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST.0
+    &REOVIM_HASH_HOST
 }
 #[inline]
 pub(super) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST.0
+    &REOVIM_WINDOW_HOST
 }
 #[inline]
 pub(super) fn expression_host() -> &'static ExpressionHost {

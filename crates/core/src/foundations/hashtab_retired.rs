@@ -16,17 +16,13 @@ fn removed() -> *const u8 {
     &raw const HASH_REMOVED
 }
 
-#[repr(transparent)]
-pub struct SyncHashHost(pub HashHost);
-unsafe impl Sync for SyncHashHost {}
-
 /// `reovim_hash_host` (built without `HT_DEBUG`).
 #[unsafe(export_name = "reovim_hash_host")]
-pub static REOVIM_HASH_HOST: SyncHashHost = SyncHashHost(HashHost(0));
+pub static REOVIM_HASH_HOST: HashHost = HashHost(0);
 
 #[inline(always)]
 fn host() -> *const HashHost {
-    &raw const REOVIM_HASH_HOST.0
+    &raw const REOVIM_HASH_HOST
 }
 
 /// # Safety

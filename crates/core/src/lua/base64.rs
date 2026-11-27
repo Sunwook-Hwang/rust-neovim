@@ -1,6 +1,6 @@
 //! Lua binary codec argument and Native allocation ownership control.
 use super::*;
-use crate::codec::{self, CodecHost};
+use crate::codec;
 use crate::ffi::luajit::{luaL_argerror, luaL_error, luaL_register};
 
 unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
@@ -14,30 +14,30 @@ unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
         lua_tolstring(state, 1, length)
     }
 }
-unsafe fn reovim_lua_base64_encode(state: *mut State, host: *const CodecHost) -> i32 {
+unsafe fn reovim_lua_base64_encode(state: *mut State) -> i32 {
     unsafe {
         let mut length = 0;
         let bytes = source(state, &mut length);
-        let encoded = codec::reovim_base64_encode(bytes, length, host);
+        let encoded = codec::reovim_base64_encode(bytes, length);
         debug_assert!(!encoded.is_null());
         // The codec already determines the padded output length. Avoid Lua's
         // NUL scan; the Base64 alphabet cannot contain embedded NUL bytes.
         lua_pushlstring(state, encoded, length.div_ceil(3) * 4);
-        (*host).free(encoded.cast());
+        codec::free(encoded.cast());
         1
     }
 }
-unsafe fn reovim_lua_base64_decode(state: *mut State, host: *const CodecHost) -> i32 {
+unsafe fn reovim_lua_base64_decode(state: *mut State) -> i32 {
     unsafe {
         let mut length = 0;
         let bytes = source(state, &mut length);
         let mut output_length = 0;
-        let decoded = codec::reovim_base64_decode(bytes, length, &mut output_length, host);
+        let decoded = codec::reovim_base64_decode(bytes, length, &mut output_length);
         if decoded.is_null() {
             return luaL_error(state, c"Invalid input".as_ptr().cast());
         }
         lua_pushlstring(state, decoded, output_length);
-        (*host).free(decoded.cast());
+        codec::free(decoded.cast());
         1
     }
 }
@@ -59,11 +59,11 @@ struct SyncRegs([LuaLReg; 3]);
 unsafe impl Sync for SyncRegs {}
 
 unsafe extern "C-unwind" fn nlua_base64_encode_entry(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_encode(state, &codec::REOVIM_BINARY_CODEC_HOST) }
+    unsafe { reovim_lua_base64_encode(state) }
 }
 
 unsafe extern "C-unwind" fn nlua_base64_decode_entry(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_decode(state, &codec::REOVIM_BINARY_CODEC_HOST) }
+    unsafe { reovim_lua_base64_decode(state) }
 }
 
 static BASE64_FUNCTIONS: SyncRegs = SyncRegs([

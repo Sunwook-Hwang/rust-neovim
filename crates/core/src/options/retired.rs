@@ -2310,7 +2310,7 @@ pub(crate) unsafe extern "C" fn get_listchars_name(context: *mut c_void, index: 
 impl OptionHost {
     #[inline(always)]
     pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        (&raw const REOVIM_WINDOW_HOST.0).cast()
+        (&raw const REOVIM_WINDOW_HOST).cast()
     }
     #[inline(always)]
     pub(crate) fn empty(&self) -> *mut u8 {

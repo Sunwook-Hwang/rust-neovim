@@ -162,7 +162,6 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
                 error,
                 ptr::null_mut(),
                 args.as_mut_ptr(),
-                msg.formatter(),
             );
             reovim_msg_schedule_semsg(msg);
         }

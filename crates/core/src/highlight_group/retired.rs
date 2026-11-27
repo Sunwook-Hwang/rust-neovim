@@ -3916,7 +3916,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        &raw const REOVIM_WINDOW_HOST.0
+        &raw const REOVIM_WINDOW_HOST
     }
     #[inline(always)]
     pub(crate) fn buffer_name(&self) -> usize {

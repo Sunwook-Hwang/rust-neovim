@@ -3,9 +3,7 @@
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
 use super::{
-    ChangeHost, common, leader,
-    notify::{self, NotifyHost},
-    open,
+    ChangeHost, common, leader, notify, open,
     views::{self, ViewHost},
 };
 pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
@@ -216,7 +214,6 @@ pub(super) unsafe extern "C" fn open_white() -> i32 {
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
 unsafe impl Sync for ChangeHost {}
 unsafe impl Sync for ViewHost {}
-unsafe impl Sync for NotifyHost {}
 
 /// `reovim_storage_change_host` of the retired `change.c`.
 #[allow(non_upper_case_globals)]
@@ -226,17 +223,12 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost(0);
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_view_host: ViewHost = ViewHost(0);
 
-/// `reovim_storage_notify_host` of the retired `change.c`.
-#[allow(non_upper_case_globals)]
-pub static reovim_storage_notify_host: NotifyHost = NotifyHost(0);
-
 /// `reovim_storage_open_host` of the retired `change.c`.
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_open_host: u8 = 0;
 
 pub(super) const CHANGE: *const ChangeHost = &raw const reovim_storage_change_host;
 pub(super) const VIEW: *const ViewHost = &raw const reovim_storage_view_host;
-pub(super) const NOTIFY: *const NotifyHost = &raw const reovim_storage_notify_host;
 
 // C entry points of the retired `change.c`, calling the Rust kernels directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
@@ -244,8 +236,8 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
  /// Retains the C entry point of the retired `change.c`; Native editor state is live.
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
 }}
-entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col,NOTIFY));
-entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf,NOTIFY));
+entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
+entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
 entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf,CHANGE));
 entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),views::reovim_change_invalidate_buffer(buf,lnum,col,lnume,xtra,VIEW));
 entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col,VIEW));

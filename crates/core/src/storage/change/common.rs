@@ -15,12 +15,11 @@ const NOT_VALID: i32 = 40;
 /// Buffer and all tab windows remain live across Native folding/diff callbacks.
 pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end: i32, extra: i32) {
     unsafe {
-        let notify_ptr = &raw const retired::reovim_storage_notify_host;
-        let c = &*(*notify_ptr).change();
+        let c = &retired::reovim_storage_change_host;
         let w = &*c.window();
         let _v = &*c.views();
         let l = &*c.lifecycle();
-        notify::reovim_change_modified(buffer, notify_ptr);
+        notify::reovim_change_modified(buffer);
         let mut win = *w.first_win();
         while !win.is_null() {
             if *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == buffer

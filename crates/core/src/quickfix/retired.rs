@@ -91,7 +91,7 @@ pub(super) fn memline_host() -> &'static memline::Host {
 }
 #[inline]
 pub(super) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST.0
+    &REOVIM_WINDOW_HOST
 }
 #[inline]
 pub(super) fn expression_host() -> &'static ExpressionHost {

@@ -244,7 +244,7 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         free_quickfix();
         close_all_scripts();
         if !(*(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()).is_null() {
-            crate::value::window::reovim_win_free_all(&raw const REOVIM_WINDOW_HOST.0);
+            crate::value::window::reovim_win_free_all(&raw const REOVIM_WINDOW_HOST);
         }
         free_all_options();
         *(&raw mut crate::startup::globals_retired::p_acd).cast::<i32>() = 0;
@@ -273,7 +273,7 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         {
             crate::value::window::reovim_free_tabpage(
                 *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>(),
-                &raw const REOVIM_WINDOW_HOST.0,
+                &raw const REOVIM_WINDOW_HOST,
             );
             *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>() =
                 ptr::null_mut();

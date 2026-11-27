@@ -439,7 +439,6 @@ impl CompleteHost {
                 format,
                 ptr::null_mut(),
                 args,
-                m.formatter(),
             );
         }
     }

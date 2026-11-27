@@ -318,7 +318,6 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
             i32::from(bad),
             index,
             undo,
-            h.word_list(),
         );
         1
     }

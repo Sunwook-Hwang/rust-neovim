@@ -2,19 +2,14 @@
 pub mod sha256;
 use core::{ffi::c_void, ptr};
 
-#[repr(C)]
-pub struct CodecHost(pub u8);
+#[inline(always)]
+pub(crate) unsafe fn allocate(size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xmalloc(size) }
+}
 
-impl CodecHost {
-    #[inline(always)]
-    pub(crate) unsafe fn allocate(&self, size: usize) -> *mut c_void {
-        unsafe { crate::allocation::xmalloc(size) }
-    }
-
-    #[inline(always)]
-    pub(crate) unsafe fn free(&self, ptr: *mut c_void) {
-        unsafe { crate::allocation::xfree(ptr) }
-    }
+#[inline(always)]
+pub(crate) unsafe fn free(ptr: *mut c_void) {
+    unsafe { crate::allocation::xfree(ptr) }
 }
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const fn decode_table() -> [u8; 256] {
@@ -37,16 +32,11 @@ pub extern "C" fn reovim_vim_htobe32(value: u32) -> u32 {
 
 /// # Safety
 /// Source is readable for `length` bytes. Host allocation sizes follow native limits.
-pub unsafe extern "C" fn reovim_base64_encode(
-    source: *const u8,
-    length: usize,
-    host: *const CodecHost,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_base64_encode(source: *const u8, length: usize) -> *mut u8 {
     unsafe {
         debug_assert!(!source.is_null());
-        let h = &*host;
         let output_length = length.div_ceil(3) * 4;
-        let destination = h.allocate(output_length + 1).cast::<u8>();
+        let destination = allocate(output_length + 1).cast::<u8>();
         let mut read = 0;
         let mut write = 0;
         while read + 7 < length {
@@ -103,11 +93,9 @@ pub unsafe extern "C" fn reovim_base64_decode(
     source: *const u8,
     length: usize,
     output_length: *mut usize,
-    host: *const CodecHost,
 ) -> *mut u8 {
     unsafe {
         debug_assert!(!source.is_null() && !output_length.is_null());
-        let h = &*host;
         if !length.is_multiple_of(4) {
             *output_length = 0;
             return ptr::null_mut();
@@ -119,7 +107,7 @@ pub unsafe extern "C" fn reovim_base64_decode(
         if length >= 2 && *source.add(length - 2) == b'=' {
             size -= 1;
         }
-        let destination = h.allocate(size).cast::<u8>();
+        let destination = allocate(size).cast::<u8>();
         let mut accumulator = 0u32;
         let mut bits = 0;
         let mut write = 0;
@@ -150,7 +138,7 @@ pub unsafe extern "C" fn reovim_base64_decode(
                     leftover = read as i32;
                     break;
                 }
-                h.free(destination.cast());
+                free(destination.cast());
                 *output_length = 0;
                 return ptr::null_mut();
             }
@@ -179,7 +167,7 @@ pub unsafe extern "C" fn reovim_base64_decode(
             }
         }
         if !valid {
-            h.free(destination.cast());
+            free(destination.cast());
             *output_length = 0;
             return ptr::null_mut();
         }
@@ -188,12 +176,10 @@ pub unsafe extern "C" fn reovim_base64_decode(
     }
 }
 
-pub static REOVIM_BINARY_CODEC_HOST: CodecHost = CodecHost(0);
-
 /// # Safety
 /// Retains Neovim's `base64_encode` C entry point contract.
 pub unsafe extern "C" fn entry_base64_encode(source: *const u8, length: usize) -> *mut u8 {
-    unsafe { reovim_base64_encode(source, length, &REOVIM_BINARY_CODEC_HOST) }
+    unsafe { reovim_base64_encode(source, length) }
 }
 
 /// # Safety
@@ -203,5 +189,5 @@ pub unsafe extern "C" fn entry_base64_decode(
     length: usize,
     output_length: *mut usize,
 ) -> *mut u8 {
-    unsafe { reovim_base64_decode(source, length, output_length, &REOVIM_BINARY_CODEC_HOST) }
+    unsafe { reovim_base64_decode(source, length, output_length) }
 }

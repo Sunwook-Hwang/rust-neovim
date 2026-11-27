@@ -170,7 +170,6 @@ impl InputHost {
                 c"\n      #  %s history".as_ptr().cast(),
                 core::ptr::null_mut(),
                 args.as_mut_ptr(),
-                (*input_hf::messages()).formatter(),
             );
             crate::message::reovim_msg_puts_title(input_hf::io_buffer(), input_hf::messages());
         }

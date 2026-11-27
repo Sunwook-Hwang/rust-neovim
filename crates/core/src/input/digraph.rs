@@ -188,7 +188,6 @@ unsafe fn format_value(out: *mut u8, capacity: usize, format: *const u8, value: 
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            (*crate::input::input_hf::messages()).formatter(),
         )
     }
 }

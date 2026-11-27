@@ -140,7 +140,7 @@ pub(crate) fn window_control() -> *const crate::value::window::control::ControlH
 }
 
 pub(crate) fn window() -> *const crate::value::window::WindowHost {
-    &raw const crate::value::window::reovim_window_host.0
+    &raw const crate::value::window::reovim_window_host
 }
 
 // Nested host table pointers resolved through existing root tables.

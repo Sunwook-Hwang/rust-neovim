@@ -1385,12 +1385,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn mark_buffer_changed(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::change::notify::reovim_change_modified(
-                buffer,
-                &raw const super::reovim_storage_notify_host,
-            )
-        }
+        unsafe { crate::storage::change::notify::reovim_change_modified(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_save_ff(&self, buffer: *mut c_void) {

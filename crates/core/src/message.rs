@@ -2892,7 +2892,6 @@ unsafe fn increment_scrolled(h: &Host) {
                     format,
                     ptr::null_mut(),
                     args.as_mut_ptr(),
-                    h.formatter(),
                 );
                 length = if written < 0 {
                     *owned = 0;
@@ -3888,7 +3887,7 @@ unsafe fn schedule_error(multiple: bool, h: &Host) {
         retired::reovim_message_schedule(text, multiple);
     }
 }
-export!(reovim_message_format,(output:*mut u8,capacity:usize,format:*const u8,context:*mut c_void)->(),h,{crate::format::output::reovim_vsnprintf_typval(output,capacity,format,context,ptr::null_mut(),h.formatter());});
+export!(reovim_message_format,(output:*mut u8,capacity:usize,format:*const u8,context:*mut c_void)->(),_h,{crate::format::output::reovim_vsnprintf_typval(output,capacity,format,context,ptr::null_mut());});
 export!(reovim_smsg,(highlight:i32)->i32,h,{i32::from(message(h.io_buffer(),highlight,false,false,h))});
 export!(reovim_smsg_keep,(highlight:i32)->i32,h,{i32::from(message(h.io_buffer(),highlight,true,false,h))});
 export!(reovim_swmsg,(highlight:bool)->(),h,{warning(h.io_buffer(),highlight,true,h)});
@@ -3904,7 +3903,7 @@ unsafe fn typed_format(
     capacity: usize,
     format: *const u8,
     value: crate::value::Value,
-    h: &Host,
+    _h: &Host,
 ) {
     unsafe {
         let mut args = [
@@ -3921,7 +3920,6 @@ unsafe fn typed_format(
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            h.formatter(),
         );
     }
 }
@@ -4147,7 +4145,6 @@ pub(crate) unsafe fn schedule_typed(
             format,
             ptr::null_mut(),
             args,
-            h.formatter(),
         );
         schedule_error(multiple, h);
     }
@@ -4203,7 +4200,7 @@ unsafe fn format_values(
     capacity: usize,
     format: *const u8,
     args: &[FormatArg],
-    h: &Host,
+    _h: &Host,
 ) -> i32 {
     debug_assert!(args.len() < 8);
     let mut values = [crate::value::Value {
@@ -4255,7 +4252,6 @@ unsafe fn format_values(
             format,
             ptr::null_mut(),
             values.as_mut_ptr(),
-            h.formatter(),
         )
     }
 }

@@ -36,7 +36,7 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
 }
 
 fn storage() -> *const Host {
-    &raw const reovim_storage_buffer_host.0
+    &raw const reovim_storage_buffer_host
 }
 
 // File-scope state of the retired file.
@@ -113,12 +113,6 @@ pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
     }
 }
 
-#[repr(transparent)]
-pub struct StorageBufferHost(Host);
-// SAFETY: the table is never written; it only holds addresses of immutable tables, the
-// state above and functions.
-unsafe impl Sync for StorageBufferHost {}
-
 pub(super) fn top_number_ptr() -> *const i32 {
     &raw const top_file_num
 }
@@ -126,7 +120,7 @@ pub(super) fn free_count_ptr() -> *const i32 {
     &raw const buf_free_count
 }
 
-pub static reovim_storage_buffer_host: StorageBufferHost = StorageBufferHost(Host(0));
+pub static reovim_storage_buffer_host: Host = Host(0);
 
 // Entry points on `reovim_storage_buffer_host`.
 

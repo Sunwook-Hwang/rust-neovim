@@ -188,7 +188,6 @@ unsafe fn end_warning(_h: &UserFunctionHost, arg: *const u8) {
             format,
             ptr::null_mut(),
             values.as_mut_ptr(),
-            (*mh).formatter(),
         );
         crate::message::reovim_swmsg(true, mh);
     }

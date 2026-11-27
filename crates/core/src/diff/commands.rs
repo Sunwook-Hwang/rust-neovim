@@ -180,11 +180,7 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
             (current, other)
         };
         if load::<i32>(*w.current_buf(), crate::value::window::BUFFER_CHANGED_FLAG) == 0 {
-            notify::reovim_change_warning(
-                *w.current_buf(),
-                0,
-                &raw const crate::storage::change::retired::reovim_storage_notify_host,
-            );
+            notify::reovim_change_warning(*w.current_buf(), 0);
             if tabs.slot(*w.current_tab(), *w.current_buf()) != Some(to) {
                 (commands.error)(787, ptr::null());
                 finish(tabs);

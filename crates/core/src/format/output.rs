@@ -13,8 +13,6 @@ pub union Argument {
     pub float: f64,
     pub pointer: *const c_void,
 }
-#[repr(transparent)]
-pub struct FormatHost(pub u8);
 struct Output {
     buffer: *mut u8,
     capacity: usize,
@@ -203,7 +201,6 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
     format: *const u8,
     _context: *mut c_void,
     values: *mut Value,
-    _host: *const FormatHost,
 ) -> i32 {
     unsafe {
         let mut types = ptr::null_mut();

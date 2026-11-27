@@ -124,7 +124,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
-        &raw const crate::value::window::reovim_window_host.0
+        &raw const crate::value::window::reovim_window_host
     }
     #[inline(always)]
     pub(crate) fn resizing(&self) -> *const bool {
@@ -1038,7 +1038,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &Host) {
                     next,
                     next1,
                     previous,
-                    &raw const crate::regex::REOVIM_ARABIC_HOST.0,
+                    &raw const crate::regex::REOVIM_ARABIC_HOST,
                 );
                 if new0 != c0 || new1 != c1 {
                     let mut old = [0; 32];

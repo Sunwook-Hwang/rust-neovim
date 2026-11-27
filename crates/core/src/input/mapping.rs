@@ -293,7 +293,6 @@ impl MappingHost {
                 format,
                 ptr::null_mut(),
                 args.as_mut_ptr(),
-                (*crate::input::input_hf::messages()).formatter(),
             );
         }
     }

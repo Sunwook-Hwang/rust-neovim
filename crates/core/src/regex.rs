@@ -4001,12 +4001,8 @@ unsafe extern "C" fn reovim_arabic_enabled() -> bool {
     crate::value::mbyte::MbyteHost::arabic_shaping()
 }
 
-#[repr(transparent)]
-pub struct SyncArabicHost(pub ArabicHost);
-unsafe impl Sync for SyncArabicHost {}
-
 #[unsafe(export_name = "reovim_arabic_host")]
-pub static REOVIM_ARABIC_HOST: SyncArabicHost = SyncArabicHost(ArabicHost(0));
+pub static REOVIM_ARABIC_HOST: ArabicHost = ArabicHost(0);
 
 /// # Safety
 /// Retains Neovim's `arabic_maycombine` C entry point contract.
@@ -4029,7 +4025,7 @@ pub unsafe extern "C" fn entry_arabic_shape(
     prev_c1: i32,
     next_c: i32,
 ) -> i32 {
-    unsafe { shape(&REOVIM_ARABIC_HOST.0, c, c1p, prev_c, prev_c1, next_c) }
+    unsafe { shape(&REOVIM_ARABIC_HOST, c, c1p, prev_c, prev_c1, next_c) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.

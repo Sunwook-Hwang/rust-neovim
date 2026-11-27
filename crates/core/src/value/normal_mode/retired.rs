@@ -1902,10 +1902,6 @@ impl NormalHost {
         (&raw const crate::spell::retired::reovim_spell_navigation_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn word_list(&self) -> *const crate::spell::wordlist::WordListHost {
-        (&raw const crate::spell::retired::reovim_spell_wordlist_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn path_search(&self) -> *const crate::search::patterns::PathHost {
         (&raw const crate::search::patterns::retired::reovim_search_path_host).cast()
     }

@@ -275,7 +275,7 @@ unsafe fn buffers(e: &mut Entry) {
         for i in 0..v.count {
             let b = &mut *v.items.add(i);
             let short = path_try_shorten_fname(b.filename);
-            let buf = reovim_buflist_new(b.filename, short, 0, 2, &raw const REOVIM_WINDOW_HOST.0);
+            let buf = reovim_buflist_new(b.filename, short, 0, 2, &raw const REOVIM_WINDOW_HOST);
             if !buf.is_null() {
                 let m = buf.byte_add(layout.last_cursor).cast::<EditorMark>();
                 free_fmark(*m);

@@ -2,7 +2,6 @@
 //! `crate::value::expression::text`, and `crate::allocation`.
 
 use crate::allocation::AllocationHost;
-use crate::format::output::FormatHost;
 use crate::value::expression::text::{self as expr_text, TextHost};
 use crate::value::mbyte::MbyteHost;
 use crate::value::{Value, ValueHost};
@@ -76,9 +75,6 @@ pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
         }
     }
 }
-
-#[allow(non_upper_case_globals)]
-pub static reovim_format_host: FormatHost = FormatHost(0);
 
 // --- String utilities ------------------------------------------------------------------
 

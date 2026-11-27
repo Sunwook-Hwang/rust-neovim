@@ -24,8 +24,6 @@ const M_SEEK: i32 = 6;
 const M_NOTOPEN: i32 = 7;
 const M_ADDED: i32 = 8;
 
-#[repr(transparent)]
-pub struct WordListHost(pub(super) u8);
 use crate::ffi::libc_ext::{fclose, fputc, fseek, ftell, fwrite, strncmp};
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile() {
@@ -288,19 +286,18 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
     }
 }
 /// # Safety
-/// `word` holds at least `len` bytes and is NUL-terminated; Host is the Native word-list Host.
+/// `word` holds at least `len` bytes and is NUL-terminated.
 pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
     word: *mut u8,
     len: i32,
     what: i32,
     idx: i32,
     undo: bool,
-    _host: *const WordListHost,
 ) {
     unsafe { add_word(word, len, what, idx, undo) }
 }
 /// # Safety
-/// Host is the Native word-list Host.
-pub unsafe extern "C-unwind" fn reovim_spell_wordlist_init_spellfile(_host: *const WordListHost) {
+/// Initializes `'spellfile'` for the current buffer.
+pub unsafe extern "C-unwind" fn reovim_spell_wordlist_init_spellfile() {
     unsafe { init_spellfile() }
 }

@@ -9,8 +9,7 @@ use super::{
     commands, dictionary, file_read, language, lookup,
     models::Slang,
     navigation::{self, NavigationHost},
-    output, phonetic, sugfile, suggest_command, suggest_drive, sugload,
-    wordlist::{self, WordListHost},
+    output, phonetic, sugfile, suggest_command, suggest_drive, sugload, wordlist,
 };
 pub(super) use crate::storage::{
     change::retired::reovim_storage_change_host, undo::retired::reovim_storage_undo_host,
@@ -82,7 +81,7 @@ pub(super) fn option_host() -> &'static OptionHost {
 }
 #[inline]
 pub(super) fn hash_host() -> &'static HashHost {
-    &crate::foundations::hashtab_retired::REOVIM_HASH_HOST.0
+    &crate::foundations::hashtab_retired::REOVIM_HASH_HOST
 }
 #[inline]
 pub(super) fn storage_lifecycle_host() -> &'static LifecycleHost {
@@ -90,7 +89,7 @@ pub(super) fn storage_lifecycle_host() -> &'static LifecycleHost {
 }
 #[inline]
 pub(super) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST.0
+    &REOVIM_WINDOW_HOST
 }
 #[inline]
 pub(super) fn memline_host() -> &'static MemlineHost {
@@ -512,16 +511,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_command_add_word(
     idx: i32,
     undo: bool,
 ) {
-    unsafe {
-        wordlist::reovim_spell_wordlist_add(
-            word,
-            len,
-            what,
-            idx,
-            undo,
-            &raw const reovim_spell_wordlist_host,
-        )
-    }
+    // SAFETY: Caller passes a valid `word` buffer of at least `len` NUL-terminated bytes.
+    unsafe { wordlist::reovim_spell_wordlist_add(word, len, what, idx, undo) }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
@@ -773,7 +764,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
 // SAFETY: Both host tables are immutable static descriptors pointing to
 // process-lifetime Neovim/Rust globals and functions.
 unsafe impl Sync for NavigationHost {}
-unsafe impl Sync for WordListHost {}
 
 #[inline]
 pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
@@ -785,9 +775,6 @@ pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
 
 /// Referenced by `normal.c` (`normal_mode` retired).
 pub static reovim_spell_navigation_host: NavigationHost = NavigationHost(0);
-
-/// Referenced by `normal.c` (`normal_mode` retired).
-pub static reovim_spell_wordlist_host: WordListHost = WordListHost(0);
 
 // ============================================================================
 // Exported C entry points from spell.c (49 functions)
@@ -1221,16 +1208,8 @@ pub unsafe extern "C-unwind" fn entry_spell_add_word(
     idx: i32,
     undo: bool,
 ) {
-    unsafe {
-        wordlist::reovim_spell_wordlist_add(
-            word,
-            len,
-            what,
-            idx,
-            undo,
-            &raw const reovim_spell_wordlist_host,
-        )
-    }
+    // SAFETY: Caller passes a valid `word` buffer of at least `len` NUL-terminated bytes.
+    unsafe { wordlist::reovim_spell_wordlist_add(word, len, what, idx, undo) }
 }
 
 // ============================================================================

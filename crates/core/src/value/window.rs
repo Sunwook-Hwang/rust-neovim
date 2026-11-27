@@ -36,7 +36,7 @@ macro_rules! export {
         /// Retains Neovim's C window entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST.0, $($arg),*) }
+            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST, $($arg),*) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -51,7 +51,7 @@ macro_rules! export {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST.0, $($arg),*) }
+            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST, $($arg),*) }
         }
     };
     (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
@@ -339,7 +339,6 @@ pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
 pub(super) use crate::storage::buffer_retired::reovim_storage_buffer_host;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
-pub(super) use crate::storage::change::retired::reovim_storage_notify_host;
 pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
 pub(super) use crate::storage::updates::reovim_storage_update_host;
 pub(super) use crate::ui::retired::reovim_ui_host;

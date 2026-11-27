@@ -18,18 +18,6 @@ use crate::ui::retired::{
 };
 use core::{ffi::c_void, ptr};
 
-/// `#[repr(transparent)]` so C and the other Rust modules see a plain `ReovimWindowHost`.
-#[repr(transparent)]
-pub struct SyncHost(pub WindowHost);
-unsafe impl Sync for SyncHost {}
-impl core::ops::Deref for SyncHost {
-    type Target = WindowHost;
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
 /// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab)`.
 pub(crate) const CMOD_FLAGS: usize = 0;
 const CMOD_SPLIT: usize = 4;
@@ -171,7 +159,7 @@ pub static reovim_eval_window_native_constants: [i64; 18] = [
 
 #[inline]
 fn host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST.0
+    &REOVIM_WINDOW_HOST
 }
 #[inline]
 unsafe fn at<T>(base: *mut c_void, offset: usize) -> *mut T {
@@ -780,7 +768,7 @@ macro_rules! entry {
     ($($c_name:ident => $kernel:ident ($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $c_name($($arg: $ty),*) -> $ret {
-            unsafe { super::$kernel($($arg,)* &raw const REOVIM_WINDOW_HOST.0) }
+            unsafe { super::$kernel($($arg,)* &raw const REOVIM_WINDOW_HOST) }
         }
     )*};
 }
@@ -788,7 +776,7 @@ macro_rules! builtins {
     ($($c_name:ident => $kernel:ident;)*) => {$(
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $c_name(a: *mut Value, r: *mut Value, d: *mut c_void) {
-            unsafe { super::$kernel(a, r, d, &raw const REOVIM_WINDOW_HOST.0) }
+            unsafe { super::$kernel(a, r, d, &raw const REOVIM_WINDOW_HOST) }
         }
     )*};
 }
@@ -1275,7 +1263,7 @@ pub(crate) unsafe extern "C" fn vim_tempname() -> *mut u8 {
 }
 
 #[unsafe(export_name = "reovim_window_host")]
-pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost(0));
+pub static REOVIM_WINDOW_HOST: WindowHost = WindowHost(0);
 
 impl WindowHost {
     #[inline(always)]

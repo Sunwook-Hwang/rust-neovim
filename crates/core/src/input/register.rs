@@ -505,14 +505,7 @@ unsafe fn format(
     m: *const crate::message::Host,
 ) {
     unsafe {
-        crate::format::output::reovim_vsnprintf_typval(
-            out,
-            size,
-            fmt,
-            ptr::null_mut(),
-            args,
-            (*m).formatter(),
-        );
+        crate::format::output::reovim_vsnprintf_typval(out, size, fmt, ptr::null_mut(), args);
     }
 }
 use crate::ffi::libc_ext::atoi;

@@ -5051,16 +5051,9 @@ impl EvaluatorHost {
         a2: *const u8,
         a3: *mut Value,
     ) -> i32 {
-        unsafe {
-            crate::format::output::reovim_vsnprintf_typval(
-                a0,
-                a1,
-                a2,
-                ptr::null_mut(),
-                a3,
-                (*lifecycle::message_host()).formatter(),
-            )
-        }
+        // SAFETY: Caller guarantees `a0` has `a1` writable bytes, `a2` is a valid C format string,
+        // and `a3` points to a valid `Value` argument array.
+        unsafe { crate::format::output::reovim_vsnprintf_typval(a0, a1, a2, ptr::null_mut(), a3) }
     }
     pub(crate) unsafe fn submatch_string(&self, a0: i32) -> *mut u8 {
         unsafe { crate::regex::reovim_reg_submatch(a0, lifecycle::regex_host()) }
@@ -5267,7 +5260,6 @@ impl EvaluatorHost {
                 a2,
                 ptr::null_mut(),
                 values.as_mut_ptr(),
-                (*lifecycle::message_host()).formatter(),
             );
         }
     }

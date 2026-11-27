@@ -1229,7 +1229,7 @@ unsafe fn message_format(
     capacity: usize,
     format: *const u8,
     args: &mut [value::Value],
-    m: &crate::message::Host,
+    _m: &crate::message::Host,
 ) {
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
@@ -1238,7 +1238,6 @@ unsafe fn message_format(
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            m.formatter(),
         );
     }
 }

@@ -14,7 +14,7 @@ macro_rules! control {
  /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $name($($arg:$ty,)*_host:*const ControlHost)->$ret {
-  unsafe {#[allow(unused_variables)] let $h=&eval_retired::REOVIM_WINDOW_HOST.0;$body}
+  unsafe {#[allow(unused_variables)] let $h=&eval_retired::REOVIM_WINDOW_HOST;$body}
  }
  };
 }
@@ -72,7 +72,7 @@ control!(reovim_only_one_window,()->bool,h,{
 /// Host references live command-line state and windows.
 pub unsafe extern "C" fn reovim_prevwin_curwin(_host: *const ControlHost) -> *mut c_void {
     unsafe {
-        let h = &eval_retired::REOVIM_WINDOW_HOST.0;
+        let h = &eval_retired::REOVIM_WINDOW_HOST;
         if crate::completion::boundary::reovim_is_in_cmdwin(
             &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
         ) && !(*h.prev_win()).is_null()

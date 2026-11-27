@@ -339,7 +339,7 @@ unsafe fn format_values(
     capacity: usize,
     format: *const u8,
     args: &mut [crate::value::Value],
-    h: &StatusHost,
+    _h: &StatusHost,
 ) -> i32 {
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
@@ -348,7 +348,6 @@ unsafe fn format_values(
             format,
             ptr::null_mut(),
             args.as_mut_ptr(),
-            (*h.messages()).formatter(),
         )
     }
 }

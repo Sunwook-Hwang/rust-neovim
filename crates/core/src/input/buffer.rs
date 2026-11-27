@@ -430,7 +430,6 @@ unsafe fn format_error(
             fmt,
             ptr::null_mut(),
             args,
-            (*m).formatter(),
         );
         crate::message::reovim_semsg(m);
     }

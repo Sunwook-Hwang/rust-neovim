@@ -287,7 +287,7 @@ unsafe fn setmark_pos(h: &MarkHost, c: i32, p: *mut Position, num: i32, view: *m
             }
             return 1;
         }
-        let b = crate::value::window::reovim_buflist_findnr(num, &raw const reovim_window_host.0);
+        let b = crate::value::window::reovim_buflist_findnr(num, &raw const reovim_window_host);
         if b.is_null() {
             return 0;
         }
@@ -548,7 +548,7 @@ unsafe fn get_jumplist(h: &MarkHost, w: *mut c_void, mut count: i32) -> *mut Mar
             if (*m).mark.number != load::<i32>(*h.current_buf(), 0_usize)
                 && crate::value::window::reovim_buflist_findnr(
                     (*m).mark.number,
-                    &raw const reovim_window_host.0,
+                    &raw const reovim_window_host,
                 )
                 .is_null()
             {
@@ -727,7 +727,7 @@ unsafe fn switch_to_mark_buf(h: &MarkHost, m: *mut Mark, pcmark: bool) -> i32 {
                 (*m).position.line,
                 i32::from(pcmark),
                 0,
-                &raw const reovim_window_host.0,
+                &raw const reovim_window_host,
             ) == 1
             {
                 4
@@ -1237,7 +1237,7 @@ unsafe fn get_global_marks(h: &MarkHost, l: *mut List) {
                     (*m).mark.number,
                     1,
                     1,
-                    &raw const reovim_window_host.0,
+                    &raw const reovim_window_host,
                 )
             } else {
                 (*m).name
@@ -1309,7 +1309,7 @@ unsafe fn fname2fnum(h: &MarkHost, m: *mut ExtendedMark) {
             short,
             1,
             0,
-            &raw const reovim_window_host.0,
+            &raw const reovim_window_host,
         );
     }
 }
@@ -1598,7 +1598,7 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
                         if (*m).mark.position.line != 0 {
                             let b = crate::value::window::reovim_buflist_findnr(
                                 (*m).mark.number,
-                                &raw const reovim_window_host.0,
+                                &raw const reovim_window_host,
                             );
                             do_markset_autocmd(
                                 h,
@@ -2123,7 +2123,7 @@ unsafe fn fm_getname(h: &MarkHost, m: *mut Mark, lead: i32) -> *mut u8 {
             (*m).number,
             0,
             1,
-            &raw const reovim_window_host.0,
+            &raw const reovim_window_host,
         )
     }
 }

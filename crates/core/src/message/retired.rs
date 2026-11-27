@@ -175,7 +175,6 @@ use crate::startup::globals_retired::{
     skip_redraw,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
-use crate::text::strings_retired::reovim_format_host;
 use crate::ui::retired::reovim_ui_host;
 pub(super) use crate::ui::retired::{
     ui_call_grid_destroy, ui_call_msg_history_show, ui_call_msg_set_pos, ui_call_msg_show,
@@ -948,10 +947,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn vars(&self) -> *const crate::value::expression::evaluator::vars::VarRuntimeHost {
         &raw const reovim_var_runtime_host
-    }
-    #[inline(always)]
-    pub(crate) fn formatter(&self) -> *const crate::format::output::FormatHost {
-        &raw const reovim_format_host
     }
     #[inline(always)]
     pub(crate) fn progress_target(&self) -> *mut i32 {
