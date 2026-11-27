@@ -4,6 +4,8 @@
 mod files;
 #[path = "steel/handles.rs"]
 mod handles;
+#[path = "steel/net.rs"]
+mod net;
 
 use crate::steel::{call_ref, call_ref_fast, free_ref, register_ref};
 use ::steel::{
@@ -297,6 +299,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/uv");
     files::register(&mut module);
     handles::register(&mut module);
+    net::register(&mut module);
 
     // These luv calls ignore extra arguments.
     let arity = Arity::AtLeast(0);

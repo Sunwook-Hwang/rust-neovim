@@ -115,14 +115,14 @@ fn timer_id(value: &SteelVal) -> Result<TimerId> {
     }
 }
 
-fn tcp_id(value: &SteelVal) -> Result<TcpId> {
+pub(super) fn tcp_id(value: &SteelVal) -> Result<TcpId> {
     match Handle::from_steelval(value)?.0.0 {
         Id::Tcp(id) => Ok(id),
         _ => Err(invalid("expected a TCP handle")),
     }
 }
 
-fn pipe_id(value: &SteelVal) -> Result<PipeId> {
+pub(super) fn pipe_id(value: &SteelVal) -> Result<PipeId> {
     match Handle::from_steelval(value)?.0.0 {
         Id::Pipe(id) => Ok(id),
         _ => Err(invalid("expected a pipe handle")),

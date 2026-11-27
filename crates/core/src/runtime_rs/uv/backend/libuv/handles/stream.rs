@@ -746,3 +746,120 @@ pub(crate) fn tcp_close(id: TcpId) {
 pub(crate) fn pipe_close(id: PipeId) {
     close_handle(id.0, HandleKind::Pipe);
 }
+
+pub(crate) fn tcp_open(id: TcpId, sock: i32) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
+    status(unsafe { ffi::uv_tcp_open(handle, sock) })
+}
+
+pub(crate) fn tcp_nodelay(id: TcpId, enable: bool) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
+    status(unsafe { ffi::uv_tcp_nodelay(handle, i32::from(enable)) })
+}
+
+pub(crate) fn tcp_keepalive(id: TcpId, enable: bool, delay: u32) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
+    status(unsafe { ffi::uv_tcp_keepalive(handle, i32::from(enable), delay) })
+}
+
+pub(crate) fn tcp_simultaneous_accepts(id: TcpId, enable: bool) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
+    status(unsafe { ffi::uv_tcp_simultaneous_accepts(handle, i32::from(enable)) })
+}
+
+pub(crate) fn tcp_close_reset(id: TcpId) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry; passing None avoids
+    // double-freeing since the registry's `close_handle` frees storage on normal drop.
+    let rc = unsafe { ffi::uv_tcp_close_reset(handle, None) };
+    status(rc)
+}
+
+pub(crate) fn tcp_set_blocking(id: TcpId, blocking: bool) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
+    // SAFETY: `handle` is a live `uv_tcp_t` (subtype of `uv_stream_t`).
+    status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
+}
+
+pub(crate) fn pipe_set_blocking(id: PipeId, blocking: bool) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` (subtype of `uv_stream_t`).
+    status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
+}
+
+pub(crate) fn pipe_get_write_queue_size(id: PipeId) -> UvResult<usize> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` (subtype of `uv_stream_t`).
+    Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
+}
+
+pub(crate) fn pipe_bind2(id: PipeId, name: &[u8], flags: u32) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` and `name` is a readable byte slice.
+    status(unsafe { ffi::uv_pipe_bind2(handle, name.as_ptr().cast(), name.len(), flags) })
+}
+
+pub(crate) fn pipe_chmod(id: PipeId, flags: i32) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
+    status(unsafe { ffi::uv_pipe_chmod(handle, flags) })
+}
+
+pub(crate) fn pipe_connect2(
+    id: PipeId,
+    name: &[u8],
+    flags: u32,
+    callback: Option<StreamCompletion>,
+) -> UvResult<StreamRequest> {
+    let cname = CString::new(name).map_err(|_| UvError(-22))?;
+    Completion::track(callback, |completion| {
+        connect_pipe(id, &cname, flags, completion)
+    })
+}
+
+pub(crate) fn pipe_getsockname(id: PipeId) -> UvResult<Vec<u8>> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    let mut buf = [0u8; 2048];
+    let mut len = buf.len();
+    // SAFETY: `handle` is a live `uv_pipe_t` and `buf` holds `len` writable bytes.
+    status(unsafe { ffi::uv_pipe_getsockname(handle, buf.as_mut_ptr().cast(), &mut len) })?;
+    Ok(buf[..len].to_vec())
+}
+
+pub(crate) fn pipe_getpeername(id: PipeId) -> UvResult<Vec<u8>> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    let mut buf = [0u8; 2048];
+    let mut len = buf.len();
+    // SAFETY: `handle` is a live `uv_pipe_t` and `buf` holds `len` writable bytes.
+    status(unsafe { ffi::uv_pipe_getpeername(handle, buf.as_mut_ptr().cast(), &mut len) })?;
+    Ok(buf[..len].to_vec())
+}
+
+pub(crate) fn pipe_pending_count(id: PipeId) -> UvResult<i32> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
+    Ok(unsafe { ffi::uv_pipe_pending_count(handle) })
+}
+
+pub(crate) fn pipe_pending_instances(id: PipeId, count: i32) -> UvResult<()> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
+    unsafe { ffi::uv_pipe_pending_instances(handle, count) };
+    Ok(())
+}
+
+pub(crate) fn pipe_pending_type(id: PipeId) -> UvResult<Option<&'static str>> {
+    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
+    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
+    let kind = unsafe { ffi::uv_pipe_pending_type(handle) };
+    Ok(match kind {
+        7 => Some("pipe"),
+        12 => Some("tcp"),
+        15 => Some("udp"),
+        _ => None,
+    })
+}
