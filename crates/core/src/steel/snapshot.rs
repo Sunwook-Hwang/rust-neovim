@@ -6,8 +6,9 @@ use std::thread::{self, ThreadId};
 
 use steel::SteelErr;
 use steel::compiler::modules::SourceModuleResolver;
-use steel::steel_vm::engine::Engine;
-use steel::steel_vm::primitives::{ALL_MODULES, register_builtin_modules};
+use steel::steel_vm::builtin::BuiltInModule;
+use steel::steel_vm::engine::{Engine, ModuleResolver};
+use steel::steel_vm::primitives::register_builtin_modules;
 
 static EDITOR_THREAD: OnceLock<ThreadId> = OnceLock::new();
 
@@ -35,12 +36,27 @@ impl SourceModuleResolver for RuntimepathResolver {
     }
 }
 
+struct RvimLazyModuleResolver;
+
+impl ModuleResolver for RvimLazyModuleResolver {
+    fn resolve(&self, name: &str) -> Option<BuiltInModule> {
+        super::api::resolve_lazy_builtin_module(name)
+    }
+
+    fn names(&self) -> Vec<String> {
+        super::api::LAZY_RVIM_MODULE_NAMES
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect()
+    }
+}
+
 /// Base engine: no kernel, Rust primitives. Built identically by the snapshot writer
 /// and reader.
 pub(crate) fn base_engine() -> Engine {
     let mut engine = Engine::new_raw_no_kernel();
     register_builtin_modules(&mut engine, false);
-    super::api::register_builtin_modules(&mut engine);
+    engine.register_lazy_module_resolver(RvimLazyModuleResolver);
     engine.register_module(super::commands::module());
     engine.register_module(super::commands::lua_override_module());
     engine.register_module(super::schedule::module());
@@ -50,12 +66,195 @@ pub(crate) fn base_engine() -> Engine {
     engine
 }
 
+/// The 26 stdlib builtin modules whose exports `ALL_MODULES` binds into globals
+/// both unprefixed and under `#%prim.`. Binding them directly in Rust avoids
+/// parsing/expanding/compiling 52 `(require-builtin ...)` forms (~1,400 `define`
+/// AST nodes) on every engine startup.
+const ALL_MODULE_NAMES: &[&str] = &[
+    "steel/hash",
+    "steel/sets",
+    "steel/lists",
+    "steel/strings",
+    "steel/symbols",
+    "steel/vectors",
+    "steel/immutable-vectors",
+    "steel/streams",
+    "steel/identity",
+    "steel/numbers",
+    "steel/equality",
+    "steel/ord",
+    "steel/transducers",
+    "steel/io",
+    "steel/filesystem",
+    "steel/ports",
+    "steel/meta",
+    "steel/json",
+    "steel/constants",
+    "steel/syntax",
+    "steel/process",
+    "steel/core/result",
+    "steel/core/option",
+    "steel/core/types",
+    "steel/threads",
+    "steel/bytevectors",
+];
+
+fn register_all_modules_direct(engine: &mut Engine) {
+    let mut prefixed = String::with_capacity(64);
+    for &mod_name in ALL_MODULE_NAMES {
+        let Some(module) = engine.builtin_modules().get(mod_name) else {
+            continue;
+        };
+        let entries: Vec<(String, steel::SteelVal)> = {
+            let map = module.inner_map();
+            let mut pairs: Vec<(String, steel::SteelVal)> = map
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect();
+            // Deterministic order so StartupProgramImage symbol indices match across runs.
+            pairs.sort_by(|a, b| a.0.cmp(&b.0));
+            pairs
+        };
+        for (key, val) in &entries {
+            engine.register_value(key, val.clone());
+            prefixed.clear();
+            prefixed.push_str("#%prim.");
+            prefixed.push_str(key);
+            engine.register_value(&prefixed, val.clone());
+        }
+    }
+}
+
 /// Ready-to-use engine compiled from source.
 pub(crate) fn create_engine() -> Result<Engine, SteelErr> {
     let mut engine = base_engine();
-    engine.compile_and_run_raw_program(ALL_MODULES)?;
+    register_all_modules_direct(&mut engine);
     engine.compile_and_run_raw_program(steel::PRELUDE)?;
     super::api::register_post_prelude_modules(&mut engine)?;
     super::callbacks::install_foreign_factory(&mut engine)?;
     Ok(engine)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_rvim_modules_materialize_on_first_require_and_survive_startup_image() {
+        let mut engine = create_engine().expect("create_engine");
+        assert!(
+            !engine.builtin_modules().inner().contains_key("rvim/lpeg"),
+            "rvim/lpeg should not be materialized before first require-builtin"
+        );
+        assert!(
+            !engine.builtin_modules().inner().contains_key("rvim/diff"),
+            "rvim/diff should not be materialized before first require-builtin"
+        );
+
+        let src = "(require-builtin rvim/codecs)\n(base64-encode \"hi\")\n".to_string();
+        let path = std::env::temp_dir().join(format!(
+            "rvi_m2_lazy_startup_test_{}.scm",
+            std::process::id()
+        ));
+        std::fs::write(&path, &src).expect("write temp scm");
+        let compiled = engine
+            .compile_startup_program(src, path.clone())
+            .expect("compile_startup_program");
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            engine.builtin_modules().inner().contains_key("rvim/codecs"),
+            "rvim/codecs should be materialized after require-builtin"
+        );
+        let bytes = engine
+            .encode_startup_program(&compiled)
+            .expect("encode_startup_program");
+        let vals = engine
+            .run_compiled_startup(compiled)
+            .expect("run_compiled_startup");
+        assert_eq!(
+            vals.last().map(|v| v.to_string()),
+            Some("\"aGk=\"".to_string()),
+            "compiled startup result mismatch"
+        );
+
+        let image =
+            steel::steel_vm::engine::StartupProgramImage::from_bytes(&bytes).expect("from_bytes");
+        let mut fresh = create_engine().expect("fresh create_engine");
+        assert!(
+            !fresh.builtin_modules().inner().contains_key("rvim/codecs"),
+            "fresh engine should start with rvim/codecs unmaterialized"
+        );
+        let restored = fresh
+            .run_startup_program(image)
+            .expect("run_startup_program");
+        assert_eq!(
+            restored.last().map(|v| v.to_string()),
+            Some("\"aGk=\"".to_string()),
+            "restored startup image result mismatch"
+        );
+    }
+
+    #[test]
+    fn eval_string_eval_and_eval_file_flush_unloaded_lazy_modules() {
+        let mut engine = create_engine().expect("create_engine");
+        assert!(
+            !engine.builtin_modules().inner().contains_key("rvim/codecs"),
+            "rvim/codecs must start unloaded"
+        );
+        engine
+            .compile_and_run_raw_program(
+                r#"(eval-string "(require-builtin rvim/codecs) (define *m2-es* (base64-encode \"hi\"))")"#,
+            )
+            .expect("eval-string with unloaded lazy module");
+        assert_eq!(
+            engine.extract_value("*m2-es*").unwrap().to_string(),
+            "\"aGk=\""
+        );
+
+        assert!(
+            !engine.builtin_modules().inner().contains_key("rvim/string"),
+            "rvim/string must start unloaded"
+        );
+        engine
+            .compile_and_run_raw_program(
+                r#"(eval '(begin (require-builtin rvim/string) (define *m2-ev* (lua-sub "abcd" 2 3))))"#,
+            )
+            .expect("eval with unloaded lazy module");
+        assert_eq!(
+            engine.extract_value("*m2-ev*").unwrap().to_string(),
+            "\"bc\""
+        );
+
+        assert!(
+            !engine.builtin_modules().inner().contains_key("rvim/diff"),
+            "rvim/diff must start unloaded"
+        );
+        let path =
+            std::env::temp_dir().join(format!("rvi_m2_eval_file_lazy_{}.scm", std::process::id()));
+        std::fs::write(
+            &path,
+            "(require-builtin rvim/diff)\n(define *m2-ef* (string? (text-diff \"a\\n\" \"b\\n\" (hash))))\n",
+        )
+        .expect("write eval-file fixture");
+        let eval_file_src = format!("(load {:?})", path.to_string_lossy());
+        let res = engine.compile_and_run_raw_program(eval_file_src);
+        let _ = std::fs::remove_file(&path);
+        res.expect("eval-file with unloaded lazy module");
+        assert_eq!(
+            engine.extract_value("*m2-ef*").unwrap().to_string(),
+            "#true"
+        );
+
+        // Every lazy rvim/* module must resolve cleanly via (require-builtin ...).
+        for &name in super::super::api::LAZY_RVIM_MODULE_NAMES {
+            let expr = format!("(require-builtin {name})");
+            engine
+                .compile_and_run_raw_program(expr)
+                .unwrap_or_else(|e| panic!("lazy require failed for {name}: {e}"));
+            assert!(
+                engine.builtin_modules().inner().contains_key(name),
+                "{name} was not materialized after require-builtin"
+            );
+        }
+    }
 }

@@ -272,35 +272,64 @@ pub(crate) fn build_theme_module() -> BuiltInModule {
     module
 }
 
-/// Registers all Steel built-in modules owned by B (`rvim/api`, `rvim/bridge`,
-/// `rvim/string`, `rvim/theme`, `rvim/util`) and subsystem Steel bindings
-/// (`rvim/uv`, `rvim/system` from D; `rvim/diagnostic`, `rvim/treesitter` from F;
-/// `rvim/lsp` once merged by E).
-pub(crate) fn register_builtin_modules(engine: &mut Engine) {
-    engine.register_module(build_api_module());
-    engine.register_module(super::bridge::build_bridge_module());
-    engine.register_module(lua_string::build_string_module());
-    engine.register_module(lpeg::build_lpeg_module());
-    engine.register_module(build_theme_module());
-    engine.register_module(util::build_util_module());
-    engine.register_module(fast_facades::build_fast_module());
-    engine.register_module(picker::build_picker_module());
-    engine.register_module(explorer::build_explorer_module());
-    engine.register_module(text_diff::module());
-    engine.register_module(codecs::build_codecs_module());
-    engine.register_module(crate::runtime_rs::ui::build_ui_module());
-    engine.register_module(crate::runtime_rs::wait::build_wait_module());
-    engine.register_module(crate::runtime_rs::uv::steel::build_uv_module());
-    engine.register_module(crate::runtime_rs::process::steel::build_system_module());
-    engine.register_module(crate::runtime_rs::diagnostic::steel::module());
-    engine.register_module(crate::runtime_rs::filetype::steel::module());
-    engine.register_module(crate::runtime_rs::plugins::steel::module());
-    engine.register_module(crate::runtime_rs::treesitter::steel::module());
-    engine.register_module(crate::runtime_rs::treesitter::steel_nodes::module());
-    engine.register_module(crate::runtime_rs::breadcrumbs::module());
-    engine.register_module(crate::runtime_rs::statusline::module());
-    engine.register_module(super::core_bindings::build_core_native_module());
-    engine.register_module(super::ffi_bindings::build_ffi_module());
+/// Builtin `rvim/*` module names registered lazily on first `(require-builtin ...)`
+/// so an empty Steel VM does not construct 24 unused `BuiltInModule`s at startup.
+pub(crate) const LAZY_RVIM_MODULE_NAMES: &[&str] = &[
+    "rvim/api",
+    "rvim/bridge",
+    "rvim/string",
+    "rvim/lpeg",
+    "rvim/theme",
+    "rvim/util",
+    "rvim/fast",
+    "rvim/picker",
+    "rvim/explorer",
+    "rvim/diff",
+    "rvim/codecs",
+    "rvim/ui",
+    "rvim/wait",
+    "rvim/uv",
+    "rvim/system",
+    "rvim/diagnostic",
+    "rvim/filetype-native",
+    "rvim/stdlib-native",
+    "rvim/treesitter",
+    "rvim/treesitter-nodes",
+    "rvim/breadcrumbs",
+    "rvim/statusline",
+    "rvim/core-native",
+    "rvim/ffi",
+];
+
+/// Constructs a single `rvim/*` builtin module on demand for `ModuleResolver`.
+pub(crate) fn resolve_lazy_builtin_module(name: &str) -> Option<BuiltInModule> {
+    match name {
+        "rvim/api" => Some(build_api_module()),
+        "rvim/bridge" => Some(super::bridge::build_bridge_module()),
+        "rvim/string" => Some(lua_string::build_string_module()),
+        "rvim/lpeg" => Some(lpeg::build_lpeg_module()),
+        "rvim/theme" => Some(build_theme_module()),
+        "rvim/util" => Some(util::build_util_module()),
+        "rvim/fast" => Some(fast_facades::build_fast_module()),
+        "rvim/picker" => Some(picker::build_picker_module()),
+        "rvim/explorer" => Some(explorer::build_explorer_module()),
+        "rvim/diff" => Some(text_diff::module()),
+        "rvim/codecs" => Some(codecs::build_codecs_module()),
+        "rvim/ui" => Some(crate::runtime_rs::ui::build_ui_module()),
+        "rvim/wait" => Some(crate::runtime_rs::wait::build_wait_module()),
+        "rvim/uv" => Some(crate::runtime_rs::uv::steel::build_uv_module()),
+        "rvim/system" => Some(crate::runtime_rs::process::steel::build_system_module()),
+        "rvim/diagnostic" => Some(crate::runtime_rs::diagnostic::steel::module()),
+        "rvim/filetype-native" => Some(crate::runtime_rs::filetype::steel::module()),
+        "rvim/stdlib-native" => Some(crate::runtime_rs::plugins::steel::module()),
+        "rvim/treesitter" => Some(crate::runtime_rs::treesitter::steel::module()),
+        "rvim/treesitter-nodes" => Some(crate::runtime_rs::treesitter::steel_nodes::module()),
+        "rvim/breadcrumbs" => Some(crate::runtime_rs::breadcrumbs::module()),
+        "rvim/statusline" => Some(crate::runtime_rs::statusline::module()),
+        "rvim/core-native" => Some(super::core_bindings::build_core_native_module()),
+        "rvim/ffi" => Some(super::ffi_bindings::build_ffi_module()),
+        _ => None,
+    }
 }
 
 /// Registers post-prelude Steel modules whose initialization compiles Scheme
