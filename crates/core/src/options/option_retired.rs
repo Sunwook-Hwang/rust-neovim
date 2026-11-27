@@ -1198,6 +1198,8 @@ mod option_ids_tests {
     fn generated_option_ids_match_options_table() {
         assert_eq!(ids::K_OPT_INVALID, -1);
         let options_ptr = &raw const table::OPTIONS;
+        // SAFETY: `table::OPTIONS` is a static build-generated array; this test only reads its
+        // immutable length and static `fullname` pointers with no concurrent mutable access.
         let options = unsafe { &*options_ptr };
         assert_eq!(ids::K_OPT_COUNT, options.len());
 
@@ -1244,6 +1246,8 @@ mod option_ids_tests {
 
         for &(idx, expected) in cases {
             let entry = &options[usize::try_from(idx).expect("non-negative opt idx")];
+            // SAFETY: Every valid entry in `table::OPTIONS` has `fullname` initialized to a
+            // non-null `'static` NUL-terminated C string literal by `build_codegen/options.rs`.
             let actual = unsafe { CStr::from_ptr(entry.fullname.cast()).to_bytes() };
             assert_eq!(
                 actual,

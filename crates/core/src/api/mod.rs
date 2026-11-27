@@ -37,6 +37,8 @@ mod keydict_masks_tests {
             if entry.name.is_null() {
                 break;
             }
+            // SAFETY: `entry.name` was checked non-null above, and every non-null `Key::name`
+            // in the build-generated dispatch tables points to a `'static` NUL-terminated C string.
             let name = unsafe { CStr::from_ptr(entry.name.cast()).to_bytes() };
             if name == key_name {
                 assert!(
