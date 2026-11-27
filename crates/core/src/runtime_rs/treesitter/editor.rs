@@ -207,7 +207,7 @@ fn find_runtime_files(pattern: &str, all: bool) -> Vec<PathBuf> {
 }
 
 #[cfg(not(test))]
-fn load_ts_language(lang: &str) -> Result<*const c_void, String> {
+pub(super) fn load_ts_language(lang: &str) -> Result<*const c_void, String> {
     if let Some(ptr_val) = LOADED_LANGS.with(|m| m.borrow().get(lang).copied()) {
         return Ok(ptr_val as *const c_void);
     }

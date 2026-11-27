@@ -15,6 +15,9 @@ use steel::{SteelErr, SteelVal};
 
 use super::{language, start_in_editor, stop_in_editor};
 
+#[path = "steel_ql.rs"]
+mod steel_ql;
+
 fn guard<T, F: FnOnce() -> Result<T, SteelErr>>(f: F) -> Result<T, SteelErr> {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(res) => res,
@@ -179,6 +182,7 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("ts-language-get-filetypes", ts_language_get_filetypes);
     m.register_native_fn("ts-start", ts_start, Arity::Range(0, 2));
     m.register_native_fn("ts-stop", ts_stop, Arity::Range(0, 1));
+    steel_ql::register(&mut m);
     m
 }
 

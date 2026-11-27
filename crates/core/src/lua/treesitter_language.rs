@@ -165,9 +165,9 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_version(state: *mut State, ve
 
 #[repr(C)]
 pub(crate) struct Metadata {
-    major: u8,
-    minor: u8,
-    patch: u8,
+    pub(crate) major: u8,
+    pub(crate) minor: u8,
+    pub(crate) patch: u8,
 }
 use crate::ffi::treesitter::{
     ts_language_field_count, ts_language_field_name_for_id, ts_language_is_wasm,
