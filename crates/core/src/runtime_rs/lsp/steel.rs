@@ -163,7 +163,7 @@ fn json_to_steel<'a>(
             SteelVal::VectorV(SteelVector::from_iter(out))
         }
         Json::Object(pairs) => {
-            let mut map = ::steel::HashMap::new();
+            let mut map = ::steel::HashMap::with_capacity(pairs.len());
             for (k, v) in pairs {
                 let key = keys
                     .entry(k.as_str())

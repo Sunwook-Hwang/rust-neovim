@@ -107,7 +107,7 @@ pub(crate) fn object_to_steel(o: &Object) -> Result<SteelVal, SteelErr> {
                 .collect::<Result<Vec<_>, _>>()?,
         )),
         Object::Dict(pairs) => {
-            let mut map = HashMap::new();
+            let mut map = HashMap::with_capacity(pairs.len());
             for (k, v) in pairs {
                 map.insert(SteelVal::StringV(k.as_str().into()), object_to_steel(v)?);
             }

@@ -992,7 +992,7 @@ pub(crate) unsafe fn array_to_steel(v: ApiArray) -> SteelVal {
 }
 
 pub(crate) unsafe fn dict_to_steel(v: ApiDict) -> SteelVal {
-    let mut map: SteelMap<SteelVal, SteelVal> = SteelMap::new();
+    let mut map: SteelMap<SteelVal, SteelVal> = SteelMap::with_capacity(v.size);
     if !v.items.is_null() && v.size > 0 {
         // SAFETY: `v.items` holds `v.size` initialized `ApiPair` values.
         let pairs = unsafe { slice::from_raw_parts(v.items, v.size) };
@@ -1274,5 +1274,110 @@ mod tests {
             steel_str_to_bytes(encoded.as_str()).as_ref(),
             &[b'a', 0x80, 0xFD, 0xFF, b'b']
         );
+    }
+
+    #[test]
+    fn steel_vm_compact_hashmap_semantics_union_remove_equal_hash_code_and_json() {
+        let mut engine = steel::steel_vm::engine::Engine::new();
+        let results = engine
+            .compile_and_run_raw_program(
+                r#"
+                (define small-a (hash "line" 10 "character" 5))
+                (define small-b (hash "character" 5 "line" 10))
+
+                ;; Promote > 16 keys then remove back down to 2 keys (Large backing, 2 entries).
+                (define promoted
+                  (let loop ((i 0) (m small-a))
+                    (if (= i 20)
+                        m
+                        (loop (+ i 1) (hash-insert m (string-append "k" (number->string i)) i)))))
+                (define shrunk
+                  (let loop ((i 0) (m promoted))
+                    (if (= i 20)
+                        m
+                        (loop (+ i 1) (hash-remove m (string-append "k" (number->string i)))))))
+
+                ;; Immutability check: original `small-a` and `promoted` untouched.
+                (define u-left (hash "a" 1 "b" 2))
+                (define u-right (hash "b" 99 "c" 3))
+                (define u-merged (hash-union u-left u-right))
+
+                ;; Large union crossing 16 boundary.
+                (define big-union
+                  (hash-union promoted (hash "line" 999 "extra" 42)))
+
+                ;; keys/values order consistency with hash->list (list of 2-element lists or cons pairs).
+                (define pairs (hash->list small-a))
+                (define kv-pairs (map (lambda (k v) (list k v)) (hash-keys->list small-a) (hash-values->list small-a)))
+                (define kv-cons (map cons (hash-keys->list small-a) (hash-values->list small-a)))
+
+                ;; Steel built-in JSON encode/decode round-trip (jsexpr uses symbol keys on decode).
+                (define sym-small (hash 'line 10 'character 5))
+                (define sym-large
+                  (let loop ((i 0) (m sym-small))
+                    (if (= i 20)
+                        m
+                        (loop (+ i 1) (hash-insert m (string->symbol (string-append "k" (number->string i))) i)))))
+                (define json-roundtrip-small
+                  (equal? (string->jsexpr (value->jsexpr-string sym-small)) sym-small))
+                (define json-roundtrip-large
+                  (equal? (string->jsexpr (value->jsexpr-string sym-large)) sym-large))
+                (define json-str-encode-ok
+                  (equal? (string->jsexpr (value->jsexpr-string small-a)) sym-small))
+
+                ;; Float 0.0 / -0.0 key normalization in both Small and Large maps.
+                (define fz-small (hash 0.0 "pos"))
+                (define fz-small-over (hash-insert fz-small -0.0 "neg"))
+                (define fz-large
+                  (let loop ((i 0) (m fz-small))
+                    (if (= i 20)
+                        m
+                        (loop (+ i 1) (hash-insert m i i)))))
+                (define fz-large-over (hash-insert fz-large -0.0 "neg"))
+
+                (list
+                  (equal? small-a small-b)
+                  (= (hash-code small-a) (hash-code small-b))
+                  (equal? small-a shrunk)
+                  (equal? shrunk small-a)
+                  (= (hash-code small-a) (hash-code shrunk))
+                  (= (hash-length small-a) 2)
+                  (= (hash-length promoted) 22)
+                  (= (hash-length shrunk) 2)
+                  (= (hash-ref u-left "b") 2)
+                  (= (hash-ref u-merged "a") 1)
+                  (= (hash-ref u-merged "b") 2)
+                  (= (hash-ref u-merged "c") 3)
+                  (= (hash-ref big-union "line") 10)
+                  (= (hash-ref big-union "extra") 42)
+                  (= (hash-length big-union) 23)
+                  (or (equal? pairs kv-pairs) (equal? pairs kv-cons))
+                  json-roundtrip-small
+                  json-roundtrip-large
+                  json-str-encode-ok
+                  (equal? 0.0 -0.0)
+                  (= (hash-code 0.0) (hash-code -0.0))
+                  (equal? (hash-ref fz-small -0.0) "pos")
+                  (= (hash-length fz-small-over) 1)
+                  (equal? (hash-ref fz-small-over 0.0) "neg")
+                  (equal? (hash-ref fz-large -0.0) "pos")
+                  (= (hash-length fz-large-over) 21)
+                  (equal? (hash-ref fz-large-over 0.0) "neg")
+                  (equal? (hash 0.0 1) (hash -0.0 1))
+                  (= (hash-code (hash 0.0 1)) (hash-code (hash -0.0 1))))
+                "#,
+            )
+            .expect("Steel compact hashmap semantics program should succeed");
+        let last = results.last().expect("expected result list");
+        let SteelVal::ListV(flags) = last else {
+            panic!("expected ListV of booleans, got {last:?}");
+        };
+        for (idx, flag) in flags.iter().enumerate() {
+            assert_eq!(
+                flag,
+                &SteelVal::BoolV(true),
+                "Steel compact hashmap assertion #{idx} failed (all flags: {flags:?})"
+            );
+        }
     }
 }
