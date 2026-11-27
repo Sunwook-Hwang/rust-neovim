@@ -3,6 +3,7 @@
 ;; and dashed (`diagnostic-*`) naming.
 
 (require-builtin rvim/diagnostic)
+(require-builtin rvim/api)
 (require "rvim/string")
 
 (provide
@@ -109,7 +110,49 @@
   (apply diagnostic-jump rest))
 
 (define (diagnostic/open-float . rest)
-  (apply diagnostic-open-float rest))
+  (let* ((raw-opts (if (and (pair? rest) (hash? (car rest))) (car rest) (hash)))
+         (has-pos? (or (hash-contains? raw-opts "pos") (hash-contains? raw-opts "lnum")))
+         (opts (if has-pos?
+                   raw-opts
+                   (let ((cur (nvim_win_get_cursor 0)))
+                     (hash-insert raw-opts "pos" (list (max 0 (- (vector-ref cur 0) 1)) (vector-ref cur 1))))))
+         (res (diagnostic-open-float opts)))
+    (if (not (hash? res))
+        #f
+        (let* ((raw-buf (if (hash-contains? opts "bufnr") (hash-get opts "bufnr") 0))
+               (eff-buf (if (= raw-buf 0) (nvim_get_current_buf) raw-buf))
+               (lines-vec (hash-try-get res "lines"))
+               (lines (if (vector? lines-vec) (vector->list lines-vec) '())))
+          (if (or (null? lines) (not (nvim_buf_is_valid eff-buf)))
+              res
+              (let* ((header (hash-try-get res "header"))
+                     (all-lines (if (and (string? header) (> (string-length header) 0))
+                                    (cons header lines)
+                                    lines))
+                     (width (max 1 (apply max (map string-length all-lines))))
+                     (height (max 1 (length all-lines)))
+                     (fbuf (nvim_create_buf #f #t))
+                     (border (if (hash-contains? opts "border") (hash-get opts "border") "none"))
+                     (win-opts (hash
+                                 "relative" "cursor"
+                                 "row" 1
+                                 "col" 0
+                                 "width" width
+                                 "height" height
+                                 "style" "minimal"
+                                 "border" border
+                                 "focusable" #t)))
+                (nvim_buf_set_lines fbuf 0 -1 #f (apply vector all-lines))
+                (let ((fwin (nvim_open_win fbuf #f win-opts)))
+                  (nvim_create_autocmd
+                    (vector "CursorMoved" "CursorMovedI" "InsertEnter" "BufLeave")
+                    (hash
+                      "buffer" eff-buf
+                      "once" #t
+                      "callback" (lambda (_ev)
+                                   (when (nvim_win_is_valid fwin)
+                                     (nvim_win_close fwin #t)))))
+                  (hash-insert (hash-insert res "bufnr" fbuf) "winid" fwin))))))))
 
 (define (diagnostic/reset . rest)
   (apply diagnostic-reset rest))

@@ -24,6 +24,25 @@ use super::{
 use crate::script::Object;
 use crate::steel::{object_to_steel, steel_to_object};
 
+fn resolve_bufnr(bufnr: i32) -> i32 {
+    if bufnr != 0 {
+        return bufnr;
+    }
+    #[cfg(not(test))]
+    {
+        // SAFETY: `nvim_get_current_buf` returns the active buffer handle (or 0 if uninitialized).
+        let cur = unsafe { crate::api::vim::nvim_get_current_buf() };
+        if cur > 0 {
+            return cur;
+        }
+    }
+    0
+}
+
+fn resolve_opt_bufnr(bufnr: Option<i32>) -> Option<i32> {
+    bufnr.map(resolve_bufnr)
+}
+
 fn guard<T, F: FnOnce() -> Result<T, SteelErr>>(f: F) -> Result<T, SteelErr> {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(res) => res,
@@ -190,10 +209,10 @@ fn diagnostic_config(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
 fn diagnostic_count(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let bufnr = match args.first() {
+        let bufnr = resolve_opt_bufnr(match args.first() {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
-        };
+        });
         let mut opts = GetOpts::default();
         if let Some(val) = args.get(1)
             && let Object::Dict(entries) = steel_to_object(val)?
@@ -237,10 +256,18 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                             pos = ((*l).max(0) as u32, (*c).max(0) as u32);
                         }
                     }
+                    ("scope", Object::Str(ref s)) => {
+                        opts.scope = match s.as_str() {
+                            "cursor" | "c" => super::FloatScope::Cursor,
+                            "buffer" | "b" => super::FloatScope::Buffer,
+                            _ => super::FloatScope::Line,
+                        };
+                    }
                     _ => {}
                 }
             }
         }
+        let bufnr = resolve_bufnr(bufnr);
         match open_float_content(Some(bufnr), pos, &opts) {
             Some(content) => {
                 let obj = Object::Dict(vec![
@@ -269,7 +296,7 @@ fn diagnostic_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             for (k, v) in entries {
                 match (k.as_str(), v) {
                     ("count", Object::Int(n)) => opts.count = n as i32,
-                    ("bufnr", Object::Int(n)) => opts.bufnr = Some(n as i32),
+                    ("bufnr", Object::Int(n)) => opts.bufnr = Some(resolve_bufnr(n as i32)),
                     ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
                     ("wrap", Object::Bool(b)) => opts.wrap = b,
                     ("severity", sv) => opts.severity = parse_severity_filter(&sv),
@@ -405,7 +432,7 @@ fn parse_enable_filter(val: Option<&SteelVal>) -> Result<EnableFilter, SteelErr>
     {
         for (k, v) in entries {
             match (k.as_str(), v) {
-                ("bufnr", Object::Int(n)) => filter.bufnr = Some(n as i32),
+                ("bufnr", Object::Int(n)) => filter.bufnr = Some(resolve_bufnr(n as i32)),
                 ("ns_id" | "namespace", Object::Int(n)) => filter.ns_id = Some(n as u32),
                 _ => {}
             }
@@ -416,10 +443,10 @@ fn parse_enable_filter(val: Option<&SteelVal>) -> Result<EnableFilter, SteelErr>
 
 fn diagnostic_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let bufnr = match args.first() {
+        let bufnr = resolve_opt_bufnr(match args.first() {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
-        };
+        });
         let mut opts = GetOpts::default();
         if let Some(val) = args.get(1)
             && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
@@ -483,14 +510,14 @@ fn diagnostic_qflist_items(
     default_buf: Option<i32>,
 ) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let mut bufnr = default_buf;
+        let mut bufnr = resolve_opt_bufnr(default_buf);
         let mut opts = GetOpts::default();
         if let Some(val) = args.first()
             && let Object::Dict(entries) = steel_to_object(val)?
         {
             for (k, v) in entries {
                 match (k.as_str(), v) {
-                    ("bufnr", Object::Int(n)) => bufnr = Some(n as i32),
+                    ("bufnr", Object::Int(n)) => bufnr = Some(resolve_bufnr(n as i32)),
                     ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
                     ("severity", sv) => opts.severity = parse_severity_filter(&sv),
                     _ => {}
@@ -510,7 +537,7 @@ fn diagnostic_setloclist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn diagnostic_status(bufnr: i32) -> Result<SteelVal, SteelErr> {
-    guard(|| Ok(SteelVal::StringV(status(bufnr).into())))
+    guard(|| Ok(SteelVal::StringV(status(resolve_bufnr(bufnr)).into())))
 }
 
 fn diagnostic_reset(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
@@ -519,10 +546,10 @@ fn diagnostic_reset(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(SteelVal::IntV(n)) => Some(*n as u32),
             _ => None,
         };
-        let buf = match args.get(1) {
+        let buf = resolve_opt_bufnr(match args.get(1) {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
-        };
+        });
         reset_in_editor(ns, buf);
         Ok(SteelVal::Void)
     })
@@ -539,7 +566,7 @@ fn diagnostic_set(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 ));
             }
         };
-        let buf = match args.get(1) {
+        let buf = resolve_bufnr(match args.get(1) {
             Some(SteelVal::IntV(n)) => *n as i32,
             _ => {
                 return Err(SteelErr::new(
@@ -547,7 +574,7 @@ fn diagnostic_set(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     "diagnostic-set: expected integer bufnr".to_string(),
                 ));
             }
-        };
+        });
         let obj = steel_to_object(&args[2])?;
         let diags: Vec<Diagnostic> = match obj {
             Object::Array(items) => items
@@ -572,10 +599,10 @@ fn diagnostic_show(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(SteelVal::IntV(n)) => Some((*n).max(0) as u32),
             _ => None,
         };
-        let buf = match args.get(1) {
+        let buf = resolve_bufnr(match args.get(1) {
             Some(SteelVal::IntV(n)) => *n as i32,
             _ => 0,
-        };
+        });
         if let Some(ns) = ns {
             show_in_editor(ns, buf, None);
         } else {
@@ -593,10 +620,10 @@ fn diagnostic_hide(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(SteelVal::IntV(n)) => Some((*n).max(0) as u32),
             _ => None,
         };
-        let buf = match args.get(1) {
+        let buf = resolve_opt_bufnr(match args.get(1) {
             Some(SteelVal::IntV(n)) => Some(*n as i32),
             _ => None,
-        };
+        });
         hide_in_editor(ns, buf);
         Ok(SteelVal::Void)
     })
