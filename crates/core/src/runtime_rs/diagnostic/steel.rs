@@ -15,11 +15,11 @@ use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
 use super::{
-    Diagnostic, DiagnosticCode, EnableFilter, FloatOpts, GetOpts, JumpOpts, QfItem, Severity,
-    SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig, VirtualLinesConfig,
-    VirtualTextConfig, config, count, enable, fromqflist, get, get_next, get_prev, hide_in_editor,
-    is_enabled, match_pattern, namespace_ids, open_float_content, reset_in_editor, set_in_editor,
-    show_in_editor, status, toqflist,
+    Diagnostic, DiagnosticCode, DiagnosticConfig, EnableFilter, FloatOpts, GetOpts, JumpOpts,
+    QfItem, Severity, SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig,
+    VirtualLinesConfig, VirtualTextConfig, active_entries, config, count, enable, fromqflist, get,
+    get_next, get_prev, hide_in_editor, is_enabled, match_pattern, namespace_ids,
+    open_float_content, reset_in_editor, set_in_editor, show_in_editor, status, toqflist,
 };
 use crate::script::Object;
 use crate::steel::{object_to_steel, steel_to_object};
@@ -94,6 +94,127 @@ fn parse_severity_filter(obj: &Object) -> Option<SeverityFilter> {
     }
 }
 
+fn severity_text_index(key: &str) -> Option<usize> {
+    match key {
+        "1" | "ERROR" | "E" => Some(0),
+        "2" | "WARN" | "W" => Some(1),
+        "3" | "INFO" | "I" => Some(2),
+        "4" | "HINT" | "H" | "N" => Some(3),
+        _ => None,
+    }
+}
+
+fn apply_config_entries(cfg: &mut DiagnosticConfig, entries: &[(String, Object)]) {
+    for (k, v) in entries {
+        match k.as_str() {
+            "underline" => match v {
+                Object::Bool(false) => cfg.underline = None,
+                Object::Bool(true) => {
+                    cfg.underline = Some(UnderlineConfig { severity: None });
+                }
+                Object::Dict(inner) => {
+                    let sev = inner
+                        .iter()
+                        .find(|(ik, _)| ik == "severity")
+                        .and_then(|(_, iv)| parse_severity_filter(iv));
+                    cfg.underline = Some(UnderlineConfig { severity: sev });
+                }
+                _ => {}
+            },
+            "virtual_text" => match v {
+                Object::Bool(false) => cfg.virtual_text = None,
+                Object::Bool(true) => {
+                    cfg.virtual_text = Some(VirtualTextConfig::default());
+                }
+                Object::Dict(inner) => {
+                    let mut vt = VirtualTextConfig::default();
+                    for (ik, iv) in inner {
+                        match (ik.as_str(), iv) {
+                            ("spacing", Object::Int(n)) => vt.spacing = (*n).max(0) as u16,
+                            ("prefix", Object::Str(s)) => vt.prefix = s.clone(),
+                            ("suffix", Object::Str(s)) => vt.suffix = s.clone(),
+                            ("source", Object::Bool(b)) => vt.source = *b,
+                            ("current_line", Object::Bool(b)) => vt.current_line = *b,
+                            ("severity", sv) => vt.severity = parse_severity_filter(sv),
+                            _ => {}
+                        }
+                    }
+                    cfg.virtual_text = Some(vt);
+                }
+                _ => {}
+            },
+            "virtual_lines" => match v {
+                Object::Bool(false) => cfg.virtual_lines = None,
+                Object::Bool(true) => {
+                    cfg.virtual_lines = Some(VirtualLinesConfig::default());
+                }
+                _ => {}
+            },
+            "signs" => match v {
+                Object::Bool(false) => cfg.signs = None,
+                Object::Bool(true) => cfg.signs = Some(SignsConfig::default()),
+                Object::Dict(inner) => {
+                    let mut signs = cfg.signs.clone().unwrap_or_default();
+                    for (ik, iv) in inner {
+                        match (ik.as_str(), iv) {
+                            ("priority", Object::Int(n)) => {
+                                signs.priority = (*n).clamp(0, i64::from(u16::MAX)) as u16;
+                            }
+                            ("severity", sv) => signs.severity = parse_severity_filter(sv),
+                            ("text", Object::Dict(text_entries)) => {
+                                for (tk, tv) in text_entries {
+                                    if let (Some(idx), Object::Str(s)) =
+                                        (severity_text_index(tk), tv)
+                                    {
+                                        signs.text[idx] = s.clone();
+                                    }
+                                }
+                            }
+                            ("text", Object::Array(items)) => {
+                                for (idx, item) in items.iter().take(4).enumerate() {
+                                    if let Object::Str(s) = item {
+                                        signs.text[idx] = s.clone();
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    cfg.signs = Some(signs);
+                }
+                _ => {}
+            },
+            "update_in_insert" => {
+                if let Object::Bool(b) = *v {
+                    cfg.update_in_insert = b;
+                }
+            }
+            "severity_sort" => match v {
+                Object::Bool(b) => {
+                    cfg.severity_sort = if *b {
+                        SeveritySort::Ascending
+                    } else {
+                        SeveritySort::Disabled
+                    };
+                }
+                Object::Dict(inner) => {
+                    let reverse = inner
+                        .iter()
+                        .find(|(ik, _)| ik == "reverse")
+                        .is_some_and(|(_, iv)| matches!(iv, Object::Bool(true)));
+                    cfg.severity_sort = if reverse {
+                        SeveritySort::Descending
+                    } else {
+                        SeveritySort::Ascending
+                    };
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
 fn diagnostic_config(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let ns = match args.get(1) {
@@ -106,79 +227,22 @@ fn diagnostic_config(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             let obj = steel_to_object(val)?;
             let mut cfg = config(None, ns);
             if let Object::Dict(entries) = obj {
-                for (k, v) in entries {
-                    match k.as_str() {
-                        "underline" => match v {
-                            Object::Bool(false) => cfg.underline = None,
-                            Object::Bool(true) => {
-                                cfg.underline = Some(UnderlineConfig { severity: None });
-                            }
-                            Object::Dict(ref inner) => {
-                                let sev = inner
-                                    .iter()
-                                    .find(|(ik, _)| ik == "severity")
-                                    .and_then(|(_, iv)| parse_severity_filter(iv));
-                                cfg.underline = Some(UnderlineConfig { severity: sev });
-                            }
-                            _ => {}
-                        },
-                        "virtual_text" => match v {
-                            Object::Bool(false) => cfg.virtual_text = None,
-                            Object::Bool(true) => {
-                                cfg.virtual_text = Some(VirtualTextConfig::default());
-                            }
-                            Object::Dict(ref inner) => {
-                                let mut vt = VirtualTextConfig::default();
-                                for (ik, iv) in inner {
-                                    match (ik.as_str(), iv) {
-                                        ("spacing", Object::Int(n)) => {
-                                            vt.spacing = (*n).max(0) as u16
-                                        }
-                                        ("prefix", Object::Str(s)) => vt.prefix = s.clone(),
-                                        ("suffix", Object::Str(s)) => vt.suffix = s.clone(),
-                                        ("source", Object::Bool(b)) => vt.source = *b,
-                                        ("current_line", Object::Bool(b)) => vt.current_line = *b,
-                                        ("severity", sv) => vt.severity = parse_severity_filter(sv),
-                                        _ => {}
-                                    }
-                                }
-                                cfg.virtual_text = Some(vt);
-                            }
-                            _ => {}
-                        },
-                        "virtual_lines" => match v {
-                            Object::Bool(false) => cfg.virtual_lines = None,
-                            Object::Bool(true) => {
-                                cfg.virtual_lines = Some(VirtualLinesConfig::default());
-                            }
-                            _ => {}
-                        },
-                        "signs" => match v {
-                            Object::Bool(false) => cfg.signs = None,
-                            Object::Bool(true) => cfg.signs = Some(SignsConfig::default()),
-                            _ => {}
-                        },
-                        "update_in_insert" => {
-                            if let Object::Bool(b) = v {
-                                cfg.update_in_insert = b;
-                            }
-                        }
-                        "severity_sort" => {
-                            if let Object::Bool(b) = v {
-                                cfg.severity_sort = if b {
-                                    SeveritySort::Ascending
-                                } else {
-                                    SeveritySort::Disabled
-                                };
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                apply_config_entries(&mut cfg, &entries);
             }
-            config(Some(cfg), ns)
+            let updated = config(Some(cfg), ns);
+            for (entry_ns, entry_buf) in active_entries(ns) {
+                show_in_editor(entry_ns, entry_buf, None);
+            }
+            updated
         } else {
             config(None, ns)
+        };
+        let severity_sort_obj = match updated.severity_sort {
+            SeveritySort::Disabled => Object::Bool(false),
+            SeveritySort::Ascending => Object::Bool(true),
+            SeveritySort::Descending => {
+                Object::Dict(vec![("reverse".to_string(), Object::Bool(true))])
+            }
         };
         let out = Object::Dict(vec![
             (
@@ -198,10 +262,7 @@ fn diagnostic_config(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 "update_in_insert".to_string(),
                 Object::Bool(updated.update_in_insert),
             ),
-            (
-                "severity_sort".to_string(),
-                Object::Bool(updated.severity_sort != SeveritySort::Disabled),
-            ),
+            ("severity_sort".to_string(), severity_sort_obj),
         ]);
         object_to_steel(&out)
     })
@@ -603,7 +664,17 @@ fn diagnostic_set(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 .collect(),
             _ => Vec::new(),
         };
-        set_in_editor(ns, buf, diags, None);
+        let opts_cfg = if let Some(val) = args.get(3)
+            && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
+            && let Object::Dict(entries) = steel_to_object(val)?
+        {
+            let mut cfg = config(None, Some(ns));
+            apply_config_entries(&mut cfg, &entries);
+            Some(cfg)
+        } else {
+            None
+        };
+        set_in_editor(ns, buf, diags, opts_cfg.as_ref());
         Ok(SteelVal::Void)
     })
 }
@@ -618,11 +689,29 @@ fn diagnostic_show(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(SteelVal::IntV(n)) => *n as i32,
             _ => 0,
         });
+        let opts_entries = if let Some(val) = args.get(3)
+            && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
+            && let Object::Dict(entries) = steel_to_object(val)?
+        {
+            Some(entries)
+        } else {
+            None
+        };
         if let Some(ns) = ns {
-            show_in_editor(ns, buf, None);
+            let opts_cfg = opts_entries.as_ref().map(|entries| {
+                let mut cfg = config(None, Some(ns));
+                apply_config_entries(&mut cfg, entries);
+                cfg
+            });
+            show_in_editor(ns, buf, opts_cfg.as_ref());
         } else {
             for id in namespace_ids() {
-                show_in_editor(id, buf, None);
+                let opts_cfg = opts_entries.as_ref().map(|entries| {
+                    let mut cfg = config(None, Some(id));
+                    apply_config_entries(&mut cfg, entries);
+                    cfg
+                });
+                show_in_editor(id, buf, opts_cfg.as_ref());
             }
         }
         Ok(SteelVal::Void)

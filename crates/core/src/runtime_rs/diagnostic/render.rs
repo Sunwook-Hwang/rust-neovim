@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::types::{
     BufHandle, Diagnostic, DiagnosticConfig, EnableFilter, GetOpts, NamespaceId, Severity,
-    clamp_line,
+    SeveritySort, clamp_line,
 };
 
 /// Single gutter sign to place on a clamped 0-based buffer line.
@@ -91,6 +91,28 @@ fn clamp_span(d: &Diagnostic, line_count: u32) -> (u32, u32, u32, u32) {
     (lnum, col, end_lnum, end_col)
 }
 
+/// Computes the extmark priority for a diagnostic severity, matching Neovim's
+/// `severity_to_extmark_priority` in `runtime/lua/vim/diagnostic.lua`.
+///
+/// - `SeveritySort::Disabled`: all severities use `base_priority` (later extmarks win ties).
+/// - `SeveritySort::Ascending` (`severity_sort = true`): `base_priority + (HINT - severity)`.
+/// - `SeveritySort::Descending` (`severity_sort = { reverse = true }`): `base_priority + (severity - ERROR)`.
+pub const fn severity_to_extmark_priority(
+    base_priority: u16,
+    severity: Severity,
+    severity_sort: SeveritySort,
+) -> u16 {
+    match severity_sort {
+        SeveritySort::Disabled => base_priority,
+        SeveritySort::Ascending => {
+            base_priority.saturating_add(Severity::Hint as u16 - severity as u16)
+        }
+        SeveritySort::Descending => {
+            base_priority.saturating_add(severity as u16 - Severity::Error as u16)
+        }
+    }
+}
+
 /// Builds a deterministic, pure-Rust [`RenderPlan`] with all line numbers clamped to `line_count` (F5).
 pub fn build_render_plan(
     diagnostics: &[Diagnostic],
@@ -102,42 +124,55 @@ pub fn build_render_plan(
         return plan;
     }
 
-    // 1. Signs: at most one sign per line, choosing the highest-severity diagnostic
-    //    (lowest `Severity as u8`) matching `SignsConfig.severity`.
+    // Match Neovim's `vim.diagnostic.show`: preserve input order when `severity_sort` is false;
+    // when true, sort descending by `(severity, lnum, col, end_lnum, end_col)` so ERROR is last;
+    // when `{ reverse = true }`, sort ascending so HINT is last.
+    let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
+    match cfg.severity_sort {
+        SeveritySort::Disabled => {}
+        SeveritySort::Ascending => {
+            ordered.sort_by(|a, b| {
+                (b.severity, b.lnum, b.col, b.end_lnum, b.end_col)
+                    .cmp(&(a.severity, a.lnum, a.col, a.end_lnum, a.end_col))
+            });
+        }
+        SeveritySort::Descending => {
+            ordered.sort_by(|a, b| {
+                (a.severity, a.lnum, a.col, a.end_lnum, a.end_col)
+                    .cmp(&(b.severity, b.lnum, b.col, b.end_lnum, b.end_col))
+            });
+        }
+    }
+
+    // 1. Signs: emit one sign extmark per matching diagnostic in `ordered` order with
+    //    `severity_to_extmark_priority(signs_cfg.priority, d.severity, cfg.severity_sort)`,
+    //    matching Neovim's `M.handlers.signs.show`.
     if let Some(signs_cfg) = &cfg.signs {
-        let mut best_per_line: BTreeMap<u32, Severity> = BTreeMap::new();
-        for d in diagnostics {
+        for d in &ordered {
             if let Some(filter) = signs_cfg.severity
                 && !filter.matches(d.severity)
             {
                 continue;
             }
             let lnum = clamp_line(d.lnum, line_count);
-            best_per_line
-                .entry(lnum)
-                .and_modify(|cur| {
-                    if (d.severity as u8) < (*cur as u8) {
-                        *cur = d.severity;
-                    }
-                })
-                .or_insert(d.severity);
-        }
-        plan.signs.reserve(best_per_line.len());
-        for (lnum, sev) in best_per_line {
-            let idx = (sev as usize).saturating_sub(1).min(3);
+            let idx = (d.severity as usize).saturating_sub(1).min(3);
             plan.signs.push(SignPlacement {
                 lnum,
                 text: signs_cfg.text[idx].clone(),
-                hl_group: sev.sign_hl_group(),
-                priority: signs_cfg.priority,
-                severity: sev,
+                hl_group: d.severity.sign_hl_group(),
+                priority: severity_to_extmark_priority(
+                    signs_cfg.priority,
+                    d.severity,
+                    cfg.severity_sort,
+                ),
+                severity: d.severity,
             });
         }
     }
 
     // 2. Underlines: one span per matching diagnostic plus Unnecessary / Deprecated tag spans.
     if let Some(ul_cfg) = &cfg.underline {
-        for d in diagnostics {
+        for d in &ordered {
             if let Some(filter) = ul_cfg.severity
                 && !filter.matches(d.severity)
             {
@@ -178,7 +213,7 @@ pub fn build_render_plan(
     // 3. Virtual text: grouped per clamped line, formatted with spacing/prefix/suffix/source.
     if let Some(vt_cfg) = &cfg.virtual_text {
         let mut per_line: BTreeMap<u32, Vec<&Diagnostic>> = BTreeMap::new();
-        for d in diagnostics {
+        for d in &ordered {
             if let Some(filter) = vt_cfg.severity
                 && !filter.matches(d.severity)
             {
@@ -230,7 +265,7 @@ pub fn build_render_plan(
 
     // 4. Virtual lines: one entry per matching diagnostic.
     if let Some(vl_cfg) = &cfg.virtual_lines {
-        for d in diagnostics {
+        for d in &ordered {
             if let Some(filter) = vl_cfg.severity
                 && !filter.matches(d.severity)
             {
@@ -636,37 +671,85 @@ mod tests {
     }
 
     #[test]
-    fn picks_highest_severity_sign_per_line() {
+    fn signs_preserve_order_and_respect_severity_sort_and_priority() {
         let diags = vec![
-            Diagnostic::new(1, 2, 0, Severity::Hint, "hint"),
+            Diagnostic::new(1, 2, 0, Severity::Error, "error"),
             Diagnostic::new(1, 2, 4, Severity::Warn, "warn"),
-            Diagnostic::new(1, 2, 8, Severity::Error, "error"),
             Diagnostic::new(1, 5, 0, Severity::Info, "info"),
-            Diagnostic::new(1, 5, 2, Severity::Hint, "hint 2"),
+            Diagnostic::new(1, 5, 2, Severity::Hint, "hint"),
         ];
         let signs_cfg = SignsConfig {
             priority: 25,
             text: ["!".into(), "?".into(), "i".into(), "h".into()],
             ..SignsConfig::default()
         };
-        let cfg = DiagnosticConfig {
-            signs: Some(signs_cfg),
+
+        // 1. Default (`severity_sort = Disabled`): input order preserved, uniform base priority.
+        //    Extmark IDs increase in emission order, so the last diagnostic on line 2 (Warn) wins.
+        let cfg_default = DiagnosticConfig {
+            signs: Some(signs_cfg.clone()),
             underline: None,
+            severity_sort: SeveritySort::Disabled,
             ..DiagnosticConfig::default()
         };
+        let plan = build_render_plan(&diags, 20, &cfg_default);
+        assert_eq!(plan.signs.len(), 4);
+        assert_eq!(
+            plan.signs
+                .iter()
+                .map(|s| (s.lnum, s.severity, s.text.as_str(), s.priority))
+                .collect::<Vec<_>>(),
+            vec![
+                (2, Severity::Error, "!", 25),
+                (2, Severity::Warn, "?", 25),
+                (5, Severity::Info, "i", 25),
+                (5, Severity::Hint, "h", 25),
+            ]
+        );
 
-        let plan = build_render_plan(&diags, 20, &cfg);
-        assert_eq!(plan.signs.len(), 2);
-        assert_eq!(plan.signs[0].lnum, 2);
-        assert_eq!(plan.signs[0].severity, Severity::Error);
-        assert_eq!(plan.signs[0].text, "!");
-        assert_eq!(plan.signs[0].hl_group, "DiagnosticSignError");
-        assert_eq!(plan.signs[0].priority, 25);
+        // 2. `severity_sort = Ascending` (`true`): Error gets highest priority (base + 3).
+        let cfg_asc = DiagnosticConfig {
+            signs: Some(signs_cfg.clone()),
+            underline: None,
+            severity_sort: SeveritySort::Ascending,
+            ..DiagnosticConfig::default()
+        };
+        let plan_asc = build_render_plan(&diags, 20, &cfg_asc);
+        assert_eq!(
+            plan_asc
+                .signs
+                .iter()
+                .map(|s| (s.lnum, s.severity, s.priority))
+                .collect::<Vec<_>>(),
+            vec![
+                (5, Severity::Hint, 25),
+                (5, Severity::Info, 26),
+                (2, Severity::Warn, 27),
+                (2, Severity::Error, 28),
+            ]
+        );
 
-        assert_eq!(plan.signs[1].lnum, 5);
-        assert_eq!(plan.signs[1].severity, Severity::Info);
-        assert_eq!(plan.signs[1].text, "i");
-        assert_eq!(plan.signs[1].hl_group, "DiagnosticSignInfo");
+        // 3. `severity_sort = Descending` (`{ reverse = true }`): Hint gets highest priority (base + 3).
+        let cfg_desc = DiagnosticConfig {
+            signs: Some(signs_cfg),
+            underline: None,
+            severity_sort: SeveritySort::Descending,
+            ..DiagnosticConfig::default()
+        };
+        let plan_desc = build_render_plan(&diags, 20, &cfg_desc);
+        assert_eq!(
+            plan_desc
+                .signs
+                .iter()
+                .map(|s| (s.lnum, s.severity, s.priority))
+                .collect::<Vec<_>>(),
+            vec![
+                (2, Severity::Error, 25),
+                (2, Severity::Warn, 26),
+                (5, Severity::Info, 27),
+                (5, Severity::Hint, 28),
+            ]
+        );
     }
 
     #[test]

@@ -112,33 +112,23 @@ thread_local! {
     static STORE: RefCell<DiagnosticStore> = RefCell::new(DiagnosticStore::new());
 }
 
-fn sort_diagnostics(items: &mut [Diagnostic], sort: SeveritySort) {
-    items.sort_by(|a, b| match sort {
-        SeveritySort::Disabled => {
-            (a.lnum, a.col, a.end_lnum, a.end_col).cmp(&(b.lnum, b.col, b.end_lnum, b.end_col))
-        }
-        SeveritySort::Ascending => (a.severity, a.lnum, a.col).cmp(&(b.severity, b.lnum, b.col)),
-        SeveritySort::Descending => (b.severity, a.lnum, a.col).cmp(&(a.severity, b.lnum, b.col)),
-    });
-}
-
 /// Replaces all diagnostics for `(namespace, bufnr)` using the namespace/global config (F1).
 pub fn set(namespace: NamespaceId, bufnr: BufHandle, diagnostics: Vec<Diagnostic>) {
     set_with_opts(namespace, bufnr, diagnostics, None);
 }
 
 /// Replaces all diagnostics for `(namespace, bufnr)` with an optional one-shot config override.
+///
+/// Preserves input diagnostic order (matching Neovim's `vim.diagnostic.set`); display-time
+/// `severity_sort` ordering is applied in [`render::build_render_plan`].
 pub fn set_with_opts(
     namespace: NamespaceId,
     bufnr: BufHandle,
     mut diagnostics: Vec<Diagnostic>,
-    opts: Option<&DiagnosticConfig>,
+    _opts: Option<&DiagnosticConfig>,
 ) {
     STORE.with(|cell| {
         let mut store = cell.borrow_mut();
-        let cfg = opts
-            .cloned()
-            .unwrap_or_else(|| store.effective_config(Some(namespace)));
         for d in &mut diagnostics {
             d.namespace = namespace;
             d.bufnr = bufnr;
@@ -149,13 +139,24 @@ pub fn set_with_opts(
                 d.end_col = d.col;
             }
         }
-        sort_diagnostics(&mut diagnostics, cfg.severity_sort);
         if diagnostics.is_empty() {
             store.entries.remove(&(namespace, bufnr));
         } else {
             store.entries.insert((namespace, bufnr), diagnostics);
         }
     });
+}
+
+/// Lists all `(namespace, bufnr)` pairs currently holding diagnostics in the store.
+pub fn active_entries(namespace: Option<NamespaceId>) -> Vec<(NamespaceId, BufHandle)> {
+    STORE.with(|cell| {
+        cell.borrow()
+            .entries
+            .keys()
+            .copied()
+            .filter(|&(ns, _)| namespace.is_none_or(|target| ns == target))
+            .collect()
+    })
 }
 
 /// Lists all namespace IDs currently known to the diagnostic store (sorted, unique).
