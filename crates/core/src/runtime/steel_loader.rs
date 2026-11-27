@@ -4,10 +4,12 @@
 //! in this module rejects paths containing a `queries` component so query files are never
 //! sourced or resolved as Steel scripts.
 
+#[cfg(any(feature = "steel", test))]
+use core::sync::atomic::AtomicBool;
 use core::{
     ffi::CStr,
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+    sync::atomic::{AtomicPtr, Ordering},
 };
 use std::path::{Component, Path, PathBuf};
 
@@ -15,16 +17,31 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) type SteelFileExecutor = unsafe fn(*const u8) -> bool;
 
 static STEEL_FILE_EXECUTOR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+#[cfg(any(feature = "steel", test))]
 static STEEL_STARTUP_MODE: AtomicBool = AtomicBool::new(false);
 
 /// Mark whether the current session initialized from a Steel (`.scm`) startup config.
+#[cfg(any(feature = "steel", test))]
 pub(crate) fn set_steel_startup_mode(active: bool) {
     STEEL_STARTUP_MODE.store(active, Ordering::Release);
 }
 
+/// No-op in non-Steel release builds so every `is_steel_startup_mode()` branch dead-strips.
+#[cfg(all(not(feature = "steel"), not(test)))]
+#[inline(always)]
+pub(crate) fn set_steel_startup_mode(_active: bool) {}
+
 /// Returns `true` when the session started with a Steel (`.scm`) init config.
+#[cfg(any(feature = "steel", test))]
 pub(crate) fn is_steel_startup_mode() -> bool {
     STEEL_STARTUP_MODE.load(Ordering::Acquire)
+}
+
+/// Compile-time `false` in non-Steel release builds so Steel-only runtime paths dead-strip.
+#[cfg(all(not(feature = "steel"), not(test)))]
+#[inline(always)]
+pub(crate) const fn is_steel_startup_mode() -> bool {
+    false
 }
 
 /// Upstream runtime Lua plugins replaced by native Steel/Rust implementations in Steel mode.

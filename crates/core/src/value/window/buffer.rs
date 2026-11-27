@@ -1504,6 +1504,7 @@ unsafe fn buf_freeall(h: &WindowHost, buffer: *mut c_void, flags: i32) {
             buf_close_terminal(h, buffer);
         }
         h.notify_buffer_unload(buffer);
+        #[cfg(feature = "steel")]
         crate::runtime_rs::treesitter::editor::on_buffer_unload(reference.number);
         if !load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null()
             && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFUNLOAD, load(buffer, crate::value::window::BUF_FNAME), buffer)

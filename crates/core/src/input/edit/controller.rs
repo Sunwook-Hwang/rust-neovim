@@ -255,6 +255,7 @@ pub unsafe extern "C" fn reovim_ins_apply_autocmds(
             false,
             super::buffer(e).cast(),
         );
+        #[cfg(feature = "steel")]
         if event == LEAVE_EVENT {
             crate::runtime_rs::diagnostic::flush_deferred_insert_shows();
         }
