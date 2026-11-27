@@ -28,6 +28,7 @@
     "user" 200))
 
 (define *yank-ns* #f)
+(define *yank-gen* 0)
 
 (define (get-yank-ns)
   (unless *yank-ns*
@@ -165,14 +166,17 @@
               void)))))
 
 (define (hl/on-yank . rest)
-  (let* ((opts (if (null? rest) (hash) (car rest)))
-         (higroup (if (and (hash? opts) (hash-contains? opts "higroup"))
+  (let* ((opts (if (and (pair? rest) (hash? (car rest))) (car rest) (hash)))
+         (higroup (if (and (hash-contains? opts "higroup") (string? (hash-get opts "higroup")))
                       (hash-get opts "higroup")
                       "IncSearch"))
-         (priority (if (and (hash? opts) (hash-contains? opts "priority"))
+         (priority (if (and (hash-contains? opts "priority") (integer? (hash-get opts "priority")))
                        (hash-get opts "priority")
                        200))
-         (on-macro? (and (hash? opts) (hash-contains? opts "on_macro")
+         (timeout (if (and (hash-contains? opts "timeout") (integer? (hash-get opts "timeout")))
+                      (hash-get opts "timeout")
+                      150))
+         (on-macro? (and (hash-contains? opts "on_macro")
                          (hash-get opts "on_macro")))
          (executing (nvim_call_function "reg_executing" (vector))))
     (if (and (not on-macro?) (string? executing) (> (string-length executing) 0))
@@ -184,16 +188,17 @@
                (s-row (car start-pos))
                (s-col (cadr start-pos))
                (e-row (car end-pos))
-               (e-col (+ (cadr end-pos) 1)))
+               (e-col (+ (cadr end-pos) 1))
+               (gen (+ *yank-gen* 1)))
+          (set! *yank-gen* gen)
           (nvim_buf_clear_namespace buf ns 0 -1)
           (hl/hl-op buf ns higroup s-row s-col e-row e-col (hash "priority" priority))
-          (nvim_create_autocmd
-            (vector "CursorMoved" "InsertEnter" "TextChanged" "BufLeave")
-            (hash
-              "buffer" buf
-              "once" #t
-              "callback" (lambda (_ev)
-                           (nvim_buf_clear_namespace buf ns 0 -1))))
+          (when (>= timeout 0)
+            (defer-fn
+              (lambda ()
+                (when (and (= *yank-gen* gen) (nvim_buf_is_valid buf))
+                  (nvim_buf_clear_namespace buf ns 0 -1)))
+              timeout))
           void))))
 
 (define hl-on-yank hl/on-yank)
