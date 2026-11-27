@@ -297,7 +297,7 @@ pub(super) unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: 
     }
 }
 
-pub(super) unsafe extern "C" fn input_cb(
+pub(crate) unsafe extern "C" fn input_cb(
     payload: *mut c_void,
     _byte_index: u32,
     position: Point,

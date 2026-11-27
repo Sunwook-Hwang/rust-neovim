@@ -807,9 +807,10 @@ unsafe fn find_buffer_ptr(bufnr: i32) -> *mut c_void {
     }
 }
 
-/// The buffer's bytes with a newline after every line, the text `on_bytes` offsets describe.
+/// Total byte length of the buffer (matching `on_bytes` offsets and `TSInput` chunk output)
+/// computed in O(log N) via memline offsets without copying buffer text.
 #[cfg(not(test))]
-unsafe fn read_buffer_text(bufnr: i32, buf_ptr: *mut c_void) -> Vec<u8> {
+unsafe fn read_buffer_byte_len(bufnr: i32) -> usize {
     let mut err = crate::decoration::ApiError {
         kind: -1,
         message: ptr::null_mut(),
@@ -818,21 +819,17 @@ unsafe fn read_buffer_text(bufnr: i32, buf_ptr: *mut c_void) -> Vec<u8> {
     let count =
         unsafe { crate::api::buffer::entry_nvim_buf_line_count(bufnr, (&raw mut err).cast()) };
     if err.kind != -1 || count <= 0 {
-        return Vec::new();
+        return 0;
     }
-    const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
-    let mut out = Vec::new();
-    for lnum in 1..=(count as i32) {
-        // SAFETY: `buf_ptr` is a live `buf_T`, `lnum` is in `1..=count`, `MEMLINE_HOST` is ZST.
-        let line_ptr =
-            unsafe { crate::storage::memline::reovim_ml_get_buf(buf_ptr, lnum, &MEMLINE_HOST) };
-        if !line_ptr.is_null() {
-            // SAFETY: `reovim_ml_get_buf` returns a NUL-terminated line string.
-            out.extend_from_slice(unsafe { CStr::from_ptr(line_ptr.cast()) }.to_bytes());
-        }
-        out.push(b'\n');
+    // SAFETY: `count` is in `0..=line_count` and `err` is valid on stack.
+    let offset = unsafe {
+        crate::api::buffer::entry_nvim_buf_get_offset(bufnr, count, (&raw mut err).cast())
+    };
+    if err.kind != -1 || offset <= 0 {
+        0
+    } else {
+        offset as usize
     }
-    out
 }
 
 #[cfg(not(test))]
@@ -1416,6 +1413,66 @@ unsafe fn parse_with_budget(
     }
 }
 
+/// Parses `buf_ptr` directly via `TSInput` (`input_cb`) without copying the full buffer,
+/// yielding (`null_mut()`) if `timeout_ns` expires. Preserves `parser` state on timeout.
+#[cfg(not(test))]
+unsafe fn parse_buffer_with_budget(
+    parser: *mut c_void,
+    ts_lang: *const c_void,
+    buf_ptr: *mut c_void,
+    old_tree: *mut c_void,
+    timeout_ns: Option<u64>,
+) -> *mut c_void {
+    // SAFETY: `parser`, `ts_lang`, `buf_ptr`, and `old_tree` (when non-null) are valid C handles.
+    unsafe {
+        if parser.is_null() || buf_ptr.is_null() {
+            return ptr::null_mut();
+        }
+        // Avoid `ts_parser_set_language` when already set: it resets in-progress parse state.
+        if ts_parser_language(parser) != ts_lang && !ts_parser_set_language(parser, ts_lang) {
+            return ptr::null_mut();
+        }
+        let input = crate::lua::converter::treesitter::Input {
+            payload: buf_ptr,
+            read: crate::lua::converter::treesitter::retired::input_cb,
+            encoding: 0,
+            decode: None,
+        };
+        match timeout_ns {
+            Some(budget) => {
+                let mut payload = [crate::os_time::reovim_os_hrtime(), budget];
+                let options = crate::lua::converter::treesitter::ParseOptions {
+                    payload: payload.as_mut_ptr().cast(),
+                    progress: crate::lua::converter::treesitter::parser_progress,
+                };
+                ts_parser_parse_with_options(parser, old_tree, input, options)
+            }
+            None => ts_parser_parse(parser, old_tree, input),
+        }
+    }
+}
+
+/// Parses `buf_ptr` directly via `TSInput`, reusing `old_tree` (already `ts_tree_edit`ed)
+/// when non-null, with zero whole-buffer copy.
+#[cfg(not(test))]
+unsafe fn parse_buffer_to_tree_with_old(
+    ts_lang: *const c_void,
+    buf_ptr: *mut c_void,
+    old_tree: *mut c_void,
+) -> *mut c_void {
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `buf_ptr` and `old_tree` are live.
+    unsafe {
+        let parser = take_reusable_parser();
+        if parser.is_null() {
+            return ptr::null_mut();
+        }
+        ts_parser_reset(parser);
+        let tree = parse_buffer_with_budget(parser, ts_lang, buf_ptr, old_tree, None);
+        return_reusable_parser(parser);
+        tree
+    }
+}
+
 /// Parses `text`, reusing `old_tree` (already `ts_tree_edit`ed to match `text`) when non-null.
 #[cfg(not(test))]
 unsafe fn parse_text_to_tree_with_old(
@@ -1437,15 +1494,16 @@ unsafe fn parse_text_to_tree_with_old(
 }
 
 /// Test hook: with `RVI_TS_VERIFY_INCREMENTAL=<file>`, compares each incremental tree with a
-/// full re-parse of the same text and appends `ok` or `mismatch` to that file. A mismatch line
+/// full re-parse of the same buffer and appends `ok` or `mismatch` to that file. A mismatch line
 /// also lists the previous text length and the applied edits as
 /// `start_byte:old_end_byte:new_end_byte`, the evidence for which change the log missed.
 #[cfg(not(test))]
 unsafe fn verify_incremental_tree(
     ts_lang: *const c_void,
-    text: &[u8],
+    buf_ptr: *mut c_void,
     tree: *mut c_void,
     old_len: usize,
+    new_len: usize,
     edits: &[crate::lua::converter::treesitter::Edit],
 ) {
     let Some(path) = std::env::var_os("RVI_TS_VERIFY_INCREMENTAL") else {
@@ -1454,7 +1512,7 @@ unsafe fn verify_incremental_tree(
     // SAFETY: `tree` is null or live; the full tree is deleted before return; `ts_node_string`
     // returns a malloc'd NUL-terminated string that is freed here.
     let same = unsafe {
-        let full = parse_text_to_tree(ts_lang, text);
+        let full = parse_buffer_to_tree_with_old(ts_lang, buf_ptr, ptr::null_mut());
         let sexp = |t: *mut c_void| {
             if t.is_null() {
                 return String::new();
@@ -1487,8 +1545,7 @@ unsafe fn verify_incremental_tree(
                 .collect();
             let _ = writeln!(
                 f,
-                "mismatch old_len={old_len} new_len={} edits={}",
-                text.len(),
+                "mismatch old_len={old_len} new_len={new_len} edits={}",
                 applied.join(",")
             );
         }
@@ -1653,6 +1710,36 @@ fn resolve_capture_hl_id(capture: &str, lang: &str) -> i32 {
     }
 }
 
+thread_local! {
+    /// Persistent `(lang -> (capture -> hl_id))` cache for Tree-sitter highlight resolution.
+    /// Highlight group IDs in Neovim are append-only (`check_group`), so cached IDs remain valid
+    /// across `:colorscheme` / `:hi clear` (which only mutate attributes/links on the same ID).
+    static CAPTURE_HL_ID_CACHE: RefCell<HashMap<String, HashMap<String, i32>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn lookup_cached_capture_hl_id(
+    cache: &mut HashMap<String, HashMap<String, i32>>,
+    lang: &str,
+    capture: &str,
+    resolve: impl FnOnce(&str, &str) -> i32,
+) -> i32 {
+    if let Some(lang_map) = cache.get_mut(lang) {
+        if let Some(&id) = lang_map.get(capture) {
+            return id;
+        }
+        let id = resolve(capture, lang);
+        lang_map.insert(capture.to_owned(), id);
+        id
+    } else {
+        let id = resolve(capture, lang);
+        let mut lang_map = HashMap::new();
+        lang_map.insert(capture.to_owned(), id);
+        cache.insert(lang.to_owned(), lang_map);
+        id
+    }
+}
+
 #[cfg(not(test))]
 #[derive(Clone, Copy)]
 struct EphemeralRangeWindow {
@@ -1674,70 +1761,75 @@ unsafe fn apply_spans_ephemeral(
     unsafe {
         let decor_host = (&raw const crate::decoration_retired::reovim_decoration_host)
             .cast::<crate::decoration::DecorationHost>();
-        let mut hl_cache: HashMap<&str, i32> = HashMap::new();
-        for span in spans {
-            if !should_emit_span_for_range(
-                (span.start_row, span.start_col),
-                (span.end_row, span.end_col),
-                window.start,
-                window.end,
-                window.prev_emitted_end,
-            ) {
-                continue;
-            }
-            let hl = if span.capture.is_empty() || is_spell_capture(&span.capture) {
-                0
-            } else {
-                *hl_cache
-                    .entry(span.capture.as_str())
-                    .or_insert_with(|| resolve_capture_hl_id(&span.capture, lang))
-            };
-            let mut flags: u16 = 0;
-            let mut conceal_char: u32 = 0;
-            if let Some(ref c) = span.conceal {
-                flags |= 64; // kSHConceal
-                if !c.is_empty() {
-                    let mut ch = 0i32;
-                    let cstr = CString::new(c.replace('\0', "")).unwrap_or_default();
-                    conceal_char = crate::render::api_schar(
-                        cstr.as_ptr().cast::<u8>(),
-                        &raw mut ch,
-                        (*decor_host).grids(),
-                    );
+        CAPTURE_HL_ID_CACHE.with(|cache_cell| {
+            let mut hl_cache = cache_cell.borrow_mut();
+            for span in spans {
+                if !should_emit_span_for_range(
+                    (span.start_row, span.start_col),
+                    (span.end_row, span.end_col),
+                    window.start,
+                    window.end,
+                    window.prev_emitted_end,
+                ) {
+                    continue;
                 }
+                let hl = if span.capture.is_empty() || is_spell_capture(&span.capture) {
+                    0
+                } else {
+                    lookup_cached_capture_hl_id(
+                        &mut hl_cache,
+                        lang,
+                        span.capture.as_str(),
+                        resolve_capture_hl_id,
+                    )
+                };
+                let mut flags: u16 = 0;
+                let mut conceal_char: u32 = 0;
+                if let Some(ref c) = span.conceal {
+                    flags |= 64; // kSHConceal
+                    if !c.is_empty() {
+                        let mut ch = 0i32;
+                        let cstr = CString::new(c.replace('\0', "")).unwrap_or_default();
+                        conceal_char = crate::render::api_schar(
+                            cstr.as_ptr().cast::<u8>(),
+                            &raw mut ch,
+                            (*decor_host).grids(),
+                        );
+                    }
+                }
+                if hl <= 0 && (flags & 64) == 0 && span.url.is_none() {
+                    continue;
+                }
+                let inline = crate::decoration::InlineHighlight {
+                    flags,
+                    priority: span.priority,
+                    highlight: hl,
+                    conceal_char,
+                };
+                let mut sh = crate::decoration::reovim_decor_sh_from_inline(inline, decor_host);
+                if let Some(ref url_str) = span.url {
+                    sh.url = crate::allocation::reovim_xmemdupz(
+                        url_str.as_ptr().cast(),
+                        url_str.len(),
+                        &raw const crate::foundations::memory_retired::reovim_allocation_host,
+                    )
+                    .cast::<u8>();
+                }
+                crate::decoration::reovim_decor_range_add_sh(
+                    state,
+                    span.start_row as i32,
+                    span.start_col as i32,
+                    span.end_row as i32,
+                    span.end_col as i32,
+                    &mut sh,
+                    true,
+                    ns_id,
+                    0,
+                    subpriority,
+                    decor_host,
+                );
             }
-            if hl <= 0 && (flags & 64) == 0 && span.url.is_none() {
-                continue;
-            }
-            let inline = crate::decoration::InlineHighlight {
-                flags,
-                priority: span.priority,
-                highlight: hl,
-                conceal_char,
-            };
-            let mut sh = crate::decoration::reovim_decor_sh_from_inline(inline, decor_host);
-            if let Some(ref url_str) = span.url {
-                sh.url = crate::allocation::reovim_xmemdupz(
-                    url_str.as_ptr().cast(),
-                    url_str.len(),
-                    &raw const crate::foundations::memory_retired::reovim_allocation_host,
-                )
-                .cast::<u8>();
-            }
-            crate::decoration::reovim_decor_range_add_sh(
-                state,
-                span.start_row as i32,
-                span.start_col as i32,
-                span.end_row as i32,
-                span.end_col as i32,
-                &mut sh,
-                true,
-                ns_id,
-                0,
-                subpriority,
-                decor_host,
-            );
-        }
+        });
     }
 }
 
@@ -1840,11 +1932,11 @@ unsafe fn resume_async_parse(buf_handle: i32, lang: &str, expected_gen: u64) {
                 }
                 ts_parser_reset(job.parser);
                 let _ = take_edits(buf_handle);
-                let text = read_buffer_text(buf_handle, buf_ptr);
-                cached.text_len = text.len();
+                let buf_len = read_buffer_byte_len(buf_handle);
+                cached.text_len = buf_len;
                 cached.last_applied_edits.clear();
                 cached.timed_out_tick = None;
-                if text.is_empty() {
+                if buf_len == 0 {
                     if !cached.tree.is_null() {
                         ts_tree_delete(cached.tree);
                         cached.tree = ptr::null_mut();
@@ -1859,22 +1951,27 @@ unsafe fn resume_async_parse(buf_handle: i32, lang: &str, expected_gen: u64) {
                     applied_edits: Vec::new(),
                 };
                 job.target_tick = current_tick;
-                job.text = text;
+                job.text.clear();
                 job.elapsed_ns = 0;
             }
 
-            let step_lang = match &job.stage {
-                AsyncParseStage::Root { ts_lang, .. } => *ts_lang,
-                AsyncParseStage::MarkdownInline { inline_lang, .. } => *inline_lang,
-            };
             let t0 = crate::os_time::reovim_os_hrtime();
-            let tree = parse_with_budget(
-                job.parser,
-                step_lang,
-                &job.text,
-                job.old_tree,
-                Some(PARSE_TIMEOUT_NS),
-            );
+            let tree = match &job.stage {
+                AsyncParseStage::Root { ts_lang, .. } => parse_buffer_with_budget(
+                    job.parser,
+                    *ts_lang,
+                    buf_ptr,
+                    job.old_tree,
+                    Some(PARSE_TIMEOUT_NS),
+                ),
+                AsyncParseStage::MarkdownInline { inline_lang, .. } => parse_with_budget(
+                    job.parser,
+                    *inline_lang,
+                    &job.text,
+                    job.old_tree,
+                    Some(PARSE_TIMEOUT_NS),
+                ),
+            };
             job.elapsed_ns = job
                 .elapsed_ns
                 .saturating_add(crate::os_time::reovim_os_hrtime().saturating_sub(t0));
@@ -2260,7 +2357,7 @@ pub fn foldexpr_in_editor(
                     timed_out_tick: None,
                 });
             if cached.cached_tick != tick || cached.tree.is_null() {
-                let text = read_buffer_text(buf_handle, buf_ptr);
+                let buf_len = read_buffer_byte_len(buf_handle);
                 let edits = take_edits(buf_handle);
                 let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
                 let old_len = cached.text_len;
@@ -2272,7 +2369,7 @@ pub fn foldexpr_in_editor(
                             && cached.cached_tick >= 0
                             && edits.iter().fold(cached.text_len as i64, |len, e| {
                                 len + e.new_end_byte as i64 - e.old_end_byte as i64
-                            }) == text.len() as i64 =>
+                            }) == buf_len as i64 =>
                     {
                         for edit in &edits {
                             ts_tree_edit(old_tree, edit);
@@ -2285,19 +2382,19 @@ pub fn foldexpr_in_editor(
                 if !old_tree.is_null() && reuse.is_null() {
                     ts_tree_delete(old_tree);
                 }
-                cached.text_len = text.len();
+                cached.text_len = buf_len;
                 cached.last_applied_edits.clear();
                 cached.async_job = None;
                 cached.timed_out_tick = None;
-                if text.is_empty() {
+                if buf_len == 0 {
                     if !reuse.is_null() {
                         ts_tree_delete(reuse);
                     }
                     cached.inline_tree_cache = None;
                 } else {
-                    let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
+                    let tree = parse_buffer_to_tree_with_old(ts_lang, buf_ptr, reuse);
                     if !reuse.is_null() {
-                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                        verify_incremental_tree(ts_lang, buf_ptr, tree, old_len, buf_len, &applied);
                         ts_tree_delete(reuse);
                     }
                     cached.last_applied_edits = applied;
@@ -2462,7 +2559,7 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
         }
         if cached.cached_tick != tick || cached.tree.is_null() {
             let had_prev = cached.cached_tick >= 0;
-            let text = read_buffer_text(buf_handle, buf_ptr);
+            let buf_len = read_buffer_byte_len(buf_handle);
             let edits = take_edits(buf_handle);
             let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
             let old_len = cached.text_len;
@@ -2477,7 +2574,7 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                         && had_prev
                         && edits.iter().fold(cached.text_len as i64, |len, e| {
                             len + e.new_end_byte as i64 - e.old_end_byte as i64
-                        }) == text.len() as i64 =>
+                        }) == buf_len as i64 =>
                 {
                     for edit in &edits {
                         ts_tree_edit(old_tree, edit);
@@ -2490,13 +2587,13 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             if !old_tree.is_null() && reuse.is_null() {
                 ts_tree_delete(old_tree);
             }
-            cached.text_len = text.len();
+            cached.text_len = buf_len;
             cached.last_applied_edits.clear();
             if budget_ns.is_none() {
                 cached.async_job = None;
                 cached.timed_out_tick = None;
             }
-            if text.is_empty() {
+            if buf_len == 0 {
                 if !reuse.is_null() {
                     ts_tree_delete(reuse);
                 }
@@ -2511,7 +2608,7 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                         ts_parser_reset(parser);
                     }
                     let t0 = crate::os_time::reovim_os_hrtime();
-                    let t = parse_with_budget(parser, ts_lang, &text, reuse, budget_ns);
+                    let t = parse_buffer_with_budget(parser, ts_lang, buf_ptr, reuse, budget_ns);
                     let elapsed = crate::os_time::reovim_os_hrtime().saturating_sub(t0);
                     if t.is_null() && !parser.is_null() {
                         let generation = next_async_job_gen();
@@ -2524,7 +2621,7 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                             target_tick: tick,
                             parser,
                             old_tree: reuse,
-                            text,
+                            text: Vec::new(),
                             elapsed_ns: elapsed,
                         });
                         return (cached, Some(generation));
@@ -2532,10 +2629,10 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                     return_reusable_parser(parser);
                     t
                 } else {
-                    parse_text_to_tree_with_old(ts_lang, &text, reuse)
+                    parse_buffer_to_tree_with_old(ts_lang, buf_ptr, reuse)
                 };
                 if !reuse.is_null() {
-                    verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                    verify_incremental_tree(ts_lang, buf_ptr, tree, old_len, buf_len, &applied);
                     if schedule_redraws && !tree.is_null() {
                         let mut count: u32 = 0;
                         let ranges = ts_tree_get_changed_ranges(reuse, tree, &raw mut count);
@@ -4024,5 +4121,42 @@ mod tests {
             append_comma_option("camel,noplainbuffer", "noplainbuffer"),
             "camel,noplainbuffer"
         );
+    }
+
+    #[test]
+    fn capture_hl_id_cache_resolves_once_per_lang_and_capture() {
+        let mut cache: HashMap<String, HashMap<String, i32>> = HashMap::new();
+        let mut calls = 0;
+        let mut resolve = |capture: &str, lang: &str| {
+            calls += 1;
+            match (lang, capture) {
+                ("lua", "keyword") => 101,
+                ("lua", "string") => 102,
+                ("c", "keyword") => 201,
+                _ => 0,
+            }
+        };
+
+        assert_eq!(
+            lookup_cached_capture_hl_id(&mut cache, "lua", "keyword", &mut resolve),
+            101
+        );
+        assert_eq!(
+            lookup_cached_capture_hl_id(&mut cache, "lua", "keyword", &mut resolve),
+            101
+        );
+        assert_eq!(
+            lookup_cached_capture_hl_id(&mut cache, "lua", "string", &mut resolve),
+            102
+        );
+        assert_eq!(
+            lookup_cached_capture_hl_id(&mut cache, "c", "keyword", &mut resolve),
+            201
+        );
+        assert_eq!(
+            lookup_cached_capture_hl_id(&mut cache, "c", "keyword", &mut resolve),
+            201
+        );
+        assert_eq!(calls, 3);
     }
 }
