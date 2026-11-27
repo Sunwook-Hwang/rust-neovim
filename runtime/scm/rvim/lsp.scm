@@ -95,14 +95,20 @@
   lsp/client
   lsp/client-errors
   lsp/client-is-stopped?
+  lsp/codelens
+  lsp/document-color
   lsp/foldclose
   lsp/foldexpr
   lsp/foldtext
   lsp/formatexpr
   lsp/get-log-path
   lsp/health
+  lsp/inlay-hint
+  lsp/inline-completion
+  lsp/linked-editing-range
   lsp/log
   lsp/omnifunc
+  lsp/on-type-formatting
   lsp/rpc
   lsp/set-log-level
   lsp/sync
@@ -284,6 +290,85 @@
 
 (define (lsp/foldclose . rest)
   #f)
+
+(define (make-lsp-feature-state default-enabled)
+  (let ((global-enabled default-enabled)
+        (buf-overrides (hash)))
+    (define (filter-bufnr filter)
+      (if (hash? filter)
+          (hash-try-get filter "bufnr")
+          #f))
+    (define (is-enabled . rest)
+      (let* ((filter (if (pair? rest) (car rest) #f))
+             (buf (filter-bufnr filter)))
+        (if (and buf (hash-contains? buf-overrides buf))
+            (hash-get buf-overrides buf)
+            global-enabled)))
+    (define (enable . rest)
+      (let* ((flag (if (or (null? rest) (void? (car rest))) #t (if (car rest) #t #f)))
+             (filter (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) #f))
+             (buf (filter-bufnr filter)))
+        (if buf
+            (set! buf-overrides (hash-insert buf-overrides buf flag))
+            (begin
+              (set! global-enabled flag)
+              (set! buf-overrides (hash))))
+        void))
+    (hash "is_enabled" is-enabled "enable" enable)))
+
+(define %lsp-codelens-state (make-lsp-feature-state #f))
+(define %lsp-inlay-hint-state (make-lsp-feature-state #f))
+(define %lsp-document-color-state (make-lsp-feature-state #t))
+(define %lsp-inline-completion-state (make-lsp-feature-state #f))
+(define %lsp-linked-editing-range-state (make-lsp-feature-state #f))
+(define %lsp-on-type-formatting-state (make-lsp-feature-state #f))
+
+(define (lsp/codelens fn-name . args)
+  (cond
+    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-codelens-state "is_enabled") args)]
+    [(equal? fn-name "enable") (apply (hash-get %lsp-codelens-state "enable") args)]
+    [(equal? fn-name "get") '()]
+    [(or (equal? fn-name "clear")
+         (equal? fn-name "refresh")
+         (equal? fn-name "run")
+         (equal? fn-name "display")
+         (equal? fn-name "save"))
+     void]
+    [else (error (string-append "lsp/codelens: unsupported function " fn-name))]))
+
+(define (lsp/inlay-hint fn-name . args)
+  (cond
+    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-inlay-hint-state "is_enabled") args)]
+    [(equal? fn-name "enable") (apply (hash-get %lsp-inlay-hint-state "enable") args)]
+    [(equal? fn-name "get") '()]
+    [else (error (string-append "lsp/inlay-hint: unsupported function " fn-name))]))
+
+(define (lsp/document-color fn-name . args)
+  (cond
+    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-document-color-state "is_enabled") args)]
+    [(equal? fn-name "enable") (apply (hash-get %lsp-document-color-state "enable") args)]
+    [(equal? fn-name "color_presentation") void]
+    [else (error (string-append "lsp/document-color: unsupported function " fn-name))]))
+
+(define (lsp/inline-completion fn-name . args)
+  (cond
+    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-inline-completion-state "is_enabled") args)]
+    [(equal? fn-name "enable") (apply (hash-get %lsp-inline-completion-state "enable") args)]
+    [(equal? fn-name "get") #f]
+    [(equal? fn-name "select") void]
+    [else (error (string-append "lsp/inline-completion: unsupported function " fn-name))]))
+
+(define (lsp/linked-editing-range fn-name . args)
+  (cond
+    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-linked-editing-range-state "is_enabled") args)]
+    [(equal? fn-name "enable") (apply (hash-get %lsp-linked-editing-range-state "enable") args)]
+    [else (error (string-append "lsp/linked-editing-range: unsupported function " fn-name))]))
+
+(define (lsp/on-type-formatting fn-name . args)
+  (cond
+    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-on-type-formatting-state "is_enabled") args)]
+    [(equal? fn-name "enable") (apply (hash-get %lsp-on-type-formatting-state "enable") args)]
+    [else (error (string-append "lsp/on-type-formatting: unsupported function " fn-name))]))
 
 (define (lsp/buf fn-name . args)
   (cond
