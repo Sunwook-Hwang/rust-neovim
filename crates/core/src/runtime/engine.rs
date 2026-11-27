@@ -368,7 +368,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         if fname.is_null() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name);
         } else if !item.is_null() && load::<bool>(item, h.lua) {
-            nlua_exec_file(name);
+            #[cfg(feature = "steel")]
+            let handled = {
+                // SAFETY: `name` is a non-null NUL-terminated path duplicated from `script_name(item)`.
+                crate::steel::filetype::intercept_runtime_filetype_lua(
+                    CStr::from_ptr(name.cast()).to_bytes(),
+                )
+            };
+            #[cfg(not(feature = "steel"))]
+            let handled = false;
+            if !handled {
+                nlua_exec_file(name);
+            }
         } else if !item.is_null()
             && native_paths().path_with_extension(name, c"scm".as_ptr().cast())
         {

@@ -238,6 +238,16 @@ fn filetype_known() -> Result<SteelVal, SteelErr> {
     })
 }
 
+/// Match a filetype using the shared Steel/Rust `REGISTRY` (including user rules
+/// registered via `(filetype-add! ...)`).
+pub(crate) fn match_filetype_shared(
+    filename: Option<&str>,
+    buf_lines: Option<&dyn BufferLines>,
+    host: &dyn super::FiletypeHost,
+) -> Option<super::FiletypeMatch> {
+    REGISTRY.with(|reg| reg.borrow().match_filetype(filename, buf_lines, host))
+}
+
 /// Builds the `rvim/filetype-native` Steel `BuiltInModule`.
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/filetype-native");

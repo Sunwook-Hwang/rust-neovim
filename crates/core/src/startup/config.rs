@@ -135,12 +135,16 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
                 #[cfg(feature = "steel")]
                 let _cache =
                     (candidate.kind == InitKind::Scm).then(crate::steel::startup_cache_scope);
-                source(candidate.path.0, true)
-            };
-            if loaded {
                 if candidate.kind == InitKind::Scm {
                     crate::runtime::steel_loader::set_steel_startup_mode(true);
                 }
+                let ok = source(candidate.path.0, true);
+                if candidate.kind == InitKind::Scm && !ok {
+                    crate::runtime::steel_loader::set_steel_startup_mode(false);
+                }
+                ok
+            };
+            if loaded {
                 for other in &candidates[idx + 1..] {
                     if os_path_exists(other.path.0.cast()) {
                         host::startup_conflict(candidate.path.0, other.path.0);
@@ -292,11 +296,14 @@ pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
         if !vimrc.is_null() {
             let vimrc_bytes = CStr::from_ptr(vimrc).to_bytes();
             if !matches!(vimrc_bytes, b"NONE" | b"NORC") {
-                if source(vimrc, false) {
-                    if vimrc_bytes.ends_with(b".scm") {
-                        crate::runtime::steel_loader::set_steel_startup_mode(true);
+                let is_scm = vimrc_bytes.ends_with(b".scm");
+                if is_scm {
+                    crate::runtime::steel_loader::set_steel_startup_mode(true);
+                }
+                if !source(vimrc, false) {
+                    if is_scm {
+                        crate::runtime::steel_loader::set_steel_startup_mode(false);
                     }
-                } else {
                     host::startup_unreadable(vimrc);
                 }
             }
