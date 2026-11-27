@@ -1073,6 +1073,163 @@ unsafe fn get_changedtick(buf_handle: i32) -> i64 {
 }
 
 #[cfg(not(test))]
+unsafe fn ensure_cached_tree_updated(
+    cached: &mut CachedBufTree,
+    buf_handle: i32,
+    buf_ptr: *mut c_void,
+    lang: &str,
+    ts_lang: *const c_void,
+    tick: i64,
+) -> bool {
+    if cached.cached_tick == tick && !cached.tree.is_null() {
+        return false;
+    }
+    // SAFETY: `buf_ptr` and `ts_lang` are live handles on the editor main thread.
+    unsafe {
+        let text = read_buffer_text(buf_handle, buf_ptr);
+        let edits = take_edits(buf_handle);
+        let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
+        let old_len = cached.text_len;
+        let mut applied = Vec::new();
+        let reuse = match edits {
+            // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
+            // restore) would leave the edited tree out of sync: only reuse it when edits
+            // were logged and they account for the new length.
+            Some(edits)
+                if !old_tree.is_null()
+                    && !edits.is_empty()
+                    && cached.cached_tick >= 0
+                    && edits.iter().fold(cached.text_len as i64, |len, e| {
+                        len + e.new_end_byte as i64 - e.old_end_byte as i64
+                    }) == text.len() as i64 =>
+            {
+                for edit in &edits {
+                    ts_tree_edit(old_tree, edit);
+                }
+                applied = edits;
+                old_tree
+            }
+            _ => ptr::null_mut(),
+        };
+        if !old_tree.is_null() && reuse.is_null() {
+            ts_tree_delete(old_tree);
+        }
+        cached.inline_ranges.clear();
+        cached.inline_spans_by_range.clear();
+        cached.text_len = text.len();
+        if text.is_empty() {
+            if !reuse.is_null() {
+                ts_tree_delete(reuse);
+            }
+        } else {
+            let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
+            if !reuse.is_null() {
+                verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                ts_tree_delete(reuse);
+            }
+            if !tree.is_null() && lang == "markdown" {
+                collect_inline_nodes(ts_tree_root_node(tree), &mut cached.inline_ranges);
+            }
+            cached.tree = tree;
+        }
+        cached.cached_tick = tick;
+    }
+    true
+}
+
+/// Filters `spans` to non-empty capture names covering `(row, col)` (0-based, half-open).
+pub(crate) fn captures_covering_pos(spans: &[AppliedSpan], row: u32, col: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    for span in spans {
+        if span.capture.is_empty() {
+            continue;
+        }
+        if (span.start_row, span.start_col) <= (row, col)
+            && (row, col) < (span.end_row, span.end_col)
+        {
+            out.push(span.capture.clone());
+        }
+    }
+    out
+}
+
+/// Native equivalent of `vim.treesitter.get_captures_at_cursor(win)` for Steel mode.
+///
+/// Returns highlight capture names (without leading `@`, excluding `_`-prefixed captures)
+/// covering the cursor position in `win` (`0` = current window), or an empty `Vec` when
+/// Tree-sitter highlighting is not active on the window's buffer.
+pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
+    #[cfg(test)]
+    {
+        let _ = win;
+        Vec::new()
+    }
+    #[cfg(not(test))]
+    // SAFETY: Invoked on the editor main thread with initialized buffer/window/TS hosts.
+    unsafe {
+        let Some((buf_handle, row, col)) = crate::api::window::win_buf_and_cursor(win) else {
+            return Vec::new();
+        };
+        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let map = cell.borrow();
+            let entry = map.get(&buf_handle)?;
+            Some((entry.lang.clone(), entry.ts_lang))
+        });
+        let Some((lang, ts_lang)) = active_meta else {
+            return Vec::new();
+        };
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return Vec::new();
+        }
+        let tick = get_changedtick(buf_handle);
+        let mut captures = Vec::new();
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let cached = cache
+                .entry((buf_handle, lang.clone()))
+                .or_insert_with(|| CachedBufTree {
+                    cached_tick: -1,
+                    text_len: 0,
+                    tree: ptr::null_mut(),
+                    inline_ranges: Vec::new(),
+                    inline_spans_by_range: HashMap::new(),
+                });
+            ensure_cached_tree_updated(cached, buf_handle, buf_ptr, &lang, ts_lang, tick);
+            if cached.tree.is_null() {
+                return;
+            }
+            let spans = query_spans_on_tree(cached.tree, ts_lang, &lang, Some((row, row)), 0, 0);
+            captures.extend(captures_covering_pos(&spans, row, col));
+
+            if lang == "markdown"
+                && !cached.inline_ranges.is_empty()
+                && let Ok(inline_lang) = load_ts_language("markdown_inline")
+            {
+                let matching = overlapping_inline_indices(&cached.inline_ranges, row, row);
+                for idx in matching {
+                    let inline_spans =
+                        cached.inline_spans_by_range.entry(idx).or_insert_with(|| {
+                            let range = &cached.inline_ranges[idx];
+                            let slice = read_buffer_range_text(buf_ptr, range);
+                            let raw_spans = query_spans_on_text(
+                                inline_lang,
+                                "markdown_inline",
+                                &slice,
+                                range.start_row,
+                                range.start_col,
+                            );
+                            clip_spans_to_included_ranges(raw_spans, &range.included_subranges)
+                        });
+                    captures.extend(captures_covering_pos(inline_spans, row, col));
+                }
+            }
+        });
+        captures
+    }
+}
+
+#[cfg(not(test))]
 unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u32) {
     // SAFETY: Editor hosts are initialized on the main thread.
     unsafe {
@@ -1102,7 +1259,6 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
             return;
         };
 
-        let mut tree_reparsed = false;
         PARSED_TREE_CACHE.with(|cache_cell| {
             let mut cache = cache_cell.borrow_mut();
             if cache.len() >= MAX_CACHED_TREES && !cache.contains_key(&(buf_handle, lang.clone())) {
@@ -1124,56 +1280,8 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                     inline_ranges: Vec::new(),
                     inline_spans_by_range: HashMap::new(),
                 });
-            if cached.cached_tick != tick || cached.tree.is_null() {
-                let text = read_buffer_text(buf_handle, buf_ptr);
-                let edits = take_edits(buf_handle);
-                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
-                let old_len = cached.text_len;
-                let mut applied = Vec::new();
-                let reuse = match edits {
-                    // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
-                    // restore) would leave the edited tree out of sync: only reuse it when edits
-                    // were logged and they account for the new length.
-                    Some(edits)
-                        if !old_tree.is_null()
-                            && !edits.is_empty()
-                            && cached.cached_tick >= 0
-                            && edits.iter().fold(cached.text_len as i64, |len, e| {
-                                len + e.new_end_byte as i64 - e.old_end_byte as i64
-                            }) == text.len() as i64 =>
-                    {
-                        for edit in &edits {
-                            ts_tree_edit(old_tree, edit);
-                        }
-                        applied = edits;
-                        old_tree
-                    }
-                    _ => ptr::null_mut(),
-                };
-                if !old_tree.is_null() && reuse.is_null() {
-                    ts_tree_delete(old_tree);
-                }
-                cached.inline_ranges.clear();
-                cached.inline_spans_by_range.clear();
-                cached.text_len = text.len();
-                if text.is_empty() {
-                    if !reuse.is_null() {
-                        ts_tree_delete(reuse);
-                    }
-                } else {
-                    let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
-                    if !reuse.is_null() {
-                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
-                        ts_tree_delete(reuse);
-                    }
-                    if !tree.is_null() && lang == "markdown" {
-                        collect_inline_nodes(ts_tree_root_node(tree), &mut cached.inline_ranges);
-                    }
-                    cached.tree = tree;
-                }
-                cached.cached_tick = tick;
-                tree_reparsed = true;
-            }
+            let tree_reparsed =
+                ensure_cached_tree_updated(cached, buf_handle, buf_ptr, &lang, ts_lang, tick);
 
             if tree_reparsed || prev_rendered_tick != tick {
                 crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
@@ -1470,5 +1578,55 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(12, 68, 13, 0), (13, 2, 13, 12)]
         );
+    }
+
+    #[test]
+    fn captures_covering_pos_returns_half_open_matches_in_order() {
+        let spans = vec![
+            AppliedSpan {
+                start_row: 0,
+                start_col: 0,
+                end_row: 0,
+                end_col: 5,
+                capture: "keyword".to_string(),
+                priority: 100,
+                conceal: None,
+            },
+            AppliedSpan {
+                start_row: 0,
+                start_col: 6,
+                end_row: 0,
+                end_col: 12,
+                capture: "string".to_string(),
+                priority: 100,
+                conceal: None,
+            },
+            AppliedSpan {
+                start_row: 0,
+                start_col: 7,
+                end_row: 0,
+                end_col: 11,
+                capture: "string.special".to_string(),
+                priority: 100,
+                conceal: None,
+            },
+            AppliedSpan {
+                start_row: 0,
+                start_col: 7,
+                end_row: 0,
+                end_col: 11,
+                capture: String::new(),
+                priority: 100,
+                conceal: None,
+            },
+        ];
+        assert_eq!(captures_covering_pos(&spans, 0, 0), vec!["keyword"]);
+        assert!(captures_covering_pos(&spans, 0, 5).is_empty());
+        assert_eq!(
+            captures_covering_pos(&spans, 0, 8),
+            vec!["string", "string.special"]
+        );
+        assert_eq!(captures_covering_pos(&spans, 0, 11), vec!["string"]);
+        assert!(captures_covering_pos(&spans, 0, 12).is_empty());
     }
 }

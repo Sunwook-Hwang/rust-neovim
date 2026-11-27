@@ -87,16 +87,24 @@ unsafe fn source_matching(
         let mut sourced = false;
         for i in 0..count {
             let name = *files.add(i as usize);
+            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+            if ext == Some(c"lua")
+                && super::steel_loader::is_steel_startup_mode()
+                && super::steel_loader::is_steel_replaced_runtime_syntax_qf_bytes(name_bytes)
+            {
+                super::steel_loader::run_steel_replaced_syntax_qf();
+                sourced = true;
+                if !all {
+                    break;
+                }
+                continue;
+            }
             let matches = if let Some(ext) = ext {
                 let skip = (ext == c"scm"
-                    && super::steel_loader::is_queries_path_bytes(
-                        CStr::from_ptr(name.cast()).to_bytes(),
-                    ))
+                    && super::steel_loader::is_queries_path_bytes(name_bytes))
                     || (ext == c"lua"
                         && super::steel_loader::is_steel_startup_mode()
-                        && super::steel_loader::is_steel_replaced_runtime_plugin_bytes(
-                            CStr::from_ptr(name.cast()).to_bytes(),
-                        ));
+                        && super::steel_loader::is_steel_replaced_runtime_plugin_bytes(name_bytes));
                 !skip
                     && super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
             } else {

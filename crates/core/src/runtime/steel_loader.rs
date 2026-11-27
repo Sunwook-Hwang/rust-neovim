@@ -86,6 +86,47 @@ pub(crate) fn is_steel_replaced_runtime_plugin_bytes(raw: &[u8]) -> bool {
     false
 }
 
+/// Returns `true` if `raw` points to upstream `$VIMRUNTIME/syntax/qf.lua`, which Steel mode
+/// replaces with a Vimscript equivalent to avoid booting Lua when opening quickfix windows.
+pub(crate) fn is_steel_replaced_runtime_syntax_qf_bytes(raw: &[u8]) -> bool {
+    if let Some(vimruntime) = std::env::var_os("VIMRUNTIME")
+        && !vimruntime.is_empty()
+    {
+        #[cfg(unix)]
+        let root_bytes = {
+            use std::os::unix::ffi::OsStrExt as _;
+            vimruntime.as_bytes()
+        };
+        #[cfg(not(unix))]
+        let root_bytes = vimruntime.to_string_lossy().into_owned();
+        #[cfg(not(unix))]
+        let root_bytes = root_bytes.as_bytes();
+        let trimmed = root_bytes
+            .iter()
+            .rposition(|&b| b != b'/' && b != b'\\')
+            .map_or(&root_bytes[..0], |idx| &root_bytes[..=idx]);
+        if trimmed.is_empty() || !raw.starts_with(trimmed) {
+            return false;
+        }
+        let rest = &raw[trimmed.len()..];
+        let Some(after_sep) = rest.strip_prefix(b"/").or_else(|| rest.strip_prefix(b"\\")) else {
+            return false;
+        };
+        return after_sep == b"syntax/qf.lua" || after_sep == b"syntax\\qf.lua";
+    }
+    raw.ends_with(b"/runtime/syntax/qf.lua") || raw.ends_with(b"\\runtime\\syntax\\qf.lua")
+}
+
+/// Executes the native Vimscript equivalent of upstream `$VIMRUNTIME/syntax/qf.lua`
+/// without invoking Lua.
+pub(crate) fn run_steel_replaced_syntax_qf() {
+    let cmd = c"if !empty(get(w:, 'qf_toc', 0)) || (type(get(w:, 'quickfix_title', 0)) == v:t_string && w:quickfix_title =~ '\\<TOC$\\|\\<Table of contents\\>') | setlocal conceallevel=3 concealcursor=nc | syn match Ignore \"^[^|]*|[^|]*| \" conceal | endif";
+    // SAFETY: Static NUL-terminated Vimscript command executed on the editor thread.
+    unsafe {
+        crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast());
+    }
+}
+
 /// Register the Steel file executor provided by the Steel runtime crate/module.
 #[allow(dead_code)]
 pub(crate) fn register_file_executor(exec: SteelFileExecutor) {
@@ -409,6 +450,29 @@ mod tests {
         assert!(ok);
         assert!(!blocked);
         assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn syntax_qf_replacement_matches_only_vimruntime_file() {
+        let prev = std::env::var_os("VIMRUNTIME");
+        // SAFETY: Test-only env restoration in single-threaded unit test.
+        unsafe { std::env::set_var("VIMRUNTIME", "/opt/rvi/share/nvim/runtime") };
+        assert!(is_steel_replaced_runtime_syntax_qf_bytes(
+            b"/opt/rvi/share/nvim/runtime/syntax/qf.lua"
+        ));
+        assert!(!is_steel_replaced_runtime_syntax_qf_bytes(
+            b"/Users/dev/plugins/custom/runtime/syntax/qf.lua"
+        ));
+        assert!(!is_steel_replaced_runtime_syntax_qf_bytes(
+            b"/opt/rvi/share/nvim/runtime/syntax/lua.lua"
+        ));
+        // SAFETY: Test-only env restoration in single-threaded unit test.
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("VIMRUNTIME", v),
+                None => std::env::remove_var("VIMRUNTIME"),
+            }
+        }
     }
 
     #[test]

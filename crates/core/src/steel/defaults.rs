@@ -404,6 +404,19 @@ impl DefaultsHost for SteelDefaultsHost {
     }
 }
 
+/// Native Vimscript equivalent of Neovim's default `'statusline'` (`options.lua:8723-8734`)
+/// without `v:lua` or `luaeval` calls on every redraw.
+pub(crate) const STEEL_DEFAULT_STATUSLINE: &str = concat!(
+    "%<",
+    "%f %h%w%m%r ",
+    "%{% &buftype ==# 'terminal' && &channel > 0 && get(nvim_get_chan_info(&channel), 'exitcode', -1) >= 0 ? printf('[Exit: %d]', nvim_get_chan_info(&channel).exitcode) : '' %}",
+    "%=",
+    "%{% &showcmdloc == 'statusline' ? '%-10.S ' : '' %}",
+    "%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}",
+    "%{% &busy > 0 ? '◐ ' : '' %}",
+    "%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}",
+);
+
 /// Initialize Neovim v0.12.5 default commands, keymaps, menus, augroups/autocmds,
 /// and options for Steel mode without invoking LuaJIT (`nlua_init_defaults`).
 ///
@@ -412,6 +425,7 @@ impl DefaultsHost for SteelDefaultsHost {
 pub(crate) unsafe fn init_defaults() {
     let mut host = SteelDefaultsHost;
     apply_defaults(&mut host);
+    host.set_string_option("statusline", STEEL_DEFAULT_STATUSLINE);
 }
 
 #[cfg(test)]
@@ -428,5 +442,13 @@ mod tests {
                 "Steel popup menu must not invoke Lua: {translated}"
             );
         }
+    }
+
+    #[test]
+    fn default_statusline_has_no_lua_calls() {
+        assert!(!STEEL_DEFAULT_STATUSLINE.contains("v:lua"));
+        assert!(!STEEL_DEFAULT_STATUSLINE.contains("luaeval"));
+        assert!(STEEL_DEFAULT_STATUSLINE.contains("nvim_get_chan_info"));
+        assert!(STEEL_DEFAULT_STATUSLINE.contains("&ruler"));
     }
 }

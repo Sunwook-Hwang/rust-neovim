@@ -897,7 +897,9 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                 if e.is_lua_partial(partial){
                     if length>0 {
                         error=5;argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
-                        retired::nlua_typval_call(key,length,args,count,result);
+                        if !try_call_steel_ts_lua_func(key, length, args, count, result) {
+                            retired::nlua_typval_call(key,length,args,count,result);
+                        }
                     }else{crate::allocation::xfree(owned.cast());owned=ptr::null_mut();diagnostic=c"v:lua".as_ptr().cast();}
                 }else if !fp.is_null() || !parser::reovim_builtin_function(h.evaluator(),resolved,-1) {
                     if fp.is_null(){fp=find_func(h,resolved);}
@@ -934,11 +936,55 @@ pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
     }
 }
 
+/// Intercepts `v:lua.vim.treesitter.get_captures_at_cursor([win])` in Steel startup mode
+/// so upstream Vimscript (`plugin/matchparen.vim`, `matchit.vim`, `indent/*.vim`) queries
+/// the native Rust Tree-sitter highlighter without booting Lua `vim.treesitter`.
+unsafe fn try_call_steel_ts_lua_func(
+    key: *const u8,
+    length: usize,
+    args: *mut Value,
+    count: i32,
+    result: *mut Value,
+) -> bool {
+    if !crate::runtime::steel_loader::is_steel_startup_mode() || key.is_null() || length == 0 {
+        return false;
+    }
+    // SAFETY: Caller passes valid `key` bytes of `length` and writable `result` on the main thread.
+    unsafe {
+        let raw = core::slice::from_raw_parts(key, length);
+        let name = raw.strip_prefix(b"v:lua.").unwrap_or(raw);
+        if name != b"vim.treesitter.get_captures_at_cursor" {
+            return false;
+        }
+        let win = if count >= 1 && !args.is_null() && (*args).kind == NUMBER {
+            (*args).data.number as i32
+        } else {
+            0
+        };
+        let captures = crate::runtime_rs::treesitter::get_captures_at_cursor_in_editor(win);
+        let list =
+            crate::value::typval_retired::entry_tv_list_alloc_ret(result, captures.len() as isize);
+        if !list.is_null() {
+            for cap in &captures {
+                crate::value::typval_retired::entry_tv_list_append_string(
+                    list,
+                    cap.as_ptr(),
+                    cap.len() as isize,
+                );
+            }
+        }
+        true
+    }
+}
+
 function!(call_simple_luafunc,reovim_user_call_simple_luafunc,(h,key:*const u8,length:usize,result:*mut Value)->i32,{
     unsafe {
         (*result).kind=NUMBER;(*result).data.number=0;
         let mut arg=core::mem::MaybeUninit::<Value>::uninit();ptr::write(ptr::addr_of_mut!((*arg.as_mut_ptr()).kind),UNKNOWN);
-        retired::nlua_typval_call(key,length,arg.as_mut_ptr(),0,result);1
+        if !try_call_steel_ts_lua_func(key, length, arg.as_mut_ptr(), 0, result) {
+            retired::nlua_typval_call(key,length,arg.as_mut_ptr(),0,result);
+        }
+        1
     }
 });
 function!(call_simple_func,reovim_user_call_simple_func,(h,key:*const u8,length:usize,result:*mut Value)->i32,{
