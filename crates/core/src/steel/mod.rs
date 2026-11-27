@@ -36,6 +36,7 @@ pub(crate) use callbacks::{
     steel_to_object,
 };
 pub(crate) use config_cache::startup_cache_scope;
+pub(crate) use convert::bytes_to_steel_string;
 #[allow(unused_imports)]
 pub(crate) use runtime::{VmCoreGuard, call_value, push_vm_core, shutdown};
 #[allow(unused_imports)]

@@ -488,10 +488,9 @@ pub(crate) unsafe fn get_lines_steel(
                 None => SteelString::from(valid),
             });
         }
-        let mut text = match core::str::from_utf8(bytes) {
-            Ok(valid) => valid.to_owned(),
-            Err(_) => std::string::String::from_utf8_lossy(bytes).into_owned(),
-        };
+        let mut text = crate::steel::bytes_to_steel_string(bytes)
+            .as_str()
+            .to_owned();
         if let Some(first_newline) = text.as_bytes().iter().position(|&b| b == b'\n')
             && !text.as_bytes()[..first_newline].contains(&0)
         {
