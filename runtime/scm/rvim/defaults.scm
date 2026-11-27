@@ -11,6 +11,10 @@
 (require "rvim/diagnostic")
 (require "rvim/lsp")
 (require "rvim/shared")
+(require "rvim/snippet")
+(require-builtin rvim/steel)
+(require-builtin rvim/stdlib-native)
+(require-builtin rvim/treesitter-nodes)
 
 (provide
   defaults/inspect
@@ -19,8 +23,13 @@
   defaults/open
   defaults/visual-search
   defaults/gx
-  defaults/comment-toggle
-  defaults/comment-line
+  defaults/comment-operator
+  defaults/comment-operator-line
+  defaults/comment-textobject
+  defaults/snippet-tab
+  defaults/snippet-jump
+  defaults/ts-select
+  defaults/ts-select-or-lsp
   defaults/lsp-rename
   defaults/lsp-code-action
   defaults/lsp-codelens-run
@@ -37,6 +46,9 @@
   defaults/diag-setqflist
   defaults/popupmenu-enable
   defaults/terminal-jump-prompt)
+
+(define (defaults/->list x)
+  (if (vector? x) (vector->list x) x))
 
 (define (defaults/inspect bang)
   (if (equal? bang "!")
@@ -108,11 +120,112 @@
     (when (and (string? cfile) (> (string-length cfile) 0))
       (ui/open cfile))))
 
-(define (defaults/comment-toggle)
-  #t)
+;; ---- commenting (`vim._comment`) -------------------------------------------
 
-(define (defaults/comment-line)
-  #t)
+;; 'commentstring' of the current buffer, or #f after the empty-option warning.
+(define (defaults/commentstring)
+  (let ((cs (nvim_get_option_value "commentstring" (hash "buf" 0))))
+    (if (equal? cs "")
+        (begin
+          (nvim_echo (list (list "Option 'commentstring' is empty." "WarningMsg")) #t (hash))
+          #f)
+        cs)))
+
+;; `{ left, right }` around the first `%s`; empty parts for an empty 'commentstring'.
+(define (defaults/comment-parts cs)
+  (cond
+    ((not cs) (list "" ""))
+    ((< (fn/call "stridx" cs "%s") 0)
+     (error (string-append (fn/call "string" cs) " is not a valid 'commentstring'.")))
+    (else
+      (let ((i (fn/call "stridx" cs "%s")))
+        (list (substring cs 0 i) (substring cs (+ i 2) (string-length cs)))))))
+
+(define (defaults/line-commented? line parts)
+  (let ((t (shared/trim line))
+        (l (shared/trim (car parts)))
+        (r (shared/trim (cadr parts))))
+    (and (shared/startswith t l)
+         (shared/endswith (substring t (string-length l) (string-length t)) r))))
+
+(define (defaults/vim-sq s)
+  (string-append "'" (fn/call "substitute" s "'" "''" "g") "'"))
+
+;; `toggle_lines(line_start, line_end)`, replacing the lines under 'lockmarks'.
+(define (defaults/comment-toggle-range from to)
+  (let* ((lines (defaults/->list (nvim_buf_get_lines 0 (- from 1) to #f)))
+         (cs (defaults/commentstring))
+         (_ (defaults/comment-parts cs))
+         (new (if cs
+                  (defaults/->list (comment-toggle-lines cs lines))
+                  ;; Empty parts treat every line as commented: only blank lines change.
+                  (map (lambda (l) (if (equal? (shared/trim l) "") "" l)) lines))))
+    (nvim_command
+      (string-append "lockmarks call nvim_buf_set_lines(0, "
+                     (number->string (- from 1)) ", " (number->string to)
+                     ", v:false, json_decode(" (defaults/vim-sq (fn/call "json_encode" new)) "))"))))
+
+;; 'operatorfunc' (`operator(mode)`).
+(define (defaults/comment-opfunc mode)
+  (let ((lf (fn/call "line" "'["))
+        (cf (fn/call "col" "'["))
+        (lt (fn/call "line" "']"))
+        (ct (fn/call "col" "']")))
+    (if (or (> lf lt) (and (= lf lt) (> cf ct)))
+        ""
+        (begin (defaults/comment-toggle-range lf lt) ""))))
+
+(steel-export! 'rvim_comment_operator defaults/comment-opfunc)
+
+;; `gc` expression: set 'operatorfunc' and start the operator.
+(define (defaults/comment-operator)
+  (nvim_set_option_value "operatorfunc" "v:steel.rvim_comment_operator" (hash))
+  "g@")
+
+;; `gcc` expression.
+(define (defaults/comment-operator-line)
+  (string-append (defaults/comment-operator) "_"))
+
+;; `gc` textobject: select the commented lines around the cursor linewise.
+(define (defaults/comment-textobject)
+  (let* ((cur (fn/call "line" "."))
+         (parts (defaults/comment-parts (defaults/commentstring)))
+         (commented? (lambda (lnum) (defaults/line-commented? (fn/call "getline" lnum) parts)))
+         (n-lines (nvim_buf_line_count 0)))
+    (when (commented? cur)
+      (let ((from (let loop ((l cur)) (if (and (>= l 2) (commented? (- l 1))) (loop (- l 1)) l)))
+            (to (let loop ((l cur)) (if (and (<= l (- n-lines 1)) (commented? (+ l 1))) (loop (+ l 1)) l))))
+        (nvim_command (string-append "normal! " (number->string from) "GV" (number->string to) "G"))))))
+
+;; ---- snippets ---------------------------------------------------------------
+
+;; `<Tab>`/`<S-Tab>` expression: jump when a snippet tabstop exists in `dir`, else the key.
+;; `<Tab>` / `<S-Tab>` in Insert and Select mode, run from a `<Cmd>`: jump when the snippet
+;; has a tabstop that way, else insert the key itself ahead of the remaining typeahead.
+(define (defaults/snippet-tab dir)
+  (if (snippet/active? (hash "direction" dir))
+      (snippet/jump dir)
+      (nvim_command (if (> dir 0)
+                        "call feedkeys(\"\\<Tab>\", 'ni')"
+                        "call feedkeys(\"\\<S-Tab>\", 'ni')"))))
+
+(define (defaults/snippet-jump dir)
+  (snippet/jump dir))
+
+;; ---- incremental selection (`vim.treesitter._select`) -------------------------
+
+(define (defaults/ts-select op)
+  (ts-select op (or (v/get "count1") 1)))
+
+;; `an`/`in`: tree-sitter when the buffer has a parser, else `vim.lsp.buf.selection_range`.
+(define (defaults/ts-select-or-lsp op dir)
+  (when (not (ts-select op (or (v/get "count1") 1)))
+    (let ((clients (lsp-get-clients (hash "bufnr" 0 "method" "textDocument/selectionRange"))))
+      (when (or (null? clients) (and (vector? clients) (= (vector-length clients) 0)))
+        (nvim_echo
+          (list (list "vim.lsp: method \"textDocument/selectionRange\" is not supported by any server activated for this buffer"
+                      "WarningMsg"))
+          #t (hash))))))
 
 (define (defaults/lsp-rename)
   (lsp-buf-rename))
@@ -143,14 +256,37 @@
 (define (defaults/lsp-definition)
   (lsp-buf-definition))
 
+;; `vim.diagnostic.jump`: `diagnostic/jump` only finds the target, from `pos`. Start at the
+;; cursor, then set the jumplist mark and move there like `goto_diagnostic`.
+(define (defaults/diag-pos)
+  (let ((cur (defaults/->list (nvim_win_get_cursor 0))))
+    (list (- (car cur) 1) (cadr cur))))
+
+(define (defaults/diag-goto d)
+  (when (hash? d)
+    (nvim_command "normal! m'")
+    (nvim_win_set_cursor 0 (list (+ (hash-ref d "lnum") 1) (hash-ref d "col")))))
+
 (define (defaults/diag-jump count)
-  (diagnostic/jump (hash "count" (* count (or (v/get "count1") 1)))))
+  (defaults/diag-goto
+    (diagnostic/jump (hash "bufnr" 0
+                           "count" (* count (or (v/get "count1") 1))
+                           "pos" (defaults/diag-pos)))))
+
+;; `]D` / `[D`: count = +-maxint with wrap = false steps until no diagnostic is left and keeps
+;; the last one found.
+(define (defaults/diag-jump-edge dir)
+  (let loop ((pos (defaults/diag-pos)) (last #f))
+    (let ((d (diagnostic/jump (hash "bufnr" 0 "count" dir "pos" pos "wrap" #f))))
+      (if (hash? d)
+          (loop (list (hash-ref d "lnum") (hash-ref d "col")) d)
+          (defaults/diag-goto last)))))
 
 (define (defaults/diag-jump-first)
-  (diagnostic/jump (hash "count" -2147483647)))
+  (defaults/diag-jump-edge -1))
 
 (define (defaults/diag-jump-last)
-  (diagnostic/jump (hash "count" 2147483647)))
+  (defaults/diag-jump-edge 1))
 
 (define (defaults/diag-open-float)
   (diagnostic/open-float))
@@ -184,9 +320,6 @@
                 (and (list? counts) (not (null? counts))))
         (cmd/exec "anoremenu enable PopUp.Show\\ All\\ Diagnostics")
         (cmd/exec "anoremenu enable PopUp.Configure\\ Diagnostics")))))
-
-(define (defaults/->list x)
-  (if (vector? x) (vector->list x) x))
 
 ;; `jump_to_prompt` from `defaults.lua`: move to the [count]th OSC 133 prompt mark.
 (define (defaults/terminal-jump-prompt dir)

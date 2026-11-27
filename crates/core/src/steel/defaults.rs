@@ -131,36 +131,65 @@ fn unimpaired_rhs(action: UnimpairedAction) -> String {
     }
 }
 
-fn delegate_rhs(lhs: &str, expr: bool, lua_target: &str) -> String {
-    let steel_call = match lua_target {
-        "vim.ui.open" => r#"(defaults/gx)"#,
-        "vim._comment.operator" => r#"(defaults/comment-toggle)"#,
-        "vim._comment.line" => r#"(defaults/comment-line)"#,
-        "vim._comment.textobject" => r#"(defaults/comment-toggle)"#,
-        "vim.lsp.buf.rename" => r#"(defaults/lsp-rename)"#,
-        "vim.lsp.buf.code_action" => r#"(defaults/lsp-code-action)"#,
-        "vim.lsp.codelens.run" => r#"(defaults/lsp-codelens-run)"#,
-        "vim.lsp.buf.references" => r#"(defaults/lsp-references)"#,
-        "vim.lsp.buf.implementation" => r#"(defaults/lsp-implementation)"#,
-        "vim.lsp.buf.type_definition" => r#"(defaults/lsp-type-definition)"#,
-        "vim.lsp.buf.document_symbol" => r#"(defaults/lsp-document-symbol)"#,
-        "vim.lsp.buf.signature_help" => r#"(defaults/lsp-signature-help)"#,
-        "vim.diagnostic.jump" if lhs == "]d" => r#"(defaults/diag-jump 1)"#,
-        "vim.diagnostic.jump" if lhs == "[d" => r#"(defaults/diag-jump -1)"#,
-        "vim.diagnostic.jump" if lhs == "]D" => r#"(defaults/diag-jump-last)"#,
-        "vim.diagnostic.jump" if lhs == "[D" => r#"(defaults/diag-jump-first)"#,
-        "vim.diagnostic.open_float" => r#"(defaults/diag-open-float)"#,
-        _ => "(void)",
-    };
-    if expr {
-        if lua_target.contains("snippet") {
-            format!("'{lhs}'")
-        } else {
-            expr_keys(&steel_keys(steel_call))
+/// How a delegate keymap reaches `rvim/defaults`.
+enum SteelRhs {
+    /// `<Cmd>` keys running the expression.
+    Keys(&'static str),
+    /// An `<expr>` mapping whose keys are the expression's string result (plain text only).
+    Expr(&'static str),
+}
+
+/// The `rvim/defaults` call replacing each `defaults.lua` delegate target. `None` for an
+/// unknown target; a unit test keeps this total over `DELEGATE_KEYMAPS`.
+fn delegate_target(lua_target: &str) -> Option<SteelRhs> {
+    use SteelRhs::{Expr, Keys};
+    Some(match lua_target {
+        "vim.ui.open" => Keys("(defaults/gx)"),
+        "vim._comment.operator" => Expr("(defaults/comment-operator)"),
+        "vim._comment.operator_line" => Expr("(defaults/comment-operator-line)"),
+        "vim._comment.textobject" => Keys("(defaults/comment-textobject)"),
+        "vim.lsp.buf.rename" => Keys("(defaults/lsp-rename)"),
+        "vim.lsp.buf.code_action" => Keys("(defaults/lsp-code-action)"),
+        "vim.lsp.codelens.run" => Keys("(defaults/lsp-codelens-run)"),
+        "vim.lsp.buf.references" => Keys("(defaults/lsp-references)"),
+        "vim.lsp.buf.implementation" => Keys("(defaults/lsp-implementation)"),
+        "vim.lsp.buf.type_definition" => Keys("(defaults/lsp-type-definition)"),
+        "vim.lsp.buf.document_symbol" => Keys("(defaults/lsp-document-symbol)"),
+        "vim.lsp.buf.signature_help" => Keys("(defaults/lsp-signature-help)"),
+        "vim.snippet.jump(1)" => Keys("(defaults/snippet-tab 1)"),
+        "vim.snippet.jump(-1)" => Keys("(defaults/snippet-tab -1)"),
+        "vim.diagnostic.jump(+count1)" => Keys("(defaults/diag-jump 1)"),
+        "vim.diagnostic.jump(-count1)" => Keys("(defaults/diag-jump -1)"),
+        "vim.diagnostic.jump(+maxint, wrap=false)" => Keys("(defaults/diag-jump-last)"),
+        "vim.diagnostic.jump(-maxint, wrap=false)" => Keys("(defaults/diag-jump-first)"),
+        "vim.diagnostic.open_float" => Keys("(defaults/diag-open-float)"),
+        "vim.treesitter._select.select_prev" => Keys(r#"(defaults/ts-select "prev")"#),
+        "vim.treesitter._select.select_next" => Keys(r#"(defaults/ts-select "next")"#),
+        "vim.treesitter._select.select_grow_prev" => Keys(r#"(defaults/ts-select "grow_prev")"#),
+        "vim.treesitter._select.select_grow_next" => Keys(r#"(defaults/ts-select "grow_next")"#),
+        "vim.treesitter._select.select_parent / vim.lsp.buf.selection_range" => {
+            Keys(r#"(defaults/ts-select-or-lsp "parent" 1)"#)
         }
-    } else {
-        steel_keys(steel_call)
-    }
+        "vim.treesitter._select.select_child / vim.lsp.buf.selection_range" => {
+            Keys(r#"(defaults/ts-select-or-lsp "child" -1)"#)
+        }
+        _ => return None,
+    })
+}
+
+/// The rhs for a delegate keymap, matching the `expr` flag of its spec.
+fn delegate_rhs(expr: bool, lua_target: &str) -> Option<String> {
+    Some(match (delegate_target(lua_target)?, expr) {
+        (SteelRhs::Keys(call), false) => steel_keys(call),
+        // An `<expr>` spec returning constant keys: their key codes are translated when the
+        // mapping is defined. A Steel string result cannot carry them (it must be UTF-8).
+        (SteelRhs::Keys(call), true) => expr_keys(&steel_keys(call)),
+        (SteelRhs::Expr(call), true) => format!(
+            "execute('{REQUIRE_DEFAULTS}') . steeleval('{}')",
+            call.replace('\'', "''")
+        ),
+        _ => return None,
+    })
 }
 
 fn menu_ex_for_steel(ex_cmd: &str) -> String {
@@ -303,7 +332,12 @@ impl DefaultsHost for SteelDefaultsHost {
                 expr_keys(&steel_keys(&format!("(defaults/visual-search {dir})")))
             }
             KeymapAction::Unimpaired(action) => unimpaired_rhs(action),
-            KeymapAction::Delegate { lua_target } => delegate_rhs(spec.lhs, spec.expr, lua_target),
+            KeymapAction::Delegate { lua_target } => {
+                let Some(rhs) = delegate_rhs(spec.expr, lua_target) else {
+                    return;
+                };
+                rhs
+            }
         };
         let Ok(lhs_c) = CString::new(spec.lhs) else {
             return;
@@ -552,6 +586,43 @@ pub(crate) unsafe fn init_defaults() {
 mod tests {
     use super::*;
     use crate::runtime_rs::defaults::menus::POPUP_MENU_EX;
+
+    /// `(defaults/NAME` calls in `rhs`.
+    fn called_names(rhs: &str) -> Vec<&str> {
+        rhs.match_indices("(defaults/")
+            .map(|(i, m)| {
+                let rest = &rhs[i + m.len()..];
+                let len = rest.find([' ', ')']).unwrap_or(rest.len());
+                &rest[..len]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_delegate_keymap_calls_a_provided_steel_function() {
+        let scm = include_str!("../../../../runtime/scm/rvim/defaults.scm");
+        let provided = &scm[scm.find("(provide").unwrap()..];
+        let provided = &provided[..provided.find(')').unwrap()];
+        let provided: Vec<&str> = provided.split_whitespace().skip(1).collect();
+        for spec in crate::runtime_rs::defaults::keymaps::DELEGATE_KEYMAPS {
+            let KeymapAction::Delegate { lua_target } = spec.action else {
+                continue;
+            };
+            let rhs = delegate_rhs(spec.expr, lua_target)
+                .unwrap_or_else(|| panic!("{} ({lua_target}) has no Steel rhs", spec.lhs));
+            assert!(!rhs.contains("(void)"), "{}: {rhs}", spec.lhs);
+            let names = called_names(&rhs);
+            assert_eq!(names.len(), 1, "{}: {rhs}", spec.lhs);
+            for name in names {
+                let full = format!("defaults/{name}");
+                assert!(
+                    provided.contains(&full.as_str()),
+                    "{} calls {full}, which rvim/defaults does not provide",
+                    spec.lhs
+                );
+            }
+        }
+    }
 
     #[test]
     fn steel_keys_are_one_cmd_with_a_top_level_require() {

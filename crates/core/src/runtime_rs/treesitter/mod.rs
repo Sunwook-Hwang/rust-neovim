@@ -8,6 +8,8 @@ pub mod language;
 pub mod languagetree;
 pub mod query;
 #[cfg(feature = "steel")]
+pub(crate) mod select;
+#[cfg(feature = "steel")]
 pub(crate) mod steel;
 #[cfg(feature = "steel")]
 pub(crate) mod steel_nodes;

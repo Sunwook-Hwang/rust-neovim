@@ -873,6 +873,45 @@ fn ts_highlighter_state(bufnr: isize) -> Result<SteelVal, SteelErr> {
     })
 }
 
+/// Flattens a parsed snapshot into the named-node tree `select` works on.
+fn sel_tree(root: &NodeSnap) -> super::select::SelTree {
+    fn push(
+        node: &NodeSnap,
+        parent: Option<usize>,
+        out: &mut Vec<super::select::SelNode>,
+    ) -> usize {
+        let idx = out.len();
+        out.push(super::select::SelNode {
+            id: node.id,
+            range: [node.start_row, node.start_col, node.end_row, node.end_col],
+            parent,
+            children: Vec::new(),
+        });
+        for child in &node.children {
+            let c = push(child, Some(idx), out);
+            out[idx].children.push(c);
+        }
+        idx
+    }
+    let mut nodes = Vec::new();
+    push(root, None, &mut nodes);
+    super::select::SelTree { nodes }
+}
+
+/// `(ts-select op count)`: incremental selection on the current buffer. `#f` without a parser.
+fn ts_select(op: String, count: isize) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let op = super::select::Op::parse(&op).ok_or_else(|| {
+            SteelErr::new(ErrorKind::Generic, format!("ts-select: unknown op {op:?}"))
+        })?;
+        let count = usize::try_from(count).unwrap_or(0);
+        let ran = super::select::run(op, count, |lang, source| {
+            parse_doc(lang, source).ok().map(|root| sel_tree(&root))
+        });
+        Ok(SteelVal::BoolV(ran))
+    })
+}
+
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/treesitter-nodes");
     m.register_fn("ts-get-node-range", ts_get_node_range);
@@ -895,6 +934,7 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("ts-format-tree", ts_format_tree);
     m.register_fn("ts-fold-level-for-source", ts_fold_level_for_source);
     m.register_fn("ts-highlighter-state", ts_highlighter_state);
+    m.register_fn("ts-select", ts_select);
     m
 }
 
