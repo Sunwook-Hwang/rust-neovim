@@ -26,7 +26,8 @@ use crate::input::mapping::KeymapOptions;
 use crate::options::{self, OptionData, OptionString, OptionValue};
 
 use crate::steel::convert::{
-    ArenaGuard, api_error_to_steel, object_to_steel, steel_to_keymap_ref, steel_to_object,
+    ArenaGuard, api_error_to_steel, bytes_to_steel_string, object_to_steel, steel_str_to_bytes,
+    steel_to_keymap_ref, steel_to_object,
 };
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
@@ -253,7 +254,8 @@ fn call_set_option_value(
             data: ApiData { floating: *f },
         },
         SteelVal::StringV(s) => {
-            let slot = val_str_buf.insert(StackCString::from_bytes(s.as_bytes()));
+            let bytes = steel_str_to_bytes(s.as_str());
+            let slot = val_str_buf.insert(StackCString::from_bytes(&bytes));
             ApiObject {
                 kind: 4,
                 data: ApiData {
@@ -410,10 +412,7 @@ fn fast_o_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     SteelString::from("")
                 } else {
                     let bytes = core::slice::from_raw_parts(raw.data, raw.size);
-                    match core::str::from_utf8(bytes) {
-                        Ok(valid) => SteelString::from(valid),
-                        Err(_) => SteelString::from(String::from_utf8_lossy(bytes).into_owned()),
-                    }
+                    bytes_to_steel_string(bytes)
                 }
             };
             Ok(SteelVal::StringV(s))
@@ -501,7 +500,10 @@ fn fast_o_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal
                 kind: 1,
                 data: OptionData { number: *n as i64 },
             },
-            SteelVal::StringV(s) => return fast_o_set_string(idx, s.as_bytes()),
+            SteelVal::StringV(s) => {
+                let bytes = steel_str_to_bytes(s.as_str());
+                return fast_o_set_string(idx, &bytes);
+            }
             _ => return call_set_option_value(&args[0], &args[1], empty_option_dict()),
         };
         // SAFETY: Runs on the editor main thread; `idx >= 0` and scalar `optval` remain
@@ -1056,7 +1058,7 @@ fn fast_fn_call_inner(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVa
     let name_bytes = extract_str_bytes(&args[0], "fn/call: function name must be a string")?;
     let call_args = &args[1..];
     if let (b"strlen", [SteelVal::StringV(text)]) = (name_bytes, call_args) {
-        let bytes = text.as_bytes();
+        let bytes = steel_str_to_bytes(text.as_str());
         // Vimscript strlen counts bytes. Strings with NULs become blobs at the API boundary.
         if !bytes.contains(&0) {
             return Ok(SteelVal::IntV(bytes.len() as isize));
@@ -1133,7 +1135,7 @@ fn fast_fn_call_inner(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVa
                 data: crate::value::Payload { float: *f },
             },
             SteelVal::StringV(s) => {
-                let bytes = s.as_bytes();
+                let bytes = steel_str_to_bytes(s.as_str());
                 // SAFETY: `bytes` is valid for `bytes.len()` bytes; `reovim_decode_string`
                 // copies into an owned `VAR_STRING` (or `VAR_BLOB` if embedded NUL).
                 unsafe {
@@ -1221,12 +1223,7 @@ fn fast_fn_call_inner(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVa
                 } else {
                     let len = crate::garray::string_len(p);
                     let bytes = core::slice::from_raw_parts(p, len);
-                    match core::str::from_utf8(bytes) {
-                        Ok(s) => SteelVal::StringV(s.into()),
-                        Err(_) => {
-                            SteelVal::StringV(String::from_utf8_lossy(bytes).into_owned().into())
-                        }
-                    }
+                    SteelVal::StringV(bytes_to_steel_string(bytes))
                 }
             }
             _ => {

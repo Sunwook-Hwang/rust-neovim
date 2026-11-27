@@ -14,6 +14,67 @@ use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::slice;
+use std::borrow::Cow;
+
+/// Supplementary Private Use Area-B range (`U+10FE80..=U+10FEFF`) used to preserve
+/// non-UTF-8 raw bytes `0x80..=0xFF` losslessly inside `SteelString` across
+/// Neovim API / Vimscript round-trips (PEP 383 surrogateescape analog using valid
+/// Unicode scalar values outside BMP / SPUA-A Nerd Font icon ranges).
+const RAW_BYTE_PUA_BASE: u32 = 0x10_FE00;
+const RAW_BYTE_PUA_START: char = '\u{10FE80}';
+const RAW_BYTE_PUA_END: char = '\u{10FEFF}';
+
+/// Encodes arbitrary Neovim/Vimscript bytes into a `SteelString` without losing
+/// non-UTF-8 bytes (such as `K_SPECIAL` `0x80` sequences in `lhsraw` or binary
+/// register contents). Valid UTF-8 is copied verbatim with zero overhead.
+#[inline]
+pub(crate) fn bytes_to_steel_string(bytes: &[u8]) -> SteelString {
+    match core::str::from_utf8(bytes) {
+        Ok(s) => SteelString::from(s),
+        Err(_) => {
+            let mut out = String::with_capacity(bytes.len() + 8);
+            for chunk in bytes.utf8_chunks() {
+                out.push_str(chunk.valid());
+                for &b in chunk.invalid() {
+                    // Every byte in `Utf8Chunk::invalid()` is >= 0x80 because ASCII
+                    // bytes (`0x00..=0x7F`) always form valid UTF-8 chunks.
+                    debug_assert!(b >= 0x80);
+                    if let Some(ch) = char::from_u32(RAW_BYTE_PUA_BASE + u32::from(b)) {
+                        out.push(ch);
+                    }
+                }
+            }
+            SteelString::from(out)
+        }
+    }
+}
+
+/// Decodes a `SteelString` back to raw Neovim/Vimscript bytes, restoring any
+/// `U+10FE80..=U+10FEFF` raw-byte sentinels back to `0x80..=0xFF`.
+/// Borrows `s.as_bytes()` with zero allocation on normal UTF-8 strings.
+#[inline]
+pub(crate) fn steel_str_to_bytes(s: &str) -> Cow<'_, [u8]> {
+    // All sentinels `U+10FE80..=U+10FEFF` start with UTF-8 lead byte `0xF4`.
+    if !s.as_bytes().contains(&0xF4) {
+        return Cow::Borrowed(s.as_bytes());
+    }
+    if !s
+        .chars()
+        .any(|ch| (RAW_BYTE_PUA_START..=RAW_BYTE_PUA_END).contains(&ch))
+    {
+        return Cow::Borrowed(s.as_bytes());
+    }
+    let mut out = Vec::with_capacity(s.len());
+    let mut buf = [0u8; 4];
+    for ch in s.chars() {
+        if (RAW_BYTE_PUA_START..=RAW_BYTE_PUA_END).contains(&ch) {
+            out.push((ch as u32 - RAW_BYTE_PUA_BASE) as u8);
+        } else {
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    Cow::Owned(out)
+}
 
 use steel::HashMap as SteelMap;
 use steel::gc::Gc;
@@ -211,8 +272,9 @@ pub(crate) unsafe fn steel_to_string(
 ) -> ApiString {
     match v {
         SteelVal::StringV(s) => {
+            let bytes = steel_str_to_bytes(s.as_str());
             // SAFETY: `arena` is live for the call duration.
-            unsafe { bytes_to_arena_string(s.as_bytes(), arena) }
+            unsafe { bytes_to_arena_string(&bytes, arena) }
         }
         SteelVal::ByteVector(bv) => {
             let bytes = bv.to_vec();
@@ -220,8 +282,9 @@ pub(crate) unsafe fn steel_to_string(
             unsafe { bytes_to_arena_string(&bytes, arena) }
         }
         SteelVal::SymbolV(s) => {
+            let bytes = steel_str_to_bytes(s.as_str());
             // SAFETY: `arena` is live for the call duration.
-            unsafe { bytes_to_arena_string(s.as_bytes(), arena) }
+            unsafe { bytes_to_arena_string(&bytes, arena) }
         }
         _ => {
             // SAFETY: `err` is caller-owned.
@@ -257,15 +320,25 @@ pub(crate) unsafe fn steel_to_line_array(
     // SAFETY: The arena holds the descriptors and `v` keeps immutable elements alive.
     unsafe {
         steel_to_array_with(v, arena, err, |item| match item {
-            SteelVal::StringV(text) | SteelVal::SymbolV(text) => ApiObject {
-                kind: OBJ_STRING,
-                data: ApiData {
-                    string: ApiString {
-                        data: text.as_bytes().as_ptr().cast_mut(),
-                        size: text.len(),
+            SteelVal::StringV(text) | SteelVal::SymbolV(text) => {
+                match steel_str_to_bytes(text.as_str()) {
+                    Cow::Borrowed(bytes) => ApiObject {
+                        kind: OBJ_STRING,
+                        data: ApiData {
+                            string: ApiString {
+                                data: bytes.as_ptr().cast_mut(),
+                                size: bytes.len(),
+                            },
+                        },
                     },
-                },
-            },
+                    Cow::Owned(bytes) => ApiObject {
+                        kind: OBJ_STRING,
+                        data: ApiData {
+                            string: bytes_to_arena_string(&bytes, arena),
+                        },
+                    },
+                }
+            }
             SteelVal::ByteVector(bv) => {
                 let bytes = bv.to_vec();
                 ApiObject {
@@ -437,8 +510,14 @@ pub(crate) unsafe fn steel_to_dict(v: &SteelVal, arena: *mut Arena, err: *mut Ap
         let mut dict = helpers::arena_dict(&reovim_api_helpers_host, arena, len);
         for (i, (k, val)) in map.iter().enumerate() {
             let key = match k {
-                SteelVal::StringV(s) => bytes_to_arena_string(s.as_bytes(), arena),
-                SteelVal::SymbolV(s) => bytes_to_arena_string(s.as_bytes(), arena),
+                SteelVal::StringV(s) => {
+                    let bytes = steel_str_to_bytes(s.as_str());
+                    bytes_to_arena_string(&bytes, arena)
+                }
+                SteelVal::SymbolV(s) => {
+                    let bytes = steel_str_to_bytes(s.as_str());
+                    bytes_to_arena_string(&bytes, arena)
+                }
                 _ => {
                     set_validation_error(err, c"Dict keys must be strings or symbols");
                     return ApiDict {
@@ -482,13 +561,16 @@ pub(crate) unsafe fn steel_to_object(
             kind: OBJ_FLOAT,
             data: ApiData { floating: *f },
         },
-        SteelVal::StringV(s) => ApiObject {
-            kind: OBJ_STRING,
-            // SAFETY: `arena` is live.
-            data: ApiData {
-                string: unsafe { bytes_to_arena_string(s.as_bytes(), arena) },
-            },
-        },
+        SteelVal::StringV(s) => {
+            let bytes = steel_str_to_bytes(s.as_str());
+            ApiObject {
+                kind: OBJ_STRING,
+                // SAFETY: `arena` is live.
+                data: ApiData {
+                    string: unsafe { bytes_to_arena_string(&bytes, arena) },
+                },
+            }
+        }
         SteelVal::ByteVector(bv) => {
             let bytes = bv.to_vec();
             ApiObject {
@@ -499,13 +581,16 @@ pub(crate) unsafe fn steel_to_object(
                 },
             }
         }
-        SteelVal::SymbolV(s) => ApiObject {
-            kind: OBJ_STRING,
-            // SAFETY: `arena` is live.
-            data: ApiData {
-                string: unsafe { bytes_to_arena_string(s.as_bytes(), arena) },
-            },
-        },
+        SteelVal::SymbolV(s) => {
+            let bytes = steel_str_to_bytes(s.as_str());
+            ApiObject {
+                kind: OBJ_STRING,
+                // SAFETY: `arena` is live.
+                data: ApiData {
+                    string: unsafe { bytes_to_arena_string(&bytes, arena) },
+                },
+            }
+        }
         SteelVal::VectorV(_) | SteelVal::MutableVector(_) | SteelVal::ListV(_) => {
             // SAFETY: `arena` and `err` are caller-owned.
             let arr = unsafe { steel_to_array(v, arena, err) };
@@ -888,13 +973,7 @@ pub(crate) unsafe fn string_to_steel(v: ApiString) -> SteelVal {
     }
     // SAFETY: `v.data` is valid for `v.size` bytes per Neovim `String` contract.
     let bytes = unsafe { slice::from_raw_parts(v.data, v.size) };
-    match core::str::from_utf8(bytes) {
-        Ok(s) => SteelVal::StringV(SteelString::from(s)),
-        Err(_) => {
-            let text = String::from_utf8_lossy(bytes);
-            SteelVal::StringV(SteelString::from(text.as_ref()))
-        }
-    }
+    SteelVal::StringV(bytes_to_steel_string(bytes))
 }
 
 pub(crate) unsafe fn array_to_steel(v: ApiArray) -> SteelVal {
@@ -1129,5 +1208,52 @@ mod tests {
         // SAFETY: `arena` is live; cyclic check triggers before stack overflow.
         let err = unsafe { steel_to_object_checked(&cyclic, arena.as_mut_ptr()) };
         assert!(err.is_err(), "cyclic MutableVector must return error");
+    }
+
+    #[test]
+    fn non_utf8_bytes_round_trip_losslessly_through_steel_string() {
+        // Normal UTF-8 (including Korean, emoji, and Nerd Font BMP/SPUA-A PUA icons)
+        // stays borrowed with zero allocation.
+        let normal = "hello 한글 🚀 \u{E0A0} \u{F0001}";
+        let encoded_normal = bytes_to_steel_string(normal.as_bytes());
+        assert_eq!(encoded_normal.as_str(), normal);
+        assert!(matches!(
+            steel_str_to_bytes(encoded_normal.as_str()),
+            Cow::Borrowed(b) if b == normal.as_bytes()
+        ));
+
+        // Exact `<Plug>(MatchitVisualTextObject)` `lhsraw`: K_SPECIAL(0x80) KS_EXTRA(0xFD) KE_PLUG(0x53).
+        let mut lhsraw = vec![0x80u8, 0xFD, 0x53];
+        lhsraw.extend_from_slice(b"(MatchitVisualTextObject)");
+        let encoded = bytes_to_steel_string(&lhsraw);
+        assert_eq!(encoded.chars().count(), lhsraw.len());
+        assert_eq!(
+            steel_str_to_bytes(encoded.as_str()).as_ref(),
+            lhsraw.as_slice()
+        );
+
+        // Slicing an ASCII prefix (like `<leader>`) preserves the remaining raw bytes.
+        let mut with_leader = vec![b' '];
+        with_leader.extend_from_slice(&lhsraw);
+        let encoded_leader = bytes_to_steel_string(&with_leader);
+        let sliced: String = encoded_leader.chars().skip(1).collect();
+        assert_eq!(steel_str_to_bytes(&sliced).as_ref(), lhsraw.as_slice());
+
+        // Mixed valid UTF-8, invalid lone/truncated/overlong bytes, and embedded NUL.
+        let mixed: Vec<u8> = [
+            b"pre\0".as_slice(),
+            "한글".as_bytes(),
+            &[
+                0x80, 0x81, 0xC0, 0xAF, 0xE2, 0x82, 0xF0, 0x90, 0x80, 0xFE, 0xFF,
+            ],
+            "🚀".as_bytes(),
+            &[0xC3, b'(', 0xED, 0xA0, 0x80],
+        ]
+        .concat();
+        let encoded_mixed = bytes_to_steel_string(&mixed);
+        assert_eq!(
+            steel_str_to_bytes(encoded_mixed.as_str()).as_ref(),
+            mixed.as_slice()
+        );
     }
 }
