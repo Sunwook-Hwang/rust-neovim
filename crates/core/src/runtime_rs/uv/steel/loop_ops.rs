@@ -24,9 +24,11 @@ use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
 };
 
+// Values from libuv `uv_handle_type` (`UV_HANDLE_TYPE_MAP` in `uv.h`):
+// 1=ASYNC, 2=CHECK, 3=FS_EVENT, 4=FS_POLL, 5=HANDLE, 6=IDLE, 7=NAMED_PIPE, 8=POLL, 9=PREPARE.
 const UV_HANDLE_CHECK: i32 = 2;
 const UV_HANDLE_FS_POLL: i32 = 4;
-const UV_HANDLE_IDLE: i32 = 5;
+const UV_HANDLE_IDLE: i32 = 6;
 const UV_HANDLE_PREPARE: i32 = 9;
 
 thread_local! {
@@ -524,4 +526,39 @@ pub(super) fn register(module: &mut BuiltInModule) {
             Ok(lua_bytes(buf))
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_rs::uv::native::{handle, req};
+
+    #[test]
+    fn uv_handle_and_req_constants_match_libuv_names_and_sizes() {
+        let handle_cases = [
+            (super::super::threads::UV_ASYNC_HANDLE_KIND, "async"),
+            (UV_HANDLE_CHECK, "check"),
+            (UV_HANDLE_FS_POLL, "fs_poll"),
+            (UV_HANDLE_IDLE, "idle"),
+            (UV_HANDLE_PREPARE, "prepare"),
+        ];
+        for (kind, expected_name) in handle_cases {
+            let ptr = handle::uv_handle_type_name(kind);
+            assert!(!ptr.is_null(), "null type name for handle kind {kind}");
+            // SAFETY: non-null return from `uv_handle_type_name` is a static NUL-terminated string.
+            let actual = unsafe { CStr::from_ptr(ptr.cast()) }.to_str().unwrap();
+            assert_eq!(actual, expected_name, "handle kind {kind} name mismatch");
+            assert!(
+                handle::uv_handle_size(kind) >= 96,
+                "handle kind {kind} ({expected_name}) size too small"
+            );
+        }
+
+        let req_ptr = req::uv_req_type_name(super::super::sys::UV_FS_REQ);
+        assert!(!req_ptr.is_null(), "null type name for UV_FS_REQ");
+        // SAFETY: non-null return from `uv_req_type_name` is a static NUL-terminated string.
+        let req_name = unsafe { CStr::from_ptr(req_ptr.cast()) }.to_str().unwrap();
+        assert_eq!(req_name, "fs");
+        assert!(req::uv_req_size(super::super::sys::UV_FS_REQ) >= 1024);
+    }
 }

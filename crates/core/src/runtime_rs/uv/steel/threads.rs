@@ -37,7 +37,7 @@ use super::{
     invalid, lua_bytes, luv_result, path, record, string, uv,
 };
 
-const UV_ASYNC_HANDLE_KIND: i32 = 1;
+pub(super) const UV_ASYNC_HANDLE_KIND: i32 = 1;
 
 // ---------------------------------------------------------------------------
 // Send-safe values exchanged with OS threads, threadpool workers, and async handles

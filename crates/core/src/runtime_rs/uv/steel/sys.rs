@@ -25,7 +25,7 @@ use crate::runtime_rs::uv::{
     fs, native,
 };
 
-const UV_FS_REQ: i32 = 6;
+pub(super) const UV_FS_REQ: i32 = 6;
 
 fn is_enobufs(code: i32) -> bool {
     if code >= 0 {
