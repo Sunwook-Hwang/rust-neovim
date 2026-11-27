@@ -4,6 +4,7 @@
 
 (require-builtin rvim/diagnostic)
 (require-builtin rvim/api)
+(require "rvim/schedule")
 (require "rvim/string")
 
 (provide
@@ -143,15 +144,59 @@
                                  "border" border
                                  "focusable" #t)))
                 (nvim_buf_set_lines fbuf 0 -1 #f (apply vector all-lines))
-                (let ((fwin (nvim_open_win fbuf #f win-opts)))
+                (let* ((open-cur (nvim_win_get_cursor 0))
+                       (open-row (vector-ref open-cur 0))
+                       (open-col (vector-ref open-cur 1))
+                       (fwin (nvim_open_win fbuf #f win-opts))
+                       (augroup-name (string-append "rvim.diagnostic.float." (number->string fwin)))
+                       (augroup (nvim_create_augroup augroup-name (hash "clear" #t)))
+                       (close-events
+                         (if (hash-contains? opts "close_events")
+                             (let ((ce (hash-get opts "close_events")))
+                               (cond
+                                 [(vector? ce) (vector->list ce)]
+                                 [(list? ce) ce]
+                                 [else '()]))
+                             (list "CursorMoved" "CursorMovedI" "InsertCharPre")))
+                       (close-float!
+                         (lambda ()
+                           (schedule
+                             (lambda ()
+                               (when (nvim_win_is_valid fwin)
+                                 (nvim_del_augroup_by_id augroup)
+                                 (nvim_win_close fwin #t)))))))
+                  (nvim_buf_set_keymap fbuf "n" "q" "<cmd>bdelete<cr>"
+                    (hash "silent" #t "noremap" #t "nowait" #t))
                   (nvim_create_autocmd
-                    (vector "CursorMoved" "CursorMovedI" "InsertEnter" "BufLeave")
+                    (vector "BufLeave")
                     (hash
+                      "group" augroup
                       "buffer" eff-buf
-                      "once" #t
                       "callback" (lambda (_ev)
-                                   (when (nvim_win_is_valid fwin)
-                                     (nvim_win_close fwin #t)))))
+                                   (schedule
+                                     (lambda ()
+                                       (let ((cur-buf (nvim_get_current_buf)))
+                                         (when (and (not (= cur-buf eff-buf))
+                                                    (not (= cur-buf fbuf))
+                                                    (not (equal? (nvim_get_option_value "filetype" (hash "buf" 0)) "qf")))
+                                           (close-float!))))))))
+                  (unless (null? close-events)
+                    (nvim_create_autocmd
+                      (apply vector close-events)
+                      (hash
+                        "group" augroup
+                        "buffer" eff-buf
+                        "callback" (lambda (ev)
+                                     (let ((ev-name (and (hash? ev) (hash-try-get ev "event"))))
+                                       (if (or (equal? ev-name "CursorMoved")
+                                               (equal? ev-name "CursorMovedI"))
+                                           (let* ((cur (nvim_win_get_cursor 0))
+                                                  (moved? (or (not (= (nvim_get_current_buf) eff-buf))
+                                                              (not (= (vector-ref cur 0) open-row))
+                                                              (not (= (vector-ref cur 1) open-col)))))
+                                             (when moved?
+                                               (close-float!)))
+                                           (close-float!)))))))
                   (hash-insert (hash-insert res "bufnr" fbuf) "winid" fwin))))))))
 
 (define (diagnostic/reset . rest)
