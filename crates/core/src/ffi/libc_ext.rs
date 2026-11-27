@@ -426,6 +426,28 @@ unsafe extern "C" {
     pub(crate) fn ftello(stream: *mut c_void) -> i64;
     #[cfg(windows)]
     pub(crate) fn _ftelli64(stream: *mut c_void) -> i64;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn kqueue() -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn kevent(
+        kq: c_int,
+        changelist: *const c_void,
+        nchanges: c_int,
+        eventlist: *mut c_void,
+        nevents: c_int,
+        timeout: *const c_void,
+    ) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn epoll_create1(flags: c_int) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut c_void) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn epoll_wait(
+        epfd: c_int,
+        events: *mut c_void,
+        maxevents: c_int,
+        timeout: c_int,
+    ) -> c_int;
     // Consolidated libuv native stateless OS / IP / dl bindings.
     #[cfg(unix)]
     pub(crate) fn if_nametoindex(ifname: *const c_char) -> u32;
