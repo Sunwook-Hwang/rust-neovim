@@ -238,20 +238,30 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             [read::<u16>(p, c.height), read(p, c.width), 0, 0],
         );
         legacy::disable_stdio_inheritance();
-        let mut fd = -1;
-        let pid = (h.fork_pty)(&mut fd, h.defaults, p.byte_add(c.winsize));
-        if pid < 0 {
-            let err = *(h.error_number)();
-            error!(
-                c"pty_proc_spawn",
-                "forkpty failed: {}",
-                crate::logging::cstr_lossy(strerror(err))
-            );
-            return -err;
-        }
-        if pid == 0 {
-            reovim_init_child(p);
-        }
+        #[cfg(target_os = "macos")]
+        let fast = try_posix_spawn_pty(p, p.byte_add(c.winsize));
+        #[cfg(not(target_os = "macos"))]
+        let fast: Option<(i32, i32)> = None;
+
+        let (fd, pid) = if let Some(pair) = fast {
+            pair
+        } else {
+            let mut fd = -1;
+            let pid = (h.fork_pty)(&mut fd, h.defaults, p.byte_add(c.winsize));
+            if pid < 0 {
+                let err = *(h.error_number)();
+                error!(
+                    c"pty_proc_spawn",
+                    "forkpty failed: {}",
+                    crate::logging::cstr_lossy(strerror(err))
+                );
+                return -err;
+            }
+            if pid == 0 {
+                reovim_init_child(p);
+            }
+            (fd, pid)
+        };
         if let Err(err) = attach_master(p, fd) {
             close(fd);
             kill(pid, crate::event::proc_host::KILL_SIGNAL);
@@ -263,6 +273,257 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         0
     }
 }
+
+#[cfg(target_os = "macos")]
+mod macos_fast_spawn {
+    use super::super::close;
+    use super::super::retired::reovim_unix_pty_spawn;
+    use crate::event::{libuv_proc_host, loop_state::read, proc_host};
+    use crate::ffi::libc_ext::{
+        openpty, posix_spawn, posix_spawn_file_actions_addchdir_np,
+        posix_spawn_file_actions_adddup2, posix_spawn_file_actions_addopen,
+        posix_spawn_file_actions_destroy, posix_spawn_file_actions_init, posix_spawnattr_destroy,
+        posix_spawnattr_init, posix_spawnattr_setflags, posix_spawnattr_setsigdefault,
+    };
+    use core::ffi::{CStr, c_void};
+    use core::ptr;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    const O_RDWR: i32 = 2;
+    const POSIX_SPAWN_SETSIGDEF: i16 = 0x0004;
+    const POSIX_SPAWN_SETSID: i16 = 0x0400;
+    const POSIX_SPAWN_CLOEXEC_DEFAULT: i16 = 0x4000;
+
+    /// Returns `true` when macOS `/bin/sh` dispatches to `/bin/bash` (the default via
+    /// `/var/select/sh -> /bin/bash`). Unlike `/bin/dash`, `/bin/zsh`, or direct TUI binaries
+    /// (`lazygit`, `python3`), Apple's `/bin/bash` acquires the controlling terminal (`/dev/tty`)
+    /// on startup even under `-c` and preserves it across `exec "$@"`.
+    pub(super) fn bin_sh_is_bash() -> bool {
+        static IS_BASH: OnceLock<bool> = OnceLock::new();
+        *IS_BASH.get_or_init(|| {
+            std::fs::read_link("/var/select/sh")
+                .is_ok_and(|target| target == Path::new("/bin/bash"))
+        })
+    }
+
+    fn is_executable_file(path: &Path) -> bool {
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111) != 0)
+    }
+
+    /// Resolves `program` against `path_env` and returns the absolute path ONLY when it is
+    /// guaranteed to acquire `/dev/tty` itself under `posix_spawn(POSIX_SPAWN_SETSID)` on macOS.
+    /// All other programs return `None` so `reovim_pty_proc_spawn` uses `forkpty(3)` + `TIOCSCTTY`.
+    pub(super) fn resolve_ctty_safe_shell(
+        program: &[u8],
+        path_env: Option<&[u8]>,
+    ) -> Option<&'static CStr> {
+        match program {
+            b"/bin/bash" => return Some(c"/bin/bash"),
+            b"/bin/sh" => return bin_sh_is_bash().then_some(c"/bin/sh"),
+            b"bash" | b"sh" => {}
+            _ => return None,
+        }
+        let prog_os = OsStr::from_bytes(program);
+        let search_path = path_env.unwrap_or(b"/usr/bin:/bin");
+        for dir in search_path.split(|&b| b == b':') {
+            let candidate: PathBuf = if dir.is_empty() {
+                Path::new(".").join(prog_os)
+            } else {
+                Path::new(OsStr::from_bytes(dir)).join(prog_os)
+            };
+            if is_executable_file(&candidate) {
+                if candidate == Path::new("/bin/bash") {
+                    return Some(c"/bin/bash");
+                }
+                if candidate == Path::new("/bin/sh") {
+                    return bin_sh_is_bash().then_some(c"/bin/sh");
+                }
+                return None;
+            }
+        }
+        None
+    }
+
+    /// # Safety
+    /// `envp` must be a non-null, NULL-terminated array of valid NUL-terminated C strings.
+    unsafe fn extract_env_path<'a>(envp: *const *mut u8) -> Option<&'a [u8]> {
+        let mut cur = envp;
+        // SAFETY: Caller guarantees `envp` is NULL-terminated with valid C string entries.
+        unsafe {
+            while !(*cur).is_null() {
+                let bytes = CStr::from_ptr((*cur).cast()).to_bytes();
+                if let Some(val) = bytes.strip_prefix(b"PATH=") {
+                    return Some(val);
+                }
+                cur = cur.add(1);
+            }
+        }
+        None
+    }
+
+    /// Fast macOS PTY spawn via `openpty` + `posix_spawn` (avoiding `fork()` page-table copy on
+    /// large-RSS Steel processes) for shells proven to acquire `/dev/tty` on startup.
+    /// Returns `None` to fall back cleanly to `forkpty(3)` for all other executables or on error.
+    ///
+    /// # Safety
+    /// `p` must point to a valid `PtyProcess`; `winsize` must point to a valid `winsize` struct.
+    pub(super) unsafe fn try_posix_spawn_pty(
+        p: *mut c_void,
+        winsize: *const c_void,
+    ) -> Option<(i32, i32)> {
+        // SAFETY: `p` is a live `PtyProcess` with initialized `ARGV`, `PROC_EXEPATH`, `PROC_ENV`,
+        // and `PROC_CWD` fields; `winsize` is a valid `struct winsize`.
+        unsafe {
+            let h = &reovim_unix_pty_spawn;
+            let argv = read::<*mut *mut u8>(p, proc_host::ARGV);
+            if argv.is_null() {
+                return None;
+            }
+            let program = read::<*const u8>(p, libuv_proc_host::PROC_EXEPATH);
+            let program = if program.is_null() { *argv } else { program };
+            if program.is_null() {
+                return None;
+            }
+            let program_bytes = CStr::from_ptr(program.cast()).to_bytes();
+            if !matches!(program_bytes, b"/bin/bash" | b"/bin/sh" | b"bash" | b"sh") {
+                return None;
+            }
+
+            let env_raw = libuv_proc_host::reovim_libuv_to_env(read(p, libuv_proc_host::PROC_ENV));
+            if env_raw.is_null() {
+                return None;
+            }
+            let envp = env_raw.cast::<*mut u8>();
+            let path_env = extract_env_path(envp);
+            let Some(resolved) = resolve_ctty_safe_shell(program_bytes, path_env) else {
+                crate::environment::reovim_os_free_fullenv(env_raw.cast());
+                return None;
+            };
+
+            let mut master = -1;
+            let mut slave = -1;
+            let mut slave_name = [0u8; 128];
+            if openpty(
+                &mut master,
+                &mut slave,
+                slave_name.as_mut_ptr(),
+                h.defaults,
+                winsize,
+            ) != 0
+            {
+                crate::environment::reovim_os_free_fullenv(env_raw.cast());
+                return None;
+            }
+
+            let mut fa: *mut c_void = ptr::null_mut();
+            let mut attr: *mut c_void = ptr::null_mut();
+            let mut ok = posix_spawn_file_actions_init(&mut fa) == 0;
+            let fa_inited = ok;
+            let mut attr_inited = false;
+            if ok {
+                ok = posix_spawnattr_init(&mut attr) == 0;
+                attr_inited = ok;
+            }
+            if ok {
+                ok = posix_spawn_file_actions_addopen(&mut fa, 0, slave_name.as_ptr(), O_RDWR, 0)
+                    == 0
+                    && posix_spawn_file_actions_adddup2(&mut fa, 0, 1) == 0
+                    && posix_spawn_file_actions_adddup2(&mut fa, 0, 2) == 0;
+            }
+            let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
+            if ok && !cwd.is_null() {
+                ok = posix_spawn_file_actions_addchdir_np(&mut fa, cwd) == 0;
+            }
+            if ok {
+                let mut sigdef: u32 = 0;
+                for &sig in &h.reset_signals {
+                    if (1..=32).contains(&sig) {
+                        sigdef |= 1u32 << (sig - 1);
+                    }
+                }
+                let flags =
+                    POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
+                ok = posix_spawnattr_setflags(&mut attr, flags) == 0
+                    && posix_spawnattr_setsigdefault(&mut attr, &sigdef) == 0;
+            }
+
+            let mut pid = 0;
+            let spawned = if ok {
+                posix_spawn(&mut pid, resolved.as_ptr().cast(), &fa, &attr, argv, envp) == 0
+            } else {
+                false
+            };
+
+            if fa_inited {
+                let _ = posix_spawn_file_actions_destroy(&mut fa);
+            }
+            if attr_inited {
+                let _ = posix_spawnattr_destroy(&mut attr);
+            }
+            close(slave);
+            crate::environment::reovim_os_free_fullenv(env_raw.cast());
+
+            if spawned {
+                Some((master, pid))
+            } else {
+                close(master);
+                None
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        #[test]
+        fn resolve_ctty_safe_shell_gates_non_bash_and_custom_path() {
+            assert_eq!(
+                resolve_ctty_safe_shell(b"/bin/bash", None),
+                Some(c"/bin/bash")
+            );
+            assert_eq!(resolve_ctty_safe_shell(b"lazygit", None), None);
+            assert_eq!(resolve_ctty_safe_shell(b"python3", None), None);
+            assert_eq!(resolve_ctty_safe_shell(b"/bin/zsh", None), None);
+            assert_eq!(resolve_ctty_safe_shell(b"/bin/dash", None), None);
+            assert_eq!(resolve_ctty_safe_shell(b"./sh", None), None);
+
+            let expected_sh = bin_sh_is_bash().then_some(c"/bin/sh");
+            assert_eq!(resolve_ctty_safe_shell(b"/bin/sh", None), expected_sh);
+            assert_eq!(
+                resolve_ctty_safe_shell(b"sh", Some(b"/usr/bin:/bin")),
+                expected_sh
+            );
+            assert_eq!(
+                resolve_ctty_safe_shell(b"bash", Some(b"/usr/bin:/bin")),
+                Some(c"/bin/bash")
+            );
+
+            // A custom executable `sh` earlier in PATH must NOT match `/bin/sh`.
+            let tmp =
+                std::env::temp_dir().join(format!("rvi-pty-spawn-test-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&tmp);
+            let fake_sh = tmp.join("sh");
+            std::fs::write(&fake_sh, b"#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&fake_sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let custom_path = format!("{}:/usr/bin:/bin", tmp.display());
+            assert_eq!(
+                resolve_ctty_safe_shell(b"sh", Some(custom_path.as_bytes())),
+                None
+            );
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+use macos_fast_spawn::try_posix_spawn_pty;
 pub(crate) unsafe fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
