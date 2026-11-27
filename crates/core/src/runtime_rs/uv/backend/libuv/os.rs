@@ -26,8 +26,7 @@ struct TimeParts {
 }
 
 pub(crate) fn hrtime_ns() -> u64 {
-    // SAFETY: This clock accepts no arguments and has no loop affinity.
-    unsafe { ffi::uv_hrtime() }
+    ffi::uv_hrtime()
 }
 
 /// # Safety
@@ -60,8 +59,7 @@ pub(crate) fn wall_clock_millis() -> UvResult<i32> {
 }
 
 pub(crate) fn sleep_ms(ms: u32) {
-    // SAFETY: libuv sleeps for the given scalar millisecond count.
-    unsafe { ffi::uv_sleep(ms) }
+    ffi::uv_sleep(ms)
 }
 
 pub(crate) fn uptime_seconds() -> UvResult<f64> {
@@ -72,8 +70,7 @@ pub(crate) fn uptime_seconds() -> UvResult<f64> {
 }
 
 pub(crate) fn total_memory() -> u64 {
-    // SAFETY: This system query takes no arguments.
-    unsafe { ffi::uv_get_total_memory() }
+    ffi::uv_get_total_memory()
 }
 
 /// # Safety
@@ -299,8 +296,7 @@ pub(crate) unsafe fn mutex_unlock(mutex: *mut c_void) {
 }
 
 pub(crate) fn error_name(status: i32) -> *const u8 {
-    // SAFETY: libuv maps scalar error codes to its own error name strings.
-    unsafe { ffi::uv_err_name(status) }
+    ffi::uv_err_name(status)
 }
 
 // uv_lib_t is a native handle and error pointer on Unix and Windows.
@@ -378,8 +374,7 @@ pub(crate) fn gethostname() -> UvResult<CString> {
 }
 
 pub(crate) fn getpid() -> i32 {
-    // SAFETY: libuv queries the current process without accepting any arguments.
-    unsafe { ffi::uv_os_getpid() }
+    ffi::uv_os_getpid()
 }
 
 #[cfg(unix)]

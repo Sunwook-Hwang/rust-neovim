@@ -430,14 +430,6 @@ unsafe extern "C" {
     pub(crate) fn uv_pipe_chmod(handle: *mut c_void, flags: i32) -> i32;
     pub(crate) fn uv_tty_set_vterm_state(state: i32);
     pub(crate) fn uv_tty_get_vterm_state(state: *mut i32) -> i32;
-    pub(crate) fn uv_chdir(path: *const u8) -> i32;
-    pub(crate) fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
-    pub(crate) fn uv_dlclose(lib: *mut c_void);
-    pub(crate) fn uv_dlerror(lib: *const c_void) -> *const u8;
-    pub(crate) fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32;
-    pub(crate) fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr: *mut *mut c_void) -> i32;
-    pub(crate) fn uv_err_name(status: i32) -> *const u8;
-    pub(crate) fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
     pub(crate) fn uv_fs_access(
         loop_: *mut c_void,
         req: *mut c_void,
@@ -558,9 +550,6 @@ unsafe extern "C" {
         mtime: f64,
         callback: FsCallback,
     ) -> i32;
-    pub(crate) fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
-    pub(crate) fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
-    pub(crate) fn uv_os_unsetenv(name: *const u8) -> i32;
     pub(crate) fn uv_fileno(handle: *const c_void, fd: *mut c_void) -> i32;
     pub(crate) fn uv_pipe_init(loop_: *mut c_void, pipe: *mut c_void, ipc: i32) -> i32;
     pub(crate) fn uv_pipe_open(pipe: *mut c_void, fd: i32) -> i32;
@@ -574,8 +563,6 @@ unsafe extern "C" {
     ) -> i32;
     pub(crate) fn uv_req_size(kind: i32) -> usize;
     pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
-    pub(crate) fn uv_sleep(ms: u32);
-    pub(crate) fn uv_strerror(err: i32) -> *const u8;
     pub(crate) fn uv_tty_get_winsize(handle: *mut c_void, width: *mut i32, height: *mut i32)
     -> i32;
     pub(crate) fn uv_tty_init(loop_: *mut c_void, tty: *mut c_void, fd: i32, readable: i32) -> i32;
@@ -588,12 +575,8 @@ unsafe extern "C" {
         nbufs: u32,
         cb: *const c_void,
     ) -> i32;
-    pub(crate) fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
-    pub(crate) fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32;
-    pub(crate) fn uv_os_uname(name: *mut c_void) -> i32;
     pub(crate) fn uv_cpu_info(info: *mut *mut c_void, count: *mut i32) -> i32;
     pub(crate) fn uv_free_cpu_info(info: *mut c_void, count: i32);
-    pub(crate) fn uv_uptime(uptime: *mut f64) -> i32;
     pub(crate) fn uv_accept(server: *mut c_void, client: *mut c_void) -> i32;
     pub(crate) fn uv_async_init(
         loop_: *mut c_void,
@@ -710,15 +693,10 @@ unsafe extern "C" {
         cb: FsCallback,
     ) -> i32;
     pub(crate) fn uv_fs_close(l: *mut c_void, req: *mut c_void, fd: i32, cb: FsCallback) -> i32;
-    pub(crate) fn uv_translate_sys_error(error: i32) -> i32;
 
     // Clock and diagnostics helpers used by `logging` and `matches`.
-    pub(crate) fn uv_gettimeofday(tv: *mut c_void) -> i32;
     pub(crate) fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
-    pub(crate) fn uv_hrtime() -> u64;
     pub(crate) fn uv_now(loop_state: *const c_void) -> u64;
-    pub(crate) fn uv_clock_gettime(id: i32, time: *mut c_void) -> i32;
-    pub(crate) fn uv_get_total_memory() -> u64;
     pub(crate) fn uv_timer_get_due_in(timer: *mut c_void) -> u64;
     pub(crate) fn uv_handle_get_data(handle: *mut c_void) -> *mut c_void;
     #[cfg(windows)]
@@ -730,10 +708,6 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub(crate) fn uv_thread_detach(thread: *mut *mut c_void) -> i32;
 
-    pub(crate) fn uv_os_gethostname(buffer: *mut u8, size: *mut usize) -> i32;
-    pub(crate) fn uv_os_getpid() -> i32;
-    pub(crate) fn uv_os_get_passwd(passwd: *mut c_void) -> i32;
-    pub(crate) fn uv_os_free_passwd(passwd: *mut c_void);
     pub(crate) fn uv_interface_addresses(addresses: *mut *mut c_void, count: *mut i32) -> i32;
     pub(crate) fn uv_free_interface_addresses(addresses: *mut c_void, count: i32);
 
@@ -775,8 +749,6 @@ unsafe extern "C" {
         flags: u32,
     ) -> i32;
     pub(crate) fn uv_fs_event_stop(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_ip4_addr(ip: *const c_char, port: i32, address: *mut c_void) -> i32;
-    pub(crate) fn uv_ip6_addr(ip: *const c_char, port: i32, address: *mut c_void) -> i32;
     pub(crate) fn uv_pipe_connect2(
         request: *mut c_void,
         handle: *mut c_void,
@@ -811,8 +783,6 @@ unsafe extern "C" {
     pub(crate) fn uv_process_kill(handle: *mut c_void, signum: i32) -> i32;
 
     // f1 luv->Rust: timer/idle/check/prepare/tcp/udp/dns/poll/loop/metrics/sem/misc
-    pub(crate) fn uv_version() -> u32;
-    pub(crate) fn uv_version_string() -> *const c_char;
     pub(crate) fn uv_loop_alive(loop_: *const c_void) -> i32;
     pub(crate) fn uv_update_time(loop_: *mut c_void);
     pub(crate) fn uv_backend_fd(loop_: *const c_void) -> i32;
@@ -910,13 +880,6 @@ unsafe extern "C" {
         addr: *const c_void,
         flags: i32,
     ) -> i32;
-    pub(crate) fn uv_ip4_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32;
-    pub(crate) fn uv_ip6_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32;
-    pub(crate) fn uv_get_process_title(buffer: *mut c_char, size: usize) -> i32;
-    pub(crate) fn uv_set_process_title(title: *const c_char) -> i32;
-    pub(crate) fn uv_resident_set_memory(rss: *mut usize) -> i32;
-    pub(crate) fn uv_getrusage(rusage: *mut c_void) -> i32;
-    pub(crate) fn uv_getrusage_thread(rusage: *mut c_void) -> i32;
     pub(crate) fn uv_loop_configure(loop_: *mut c_void, option: i32, ...) -> i32;
     pub(crate) fn uv_udp_try_send2(
         handle: *mut c_void,
@@ -926,18 +889,8 @@ unsafe extern "C" {
         addrs: *mut *mut c_void,
         flags: u32,
     ) -> i32;
-    pub(crate) fn uv_os_getppid() -> i32;
-    pub(crate) fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32;
-    pub(crate) fn uv_os_setpriority(pid: i32, priority: i32) -> i32;
-    pub(crate) fn uv_available_parallelism() -> u32;
-    pub(crate) fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) -> i32;
-    pub(crate) fn uv_os_free_environ(envitems: *mut c_void, count: i32);
-    pub(crate) fn uv_loadavg(avg: *mut f64);
-    pub(crate) fn uv_if_indextoname(ifindex: u32, buffer: *mut c_char, size: *mut usize) -> i32;
-    pub(crate) fn uv_if_indextoiid(ifindex: u32, buffer: *mut c_char, size: *mut usize) -> i32;
-    pub(crate) fn uv_get_free_memory() -> u64;
-    pub(crate) fn uv_get_constrained_memory() -> u64;
-    pub(crate) fn uv_get_available_memory() -> u64;
     pub(crate) fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -> i32;
     pub(crate) fn uv_metrics_idle_time(loop_: *mut c_void) -> u64;
 }
+
+pub(crate) use crate::runtime_rs::uv::native::{dl::*, error::*, ip::*, os::*};

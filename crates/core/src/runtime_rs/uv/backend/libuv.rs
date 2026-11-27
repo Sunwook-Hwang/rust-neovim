@@ -24,13 +24,11 @@ unsafe fn with_request<T>(call: impl FnOnce(*mut c_void) -> T) -> T {
 }
 
 pub(crate) fn error_message(error: i32) -> *const u8 {
-    // SAFETY: libuv accepts any status code. The returned pointer is owned by libuv.
-    unsafe { ffi::uv_strerror(error) }
+    ffi::uv_strerror(error)
 }
 
 pub(crate) fn translate_sys_error(error: i32) -> i32 {
-    // SAFETY: this converts a scalar native error code without reading caller memory.
-    unsafe { ffi::uv_translate_sys_error(error) }
+    ffi::uv_translate_sys_error(error)
 }
 
 fn metadata(call: impl FnOnce(*mut c_void) -> i32) -> UvResult<Stat> {

@@ -293,8 +293,7 @@ fn encode_utf16_from_wtf8(raw: &[u8]) -> Vec<u16> {
 pub(super) fn register(module: &mut BuiltInModule) {
     // Version & system info
     bind!(module, "uv-version", 0, 0, |_args| {
-        // SAFETY: `uv_version` is a pure constant query.
-        i64::from(unsafe { libuv::uv_version() }).into_steelval()
+        i64::from(libuv::uv_version()).into_steelval()
     });
     bind!(module, "uv-version-string", 0, 0, |_args| {
         // SAFETY: `uv_version_string` returns a static NUL-terminated string.
@@ -304,8 +303,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
         Ok(s.into())
     });
     bind!(module, "uv-available-parallelism", 0, 0, |_args| {
-        // SAFETY: `uv_available_parallelism` is thread-safe and stateless.
-        i64::from(unsafe { libuv::uv_available_parallelism() }).into_steelval()
+        i64::from(libuv::uv_available_parallelism()).into_steelval()
     });
     bind!(module, "uv-cpumask-size", 0, 0, |_args| {
         let code = native::thread::uv_cpumask_size();
@@ -349,20 +347,16 @@ pub(super) fn register(module: &mut BuiltInModule) {
         })
     });
     bind!(module, "uv-get-free-memory", 0, 0, |_args| {
-        // SAFETY: stateless libuv query.
-        (unsafe { libuv::uv_get_free_memory() } as i64).into_steelval()
+        (libuv::uv_get_free_memory() as i64).into_steelval()
     });
     bind!(module, "uv-get-total-memory", 0, 0, |_args| {
-        // SAFETY: stateless libuv query.
-        (unsafe { libuv::uv_get_total_memory() } as i64).into_steelval()
+        (libuv::uv_get_total_memory() as i64).into_steelval()
     });
     bind!(module, "uv-get-constrained-memory", 0, 0, |_args| {
-        // SAFETY: stateless libuv query.
-        (unsafe { libuv::uv_get_constrained_memory() } as i64).into_steelval()
+        (libuv::uv_get_constrained_memory() as i64).into_steelval()
     });
     bind!(module, "uv-get-available-memory", 0, 0, |_args| {
-        // SAFETY: stateless libuv query.
-        (unsafe { libuv::uv_get_available_memory() } as i64).into_steelval()
+        (libuv::uv_get_available_memory() as i64).into_steelval()
     });
     bind!(module, "uv-loadavg", 0, 0, |_args| {
         let mut avg = [0.0f64; 3];
@@ -378,8 +372,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
     });
     bind!(module, "uv-sleep", 1, 1, |args| {
         let ms: u32 = integer(&args[0])?;
-        // SAFETY: `uv_sleep` sleeps the current thread for `ms` milliseconds.
-        unsafe { libuv::uv_sleep(ms) };
+        libuv::uv_sleep(ms);
         Ok(SteelVal::Void)
     });
     bind!(module, "uv-gettimeofday", 0, 0, |_args| {
@@ -435,12 +428,10 @@ pub(super) fn register(module: &mut BuiltInModule) {
 
     // Process & environment
     bind!(module, "uv-getpid", 0, 0, |_args| {
-        // SAFETY: stateless query.
-        i64::from(unsafe { libuv::uv_os_getpid() }).into_steelval()
+        i64::from(libuv::uv_os_getpid()).into_steelval()
     });
     bind!(module, "uv-os-getppid", 0, 0, |_args| {
-        // SAFETY: stateless query.
-        i64::from(unsafe { libuv::uv_os_getppid() }).into_steelval()
+        i64::from(libuv::uv_os_getppid()).into_steelval()
     });
     bind!(module, "uv-exepath", 0, 0, |_args| {
         let mut size = 4096usize;
@@ -538,8 +529,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
     bind!(module, "uv-os-setpriority", 2, 2, |args| {
         let pid: i32 = integer(&args[0])?;
         let prio: i32 = integer(&args[1])?;
-        // SAFETY: stateless libuv call.
-        let code = unsafe { libuv::uv_os_setpriority(pid, prio) };
+        let code = libuv::uv_os_setpriority(pid, prio);
         luv_result(status_ok(code), &[], |()| Ok(SteelVal::BoolV(true)))
     });
     bind!(module, "uv-setuid", 1, 1, |args| {

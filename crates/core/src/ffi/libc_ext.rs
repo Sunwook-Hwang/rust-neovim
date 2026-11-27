@@ -1,6 +1,6 @@
 //! Centralized `libc`, POSIX, and `iconv` external C bindings.
 
-use core::ffi::{c_char, c_int, c_long, c_ulong, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(all(test, target_os = "macos"), link(name = "iconv"))]
@@ -426,4 +426,88 @@ unsafe extern "C" {
     pub(crate) fn ftello(stream: *mut c_void) -> i64;
     #[cfg(windows)]
     pub(crate) fn _ftelli64(stream: *mut c_void) -> i64;
+    // Consolidated libuv native stateless OS / IP / dl bindings.
+    #[cfg(unix)]
+    pub(crate) fn if_nametoindex(ifname: *const c_char) -> u32;
+    #[cfg(unix)]
+    pub(crate) fn if_indextoname(ifindex: c_uint, ifname: *mut c_char) -> *mut c_char;
+    #[cfg(unix)]
+    pub(crate) fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn dlclose(handle: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn dlerror() -> *const c_char;
+    pub(crate) fn strdup(s: *const c_char) -> *mut c_char;
+    #[cfg(unix)]
+    pub(crate) fn clock_gettime(clk_id: c_int, tp: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn gettimeofday(tv: *mut c_void, tz: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getcwd(buf: *mut c_char, size: usize) -> *mut c_char;
+    #[cfg(unix)]
+    pub(crate) fn chdir(path: *const c_char) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getpid() -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getppid() -> c_int;
+    pub(crate) fn getenv(name: *const c_char) -> *const c_char;
+    #[cfg(unix)]
+    pub(crate) fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn unsetenv(name: *const c_char) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getloadavg(loadavg: *mut f64, nelem: c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getpriority(which: c_int, who: c_uint) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn setpriority(which: c_int, who: c_uint, prio: c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getrusage(who: c_int, usage: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn uname(buf: *mut c_void) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getpwuid_r(
+        uid: u32,
+        pwd: *mut c_void,
+        buf: *mut c_char,
+        buflen: usize,
+        result: *mut *mut c_void,
+    ) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn realpath(path: *const c_char, resolved: *mut c_char) -> *mut c_char;
+    #[cfg(unix)]
+    pub(crate) fn sysconf(name: c_int) -> c_long;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn clock_gettime_nsec_np(clk_id: c_int) -> u64;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn _NSGetExecutablePath(buf: *mut c_char, bufsize: *mut u32) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn mach_host_self() -> c_uint;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn host_statistics64(
+        host: c_uint,
+        flavor: c_int,
+        info: *mut c_void,
+        count: *mut c_uint,
+    ) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn task_info(
+        task: c_uint,
+        flavor: c_uint,
+        info: *mut c_void,
+        count: *mut c_uint,
+    ) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn mach_thread_self() -> c_uint;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn thread_info(
+        target_act: c_uint,
+        flavor: c_uint,
+        info: *mut c_void,
+        count: *mut c_uint,
+    ) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn mach_port_deallocate(task: c_uint, name: c_uint) -> c_int;
 }
