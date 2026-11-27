@@ -428,6 +428,12 @@ fn log_ts_query_event(kind: &str, top: u32, bot: u32) {
 }
 
 #[cfg(not(test))]
+type FencedBlockSpans = Vec<(String, Vec<AppliedSpan>)>;
+
+#[cfg(not(test))]
+type FencedTickEntry = (u32, u32, FencedBlockSpans);
+
+#[cfg(not(test))]
 struct CachedBufTree {
     cached_tick: i64,
     /// Byte length of the text the tree was parsed from (checks the edit log is complete).
@@ -441,6 +447,12 @@ struct CachedBufTree {
     inline_span_cache: HashMap<String, Vec<AppliedSpan>>,
     /// Content-keyed cache of relative fenced code block spans keyed by `(lang, content)`.
     fenced_span_cache: HashMap<(String, String), Vec<AppliedSpan>>,
+    /// Content-keyed cache of 2-level nested Markdown fenced block spans keyed by outer markdown text.
+    nested_md_span_cache: HashMap<String, FencedBlockSpans>,
+    /// Tick-scoped cache of already-shifted fenced block spans for `fenced_tick_cache_tick`,
+    /// avoiding repeated per-line AST walks, buffer reads, and span clones across a redraw.
+    fenced_tick_cache_tick: i64,
+    fenced_tick_blocks: Vec<FencedTickEntry>,
     /// Incrementally-updated `markdown_inline` tree for oversized (`> 64`-line) inline nodes.
     inline_tree_cache: Option<CachedInlineTree>,
     /// Edits applied during the most recent block-level incremental re-parse (for inline reuse).
@@ -1855,6 +1867,115 @@ struct FencedCodeBlock {
     start_col: u32,
     end_row: u32,
     end_col: u32,
+    /// `(abs_row, col_len)` for each `block_continuation` child inside `code_fence_content`
+    /// (e.g. `> ` prefixes when a fenced code block sits inside a blockquote).
+    continuations: Vec<(u32, u32)>,
+}
+
+/// Strips `block_continuation` prefixes (e.g. `> ` in blockquotes) from continuation rows of a
+/// fenced code block slice and returns `(cleaned_text, per_row_col_offsets)` so parsed spans
+/// can be mapped back to exact buffer coordinates.
+fn strip_fenced_block_continuations(
+    raw: &str,
+    start_row: u32,
+    start_col: u32,
+    continuations: &[(u32, u32)],
+) -> (String, Vec<u32>) {
+    if continuations.is_empty() {
+        return (raw.to_owned(), vec![start_col]);
+    }
+    let max_rel = continuations
+        .iter()
+        .filter_map(|&(r, _)| r.checked_sub(start_row))
+        .max()
+        .unwrap_or(0) as usize;
+    let mut prefix_by_rel = vec![0u32; max_rel + 1];
+    for &(r, c) in continuations {
+        if let Some(rel) = r.checked_sub(start_row) {
+            let slot = &mut prefix_by_rel[rel as usize];
+            if c > *slot {
+                *slot = c;
+            }
+        }
+    }
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut offsets: Vec<u32> = Vec::with_capacity(max_rel + 1);
+    for (idx, segment) in raw.split_inclusive('\n').enumerate() {
+        if idx == 0 {
+            offsets.push(start_col);
+            cleaned.push_str(segment);
+        } else {
+            let prefix_len = prefix_by_rel.get(idx).copied().unwrap_or(0);
+            let strip = (prefix_len as usize).min(segment.len());
+            // Ensure UTF-8 boundary safety even if tree-sitter points fall mid-codepoint.
+            let mut safe_strip = strip;
+            while safe_strip > 0 && !segment.is_char_boundary(safe_strip) {
+                safe_strip -= 1;
+            }
+            offsets.push(safe_strip as u32);
+            cleaned.push_str(&segment[safe_strip..]);
+        }
+    }
+    if offsets.is_empty() {
+        offsets.push(start_col);
+    }
+    (cleaned, offsets)
+}
+
+/// Shifts relative spans into outer coordinates using per-row column offsets.
+fn shift_spans_with_row_offsets(
+    relative: &[AppliedSpan],
+    row_offset: u32,
+    row_col_offsets: &[u32],
+) -> Vec<AppliedSpan> {
+    let col_off =
+        |rel_row: u32| -> u32 { row_col_offsets.get(rel_row as usize).copied().unwrap_or(0) };
+    let mut out = Vec::with_capacity(relative.len());
+    for span in relative {
+        out.push(AppliedSpan {
+            start_row: row_offset + span.start_row,
+            start_col: col_off(span.start_row) + span.start_col,
+            end_row: row_offset + span.end_row,
+            end_col: col_off(span.end_row) + span.end_col,
+            capture: span.capture.clone(),
+            priority: span.priority,
+            conceal: span.conceal.clone(),
+            url: span.url.clone(),
+            pattern_index: span.pattern_index,
+        });
+    }
+    out
+}
+
+/// Slices a UTF-8 string by 0-based `(start_row, start_col)..(end_row, end_col)` byte points.
+fn slice_text_by_points(text: &str, sr: u32, sc: u32, er: u32, ec: u32) -> String {
+    let mut out = String::new();
+    for (row_idx, line) in text.split('\n').enumerate() {
+        let r = row_idx as u32;
+        if r < sr {
+            continue;
+        }
+        if r > er {
+            break;
+        }
+        let lo = if r == sr {
+            (sc as usize).min(line.len())
+        } else {
+            0
+        };
+        let hi = if r == er {
+            (ec as usize).min(line.len())
+        } else {
+            line.len()
+        };
+        if r > sr {
+            out.push('\n');
+        }
+        if lo < hi && line.is_char_boundary(lo) && line.is_char_boundary(hi) {
+            out.push_str(&line[lo..hi]);
+        }
+    }
+    out
 }
 
 /// Normalizes a Markdown fenced code block info string (e.g. ```` ```lua ````, ```` ```py ````)
@@ -1888,12 +2009,12 @@ fn resolve_fenced_code_lang(info: &str) -> Option<String> {
 #[cfg(not(test))]
 unsafe fn collect_fenced_code_blocks_in_range(
     node: TsNode,
-    buf_ptr: *mut c_void,
+    read_points: &impl Fn(u32, u32, u32, u32) -> String,
     top: u32,
     bot: u32,
     out: &mut Vec<FencedCodeBlock>,
 ) {
-    // SAFETY: `node` belongs to a live `TSTree` and `buf_ptr` is a live `buf_T`.
+    // SAFETY: `node` belongs to a live `TSTree`.
     unsafe {
         let sp = ts_node_start_point(node);
         let ep = ts_node_end_point(node);
@@ -1905,6 +2026,7 @@ unsafe fn collect_fenced_code_blocks_in_range(
             let n = ts_node_named_child_count(node);
             let mut lang: Option<String> = None;
             let mut content_range: Option<(u32, u32, u32, u32)> = None;
+            let mut continuations: Vec<(u32, u32)> = Vec::new();
             for i in 0..n {
                 let child = ts_node_named_child(node, i);
                 let cty = ts_node_type(child);
@@ -1915,9 +2037,7 @@ unsafe fn collect_fenced_code_blocks_in_range(
                     b"info_string" => {
                         let csp = ts_node_start_point(child);
                         let cep = ts_node_end_point(child);
-                        let info = read_buffer_points_text(
-                            buf_ptr, csp.row, csp.column, cep.row, cep.column,
-                        );
+                        let info = read_points(csp.row, csp.column, cep.row, cep.column);
                         lang = resolve_fenced_code_lang(&info);
                     }
                     b"code_fence_content" => {
@@ -1925,6 +2045,21 @@ unsafe fn collect_fenced_code_blocks_in_range(
                         let cep = ts_node_end_point(child);
                         if (csp.row, csp.column) < (cep.row, cep.column) {
                             content_range = Some((csp.row, csp.column, cep.row, cep.column));
+                            let cn = ts_node_named_child_count(child);
+                            for ci in 0..cn {
+                                let cc = ts_node_named_child(child, ci);
+                                let ccty = ts_node_type(cc);
+                                if !ccty.is_null()
+                                    && CStr::from_ptr(ccty.cast()).to_bytes()
+                                        == b"block_continuation"
+                                {
+                                    let bsp = ts_node_start_point(cc);
+                                    let bep = ts_node_end_point(cc);
+                                    if bsp.row == bep.row && bep.column > 0 {
+                                        continuations.push((bsp.row, bep.column));
+                                    }
+                                }
+                            }
                         }
                     }
                     _ => {}
@@ -1940,6 +2075,7 @@ unsafe fn collect_fenced_code_blocks_in_range(
                     start_col: sc,
                     end_row: er,
                     end_col: ec,
+                    continuations,
                 });
             }
             return;
@@ -1948,7 +2084,7 @@ unsafe fn collect_fenced_code_blocks_in_range(
         for i in 0..n {
             collect_fenced_code_blocks_in_range(
                 ts_node_named_child(node, i),
-                buf_ptr,
+                read_points,
                 top,
                 bot,
                 out,
@@ -1958,18 +2094,54 @@ unsafe fn collect_fenced_code_blocks_in_range(
 }
 
 #[cfg(not(test))]
+fn filter_fenced_spans_for_range(
+    entries: &[(String, Vec<AppliedSpan>)],
+    top: u32,
+    bot: u32,
+) -> Vec<(String, Vec<AppliedSpan>)> {
+    let mut out = Vec::with_capacity(entries.len());
+    for (lang, spans) in entries {
+        let matched: Vec<AppliedSpan> = spans
+            .iter()
+            .filter(|s| s.end_row >= top && s.start_row <= bot)
+            .cloned()
+            .collect();
+        if !matched.is_empty() {
+            out.push((lang.clone(), matched));
+        }
+    }
+    out
+}
+
+#[cfg(not(test))]
 unsafe fn query_fenced_code_block_spans(
     cached: &mut CachedBufTree,
     buf_ptr: *mut c_void,
     top: u32,
     bot: u32,
 ) -> Vec<(String, Vec<AppliedSpan>)> {
+    if cached.fenced_tick_cache_tick != cached.cached_tick {
+        cached.fenced_tick_blocks.clear();
+        cached.fenced_tick_cache_tick = cached.cached_tick;
+    } else if top == bot
+        && let Some((_, _, entries)) = cached
+            .fenced_tick_blocks
+            .iter()
+            .find(|(sr, er, _)| *sr <= top && top <= *er)
+    {
+        return filter_fenced_spans_for_range(entries, top, bot);
+    }
+
     let mut blocks = Vec::new();
+    let read_buf = |sr, sc, er, ec| {
+        // SAFETY: `buf_ptr` is a live `buf_T` on the main editor thread.
+        unsafe { read_buffer_points_text(buf_ptr, sr, sc, er, ec) }
+    };
     // SAFETY: `cached.tree` is non-null and `buf_ptr` is live on the main editor thread.
     unsafe {
         collect_fenced_code_blocks_in_range(
             ts_tree_root_node(cached.tree),
-            buf_ptr,
+            &read_buf,
             top,
             bot,
             &mut blocks,
@@ -1977,37 +2149,142 @@ unsafe fn query_fenced_code_block_spans(
     }
     let mut results = Vec::with_capacity(blocks.len());
     for block in blocks {
+        if let Some((_, _, entries)) = cached
+            .fenced_tick_blocks
+            .iter()
+            .find(|(sr, er, _)| *sr == block.start_row && *er == block.end_row)
+        {
+            results.extend(filter_fenced_spans_for_range(entries, top, bot));
+            continue;
+        }
         let Ok(inj_ts_lang) = load_ts_language(&block.lang) else {
             continue;
         };
-        // SAFETY: `buf_ptr` is a live `buf_T` and `block` coordinates came from its parsed tree.
-        let slice = unsafe {
-            read_buffer_points_text(
-                buf_ptr,
-                block.start_row,
-                block.start_col,
-                block.end_row,
-                block.end_col,
-            )
-        };
+        let slice = read_buf(
+            block.start_row,
+            block.start_col,
+            block.end_row,
+            block.end_col,
+        );
         if slice.is_empty() {
             continue;
         }
-        let cache_key = (block.lang.clone(), slice);
+        let (cleaned, row_offsets) = strip_fenced_block_continuations(
+            &slice,
+            block.start_row,
+            block.start_col,
+            &block.continuations,
+        );
+        let cache_key = (block.lang.clone(), cleaned);
+        let mut block_entries: Vec<(String, Vec<AppliedSpan>)> = Vec::new();
         let shifted = if let Some(rel) = cached.fenced_span_cache.get(&cache_key) {
-            shift_spans(rel, block.start_row, block.start_col)
+            shift_spans_with_row_offsets(rel, block.start_row, &row_offsets)
         } else {
             // SAFETY: `inj_ts_lang` is a resident `TSLanguage *`.
             let rel = unsafe { query_spans_on_text(inj_ts_lang, &block.lang, &cache_key.1, 0, 0) };
-            let shifted = shift_spans(&rel, block.start_row, block.start_col);
+            let shifted = shift_spans_with_row_offsets(&rel, block.start_row, &row_offsets);
             if cached.fenced_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
                 cached.fenced_span_cache.clear();
             }
-            cached.fenced_span_cache.insert(cache_key, rel);
+            cached.fenced_span_cache.insert(cache_key.clone(), rel);
             shifted
         };
         if !shifted.is_empty() {
-            results.push((block.lang, shifted));
+            block_entries.push((block.lang.clone(), shifted));
+        }
+
+        // 2-level nested injection (e.g. ````markdown containing ```lua).
+        if block.lang == "markdown" {
+            if let Some(cached_nested) = cached.nested_md_span_cache.get(&cache_key.1) {
+                for (inner_lang, in_outer) in cached_nested {
+                    let in_buf =
+                        shift_spans_with_row_offsets(in_outer, block.start_row, &row_offsets);
+                    if !in_buf.is_empty() {
+                        block_entries.push((inner_lang.clone(), in_buf));
+                    }
+                }
+            } else {
+                let mut nested_entries: Vec<(String, Vec<AppliedSpan>)> = Vec::new();
+                // SAFETY: `inj_ts_lang` is a resident `TSLanguage *`; `inner_tree` is freed below.
+                unsafe {
+                    let inner_tree = parse_text_to_tree(inj_ts_lang, cache_key.1.as_bytes());
+                    if !inner_tree.is_null() {
+                        let mut inner_blocks = Vec::new();
+                        let read_slice =
+                            |sr, sc, er, ec| slice_text_by_points(&cache_key.1, sr, sc, er, ec);
+                        collect_fenced_code_blocks_in_range(
+                            ts_tree_root_node(inner_tree),
+                            &read_slice,
+                            0,
+                            u32::MAX,
+                            &mut inner_blocks,
+                        );
+                        for ib in inner_blocks {
+                            let Ok(inner_ts_lang) = load_ts_language(&ib.lang) else {
+                                continue;
+                            };
+                            let inner_raw =
+                                read_slice(ib.start_row, ib.start_col, ib.end_row, ib.end_col);
+                            if inner_raw.is_empty() {
+                                continue;
+                            }
+                            let (inner_cleaned, inner_offsets) = strip_fenced_block_continuations(
+                                &inner_raw,
+                                ib.start_row,
+                                ib.start_col,
+                                &ib.continuations,
+                            );
+                            let inner_key = (ib.lang.clone(), inner_cleaned);
+                            let in_outer =
+                                if let Some(rel) = cached.fenced_span_cache.get(&inner_key) {
+                                    shift_spans_with_row_offsets(rel, ib.start_row, &inner_offsets)
+                                } else {
+                                    let rel = query_spans_on_text(
+                                        inner_ts_lang,
+                                        &ib.lang,
+                                        &inner_key.1,
+                                        0,
+                                        0,
+                                    );
+                                    let mapped = shift_spans_with_row_offsets(
+                                        &rel,
+                                        ib.start_row,
+                                        &inner_offsets,
+                                    );
+                                    if cached.fenced_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                                        cached.fenced_span_cache.clear();
+                                    }
+                                    cached.fenced_span_cache.insert(inner_key, rel);
+                                    mapped
+                                };
+                            if !in_outer.is_empty() {
+                                let in_buf = shift_spans_with_row_offsets(
+                                    &in_outer,
+                                    block.start_row,
+                                    &row_offsets,
+                                );
+                                if !in_buf.is_empty() {
+                                    block_entries.push((ib.lang.clone(), in_buf));
+                                }
+                                nested_entries.push((ib.lang, in_outer));
+                            }
+                        }
+                        ts_tree_delete(inner_tree);
+                    }
+                }
+                if cached.nested_md_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                    cached.nested_md_span_cache.clear();
+                }
+                cached
+                    .nested_md_span_cache
+                    .insert(cache_key.1, nested_entries);
+            }
+        }
+        results.extend(filter_fenced_spans_for_range(&block_entries, top, bot));
+        if cached.fenced_tick_blocks.len() < MAX_INLINE_SPAN_CACHE {
+            cached
+                .fenced_tick_blocks
+                .push((block.start_row, block.end_row, block_entries));
         }
     }
     results
@@ -2684,6 +2961,9 @@ pub fn foldexpr_in_editor(
                     pending_dirty_rows: Vec::new(),
                     inline_span_cache: HashMap::new(),
                     fenced_span_cache: HashMap::new(),
+                    nested_md_span_cache: HashMap::new(),
+                    fenced_tick_cache_tick: -1,
+                    fenced_tick_blocks: Vec::new(),
                     inline_tree_cache: None,
                     last_applied_edits: Vec::new(),
                     async_job: None,
@@ -2885,6 +3165,9 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             pending_dirty_rows: Vec::new(),
             inline_span_cache: HashMap::new(),
             fenced_span_cache: HashMap::new(),
+            nested_md_span_cache: HashMap::new(),
+            fenced_tick_cache_tick: -1,
+            fenced_tick_blocks: Vec::new(),
             inline_tree_cache: None,
             last_applied_edits: Vec::new(),
             async_job: None,
@@ -4645,6 +4928,34 @@ mod tests {
         assert_eq!(resolve_fenced_code_lang(".rs"), Some("rust".to_string()));
         assert_eq!(resolve_fenced_code_lang("sh"), Some("bash".to_string()));
         assert_eq!(resolve_fenced_code_lang("   "), None);
+    }
+
+    #[test]
+    fn strip_fenced_block_continuations_and_shift_offsets() {
+        // Mirrors:
+        //   row 3: "> local x = 42"   (start_col = 2)
+        //   row 4: "> return x + 1"   (block_continuation col 0..2)
+        let raw = "local x = 42\n> return x + 1\n";
+        let (cleaned, offsets) = strip_fenced_block_continuations(raw, 3, 2, &[(4, 2)]);
+        assert_eq!(cleaned, "local x = 42\nreturn x + 1\n");
+        assert_eq!(offsets, vec![2, 2]);
+        let rel = vec![AppliedSpan {
+            start_row: 1,
+            start_col: 0,
+            end_row: 1,
+            end_col: 6,
+            capture: "keyword.return".to_string(),
+            priority: 100,
+            pattern_index: 0,
+            conceal: None,
+            url: None,
+        }];
+        let shifted = shift_spans_with_row_offsets(&rel, 3, &offsets);
+        assert_eq!(shifted[0].start_row, 4);
+        assert_eq!(shifted[0].start_col, 2);
+        assert_eq!(shifted[0].end_row, 4);
+        assert_eq!(shifted[0].end_col, 8);
+        assert_eq!(slice_text_by_points(&cleaned, 1, 0, 1, 6), "return");
     }
 
     fn dummy_span(sr: u32, er: u32, cap: &str) -> AppliedSpan {
