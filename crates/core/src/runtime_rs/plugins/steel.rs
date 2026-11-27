@@ -327,7 +327,20 @@ fn comment_toggle_lines(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn version_parse(s: String) -> Result<SteelVal, SteelErr> {
-    guard(|| match version::parse(&s) {
+    guard(|| Ok(version_hash(version::parse(&s))))
+}
+
+fn version_parse_strict(s: String) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        Ok(version_hash(version::parse_with_opts(
+            &s,
+            version::ParseOpts { strict: true },
+        )))
+    })
+}
+
+fn version_hash(parsed: Option<version::Version>) -> SteelVal {
+    match parsed {
         Some(v) => {
             let mut entries = vec![
                 ("major", SteelVal::IntV(v.major as isize)),
@@ -340,10 +353,10 @@ fn version_parse(s: String) -> Result<SteelVal, SteelErr> {
             if let Some(build) = v.build {
                 entries.push(("build", SteelVal::StringV(build.into())));
             }
-            Ok(make_hash(entries))
+            make_hash(entries)
         }
-        None => Ok(SteelVal::BoolV(false)),
-    })
+        None => SteelVal::BoolV(false),
+    }
 }
 
 fn parse_version_pair(a: &str, b: &str) -> Result<(version::Version, version::Version), SteelErr> {
@@ -395,6 +408,7 @@ pub(crate) fn module() -> BuiltInModule {
         Arity::Exact(2),
     );
     m.register_fn("version-parse", version_parse);
+    m.register_fn("version-parse-strict", version_parse_strict);
     m.register_fn("version-lt", version_lt);
     m.register_fn("version-eq", version_eq);
     m.register_fn("version-gt", version_gt);
@@ -517,6 +531,8 @@ mod tests {
                   (hash-get v "minor")
                   (hash-get v "patch")
                   (version-parse "no-digits")
+                  (version-parse-strict "1.0")
+                  (hash-get (version-parse-strict "1.2.3") "patch")
                   (version-lt "1.0.0-alpha" "1.0.0")
                   (version-eq "1.0.0+a" "1.0.0+b")
                   (version-gt "2.0.0" "1.9.9"))
@@ -525,7 +541,7 @@ mod tests {
             .expect("version functions failed");
         assert_eq!(
             format!("{:?}", res.last().unwrap()),
-            r#"'(1 2 3 #false #true #true #true)"#
+            r#"'(1 2 3 #false #false 3 #true #true #true)"#
         );
     }
 }

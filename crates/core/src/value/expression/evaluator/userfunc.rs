@@ -880,6 +880,18 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                 #[cfg(feature = "steel")]
                 {
                     let key_bytes = core::slice::from_raw_parts(key, length);
+                    if let Some(function) = e
+                        .is_lua_partial(partial)
+                        .then(|| crate::steel::commands::lua_override_for(key_bytes))
+                        .flatten()
+                    {
+                        argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
+                        error = 5;
+                        crate::steel::commands::call_function(function, args, count, result);
+                        retired::update_force_abort();
+                        ret = 1;
+                        break 'dispatch;
+                    }
                     let steel_name = if e.is_steel_partial(partial) {
                         Some(key_bytes)
                     } else {

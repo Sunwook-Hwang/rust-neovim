@@ -216,20 +216,35 @@ pub(crate) unsafe extern "C" fn f_steeleval(args: *mut Value, ret: *mut Value, _
     });
 }
 
+type Registry = std::thread::LocalKey<core::cell::RefCell<std::collections::HashMap<String, i32>>>;
+
 thread_local! {
     static EXPORTS: core::cell::RefCell<std::collections::HashMap<String, i32>> =
+        core::cell::RefCell::default();
+    /// `v:lua.<name>` calls the runtime's built-in plugins answer in Steel mode.
+    /// Kept apart from [`EXPORTS`] so a user's `v:steel` name never shadows Lua.
+    static LUA_OVERRIDES: core::cell::RefCell<std::collections::HashMap<String, i32>> =
         core::cell::RefCell::default();
 }
 
 /// A module can expose a private closure as `v:steel.Name` without creating a
 /// global Steel binding. Replacing a name releases the old root.
 fn export(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    register(&EXPORTS, "steel-export!", args)
+}
+
+/// The runtime's built-in plugins answer `v:lua.<name>` with a Steel procedure.
+fn lua_override(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    register(&LUA_OVERRIDES, "lua-override!", args)
+}
+
+fn register(table: &'static Registry, who: &str, args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let name = match &args[0] {
         SteelVal::StringV(s) | SteelVal::SymbolV(s) => s.as_str(),
         _ => {
-            return Err(runtime::generic(
-                "steel-export!: expected a string or symbol",
-            ));
+            return Err(runtime::generic(format!(
+                "{who}: expected a string or symbol"
+            )));
         }
     };
     if name.is_empty()
@@ -237,15 +252,15 @@ fn export(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'\''))
     {
-        return Err(runtime::generic(
-            "steel-export!: invalid Vimscript function name",
-        ));
+        return Err(runtime::generic(format!(
+            "{who}: invalid Vimscript function name"
+        )));
     }
     if !args[1].is_function() {
-        return Err(runtime::generic("steel-export!: expected a procedure"));
+        return Err(runtime::generic(format!("{who}: expected a procedure")));
     }
     let id = super::register_ref(args[1].clone())?;
-    if let Some(old) = EXPORTS.with_borrow_mut(|exports| exports.insert(name.to_owned(), id)) {
+    if let Some(old) = table.with_borrow_mut(|names| names.insert(name.to_owned(), id)) {
         super::free_ref(old);
     }
     Ok(SteelVal::Void)
@@ -254,6 +269,7 @@ fn export(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 pub(super) fn clear_exports() {
     // Runtime shutdown clears the root table immediately after this.
     EXPORTS.with_borrow_mut(|exports| exports.clear());
+    LUA_OVERRIDES.with_borrow_mut(|overrides| overrides.clear());
     NOTIFY_HANDLER.set(None);
 }
 
@@ -331,15 +347,28 @@ fn notify_call(
 }
 
 pub(super) fn module() -> steel::steel_vm::builtin::BuiltInModule {
+    builtin_module("rvim/steel", "steel-export!", export)
+}
+
+/// Only `runtime/scm/rvim/builtin_plugins.scm` requires this module.
+pub(super) fn lua_override_module() -> steel::steel_vm::builtin::BuiltInModule {
+    builtin_module("rvim/%lua-override", "lua-override!", lua_override)
+}
+
+fn builtin_module(
+    module_name: &'static str,
+    name: &'static str,
+    func: fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+) -> steel::steel_vm::builtin::BuiltInModule {
     use steel::steel_vm::builtin::{
         Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
     };
 
-    let mut module = BuiltInModule::new("rvim/steel");
+    let mut module = BuiltInModule::new(module_name);
     module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "steel-export!",
+        name,
         aliases: &[],
-        func: BuiltInFunctionType::Reference(export),
+        func: BuiltInFunctionType::Reference(func),
         arity: Arity::Exact(2),
         doc: None,
         is_const: false,
@@ -425,6 +454,30 @@ fn named_function(name: &str) -> Result<SteelVal, SteelErr> {
             "v:steel.{name} is not a procedure"
         )))
     }
+}
+
+/// The Steel procedure that answers `v:lua.<name>`, if a built-in plugin
+/// registered one with `lua-override!`.
+pub(crate) fn lua_override_for(name: &[u8]) -> Option<SteelVal> {
+    let name = std::str::from_utf8(name).ok()?;
+    LUA_OVERRIDES.with_borrow(|overrides| overrides.get(name).and_then(|&id| super::ref_value(id)))
+}
+
+/// SAFETY: the dispatcher owns `argc` initialized arguments and the writable result.
+pub(crate) unsafe fn call_function(
+    function: SteelVal,
+    args: *mut Value,
+    argc: i32,
+    ret: *mut Value,
+) {
+    report_result(|| {
+        // SAFETY: this dispatch runs on the editor thread.
+        if unsafe { retired_check_secure() } {
+            return Ok(());
+        }
+        // SAFETY: arguments remain valid until the synchronous editor call returns.
+        unsafe { call_typvals(function, args, argc, ret) }
+    });
 }
 
 pub(crate) fn function_exists(name: &[u8]) -> bool {

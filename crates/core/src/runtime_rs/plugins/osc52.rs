@@ -256,7 +256,8 @@ pub(crate) fn build_paste_request(target: ClipboardTarget) -> String {
 }
 
 /// Parses an OSC 52 paste response matching `\x1b]52;\w?;([A-Za-z0-9+/=]*)`
-/// and returns the decoded clipboard contents.
+/// and returns the decoded clipboard contents. Bytes that are not UTF-8 become
+/// U+FFFD, so a binary clipboard still answers the paste instead of timing out.
 pub(crate) fn parse_paste_response(seq: &str) -> Option<String> {
     let start = seq.find("\x1b]52;")?;
     let rest = &seq[start + 5..];
@@ -274,7 +275,7 @@ pub(crate) fn parse_paste_response(seq: &str) -> Option<String> {
         .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
         .count();
     let decoded = base64_decode(&payload_rest[..payload_len])?;
-    String::from_utf8(decoded).ok()
+    Some(String::from_utf8_lossy(&decoded).into_owned())
 }
 
 /// Registers the `nvim.osc52` augroup with `UIEnter` and `UILeave` autocmds.
@@ -365,5 +366,10 @@ mod tests {
             Some(String::new())
         );
         assert_eq!(parse_paste_response("invalid"), None);
+        // "\xff\xfe" is not UTF-8.
+        assert_eq!(
+            parse_paste_response("\x1b]52;c;//4=\x1b\\"),
+            Some("\u{fffd}\u{fffd}".to_string())
+        );
     }
 }

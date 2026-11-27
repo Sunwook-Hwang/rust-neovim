@@ -1,5 +1,6 @@
 ;; rvim/builtin_plugins — Native Steel replacements for upstream
-;; `runtime/plugin/{man,net,osc52,shada,spellfile}.lua` in Steel startup mode.
+;; `runtime/plugin/{man,net,osc52,shada,spellfile}.lua` and the `v:lua` calls in
+;; `autoload/provider/clipboard.vim` in Steel startup mode.
 ;; Used when initialized from a `.scm` config so those runtime `.lua` files are
 ;; never executed. The user `init.scm` compile unit requires this module, so its
 ;; startup image caches it; `load_plugins()` then calls
@@ -11,6 +12,8 @@
 (require-builtin rvim/stdlib-native)
 (require-builtin rvim/system)
 (require-builtin rvim/schedule-native)
+(require-builtin rvim/%lua-override)
+(require-builtin rvim/wait)
 
 (define *bp-esc* (string (integer->char 27)))
 
@@ -573,10 +576,112 @@
             (when enabled
               (bp-editorconfig-apply buf))))))))
 
+;; ---------------------------------------------------------------------------
+;; 7. autoload/provider/clipboard.vim
+;; ---------------------------------------------------------------------------
+;; The clipboard provider reaches Lua through `v:lua` for its OSC 52 provider
+;; and its tmux version check. `lua-override!` makes a `v:lua.<name>` call run
+;; the given Steel procedure, so these answer those calls in Steel mode.
+
+(define (bp-osc52-copy reg)
+  (lambda (lines . _regtype)
+    (osc52-send (osc52-copy-sequence reg lines))))
+
+(define (bp-osc52-paste reg)
+  (let ((clipboard (if (equal? reg "+") "c" "p")))
+    (lambda ()
+      (let* ((contents #f)
+             (id (nvim_create_autocmd
+                   "TermResponse"
+                   (hash
+                     "callback"
+                     (lambda (ev)
+                       (let* ((data (bp-hash-get ev "data" (hash)))
+                              (resp (bp-hash-get data "sequence" #f))
+                              (parsed (and (string? resp) (osc52-parse-paste resp))))
+                         (when parsed
+                           (set! contents parsed))
+                         (if parsed #t #f)))))))
+        (osc52-send (string-append *bp-esc* "]52;" clipboard ";?" *bp-esc* "\\"))
+        (let* ((received? (lambda () (not (equal? contents #f))))
+               (res (wait 1000 received?))
+               (res (if (equal? (vector-ref res 0) #f)
+                        (if (equal? (vector-ref res 1) -1)
+                            (begin
+                              (nvim_echo
+                                (vector (vector "Waiting for OSC 52 response from the terminal. Press Ctrl-C to interrupt..."))
+                                #f
+                                (hash))
+                              (wait 9000 received?))
+                            res)
+                        res)))
+          (if (vector-ref res 0)
+              contents
+              (begin
+                (nvim_del_autocmd id)
+                (cond
+                  ((equal? (vector-ref res 1) -1)
+                   (nvim_echo
+                     (vector (vector "Timed out waiting for a clipboard response from the terminal" "WarningMsg"))
+                     #t
+                     (hash)))
+                  ((equal? (vector-ref res 1) -2)
+                   (nvim_echo (vector (vector "")) #f (hash))))
+                0)))))))
+
+;; `vim.version.parse(version, opts)`: nil (not false) for an invalid string;
+;; `opts.strict` rejects "1.0", "3.2a" and other non-conforming strings.
+(define (bp-version-invalid v)
+  (error (if (string? v)
+             (string-append "invalid version: \"" v "\"")
+             "invalid version")))
+
+(define (bp-version-parse version . opts)
+  (unless (string? version)
+    (bp-version-invalid version))
+  (let* ((o (if (null? opts) void (car opts)))
+         (strict (and (hash? o) (bp-truthy? (bp-hash-get o "strict" #f)))))
+    (or (if strict (version-parse-strict version) (version-parse version))
+        void)))
+
+;; `vim.version.lt(v1, v2)`. Each side is a version dict, a `[major, minor, patch]`
+;; list, or a string parsed as `vim.version.cmp` does (not strict).
+(define (bp-version->string v)
+  (cond
+    ((string? v)
+     (if (version-parse v) v (bp-version-invalid v)))
+    ;; Lua reads a table without `major` as a list; a dict has no list items.
+    ((and (hash? v) (not (hash-contains? v "major"))) "0.0.0")
+    ((hash? v)
+     (let ((pre (bp-hash-get v "prerelease" #f)))
+       (string-append
+         (number->string (bp-hash-get v "major" 0)) "."
+         (number->string (bp-hash-get v "minor" 0)) "."
+         (number->string (bp-hash-get v "patch" 0))
+         (if (string? pre) (string-append "-" pre) ""))))
+    ((or (vector? v) (list? v))
+     (let* ((xs (if (vector? v) (vector->list v) v))
+            (part (lambda (i) (if (> (length xs) i) (list-ref xs i) 0))))
+       (string-append
+         (number->string (part 0)) "."
+         (number->string (part 1)) "."
+         (number->string (part 2)))))
+    (else (bp-version-invalid v))))
+
+(define (bp-version-lt v1 v2)
+  (version-lt (bp-version->string v1) (bp-version->string v2)))
+
+(define (bp-register-clipboard-provider)
+  (lua-override! "require'vim.ui.clipboard.osc52'.copy" bp-osc52-copy)
+  (lua-override! "require'vim.ui.clipboard.osc52'.paste" bp-osc52-paste)
+  (lua-override! "vim.version.parse" bp-version-parse)
+  (lua-override! "vim.version.lt" bp-version-lt))
+
 (define (rvim/builtin-plugins-register!)
   (bp-register-editorconfig)
   (bp-register-man)
   (bp-register-net)
   (bp-register-osc52)
   (bp-register-shada)
-  (bp-register-spellfile))
+  (bp-register-spellfile)
+  (bp-register-clipboard-provider))
