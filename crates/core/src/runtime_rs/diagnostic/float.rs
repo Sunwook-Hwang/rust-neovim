@@ -168,10 +168,12 @@ pub fn build_float_content(
                 ""
             };
             let text = format!("{prefix}{part}{suffix}");
+            let col_start = prefix.len() as u32;
+            let col_end = (prefix.len() + part.len()) as u32;
             highlights.push(FloatHighlightSpan {
                 line: line_idx,
-                col_start: 0,
-                col_end: text.len() as u32,
+                col_start,
+                col_end,
                 hl_group,
             });
             lines.push(text);
@@ -218,6 +220,10 @@ mod tests {
         assert_eq!(cursor.lines, vec!["rust-analyzer: under cursor"]);
         assert_eq!(cursor.highlights.len(), 1);
         assert_eq!(cursor.highlights[0].hl_group, "DiagnosticFloatingError");
+        assert_eq!(
+            cursor.highlights[0].col_start,
+            "rust-analyzer: ".len() as u32
+        );
         assert_eq!(cursor.highlights[0].col_end, cursor.lines[0].len() as u32);
 
         // Half-open end_col excludes (2, 10).

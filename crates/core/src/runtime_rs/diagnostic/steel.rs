@@ -270,6 +270,20 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let bufnr = resolve_bufnr(bufnr);
         match open_float_content(Some(bufnr), pos, &opts) {
             Some(content) => {
+                let hl_arr = Object::Array(
+                    content
+                        .highlights
+                        .into_iter()
+                        .map(|h| {
+                            Object::Array(vec![
+                                Object::Int(i64::from(h.line)),
+                                Object::Int(i64::from(h.col_start)),
+                                Object::Int(i64::from(h.col_end)),
+                                Object::Str(h.hl_group.to_string()),
+                            ])
+                        })
+                        .collect(),
+                );
                 let obj = Object::Dict(vec![
                     (
                         "lines".to_string(),
@@ -279,6 +293,7 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                         "header".to_string(),
                         content.header.map_or(Object::Nil, Object::Str),
                     ),
+                    ("highlights".to_string(), hl_arr),
                 ]);
                 object_to_steel(&obj)
             }

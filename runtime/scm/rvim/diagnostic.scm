@@ -172,6 +172,33 @@
                                  "border" border
                                  "focusable" #t)))
                 (nvim_buf_set_lines fbuf 0 -1 #f (apply vector all-lines))
+                (let* ((hl-ns (nvim_create_namespace "rvim.diagnostic.float"))
+                       (has-header? (and (string? header) (> (string-length header) 0)))
+                       (row-offset (if has-header? 1 0))
+                       (hl-vec (hash-try-get res "highlights"))
+                       (hl-list (if (vector? hl-vec) (vector->list hl-vec) '())))
+                  (when has-header?
+                    (nvim_buf_set_extmark fbuf hl-ns 0 0
+                      (hash "end_row" 0 "end_col" (string-length header) "hl_group" "Bold")))
+                  (for-each
+                    (lambda (span)
+                      (when (and (vector? span) (>= (vector-length span) 4))
+                        (let* ((row (+ row-offset (vector-ref span 0)))
+                               (cs (vector-ref span 1))
+                               (ce (vector-ref span 2))
+                               (grp (vector-ref span 3))
+                               (line-str (list-ref all-lines row))
+                               (line-len (string-length line-str)))
+                          (when (> cs 0)
+                            (nvim_buf_set_extmark fbuf hl-ns row 0
+                              (hash "end_row" row "end_col" cs "hl_group" "NormalFloat")))
+                          (when (> ce cs)
+                            (nvim_buf_set_extmark fbuf hl-ns row cs
+                              (hash "end_row" row "end_col" ce "hl_group" grp)))
+                          (when (< ce line-len)
+                            (nvim_buf_set_extmark fbuf hl-ns row ce
+                              (hash "end_row" row "end_col" line-len "hl_group" "NormalFloat"))))))
+                    hl-list))
                 (let* ((open-cur (nvim_win_get_cursor 0))
                        (open-row (vector-ref open-cur 0))
                        (open-col (vector-ref open-cur 1))
