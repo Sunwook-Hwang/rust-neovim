@@ -390,12 +390,10 @@ unsafe extern "C-unwind" {
 unsafe extern "C" {
     pub(crate) fn uv_cancel(req: *mut c_void) -> i32;
     pub(crate) fn uv_req_get_type(req: *const c_void) -> i32;
-    pub(crate) fn uv_req_type_name(kind: i32) -> *const u8;
     pub(crate) fn uv_is_active(handle: *const c_void) -> i32;
     pub(crate) fn uv_has_ref(handle: *const c_void) -> i32;
     pub(crate) fn uv_ref(handle: *mut c_void);
     pub(crate) fn uv_send_buffer_size(handle: *mut c_void, size: *mut i32) -> i32;
-    pub(crate) fn uv_handle_type_name(kind: i32) -> *const u8;
     pub(crate) fn uv_fs_event_getpath(
         handle: *mut c_void,
         buffer: *mut c_char,
@@ -562,7 +560,6 @@ unsafe extern "C" {
         mtime: f64,
         callback: FsCallback,
     ) -> i32;
-    pub(crate) fn uv_kill(pid: i32, signum: i32) -> i32;
     pub(crate) fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
     pub(crate) fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     pub(crate) fn uv_os_unsetenv(name: *const u8) -> i32;
@@ -593,7 +590,6 @@ unsafe extern "C" {
         nbufs: u32,
         cb: *const c_void,
     ) -> i32;
-    pub(crate) fn uv_disable_stdio_inheritance();
     pub(crate) fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
     pub(crate) fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32;
     pub(crate) fn uv_os_uname(name: *mut c_void) -> i32;
@@ -635,7 +631,6 @@ unsafe extern "C" {
         service: *const u8,
         hints: *const c_void,
     ) -> i32;
-    pub(crate) fn uv_guess_handle(fd: i32) -> i32;
     pub(crate) fn uv_handle_size(kind: i32) -> usize;
     pub(crate) fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub(crate) fn uv_idle_start(idle: *mut c_void, cb: unsafe extern "C" fn(*mut c_void)) -> i32;
@@ -649,7 +644,6 @@ unsafe extern "C" {
     pub(crate) fn uv_loop_close(loop_: *mut c_void) -> i32;
     pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
     pub(crate) fn uv_loop_size() -> usize;
-    pub(crate) fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32;
     pub(crate) fn uv_pipe_bind2(
         handle: *mut c_void,
         name: *const u8,
@@ -948,11 +942,4 @@ unsafe extern "C" {
     pub(crate) fn uv_get_available_memory() -> u64;
     pub(crate) fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -> i32;
     pub(crate) fn uv_metrics_idle_time(loop_: *mut c_void) -> u64;
-    pub(crate) fn uv_socketpair(
-        kind: i32,
-        protocol: i32,
-        socket_vector: *mut i32,
-        flags0: i32,
-        flags1: i32,
-    ) -> i32;
 }

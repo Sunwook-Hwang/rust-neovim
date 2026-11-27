@@ -600,10 +600,7 @@ pub(crate) unsafe extern "C-unwind" fn luv_cpumask_size(l: *mut State) -> i32 {
 /// # Safety
 /// Called by LuaJIT as a `lua_CFunction`.
 pub(crate) unsafe extern "C-unwind" fn luv_disable_stdio_inheritance(_l: *mut State) -> i32 {
-    // SAFETY: `uv_disable_stdio_inheritance` takes no arguments.
-    unsafe {
-        crate::ffi::libuv::uv_disable_stdio_inheritance();
-    }
+    crate::runtime_rs::uv::native::helpers::uv_disable_stdio_inheritance();
     0
 }
 
@@ -615,7 +612,8 @@ pub(crate) unsafe extern "C-unwind" fn luv_guess_handle(l: *mut State) -> i32 {
     // SAFETY: `l` is a valid Lua state; `luaL_checkinteger` validates arg 1.
     unsafe {
         let fd = luajit::luaL_checkinteger(l, 1) as i32;
-        let name: Option<&CStr> = match crate::ffi::libuv::uv_guess_handle(fd) {
+        let name: Option<&CStr> = match crate::runtime_rs::uv::native::helpers::uv_guess_handle(fd)
+        {
             1 => Some(c"async"),
             2 => Some(c"check"),
             3 => Some(c"fs_event"),
@@ -1006,14 +1004,7 @@ pub(crate) unsafe extern "C-unwind" fn luv_random(l: *mut State) -> i32 {
         let cb_ref = super::req::continuation(l, 3);
         let buf = luajit::lua_newuserdata(l, buflen.max(1));
         if cb_ref == super::NOREF {
-            let ret = crate::ffi::libuv::uv_random(
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                buf,
-                buflen,
-                flags,
-                core::ptr::null_mut(),
-            );
+            let ret = crate::runtime_rs::uv::native::helpers::uv_random_sync(buf, buflen, flags);
             if ret < 0 {
                 return push_uv_error(l, ret, None);
             }

@@ -99,8 +99,7 @@ pub(crate) unsafe fn kill_process(h: *mut c_void, sig: i32) -> i32 {
 }
 
 pub(crate) fn kill(pid: i32, sig: i32) -> i32 {
-    // SAFETY: libuv validates the scalar pid and signal number.
-    unsafe { uv::uv_kill(pid, sig) }
+    crate::runtime_rs::uv::native::helpers::uv_kill(pid, sig)
 }
 
 #[cfg(all(test, unix, target_pointer_width = "64"))]

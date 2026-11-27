@@ -416,7 +416,13 @@ unsafe extern "C-unwind" fn luv_socketpair(l: *mut State) -> i32 {
             }
         }
         let mut socks = [0i32; 2];
-        let ret = libuv::uv_socketpair(socktype, protocol, socks.as_mut_ptr(), flags[0], flags[1]);
+        let ret = crate::runtime_rs::uv::native::helpers::uv_socketpair(
+            socktype,
+            protocol,
+            socks.as_mut_ptr(),
+            flags[0],
+            flags[1],
+        );
         if ret < 0 {
             return error(l, ret);
         }

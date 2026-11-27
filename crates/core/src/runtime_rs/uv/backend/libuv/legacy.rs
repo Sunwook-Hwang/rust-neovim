@@ -231,8 +231,8 @@ pub(crate) unsafe fn open_pipe(pipe: *mut c_void, fd: i32) -> i32 {
 }
 
 pub(crate) unsafe fn make_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_pipe(fds, read_flags, write_flags) }
+    // SAFETY: The caller supplies a writable `[i32; 2]` buffer.
+    unsafe { crate::runtime_rs::uv::native::helpers::uv_pipe(fds, read_flags, write_flags) }
 }
 
 pub(crate) unsafe fn bind_pipe(
@@ -256,8 +256,7 @@ pub(crate) unsafe fn connect_pipe(
 }
 
 pub(crate) fn guess_handle(fd: i32) -> i32 {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_guess_handle(fd) }
+    crate::runtime_rs::uv::native::helpers::uv_guess_handle(fd)
 }
 
 fn request_size(kind: i32) -> usize {
@@ -334,8 +333,7 @@ pub(crate) fn set_tty_vterm_state(state: i32) {
 }
 
 pub(crate) fn disable_stdio_inheritance() {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_disable_stdio_inheritance() }
+    crate::runtime_rs::uv::native::helpers::uv_disable_stdio_inheritance();
 }
 
 pub(crate) unsafe fn spawn_process(

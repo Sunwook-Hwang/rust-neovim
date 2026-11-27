@@ -16,8 +16,7 @@ pub(crate) unsafe fn kind(h: *mut c_void) -> i32 {
 }
 
 pub(crate) fn kind_name(kind: i32) -> *const u8 {
-    // SAFETY: libuv maps this scalar handle type to a static string (or null for an unknown type).
-    unsafe { uv::uv_handle_type_name(kind) }
+    crate::runtime_rs::uv::native::helpers::uv_handle_type_name(kind)
 }
 
 pub(crate) unsafe fn close(h: *mut c_void, cb: unsafe extern "C-unwind" fn(*mut c_void)) {

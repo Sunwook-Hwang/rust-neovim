@@ -420,6 +420,32 @@ unsafe extern "C" {
         cpuset: *const c_void,
     ) -> c_int;
     #[cfg(unix)]
+    pub(crate) fn pipe(fds: *mut c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn socketpair(domain: c_int, kind: c_int, protocol: c_int, sv: *mut c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn isatty(fd: c_int) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getsockopt(
+        socket: c_int,
+        level: c_int,
+        name: c_int,
+        value: *mut c_void,
+        option_len: *mut u32,
+    ) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn setsockopt(
+        socket: c_int,
+        level: c_int,
+        name: c_int,
+        value: *const c_void,
+        option_len: u32,
+    ) -> c_int;
+    #[cfg(unix)]
+    pub(crate) fn getsockname(socket: c_int, address: *mut c_void, address_len: *mut u32) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn arc4random_buf(buf: *mut c_void, nbytes: usize);
+    #[cfg(unix)]
     pub(crate) fn tzset();
     #[cfg(unix)]
     pub(crate) fn localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;

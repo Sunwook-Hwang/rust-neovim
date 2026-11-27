@@ -30,8 +30,7 @@ pub(crate) unsafe fn kind(req: *const c_void) -> i32 {
 }
 
 pub(crate) fn kind_name(kind: i32) -> *const u8 {
-    // SAFETY: libuv accepts an integer request kind and returns a static string or null.
-    unsafe { ffi::uv_req_type_name(kind) }
+    crate::runtime_rs::uv::native::helpers::uv_req_type_name(kind)
 }
 
 /// # Safety

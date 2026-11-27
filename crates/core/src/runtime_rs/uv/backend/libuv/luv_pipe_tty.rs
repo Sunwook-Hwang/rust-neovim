@@ -91,7 +91,9 @@ pub(crate) unsafe fn pipe_chmod(h: *mut c_void, flags: i32) -> i32 {
 pub(crate) fn pipe_fds(read_flags: i32, write_flags: i32) -> Result<[i32; 2], i32> {
     let mut fds = [-1; 2];
     // SAFETY: fds is writable for two uv_file values; ownership transfers on success.
-    let status = unsafe { uv::uv_pipe(fds.as_mut_ptr(), read_flags, write_flags) };
+    let status = unsafe {
+        crate::runtime_rs::uv::native::helpers::uv_pipe(fds.as_mut_ptr(), read_flags, write_flags)
+    };
     if status < 0 { Err(status) } else { Ok(fds) }
 }
 

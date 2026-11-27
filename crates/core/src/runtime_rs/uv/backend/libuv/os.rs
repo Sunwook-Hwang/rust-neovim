@@ -240,23 +240,15 @@ pub(crate) unsafe fn unsetenv(name: *const u8) -> i32 {
 }
 
 pub(crate) fn kill(pid: i32, signal: i32) -> UvResult<()> {
-    // SAFETY: libuv validates the scalar process and signal arguments.
-    UvError::from_status(unsafe { ffi::uv_kill(pid, signal) }).map(|_| ())
+    UvError::from_status(crate::runtime_rs::uv::native::helpers::uv_kill(pid, signal)).map(|_| ())
 }
 
 /// # Safety
 /// bytes must be valid for size bytes of writes.
 pub(crate) unsafe fn random_into(bytes: *mut u8, size: usize) -> UvResult<()> {
-    // SAFETY: The caller supplies output storage. A null callback requests synchronous operation.
+    // SAFETY: The caller supplies output storage for synchronous random fill.
     UvError::from_status(unsafe {
-        ffi::uv_random(
-            ptr::null_mut(),
-            ptr::null_mut(),
-            bytes.cast(),
-            size,
-            0,
-            ptr::null_mut(),
-        )
+        crate::runtime_rs::uv::native::helpers::uv_random_sync(bytes.cast(), size, 0)
     })
     .map(|_| ())
 }
