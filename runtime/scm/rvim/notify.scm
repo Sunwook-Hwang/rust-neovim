@@ -3,6 +3,7 @@
 (require-builtin rvim/api)
 
 (provide
+  log
   log-levels
   notify
   notify-once
@@ -16,6 +17,9 @@
     "WARN"  3
     "ERROR" 4
     "OFF"   5))
+
+(define log
+  (hash "levels" log-levels))
 
 (define *notify-handler* #f)
 (define *notified-once* (hash))

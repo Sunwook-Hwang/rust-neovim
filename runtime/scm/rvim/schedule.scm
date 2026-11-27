@@ -6,10 +6,17 @@
 
 (provide
   schedule
+  schedule-wrap
   defer-fn
   wait
   wait-until
   on-key)
+
+(define (schedule-wrap callback)
+  (unless (procedure? callback)
+    (error "schedule-wrap: expected a procedure"))
+  (lambda args
+    (schedule (lambda () (apply callback args)))))
 
 (define (defer-fn callback timeout)
   (unless (procedure? callback)

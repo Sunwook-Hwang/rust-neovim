@@ -298,6 +298,8 @@ pub(crate) fn register_builtin_modules(engine: &mut Engine) {
     engine.register_module(crate::runtime_rs::treesitter::steel::module());
     engine.register_module(crate::runtime_rs::breadcrumbs::module());
     engine.register_module(crate::runtime_rs::statusline::module());
+    engine.register_module(super::core_bindings::build_core_native_module());
+    engine.register_module(super::ffi_bindings::build_ffi_module());
 }
 
 /// Registers post-prelude Steel modules whose initialization compiles Scheme

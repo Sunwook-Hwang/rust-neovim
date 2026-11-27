@@ -549,6 +549,12 @@ unsafe fn invoke_event(
     h: &UiHost,
 ) -> ApiObject {
     unsafe {
+        #[cfg(feature = "steel")]
+        if let Some(steel_ref) = crate::steel::core_bindings::decode_steel_ui_ref(reference) {
+            return crate::steel::core_bindings::invoke_ui_event(
+                fast, steel_ref, name, args, error,
+            );
+        }
         crate::lua::converter::executor::reovim_lua_call_ref_ctx(
             fast,
             reference,
@@ -585,6 +591,14 @@ unsafe fn update_callback_extensions() {
 }
 unsafe fn free_callback(h: &UiHost, callback: *mut EventCallback) {
     unsafe {
+        #[cfg(feature = "steel")]
+        if let Some(steel_ref) =
+            crate::steel::core_bindings::decode_steel_ui_ref((*callback).reference)
+        {
+            crate::steel::free_ref(steel_ref);
+            crate::allocation::reovim_xfree(callback.cast(), (*h.messages()).allocation());
+            return;
+        }
         crate::lua::converter::executor::reovim_lua_free_ref(
             (*callback).reference,
             h.lua_runtime(),

@@ -53,7 +53,11 @@
   uv/os-homedir
   uv/os-tmpdir
   uv/os-uname
-  uv/cpu-info)
+  uv/cpu-info
+  loop)
+
+(define loop
+  (hash "cwd" uv-cwd "now" uv-now "hrtime" uv-hrtime))
 
 ;; Filesystem operations (19)
 

@@ -13,7 +13,11 @@
   hl/range
   hl/on-yank
   hl/hl-op
-  hl-on-yank)
+  hl-on-yank
+  highlight)
+
+(define highlight
+  (hash "on_yank" (lambda args (apply hl/on-yank args))))
 
 (define hl/priorities
   (hash
