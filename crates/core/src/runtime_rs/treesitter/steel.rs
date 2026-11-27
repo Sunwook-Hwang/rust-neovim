@@ -13,7 +13,10 @@ use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
-use super::{highlights_in_range, is_active_in_editor, language, start_in_editor, stop_in_editor};
+use super::{
+    foldexpr_in_editor, highlights_in_range, is_active_in_editor, language, start_in_editor,
+    stop_in_editor,
+};
 
 #[path = "steel_ql.rs"]
 mod steel_ql;
@@ -219,6 +222,30 @@ fn ts_highlights_in_range(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn ts_foldexpr(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let lnum = match args.first() {
+            Some(SteelVal::IntV(n)) => *n as i64,
+            _ => 1,
+        };
+        let foldminlines = match args.get(1) {
+            Some(SteelVal::IntV(n)) => (*n).max(0) as usize,
+            _ => 1,
+        };
+        let foldnestmax = match args.get(2) {
+            Some(SteelVal::IntV(n)) => (*n).max(0) as usize,
+            _ => 20,
+        };
+        let ft = match args.get(3) {
+            Some(SteelVal::StringV(s)) if !s.is_empty() => Some(s.as_str()),
+            _ => None,
+        };
+        Ok(SteelVal::StringV(
+            foldexpr_in_editor(lnum, foldminlines, foldnestmax, ft).into(),
+        ))
+    })
+}
+
 /// Builds the `rvim/treesitter` Steel `BuiltInModule` for registration by Chunk B.
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/treesitter");
@@ -238,6 +265,7 @@ pub(crate) fn module() -> BuiltInModule {
         ts_highlights_in_range,
         Arity::Exact(3),
     );
+    m.register_native_fn("ts-foldexpr", ts_foldexpr, Arity::Range(1, 4));
     steel_ql::register(&mut m);
     m
 }

@@ -493,6 +493,15 @@ struct RedrawRangeCursor {
     last_end: Option<(u32, u32)>,
 }
 
+#[cfg(not(test))]
+struct CachedFoldLevels {
+    lang: String,
+    cached_tick: i64,
+    foldminlines: usize,
+    foldnestmax: usize,
+    levels: Vec<String>,
+}
+
 thread_local! {
     /// Cached `TSLanguage *` pointers loaded via `DynamicLibrary::keep_loaded`.
     static LOADED_LANGS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
@@ -501,6 +510,14 @@ thread_local! {
     /// Cached compiled `highlights.scm` queries, capture tables, and pre-parsed pattern directives.
     #[cfg(not(test))]
     static COMPILED_QUERIES: RefCell<HashMap<String, Option<CachedHighlightQuery>>> =
+        RefCell::new(HashMap::new());
+    /// Cached compiled `folds.scm` queries per language.
+    #[cfg(not(test))]
+    static COMPILED_FOLD_QUERIES: RefCell<HashMap<String, Option<CachedHighlightQuery>>> =
+        RefCell::new(HashMap::new());
+    /// Cached per-buffer fold levels keyed by `buf_handle`, invalidated on tick/option change.
+    #[cfg(not(test))]
+    static FOLD_LEVEL_CACHE: RefCell<HashMap<i32, CachedFoldLevels>> =
         RefCell::new(HashMap::new());
     /// Reusable `TSParser *` handle avoiding per-call parser allocation.
     #[cfg(not(test))]
@@ -895,8 +912,8 @@ pub(super) fn load_ts_language(lang: &str) -> Result<*const c_void, String> {
 }
 
 #[cfg(not(test))]
-fn load_highlights_query(lang: &str) -> Option<String> {
-    let files = find_runtime_files(&format!("queries/{lang}/highlights.scm"), true);
+fn load_query_source(lang: &str, query_name: &str) -> Option<String> {
+    let files = find_runtime_files(&format!("queries/{lang}/{query_name}.scm"), true);
     if files.is_empty() {
         return None;
     }
@@ -908,7 +925,7 @@ fn load_highlights_query(lang: &str) -> Option<String> {
             {
                 for parent in rest.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     if parent != lang
-                        && let Some(parent_q) = load_highlights_query(parent)
+                        && let Some(parent_q) = load_query_source(parent, query_name)
                     {
                         combined.push_str(&parent_q);
                         combined.push('\n');
@@ -927,6 +944,75 @@ fn load_highlights_query(lang: &str) -> Option<String> {
 }
 
 #[cfg(not(test))]
+fn load_highlights_query(lang: &str) -> Option<String> {
+    load_query_source(lang, "highlights")
+}
+
+#[cfg(not(test))]
+unsafe fn compile_query_from_source(
+    ts_lang: *const c_void,
+    query_src: &str,
+) -> Option<CachedHighlightQuery> {
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `query_src` is valid UTF-8.
+    unsafe {
+        let mut err_offset: u32 = 0;
+        let mut err_type: i32 = 0;
+        let query = ts_query_new(
+            ts_lang,
+            query_src.as_ptr(),
+            query_src.len() as u32,
+            &raw mut err_offset,
+            &raw mut err_type,
+        );
+        if query.is_null() {
+            return None;
+        }
+        let capture_count = ts_query_capture_count(query);
+        let mut capture_names = Vec::with_capacity(capture_count as usize);
+        let mut capture_ignored = Vec::with_capacity(capture_count as usize);
+        for cid in 0..capture_count {
+            let mut len: u32 = 0;
+            let ptr = ts_query_capture_name_for_id(query, cid, &raw mut len);
+            let name = if ptr.is_null() {
+                String::new()
+            } else {
+                String::from_utf8_lossy(core::slice::from_raw_parts(ptr, len as usize)).into_owned()
+            };
+            capture_ignored.push(name.starts_with('_'));
+            capture_names.push(name);
+        }
+        let pattern_count = ts_query_pattern_count(query);
+        let mut pattern_rules = Vec::with_capacity(pattern_count as usize);
+        for pid in 0..pattern_count {
+            let mut step_len: u32 = 0;
+            let steps_ptr = ts_query_predicates_for_pattern(query, pid, &raw mut step_len);
+            let rules = if !steps_ptr.is_null() && step_len > 0 {
+                let steps = core::slice::from_raw_parts(steps_ptr, step_len as usize);
+                parse_pattern_rules(steps, |sid| {
+                    let mut slen: u32 = 0;
+                    let sptr = ts_query_string_value_for_id(query, sid, &raw mut slen);
+                    if sptr.is_null() {
+                        String::new()
+                    } else {
+                        String::from_utf8_lossy(core::slice::from_raw_parts(sptr, slen as usize))
+                            .into_owned()
+                    }
+                })
+            } else {
+                PatternRules::default()
+            };
+            pattern_rules.push(rules);
+        }
+        Some(CachedHighlightQuery {
+            query,
+            capture_names,
+            capture_ignored,
+            pattern_rules,
+        })
+    }
+}
+
+#[cfg(not(test))]
 unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
     let already = COMPILED_QUERIES.with(|cache| cache.borrow().contains_key(lang));
     if already {
@@ -939,70 +1025,32 @@ unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
         });
         return false;
     };
-    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`; `query_src` is valid UTF-8.
-    let compiled = unsafe {
-        let mut err_offset: u32 = 0;
-        let mut err_type: i32 = 0;
-        let query = ts_query_new(
-            ts_lang,
-            query_src.as_ptr(),
-            query_src.len() as u32,
-            &raw mut err_offset,
-            &raw mut err_type,
-        );
-        if query.is_null() {
-            None
-        } else {
-            let capture_count = ts_query_capture_count(query);
-            let mut capture_names = Vec::with_capacity(capture_count as usize);
-            let mut capture_ignored = Vec::with_capacity(capture_count as usize);
-            for cid in 0..capture_count {
-                let mut len: u32 = 0;
-                let ptr = ts_query_capture_name_for_id(query, cid, &raw mut len);
-                let name = if ptr.is_null() {
-                    String::new()
-                } else {
-                    String::from_utf8_lossy(core::slice::from_raw_parts(ptr, len as usize))
-                        .into_owned()
-                };
-                capture_ignored.push(name.starts_with('_'));
-                capture_names.push(name);
-            }
-            let pattern_count = ts_query_pattern_count(query);
-            let mut pattern_rules = Vec::with_capacity(pattern_count as usize);
-            for pid in 0..pattern_count {
-                let mut step_len: u32 = 0;
-                let steps_ptr = ts_query_predicates_for_pattern(query, pid, &raw mut step_len);
-                let rules = if !steps_ptr.is_null() && step_len > 0 {
-                    let steps = core::slice::from_raw_parts(steps_ptr, step_len as usize);
-                    parse_pattern_rules(steps, |sid| {
-                        let mut slen: u32 = 0;
-                        let sptr = ts_query_string_value_for_id(query, sid, &raw mut slen);
-                        if sptr.is_null() {
-                            String::new()
-                        } else {
-                            String::from_utf8_lossy(core::slice::from_raw_parts(
-                                sptr,
-                                slen as usize,
-                            ))
-                            .into_owned()
-                        }
-                    })
-                } else {
-                    PatternRules::default()
-                };
-                pattern_rules.push(rules);
-            }
-            Some(CachedHighlightQuery {
-                query,
-                capture_names,
-                capture_ignored,
-                pattern_rules,
-            })
-        }
-    };
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`.
+    let compiled = unsafe { compile_query_from_source(ts_lang, &query_src) };
     let ok = compiled.is_some();
     COMPILED_QUERIES.with(|cache| {
+        cache.borrow_mut().insert(lang.to_string(), compiled);
+    });
+    ok
+}
+
+#[cfg(not(test))]
+unsafe fn get_or_compile_fold_query(ts_lang: *const c_void, lang: &str) -> bool {
+    let already = COMPILED_FOLD_QUERIES.with(|cache| cache.borrow().contains_key(lang));
+    if already {
+        return COMPILED_FOLD_QUERIES
+            .with(|cache| cache.borrow().get(lang).is_some_and(Option::is_some));
+    }
+    let Some(query_src) = load_query_source(lang, "folds") else {
+        COMPILED_FOLD_QUERIES.with(|cache| {
+            cache.borrow_mut().insert(lang.to_string(), None);
+        });
+        return false;
+    };
+    // SAFETY: `ts_lang` is a valid resident `TSLanguage *`.
+    let compiled = unsafe { compile_query_from_source(ts_lang, &query_src) };
+    let ok = compiled.is_some();
+    COMPILED_FOLD_QUERIES.with(|cache| {
         cache.borrow_mut().insert(lang.to_string(), compiled);
     });
     ok
@@ -1888,6 +1936,391 @@ pub(crate) fn captures_covering_pos(spans: &[AppliedSpan], row: u32, col: u32) -
     out
 }
 
+/// Computes Neovim-compatible `foldexpr` strings for each 1-based line from `@fold`
+/// `(start_row, end_row, end_col)` 0-based node ranges (mirroring
+/// `upstream/neovim/runtime/lua/vim/treesitter/_fold.lua:122-191`).
+fn compute_fold_levels_from_ranges(
+    fold_ranges: &[(u32, u32, u32)],
+    line_count: usize,
+    foldminlines: usize,
+    foldnestmax: usize,
+) -> Vec<String> {
+    if line_count == 0 {
+        return Vec::new();
+    }
+    let mut enter_counts = vec![0i64; line_count];
+    let mut leave_counts = vec![0i64; line_count];
+    let mut prev_start: Option<usize> = None;
+    let mut prev_stop: Option<usize> = None;
+
+    for &(start_row, end_row, end_col) in fold_ranges {
+        let start = start_row as usize;
+        let stop = if end_col == 0 {
+            (end_row as usize).saturating_sub(1)
+        } else {
+            end_row as usize
+        };
+        if start >= line_count || stop < start {
+            continue;
+        }
+        let stop = stop.min(line_count - 1);
+        let fold_length = stop - start + 1;
+        if fold_length > foldminlines && !(prev_start == Some(start) && prev_stop == Some(stop)) {
+            enter_counts[start] += 1;
+            leave_counts[stop] += 1;
+            prev_start = Some(start);
+            prev_stop = Some(stop);
+        }
+    }
+
+    let nestmax = foldnestmax as i64;
+    let mut levels = Vec::with_capacity(line_count);
+    let mut level0_prev: i64 = 0;
+    let mut leave_prev: i64 = 0;
+
+    for row in 0..line_count {
+        let enter_line = enter_counts[row];
+        let mut leave_line = leave_counts[row];
+        let level0 = (level0_prev - leave_prev + enter_line).max(0);
+
+        let mut adjusted = level0;
+        let mut prefix = "";
+        if enter_line > 0 {
+            prefix = ">";
+            if leave_line > 0 {
+                adjusted = (level0 - leave_line).max(0);
+                leave_line = 0;
+            }
+        }
+
+        let clamped = if adjusted > nestmax {
+            prefix = "";
+            nestmax
+        } else {
+            adjusted
+        };
+
+        levels.push(format!("{prefix}{clamped}"));
+        leave_prev = leave_line;
+        level0_prev = adjusted;
+    }
+    levels
+}
+
+#[cfg(not(test))]
+unsafe fn query_fold_ranges_on_tree(
+    tree: *const c_void,
+    ts_lang: *const c_void,
+    lang: &str,
+    source: NodeTextSource<'_>,
+) -> Vec<(u32, u32, u32)> {
+    let mut ranges = Vec::new();
+    // SAFETY: `tree` and `ts_lang` are valid live C tree-sitter handles.
+    unsafe {
+        if tree.is_null() || !get_or_compile_fold_query(ts_lang, lang) {
+            return ranges;
+        }
+        let root = ts_tree_root_node(tree);
+        let cursor = REUSABLE_CURSOR.with(|cell| {
+            let mut c = cell.get();
+            if c.is_null() {
+                c = ts_query_cursor_new();
+                cell.set(c);
+            }
+            c
+        });
+        if cursor.is_null() {
+            return ranges;
+        }
+        ts_query_cursor_set_point_range(
+            cursor,
+            TsPoint { row: 0, column: 0 },
+            TsPoint {
+                row: u32::MAX,
+                column: u32::MAX,
+            },
+        );
+        COMPILED_FOLD_QUERIES.with(|cache| {
+            let borrow = cache.borrow();
+            let Some(Some(cached)) = borrow.get(lang) else {
+                return;
+            };
+            ts_query_cursor_exec(cursor, cached.query, root);
+            let mut m: TsQueryMatch = core::mem::zeroed();
+            while ts_query_cursor_next_match(cursor, &raw mut m) {
+                if m.captures.is_null() {
+                    continue;
+                }
+                let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
+                let default_rules = PatternRules::default();
+                let rules = cached
+                    .pattern_rules
+                    .get(usize::from(m.pattern))
+                    .unwrap_or(&default_rules);
+
+                let evaluated_match = if rules.needs_match_eval() {
+                    let mut captured_nodes = Vec::with_capacity(caps.len());
+                    for cap in caps {
+                        let cid = cap.index;
+                        let cap_name = cached
+                            .capture_names
+                            .get(cid as usize)
+                            .cloned()
+                            .unwrap_or_default();
+                        let sp = ts_node_start_point(cap.node);
+                        let ep = ts_node_end_point(cap.node);
+                        let text = read_node_text(source, cap.node, sp, ep);
+                        let (parent_type, ancestor_types) =
+                            if rules.needs_parent || rules.needs_ancestors {
+                                let mut p = ts_node_parent(cap.node);
+                                let first_parent = if ts_node_is_null(p) {
+                                    None
+                                } else {
+                                    Some(node_type_string(p))
+                                };
+                                let mut ancestors = Vec::new();
+                                if rules.needs_ancestors {
+                                    while !ts_node_is_null(p) {
+                                        ancestors.push(node_type_string(p));
+                                        p = ts_node_parent(p);
+                                    }
+                                }
+                                (first_parent, ancestors)
+                            } else {
+                                (None, Vec::new())
+                            };
+                        captured_nodes.push(CapturedNode {
+                            capture_id: cid,
+                            capture_name: cap_name,
+                            range: CaptureRange::new(sp.row, sp.column, ep.row, ep.column),
+                            text,
+                            node_type: String::new(),
+                            parent_type,
+                            ancestor_types,
+                        });
+                    }
+                    let qmatch = QueryMatch::new(usize::from(m.pattern), captured_nodes);
+                    let Some(updated) = evaluate_pattern_match(rules, qmatch) else {
+                        continue;
+                    };
+                    Some(updated)
+                } else {
+                    None
+                };
+
+                // Group `@fold` captures per capture id so multi-node captures span first..last.
+                let mut fold_by_cid: HashMap<u32, (u32, u32, u32)> = HashMap::new();
+                let mut cid_order: Vec<u32> = Vec::new();
+                for cap in caps {
+                    let cid = cap.index as usize;
+                    if cached.capture_names.get(cid).map(String::as_str) != Some("fold") {
+                        continue;
+                    }
+                    let sp = ts_node_start_point(cap.node);
+                    let ep = ts_node_end_point(cap.node);
+                    let mut local_range = CaptureRange::new(sp.row, sp.column, ep.row, ep.column);
+                    if let Some(em) = evaluated_match.as_ref()
+                        && let Some(cm) = em.metadata.captures.get(&cap.index)
+                    {
+                        if let Some(r) = cm.range {
+                            local_range = r;
+                        } else if let Some(off) = cm.offset {
+                            local_range = local_range.apply_offset(off);
+                        }
+                    }
+                    let (sr, er, ec) = (
+                        local_range.start_row,
+                        local_range.end_row,
+                        local_range.end_col,
+                    );
+                    fold_by_cid
+                        .entry(cap.index)
+                        .and_modify(|entry| {
+                            entry.1 = er;
+                            entry.2 = ec;
+                        })
+                        .or_insert_with(|| {
+                            cid_order.push(cap.index);
+                            (sr, er, ec)
+                        });
+                }
+                for cid in cid_order {
+                    if let Some(&r) = fold_by_cid.get(&cid) {
+                        ranges.push(r);
+                    }
+                }
+            }
+        });
+    }
+    ranges
+}
+
+/// Native equivalent of `vim.treesitter.foldexpr(lnum)` for Steel mode.
+pub fn foldexpr_in_editor(
+    lnum: i64,
+    foldminlines: usize,
+    foldnestmax: usize,
+    filetype_hint: Option<&str>,
+) -> String {
+    #[cfg(test)]
+    {
+        let _ = (lnum, foldminlines, foldnestmax, filetype_hint);
+        "0".to_string()
+    }
+    #[cfg(not(test))]
+    // SAFETY: Invoked on the editor main thread with initialized buffer/TS hosts.
+    unsafe {
+        if lnum <= 0 {
+            return "0".to_string();
+        }
+        let buf_handle = resolve_buf_handle(0);
+        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let map = cell.borrow();
+            let entry = map.get(&buf_handle)?;
+            Some((entry.lang.clone(), entry.ts_lang))
+        });
+        let (lang, ts_lang) = match active_meta {
+            Some(pair) => pair,
+            None => {
+                let Some(ft) = filetype_hint.filter(|s| !s.is_empty()) else {
+                    return "0".to_string();
+                };
+                let resolved = language::get_lang(ft).unwrap_or_else(|| ft.to_string());
+                let Ok(ptr) = load_ts_language(&resolved) else {
+                    return "0".to_string();
+                };
+                (resolved, ptr)
+            }
+        };
+        let tick = get_changedtick(buf_handle);
+        let idx = (lnum - 1) as usize;
+
+        let cached_hit = FOLD_LEVEL_CACHE.with(|cell| {
+            let map = cell.borrow();
+            let entry = map.get(&buf_handle)?;
+            if entry.lang == lang
+                && entry.cached_tick == tick
+                && entry.foldminlines == foldminlines
+                && entry.foldnestmax == foldnestmax
+            {
+                Some(
+                    entry
+                        .levels
+                        .get(idx)
+                        .cloned()
+                        .unwrap_or_else(|| "0".to_string()),
+                )
+            } else {
+                None
+            }
+        });
+        if let Some(level) = cached_hit {
+            return level;
+        }
+
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return "0".to_string();
+        }
+        let mut err = crate::decoration::ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let line_count =
+            crate::api::buffer::entry_nvim_buf_line_count(buf_handle, (&raw mut err).cast());
+        if err.kind != -1 || line_count <= 0 {
+            return "0".to_string();
+        }
+
+        let fold_ranges = PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let cached = cache
+                .entry((buf_handle, lang.clone()))
+                .or_insert_with(|| CachedBufTree {
+                    cached_tick: -1,
+                    text_len: 0,
+                    tree: ptr::null_mut(),
+                    inline_span_cache: HashMap::new(),
+                    inline_tree_cache: None,
+                    last_applied_edits: Vec::new(),
+                    async_job: None,
+                    timed_out_tick: None,
+                });
+            if cached.cached_tick != tick || cached.tree.is_null() {
+                let text = read_buffer_text(buf_handle, buf_ptr);
+                let edits = take_edits(buf_handle);
+                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
+                let old_len = cached.text_len;
+                let mut applied = Vec::new();
+                let reuse = match edits {
+                    Some(edits)
+                        if !old_tree.is_null()
+                            && !edits.is_empty()
+                            && cached.cached_tick >= 0
+                            && edits.iter().fold(cached.text_len as i64, |len, e| {
+                                len + e.new_end_byte as i64 - e.old_end_byte as i64
+                            }) == text.len() as i64 =>
+                    {
+                        for edit in &edits {
+                            ts_tree_edit(old_tree, edit);
+                        }
+                        applied = edits;
+                        old_tree
+                    }
+                    _ => ptr::null_mut(),
+                };
+                if !old_tree.is_null() && reuse.is_null() {
+                    ts_tree_delete(old_tree);
+                }
+                cached.text_len = text.len();
+                cached.last_applied_edits.clear();
+                cached.async_job = None;
+                cached.timed_out_tick = None;
+                if text.is_empty() {
+                    if !reuse.is_null() {
+                        ts_tree_delete(reuse);
+                    }
+                    cached.inline_tree_cache = None;
+                } else {
+                    let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
+                    if !reuse.is_null() {
+                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                        ts_tree_delete(reuse);
+                    }
+                    cached.last_applied_edits = applied;
+                    cached.tree = tree;
+                }
+                cached.cached_tick = tick;
+            }
+            if cached.tree.is_null() {
+                return Vec::new();
+            }
+            query_fold_ranges_on_tree(cached.tree, ts_lang, &lang, NodeTextSource::Buffer(buf_ptr))
+        });
+
+        let levels = compute_fold_levels_from_ranges(
+            &fold_ranges,
+            line_count as usize,
+            foldminlines,
+            foldnestmax,
+        );
+        let result = levels.get(idx).cloned().unwrap_or_else(|| "0".to_string());
+        FOLD_LEVEL_CACHE.with(|cell| {
+            cell.borrow_mut().insert(
+                buf_handle,
+                CachedFoldLevels {
+                    lang,
+                    cached_tick: tick,
+                    foldminlines,
+                    foldnestmax,
+                    levels,
+                },
+            );
+        });
+        result
+    }
+}
+
 /// Native equivalent of `vim.treesitter.get_captures_at_cursor(win)` for Steel mode.
 ///
 /// Returns highlight capture names (without leading `@`, excluding `_`-prefixed captures)
@@ -2562,6 +2995,9 @@ pub fn on_buffer_unload(bufnr: i32) {
         PARSED_TREE_CACHE.with(|cell| {
             cell.borrow_mut().retain(|(b, _), _| *b != bufnr);
         });
+        FOLD_LEVEL_CACHE.with(|cell| {
+            cell.borrow_mut().remove(&bufnr);
+        });
         if became_empty {
             // SAFETY: Editor main thread.
             unsafe { unregister_providers_if_needed() };
@@ -2619,6 +3055,9 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
     // SAFETY: Clears extmarks only when `buf_ptr` is valid and non-null.
     unsafe {
         let buf_handle = resolve_buf_handle(bufnr);
+        FOLD_LEVEL_CACHE.with(|cell| {
+            cell.borrow_mut().remove(&buf_handle);
+        });
         let became_empty = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
             let mut map = cell.borrow_mut();
             map.remove(&buf_handle);
@@ -3440,5 +3879,45 @@ mod tests {
         );
         assert_eq!(captures_covering_pos(&spans, 0, 11), vec!["string"]);
         assert!(captures_covering_pos(&spans, 0, 12).is_empty());
+    }
+
+    #[test]
+    fn compute_fold_levels_matches_upstream_ts_fold_algorithm() {
+        // 7-line Lua file:
+        // 1: local function outer()
+        // 2:   if true then
+        // 3:     return 1
+        // 4:   end
+        // 5: end
+        // 6: local x = 1
+        // 7: local function single_end() end
+        let ranges = vec![
+            (0, 4, 3),  // outer: rows 0..=4 (len 5)
+            (1, 3, 5),  // if: rows 1..=3 (len 3)
+            (1, 3, 5),  // duplicate range: deduped
+            (6, 6, 30), // single-line: len 1 <= foldminlines(1), skipped
+        ];
+        assert_eq!(
+            compute_fold_levels_from_ranges(&ranges, 7, 1, 20),
+            vec![">1", ">2", "2", "2", "1", "0", "0"]
+        );
+
+        // `end_col == 0` stops at previous row (upstream `_fold.lua:122`).
+        assert_eq!(
+            compute_fold_levels_from_ranges(&[(0, 3, 0)], 4, 1, 20),
+            vec![">1", "1", "1", "0"]
+        );
+
+        // Clamping at `foldnestmax = 1` strips `>` on nested level.
+        assert_eq!(
+            compute_fold_levels_from_ranges(&[(0, 4, 3), (1, 3, 5)], 5, 1, 1),
+            vec![">1", "1", "1", "1", "1"]
+        );
+
+        // Same-line leave + enter moves leave to previous line (`_fold.lua:168`).
+        assert_eq!(
+            compute_fold_levels_from_ranges(&[(0, 2, 1), (2, 4, 1)], 5, 1, 20),
+            vec![">1", "1", ">1", "1", "1"]
+        );
     }
 }
